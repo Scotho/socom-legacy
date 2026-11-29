@@ -1157,8 +1157,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   }
   /** The mode picker's value for the editor as it stands: Object, Geometry, or Collision mode (Geometry's on the collision). */
   /** The editor as it stands: Object mode, or Geometry mode on its Geometry or its Collision layer (`isCollision`). */
-  const editModeNow = (): 'object' | 'modelling' | 'collision' | 'texture' | 'navigation' => (navOn ? 'navigation' : !geometry?.isActive() ? 'object'
-    : geometry.isCollision() ? 'collision' : geometry.isTexturing() ? 'texture' : 'modelling');
+  const editModeNow = (): 'object' | 'modelling' | 'collision' | 'texture' | 'vertex' | 'navigation' => (navOn ? 'navigation' : !geometry?.isActive() ? 'object'
+    : geometry.isCollision() ? 'collision' : geometry.isTexturing() ? 'texture' : geometry.isVertexPainting() ? 'vertex' : 'modelling');
   /** The mode picker's value: Geometry mode on either layer, AI Navigation mode, or Object mode. */
   const editModePicked = (): 'object' | 'modelling' | 'navigation' => (navOn ? 'navigation' : geometry?.isActive() ? 'modelling' : 'object');
   /** AI Navigation mode on (`setNavigation`). */
@@ -3277,12 +3277,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (!on) return;
     // The Texture layer: its texturing in the Transform's place (the geometry is painted there, not moved).
     const texturing = geometry!.isTexturing();
-    if (geoTransform) geoTransform.hidden = texturing;
+    const vertexing = geometry!.isVertexPainting();
+    if (geoTransform) geoTransform.hidden = texturing || vertexing;
     for (const sec of textureInspector.sections) sec.hidden = !texturing;
     const surfacing = geometry!.isCollision();
     surfaceInspector.section.hidden = !surfacing;
     if (surfacing) surfaceInspector.refresh();
     if (texturing) { geoInspector.name.textContent = 'Texture'; textureInspector.refresh(); return; }
+    if (vertexing) { geoInspector.name.textContent = 'Vertex Paint layer: the vertex colours are painted here, the geometry not moved'; return; }
     const t = geometry!.objectTransform();
     geoInspector.name.textContent = t ? (t.count > 1 ? `${t.count} objects` : t.name)
       : geometry!.isTexturing() ? 'Texture layer: the geometry is painted here, not moved' : 'Select an object (Object selection) to edit its transform';
@@ -4248,6 +4250,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (mode !== wireframeLock.mode) {
       if (mode === 'modelling') view.wireframe = true;
       else if (mode === 'collision') view.wireframe = false;
+      else if (mode === 'vertex') view.wireframe = true;      // the Vertex Paint layer: its edges over every view (the owner, 2026-11-28)
       wireframeLock.mode = mode;
     }
     lockInput('wireframe', mode === 'modelling', 'Always on in Geometry mode');
@@ -4692,7 +4695,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    */
   const geometryAssets = (on: boolean): void => {
     if (on && assetsShownBeforeGeometry === null) assetsShownBeforeGeometry = shell.isShown('asset-browser');
-    if (on && editModeNow() !== 'texture') {
+    if (on && editModeNow() !== 'texture' && editModeNow() !== 'vertex') {   // the Vertex Paint layer's blend layers take a texture too
       if (shell.isShown('asset-browser')) shell.collapse('asset-browser');
       return;
     }

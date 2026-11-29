@@ -111,6 +111,12 @@ export interface WorldView {
   /** Shows vertex and texture colour without applying the map's dynamic light rig. */
   setUnlit(on: boolean): void;
   /**
+   * The Forge's vertex paint (a browser adaptation; the game has no editor): each part's drawn colours lit again from its
+   * `colors` (the baked `record2`), which the paint edited in place -- through `applyLighting` as at the build, so a node
+   * the engine lights is lit over its new bake and every other one copies it.
+   */
+  recolour(parts: ReadonlySet<LoadedMesh>): void;
+  /**
    * Paints the meshes that are drawing without a texture magenta -- the ones whose name was not in the
    * map's `TXR` archive, and the ones whose packets cited no name at all. Both are invisible faults
    * otherwise: an untextured mesh in vertex colour alone looks like dim geometry, not like a diagnostic.
@@ -1732,6 +1738,10 @@ export function buildWorld(map: LoadedMap): WorldView {
       if (on === highlight) return;
       highlight = on;
       for (const b of built) if (!b.textured) apply(b);
+    },
+    recolour: (parts) => {
+      if (!parts.size) return;
+      for (const { part, attribute } of lit) if (parts.has(part as LoadedMesh)) relight(part, attribute);
     },
     setUnlit: (on) => {
       if (on === unlitOn) return;

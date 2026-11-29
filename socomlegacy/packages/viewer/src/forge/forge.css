@@ -2719,6 +2719,35 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 .fx-create-panel-shape:hover { background: var(--fx-hover); border-color: var(--fx-control-edge); }
 .fx-create-panel-shape .fx-shape-icon { width: 22px; height: 22px; }
 .fx-create-panel .fx-shape-setting { grid-template-columns: 100px 1fr; }
+/* The Vertex Paint layer's brush (`./geometry/editor` `vertexBrushPanel`), on Create's panel: its title, the colour well,
+   the range sliders filling their row, and the row of the channel painting marked in gold (both themes: `--fx-*`). */
+.fx-vertex-panel-title { font: var(--fx-type-control); color: var(--fx-text); padding: 2px 0; }
+.fx-vertex-panel .fx-shape-num { min-width: 0; }
+.fx-vertex-panel input[type="range"] { flex: 1 1 auto; min-width: 0; accent-color: var(--fx-gold); }
+.fx-vertex-colour { width: 34px; height: 22px; padding: 0; border: 1px solid var(--fx-control-edge); border-radius: var(--fx-radius); background: transparent; cursor: pointer; flex: none; }
+.fx-vertex-colour::-webkit-color-swatch-wrapper { padding: 1px; }
+.fx-vertex-colour::-webkit-color-swatch { border: none; border-radius: 2px; }
+/* The channel's own row alone (Colour's colour, Alpha's slider): `hidden` beats the row's grid. */
+.fx-vertex-panel .fx-shape-setting[hidden], .fx-vertex-panel .fx-vertex-alpha-note[hidden] { display: none; }
+.fx-vertex-alpha-note { font: var(--fx-type-caption); color: var(--fx-dim); line-height: 1.35; }
+/* Which channel the brush paints, at a glance (the owner, 2026-11-28: "make it more obvious if I am painting in color
+   mode vs alpha mode"): the panel's edge and title, the Paint tab lit, and a badge before the cursor tip's words --
+   Colour in the gold accent, Alpha in a black-and-white check, transparency's own look. */
+.fx-vertex-panel.is-colour { border-left: 3px solid var(--fx-gold); }
+.fx-vertex-panel.is-alpha { border-left: 3px solid var(--fx-text); }
+.fx-vertex-panel.is-colour .fx-vertex-panel-title { color: var(--fx-gold); }
+.fx-vertex-panel .fx-vertex-panel-title { font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.fx-vertex-paint-tabs .fx-vertex-channel.is-on { border-color: var(--fx-gold); color: var(--fx-gold); }
+.fx-paint-tip[data-channel]::before {
+  content: attr(data-channel);
+  display: inline-block; margin-right: 6px; padding: 0 4px; border-radius: 2px;
+  font-weight: 700; letter-spacing: 0.04em;
+}
+.fx-paint-tip[data-channel="COLOUR"]::before { background: var(--fx-gold); color: #000; }
+.fx-paint-tip[data-channel="ALPHA"]::before {
+  color: #000;
+  background: repeating-conic-gradient(#fff 0% 25%, #bbb 0% 50%) 0 0 / 8px 8px;
+}
 /* Geometry mode's Texture State and Modify Texture (`./panels/textureInspector`; a level editor's face edit panel): a
    caption column, then the row's fields (Scale and Shift X / Y, Rotate) or its buttons, wrapping when the dock is narrow. */
 .fx-inspector .fx-texture-section .fx-fields { grid-template-columns: 1fr; }

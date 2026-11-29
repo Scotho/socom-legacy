@@ -113,6 +113,14 @@ function flyKey(e: ForgeKeyEvent): boolean {
   return !!plain && commandsOn(plain, ['fly']).length > 0;
 }
 
+/**
+ * The gizmo's keys (Move, Rotate, Scale, World / Local): never while the camera navigates, whatever the fly keys are
+ * bound to -- RMB held, W A S D Q E fly (the owner, 2026-11-28: "disallow switching the move/rotate/scale ... when I am
+ * rmb these keys are for flying") -- nor on a key's auto-repeat, which would switch the gizmo when RMB is let go before
+ * the key is. Out of navigation a fresh press switches them as before.
+ */
+const GIZMO_ACTIONS: ReadonlySet<ForgeKeyAction> = new Set<ForgeKeyAction>(['translate', 'rotate', 'scale', 'space']);
+
 /** The General commands' actions, in the list's order (each tried where it applies, Geometry mode too). */
 const GENERAL: readonly [string, ForgeKeyAction][] = [
   ['app.undo', 'undo'], ['app.redo', 'redo'], ['app.open', 'openLayout'], ['app.saves', 'saves'], ['app.saveAs', 'saveAs'], ['app.close', 'closeLayout'],
@@ -149,7 +157,7 @@ export function forgeKeyAction(e: ForgeKeyEvent, s: ForgeKeyState): ForgeKeyActi
     if (isShortcut('walk.stop', e)) return s.pointerLocked && e.code === 'Escape' ? null : 'stopWalk';
     return isShortcut('walk.use', e) && !e.repeat ? 'door' : null;          // the test room's action key (a door)
   }
-  for (const [id, a] of GENERAL) if (isShortcut(id, e)) return a;
+  for (const [id, a] of GENERAL) if (isShortcut(id, e)) return GIZMO_ACTIONS.has(a) && (s.navigating || e.repeat) ? null : a;
   if (s.geometry) return null;                                   // the rest is Geometry mode's own
   if (isShortcut('forge.deselect', e)) return s.pointerLocked && e.code === 'Escape' ? null : 'deselect';
   for (const t of KEYED_TOOLS) if (isShortcut(`forge.tool.${t}`, e)) return { tool: t };

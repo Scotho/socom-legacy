@@ -102,8 +102,11 @@ export const SHORTCUT_COMMANDS: readonly ShortcutCommand[] = [
   c('fly.right', 'Fly right', 'Camera (right mouse held)', ['fly'], ['KeyD'], 'fly'),
   c('fly.up', 'Fly up', 'Camera (right mouse held)', ['fly'], ['KeyE', 'Space'], 'fly'),
   c('fly.down', 'Fly down', 'Camera (right mouse held)', ['fly'], ['KeyQ'], 'fly'),
-  c('fly.rise', "Fly up the view's own up", 'Camera (right mouse held)', ['fly'], ['KeyR'], 'fly'),
-  c('fly.sink', "Fly down the view's own up", 'Camera (right mouse held)', ['fly'], ['KeyF'], 'fly'),
+  // No key by default (the owner, 2026-11-28: "pressing r makes me fly up, it should not"): E and Q climb and sink; R is
+  // the gizmo's Scale. Still bindable in Edit > Preferences.
+  c('fly.rise', "Fly up the view's own up", 'Camera (right mouse held)', ['fly'], [], 'fly'),
+  // Keyless too (the owner, 2026-11-28: "remove f as well"): F is Frame. Still bindable in Edit > Preferences.
+  c('fly.sink', "Fly down the view's own up", 'Camera (right mouse held)', ['fly'], [], 'fly'),
   c('fly.zoomOut', 'Widen the view (zoom out)', 'Camera (right mouse held)', ['fly'], ['KeyZ'], 'fly'),
   c('fly.zoomIn', 'Narrow the view (zoom in)', 'Camera (right mouse held)', ['fly'], ['KeyC'], 'fly'),
   // Geometry mode.

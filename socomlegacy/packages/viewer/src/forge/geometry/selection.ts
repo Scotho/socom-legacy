@@ -357,6 +357,34 @@ export class PickIndex {
   }
 
   /**
+   * Every face the ray meets within `within` of the nearest one (a terrain's layers lie on the same points: Vigilance's
+   * grass over its cobbles), nearest first, one hit a face -- what vertex paint chooses the layer it paints from.
+   */
+  pickLayers(ray: Ray, within: number): Hit[] {
+    const all: Hit[] = [];
+    let best = Infinity;
+    for (const e of this.entries) {
+      const tb = PickIndex.boxT(ray, e.min, e.max);
+      if (tb === null || tb > best + within) continue;
+      const t = e.tris;
+      for (let i = 0; i < e.faces.length; i++) {
+        const o = i * 9;
+        const h = rayTriangle(ray, [t[o]!, t[o + 1]!, t[o + 2]!], [t[o + 3]!, t[o + 4]!, t[o + 5]!], [t[o + 6]!, t[o + 7]!, t[o + 8]!]);
+        if (h === null || h > best + within) continue;
+        best = Math.min(best, h);
+        all.push({ object: e.object, face: e.faces[i]!, t: h, at: add(ray.origin, scale(ray.dir, h)) });
+      }
+    }
+    const seen = new Set<string>();
+    return all.filter((h) => h.t <= best + within).sort((a, b) => a.t - b.t).filter((h) => {
+      const k = `${h.object.id}:${h.face}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }
+
+  /**
    * Whether `p` is seen from `eye`: nothing the index holds lies between them, short of `p` by a small allowance (the
    * point stands on faces of its own, which a ray to it meets at its own range).
    */

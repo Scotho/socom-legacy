@@ -9,7 +9,7 @@ import {
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { tightenGizmo } from '../gizmoPick';
 import { chordOf, commandsOn, isShortcut, keyLabel, keysLabel, keysPaused, onShortcutsChange, shortcutCommand, type ShortcutScope } from '../shortcuts';
-import { vec4 } from 'three/tsl';
+import { attribute, vec4 } from 'three/tsl';
 import { Line2NodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu';
 import { LineSegments2 } from 'three/examples/jsm/lines/webgpu/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
@@ -29,7 +29,8 @@ import { box, cylinder, plane, sphere, UNTEXTURED_FLOOR_COLOR_ADAPTATION, type P
 import { flatWorkplane, rayOnWorkplane, workplaneFrame, type Workplane } from '../mapGrid';
 import { knifeSnapped, type KnifeFrame, type KnifePrev } from './knifeSnap';
 import { BLOCK_PREVIEW_SIZE_ADAPTATION, BLOCK_SHAPE_GROUPS, BLOCK_SHAPES, cleanOutline, outlineCrosses, polygonMesh, SHAPE_SETTINGS, shapeSettings, type ShapeSetting, type ShapeSettings, blockKind, blockMakes, blockMesh, blockParts, frameToWorld, stairsRampMesh, stairsRun, worldToFrame, type BlockFrame, type BlockShape } from './blockShapes';
-import { convertSelection, edgeLoop, edgeRibs, edgeRing, emptySelection, growSelection, pick, pickFace, PickIndex, selectedFaces, selectionCentre, selectionVerts, type PickOp, type Ray, type SelectMode, type Selection } from './selection';
+import { convertSelection, edgeLoop, edgeRibs, edgeRing, emptySelection, growSelection, pick, pickFace, PickIndex, selectedFaces, selectionCentre, selectionVerts, type Hit, type PickOp, type Ray, type SelectMode, type Selection } from './selection';
+import { ALPHA_BYTE_MAX, cornerBytes, cornersInBrush, dabCorners, faceBlends, fillCorners, nearestCorner, ObjectFaceIndex, RGB_BYTE_MAX, VERTEX_FALLOFFS, VERTEX_UNITY, vertexViewParts, type CornerWeight, type VertexBrush, type VertexChannel, type VertexFalloff } from './vertexPaint';
 import type { DrawSources } from './worldMesh';
 import type { FloorLook } from './blank';
 import type { Surface } from './collision';
@@ -195,6 +196,38 @@ const TEXTURE_GRID_FACES = 400;
 const TEXTURE_GRID_LINES = 64;
 const TEXTURE_GRID_LIFT = 0.05;
 const TEXTURE_GRID_COLOR = 0xffc94a;
+/**
+ * Vertex paint's brush (browser adaptations, `./vertexPaint`): the radius it starts at and its range (metres), the ring's
+ * segments, how far apart along the pointer's ray two faces still lie on one place's layers (map units: the disc's layers
+ * share their points), and at most this many of the vertices it reaches marked under it.
+ */
+const VERTEX_RADIUS_M = 2;
+const VERTEX_RADIUS_MIN_M = 0.1;
+const VERTEX_RADIUS_MAX_M = 50;
+const VERTEX_RING_SEGMENTS = 64;
+/** The radius slider's steps, from `VERTEX_RADIUS_MIN_M` to `VERTEX_RADIUS_MAX_M` on a log scale (a browser adaptation). */
+const RADIUS_SLIDER_STEPS = 1000;
+const radiusOfSlider = (t: number): number => {
+  const m = VERTEX_RADIUS_MIN_M * (VERTEX_RADIUS_MAX_M / VERTEX_RADIUS_MIN_M) ** (t / RADIUS_SLIDER_STEPS);
+  return m < 10 ? Math.round(m * 10) / 10 : Math.round(m);
+};
+const sliderOfRadius = (m: number): number =>
+  Math.round((Math.log(Math.max(VERTEX_RADIUS_MIN_M, m) / VERTEX_RADIUS_MIN_M) / Math.log(VERTEX_RADIUS_MAX_M / VERTEX_RADIUS_MIN_M)) * RADIUS_SLIDER_STEPS);
+const VERTEX_LAYER_EPS = 0.05;
+const VERTEX_DOTS_MAX = 4000;
+/** What the Vertex Paint layer shows (a browser adaptation): the world as drawn, its vertex colours alone, or its vertex alpha. */
+type VertexView = 'shaded' | 'colour' | 'alpha';
+const VERTEX_VIEWS: readonly { view: VertexView; label: string; title: string }[] = [
+  { view: 'shaded', label: 'Shaded', title: 'Shaded: the world as the game draws it (texture times the vertex colour, each blend layer by its alpha) -- nothing is painted here' },
+  { view: 'colour', label: 'Colour', title: 'Colour: see and paint the vertex colours alone, the bytes the disc stores (128 grey = the texture as it is); a blend layer shown over the layer under it by its alpha' },
+  { view: 'alpha', label: 'Alpha', title: 'Alpha: see and paint the vertex alpha alone (white opaque, black gone) -- the layer a stroke starts on, a blend layer over the one under it' },
+];
+/** A byte triple as a CSS / three hex colour, the bytes as they are (128 a mid grey: the renderer's output is linear). */
+/** New Blend Layer's title: what it makes and how it is used. */
+const BLEND_LAYER_TITLE = 'New Blend Layer: lays the texture on its right over the selected faces as a layer of its own, hidden at first (alpha 0). '
+  + 'Then paint where it should show: the Alpha brush brings it in (128), or hides it again (0) -- grass over cobbles, snow over rock. '
+  + 'The faces under it and their collision are left as they are; the layer is an object of its own in the Outliner';
+const bytesHex = (rgb: readonly number[]): number => (Math.min(255, rgb[0]!) << 16) | (Math.min(255, rgb[1]!) << 8) | Math.min(255, rgb[2]!);
 
 /** A face as it stood before a preview: what `restoreFaces` puts back. */
 interface FaceSnapshot { m: EditMesh; f: number; style: number; mapping: TextureMapping | undefined; uvs: [number, number][]; styles: number }
@@ -380,6 +413,51 @@ export class GeometryEditor {
    * brush laying the chosen texture (`textureName`) on the faces a click or a drag passes over, as Apply lays it.
    */
   private textureOn = false;
+  /**
+   * The Vertex Paint layer (the owner, 2026-11-28: "a full vertex blending painting similar to our texture painting ...
+   * only allow what is natively allowed in engine ... only edit the baked part"; `./vertexPaint`): the drawn geometry, its
+   * shape left alone as on the Texture layer, and a brush laying the disc's own per-vertex RGBA -- the baked colour
+   * (`record2`, which the engine's rig multiplies only on a lit node), or the alpha a texture layer blends by -- on the
+   * corners within its radius. Select, Paint, Sample and Apply as every paint layer; Ctrl while painting smooths.
+   */
+  private vertexOn = false;
+  /** The Texture and Vertex Paint layers: the geometry is painted there, never reshaped. */
+  private get shapeLocked(): boolean { return this.textureOn || this.vertexOn; }
+  /** The vertex brush (its radius in metres apart, `vertexRadiusM`, turned into map units where it is used). */
+  private readonly vbrush: Omit<VertexBrush, 'radius'> = { channel: 'colour', rgb: [VERTEX_UNITY, VERTEX_UNITY, VERTEX_UNITY], alpha: 0, strength: 0.5, falloff: 'smooth' };
+  private vertexRadiusM = VERTEX_RADIUS_M;
+  /** What the layer shows -- and so what it paints: Colour the RGB, Alpha the alpha, Shaded nothing (`setVertexView`). */
+  private vertexView: VertexView = 'colour';
+  private vertexGroup!: HTMLElement;
+  private blendGroup!: HTMLElement;
+  private blendBtn: HTMLButtonElement | null = null;
+  /** The brush panel's word on what the alpha does (shown with the Alpha alone). */
+  private alphaNote: HTMLElement | null = null;
+  private vertexLayerName: HTMLElement | null = null;
+  /** The geometry `vpIndex` was read off: a new map's (a new base, an undo's copy) reads it again. */
+  private vpIndexGeo: WorldGeometry | null = null;
+  private vertexPanel: HTMLElement | null = null;
+  private vertexPanelTitle: HTMLElement | null = null;
+  /** The panel's fields, set from the brush as it stands (`vertexUi`). */
+  private vertexFields: { colour: HTMLInputElement; bytes: HTMLElement; alpha: HTMLInputElement; alphaNum: HTMLElement; radius: HTMLInputElement; radiusNum: HTMLElement; strength: HTMLInputElement; strengthNum: HTMLElement; falloff: HTMLSelectElement; colourRow: HTMLElement; alphaRow: HTMLElement } | null = null;
+  private readonly vertexChannelTabs = new Map<VertexChannel, { b: HTMLButtonElement; swatch: HTMLElement }>();
+  private readonly vertexViewTabs = new Map<VertexView, HTMLButtonElement>();
+  /** The Colour and Alpha views' meshes, an object's solid faces and its blending ones, until the world is drawn again. */
+  private readonly vertexViewLayer = new Group();
+  private readonly vertexViewMeshes = new Map<string, { o: GeoObject; parts: { mesh: Mesh; corners: Int32Array; blend: boolean }[] }>();
+  /** The faces by object for the brush's reach, read off the geometry as drawn (`redrawWorld` drops it). */
+  private vpIndex: ObjectFaceIndex | null = null;
+  /** Each corner's drawn vertex in the view (its part, its index there), for a stroke's live colour (`redrawWorld` drops it). */
+  private vpSlots: Map<EditMesh, { parts: LoadedMesh[]; part: Int32Array; vertex: Int32Array }> | null = null;
+  /**
+   * A vertex stroke: its pointer, where the last dab was, whether it smooths (Ctrl at its press), the layer it paints (the
+   * alpha: the texture of the face it started on, `vertexHitAt`; the colour: every face, `undefined`), what it changed,
+   * and the parts and objects to redraw at the next frame.
+   */
+  private vstroke: {
+    pointerId: number; lastX: number; lastY: number; smooth: boolean; layer: string | null | undefined; locked: boolean;
+    corners: number; parts: Set<LoadedMesh>; objects: Set<string>; queued: boolean; refused: boolean;
+  } | null = null;
   /** The textures as the brush's previews draw them (the hover, the stroke), one each by name. */
   private readonly brushTextures = new Map<string, DataTexture>();
   /** A stroke's painted faces, drawn textured until its end compiles the world (one rebuild a stroke, not a face). */
@@ -432,7 +510,7 @@ export class GeometryEditor {
     const f = climbFlagOf(s);
     return `${label} ${CLIMB_FLAGS.find((c) => c.flag === f)?.short ?? f}`;
   }
-  private showPaintTip(text: string | null): void {
+  private showPaintTip(text: string | null, channel?: VertexChannel): void {
     const at = this.pointerClient;
     if (!text || !at) { if (this.paintTip) this.paintTip.hidden = true; return; }
     if (!this.paintTip) {
@@ -442,6 +520,8 @@ export class GeometryEditor {
     }
     this.paintTip.hidden = false;
     this.paintTip.textContent = text;
+    // Vertex paint's channel, a badge before the words (`.fx-paint-tip[data-channel]`): COLOUR or ALPHA at a glance.
+    if (channel) this.paintTip.dataset['channel'] = channel === 'colour' ? 'COLOUR' : 'ALPHA'; else delete this.paintTip.dataset['channel'];
     this.paintTip.style.left = `${Math.round(at.x + 18)}px`;
     this.paintTip.style.top = `${Math.round(at.y + 18)}px`;
   }
@@ -535,7 +615,7 @@ export class GeometryEditor {
    * and a collision layer"; then "like a quicktab, similar to ... the little tabs in the asset browser", their
    * `.fx-asset-tab` look): what Geometry mode's tools edit, the drawn geometry or the collision (`setCollision`).
    */
-  private readonly layerTabs = new Map<'geometry' | 'collision' | 'texture', HTMLButtonElement>();
+  private readonly layerTabs = new Map<'geometry' | 'collision' | 'texture' | 'vertex', HTMLButtonElement>();
   private layerGroup!: HTMLElement;
   /** The drawn geometry, in either mode. */
   private get drawGeometry(): WorldGeometry | null { return this.collisionOn ? this.drawGeo : this.geo; }
@@ -763,7 +843,7 @@ export class GeometryEditor {
     this.fixed.name = 'forge-geometry-fixed';
     this.edges.name = 'forge-geometry-edges';
     this.edges.visible = this.wireOn;
-    deps.scene.add(this.edges, this.overlay, this.fixed, this.hover, this.pivot, this.strokeLayer, this.knifeLayer, this.lineLayer);
+    deps.scene.add(this.edges, this.overlay, this.fixed, this.hover, this.pivot, this.strokeLayer, this.knifeLayer, this.lineLayer, this.vertexViewLayer);
     this.gizmo = new TransformControls(deps.camera(), deps.input);
     this.gizmo.disconnect();                                   // driven by the editor's own pointer handlers below
     tightenGizmo(this.gizmo);                                  // hit only near its handles, no negative-side handles (`../gizmoPick`)
@@ -800,6 +880,7 @@ export class GeometryEditor {
       // Surface/Collision (the owner, 2026-11-20): the layer holds the faces' surface properties as well as the hull.
       ['collision', 'Surface/Collision', 'Edit the collision with the same tools, and its surfaces: the Property in the Surface section sets what Paint, Sample and Apply change'],
       ['texture', 'Texture', 'Paint textures on the faces: choose a texture, then click or drag over faces (the geometry is not edited here)'],
+      ['vertex', 'Vertex Paint', 'Paint the vertices: their baked colour (the Colour view), or the alpha a texture layer blends over the one under it by (the Alpha view) -- the disc\u2019s own per-vertex RGBA; the geometry is not edited here'],
     ] as const) {
       const b = doc.createElement('button');
       b.type = 'button';
@@ -914,7 +995,7 @@ export class GeometryEditor {
     this.propRows.set('type', typeRow);
     this.toolBar = new PaintToolBar(doc, {
       onTool: (t) => this.setTool(t),
-      onApply: () => (this.textureOn ? this.texturing('apply') : this.applyCollisionType()),
+      onApply: () => (this.vertexOn ? this.vertexApply() : this.textureOn ? this.texturing('apply') : this.applyCollisionType()),
       titles: {
         select: 'Select: pick faces (or objects, edges, vertices) to Apply to; drag to select many (Esc)',
         paint: 'Paint: click or drag over faces to lay the active texture or collision type; Shift+click samples',
@@ -947,6 +1028,8 @@ export class GeometryEditor {
         // Select, Paint, Sample and Apply are the Tool section's (`toolBar`); aligning, scaling, shifting, rotating, fitting
         // and justifying are the Inspector's Texture State and Modify Texture (`textureStateNow`, `modifyTexture`).
       )),
+      (this.vertexGroup = group('Vertex Paint', ...this.vertexToolUi())),
+      (this.blendGroup = group('Blend Layer', ...this.blendLayerUi())),
       (this.displaceGroup = group('Displace',
         this.button('displace', 'Displace', 'Make the selected four-sided faces displacements', () => this.displace()),
         this.button('sculpt', 'Sculpt', 'Click a displacement to raise it (Shift lowers, Ctrl smooths)', () => { this.sculpting = !this.sculpting; this.drawBar(); }),
@@ -962,7 +1045,7 @@ export class GeometryEditor {
     deps.input.addEventListener('pointermove', (e) => this.onPointerMove(e), true);
     deps.input.addEventListener('pointerup', (e) => this.onPointerUp(e), true);
     deps.input.addEventListener('pointerleave', () => { this.hoverAt = null; this.drawHover(); this.drawBlockStart(null); });
-    deps.input.addEventListener('pointercancel', () => { this.press = null; });
+    deps.input.addEventListener('pointercancel', () => { this.press = null; this.endVertexStroke(); });
     // A double-click on an edge selects its loop (Edge mode; every modeller's): the second click picked the
     // edge (alone, or added with Shift), and its loop joins it.
     deps.input.addEventListener('dblclick', (e) => {
@@ -989,6 +1072,7 @@ export class GeometryEditor {
    */
   reset(): void {
     this.setActive(false);
+    this.forgetVertexPaint();
     if (this.drawn) this.deps.onViewSwap(null);
     this.disposeView();
     this.geo = null;
@@ -1173,6 +1257,7 @@ export class GeometryEditor {
     const geo = new BufferGeometry();
     geo.setAttribute('position', new BufferAttribute(Float32Array.from(tri), 3));
     const lines = new Mesh(geo, edgeMaterial());
+    lines.renderOrder = 10;                                    // over the Vertex Paint layer's Colour and Alpha views
     lines.frustumCulled = false;
     lines.renderOrder = 9;
     this.edges.add(lines);
@@ -1779,7 +1864,7 @@ export class GeometryEditor {
    * yaw, roll) and its scale along them. Null outside object selection, or with nothing selected.
    */
   objectTransform(): { name: string; count: number; position: Vec3; rotation: Vec3; scale: Vec3 } | null {
-    if (!this.active || !this.geo || this.sel.mode !== 'object' || this.textureOn) return null;   // the Texture layer moves nothing
+    if (!this.active || !this.geo || this.sel.mode !== 'object' || this.shapeLocked) return null;   // the Texture and Vertex Paint layers move nothing
     const objs = [...this.sel.objects].map((id) => this.objectById(id)).filter((o): o is GeoObject => !!o);
     const first = objs[0];
     const c = first ? selectionCentre(this.geo, this.sel) : null;
@@ -1923,7 +2008,7 @@ export class GeometryEditor {
     // The mode left, what was selected in it let go (the owner, 2026-11-16: "when switching modes on the top bar,
     // deselect whatever we selected in that mode"), as Object mode's own selection is on entering this one.
     if (!on) this.sel = emptySelection(this.sel.mode);
-    if (!on && this.textureOn) { this.setTool('select'); this.textureOn = false; this.collisionUi(); }   // the page's locks follow its onActive
+    if (!on && this.shapeLocked) { this.setTool('select'); this.textureOn = false; this.setVertexOn(false); this.collisionUi(); }   // the page's locks follow its onActive
     if (on) {
       const map = this.deps.map();
       if (!map) { this.deps.say('Geometry editing needs a disc map as the base', true); return; }
@@ -1943,6 +2028,7 @@ export class GeometryEditor {
 
   private open(map: LoadedMap): void {
     this.disposeView();
+    this.forgetVertexPaint();
     this.leaveCollision();
     // The map's geometry as read: its collision as read too, no collision edits carried over (a browser run, 2026-11-15:
     // an undo back to the read map left the last edit standing on the Collision layer, kept here by `leaveCollision`).
@@ -2213,13 +2299,14 @@ export class GeometryEditor {
    * The Layer tabs' turn: the drawn geometry, the collision (`setCollision`), or the Texture layer -- the drawn geometry,
    * painted, not edited (`textureOn`). The selection starts afresh on the Texture layer, the brush down.
    */
-  setLayer(v: 'geometry' | 'collision' | 'texture'): void {
+  setLayer(v: 'geometry' | 'collision' | 'texture' | 'vertex'): void {
     if (!this.geo || !this.active) return;
-    const was = this.textureOn;
+    const was = this.textureOn, wasVertex = this.vertexOn;
     if (this.tool !== 'select') this.setTool('select');        // a layer turned: Select, its default
     if (v !== 'texture' && was) this.textureOn = false;
+    if (v !== 'vertex' && wasVertex) this.setVertexOn(false);
     if (v === 'collision') { this.setCollision(true); if (!this.collisionOn && was) this.textureOn = false; this.collisionUi(); this.deps.onLayer?.(); return; }
-    if (this.collisionOn) this.setCollision(false, v === 'texture');
+    if (this.collisionOn) this.setCollision(false, v === 'texture' || v === 'vertex');
     if (v === 'texture' && !was) {
       if (this.sculpting) this.sculpting = false;
       this.textureOn = true;
@@ -2227,7 +2314,14 @@ export class GeometryEditor {
       this.hoverKey = '';
       this.drawSelection();
       this.deps.say('Texture layer: select faces and Apply the texture, or Paint them (the texture: its button, or the asset browser)');
-    } else if (v === 'geometry' && was) this.deps.say('Geometry layer');
+    } else if (v === 'vertex' && !wasVertex) {
+      if (this.sculpting) this.sculpting = false;
+      this.sel = emptySelection(this.sel.mode);
+      this.hoverKey = '';
+      this.setVertexOn(true);
+      this.drawSelection();
+      this.deps.say(`Vertex Paint layer: ${this.vertexViewWords()}`);
+    } else if (v === 'geometry' && (was || wasVertex)) this.deps.say('Geometry layer');
     this.collisionUi();
     this.drawBar();
     this.deps.onLayer?.();
@@ -2235,6 +2329,8 @@ export class GeometryEditor {
 
   /** The Texture layer on (Geometry mode's): the geometry is painted, not edited, here. */
   isTexturing(): boolean { return this.active && this.textureOn; }
+  /** The Vertex Paint layer on (Geometry mode's): the vertex colours are painted, the geometry not edited, here. */
+  isVertexPainting(): boolean { return this.active && this.vertexOn; }
 
   /**
    * A texture chosen from the asset browser (a tile, or the Texture button's mini browser): the active texture -- what
@@ -2328,28 +2424,32 @@ export class GeometryEditor {
   /** The toolbar for the mode: Surface for collision, Texture and Displace for the drawn geometry. */
   private collisionUi(): void {
     for (const [v, b] of this.layerTabs) {
-      const on = v === 'collision' ? this.collisionOn : v === 'texture' ? this.textureOn && !this.collisionOn : !this.collisionOn && !this.textureOn;
+      const on = v === 'collision' ? this.collisionOn : v === 'texture' ? this.textureOn && !this.collisionOn
+        : v === 'vertex' ? this.vertexOn && !this.collisionOn : !this.collisionOn && !this.shapeLocked;
       b.classList.toggle('is-on', on);
       b.setAttribute('aria-selected', String(on));
     }
     this.layerGroup?.classList.toggle('is-collision', this.collisionOn);
     if (this.surfaceGroup) this.surfaceGroup.hidden = !this.collisionOn;
-    if (!this.collisionOn && !this.textureOn && this.tool !== 'select') { this.endStroke(); this.tool = 'select'; }
+    if (!this.collisionOn && !this.shapeLocked && this.tool !== 'select') { this.endStroke(); this.tool = 'select'; }
     // The Tool section on every layer: Select and Block on the Geometry layer; Paint, Sample and Apply too on the
     // Collision layer; Select, Paint, Sample and Apply on the Texture layer (it makes no shape).
-    if (this.textureOn && this.blockOn) this.setBlockOn(false);
+    if (this.shapeLocked && this.blockOn) this.setBlockOn(false);
     if (this.toolBar) {
-      const paints = this.collisionOn || this.textureOn;
+      const paints = this.collisionOn || this.shapeLocked;
       for (const k of ['paint', 'sample', 'apply']) this.toolBar.setShown(k, paints);
-      this.toolBar.setShown('block', !this.textureOn);
+      this.toolBar.setShown('block', !this.shapeLocked);
     }
     this.paintUi();
     // The Texture section the Texture layer's (the Geometry layer edits shape alone; a tile dropped still textures);
     // Create, Edit and Displace never on it -- the geometry is not edited there.
     if (this.textureGroup) this.textureGroup.hidden = !this.textureOn || this.collisionOn;
-    if (this.displaceGroup) this.displaceGroup.hidden = !DISPLACE_TOOLS_SHOWN || this.collisionOn || this.textureOn;
-    if (this.editGroup) this.editGroup.hidden = this.textureOn;
-    if (this.selectGroup) this.selectGroup.hidden = this.textureOn;
+    if (this.vertexGroup) this.vertexGroup.hidden = !this.vertexOn || this.collisionOn;
+    if (this.blendGroup) this.blendGroup.hidden = !this.vertexOn || this.collisionOn;
+    this.vertexUi();
+    if (this.displaceGroup) this.displaceGroup.hidden = !DISPLACE_TOOLS_SHOWN || this.collisionOn || this.shapeLocked;
+    if (this.editGroup) this.editGroup.hidden = this.shapeLocked;
+    if (this.selectGroup) this.selectGroup.hidden = this.shapeLocked;
     this.applyWorldShown();
   }
 
@@ -2556,7 +2656,7 @@ export class GeometryEditor {
   private setTool(t: PaintTool): void {
     if (this.blockOn) { this.blockOn = false; this.blockCancel(); }   // Select, Paint or Sample chosen: Block off
     if (this.poly) this.polyCancel();                               // and a polygon half-drawn
-    if (!this.collisionOn && !this.textureOn) t = 'select';
+    if (!this.collisionOn && !this.shapeLocked) t = 'select';
     if (t === 'paint' && this.textureOn && !this.textureName) { this.deps.say('Choose a texture first (the Texture button, or the asset browser)', true); t = this.tool; }
     if (t === this.tool) { this.paintUi(); this.drawBar(); return; }   // Select again after Create: the select modes back
     this.endStroke();
@@ -2569,6 +2669,13 @@ export class GeometryEditor {
     this.drawHover();
     this.paintUi();
     this.drawBar();
+    if (this.vertexOn) {
+      const what = this.vbrush.channel === 'alpha' ? `alpha ${this.vbrush.alpha}` : `colour ${this.vbrush.rgb.join(' ')}`;
+      const where = this.sel.objects.size ? ' on the selection alone' : '';
+      if (t === 'paint') this.deps.say(`Paint ${what}${where}: click or drag (radius ${this.vertexRadiusM} m); Ctrl+drag smooths; Shift+click samples; Esc selects`);
+      else if (t === 'sample') this.deps.say(`Sample: click a vertex to take its ${this.vbrush.channel}; Esc selects`);
+      return;
+    }
     const what = this.textureOn ? this.textureName ?? 'the texture' : this.brushLabel();
     if (t === 'paint') this.deps.say(`Paint ${what}: click or drag over faces (${this.sel.mode === 'object' ? 'whole objects' : 'one face at a time'}); Shift+click samples; Esc selects`);
     else if (t === 'sample') this.deps.say(`Sample: click a face to take its ${this.textureOn ? 'texture' : this.surfaceProp === 'type' ? 'collision type' : HULL_COLOUR_BY.find((c) => c.by === this.surfaceProp)?.label.toLowerCase()}; Esc selects`);
@@ -2681,12 +2788,12 @@ export class GeometryEditor {
     this.toolBar?.show(this.blockOn ? 'block' : this.tool);
     // Create's shape always shown beside it (the owner, 2026-11-17: "don't hide the create dropdown when the create button
     // is not active. I want to see the dropdown all the time"): gone with Create's own button on the Texture layer alone.
-    if (this.blockShapeSel) { this.blockShapeSel.hidden = this.textureOn; if (this.textureOn) this.closeShapeMenu?.(); }
-    if (this.createPanel) { const shown = this.active && this.blockOn && !this.textureOn; if (shown && this.createPanel.hidden) this.drawShapeSettings?.(); this.createPanel.hidden = !shown; }
+    if (this.blockShapeSel) { this.blockShapeSel.hidden = this.shapeLocked; if (this.shapeLocked) this.closeShapeMenu?.(); }
+    if (this.createPanel) { const shown = this.active && this.blockOn && !this.shapeLocked; if (shown && this.createPanel.hidden) this.drawShapeSettings?.(); this.createPanel.hidden = !shown; }
     if (this.climbFlagLabel) this.climbFlagLabel.textContent = CLIMB_FLAGS.find((c) => c.flag === this.climbFlag)?.short ?? String(this.climbFlag);
     if (!this.collisionOn) this.closeClimbMenu();
-    if (!this.collisionOn && !this.textureOn) this.showPaintTip(null);
-    this.deps.input.style.cursor = this.blockOn || this.polyOn ? 'crosshair' : this.sampleNow ? sampleCursor() : this.paintOn ? brushCursor(this.textureOn ? HIGHLIGHT : this.brushColour()) : '';
+    if (!this.collisionOn && !this.shapeLocked) this.showPaintTip(null);
+    this.deps.input.style.cursor = this.blockOn || this.polyOn ? 'crosshair' : this.sampleNow ? sampleCursor() : this.paintOn ? brushCursor(this.vertexOn ? this.vertexColourHex() : this.textureOn ? HIGHLIGHT : this.brushColour()) : '';
   }
 
   /** The face under `n` painted the current type, with its twins; whether anything new was painted. */
@@ -2741,6 +2848,7 @@ export class GeometryEditor {
 
   /** A stroke over: one undo step for all it painted (the faces already hold their new words), nothing for none. */
   private endStroke(): void {
+    this.endVertexStroke();
     const st = this.stroke;
     this.stroke = null;
     if (!st || !st.faces) { clearGroup(this.strokeLayer); return; }
@@ -2755,6 +2863,726 @@ export class GeometryEditor {
     this.edit('Paint collision', () => {
       this.deps.say(`${st.faces} face${st.faces === 1 ? '' : 's'} painted ${this.brushLabel()}`);
     }, { selectionTouched: false, shapeKept: true });
+  }
+
+  /* ---------- the Vertex Paint layer (`./vertexPaint`) ---------- */
+
+  /**
+   * The Vertex Paint section: what the layer shows and what it paints, one choice (the owner, 2026-11-28: "when I am in
+   * color mode I can only paint color ... in alpha mode I can only paint alpha ... in shaded mode, I can't paint anything
+   * ... make it more strict so I always see what I am painting"): Shaded, Colour (its brush's swatch), Alpha (its grey);
+   * the blend layer's texture and New Blend Layer; and the brush's panel.
+   */
+  private vertexToolUi(): HTMLElement[] {
+    const doc = this.deps.doc;
+    const tag = (text: string): HTMLSpanElement => { const l = doc.createElement('span'); l.className = 'fx-mode-section__label fx-bar-label'; l.textContent = text; return l; };
+    // Paint: what the brush lays (the owner, 2026-11-28: "make it more obvious if I am painting in color mode vs alpha
+    // mode"), each tab its brush's swatch, the one painting lit gold.
+    const paint = doc.createElement('div');
+    paint.className = 'fx-asset-tabs fx-geo-layer-tabs fx-vertex-paint-tabs';
+    paint.setAttribute('role', 'tablist');
+    paint.setAttribute('aria-label', 'Vertex paint channel');
+    for (const [ch, text, title] of [
+      ['colour', 'Colour', 'Paint Colour: the brush lays the baked RGB (128 the texture as it is) on every face it reaches'],
+      ['alpha', 'Alpha', 'Paint Alpha: the brush lays the alpha a texture layer blends by (0 gone, 128 opaque), on the layer a stroke starts on'],
+    ] as const) {
+      const b = doc.createElement('button');
+      b.type = 'button';
+      b.className = `fx-asset-tab fx-vertex-channel is-${ch}`;
+      b.setAttribute('role', 'tab');
+      b.title = title;
+      const swatch = doc.createElement('span');
+      swatch.className = 'fx-type-swatch';
+      const word = doc.createElement('span');
+      word.textContent = text;
+      b.append(swatch, word);
+      b.addEventListener('click', () => { this.pickVertexChannel(ch); b.blur(); });
+      this.vertexChannelTabs.set(ch, { b, swatch });
+      paint.append(b);
+    }
+    // View: what is seen. Colour and Alpha show the channel they name, and paint it; Shaded shows the game's look.
+    const row = doc.createElement('div');
+    row.className = 'fx-asset-tabs fx-geo-layer-tabs';
+    row.setAttribute('role', 'tablist');
+    row.setAttribute('aria-label', 'Vertex view');
+    for (const v of VERTEX_VIEWS) {
+      const b = doc.createElement('button');
+      b.type = 'button';
+      b.className = 'fx-asset-tab';
+      b.setAttribute('role', 'tab');
+      b.title = v.title;
+      b.textContent = v.label;
+      b.addEventListener('click', () => { this.setVertexView(v.view); b.blur(); });
+      this.vertexViewTabs.set(v.view, b);
+      row.append(b);
+    }
+    this.vertexBrushPanel();
+    return [tag('Paint'), paint, tag('View'), row];
+  }
+
+  /**
+   * The Blend Layer section (the owner, 2026-11-28: "make it it's own section, also make the texture dropdown to the right
+   * of the blend layer ... make it obvious what the blend layer is doing ... easy to use and hard to screw up"): New Blend
+   * Layer, greyed until there are faces to lay it on and a texture to lay (its title says which is missing), then its
+   * texture.
+   */
+  private blendLayerUi(): HTMLElement[] {
+    const doc = this.deps.doc;
+    const layer = this.button('vlayer', 'New Blend Layer', BLEND_LAYER_TITLE, () => this.newBlendLayer());
+    this.blendBtn = layer;
+    // The blend layer's texture (the asset browser's Textures choose it, as the Texture layer's button does).
+    const tex = doc.createElement('button');
+    tex.type = 'button';
+    tex.className = 'fx-tool fx-geo-texture';
+    tex.setAttribute('aria-haspopup', 'dialog');
+    tex.title = 'The texture New Blend Layer lays -- click to choose one from the asset browser\u2019s Textures';
+    const name = doc.createElement('span');
+    name.className = 'fx-geo-texture-name';
+    const caret = doc.createElement('span');
+    caret.className = 'fx-climb-caret';
+    caret.textContent = '\u25be';
+    tex.append(name, caret);
+    tex.addEventListener('click', () => { this.deps.browseTextures?.(tex); tex.blur(); });
+    this.vertexLayerName = name;
+    return [layer, tex];
+  }
+
+  /** The brush's settings in the viewport's lower left, as Create's are (`.fx-create-panel`): shown on the Vertex Paint layer. */
+  private vertexBrushPanel(): void {
+    const doc = this.deps.doc;
+    const panel = doc.createElement('div');
+    panel.className = 'fx-ai-legend fx-create-panel fx-vertex-panel';
+    panel.setAttribute('role', 'group');
+    panel.setAttribute('aria-label', 'Vertex brush');
+    panel.hidden = true;
+    const head = doc.createElement('div');
+    head.className = 'fx-shape-settings-head';
+    const title = doc.createElement('span');
+    title.className = 'fx-vertex-panel-title';
+    title.textContent = 'Painting Colour';
+    this.vertexPanelTitle = title;
+    const reset = doc.createElement('button');
+    reset.type = 'button';
+    reset.className = 'fx-shape-reset';
+    reset.textContent = 'Reset';
+    reset.title = 'The brush back to where it starts: colour 128 (the texture as it is), alpha 0, 2 m, 50 %, smooth';
+    reset.addEventListener('click', () => {
+      Object.assign(this.vbrush, { rgb: [VERTEX_UNITY, VERTEX_UNITY, VERTEX_UNITY], alpha: 0, strength: 0.5, falloff: 'smooth' });
+      this.vertexRadiusM = VERTEX_RADIUS_M;
+      this.vertexBrushChanged();
+      reset.blur();
+    });
+    head.append(title, reset);
+    const row = (label: string, note: string, ...kids: HTMLElement[]): HTMLElement => {
+      const r = doc.createElement('label');
+      r.className = 'fx-tool-popup-row fx-shape-setting';
+      r.title = note;
+      const word = doc.createElement('span');
+      word.textContent = label;
+      const wrap = doc.createElement('span');
+      wrap.className = 'fx-shape-num';
+      wrap.append(...kids);
+      r.append(word, wrap);
+      return r;
+    };
+    const unit = (text = ''): HTMLElement => { const u = doc.createElement('span'); u.className = 'fx-shape-unit'; u.textContent = text; return u; };
+    const colour = doc.createElement('input');
+    colour.type = 'color';
+    colour.className = 'fx-vertex-colour';
+    colour.setAttribute('aria-label', 'Colour');
+    colour.addEventListener('input', () => {
+      const v = parseInt(colour.value.slice(1), 16);
+      if (!Number.isFinite(v)) return;
+      this.vbrush.rgb = [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+      this.vertexBrushChanged();
+    });
+    const bytes = unit();
+    const unity = doc.createElement('button');
+    unity.type = 'button';
+    unity.className = 'fx-shape-reset';
+    unity.textContent = '128';
+    unity.title = 'Unity: 128 128 128, the texture drawn as it is (the PS2’s 1.0)';
+    unity.addEventListener('click', (e) => { e.preventDefault(); this.vbrush.rgb = [VERTEX_UNITY, VERTEX_UNITY, VERTEX_UNITY]; this.vertexBrushChanged(); unity.blur(); });
+    const colourRow = row('Colour', `The baked RGB the brush lays, the disc’s bytes: 128 the texture as it is, below darker, above brighter (to ${RGB_BYTE_MAX}: the GS clamps the product, not the vertex)`, colour, bytes, unity);
+    const alpha = doc.createElement('input');
+    alpha.type = 'range';
+    alpha.min = '0'; alpha.max = String(ALPHA_BYTE_MAX); alpha.step = '1';
+    alpha.setAttribute('aria-label', 'Alpha');
+    const alphaNum = unit();
+    alpha.addEventListener('input', () => { this.vbrush.alpha = Number(alpha.value); this.vertexBrushChanged(); });
+    const alphaRow = row('Alpha', `The alpha the brush lays: 0 the layer gone, ${ALPHA_BYTE_MAX} opaque (the read clamps it at unity: no more opaque than opaque)`, alpha, alphaNum);
+    // The radius a slider (the owner, 2026-11-28), on a log scale: as fine at 0.1 m as at 50 m.
+    const radius = doc.createElement('input');
+    radius.type = 'range';
+    radius.min = '0'; radius.max = String(RADIUS_SLIDER_STEPS); radius.step = '1';
+    radius.setAttribute('aria-label', 'Radius');
+    const radiusNum = unit();
+    radius.addEventListener('input', () => { this.vertexRadiusM = radiusOfSlider(Number(radius.value)); this.vertexBrushChanged(); });
+    const strength = doc.createElement('input');
+    strength.type = 'range';
+    strength.min = '1'; strength.max = '100'; strength.step = '1';
+    strength.setAttribute('aria-label', 'Strength');
+    const strengthNum = unit();
+    strength.addEventListener('input', () => { this.vbrush.strength = Number(strength.value) / 100; this.vertexBrushChanged(); });
+    const falloff = doc.createElement('select');
+    falloff.className = 'fx-select';
+    falloff.setAttribute('aria-label', 'Falloff');
+    for (const f of VERTEX_FALLOFFS) { const o = doc.createElement('option'); o.value = f.value; o.textContent = f.label; falloff.append(o); }
+    falloff.addEventListener('change', () => { this.vbrush.falloff = falloff.value as VertexFalloff; this.vertexBrushChanged(); falloff.blur(); });
+    const alphaNote = doc.createElement('div');
+    alphaNote.className = 'fx-tool-popup-note fx-vertex-alpha-note';
+    alphaNote.textContent = 'Paints blend layers only: 128 shows the layer, 0 shows what lies under it again.';
+    this.alphaNote = alphaNote;
+    panel.append(head, colourRow, alphaRow, alphaNote,
+      row('Radius', 'How far the brush reaches round the point under it, in metres (every vertex within it is painted, by the falloff)', radius, radiusNum),
+      row('Strength', 'How far one dab moves a vertex toward the brush at its centre (the falloff takes it down to 0 at the radius)', strength, strengthNum),
+      row('Falloff', 'How the brush fades from its centre to its radius: Smooth, Linear, or Constant (all of it at full)', falloff));
+    (this.deps.legendHost?.() ?? this.deps.statusHost).append(panel);
+    this.vertexPanel = panel;
+    this.vertexFields = { colour, bytes, alpha, alphaNum, radius, radiusNum, strength, strengthNum, falloff, colourRow, alphaRow };
+    this.vertexUi();
+  }
+
+  /** The brush changed in its panel: the panel, the tabs, the cursor and the ring drawn as it now is. */
+  private vertexBrushChanged(): void {
+    this.vertexUi();
+    this.paintUi();
+    this.hoverKey = '';
+    this.drawHover();
+  }
+
+  /** The Vertex Paint layer on or off: its stroke ended, its views drawn or let go. */
+  private setVertexOn(on: boolean): void {
+    if (on === this.vertexOn) return;
+    if (!on) { this.endVertexStroke(); this.showPaintTip(null); }
+    this.vertexOn = on;
+    this.drawVertexView();
+    this.vertexUi();
+  }
+
+  /** The Vertex Paint tabs, panel and texture as the brush stands. */
+  private vertexUi(): void {
+    const b = this.vbrush;
+    for (const [ch, t] of this.vertexChannelTabs) {
+      const on = ch === b.channel;
+      t.b.classList.toggle('is-on', on);
+      t.b.setAttribute('aria-selected', String(on));
+      t.swatch.style.background = hexOf(ch === 'colour' ? bytesHex(b.rgb) : this.alphaHex(b.alpha));
+    }
+    for (const [v, t] of this.vertexViewTabs) { const on = v === this.vertexView; t.classList.toggle('is-on', on); t.setAttribute('aria-selected', String(on)); }
+    if (this.vertexPanel) {
+      this.vertexPanel.hidden = !(this.active && this.vertexOn && !this.collisionOn);
+      this.vertexPanel.classList.toggle('is-colour', b.channel === 'colour');
+      this.vertexPanel.classList.toggle('is-alpha', b.channel === 'alpha');
+    }
+    if (this.vertexPanelTitle) this.vertexPanelTitle.textContent = b.channel === 'colour' ? 'Painting Colour' : 'Painting Alpha';
+    if (this.vertexLayerName) this.vertexLayerName.textContent = this.textureName ?? 'No texture';
+    if (this.blendBtn) {
+      const why = !this.textureName ? 'choose its texture first (on its right)'
+        : !this.selectedFaceSets().length ? 'select the faces it lies on first (Face mode), or objects' : null;
+      this.blendBtn.disabled = why !== null;
+      this.blendBtn.title = why ? `${BLEND_LAYER_TITLE} -- ${why}` : BLEND_LAYER_TITLE;
+    }
+    if (this.alphaNote) this.alphaNote.hidden = b.channel !== 'alpha';
+    const f = this.vertexFields;
+    if (!f) return;
+    f.colour.value = `#${bytesHex(b.rgb).toString(16).padStart(6, '0')}`;
+    f.bytes.textContent = b.rgb.join(' ');
+    f.alpha.value = String(b.alpha);
+    f.alphaNum.textContent = String(b.alpha);
+    f.radius.value = String(sliderOfRadius(this.vertexRadiusM));
+    f.radiusNum.textContent = `${this.vertexRadiusM < 10 ? this.vertexRadiusM.toFixed(1) : Math.round(this.vertexRadiusM)} m`;
+    f.strength.value = String(Math.round(b.strength * 100));
+    f.strengthNum.textContent = `${Math.round(b.strength * 100)} %`;
+    f.falloff.value = b.falloff;
+    // The channel's own value alone (the owner, 2026-11-28: "in color mode, I can only change the color").
+    f.colourRow.hidden = b.channel !== 'colour';
+    f.alphaRow.hidden = b.channel !== 'alpha';
+  }
+
+  /** An alpha byte as the grey the Alpha view draws it (white opaque). */
+  private alphaHex(alpha: number): number {
+    const g = Math.round((Math.min(ALPHA_BYTE_MAX, alpha) / ALPHA_BYTE_MAX) * 255);
+    return bytesHex([g, g, g]);
+  }
+  /** The brush's colour on screen: its RGB, or its alpha's grey. */
+  private vertexColourHex(): number { return this.vbrush.channel === 'colour' ? bytesHex(this.vbrush.rgb) : this.alphaHex(this.vbrush.alpha); }
+  /** What the brush lays, in words. */
+  private vertexWhat(): string { return this.vbrush.channel === 'colour' ? `colour ${this.vbrush.rgb.join(' ')}` : `alpha ${this.vbrush.alpha}`; }
+  /** The brush's radius in map units. */
+  private vertexRadius(): number { return this.vertexRadiusM / (this.forMap?.metersPerUnit ?? 1); }
+
+  /** The layer's words for what its view shows and paints. */
+  private vertexViewWords(): string {
+    const what = this.vbrush.channel === 'colour'
+      ? `Painting COLOUR -- the baked RGB, ${this.vbrush.rgb.join(' ')} (128 the texture as it is), on every face the brush reaches`
+      : `Painting ALPHA -- ${this.vbrush.alpha} (0 gone, 128 opaque), on the layer a stroke starts on (a blend layer first)`;
+    return `${VERTEX_VIEWS.find((x) => x.view === this.vertexView)?.label ?? ''} view. ${what}`;
+  }
+
+  /**
+   * The view chosen (the owner, 2026-11-28: "actually allow vertex painting in shaded mode"): Colour and Alpha show the
+   * channel they name and paint it (`vbrush.channel` follows them); Shaded shows the game's look and paints the channel
+   * chosen in the Paint tabs.
+   */
+  private setVertexView(v: VertexView): void {
+    this.vertexView = v;
+    if (v !== 'shaded') this.vbrush.channel = v;
+    this.drawVertexView();
+    this.vertexBrushChanged();
+    this.deps.say(this.vertexViewWords());
+  }
+
+  /**
+   * The Paint tabs: the channel the brush lays. In the Colour or Alpha view the view follows it, so what is painted is
+   * what is seen; in Shaded the view stays.
+   */
+  private pickVertexChannel(ch: VertexChannel): void {
+    this.vbrush.channel = ch;
+    if (this.vertexView !== 'shaded' && this.vertexView !== ch) { this.vertexView = ch; this.drawVertexView(); }
+    this.vertexBrushChanged();
+    this.deps.say(this.vertexViewWords());
+  }
+
+  /**
+   * What the brush may paint (the owner, 2026-11-28: "When I select geometry, I can only paint on that geometry"): by
+   * selected object, its faces (Object mode: all; Face mode: those selected) or, in Point and Edge mode, the points
+   * selected; null with nothing selected -- every face under the brush.
+   */
+  private vertexScope(): Map<string, { faces: Set<number> | null; verts: Set<number> | null }> | null {
+    if (!this.sel.objects.size) return null;
+    const out = new Map<string, { faces: Set<number> | null; verts: Set<number> | null }>();
+    const mode = this.sel.mode;
+    for (const id of this.sel.objects) {
+      const items = this.sel.items.get(id);
+      if (mode === 'object') { out.set(id, { faces: null, verts: null }); continue; }
+      if (mode === 'face') { out.set(id, { faces: new Set([...(items ?? [])] as number[]), verts: null }); continue; }
+      const verts = new Set<number>();
+      for (const it of items ?? []) {
+        if (mode === 'point') verts.add(it as number);
+        else for (const v of edgeOfKey(it as string)) verts.add(v);
+      }
+      out.set(id, { faces: null, verts });
+    }
+    return out;
+  }
+
+  /** The faces by object for the brush and the views, read off the geometry now (another geometry: read again). */
+  private faceIndex(): ObjectFaceIndex | null {
+    const g = this.geo;
+    if (!g) return null;
+    if (!this.vpIndex || this.vpIndexGeo !== g) { this.vpIndex = ObjectFaceIndex.build(g, this.isHidden); this.vpIndexGeo = g; }
+    return this.vpIndex;
+  }
+
+  /**
+   * Everything vertex paint read off the geometry let go (a new base, a map opened: the old map's faces must never be
+   * drawn or painted over the new one): the stroke, the face index, the live slots and their draws, the views' meshes.
+   */
+  private forgetVertexPaint(): void {
+    this.vstroke = null;
+    this.vpIndex = null;
+    this.vpIndexGeo = null;
+    this.vpSlots = null;
+    this.sources = new Map();
+    clearGroup(this.vertexViewLayer);
+    this.vertexViewMeshes.clear();
+  }
+
+  /** A face's texture (its draw style's), null for none. */
+  private textureOf(o: GeoObject, f: number): string | null {
+    const face = o.mesh.faces[f];
+    return (face && o.mesh.styles[face.style]?.style.textureName) || null;
+  }
+
+  /**
+   * The face the brush is over at `n`, and every face lying there with it (`PickIndex.pickLayers`: a terrain's layers
+   * share their points): the hit is a blending layer's where one lies there (the layer drawn over the others), else
+   * the nearest face.
+   */
+  private vertexHitAt(n: Vector2): { hit: Hit; layers: Hit[] } | null {
+    if (!this.geo) return null;
+    const ray = this.rayAt(n, this.deps.camera());
+    const layers = this.index ? this.index.pickLayers(ray, VERTEX_LAYER_EPS) : [];
+    const first = layers[0] ?? pickFace(this.geo, ray, this.index);
+    if (!first) return null;
+    const order = new Map(this.geo.objects.map((o, i) => [o, i] as const));
+    const hit = layers.find((h) => faceBlends(h.object.mesh, h.face))
+      ?? (layers.length > 1 ? [...layers].sort((a, b) => (order.get(b.object) ?? 0) - (order.get(a.object) ?? 0))[0]! : first);
+    return { hit, layers: layers.length ? layers : [first] };
+  }
+
+  /**
+   * Whether the face under the brush is a blend layer the alpha may paint: it blends already (a corner below unity -- the
+   * disc's terrain layers, a sky's rim), or another face of another texture lies there under it (a layer painted solid).
+   */
+  private isBlendLayer(at: { hit: Hit; layers: Hit[] }): boolean {
+    if (faceBlends(at.hit.object.mesh, at.hit.face)) return true;
+    const mine = this.textureOf(at.hit.object, at.hit.face);
+    return at.layers.some((h) => h !== at.hit && this.textureOf(h.object, h.face) !== mine);
+  }
+
+  /** The corners a dab at `centre` reaches: on every face (`layer` undefined), or on faces wearing `layer` alone. */
+  private vertexReach(centre: readonly number[], layer: string | null | undefined): { o: GeoObject; hits: CornerWeight[] }[] {
+    const index = this.faceIndex();
+    if (!index) return [];
+    const r = this.vertexRadius();
+    const scope = this.vertexScope();
+    const out: { o: GeoObject; hits: CornerWeight[] }[] = [];
+    for (const { object: o, faces } of index.near(centre, r)) {
+      const sc = scope ? scope.get(o.id) : null;
+      if (scope && !sc) continue;                              // the selection's objects alone
+      const m = o.mesh;
+      let fs = sc?.faces ? faces.filter((f) => sc.faces!.has(f)) : faces;
+      if (layer !== undefined) fs = fs.filter((f) => { const face = m.faces[f]; return !!face && ((m.styles[face.style]?.style.textureName) || null) === layer; });
+      let hits = cornersInBrush(m, fs, centre, r, this.vbrush.falloff);
+      if (sc?.verts) hits = hits.filter((h) => sc.verts!.has(m.cVert[h.corner]!));
+      if (hits.length) out.push({ o, hits });
+    }
+    return out;
+  }
+
+  /** Each corner's drawn vertex in the view: its part and its index there (`sources`, one draw a corner). */
+  private vertexSlots(): Map<EditMesh, { parts: LoadedMesh[]; part: Int32Array; vertex: Int32Array }> {
+    if (this.vpSlots) return this.vpSlots;
+    const out = new Map<EditMesh, { parts: LoadedMesh[]; part: Int32Array; vertex: Int32Array }>();
+    for (const [part, src] of this.sources) {
+      let s = out.get(src.mesh);
+      if (!s) {
+        const n = src.mesh.cVert.length;
+        s = { parts: [], part: new Int32Array(n).fill(-1), vertex: new Int32Array(n) };
+        out.set(src.mesh, s);
+      }
+      const pi = s.parts.push(part) - 1;
+      const slots = s;
+      src.corners.forEach((c, i) => { if (c >= 0 && c < slots.part.length) { slots.part[c] = pi; slots.vertex[c] = i; } });
+    }
+    this.vpSlots = out;
+    return out;
+  }
+
+  /** A stroke starts: the layer it paints read off the face it starts on (the alpha's), its first dab laid. */
+  private beginVertexStroke(e: PointerEvent, n: Vector2): void {
+    this.vstroke = {
+      pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY, smooth: e.ctrlKey || e.metaKey, layer: undefined, locked: false,
+      corners: 0, parts: new Set(), objects: new Set(), queued: false, refused: false,
+    };
+    this.dabVertexAt(n);
+    try { this.deps.input.setPointerCapture(e.pointerId); } catch { /* the release still arrives over the viewport */ }
+  }
+
+  /** A dab where the pointer is at `n`: the corners within the radius moved toward the brush (or smoothed). */
+  private dabVertexAt(n: Vector2): void {
+    const vs = this.vstroke;
+    if (!vs) return;
+    const at = this.vertexHitAt(n);
+    if (!at) return;
+    if (vs.refused) return;
+    if (!vs.locked) {
+      // The alpha paints a blend layer alone (the owner, 2026-11-28: "hard to screw up"): on a face with nothing under it
+      // to blend over, it would only open a hole in the ground.
+      if (this.vbrush.channel === 'alpha' && !this.isBlendLayer(at)) {
+        vs.refused = true;
+        this.deps.say('Alpha paints blend layers only, and nothing lies under this face to blend over: select faces and make one with New Blend Layer', true);
+        return;
+      }
+      // The stroke's layer, kept to its end: the alpha the face it starts on wears (a layer's), the colour every face.
+      vs.layer = this.vbrush.channel === 'alpha' ? this.textureOf(at.hit.object, at.hit.face) : undefined;
+      vs.locked = true;
+    }
+    const brush: VertexBrush = { ...this.vbrush, rgb: [...this.vbrush.rgb], radius: this.vertexRadius() };
+    const slots = this.vertexSlots();
+    for (const { o, hits } of this.vertexReach(at.hit.at, vs.layer)) {
+      const changed = dabCorners(o.mesh, hits, brush, vs.smooth ? 'smooth' : 'paint');
+      if (!changed.length) continue;
+      vs.corners += changed.length;
+      vs.objects.add(o.id);
+      // The view's drawn colours carry the new bake at once (lit again where the engine lights: `WorldView.recolour`).
+      const s = slots.get(o.mesh);
+      if (!s) continue;
+      for (const c of changed) {
+        const p = s.part[c]!;
+        if (p < 0) continue;                                   // a displaced face's grid: drawn at the stroke's end
+        const part = s.parts[p]!, i = s.vertex[c]!;
+        for (let k = 0; k < 4; k++) part.colors[i * 4 + k] = o.mesh.cColor[c * 4 + k]!;
+        vs.parts.add(part);
+      }
+    }
+    if (vs.queued || (!vs.parts.size && !vs.objects.size)) return;
+    vs.queued = true;
+    requestAnimationFrame(() => {
+      vs.queued = false;
+      this.drawn?.recolour(vs.parts);
+      vs.parts.clear();
+      this.recolourVertexView(vs.objects);
+      vs.objects.clear();
+    });
+  }
+
+  /** A stroke over: one undo step for all it changed (the corners hold their new bytes already), nothing for none. */
+  private endVertexStroke(): void {
+    const vs = this.vstroke;
+    this.vstroke = null;
+    if (!vs || !vs.corners) return;
+    const what = vs.smooth ? 'Smooth vertex colours' : this.vbrush.channel === 'alpha' ? 'Paint vertex alpha' : 'Paint vertex colour';
+    this.edit(what, () => {
+      this.deps.say(`${what}: ${vs.corners} vertex change${vs.corners === 1 ? '' : 's'}${vs.layer !== undefined ? ` on ${vs.layer ?? 'untextured faces'}` : ''}`);
+    }, { selectionTouched: false, shapeKept: true });
+  }
+
+  /** The selected corners: every corner of the selected objects, faces, or of the faces at the selected points or edges. */
+  private vertexSelectionCorners(): { o: GeoObject; corners: number[] }[] {
+    const out: { o: GeoObject; corners: number[] }[] = [];
+    for (const id of this.sel.objects) {
+      const o = this.objectById(id);
+      if (!o) continue;
+      const m = o.mesh, items = this.sel.items.get(id);
+      const corners = new Set<number>();
+      if (this.sel.mode === 'object' || this.sel.mode === 'face') {
+        const faces = this.sel.mode === 'object' ? objectFaces(o) : [...(items ?? [])] as number[];
+        for (const f of faces) for (const c of m.faces[f]?.corners ?? []) corners.add(c);
+      } else {
+        const verts = new Set<number>();
+        for (const it of items ?? []) {
+          if (this.sel.mode === 'point') verts.add(it as number);
+          else for (const v of edgeOfKey(it as string)) verts.add(v);
+        }
+        for (const f of objectFaces(o)) for (const c of m.faces[f]!.corners) if (verts.has(m.cVert[c]!)) corners.add(c);
+      }
+      if (corners.size) out.push({ o, corners: [...corners] });
+    }
+    return out;
+  }
+
+  /** Apply on the Vertex Paint layer: the brush's channel laid on the selection's corners exactly, one edit. */
+  private vertexApply(): void {
+    if (!this.geo) return;
+    const sets = this.vertexSelectionCorners();
+    if (!sets.length) { this.deps.say('Select objects, faces, edges or vertices first, to Apply the brush to', true); return; }
+    this.edit(this.vbrush.channel === 'alpha' ? 'Set vertex alpha' : 'Set vertex colour', () => {
+      let n = 0;
+      for (const { o, corners } of sets) n += fillCorners(o.mesh, corners, this.vbrush).length;
+      if (!n) { this.deps.say(`The selection is ${this.vertexWhat()} already`); return false; }
+      this.deps.say(`${n} vertex corner${n === 1 ? '' : 's'} set ${this.vertexWhat()}`);
+      return true;
+    }, { shapeKept: true });
+  }
+
+  /** Sample on the Vertex Paint layer: the nearest vertex's colour or alpha (the channel's) as the brush's. */
+  private sampleVertex(n: Vector2): boolean {
+    const at = this.vertexHitAt(n);
+    if (!at) { this.deps.say('Sample: no face there', true); return false; }
+    const m = at.hit.object.mesh;
+    const c = nearestCorner(m, at.hit.face, at.hit.at);
+    if (c === null) return false;
+    const b = cornerBytes(m, c);
+    if (this.vbrush.channel === 'colour') this.vbrush.rgb = [b[0], b[1], b[2]]; else this.vbrush.alpha = b[3];
+    this.vertexBrushChanged();
+    this.deps.say(`Sampled ${this.vertexWhat()}${this.vbrush.channel === 'alpha' ? ` (${this.textureOf(at.hit.object, at.hit.face) ?? 'untextured'})` : ''}`);
+    return true;
+  }
+
+  /**
+   * New Blend Layer: each selected set of faces copied as an object of its own on the same points (`facesCopy`), in the
+   * texture chosen (laid as Apply lays it, kept where the old one lay), every corner's alpha 0 -- a layer drawn over the
+   * faces it lies on, blended by the alpha painted into it, as the disc's terrain layers are (`materialSpec`'s
+   * `vertexAlpha`). No hull of its own (no `solid`): the collision is the faces' under it, as it was.
+   */
+  private newBlendLayer(): void {
+    const g = this.geo;
+    if (!g) return;
+    const name = this.textureName;
+    if (!name) { this.deps.say('Choose the layer’s texture first (its button, or the asset browser’s Textures)', true); return; }
+    const sets = this.selectedFaceSets();
+    if (!sets.length) { this.deps.say('Select the faces the layer lies on (Face mode), or objects', true); return; }
+    // A layer of the texture the faces already wear blends nothing into them.
+    if (sets.every(({ o, faces: fs }) => fs.every((f) => this.textureOf(o, f) === name))) {
+      this.deps.say(`The faces already wear ${name}: choose another texture for the layer (on its right)`, true);
+      return;
+    }
+    let faces = 0;
+    let made = false;
+    this.edit('New blend layer', () => {
+      const madeObjects: GeoObject[] = [];
+      for (const { o, faces: fs } of sets) {
+        const got = facesCopy(g, o, fs, `${name} blend layer`);
+        if (!got) continue;
+        const { solid: _solid, ...copy } = got;                // no hull: the layer is drawn, not stood on
+        const m = copy.mesh;
+        const all = liveFaces(m);
+        applyTexture(m, all, name, this.size, { align: 'keep', scaleTexel: this.scaleTexel() });
+        for (let c = 0; c * 4 < m.cColor.length; c++) m.cColor[c * 4 + 3] = 0;
+        madeObjects.push(addObject(g, copy));
+        faces += all.length;
+      }
+      if (!madeObjects.length) return false;
+      // The new layer selected: the brush paints it and nothing else. Shaded, so the texture is seen coming in where
+      // it is painted; the Alpha at 128, which shows it.
+      this.sel = this.madeSelection(madeObjects.map((p) => ({ o: p, faces: objectFaces(p) })));
+      this.vertexView = 'shaded';
+      this.vbrush.channel = 'alpha';
+      this.vbrush.alpha = ALPHA_BYTE_MAX;
+      made = true;
+      return true;
+    });
+    if (!made) return;
+    this.drawVertexView();
+    this.setTool('paint');                                     // the owner, 2026-11-28: straight to painting it in
+    this.collisionUi();
+    this.vertexBrushChanged();
+    this.deps.say(`Blend layer made: ${name} over ${faces} face${faces === 1 ? '' : 's'}, hidden for now. Paint where it should show (Alpha 128); paint 0 to hide it again. Only this layer is painted while it is selected`);
+  }
+
+  /**
+   * The brush under the pointer while painting or sampling: a ring on the surface at the radius (and one where the
+   * falloff is half), the vertices it reaches marked, strong to weak; the tip the vertex's bytes and what a dab lays.
+   */
+  private drawVertexHover(at: { x: number; y: number }): void {
+    const found = this.vertexHitAt(new Vector2(at.x, at.y));
+    if (!found) { this.showPaintTip(null); if (this.hoverKey) { this.hoverKey = ''; this.clearHover(); } return; }
+    const { hit, layers } = found;
+    const m = hit.object.mesh;
+    const c = nearestCorner(m, hit.face, hit.at);
+    const bytes = c === null ? null : cornerBytes(m, c);
+    const tex = this.textureOf(hit.object, hit.face);
+    const kinds = new Set(layers.map((h) => this.textureOf(h.object, h.face)));
+    const where = this.vbrush.channel === 'alpha' ? ` · ${tex ?? 'untextured'}${kinds.size > 1 ? ` (top of ${kinds.size} layers)` : ''}` : '';
+    const now = bytes ? (this.vbrush.channel === 'colour' ? `RGB ${bytes[0]} ${bytes[1]} ${bytes[2]}` : `Alpha ${bytes[3]}`) : '';
+    if (this.sampleNow) this.showPaintTip(`Sample: ${now}${where}`, this.vbrush.channel);
+    else {
+      const to = this.vbrush.channel === 'colour' ? this.vbrush.rgb.join(' ') : String(this.vbrush.alpha);
+      // The alpha over a face that is no blend layer: said before the press, which would paint nothing there.
+      if (this.vbrush.channel === 'alpha' && !this.isBlendLayer(found)) this.showPaintTip(`No blend layer here${where} -- make one with New Blend Layer`, 'alpha');
+      else this.showPaintTip(`${now} → ${this.vstroke?.smooth ? 'smooth' : to}${where}${this.sel.objects.size ? ' · selection only' : ''}`, this.vbrush.channel);
+    }
+    const r = this.vertexRadius();
+    const key = `v:${hit.object.id}:${hit.face}:${hit.at.map((x) => x.toFixed(2)).join(',')}:${r}:${this.vbrush.channel}:${this.vbrush.falloff}:${this.sampleNow}:${this.vertexColourHex()}`;
+    if (key === this.hoverKey) return;
+    this.hoverKey = key;
+    this.clearHover();
+    if (this.sampleNow) {
+      if (c !== null) this.hover.add(this.handles(vertPos(m, m.cVert[c]!), HANDLE_PX + 6, HOVER, false));
+      return;
+    }
+    // The ring in the face's plane, turned to face the eye, lifted off the surface a little.
+    const cam = this.deps.camera();
+    let nrm = normalize(faceNormal(m, hit.face));
+    const eye = cam.getWorldPosition(new Vector3());
+    if (dot(nrm, sub([eye.x, eye.y, eye.z], hit.at)) < 0) nrm = scale(nrm, -1);
+    const side = Math.abs(nrm[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    const u = normalize(cross(nrm, side)), w = cross(nrm, u);
+    const centre = add(hit.at, scale(nrm, Math.max(0.02, r * 0.01)));
+    const ring = (radius: number): number[] => {
+      const out: number[] = [];
+      for (let i = 0; i < VERTEX_RING_SEGMENTS; i++) {
+        const a0 = (i / VERTEX_RING_SEGMENTS) * Math.PI * 2, a1 = ((i + 1) / VERTEX_RING_SEGMENTS) * Math.PI * 2;
+        out.push(...add(centre, add(scale(u, Math.cos(a0) * radius), scale(w, Math.sin(a0) * radius))));
+        out.push(...add(centre, add(scale(u, Math.cos(a1) * radius), scale(w, Math.sin(a1) * radius))));
+      }
+      return out;
+    };
+    const colour = this.vertexColourHex();
+    const outer = ring(r);
+    this.hover.add(this.thickLines(outer, 0x000000, OUTLINE_PX + 2, false, 0.6));  // a dark edge: a dark brush still shows
+    if (this.vbrush.channel === 'colour') this.hover.add(this.thickLines(outer, colour, OUTLINE_PX + 1, false, 1));
+    else {
+      // Alpha: dashes of white and of the alpha's grey, every other segment -- never mistaken for a colour.
+      const even: number[] = [], odd: number[] = [];
+      for (let i = 0; i < outer.length / 6; i++) (Math.floor(i / 4) % 2 ? odd : even).push(...outer.slice(i * 6, i * 6 + 6));
+      this.hover.add(this.thickLines(even, 0xffffff, OUTLINE_PX + 1, false, 1));
+      this.hover.add(this.thickLines(odd, colour, OUTLINE_PX + 1, false, 1));
+    }
+    if (this.vbrush.falloff !== 'constant') this.hover.add(this.thickLines(ring(r * 0.5), colour, 1, false, 0.6));
+    // The vertices a click reaches, the near half bigger (the alpha's: its layer's alone).
+    const layer = this.vbrush.channel === 'alpha' ? tex : undefined;
+    const strong: number[] = [], weak: number[] = [];
+    let count = 0;
+    for (const { o, hits } of this.vertexReach(hit.at, layer)) {
+      for (const h of hits) {
+        if (count++ >= VERTEX_DOTS_MAX) break;
+        (h.weight >= 0.5 ? strong : weak).push(...vertPos(o.mesh, o.mesh.cVert[h.corner]!));
+      }
+    }
+    if (strong.length) this.hover.add(this.handles(strong, HANDLE_PX - 2, colour, true));
+    if (weak.length) this.hover.add(this.handles(weak, HANDLE_PX - 4, colour, true));
+  }
+
+  /** A vertex view's colours from the corners' (`cColor`): the bytes as they are (Colour), or the alpha's grey (Alpha). */
+  private vertexViewColours(src: Float32Array, blend: boolean, out: Float32Array): void {
+    const colour = this.vertexView === 'colour';
+    for (let i = 0; i * 4 < src.length; i++) {
+      const a = Math.min(1, src[i * 4 + 3]!);
+      if (colour) {
+        for (let k = 0; k < 3; k++) out[i * 4 + k] = Math.min(1, (src[i * 4 + k]! * VERTEX_UNITY) / 255);
+        out[i * 4 + 3] = blend ? a : 1;
+      } else {
+        out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = a;
+        out[i * 4 + 3] = 1;
+      }
+    }
+  }
+
+  /**
+   * The Colour and Alpha views (a browser adaptation): each shown object's faces drawn over the world in their vertex
+   * colours alone, or their alpha's grey -- its blending faces drawn after its solid ones, so a blend layer shows over the
+   * layer it lies on (in Colour by its alpha, as the GS blends it). Shaded draws nothing: the world as it is.
+   */
+  private drawVertexView(): void {
+    clearGroup(this.vertexViewLayer);
+    this.vertexViewMeshes.clear();
+    const g = this.geo;
+    if (!this.active || !this.vertexOn || this.collisionOn || this.vertexView === 'shaded' || !g) return;
+    for (const { object: o, faces } of this.faceIndex()?.entries ?? []) {
+      const { solid, blend } = vertexViewParts(o.mesh, faces, displacementGrid);
+      const parts: { mesh: Mesh; corners: Int32Array; blend: boolean }[] = [];
+      for (const [part, isBlend] of [[solid, false], [blend, true]] as const) {
+        if (!part) continue;
+        const geom = new BufferGeometry();
+        geom.setAttribute('position', new BufferAttribute(part.positions, 3));
+        const colours = new Float32Array(part.colors.length);
+        this.vertexViewColours(part.colors, isBlend, colours);
+        geom.setAttribute('color', new BufferAttribute(colours, 4));
+        geom.userData['source'] = part.colors;                 // the colours a displaced vertex keeps (it names no corner)
+        const mat = new MeshBasicNodeMaterial();
+        mat.colorNode = attribute('color', 'vec4');
+        mat.side = DoubleSide;
+        // In three's transparent list, so after every world draw (the world draws in the opaque list by the engine's walk,
+        // `renderOrder` up to thousands: a draw walked later painted its texture over the view -- Blizzard, 2-28); no depth
+        // written, tested against the world's, the wireframe (10) and the hover (11+) over it.
+        mat.transparent = true;
+        mat.depthWrite = false;
+        mat.polygonOffset = true;
+        mat.polygonOffsetFactor = isBlend ? -2 : -1;
+        mat.polygonOffsetUnits = isBlend ? -2 : -1;
+        const mesh = new Mesh(geom, mat);
+        mesh.renderOrder = isBlend ? 6 : 5;
+        mesh.frustumCulled = false;
+        this.vertexViewLayer.add(mesh);
+        parts.push({ mesh, corners: part.corners, blend: isBlend });
+      }
+      if (parts.length) this.vertexViewMeshes.set(o.id, { o, parts });
+    }
+  }
+
+  /** The views' colours of `ids` read again off their corners (a stroke's frame). */
+  private recolourVertexView(ids: ReadonlySet<string>): void {
+    if (this.vertexView === 'shaded') return;
+    for (const id of ids) {
+      const e = this.vertexViewMeshes.get(id);
+      if (!e) continue;
+      const m = e.o.mesh;
+      for (const p of e.parts) {
+        const attr = p.mesh.geometry.getAttribute('color') as BufferAttribute;
+        const src = (p.mesh.geometry.userData['source'] as Float32Array);
+        for (let i = 0; i < p.corners.length; i++) {
+          const c = p.corners[i]!;
+          if (c < 0) continue;
+          for (let k = 0; k < 4; k++) src[i * 4 + k] = m.cColor[c * 4 + k]!;
+        }
+        this.vertexViewColours(src, p.blend, attr.array as Float32Array);
+        attr.needsUpdate = true;
+      }
+    }
   }
 
   /** How long the last rebuild took (ms): for a probe of the cost, not shown. */
@@ -2805,6 +3633,8 @@ export class GeometryEditor {
     const dg = this.drawGeometry;
     if (!this.geo || !dg || !map) return;
     this.sources = new Map();
+    this.vpIndex = null;                                       // the brush's reach and live slots read again off this drawing
+    this.vpSlots = null;
     // The quick hide is the view's alone: the draws Play and the save read (`editedMap`) keep every object; the view's
     // own draws (and the sources its live drag reads) leave the quick-hidden out.
     const quick = this.quickHidden.size > 0;
@@ -2821,6 +3651,7 @@ export class GeometryEditor {
     this.deps.scene.add(v.group);
     this.deps.baseWorldShown(false);
     this.drawEdges();                                          // the faces' edges as edited
+    this.drawVertexView();                                     // the Colour / Alpha views as the colours now stand
     this.drawSelection();
   }
 
@@ -2881,7 +3712,7 @@ export class GeometryEditor {
       if (!o) continue;
       // Collision mode: a lighter fill, the face's collision colour read through it (the collision view's own, under it).
       if (this.sel.mode === 'object') {
-        add(faceMesh(this.trianglesOf(o, objectFaces(o)), HIGHLIGHT, this.collisionOn ? 0.12 : 0.3));
+        add(faceMesh(this.trianglesOf(o, objectFaces(o)), HIGHLIGHT, this.vertexOn ? 0.06 : this.collisionOn ? 0.12 : 0.3));   // faint on Vertex Paint: the paint seen
         const outline = this.featureEdges(o, objectFaces(o));
         if (outline) add(this.thickLines(outline, HIGHLIGHT, OUTLINE_PX));
       }
@@ -2890,7 +3721,7 @@ export class GeometryEditor {
       // An object with points or edges selected keeps its cage and handles shown, as a level editor keeps a mesh's in its tools.
       if (this.sel.mode === 'point') this.fixed.add(this.handles(this.cageOf(o).points, HANDLE_PX, HOVER, true));
       if (this.sel.mode === 'face') {
-        add(faceMesh(this.trianglesOf(o, items as Set<number>), HIGHLIGHT, this.collisionOn ? 0.15 : 0.45));
+        add(faceMesh(this.trianglesOf(o, items as Set<number>), HIGHLIGHT, this.vertexOn ? 0.08 : this.collisionOn ? 0.15 : 0.45));
         // Each selected face's outline, on either layer (it was the Collision layer's alone).
         add(this.thickLines([...edgeMap(o.mesh, [...items as Set<number>]).values()].flatMap((e) => [...vertPos(o.mesh, e.a), ...vertPos(o.mesh, e.b)]), HIGHLIGHT, OUTLINE_PX));
       }
@@ -2898,7 +3729,7 @@ export class GeometryEditor {
       if (this.sel.mode === 'point') add(this.handles([...items].flatMap((v) => vertPos(o.mesh, v as number)), HANDLE_PX + 5, HIGHLIGHT, true));
     }
     const centre = selectionCentre(geo, this.sel);
-    if (centre && !(this.paintOn && this.collisionOn) && !this.textureOn && !this.lineTool) {   // painting, the Texture layer or Clip / Mirror: no gizmo
+    if (centre && !(this.paintOn && this.collisionOn) && !this.shapeLocked && !this.lineTool) {   // painting, the Texture layer or Clip / Mirror: no gizmo
       this.pivot.position.set(centre[0], centre[1], centre[2]);
       if (this.space === 'local') this.pivot.quaternion.copy(this.localFrame());
       else this.pivot.quaternion.identity();
@@ -2917,6 +3748,7 @@ export class GeometryEditor {
 
   private drawBar(): void {
     this.drawToolPanel();                                      // shown only while its tool's result stands, Create off
+    if (this.vertexOn) this.vertexUi();                        // New Blend Layer's state follows the selection
     // Create on: the selection modes off (the owner, 2026-11-18: "if we are in create mode for geometry, disable all the
     // select tools, as it doesn't make sense to select a face in create mode"); Esc or Select brings them back.
     for (const m of MODES) {
@@ -2959,7 +3791,7 @@ export class GeometryEditor {
     for (const sec of [this.editGroup, this.selectGroup]) {
       if (!sec) continue;
       const any = [...sec.querySelectorAll<HTMLButtonElement>('button.fx-tool')].some((b) => !b.hidden);
-      sec.hidden = this.textureOn || !any;
+      sec.hidden = this.shapeLocked || !any;
     }
     this.buttons.get('sculpt')?.classList.toggle('is-on', this.sculpting);
     this.buttons.get('sample')?.classList.toggle('is-on', this.sampling);
@@ -3126,7 +3958,7 @@ export class GeometryEditor {
     if (this.lineTool) this.setLineTool(null);
     if (this.lastOp) { this.lastOp = null; this.drawToolPanel(); }             // and ends the last tool's adjusting
     // Choosing a selection mode is choosing to select, not paint -- but on the Texture layer it is what a dab covers.
-    if (this.tool !== 'select' && !this.textureOn) this.setTool('select');
+    if (this.tool !== 'select' && !this.shapeLocked) this.setTool('select');
     this.sel = convertSelection(this.geo, this.sel, mode);
     this.drawSelection();
   }
@@ -3438,7 +4270,7 @@ export class GeometryEditor {
   private drawToolPanel(rebuild = false): void {
     const op = this.lastOp;
     const defs = op ? TOOL_SETTINGS[op.tool] ?? [] : [];
-    const shown = !!op && defs.length > 0 && this.active && !this.blockOn && !this.polyOn && !this.textureOn && !this.lineTool;
+    const shown = !!op && defs.length > 0 && this.active && !this.blockOn && !this.polyOn && !this.shapeLocked && !this.lineTool;
     if (!shown) { if (this.toolPanel) this.toolPanel.hidden = true; return; }
     // Built again only for another run (or Reset): a field being dragged is never taken from under the pointer.
     if (this.toolPanel && this.toolPanelFor === op && !rebuild) { this.toolPanel.hidden = false; return; }
@@ -3498,6 +4330,15 @@ export class GeometryEditor {
     if (!this.geo || (this.sel.mode !== 'face' && this.sel.mode !== 'edge')) { this.deps.say('Subdivide works on faces or edges', true); return; }
     let made = 0;
     if (this.sel.mode === 'face') {
+      // Cuts X and Y both 0 (kept in this browser) cut nothing, and the panel to change them opens only after a cut:
+      // a fresh Subdivide puts them back to their 1 x 1 and says so (the owner, 2026-11-28: "Subdivide: nothing made").
+      // A live change in the panel (`rerun`) is left as set.
+      let reset = false;
+      if (!this.rerun && !this.tp('subdivide', 'cutsX') && !this.tp('subdivide', 'cutsY')) {
+        delete this.toolStore['subdivide'];
+        writeToolSettings(this.toolStore);
+        reset = true;
+      }
       this.edit('Subdivide faces', () => {
         const parts: { o: GeoObject; faces: number[] }[] = [];
         const ok = this.forFaces((m, faces, o) => {
@@ -3512,8 +4353,10 @@ export class GeometryEditor {
         this.sel = this.madeSelection(parts);
         return true;
       });
-      if (made) this.deps.say(`Subdivided: ${made} faces`);
-      else this.deps.say(`Subdivide: nothing made${refusedWhy()}`, true);
+      const why = refusedWhy() || (!this.tp('subdivide', 'cutsX') && !this.tp('subdivide', 'cutsY')
+        ? ' (Cuts X and Cuts Y are both 0)' : ' (Quad Slice cuts four-cornered faces only: none of the selected faces has four corners)');
+      if (made) this.deps.say(`Subdivided: ${made} faces${reset ? ' (Cuts X and Y were both 0, so nothing could be cut: put back to 1 x 1)' : ''}`);
+      else this.deps.say(`Subdivide: nothing made${why}`, true);
       return;
     }
     this.edit('Subdivide edges', () => {
@@ -4693,7 +5536,7 @@ export class GeometryEditor {
    */
   command(c: GeometryCommand): void {
     if (!this.geo || !this.active) return;
-    if (this.textureOn) { this.deps.say('The Texture layer paints textures only: switch to the Geometry or Collision layer to edit shapes', true); return; }
+    if (this.shapeLocked) { this.deps.say(`The ${this.vertexOn ? 'Vertex Paint layer paints vertex colours' : 'Texture layer paints textures'} only: switch to the Geometry or Collision layer to edit shapes`, true); return; }
     if (c === 'delete') { this.deleteSelection(); return; }
     if (c === 'paste') { this.pasteClip(); return; }
     if (this.sel.mode === 'point' || this.sel.mode === 'edge') {
@@ -4713,7 +5556,7 @@ export class GeometryEditor {
 
   /** Whether `c` has anything to act on now (the Edit menu's rows). */
   canCommand(c: GeometryCommand): boolean {
-    if (!this.geo || !this.active || this.textureOn) return false;
+    if (!this.geo || !this.active || this.shapeLocked) return false;
     if (c === 'paste') return !!this.clip && this.clip.layer === (this.collisionOn ? 'collision' : 'geometry');
     if (c === 'delete') return this.sel.objects.size > 0;
     return (this.sel.mode === 'face' || this.sel.mode === 'object') && this.sel.objects.size > 0;
@@ -5360,7 +6203,7 @@ export class GeometryEditor {
   private syncBlockHandles(): void {
     const lb = this.lastBlock;
     const o = lb && this.geo?.objects.find((x) => x.id === lb.id);
-    let ok = !!(lb && o && this.blockOn && !this.textureOn && this.sel.objects.size === 1 && this.sel.objects.has(lb.id));
+    let ok = !!(lb && o && this.blockOn && !this.shapeLocked && this.sel.objects.size === 1 && this.sel.objects.has(lb.id));
     if (ok && lb && o) {
       const v = o.mesh.verts;
       if (v.length !== lb.verts.length) ok = false;
@@ -5796,6 +6639,7 @@ export class GeometryEditor {
    * layer its collision type and climb flag -- as the active one. Whether it took one.
    */
   private sampleAt(n: Vector2): boolean {
+    if (this.vertexOn) return this.sampleVertex(n);
     const hit = this.geo && pickFace(this.geo, this.rayAt(n, this.deps.camera()), this.index);
     if (!hit) { this.deps.say('Sample: no face there', true); return false; }
     if (this.collisionOn) {
@@ -6555,8 +7399,14 @@ export class GeometryEditor {
     if (this.lineTool) { this.lineDown(n, e.pointerId); return; } // Clip / Mirror: a line drawn or an end moved
     // Create on: a resize handle of the shape just made first (`handleDown`); then the gizmo (the owner, 2026-11-17: "use
     // the gizmos after the shape is created"); else a new shape (`blockDown`, below).
-    if (this.blockOn && !this.textureOn && this.block?.phase !== 'height' && this.handleDown(n, e)) return;
-    if (this.blockOn && !this.textureOn && this.block?.phase === 'height') { this.blockCommit(); return; }
+    if (this.blockOn && !this.shapeLocked && this.block?.phase !== 'height' && this.handleDown(n, e)) return;
+    if (this.blockOn && !this.shapeLocked && this.block?.phase === 'height') { this.blockCommit(); return; }
+    // The vertex brush: Shift+click samples, a press starts a stroke the drag carries on (Ctrl at the press: it smooths).
+    if (this.paintOn && this.vertexOn) {
+      if (e.shiftKey) { this.sampleAt(n); return; }
+      this.beginVertexStroke(e, n);
+      return;
+    }
     // Shift+click while painting: a sample, the brush kept (the owner, 2026-11-16).
     if (this.paintOn && e.shiftKey && (this.collisionOn || this.textureOn)) { this.sampleAt(n); return; }
     // Collision painting: a click starts a stroke the drag carries on (`paintFaceAt`); never the gizmo's.
@@ -6583,8 +7433,8 @@ export class GeometryEditor {
       }
     }
     // Create on, the gizmo not under the press: a new shape, never a pick.
-    if (this.polyOn && !this.textureOn) { this.polyDown(n); return; }
-    if (this.blockOn && !this.textureOn) { this.blockDown(n, e); return; }
+    if (this.polyOn && !this.shapeLocked) { this.polyDown(n); return; }
+    if (this.blockOn && !this.shapeLocked) { this.blockDown(n, e); return; }
     const ray = this.rayAt(n, cam);
     if (this.sculpting) { this.sculptAt(ray, e); return; }
     // A press: a click picks at its release; a drag past the slop paints the selection (`paintAt`).
@@ -6659,7 +7509,7 @@ export class GeometryEditor {
     if (this.knifeOn) { this.knifeHover = this.knifeAt(this.pointer); this.drawKnife(); return; }
     if (this.lineTool) { this.lineMove(this.pointer, e.pointerId); return; }
     if (this.handleDrag && this.handleDrag.pointerId === e.pointerId) { this.handleMove(this.pointer); return; }
-    this.drawBlockStart((this.blockOn || this.polyOn) && !this.textureOn ? this.pointer : null);
+    this.drawBlockStart((this.blockOn || this.polyOn) && !this.shapeLocked ? this.pointer : null);
     const st = this.stroke;
     if (st && st.pointerId === e.pointerId) {
       // Sampled along the way from the last event, as a drag select is, so a quick sweep skips no face.
@@ -6674,6 +7524,21 @@ export class GeometryEditor {
       st.lastX = e.clientX;
       st.lastY = e.clientY;
       if (changed) this.drawStrokeSoon();
+    }
+    const vs = this.vstroke;
+    if (vs && vs.pointerId === e.pointerId) {
+      // A dab every few pixels along the way (as the face strokes sample), so a quick sweep leaves no gap.
+      const r = this.deps.input.getBoundingClientRect();
+      const dist = Math.hypot(e.clientX - vs.lastX, e.clientY - vs.lastY);
+      if (dist >= PAINT_STEP_PX) {
+        const steps = Math.min(PAINT_SAMPLES_MAX, Math.ceil(dist / PAINT_STEP_PX));
+        for (let i = 1; i <= steps; i++) {
+          const x = vs.lastX + ((e.clientX - vs.lastX) * i) / steps, y = vs.lastY + ((e.clientY - vs.lastY) * i) / steps;
+          this.dabVertexAt(new Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1));
+        }
+        vs.lastX = e.clientX;
+        vs.lastY = e.clientY;
+      }
     }
     const press = this.press;
     if (press && press.pointerId === e.pointerId) {
@@ -6731,6 +7596,8 @@ export class GeometryEditor {
     // 2026-11-17: "when we are in create mode, it should not do the hover select").
     const off = !this.active || !geo || !at || this.blockOn || this.polyOn || this.gizmo.dragging || (!this.sampling && this.gizmo.object && this.gizmo.axis !== null) || this.deps.navigating();
     if (off) { this.showPaintTip(null); if (this.hoverKey) { this.hoverKey = ''; this.clearHover(); } return; }
+    // The vertex brush's ring and reach while painting or sampling (its own drawing, `drawVertexHover`).
+    if (this.vertexOn && (this.paintOn || this.sampleNow)) { this.drawVertexHover(at); return; }
     const ray = this.rayAt(new Vector2(at.x, at.y), this.deps.camera());
     const hit = pickFace(geo, ray, this.index);
     const tolerance = hit ? Math.max(0.05, hit.t * 0.015) : 1;
@@ -6740,8 +7607,15 @@ export class GeometryEditor {
     const chosen = (id: string, item: number | string): boolean => !!this.sel.items.get(id)?.has(item);
     // The face's collision type at the pointer on the Collision layer, painting or not (the owner, 2026-11-15).
     const textureAt = (o: GeoObject, f: number): string => { const face = o.mesh.faces[f]; return (face && o.mesh.styles[face.style]?.style.textureName) || 'no texture'; };
-    if (!(hit && (this.collisionOn || this.textureOn))) this.showPaintTip(null);
-    else if (!this.paintOn) this.showPaintTip(this.textureOn ? textureAt(hit.object, hit.face) : this.propWords(wordsOf(hit.object, null)(hit.face)));
+    // Selecting on the Vertex Paint layer: the vertex nearest the pointer's bytes in the tip.
+    const vertexTip = (o: GeoObject, f: number): string => {
+      const c = nearestCorner(o.mesh, f, hit!.at);
+      if (c === null) return '';
+      const b = cornerBytes(o.mesh, c);
+      return `RGB ${b[0]} ${b[1]} ${b[2]} · Alpha ${b[3]} · ${textureAt(o, f)}`;
+    };
+    if (!(hit && (this.collisionOn || this.shapeLocked))) this.showPaintTip(null);
+    else if (!this.paintOn) this.showPaintTip(this.vertexOn ? vertexTip(hit.object, hit.face) : this.textureOn ? textureAt(hit.object, hit.face) : this.propWords(wordsOf(hit.object, null)(hit.face)));
     if (hit && this.sampleNow) this.showPaintTip(`Sample: ${this.collisionOn ? this.propWords(wordsOf(hit.object, null)(hit.face)) : textureAt(hit.object, hit.face)}`);
     if (hit && this.paintOn && this.textureOn && this.textureName && !this.sampleNow) {
       // The texture brush: what a click lays, drawn on the dab's faces as laid, with their outline; the tip old -> new.
@@ -7054,6 +7928,7 @@ export class GeometryEditor {
     if (this.block && this.block.phase === 'base' && this.block.pointerId === e.pointerId) { this.blockUp(e); return; }
     if (this.handleDrag && this.handleDrag.pointerId === e.pointerId) { this.handleUp(e); return; }
     if (this.stroke && this.stroke.pointerId === e.pointerId) { this.endStroke(); return; }
+    if (this.vstroke && this.vstroke.pointerId === e.pointerId) { this.endVertexStroke(); return; }
     const press = this.press;
     if (press && press.pointerId === e.pointerId && e.button === 0) {
       this.press = null;
@@ -7128,7 +8003,7 @@ export class GeometryEditor {
     if (this.is('geo.selectAll', e)) { this.selectAll(false); this.stop(e); return; }
     if (this.is('geo.invert', e)) { this.selectAll(true); this.stop(e); return; }
     // The edit tools, in the mode they apply in (the reference editor's keys by default).
-    if (!this.textureOn && !e.repeat) {
+    if (!this.shapeLocked && !e.repeat) {
       const tool = this.toolKey(e);
       if (tool) {
         if (tool === 'ribs') { this.selectRibs(); this.stop(e); return; }
@@ -7141,7 +8016,7 @@ export class GeometryEditor {
     }
     // Delete removes (a hole where faces went), Dissolve merges the faces round it.
     const del = this.is('geo.delete', e), dissolve = this.is('geo.dissolve', e) && this.sel.mode !== 'object';
-    if ((del || dissolve) && this.textureOn) { this.stop(e); return; }   // the Texture layer edits no shape
+    if ((del || dissolve) && this.shapeLocked) { this.stop(e); return; }   // the Texture and Vertex Paint layers edit no shape
     if (del) { this.deleteSelection(); this.stop(e); return; }
     if (dissolve) { this.dissolveSelection(); this.stop(e); return; }
     if (this.is('geo.back', e) && !(e.code === 'Escape' && this.deps.doc.pointerLockElement)) {
