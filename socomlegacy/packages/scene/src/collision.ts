@@ -45,6 +45,13 @@ export interface WorldPoly {
    */
   inside?: number;
   reverbZone?: number;
+  /**
+   * Surface word bits 28-30: the polygon's slide kind, which the steep-ground slide branches on (`FUN_0054f330`
+   * D:L417206-417245, socomlegacy/docs/research/201 section 3): 1 never slides; 0 slides on walkable ground too; any other
+   * slides only past `max_slope` (and 4 or more tall). Every polygon on the disc carries 4 (`polybits.out`, 304,126 of
+   * them). Absent: 4, the disc's.
+   */
+  slideKind?: number;
   /** xyz per point, world space, `ptcount` of them. */
   points: Float32Array;
   /**
@@ -148,6 +155,7 @@ export function worldCollision(models: SceneNode[], rootName = 'worldmodel'): Wo
     appflags: p.poly.appflags,
     inside: p.poly.inside,
     reverbZone: p.poly.reverbZone,
+    ...(p.poly.slideKind !== undefined ? { slideKind: p.poly.slideKind } : {}),
     points: p.points,
   }));
 }

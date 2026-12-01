@@ -20,7 +20,8 @@ import { commonGroundSurface, FLOOR_NORMAL_Y_MIN, floorOrWall, floorWordsOf, wal
 import { displacementGrid, makeDisplacement, sculpt } from './displacement';
 import { add, cloneMesh, cross, dot, edgeKey, edgeMap, edgeOfKey, faceNormal, normalize, scale, sub, facePoints, faceVerts, length, liveFaces, polygonNormal, triangulate, vertPos, type EditMesh, type TextureMapping, type Vec3 } from './editMesh';
 import { buildHullWith, CLIMB_FLAG_DEFAULT, CLIMB_FLAGS, LADDER_CLIMB_FLAG, climbFlagOf, COLLISION_TYPES, collisionTypeOf, followersOf, hullGeometryOf, moveFollower, readByCamera, surfaceFieldsOf, twinIndexOf, withCollisionType, withSurfaceChange, withTwins, wordsOf, type CollisionType, type SurfaceChange, type SurfaceFields } from './hullGeometry';
-import { HULL_COLOUR_BY, HULL_COLOURS, HULL_PROPERTY_VALUES, MATERIAL_COUNT, materialColour, materialLabel, materialName, type HullColourBy, type HullViewPoly } from '../hull';
+import { HULL_COLOUR_BY, HULL_COLOURS, HULL_PROPERTY_VALUES, MATERIAL_COUNT, materialColour, materialLabel, materialName, slideValueOf, type HullColourBy, type HullViewPoly } from '../hull';
+import { slideKindOfFlags } from '../../steepSlide';
 import { lastRefusal } from './topology';
 /** Why the last tool was undone (`./topology` `transact`), as a message's tail; empty when it was not. */
 const refusedWhy = (): string => (lastRefusal ? ` (refused: ${lastRefusal} -- the mesh is as it was)` : '');
@@ -259,6 +260,8 @@ export interface SurfaceStateView {
   reverbZone: 0 | 1 | null;
   cameraThrough: boolean | null;
   region: number | null;
+  /** Their slide kind (0-7, the disc's 4); null where they differ. */
+  slide: number | null;
 }
 
 export interface TextureStateView extends TextureState {
@@ -504,10 +507,10 @@ export class GeometryEditor {
    */
   private surfaceProp: HullColourBy = 'type';
   /** Each property's brush: what Paint and Apply lay for it. */
-  private readonly brush: { inside: boolean; reverbZone: 0 | 1; material: number; cameraThrough: boolean } = { inside: true, reverbZone: 0, material: 0, cameraThrough: true };
+  private readonly brush: { inside: boolean; reverbZone: 0 | 1; material: number; cameraThrough: boolean; slide: number } = { inside: true, reverbZone: 0, material: 0, cameraThrough: true, slide: 0 };
   private propSel: HTMLSelectElement | null = null;
   private readonly propRows = new Map<HullColourBy, HTMLElement>();
-  private readonly valueTabs: { by: 'indoors' | 'reverb' | 'camera'; value: boolean | number; b: HTMLButtonElement }[] = [];
+  private readonly valueTabs: { by: 'indoors' | 'reverb' | 'camera' | 'slide'; value: boolean | number; b: HTMLButtonElement }[] = [];
   private materialSel: HTMLSelectElement | null = null;
   private materialSwatch: HTMLElement | null = null;
   /**
@@ -2482,7 +2485,7 @@ export class GeometryEditor {
       const words = wordsOf(o, null);
       for (const f of liveFaces(o.mesh)) {
         const w = words(f);
-        out.push({ points: facePoints(o.mesh, f).flat(), ditype: w[0], material: w[1], cameratype: w[2], region: w[3], appflags: w[4], inside: (w[4] >> 3) & 1, reverbZone: (w[4] >> 4) & 1 });
+        out.push({ points: facePoints(o.mesh, f).flat(), ditype: w[0], material: w[1], cameratype: w[2], region: w[3], appflags: w[4], inside: (w[4] >> 3) & 1, reverbZone: (w[4] >> 4) & 1, slideKind: slideKindOfFlags(w[4]) });
       }
     }
     return out;
@@ -2524,7 +2527,7 @@ export class GeometryEditor {
   /** Each property's value tabs (Area, Reverb zone, Camera) and the Material list, all hidden but the chosen one's. */
   private propertyRows(): HTMLElement[] {
     const doc = this.deps.doc;
-    const tabsRow = (by: 'indoors' | 'reverb' | 'camera', aria: string): HTMLElement => {
+    const tabsRow = (by: 'indoors' | 'reverb' | 'camera' | 'slide', aria: string): HTMLElement => {
       const row = doc.createElement('div');
       row.className = 'fx-asset-tabs fx-geo-layer-tabs';
       row.setAttribute('role', 'tablist');
@@ -2571,7 +2574,7 @@ export class GeometryEditor {
     this.materialSwatch = sw;
     mat.append(sw, sel);
     this.propRows.set('material', mat);
-    return [tabsRow('indoors', 'Area'), tabsRow('reverb', 'Reverb zone'), mat, tabsRow('camera', 'Camera')];
+    return [tabsRow('indoors', 'Area'), tabsRow('reverb', 'Reverb zone'), mat, tabsRow('camera', 'Camera'), tabsRow('slide', 'Slide')];
   }
 
   /** The Property chosen (the Collision section's list, or the legend's): its tabs shown, the view coloured by it. */
@@ -2588,8 +2591,9 @@ export class GeometryEditor {
   }
 
   /** A value tab clicked (or a material chosen): the brush for that property, what Paint and Apply lay. */
-  private pickBrush(by: 'indoors' | 'reverb' | 'camera' | 'material', value: boolean | number): void {
+  private pickBrush(by: 'indoors' | 'reverb' | 'camera' | 'material' | 'slide', value: boolean | number): void {
     if (by === 'indoors') this.brush.inside = value === true;
+    else if (by === 'slide') this.brush.slide = Number(value) & 7;
     else if (by === 'reverb') this.brush.reverbZone = value === 1 ? 1 : 0;
     else if (by === 'camera') this.brush.cameraThrough = value === true;
     else this.brush.material = Number(value) & 0xff;
@@ -2606,6 +2610,7 @@ export class GeometryEditor {
       case 'reverb': return { reverbZone: this.brush.reverbZone };
       case 'material': return { material: this.brush.material };
       case 'camera': return { cameraThrough: this.brush.cameraThrough };
+      case 'slide': return { slide: this.brush.slide };
       default: return {};
     }
   }
@@ -2621,6 +2626,7 @@ export class GeometryEditor {
       case 'reverb': return HULL_PROPERTY_VALUES.reverb[f.reverbZone].label;
       case 'material': return materialName(f.material, this.deps.defaultMaterial?.());
       case 'camera': return HULL_PROPERTY_VALUES.camera[f.cameraThrough ? 1 : 0].label;
+      case 'slide': return slideValueOf(f.slide).label;
       default: return this.typeWords(s);
     }
   }
@@ -2631,6 +2637,7 @@ export class GeometryEditor {
       case 'reverb': return HULL_PROPERTY_VALUES.reverb[this.brush.reverbZone].label;
       case 'material': return materialName(this.brush.material, this.deps.defaultMaterial?.());
       case 'camera': return HULL_PROPERTY_VALUES.camera[this.brush.cameraThrough ? 1 : 0].label;
+      case 'slide': return slideValueOf(this.brush.slide).label;
       default: return `${this.typeLabel(this.collisionType)}${this.collisionType === 'climbable' ? ` ${this.climbFlag}` : ''}`;
     }
   }
@@ -2641,6 +2648,7 @@ export class GeometryEditor {
       case 'reverb': return HULL_PROPERTY_VALUES.reverb[this.brush.reverbZone].colour;
       case 'material': return materialColour(this.brush.material);
       case 'camera': return HULL_PROPERTY_VALUES.camera[this.brush.cameraThrough ? 1 : 0].colour;
+      case 'slide': return slideValueOf(this.brush.slide).colour;
       default: return TYPE_COLOURS[this.collisionType];
     }
   }
@@ -2652,6 +2660,7 @@ export class GeometryEditor {
       case 'reverb': this.brush.reverbZone = f.reverbZone; break;
       case 'material': this.brush.material = f.material; break;
       case 'camera': this.brush.cameraThrough = f.cameraThrough; break;
+      case 'slide': this.brush.slide = slideValueOf(f.slide).value; break;
       default: {
         const t = collisionTypeOf(s);
         if (t === 'climbable') this.climbFlag = climbFlagOf(s);
@@ -2754,7 +2763,7 @@ export class GeometryEditor {
     if (!count) return null;
     return {
       count, read, collision: collision ?? null, material: shared.material ?? null, inside: shared.inside ?? null, reverbZone: shared.reverbZone ?? null,
-      cameraThrough: shared.cameraThrough ?? null, region: shared.region ?? null,
+      cameraThrough: shared.cameraThrough ?? null, region: shared.region ?? null, slide: shared.slide ?? null,
     };
   }
 
@@ -2791,7 +2800,7 @@ export class GeometryEditor {
     if (this.propSel && this.propSel.value !== this.surfaceProp) this.propSel.value = this.surfaceProp;
     for (const [by, row] of this.propRows) row.hidden = by !== this.surfaceProp;
     for (const t of this.valueTabs) {
-      const now = t.by === 'indoors' ? this.brush.inside : t.by === 'reverb' ? this.brush.reverbZone : this.brush.cameraThrough;
+      const now = t.by === 'indoors' ? this.brush.inside : t.by === 'reverb' ? this.brush.reverbZone : t.by === 'slide' ? slideValueOf(this.brush.slide).value : this.brush.cameraThrough;
       const on = now === t.value;
       t.b.classList.toggle('is-on', on);
       t.b.setAttribute('aria-selected', String(on));

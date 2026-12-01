@@ -821,6 +821,24 @@ export const mapBankFiles = (archive: string): string[] => SOUND_BANK_KINDS.map(
  * Every sound name map `archive`'s banks hold (the forge's Sound choice, `./forge/scriptAssets`): each once, trailing
  * blanks trimmed, sorted. None where the source has no banks of it.
  */
+/** A map's bank a sound is in: `am` its ambience's, `fx` its effects', `vc` its voices' (`SOUND_BANK_KINDS`). */
+export type SoundBankKind = (typeof SOUND_BANK_KINDS)[number];
+/**
+ * Each sound of a map's three banks with the bank it is in, the first in the lookup's order (`SOUND_BANK_KINDS`): the
+ * asset browser's Sounds category (the Forge's owner (crispy, OT.R112), 2026-12-01: "split it like textures").
+ */
+export async function bankSoundKinds(source: AssetSource, archive: string): Promise<Record<string, SoundBankKind>> {
+  const files = mapBankFiles(archive);
+  const found = await readZarMembers(source, SOUND_BANKS_PATH, files);
+  const out: Record<string, SoundBankKind> = {};
+  files.forEach((file, i) => {
+    const bytes = found.get(file);
+    if (!bytes) return;
+    try { for (const n of parseBankFile(bytes).names.keys()) out[n.trim()] ??= SOUND_BANK_KINDS[i]!; } catch { /* a bank that will not parse lends nothing */ }
+  });
+  return out;
+}
+
 export async function bankSoundNames(source: AssetSource, archive: string): Promise<string[]> {
   const found = await readZarMembers(source, SOUND_BANKS_PATH, mapBankFiles(archive));
   const out = new Set<string>();

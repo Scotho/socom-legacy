@@ -19,7 +19,7 @@ import { GeometryEditor, type GeometrySelectionState, type GeometrySnapshot } fr
 import { decodeGeometry, encodeGeometry, gunzip, gzip } from './geometry/geometryFile';
 import { getGeometry, putGeometry, sweepGeometry } from './geometryStore';
 import { floorLookOf } from './geometry/blank';
-import { findLadders, materialTable, HOSTAGE_START_LIFT_READING, probeGround, spawnsFor, zonesOfKind, type GlobalLighting, type Grid, type Ladder, type SpawnSlot, type WorldPoly, type EffectProgram } from '@s2u/scene';
+import { CLUTTER_PATH_ROOT, findLadders, materialTable, HOSTAGE_START_LIFT_READING, probeGround, spawnsFor, zonesOfKind, type GlobalLighting, type Grid, type Ladder, type SpawnSlot, type WorldPoly, type EffectProgram, type ClutterPrototype } from '@s2u/scene';
 import { ACTION_TYPE_CODES } from '../mapActions';
 import { placeRefs } from '../sceneHealth';
 import { PLAY_CLIPS } from '../animator';
@@ -70,7 +70,7 @@ import {
   canPickDiscFolder, canPickDiscImage, discRequestFromHandle, pickDiscFolder, pickDiscImage, readStartState, rememberedDisc, requestDisc,
 } from '../discMemory';
 import { assetsShown, readFavourites, readObjectFavourites, toggleFavourite, writeFavourites, writeObjectFavourites, type AssetFilter } from './favourites';
-import { floorGround, layoutGround, prototypePolygons, standingSpot, type ContentMiss, type ContentPiece, type PieceHull } from './ground';
+import { clutterPieceOwner, floorGround, layoutGround, prototypePolygons, standingSpot, type ClutterPieceHull, type ContentMiss, type ContentPiece, type PieceHull } from './ground';
 import type { AssetDefinition } from '../packs/content/assets';
 import { CONTENT_METRES_PER_UNIT_ADAPTATION, contentPieceHull, type ContentResolver } from '../packs/content/collision';
 import type { ContentLoadStage } from '../packs/content/map';
@@ -118,10 +118,11 @@ import { buildHullView, drawHullLegend, HULL_FAINT_OPACITY, hullFaceMaterial, hu
 import {
   archiveStem, assetId, DEFAULT_SETTINGS, emptyLayout, newLayout, originalTimeOf, FORGE_GAME_TYPE_NAME, LAYOUT_NAME_MAX, layoutDownloadName, layoutIds, modeCaption, NPC_BEHAVIOURS, parseAssetId, parseCamera,
   serializeLayout, settingsOf, withIds, placementKey, type LightRigSetting, type BombObjectives, type Piece, type ForgeGameType, type Layout, type LayoutBase, type LayoutCamera, type LayoutSettings,
-  type NpcBehaviour, BOMB_SITE_REACH, } from './layout';
+  type NpcBehaviour, BOMB_SITE_REACH, clutterTargetRefusal, evenlyScaled, } from './layout';
 import { blankFloorOf, bombMarkerPlaysIn, breachReady, forgeTypeUnplayable, usesBaseBomb, type ObjectiveMap } from './objectives';
 import { under as mapUnder } from '../mapMeta';
-import type { WeaponSoundEntry } from '../soundData';
+import type { SoundBankKind, WeaponSoundEntry } from '../soundData';
+import { SOUND_CATEGORIES, SOUND_CATEGORY_WORDS, soundCategoryOf, type SoundCategory } from './soundCategory';
 import { COMMON_SCRIPT_EFFECTS, commonScriptNames, lentAccessAssets, lentScriptAssets, mergeLent, scriptEffectsOf, scriptSoundsOf, scriptSteps, type LentScriptAssets } from './scriptAssets';
 import { ambientProgramsOf, programRepeatOf, programWorkOf, EFFECT_ASSET_PREFIX, effectOfAssetName, FORGE_SCRIPT_LOOP_WAIT_ADAPTATION, FORGE_SCRIPT_OBJECT, forgeAmbientEmitters, isScriptObject, withMapScript, scriptOfProgram, SOUND_ASSET_PREFIX, scriptObjectData, soundOfAssetName, withForgeObjects, type AmbientProgram } from './forgeObjects';
 import { ambientPreview, playAmbientSounds, previewSounds } from './previewAssets';
@@ -143,7 +144,7 @@ import {
   AI_LINK_COLOUR, aiGoalAt, aiMapZoneGoals, buildAiLinks, buildAiMapOverlay, buildAiRoutes,
   describeAiCellAt, drawAiMapLegend, drawAiRouteLegend, type AiRouteGoal, type AiRouteStart,
 } from './aiMapOverlay';
-import type { TextureCatalogEntry, TextureInfo } from '../mapTextures';
+import type { TextureCatalogEntry, TextureInfo, TextureKind } from '../mapTextures';
 import { aiBrushCells, aiCellKey, aiSoilAt, withAiSoil } from './aiSoil';
 import { AiPaintTool } from './aiPaint';
 import { sampleCursor } from './paintCursor';
@@ -1244,8 +1245,27 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const assetBrowserSettingsKey = 's2u-forge-assets-browser';
   let assetViewMode: 'list' | 'grid' = 'grid';
   let assetTileSize = 112;
+  /**
+   * Each asset type's own filters (the Forge's owner (crispy, OT.R112), 2026-12-01: "each asset type to have another gui element(s) that can only be
+   * used for that asset type ... keep it for the common settings"): the bar under the search shows the tab's own
+   * (`drawTabBar`); kept with the view. A browser adaptation: what each reads is the disc's (the census's words, the
+   * hull's walks, the texture records' headers).
+   */
+  const tabFilters = {
+    propShow: 'all' as 'all' | 'props' | 'clutter', propCollision: 'all' as 'all' | 'solid' | 'none', propLadders: false, propSort: 'name' as 'name' | 'placed',
+    texKind: 'environment' as TextureKind | 'all', texAlpha: 'all' as 'all' | 'opaque' | 'alpha', texSize: 'all' as 'all' | 'small' | 'medium' | 'large',
+    charSide: 'all' as 'all' | 'seal' | 'terrorist', soundKind: 'all' as 'all' | 'loops' | 'once', soundCategory: 'all' as SoundCategory | 'all', emitterHas: 'all' as 'all' | 'sound' | 'particles' | 'light',
+    turretWeapon: '',
+  };
+  type TabFilters = typeof tabFilters;
   try {
-    const saved = JSON.parse(readKey(assetBrowserSettingsKey) ?? '{}') as { mode?: unknown; size?: unknown };
+    const saved = JSON.parse(readKey(assetBrowserSettingsKey) ?? '{}') as { mode?: unknown; size?: unknown; hideClutter?: unknown; tabs?: Partial<Record<keyof TabFilters, unknown>> };
+    // The earlier Hide clutter switch: its props alone.
+    if (saved.hideClutter === true) tabFilters.propShow = 'props';
+    for (const [k, v] of Object.entries(saved.tabs ?? {})) {
+      const key = k as keyof TabFilters;
+      if (key in tabFilters && typeof v === typeof tabFilters[key]) (tabFilters as Record<string, unknown>)[key] = v;
+    }
     if (saved.mode === 'list' || saved.mode === 'grid') assetViewMode = saved.mode;
     if (typeof saved.size === 'number' && Number.isFinite(saved.size)) assetTileSize = Math.round(Math.max(72, Math.min(200, saved.size)));
   } catch { /* Invalid saved presentation preferences use the browser defaults. */ }
@@ -1325,7 +1345,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   assetHoverSoundToggle.setAttribute('aria-label', 'Sound on hover');
   assetHoverSoundLabel.title = "An emitter's sounds play while its preview shows";
   assetHoverSoundLabel.append(assetHoverSoundToggle, el(doc, 'span', '', 'Sound on hover'));
-  assetViewPopup.append(assetHoverSoundLabel);
+  // Its tabs' bar's (`drawTabBar`: Sounds, Effects, Emitters), not the popup's.
   // Loop sounds (the owner, 2026-11-11): a previewed effect's sounds round again until stopped; off, played once.
   const assetLoopSoundsLabel = el(doc, 'label', 'fx-asset-preview-toggle');
   const assetLoopSoundsToggle = el(doc, 'input');
@@ -1334,7 +1354,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   assetLoopSoundsLabel.title = "Previewed sounds, effects and emitters play round again until stopped; off, once";
   // Its effects too (the Forge's owner (crispy, OT.R112), 2026-11-14: "make the loop setting affect the effect as well"): a previewed effect plays again at its end.
   assetLoopSoundsLabel.append(assetLoopSoundsToggle, el(doc, 'span', '', 'Loop sounds & effects'));
-  assetViewPopup.append(assetLoopSoundsLabel);
   // Preview volume (the Forge's owner (crispy, OT.R112), 2026-11-14: "a slider to control the sound preview volume ... some assets are really
   // loud"): every sound the asset browser and the Inspector's previews play, 0 to 100 %; kept with the view.
   const assetVolumeLabel = el(doc, 'label', 'fx-asset-preview-toggle fx-asset-preview-volume');
@@ -1353,13 +1372,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const TEXTURE_SORT_KEY = 's2u-forge-texture-sort';
   const textureSortLabel = el(doc, 'label', 'fx-asset-preview-toggle fx-asset-sort');
   const textureSortSel = el(doc, 'select', 'fx-select') as HTMLSelectElement;
-  for (const [v, w] of [['name', 'Name'], ['used', 'Most used on this map']] as const) { const o = el(doc, 'option', '', w) as HTMLOptionElement; o.value = v; textureSortSel.append(o); }
-  textureSortSel.value = readKey(TEXTURE_SORT_KEY) === 'used' ? 'used' : 'name';
+  for (const [v, w] of [['name', 'Name'], ['used', 'Most used on this map'], ['size', 'Largest first']] as const) { const o = el(doc, 'option', '', w) as HTMLOptionElement; o.value = v; textureSortSel.append(o); }
+  textureSortSel.value = ((v) => (v === 'used' || v === 'size' ? v : 'name'))(readKey(TEXTURE_SORT_KEY));
   textureSortSel.setAttribute('aria-label', 'Sort textures');
   textureSortLabel.title = 'The Textures tab\'s order: by name, or the textures the map uses most first';
-  textureSortLabel.append(el(doc, 'span', '', 'Sort textures'), textureSortSel);
+  textureSortLabel.append(el(doc, 'span', 'fx-dim', 'Sort'), textureSortSel);
   textureSortSel.addEventListener('change', () => { writeKey(TEXTURE_SORT_KEY, textureSortSel.value); drawAssets(); });
-  assetViewPopup.append(textureSortLabel);
+  // The Textures tab's bar's (`drawTabBar`).
   chipChars.hidden = true;                                     // a tab now (the Forge's owner (crispy, OT.R112), 2026-11-13): Characters
   chips.append(chipFav, chipChars, assetViewPopupButton, assetViewPopup);
   filters.append(search, chips);
@@ -1398,7 +1417,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     objectTabsRow.append(b);
   }
   const assetsSurface = el(doc, 'div', 'fx-assets-pane');
-  assetsSurface.append(assetsHead, paletteSel, objectTabsRow, filters, list, assetsFoot);
+  // Each tab's own filters, under the search (`drawTabBar`).
+  const tabBar = el(doc, 'div', 'fx-asset-tab-bar');
+  tabBar.setAttribute('role', 'group');
+  assetsSurface.append(assetsHead, paletteSel, objectTabsRow, filters, tabBar, list, assetsFoot);
   const applyAssetDisplay = (): void => {
     list.dataset['view'] = assetViewMode;
     list.style.setProperty('--fx-asset-tile-size', `${assetTileSize}px`);
@@ -3891,6 +3913,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (gizmo.mode === 'scale' && gizmo.object && gizmo.object === selected) {
       const sc = gizmo.object.scale;
       sc.set(...([sc.x, sc.y, sc.z].map((v) => Math.min(RECORD_SCALE_MAX_ADAPTATION, Math.max(RECORD_SCALE_MIN_ADAPTATION, v))) as [number, number, number]));
+      // Clutter (`Piece.clutter`): its record holds one scale (`scale_inverse`), so an axis dragged scales all three.
+      if (isClutterPiece(gizmo.object)) sc.setScalar(uniformFactor([sc.x, sc.y, sc.z]));
     }
     // FX-9: a group scales uniformly -- the axis dragged furthest is the factor -- and stops, whole, where its first piece
     // would leave the record's bounds (`./group` `uniformFactor`, `clampedFactor`).
@@ -4745,6 +4769,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   let mapLadders: Ladder[] = [];
   let chosen: string | null = null;
   let entriesOfPalette: PaletteEntry[] = [];
+  /** The palette as the props' lists show it: its clutter left out under Hide clutter. */
+  const paletteShown = (): PaletteEntry[] => {
+    const f = tabFilters;
+    const kept = entriesOfPalette.filter((e) => (f.propShow === 'all' || (f.propShow === 'clutter') === !!e.clutter)
+      && (f.propCollision === 'all' || (f.propCollision === 'solid') === !!e.solid) && (!f.propLadders || !!e.ladder));
+    return f.propSort === 'placed' ? [...kept].sort((a, b) => b.placed - a.placed || a.model.localeCompare(b.model)) : kept;
+  };
   let favs = readFavourites();
   /** The other tabs' starred tiles (`readObjectFavourites`): each tab's Favourites, starred first under All. */
   let objectFavs = readObjectFavourites();
@@ -6226,7 +6257,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const locked = r.userData['forgeLock'] === true;
       if (r.userData['forgePiece']) {
         const content = r.userData['forgeContent'] as Piece['content'] | undefined;
-        l.pieces.push({ asset: r.userData['forgePiece'] as string, m: Array.from(r.matrix.elements), ...(locked ? { locked: true } : {}), ...(inactiveOf(r) ? { active: false as const } : {}), ...idOf(r), ...(content ? { content } : {}) });
+        l.pieces.push({ asset: r.userData['forgePiece'] as string, m: Array.from(r.matrix.elements), ...(locked ? { locked: true } : {}), ...(inactiveOf(r) ? { active: false as const } : {}), ...(r.userData['forgeNoCollision'] === true ? { collision: false as const } : {}), ...(isClutterPiece(r) ? { clutter: true as const } : {}), ...idOf(r), ...(content ? { content } : {}) });
       } else if (r.userData['forgeRespawn']) (l.respawns ??= []).push({ team: r.userData['forgeRespawn'] as 'A' | 'B', p: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y, ...(locked ? { locked: true } : {}) });
       else if (r.userData['forgeSpawn']) l.spawns.push({ team: r.userData['forgeSpawn'] as 'A' | 'B', p: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y, ...(locked ? { locked: true } : {}), ...idOf(r) });
       else if (r.userData['forgeNpc']) {
@@ -7141,7 +7172,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const lib = baseMap ? scriptLibOf(baseMap) : { objects: [] as { path: string; label: string }[] };
     const modelOfPiece = (x: Object3D): string => parseAssetId(String(x.userData['forgePiece'] ?? ''))?.model ?? 'prop';
     return [['', 'Not linked yet'] as const,
-      ...own.pieces.flatMap((x, i) => (taken.includes(x) ? [] : [[`piece:${i}`, `Your prop ${i + 1} \u00b7 ${modelOfPiece(x)}`, false, OWN_OBJECTS_GROUP] as const])),
+      ...own.pieces.flatMap((x, i) => (taken.includes(x) ? [] : [[`piece:${i}`, `Your prop ${i + 1} \u00b7 ${modelOfPiece(x)}${isClutterPiece(x) ? ' \u00b7 clutter (no node)' : ''}`, isClutterPiece(x), OWN_OBJECTS_GROUP] as const])),
       ...lib.objects.filter((o) => !taken.includes(o.path) && !refused(o.path)).map((o) => [`map:${o.path}`, o.label, false, MAP_OBJECTS_GROUP] as const)];
   };
   const propLinkValue = (link: Object3D | string | undefined): string => {
@@ -7176,7 +7207,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (!t) return null;
     if ('map' in t) return { map: t.map };
     const at = (list: Object3D[]): number => list.indexOf(t.obj);
-    if (t.obj.userData['forgePiece']) return at(own.pieces) >= 0 ? { piece: at(own.pieces) } : null;
+    if (t.obj.userData['forgePiece']) return at(own.pieces) >= 0 && !isClutterPiece(t.obj) ? { piece: at(own.pieces) } : null;   // clutter: no node
     if (t.obj.userData['forgeBarrier']) return at(own.barriers) >= 0 ? { barrier: at(own.barriers) } : null;
     if (t.obj.userData['forgeGate']) return at(own.gates) >= 0 ? { gate: at(own.gates) } : null;
     if (t.obj.userData['forgeObject']) return at(own.objects) >= 0 ? { object: at(own.objects) } : null;   // an empty's place
@@ -7692,7 +7723,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (piece && packPiece(piece)) { notifier.refused(PACK_PIECE_POSE_REFUSAL); fillStubFields(true); return; }
     if (!piece || f.disabled || f.value.trim() === '' || !Number.isFinite(v)) { fillStubFields(true); return; }
     const axis = f === fsx ? 0 : f === fsy ? 1 : f === fsz ? 2 : -1;
-    const scale = [piece.scale.x, piece.scale.y, piece.scale.z].map((s, i) => (i === axis ? v : s));
+    // Clutter (`Piece.clutter`): one scale on every axis (its record's `scale_inverse`), so a typed axis sets all three.
+    const scale = [piece.scale.x, piece.scale.y, piece.scale.z].map((s, i) => (i === axis || (axis >= 0 && isClutterPiece(piece)) ? v : s));
     const pose = poseOn(piece, f === fpitch ? { pitch: v } : f === froll ? { roll: v } : {}, scale);
     // The value it has, typed again: no step (a scrub's release is one: its preview moved the piece already).
     if (scrubOrigin?.r !== piece && poseKept(piece, pose)) { fillStubFields(true); return; }
@@ -7897,10 +7929,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   /** A placement's fields no Properties row shows: drawn by the Transform and the lock, edited elsewhere, or the engine's. */
   const PROPERTY_SKIP = new Set(['m', 'p', 'at', 'yaw', 'pitch', 'locked', 'lock', 'parent', 'hull', 'paths', 'owners', 'polys',
-    'script', 'steps', 'sequences', 'matrix']);
+    'script', 'steps', 'sequences', 'matrix',
+    // A prop's collision is its Collision switch's (`setPieceCollision`), not listed again.
+    'noCollision', 'collision',
+    // Placed as clutter is its Placed as row's (`setPieceClutter`).
+    'clutter']);
   const inspectorData = (): unknown => {
     if (isGroup()) return null;
-    if (baseSelected) return { model: baseSelected.model, key: baseSelected.key };
+    if (baseSelected) return { model: baseSelected.model, key: baseSelected.key, ...(isClutterKey(baseSelected.key) ? { kind: 'clutter' } : {}) };
     const s = selected;
     if (!s && mapDataSelected) return mapDataSelected.data ?? null;
     // A geometry object picked in Object mode: what it is, read only.
@@ -8006,7 +8042,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * sound/effects in my switch"; `./archives` `scriptNames`: its banks' sounds and its programs' streams, every effect
    * of its two sets) -- the maps read one after another in the background once a sound or effect step is shown.
    */
-  const scriptNameLists = new Map<string, { sounds: string[]; effects: string[] }>();
+  const scriptNameLists = new Map<string, { sounds: string[]; effects: string[]; soundBanks?: Record<string, SoundBankKind> }>();
   let scriptNamesAsked = false;
   const scriptNamesOf = (stem: string): { sounds: string[]; effects: string[] } | null => {
     const got = scriptNameLists.get(stem);
@@ -8256,7 +8292,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const modelOf = (r: Object3D): string => { const id = parseAssetId(String(r.userData['forgePiece'] ?? '')); return id ? id.model : 'piece'; };
     // In two headed sections (the Forge's owner (crispy, OT.R112), 2026-11-14): Your objects, then Map objects.
     const objectOptions: (readonly [string, string, boolean, string])[] = [
-      ...own.pieces.map((r, i) => [`piece:${i}`, `Your prop ${i + 1} \u00b7 ${modelOf(r)}`, false, OWN_OBJECTS_GROUP] as const),
+      ...own.pieces.map((r, i) => [`piece:${i}`, `Your prop ${i + 1} \u00b7 ${modelOf(r)}${isClutterPiece(r) ? ' \u00b7 clutter (no node)' : ''}`, isClutterPiece(r), OWN_OBJECTS_GROUP] as const),
       ...own.barriers.map((r, i) => [`barrier:${i}`, `Your damage trigger ${i + 1} \u00b7 ${accessLabel(r)}`, false, OWN_OBJECTS_GROUP] as const),
       ...own.gates.map((r, i) => [`gate:${i}`, `Your gate ${i + 1} \u00b7 ${accessLabel(r)}`, false, OWN_OBJECTS_GROUP] as const),
       ...own.objects.map((r, i) => [`object:${i}`, `Your ${objectLabel(r)}`, false, OWN_OBJECTS_GROUP] as const),
@@ -8646,6 +8682,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (old.userData['forgePiece'] && next.userData['forgePiece']) next.scale.copy(old.scale);
     yawOnly(next);                                               // FC2 (ours; FC2-6): a marker swapped in keeps its yaw (`rotation.y`, which the writer saves)
     if (old.userData['forgeLock']) next.userData['forgeLock'] = true;
+    if (old.userData['forgeNoCollision'] && next.userData['forgePiece']) next.userData['forgeNoCollision'] = true;   // its collision off kept
+    // Placed as clutter kept -- a disc prop's only (`Piece.clutter`: no pack piece is a record of CLUTTER.ZAR).
+    if (isClutterPiece(old) && next.userData['forgePiece'] && !next.userData['forgeContentKey'] && !next.userData['forgeContent']) next.userData['forgeClutter'] = true;
     const at = roots.indexOf(old);
     if (at >= 0) roots[at] = next; else roots.push(next);
     scene.remove(old);
@@ -8722,7 +8761,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const linkValue = typeof link === 'string' ? `map:${link}` : link && own.pieces.includes(link) ? `piece:${own.pieces.indexOf(link)}` : '';
     out.push({ label: 'Prop', kind: 'select', value: linkValue, disabled: off,
       options: [['', 'Not linked yet'] as const,
-        ...own.pieces.flatMap((x, i) => (others.includes(x) ? [] : [[`piece:${i}`, `Your prop ${i + 1} \u00b7 ${modelOfPiece(x)}`, false, OWN_OBJECTS_GROUP] as const])),
+        ...own.pieces.flatMap((x, i) => (others.includes(x) ? [] : [[`piece:${i}`, `Your prop ${i + 1} \u00b7 ${modelOfPiece(x)}${isClutterPiece(x) ? ' \u00b7 clutter (no node)' : ''}`, isClutterPiece(x), OWN_OBJECTS_GROUP] as const])),
         ...lib.objects.filter((o) => !others.includes(o.path) && !discTargets.some((d) => mapUnder(d, o.path) || mapUnder(o.path, d)))
           .map((o) => [`map:${o.path}`, o.label, false, MAP_OBJECTS_GROUP] as const)],
       title: "The prop it is on, left as it is: its collision takes the satchel or the hit, and its death hides it. It must be solid to be struck",
@@ -9131,6 +9170,21 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       nativeRepeatRow(rows, baseMap.archive, program);
       return rows;
     }
+    // A map's own prop: its Collision shown as a placed prop's, greyed (the Forge's owner (crispy, OT.R112), 2026-12-01: "for
+    // read only props, still show the no collision toggle but have it disabled for now").
+    if (!s && baseSelected && !isGroup()) {
+      // Clutter (research 422 s3): it collides exactly when its model owns polygons -- the engine works that out at the
+      // load, and no instance has a node or a switch of its own -- so its collision is said, never a switch.
+      if (isClutterKey(baseSelected.key)) {
+        // Its model's instances own polygons in the map's hull (`@s2u/scene` `clutterCollision`: owners `clutter/<model>#<n>`).
+        const solid = !!baseMap?.ground?.owners.some((o) => o.count > 0 && o.path.startsWith(`${CLUTTER_PATH_ROOT}${baseSelected!.model}#`));
+        return [{ label: 'Collision', kind: 'select', value: 'model', disabled: true, covers: ['piece.collision'],
+          options: [['model', solid ? 'On: its model has collision' : 'None: its model has no collision'] as const],
+          title: "Clutter collides exactly when its model has collision polygons: the engine decides it from the model, for every instance, and nothing turns it off one by one", set: () => undefined }];
+      }
+      return [{ label: 'Collision', kind: 'check', value: true, covers: ['piece.collision'], disabled: true,
+        title: "The map's own prop: its collision cannot be turned off yet (a prop of yours can: its Collision switch)", set: () => undefined }];
+    }
     if (!s) return [];
     const ref = selectionIds()[0];
     if (!ref) return [];
@@ -9220,6 +9274,33 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         options: pending ? [['', 'Loading\u2026']] : models ? (models.some(([m]) => m === propAsset.model) ? models : [...models, [propAsset.model, propAsset.model] as const]) : [[propAsset.model, 'Loading\u2026']],
         title: "The disc prop it is: its model and its collision",
         set: (v) => { void setModel(`${propAsset.archive}:${String(v)}`); } });
+      // Collision (the Forge's owner (crispy, OT.R112), 2026-12-01: "make props have no collision ... only if this is native
+      // to the engine"): off, the prop placed with no collision polygons (`Piece.collision`), as the disc's drawn-only
+      // geometry is: drawn, never walked on, shot or met by the camera.
+      // Placed as (the Forge's owner (crispy, OT.R112), 2026-12-01; research 422 section 3): a prop, a node of the scene graph, or clutter, an
+      // instance of its model in the grid's cells (`Piece.clutter`), as the disc places its trees, rocks and ground cover.
+      const clutterNow = isClutterPiece(s);
+      const packOrBlock = !!s.userData['forgeContent'] || !!s.userData['forgeContentKey'] || s.userData['forgePiece'] === FORGE_BLOCK;
+      out.push({ label: 'Placed as', kind: 'select', value: clutterNow ? 'clutter' : 'prop', covers: ['piece.clutter'], disabled: off || packOrBlock,
+        options: [['prop', 'Prop (a node)'], ['clutter', 'Clutter (an instance)']] as const,
+        title: packOrBlock ? 'Only a disc prop can be placed as clutter'
+          : 'Prop: a node of its own, which scripts, switches and triggers can reach, hide or link. Clutter: an instance of its model with no node, as the disc places its trees, rocks and ground cover: always drawn, colliding exactly when its model has collision, scaled evenly, and out of reach of scripts',
+        set: (v) => setPieceClutter(s, ref, v === 'clutter') });
+      if (clutterNow) {
+        // Its collision is its model's (`FUN_002d7b00`): said, never a switch, as the map's own clutter's.
+        const asset = String(s.userData['forgePiece'] ?? '');
+        const id = parseAssetId(asset);
+        const proto = clutterProtos.get(asset);
+        if (proto === undefined) void clutterProtoOf(asset).then(() => refreshInspector());
+        const solid = !!proto && proto.owners.some((o) => o.polys.length > 0);
+        out.push({ label: 'Collision', kind: 'select', value: 'model', disabled: true, covers: ['piece.collision'],
+          options: [['model', proto === undefined ? 'Reading\u2026' : solid ? 'On: its model has collision' : 'None: its model has no collision'] as const],
+          title: `Clutter collides exactly when its model${id ? ` (${id.model})` : ''} has collision polygons: the engine decides it from the model, and nothing turns it off one by one`, set: () => undefined });
+      } else {
+        out.push({ label: 'Collision', kind: 'check', value: s.userData['forgeNoCollision'] !== true, covers: ['piece.collision'], disabled: off,
+          title: 'On: players, shots, grenades and the camera collide with it. Off: it is still drawn, but placed with no collision polygons, so nothing collides with it (as the disc\u2019s drawn-only geometry)',
+          set: (v) => setPieceCollision(s, ref, v === true) });
+      }
     }
     if (s.userData['forgeSwitch']) {
       // Its look and its record's own fields (the owner, 2026-11-08): each its action's own until set.
@@ -10408,21 +10489,28 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const outlinerExpanded: Record<OutlinerBranch, boolean> = { mapProps: true, rules: true, missing: true, hidden: true };
   let mapRangeAnchor: string | null = null;
   let userRangeAnchor: Object3D | null = null;
-  const mapPropPlacements = (): { placement: Placement; model: string }[] => {
+  /**
+   * The map's own placements, each with whether it is clutter (2026-12-01; research 422 section 3): an instance of
+   * `CLUTTER.ZAR` -- the library's master model and a matrix, filed in the grid's cells, no scene node of its own (its
+   * path `clutter/<model>#<record>`, `@s2u/scene` `CLUTTER_PATH_ROOT`) -- not a prop, a node of the scene graph.
+   */
+  const mapPropPlacements = (): { placement: Placement; model: string; clutter: boolean }[] => {
     if (!baseMap) return [];
     const seen = new Set<string>();
-    const result: { placement: Placement; model: string }[] = [];
+    const result: { placement: Placement; model: string; clutter: boolean }[] = [];
     for (const prop of baseMap.props) {
       if (prop.facade !== 0) continue;
       for (let index = 0; index < prop.matrices.length / 16; index++) {
         const placement = placementOf(baseMap, prop.modelName, prop.matrices.subarray(index * 16, index * 16 + 16));
         if (!placement || seen.has(placement.key)) continue;
         seen.add(placement.key);
-        result.push({ placement, model: prop.modelName });
+        result.push({ placement, model: prop.modelName, clutter: prop.paths?.[index]?.startsWith(CLUTTER_PATH_ROOT) ?? false });
       }
     }
     return result;
   };
+  /** Whether a map placement's key is a clutter instance's (`mapPropPlacements`). */
+  const isClutterKey = (key: string): boolean => mapPropPlacements().some((p) => p.clutter && p.placement.key === key);
   const outlinerItemCount = (): number => {
     const placements = mapPropPlacements();
     const keys = new Set(placements.map(({ placement }) => placement.key));
@@ -10540,9 +10628,92 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (t.geo.length && geometry && !refuseEdit() && geometry.setObjectsHidden(t.geo, !show)) { showSelection(); drawOutliner(); }
     drawVisButton();
   });
+  /** Whether a placed prop is placed as clutter (`Piece.clutter`: a `CLUTTER.ZAR` instance of its model, no node). */
+  const isClutterPiece = (r: Object3D): boolean => r.userData['forgeClutter'] === true;
+  /**
+   * A placed piece's name in the hull and on its drawn placements: `forge/piece_<n>` for a node; for a clutter piece its
+   * instance's root, `clutter/<model>#piece_<n>` (`./ground` `clutterPieceOwner`), as the map's own records are named.
+   */
+  const pieceOwnerOf = (r: Object3D, n: number): string => (isClutterPiece(r)
+    ? clutterPieceOwner(parseAssetId(String(r.userData['forgePiece'] ?? ''))?.model ?? 'piece', n) : `forge/piece_${n}`);
+  /**
+   * Each disc prop's clutter walk (`../loadMap` `LoadedMap.clutterPrototypes`: `@s2u/scene` `clutterPrototype` over its
+   * library's hull models), read once; null when its model owns no polygons (or its library is not on this disc).
+   */
+  const clutterProtos = new Map<string, ClutterPrototype | null>();
+  const clutterProtoOf = async (asset: string): Promise<ClutterPrototype | null> => {
+    if (!clutterProtos.has(asset)) {
+      const id = parseAssetId(asset);
+      const map = id && !absent.has(id.archive) ? await archives.load(id.archive).catch(() => null) : null;
+      clutterProtos.set(asset, id ? map?.clutterPrototypes?.[id.model] ?? null : null);
+    }
+    return clutterProtos.get(asset) ?? null;
+  };
+  /** A clutter prop's polygons in its model space (`ClutterPrototype`'s owners'), for the Check sheet. */
+  const clutterPolysOf = (proto: ClutterPrototype | null): WorldPoly[] => proto?.owners.flatMap((o) => o.polys) ?? [];
+  /**
+   * Why a placed prop cannot be placed as clutter, or null (`Piece.clutter`): a pack piece or a block is no disc
+   * prototype; a record holds one scale; and no switch, trigger or script may name what has no node.
+   */
+  const clutterRefusal = (r: Object3D): string | null => {
+    if (r.userData['forgeContent'] || r.userData['forgeContentKey'] || r.userData['forgePiece'] === FORGE_BLOCK || !parseAssetId(String(r.userData['forgePiece'] ?? ''))) {
+      return 'Only a disc prop can be placed as clutter: clutter is an instance of a model the disc holds';
+    }
+    r.updateMatrix();
+    if (!evenlyScaled(Array.from(r.matrix.elements))) return 'Clutter has one scale on every axis (its record holds one): scale it evenly first';
+    const l = layoutNow(false);
+    const at = roots.filter((x) => x.userData['forgePiece']).indexOf(r);
+    if (l && at >= 0 && l.pieces[at]) {
+      l.pieces[at] = { ...l.pieces[at]!, clutter: true };
+      if (clutterTargetRefusal(l)) return 'A switch, a damage trigger or a script names this prop: clutter has no node for them to reach. Unlink it first';
+    }
+    return null;
+  };
+  /**
+   * A placed prop placed as clutter or as a prop (`Piece.clutter`; the Forge's owner (crispy, OT.R112), 2026-12-01:
+   * "make clutter work the same way it works in the original game/engine"): one step of the history. As clutter its
+   * collision is its model's and its node's load state is gone (an instance has neither), so both are put back on.
+   */
+  const setPieceClutter = (r: Object3D, ref: string, on: boolean): void => {
+    if (isClutterPiece(r) === on || refuseEdit()) return;
+    const why = on ? clutterRefusal(r) : null;
+    if (why) { notifier.refused(why); refreshInspector(); return; }
+    personEdit('placement.set', { ref, field: 'clutter', value: on }, (step) => {
+      const before = selectionIds();
+      const wasOff = inactiveOf(r);
+      if (on) {
+        r.userData['forgeClutter'] = true;
+        delete r.userData['forgeNoCollision'];
+        delete r.userData['forgeInactive'];
+      } else delete r.userData['forgeClutter'];
+      if (wasOff && on) applyEditorHidden();
+      refreshPlacementGround();
+      scheduleHull();
+      edit(before, step);
+      refreshInspector();
+      drawOutliner();
+      say(on ? 'Placed as clutter: an instance of its model with no node, colliding as its model does, out of reach of scripts (saved with the map)'
+        : 'Placed as a prop: a node of its own again (saved with the map)');
+    }, true);
+  };
+  /** A placed prop's collision on or off (`Piece.collision`: placed with or without its polygons): one step of the history. */
+  const setPieceCollision = (r: Object3D, ref: string, on: boolean): void => {
+    if ((r.userData['forgeNoCollision'] !== true) === on || refuseEdit()) return;
+    personEdit('placement.set', { ref, field: 'collision', value: on }, (step) => {
+      const before = selectionIds();
+      if (on) delete r.userData['forgeNoCollision']; else r.userData['forgeNoCollision'] = true;
+      refreshPlacementGround();
+      scheduleHull();
+      edit(before, step);
+      refreshInspector();
+      say(on ? 'Collision on: players, shots and the camera collide with it' : 'Collision off: still drawn, but nothing collides with it (saved with the map)');
+    }, true);
+  };
   /** Placed pieces' nodes turned off or on at the map's load (`Piece.active`): one step of the history. */
   const setPiecesActive = (rs: readonly Object3D[], on: boolean): void => {
-    const turn = rs.filter((r) => r.userData['forgePiece'] && inactiveOf(r) === on);
+    const turn = rs.filter((r) => r.userData['forgePiece'] && !isClutterPiece(r) && inactiveOf(r) === on);
+    // Clutter (`Piece.clutter`) has no node to turn off at the load: passed over, said.
+    if (!on && rs.some((r) => isClutterPiece(r))) say('Clutter has no node to turn off: it is always drawn (place it as a prop to hide it)');
     if (!turn.length || refuseEdit()) return;
     const before = selectionIds();
     personEdit(on ? 'piece.restore' : 'piece.hide', { refs: before }, () => {
@@ -11066,11 +11237,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       return [li];
     }) : [];
     const mapRows: HTMLLIElement[] = [];
+    /** The map's clutter (`mapPropPlacements`' `clutter`): a folder of its own, beside its props. */
+    const clutterRows: HTMLLIElement[] = [];
     const mapPlacements = mapPropPlacements();
     const seenMapProps = new Set(mapPlacements.map(({ placement }) => placement.key));
     if (baseMap && baseView && (want === 'all' || want === 'mapProps' || want === 'hidden')) {
       const modelOrdinals = new Map<string, number>();
-      for (const { placement, model } of mapPlacements) {
+      for (const { placement, model, clutter } of mapPlacements) {
+        const rowsHere = clutter ? clutterRows : mapRows;      // a Shift range runs within its own folder
         const ordinal = (modelOrdinals.get(model) ?? 0) + 1;
         modelOrdinals.set(model, ordinal);
         const hidden = hiddenKeys.has(placement.key);
@@ -11080,7 +11254,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         li.dataset['mapProp'] = placement.key;
         li.innerHTML = hidden ? icon('trash') : markBadge('mapProps');   // a map prop's billboard (M); hidden, the bin
         li.append(el(doc, 'span', '', model), el(doc, 'span', 'fx-dim', hidden ? 'invisible in the game' : `#${ordinal}`));
-        li.title = hidden ? `${placement.key}: invisible in the game (saved with the map); click to make it visible` : `${model} · ${placement.key}`;
+        li.title = hidden ? `${placement.key}: invisible in the game (saved with the map); click to make it visible`
+          : clutter ? `${model} · ${placement.key} · clutter: the map's ground cover, an instance of its model (no node of its own)` : `${model} · ${placement.key}`;
         li.classList.toggle('is-on', basePicks.items.some((picked) => picked.key === placement.key));
         li.classList.toggle('is-hidden-here', quickHide.props.has(placement.key));
         // The eye (`OUTLINER_EYE_SHOWN`): the prop's node off or on at the load, saved (`Layout.hidden`, FG-17's).
@@ -11095,7 +11270,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
           if (hidden) { showHiddenProp(placement.key); return; }
           const toggle = e.ctrlKey || e.metaKey;
           if (e.shiftKey) {
-            const visible = mapRows.flatMap((row) => {
+            const visible = rowsHere.flatMap((row) => {
               const key = row.dataset['mapProp'];
               if (!key || hiddenKeys.has(key)) return [];
               const item = mapPlacements.find(({ placement: candidate }) => candidate.key === key);
@@ -11127,7 +11302,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
           const prop = selectMapProp(placement, model);
           if (prop) focusOnBounds(prop.box);
         });
-        mapRows.push(li);
+        rowsHere.push(li);
       }
     }
     const authoredMapRows = (baseContentProps?.children ?? []).flatMap((object) => {
@@ -11399,6 +11574,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         const rows = mapRowsOf(row.toggle.id);
         return rows.length ? [{ id: row.toggle.id, label: row.toggle.label, rows }] : [];
       }) : [];
+      // The map's clutter (the the Forge's owner (crispy, OT.R112), 2026-12-01: "a new folder in the outliner"; research 422 s3): a kind of its own,
+      // after its Props -- an instance of a model, not a node, so none of a prop's switches.
+      if (outlinerShowMap && clutterRows.length && !outlinerOff.has('mapProps')) {
+        const at = kinds.findIndex((k) => k.id === 'mapProps');
+        kinds.splice(at < 0 ? kinds.length : at + 1, 0, { id: 'clutter', label: 'Clutter', rows: clutterRows });
+      }
       // The map's own world geometry, its sections (bug 18), and their collision: two kinds of their own, first, shown
       // empty too (a custom map's).
       if (outlinerShowMap && geoShown) kinds.unshift(
@@ -11968,6 +12149,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     for (const c of characters()) {
       const label = charLabel(c.side, c.type);
       if (q && !label.toLowerCase().includes(q)) continue;
+      if (tabFilters.charSide !== 'all' && c.side !== tabFilters.charSide) continue;   // the Side filter (`drawTabBar`)
       if (last !== c.side) { items.push(el(doc, 'li', 'fx-group-head', c.side === 'seal' ? 'SEALs' : 'Terrorists')); last = c.side; }
       const li = el(doc, 'li', `fx-char fx-side-${c.side}`);
       const preview = el(doc, 'span', 'fx-asset-thumbnail fx-char-thumbnail');
@@ -12751,20 +12933,26 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * then) and less the guns' (`weaponSoundsNow`); Common what every map has, the guns' with it; All both, each once. A
    * sound every map has is placed from the match's own map (it is in every map's banks).
    */
-  const soundTiles = (): { id: string; name: string; meta: string }[] | null => {
+  const soundTiles = (): { id: string; name: string; meta: string; cat?: SoundCategory }[] | null => {
     const stem = paletteStem();
-    const tile = (m: string, n: string, meta: string) => ({ id: objectAssetId('ambient', m, `${SOUND_ASSET_PREFIX}${n}`), name: n.trim(), meta });
+    // Its category (`soundCategoryOf`): its bank's in map `m`'s banks, else in any map's read (a sound every map has).
+    const bankOf = (m: string, n: string): SoundBankKind | undefined => scriptNameLists.get(m)?.soundBanks?.[n.trim()]
+      ?? [...scriptNameLists.values()].map((l) => l.soundBanks?.[n.trim()]).find((b) => !!b);
+    const tile = (m: string, n: string, meta: string, weapon = false) => {
+      const cat = weapon ? 'weapons' as const : soundCategoryOf(n, bankOf(m, n));
+      return { id: objectAssetId('ambient', m, `${SOUND_ASSET_PREFIX}${n}`), name: n.trim(), meta: `${meta} \u00b7 ${SOUND_CATEGORY_WORDS[cat].toLowerCase()}`, cat };
+    };
     const guns = weaponSoundsNow();
     const common = scriptCommonNow();
     // Every map's own and what every map has wait on every map being read, and on the guns' list.
     if (!common || !guns) return null;
     const anyMap = stem || scriptHome() || copyMaps()[0]?.[0] || '';
     const gunNames = new Set(guns.map((g) => g.name));
-    const commonTiles = (): { id: string; name: string; meta: string }[] => [
+    const commonTiles = (): { id: string; name: string; meta: string; cat?: SoundCategory }[] => [
       ...common.sounds.filter((n) => !gunNames.has(n)).map((n) => tile(anyMap, n, 'every map')),
-      ...guns.map((g) => tile(anyMap, g.name, `every map \u00b7 ${g.weapon} ${g.kind}`)),
+      ...guns.map((g) => tile(anyMap, g.name, `every map \u00b7 ${g.weapon} ${g.kind}`, true)),
     ];
-    const own = (m: string, n: { sounds: string[] }): { id: string; name: string; meta: string }[] =>
+    const own = (m: string, n: { sounds: string[] }): { id: string; name: string; meta: string; cat?: SoundCategory }[] =>
       ownScriptNames({ sounds: n.sounds, effects: [] }, 'sound').filter((x) => !gunNames.has(x)).map((x) => tile(m, x, m));
     if (paletteSel.value === PALETTE_COMMON) return commonTiles();
     if (paletteSel.value === PALETTE_ALL) return [...commonTiles(), ...copyMaps().map(([m]) => m).filter((m) => scriptNameLists.has(m)).flatMap((m) => own(m, scriptNameLists.get(m)!))];
@@ -12787,24 +12975,29 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     for (const d of baseMap?.world ?? []) if (d.textureName) out.set(d.textureName.toLowerCase(), (out.get(d.textureName.toLowerCase()) ?? 0) + d.indices.length / 3);
     return out;
   };
-  const textureTiles = (): { id: string; name: string; meta: string }[] | null => {
+  const textureTiles = (): { id: string; name: string; meta: string; tex?: TextureCatalogEntry }[] | null => {
     const got = textureTilesByName();
+    if (got && textureSortSel.value === 'size') {
+      const area = (t: { tex?: TextureCatalogEntry }): number => (t.tex?.width ?? 0) * (t.tex?.height ?? 0);
+      return [...got].sort((a, b) => area(b) - area(a) || a.name.localeCompare(b.name));
+    }
     if (!got || textureSortSel.value !== 'used') return got;
     const uses = textureUseCounts();
     const n = (t: { name: string }): number => uses.get(t.name.toLowerCase()) ?? 0;
     return got.map((t) => (n(t) ? { ...t, meta: `${t.meta} \u00b7 used ${n(t)}\u00d7` } : t)).sort((a, b) => n(b) - n(a) || a.name.localeCompare(b.name));
   };
-  const textureTilesByName = (): { id: string; name: string; meta: string }[] | null => {
+  const textureTilesByName = (): { id: string; name: string; meta: string; tex?: TextureCatalogEntry }[] | null => {
     const stem = paletteStem();
     const home = textureHome();
-    const tile = (m: string, e: TextureCatalogEntry, meta: string) => ({ id: textureAssetId(m, e.name), name: e.name, meta });
-    const own = (m: string): { id: string; name: string; meta: string }[] =>
+    const tile = (m: string, e: TextureCatalogEntry, meta: string) => ({ id: textureAssetId(m, e.name), name: e.name,
+      meta: e.width && e.height ? `${meta} \u00b7 ${e.width}\u00d7${e.height}` : meta, tex: e });
+    const own = (m: string): { id: string; name: string; meta: string; tex?: TextureCatalogEntry }[] =>
       (textureCatalogs.get(m) ?? []).filter((e) => e.scope === 'own').map((e) => tile(m, e, `${m} \u00b7 ${e.library}`));
     // The maps read so far, the base's first.
     const read = (): string[] => [...new Set([home, ...copyMaps().map(([m]) => m)])].filter((m) => !!m && textureCatalogs.has(m));
-    const common = (): { id: string; name: string; meta: string }[] => {
+    const common = (): { id: string; name: string; meta: string; tex?: TextureCatalogEntry }[] => {
       const seen = new Set<string>();
-      const out: { id: string; name: string; meta: string }[] = [];
+      const out: { id: string; name: string; meta: string; tex?: TextureCatalogEntry }[] = [];
       for (const m of read()) for (const e of textureCatalogs.get(m)!) {
         if (e.scope === 'own' || seen.has(`${e.library}:${e.name}`)) continue;
         seen.add(`${e.library}:${e.name}`);
@@ -12936,9 +13129,137 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     geometry.dropTexture(n, name, !inGeometry);
     drawAssets();
   };
+  /** A filter of the tab's bar changed: kept with the view, the list drawn again. */
+  const setTabFilter = <K extends keyof TabFilters>(key: K, value: TabFilters[K]): void => {
+    tabFilters[key] = value;
+    saveAssetBrowserSettings();
+    drawAssets();
+  };
+  /** A turret tile's gun: its census words' last (`./mapCensus`: `<name> \u00b7 <weapon>`). */
+  const turretWeaponOf = (t: { meta: string }): string => t.meta.split(' \u00b7 ').pop()?.trim() ?? '';
+  /** An emitter tile's kinds, its census's words (`./mapCensus`: "particles + sound + light"). */
+  const emitterDoes = (t: { meta: string }): string => t.meta.split(' \u00b7 ').find((s) => /\b(particles|sound|light)\b/.test(s)) ?? '';
+  /** A tab's tiles through its own filters (`tabFilters`); null (still reading) as it is. */
+  const tabFiltered = <T extends { name: string; meta: string; tex?: TextureCatalogEntry; cat?: SoundCategory }>(kind: Exclude<ObjectTab, 'props' | 'characters'>, tiles: T[] | null): T[] | null => {
+    if (!tiles) return tiles;
+    const f = tabFilters;
+    switch (kind) {
+      case 'texture': {
+        // Sizes by the longer edge: small up to 64, medium 128, large 256 and over.
+        const edge = (t: T): number => Math.max(t.tex?.width ?? 0, t.tex?.height ?? 0);
+        return tiles.filter((t) => (f.texKind === 'all' || t.tex?.kind === f.texKind)
+          && (f.texAlpha === 'all' || (t.tex?.alpha !== undefined && t.tex.alpha === (f.texAlpha === 'alpha')))
+          && (f.texSize === 'all' || (edge(t) > 0 && (f.texSize === 'small' ? edge(t) <= 64 : f.texSize === 'medium' ? edge(t) === 128 : edge(t) >= 256))));
+      }
+      // The game's looping sounds are named with a `~` (`SCRIPT_SOUND_NAME`).
+      case 'sound': return tiles.filter((t) => (f.soundKind === 'all' || t.name.startsWith('~') === (f.soundKind === 'loops'))
+        && (f.soundCategory === 'all' || t.cat === f.soundCategory));
+      case 'ambient': return f.emitterHas === 'all' ? tiles : tiles.filter((t) => emitterDoes(t).includes(f.emitterHas));
+      case 'turret': return f.turretWeapon ? tiles.filter((t) => turretWeaponOf(t) === f.turretWeapon) : tiles;
+      default: return tiles;
+    }
+  };
+  /** A row of the bar: its word, then its choices as chips, the one in force lit. */
+  const tabChoice = <K extends keyof TabFilters>(word: string, title: string, key: K, choices: readonly (readonly [TabFilters[K], string])[]): HTMLElement => {
+    const row = el(doc, 'div', 'fx-asset-tab-field');
+    row.title = title;
+    const group = el(doc, 'div', 'fx-chip-group');
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', word);
+    for (const [value, label] of choices) {
+      const b = el(doc, 'button', 'fx-chip', label);
+      b.type = 'button';
+      const on = tabFilters[key] === value;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.addEventListener('click', () => setTabFilter(key, value));
+      group.append(b);
+    }
+    row.append(el(doc, 'span', 'fx-dim', word), group);
+    return row;
+  };
+  /** A dropdown row of the bar: its word, then its choices. */
+  const tabSelect = <K extends keyof TabFilters>(word: string, title: string, key: K, choices: readonly (readonly [TabFilters[K], string])[]): HTMLElement => {
+    const row = el(doc, 'label', 'fx-asset-tab-field');
+    row.title = title;
+    const sel = el(doc, 'select', 'fx-select') as HTMLSelectElement;
+    for (const [v, w] of choices) { const o = el(doc, 'option', '', w) as HTMLOptionElement; o.value = String(v); sel.append(o); }
+    sel.value = String(tabFilters[key]);
+    sel.setAttribute('aria-label', word);
+    sel.addEventListener('change', () => { const hit = choices.find(([v]) => String(v) === sel.value); if (hit) setTabFilter(key, hit[0]); });
+    row.append(el(doc, 'span', 'fx-dim', word), sel);
+    return row;
+  };
+  /** A switch of the bar (a chip on or off). */
+  const tabSwitch = (word: string, title: string, key: 'propLadders'): HTMLElement => {
+    const b = el(doc, 'button', 'fx-chip', word);
+    b.type = 'button';
+    b.title = title;
+    b.classList.toggle('is-on', tabFilters[key]);
+    b.setAttribute('aria-pressed', String(tabFilters[key]));
+    b.addEventListener('click', () => setTabFilter(key, !tabFilters[key]));
+    return b;
+  };
+  /**
+   * The tab's own filters under the search (the Forge's owner (crispy, OT.R112), 2026-12-01): Props -- props or clutter, collision, ladders,
+   * order; Textures -- used on this map, alpha, size, order; Characters -- side; Sounds -- loops or one-shots, with the
+   * sound switches; Effects -- the loop switch; Emitters -- what it does, with the sound switches; Turrets -- the gun.
+   * The other tabs have none: the bar is hidden.
+   */
+  const drawTabBar = (): void => {
+    const tab: ObjectTab = showChars ? 'characters' : objectTab;
+    const parts: HTMLElement[] = [];
+    if (tab === 'props') {
+      parts.push(
+        tabChoice('Show', 'Props, or the models a map places as clutter (its trees, rocks and ground cover), or both', 'propShow', [['all', 'All'], ['props', 'Props'], ['clutter', 'Clutter']]),
+        tabChoice('Collision', 'Whether the model has collision polygons (players, shots and the camera meet it)', 'propCollision', [['all', 'All'], ['solid', 'Solid'], ['none', 'None']]),
+        tabSwitch('Ladders', 'Only the models with a ladder to climb', 'propLadders'),
+        tabChoice('Sort', 'By name, or the most placed on its map first', 'propSort', [['name', 'Name'], ['placed', 'Most placed']]),
+      );
+    } else if (tab === 'texture') {
+      parts.push(
+        tabSelect('Category', 'What the texture is for, by the library the disc files it in: the environment\u2019s (the map\u2019s world and props), its characters\u2019, the guns\u2019, the particle effects\u2019 or the interface\u2019s', 'texKind',
+          [['environment', 'Environment'], ['characters', 'Characters'], ['weapons', 'Weapons'], ['effects', 'Effects'], ['hud', 'HUD'], ['all', 'All']]),
+        tabChoice('Alpha', 'Opaque textures, or those with alpha (see-through or cut-out: fences, foliage, glass)', 'texAlpha', [['all', 'All'], ['opaque', 'Opaque'], ['alpha', 'Alpha']]),
+        tabChoice('Size', 'By the longer edge: up to 64, 128, or 256 and over', 'texSize', [['all', 'All'], ['small', '\u226464'], ['medium', '128'], ['large', '\u2265256']]),
+        textureSortLabel,
+      );
+    } else if (tab === 'characters') {
+      parts.push(tabChoice('Side', 'SEALs, terrorists, or both', 'charSide', [['all', 'All'], ['seal', 'SEAL'], ['terrorist', 'Terrorist']]));
+    } else if (tab === 'sound') {
+      parts.push(tabSelect('Category', 'Where the sound comes from: the map\u2019s ambience, effects or voice bank, its music or spoken lines (streams), the guns\u2019, or a name only its scripts play', 'soundCategory',
+          [['all', 'All'], ...SOUND_CATEGORIES.map((c) => [c, SOUND_CATEGORY_WORDS[c]] as const)]),
+        tabChoice('Kind', 'The game\u2019s looping sounds (named with ~), or the one-shots', 'soundKind', [['all', 'All'], ['loops', 'Loops'], ['once', 'One-shots']]),
+        assetHoverSoundLabel, assetLoopSoundsLabel);
+    } else if (tab === 'effect') {
+      parts.push(assetLoopSoundsLabel);
+    } else if (tab === 'ambient') {
+      parts.push(tabChoice('Has', 'What the emitter does: plays a sound, draws particles, or lights', 'emitterHas', [['all', 'All'], ['sound', 'Sound'], ['particles', 'Particles'], ['light', 'Light']]),
+        assetHoverSoundLabel, assetLoopSoundsLabel);
+    } else if (tab === 'turret') {
+      // Its guns, as the tiles name them (the census's words), each once.
+      const guns = [...new Set((objectTiles('turret') ?? []).map(turretWeaponOf).filter(Boolean))].sort();
+      if (tabFilters.turretWeapon && !guns.includes(tabFilters.turretWeapon)) guns.unshift(tabFilters.turretWeapon);
+      if (guns.length > 1 || tabFilters.turretWeapon) {
+        const row = el(doc, 'label', 'fx-asset-tab-field');
+        row.title = 'The turret\u2019s gun';
+        const sel = el(doc, 'select', 'fx-select') as HTMLSelectElement;
+        for (const [v, w] of [['', 'Any'], ...guns.map((g) => [g, g])] as const) { const o = el(doc, 'option', '', w) as HTMLOptionElement; o.value = v; sel.append(o); }
+        sel.value = tabFilters.turretWeapon;
+        sel.setAttribute('aria-label', 'Turret gun');
+        sel.addEventListener('change', () => setTabFilter('turretWeapon', sel.value));
+        row.append(el(doc, 'span', 'fx-dim', 'Gun'), sel);
+        parts.push(row);
+      }
+    }
+    tabBar.setAttribute('aria-label', `${tab === 'props' ? 'Props' : tabWords(OBJECT_TABS.find(([k]) => k === tab)?.[1] ?? tab)} filters`);
+    tabBar.replaceChildren(...parts);
+    tabBar.hidden = parts.length === 0;
+  };
   const drawObjects = (kind: Exclude<ObjectTab, 'props' | 'characters'>): void => {
     const q = search.value.trim().toLowerCase();
-    const tiles = objectTiles(kind);
+    const unfiltered = objectTiles(kind);
+    const tiles = tabFiltered(kind, unfiltered);
     const word = OBJECT_TABS.find(([k]) => k === kind)?.[1] ?? kind;
     const items: HTMLElement[] = [];
     const matched = (tiles ?? []).filter((x) => !q || `${x.name} ${x.meta}`.toLowerCase().includes(q));
@@ -13033,7 +13354,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       // A map's own sounds wait on every map (what they all have is left out): said so.
       items.push(el(doc, 'li', 'fx-empty', filter === 'favs' && tiles !== null && !q ? `No favourite ${tabWords(word)} here yet: star one to keep it here` : tiles === null ? ((kind === 'sound' || kind === 'effect') && !scriptCommon
         ? `Reading every map's ${tabWords(word)}, to tell each map's own from what every map has…` : `Reading ${paletteStem() || 'every map'}'s ${tabWords(word)}…`)
-        : q ? `No ${tabWords(word)} match` : paletteStem() ? `No ${tabWords(word)} on ${paletteStem()}: choose another map above`
+        : q ? `No ${tabWords(word)} match` : unfiltered?.length ? `No ${tabWords(word)} match the filters above` : paletteStem() ? `No ${tabWords(word)} on ${paletteStem()}: choose another map above`
         : paletteSel.value === PALETTE_COMMON ? `A ${word.toLowerCase()} is one map's own: choose a map above for its ${tabWords(word)}` : `Choose a map above for its ${tabWords(word)}`));
     }
     list.replaceChildren(...items);
@@ -13068,7 +13389,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /** R6: the words the assets list shows when no prop does. */
   const paletteEmptyReason = (): string => (filter === 'favs' ? 'No favourites yet: star a prop to keep it here' : 'No props match: clear the search or choose another filter');
   /** R6 (the palette seam, `./shell/context` `ForgePalette`): the list's rows as the page draws them, its sections named. */
-  const paletteRows = (): PaletteRow[] => assetsShown(entriesOfPalette, favs, filter, search.value).map((a) => ({
+  const paletteRows = (): PaletteRow[] => assetsShown(paletteShown(), favs, filter, search.value).map((a) => ({
     assetId: a.asset, name: a.model, archive: a.archive, group: filter === 'all' && a.fav ? 'Favourites' : null, placed: a.placed,
     favourite: a.fav, chosen: chosen === a.asset,
   }));
@@ -13148,6 +13469,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   const drawAssetList = (): void => {
     drawPaletteCounts();
+    drawTabBar();
     applyAssetDisplay();
     chipFav.classList.toggle('is-on', !showChars && filter === 'favs');
     chipFav.setAttribute('aria-pressed', String(!showChars && filter === 'favs'));
@@ -13163,7 +13485,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     search.placeholder = showChars ? 'Search characters…' : objectTab === 'props' ? 'Search props…' : `Search ${tabWords(OBJECT_TABS.find(([k]) => k === objectTab)?.[1] ?? '')}…`;
     if (showChars) { drawCharacters(); return; }
     if (objectTab !== 'props' && objectTab !== 'characters') { drawObjects(objectTab); return; }
-    const shown = assetsShown(entriesOfPalette, favs, filter, search.value);
+    const shown = assetsShown(paletteShown(), favs, filter, search.value);
     let favsEnded = false;
     const items: HTMLElement[] = [];
     for (const a of shown) {
@@ -13220,7 +13542,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     assetTiles?.redrawn();
     updateAssetThumbnailObservations();
   };
-  const saveAssetBrowserSettings = (): void => writeKey(assetBrowserSettingsKey, JSON.stringify({ mode: assetViewMode, size: assetTileSize }));
+  const saveAssetBrowserSettings = (): void => writeKey(assetBrowserSettingsKey, JSON.stringify({ mode: assetViewMode, size: assetTileSize, tabs: tabFilters }));
   const setAssetViewMode = (mode: 'list' | 'grid'): void => {
     if (assetViewMode === mode) return;
     assetViewMode = mode;
@@ -13313,8 +13635,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
           const key = `${p.lib.toUpperCase()}:${p.model}`;
           if (seenShared.has(key)) continue;
           seenShared.add(key);
-          out.push({ asset: assetId(stem, p.model), model: p.model, placed: p.placed });
-        } else out.push({ asset: assetId(stem, p.model), model: p.model, placed: p.placed });
+          out.push({ asset: assetId(stem, p.model), model: p.model, placed: p.placed, ...(p.clutter ? { clutter: true } : {}), ...(p.solid ? { solid: true } : {}), ...(p.ladder ? { ladder: true } : {}) });
+        } else out.push({ asset: assetId(stem, p.model), model: p.model, placed: p.placed, ...(p.clutter ? { clutter: true } : {}), ...(p.solid ? { solid: true } : {}), ...(p.ladder ? { ladder: true } : {}) });
       }
       entriesOfPalette = [...out].sort((a, b) => a.model.localeCompare(b.model));
       drawAssets();
@@ -13706,15 +14028,23 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const refreshPlacementGround = (): void => {
     const baseGround = editedBaseGround();
     if (!baseGround) { placementGrid = null; return; }
-    const placed: (PieceHull | ContentPiece)[] = [];
+    const placed: (PieceHull | ContentPiece | ClutterPieceHull)[] = [];
     for (const [i, r] of roots.entries()) {
+      // A clutter piece (`Piece.clutter`): its model's walk, read once (then the grid again), composed as a record.
+      if (r.userData['forgePiece'] && isClutterPiece(r)) {
+        const asset = String(r.userData['forgePiece']);
+        if (!clutterProtos.has(asset)) { void clutterProtoOf(asset).then(() => refreshPlacementGround()); continue; }
+        r.updateMatrix();
+        placed.push({ owner: pieceOwnerOf(r, i), clutter: clutterProtos.get(asset) ?? null, modelName: parseAssetId(asset)?.model ?? '', m: Array.from(r.matrix.elements) });
+        continue;
+      }
       // R6 (3): a pack piece's hull is the content provider's, through the page's resolver (`layoutGround`).
       const content = r.userData['forgePiece'] ? r.userData['forgeContent'] as ContentRef | undefined : undefined;
       if (content) { r.updateMatrix(); placed.push({ owner: `forge/piece_${i}`, content, m: Array.from(r.matrix.elements) }); continue; }
       const polys = r.userData['forgeHull'] as WorldPoly[] | undefined;
       if (!polys || polys.length === 0) continue;
       r.updateMatrix();
-      placed.push({ owner: `forge/piece_${i}`, polys, m: Array.from(r.matrix.elements) });
+      placed.push({ owner: `forge/piece_${i}`, polys, m: Array.from(r.matrix.elements), ...(r.userData['forgeNoCollision'] === true ? { noCollision: true as const } : {}) });
     }
     placementGrid = placementGridOf(baseGround, placed, resolveContent);
   };
@@ -13744,13 +14074,20 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       // A blank base's edited geometry's last Build (`./geometry/editor` `editedBlank`), else the floor's own hull.
       : preview ?? geometry?.editedBlank()?.ground ?? floorGround(FLOOR_SIZE);
     if (!baseGround) return null;
-    const entries: (PieceHull | ContentPiece)[] = [];
+    const entries: (PieceHull | ContentPiece | ClutterPieceHull)[] = [];
     let solid = 0;
     for (const [i, r] of roots.entries()) {
       const asset = r.userData['forgePiece'] as string | undefined;
       if (!asset) continue;
       r.updateMatrix();
-      const owner = `forge/piece_${i}`, m = Array.from(r.matrix.elements);
+      const owner = pieceOwnerOf(r, i), m = Array.from(r.matrix.elements);
+      // A clutter piece (`Piece.clutter`): its model's walk composed as a CLUTTER.ZAR record (`./ground` `ClutterPieceHull`).
+      if (isClutterPiece(r)) {
+        const proto = await clutterProtoOf(asset);
+        entries.push({ owner, clutter: proto, modelName: parseAssetId(asset)?.model ?? '', m });
+        if (proto?.owners.some((o) => o.polys.length > 0)) solid++;
+        continue;
+      }
       // R6 (3, FCW-09): a pack piece goes to `layoutGround` as its reference; the content provider gives its hull, or
       // its miss (unresolved, or placed other than by a turn about +Y).
       const content = r.userData['forgeContent'] as ContentRef | undefined;
@@ -13761,7 +14098,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         continue;
       }
       const polys = await hullOf(asset);
-      if (polys) { entries.push({ owner, polys, m }); solid++; }
+      // Its collision off (`Piece.collision`): placed with no polygons, a node with no `di` (`./ground` `PieceHull.noCollision`).
+      const noCollision = r.userData['forgeNoCollision'] === true;
+      if (polys) { entries.push({ owner, polys, m, ...(noCollision ? { noCollision: true as const } : {}) }); if (!noCollision) solid++; }
     }
     const misses: ContentMiss[] = [];
     return { ground: layoutGround(baseGround, entries, resolveContent, misses), solid, groundMap, misses };
@@ -14104,6 +14443,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       r.matrix.decompose(r.position, r.quaternion, r.scale);
       if (p.locked) r.userData['forgeLock'] = true;
       if (p.active === false) r.userData['forgeInactive'] = true;   // its node off at the load (`Piece.active`)
+      if (p.collision === false) r.userData['forgeNoCollision'] = true;   // its collision off (`Piece.collision`: placed with no polygons)
+      if (p.clutter) r.userData['forgeClutter'] = true;                    // placed as clutter (`Piece.clutter`: an instance, no node)
       r.userData['forgeId'] = ids.pieces[i];
       if (p.content) r.userData['forgeContent'] = JSON.parse(JSON.stringify(p.content)) as Piece['content'];   // a pack's piece: its reference kept
       staged.push(r);
@@ -15972,7 +16313,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const fit = npcsThatFit(markers, playerSide, own.players);
     // Each piece's name in the hull (`composeGround`'s `forge/piece_<its place among the roots>`): its drawn placements
     // take it too, so a switch's script hides or shows both (`./composeLayout`, `./matchMap`, `./placedAccess`).
-    const pieceOwners = roots.flatMap((r, i) => (r.userData['forgePiece'] ? [`forge/piece_${i}`] : []));
+    const pieceOwners = roots.flatMap((r, i) => (r.userData['forgePiece'] ? [pieceOwnerOf(r, i)] : []));
     const type = layout.objectives?.gameType;
     // The pure chain (`./composeLayout`, its steps in their order; FP-1b, and the contributor's steps in his order, FC2-2):
     // the page loads what it reads -- the hostages' lent bodies, the placed copies' templates, the switches' looks, the
@@ -16078,10 +16419,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const id = content ? null : parseAssetId(asset);
       const map = id ? await archives.load(id.archive).catch(() => null) : null;
       const held = got ? !('missing' in got) : !!id && !!map && map.props.some((q) => q.modelName === id.model);
-      const hull = got ? (!('missing' in got) && got.hull ? [...got.hull.polys] : []) : held ? await hullOf(asset) : null;
+      const hull = got ? (!('missing' in got) && got.hull ? [...got.hull.polys] : []) : held ? (isClutterPiece(r) ? clutterPolysOf(await clutterProtoOf(asset)) : await hullOf(asset)) : null;
       const polys = held ? (hull ?? []) : null;
       if (polys) polyCount += polys.length;
-      pieces.push({ index, asset, m: Array.from(r.matrix.elements), polys, owner: `forge/piece_${rootIndex}` });
+      pieces.push({ index, asset, m: Array.from(r.matrix.elements), polys, owner: pieceOwnerOf(r, rootIndex) });
       index++;
     }
     const disc = l.base.kind === 'map' && baseMap ? mapDataShown(baseMap).slots.map((s) => ({ side: s.side, at: s.position })) : undefined;
@@ -17710,7 +18051,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const known = new Map(entriesOfPalette.map((e) => [e.asset, e]));
     const shown = propsTab === 'recent'
       ? recentProps.flatMap((asset) => { const id = parseAssetId(asset); return id ? [{ asset, model: known.get(asset)?.model ?? id.model, archive: id.archive }] : []; })
-      : assetsShown(entriesOfPalette, favs, propsTab === 'favs' ? 'favs' : 'all', '');
+      : assetsShown(paletteShown(), favs, propsTab === 'favs' ? 'favs' : 'all', '');
     const cells: MenuItem[] = shown.map((a) => {
       const fav = favs.has(a.asset);
       return {
@@ -18018,7 +18359,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /** The next or previous asset of the list as shown, chosen (its tile's click spawns it). */
   const stepAsset = (by: number): void => {
     if (showChars) { stepCharacter(by); return; }
-    const shown = assetsShown(entriesOfPalette, favs, filter, search.value);
+    const shown = assetsShown(paletteShown(), favs, filter, search.value);
     if (shown.length === 0) return;
     const at = shown.findIndex((a) => a.asset === chosen);
     const next = shown[(at < 0 ? (by > 0 ? 0 : shown.length - 1) : (at + by + shown.length) % shown.length)]!;
@@ -18341,7 +18682,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         return b.isEmpty() ? [] : [{ ref, bounds: { min: b.min.toArray(), max: b.max.toArray() } }];
       });
       return { grid: placementGrid, obstacles, refOfOwner: (path: string) => {
-        const m = /^forge\/piece_(\d+)$/.exec(path), r = m ? roots[Number(m[1])] : undefined;
+        // A node's `forge/piece_<n>`; a clutter piece's `clutter/<model>#piece_<n>` and its nodes below it (`pieceOwnerOf`).
+        const m = /^forge\/piece_(\d+)$/.exec(path) ?? /^clutter\/[^#]+#piece_(\d+)(?:\/|$)/.exec(path), r = m ? roots[Number(m[1])] : undefined;
         return r ? refOf.get(r) ?? null : null;
       } };
     },

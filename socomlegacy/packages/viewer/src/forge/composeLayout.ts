@@ -1,4 +1,4 @@
-import type { EscorteeStart } from '@s2u/scene';
+import { CLUTTER_PATH_ROOT, type EscorteeStart } from '@s2u/scene';
 import type { GroundData } from '../mover';
 import type { LoadedMap } from '../loadMap';
 import type { ContentResolver } from '../packs/content/collision';
@@ -91,7 +91,10 @@ export function composeLayoutObjects(i: LayoutObjectsInput) {
   // Each piece a placed node (`./placedAccess` `withPieceInstances`): a script's hide reaches every page on the wire.
   // The map script's and a scripted Forge object's hides reach the pieces too.
   if (layout.switches?.some((sw) => sw.script || sw.piece !== undefined) || layout.triggers?.length || layout.mapScript
-    || layout.objects?.some((o) => o.script)) accessed.map = withPieceInstances(accessed.map, i.pieceOwners);
+    || layout.objects?.some((o) => o.script)) {
+    // A clutter piece (`Piece.clutter`) is no node: never an instance a script reaches (research 422 section 3).
+    accessed.map = withPieceInstances(accessed.map, i.pieceOwners.filter((o) => !o.startsWith(CLUTTER_PATH_ROOT)));
+  }
   // The pieces whose node is off at the load (`Piece.active`, the Outliner's eye): placed nodes inactive from the start.
   accessed.map = withInactivePieces(accessed.map, layout.pieces, pieceOwner);
   const flared = withPlacedFlares(accessed.map, layout.flares, i.flareOf).map;

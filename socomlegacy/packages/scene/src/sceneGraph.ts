@@ -111,6 +111,13 @@ export interface CollisionPoly {
    * `IndoorReverb`/`OutdoorReverb` list a camera over this polygon takes (`FUN_002dc150`, socomlegacy/docs/research/81 §9).
    */
   reverbZone: number;
+  /**
+   * Surface word bits 28-30: the polygon's slide kind, which the steep-ground slide branches on (`FUN_0054f330`
+   * D:L417206-417245, socomlegacy/docs/research/201 section 3): 1 never slides; 0 slides on walkable ground too; any other
+   * slides only past `max_slope` (and 4 or more tall). Every polygon on the disc carries 4 (`polybits.out`, 304,126 of
+   * them). Absent: 4, the disc's.
+   */
+  slideKind?: number;
   /** xyz per point, model space: the stored `CPnt4D`'s `w` is unused and dropped (36 section 6). */
   points: Float32Array;
 }
@@ -335,6 +342,7 @@ function readPoly(geo: Zar, key: ZarKey, node: string): CollisionPoly {
     inside: (packed >>> 23) & 1,
     shadow: (packed >>> 24) & 3,
     reverbZone: (packed >>> 27) & 1,
+    slideKind: (packed >>> 28) & 7,
     points: out,
   };
 }

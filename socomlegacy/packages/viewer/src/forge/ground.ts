@@ -1,7 +1,7 @@
 import { Matrix4, Vector3 } from 'three';
 import type { CollisionOwner, GridParams, WorldPoly } from '@s2u/scene';
 import type { LoadedMap } from '../loadMap';
-import { probeGround, uprightFrame, type Grid } from '@s2u/scene';
+import { CLUTTER_PATH_ROOT, clutterInstanceCollision, probeGround, uprightFrame, type ClutterPrototype, type Grid } from '@s2u/scene';
 import { groundPolygons, packGround, type GroundData } from '../mover';
 import { walkOrder } from './hide';
 import { contentPieceHull, type ContentMiss, type ContentPiece, type ContentResolver } from '../packs/content/collision';
@@ -98,6 +98,48 @@ export interface PieceHull {
   polys: readonly WorldPoly[];
   /** Its column-major 4x4. */
   m: readonly number[];
+  /**
+   * Its collision off (`Piece.collision` false): placed with no polygons -- a node drawn with no `di` of its own, as the
+   * disc's drawn-only geometry is (research 400: 1.7-5.1% of Desert Glory's drawn faces). Not a cleared `m_hasDI`: the
+   * engine computes that bit from the polygons a node owns (`FUN_003130b0` D:L213593-213635, re-run at the level's
+   * finalisation; research 422 section 3), so a node with polygons always collides. Absent: its polygons, as before.
+   */
+  noCollision?: true;
+}
+
+/**
+ * A piece placed as clutter (`Piece.clutter`; research 422 section 3): an instance of its model's master prototype, no
+ * node of its own, its collision the engine's for a `CLUTTER.ZAR` record -- every owner of the model's walk
+ * (`@s2u/scene` `clutterPrototype`: an instance enters the cells' clutter lists exactly when its model or a child owns
+ * polygons, `FUN_002d7b00` D:L177843-177860), carried by the piece's matrix and filed by the master root's box
+ * (`clutterInstanceCollision`, `clutterFiled`). It has no collision switch: the model decides it.
+ */
+export interface ClutterPieceHull {
+  /** The instance's root path (`clutterPieceOwner`): its owners are named under it, as a map record's are. */
+  owner: string;
+  /** Its model's realised walk (`clutterPrototype`); null when the library's scene graph has no such model. */
+  clutter: ClutterPrototype | null;
+  /** The model's name (the prototype's root, which the owners' paths are taken below). */
+  modelName: string;
+  /** Its column-major 4x4 (three's `Matrix4.elements`: the record's row-major, row-vector floats as they are). */
+  m: readonly number[];
+}
+
+/**
+ * A layout's clutter instance's root path, `clutter/<model>#piece_<n>` (browser adaptation: the disc's records are
+ * numbered by their place in `CLUTTER.ZAR`, `clutter/<model>#<record>`; a layout's have no record, so they are named by
+ * the piece's place among the editor's placements instead -- under `CLUTTER_PATH_ROOT`, which the projectile's node
+ * sides read as an instance's, GRENADE_INSTANCE_NODE_SIDES_READING).
+ */
+export const clutterPieceOwner = (model: string, n: number): string => `${CLUTTER_PATH_ROOT}${model}#piece_${n}`;
+
+/**
+ * The record's `scale_inverse` for a clutter piece's matrix: 1 / its uniform scale (the length of its first basis row).
+ * A record holds one scale (`ClutterInstance.scaleInverse`), so a clutter piece is scaled evenly (`Piece.clutter`,
+ * `evenlyScaled`).
+ */
+export function clutterScaleInverse(m: readonly number[]): number {
+  return 1 / Math.hypot(m[0]!, m[1]!, m[2]!);
 }
 
 /**
@@ -114,11 +156,19 @@ export interface PieceHull {
  * +Y -- adds no polygon and is pushed onto `missing`, the caller's count of pieces left out (as a missing archive is).
  * A disc piece (`PieceHull`) takes exactly the path it took before.
  */
-export function layoutGround(base: GroundData, pieces: readonly (PieceHull | ContentPiece)[], resolveContent: ContentResolver | null = null,
+export function layoutGround(base: GroundData, pieces: readonly (PieceHull | ContentPiece | ClutterPieceHull)[], resolveContent: ContentResolver | null = null,
   missing?: ContentMiss[]): GroundData {
   const polys = groundPolygons(base);
   const owners: CollisionOwner[] = base.owners.map((o) => ({ ...o }));
   for (const entry of pieces) {
+    // A clutter piece (`ClutterPieceHull`): composed as the map's own records are (`clutterInstanceCollision`).
+    if ('clutter' in entry) {
+      if (!entry.clutter) continue;
+      const one = clutterInstanceCollision(entry.clutter, entry.modelName, entry.owner, Float32Array.from(entry.m), clutterScaleInverse(entry.m), polys.length);
+      polys.push(...one.polys);
+      owners.push(...one.owners);
+      continue;
+    }
     let p: PieceHull;
     if ('content' in entry) {
       const got = contentPieceHull(entry, resolveContent);
@@ -127,6 +177,7 @@ export function layoutGround(base: GroundData, pieces: readonly (PieceHull | Con
       p = got.hull;
     } else p = entry;
     if (p.polys.length === 0) continue;
+    if ('noCollision' in entry && entry.noCollision) continue;   // collision off: placed with no polygons (`PieceHull.noCollision`)
     const m = new Matrix4().fromArray(p.m as number[]);
     let run: Float32Array | undefined | null = null;
     for (const { frame: local, ...poly } of p.polys) {

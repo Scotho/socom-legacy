@@ -14,7 +14,7 @@
 import { DEFAULT_SETTINGS, LAYOUT_NAME_MAX, LAYOUT_VERSION, type ForgeGameType, type Layout, type LayoutBase, type LayoutSettings } from '@s2u/creator-contracts';
 
 export {
-  BOMB_SITE_REACH, BOMB_SITES_MAX, DEFAULT_SETTINGS, FORGE_GAME_TYPES, isContentLayout, LAYOUT_NAME_MAX, LAYOUT_VERSION, layoutIds, NPC_BEHAVIOURS, onlineCreatorLayoutRefusal,
+  BOMB_SITE_REACH, BOMB_SITES_MAX, clutterTargetRefusal, DEFAULT_SETTINGS, evenlyScaled, FORGE_GAME_TYPES, isContentLayout, LAYOUT_NAME_MAX, LAYOUT_VERSION, layoutIds, NPC_BEHAVIOURS, onlineCreatorLayoutRefusal,
   onlineLayoutRefusal, parseAssetId, parseCamera, parseLayout, parseSettings, SETTINGS_BOUNDS, withIds,
 } from '@s2u/creator-contracts';
 export type {

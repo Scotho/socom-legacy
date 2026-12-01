@@ -203,6 +203,13 @@ body.forge-page [aria-busy="true"] { cursor: progress; }
 .fx-asset-chips { display: flex; align-items: center; gap: var(--s2u-space-1); flex: none; }
 .fx-asset-chips .fx-chip { padding: 0 var(--s2u-space-2); }
 .fx-asset-chip-row { position: relative; }
+/* Each asset type's own filters, under the search (`drawTabBar`): its rows wrap; chips a size smaller than the row's. */
+.fx-asset-tab-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2u-space-1) var(--s2u-space-2); flex: none; min-width: 0; }
+.fx-asset-tab-bar[hidden] { display: none; }
+.fx-asset-tab-field { display: inline-flex; align-items: center; gap: var(--s2u-space-1); font: var(--fx-type-body); }
+.fx-asset-tab-bar .fx-chip { height: 22px; padding: 0 8px; }
+.fx-asset-tab-bar .fx-select { height: 22px; }
+.fx-asset-tab-bar .fx-asset-preview-toggle { gap: var(--s2u-space-1); }
 /* Its gear in the middle: no padding (over the chips' own `.fx-asset-chips .fx-chip` padding, which pushed it aside). */
 .fx-asset-chips .fx-asset-view-popup-button, .fx-asset-view-popup-button { display: grid; place-items: center; width: 28px; min-width: 28px; padding: 0; }
 .fx-asset-view-popup-button[aria-expanded="true"] { color: var(--fx-gold); border-color: var(--fx-gold); }

@@ -131,13 +131,13 @@ export function floatToBits(v: number): Bits { f32[0] = v; return u32[0]!; }
 /** The surface word (+8 of a `CDIPoly`) of a polygon, from the fields the reader keeps (`readPoly`; research 36 §6). */
 export function packSurfaceWord(p: CollisionPoly): number {
   return ((p.ditype & 3) | ((p.ptcount & 0xff) << 2) | ((p.material & 0xff) << 10) | ((p.cameratype & 3) << 18)
-    | ((p.appflags & 7) << 20) | ((p.inside & 1) << 23) | ((p.shadow & 3) << 24) | ((p.reverbZone & 1) << 27)) >>> 0;
+    | ((p.appflags & 7) << 20) | ((p.inside & 1) << 23) | ((p.shadow & 3) << 24) | ((p.reverbZone & 1) << 27) | (((p.slideKind ?? 4) & 7) << 28)) >>> 0;
 }
 /** The bits `packSurfaceWord` carries: a rewrite may touch no other. */
-const WORD_KEPT = 0x0bffffff;
+const WORD_KEPT = 0x7bffffff;                                // bits 28-30 the slide kind, kept since 2026-12-01
 function unpackInto(p: CollisionPoly, w: number): void {
   p.ditype = w & 3; p.material = (w >>> 10) & 0xff; p.cameratype = (w >>> 18) & 3; p.appflags = (w >>> 20) & 7;
-  p.inside = (w >>> 23) & 1; p.shadow = (w >>> 24) & 3; p.reverbZone = (w >>> 27) & 1;
+  p.inside = (w >>> 23) & 1; p.shadow = (w >>> 24) & 3; p.reverbZone = (w >>> 27) & 1; p.slideKind = (w >>> 28) & 7;
 }
 
 /** A new `CDIPoly` (r1 `FUN_002dc4c0`, D:L180438-180462: region and refcount 0) with the transcription's word and points. */

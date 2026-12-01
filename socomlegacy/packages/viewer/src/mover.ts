@@ -6,7 +6,7 @@ import {
 import type { GroundWish, Pose } from './camera';
 import { airBands, oneShotSeconds, SEAL_ANIMS } from './locomotion';
 import { landingKind, sealTuning, type LandingKind } from './physics';
-import { SLIDE_DISC_SURFACE_KIND, SLIDE_SPAN_MIN, slideSpanOf, steepGroundFrame } from './steepSlide';
+import { SLIDE_DISC_SURFACE_KIND, SLIDE_SPAN_MIN, slideFlagsOf, slideKindOfFlags, slideSpanOf, steepGroundFrame } from './steepSlide';
 import type { TraversalPose } from './animator';
 import type { GateTop } from './net/actionGate';
 import { SCOPE_SLOW } from './zoom';
@@ -1445,8 +1445,9 @@ export function packGround(grid: GridParams, polys: readonly WorldPoly[], owners
   polys.forEach((p, i) => {
     points.set(p.points, at);
     at += p.points.length;
-    // AUDIO (socomlegacy/docs/research/81 §9): the sixth word also carries m_inside (bit 3) and the reverb zone (bit 4).
-    const flags = (p.appflags ?? 0) | ((p.inside ?? 0) << 3) | ((p.reverbZone ?? 0) << 4);
+    // AUDIO (socomlegacy/docs/research/81 §9): the sixth word also carries m_inside (bit 3) and the reverb zone (bit 4);
+    // and the slide kind (bits 5-7, `./steepSlide` `slideFlagsOf`; research 201 §3).
+    const flags = (p.appflags ?? 0) | ((p.inside ?? 0) << 3) | ((p.reverbZone ?? 0) << 4) | slideFlagsOf(p.slideKind ?? SLIDE_DISC_SURFACE_KIND);
     fields.set([p.ptcount, p.ditype, p.material, p.cameratype, p.region >>> 0, flags], i * GROUND_FIELDS);
   });
   // FLE-2 (the review's F4): the map's default soil rides every repack of a map's ground (the Forge's hide, doors, access
@@ -1471,7 +1472,8 @@ export function groundPolygons(ground: GroundData): WorldPoly[] {
       modelName: owner[i]?.modelName ?? 'worldmodel', path: owner[i]?.path ?? '',
       ptcount, ditype: ground.fields[f + 1]!, material: ground.fields[f + 2]!, cameratype: ground.fields[f + 3]!,
       region: ground.fields[f + 4]!, appflags: ground.fields[f + 5]! & 7,
-      inside: (ground.fields[f + 5]! >> 3) & 1, reverbZone: (ground.fields[f + 5]! >> 4) & 1, points: ground.points.subarray(at, at + ptcount * 3),
+      inside: (ground.fields[f + 5]! >> 3) & 1, reverbZone: (ground.fields[f + 5]! >> 4) & 1, slideKind: slideKindOfFlags(ground.fields[f + 5]!),
+      points: ground.points.subarray(at, at + ptcount * 3),
       ...(frame ? { frame } : {}),
     });
     at += ptcount * 3;
@@ -5377,7 +5379,7 @@ export class Walker {
       normalY: floor.normal[1], normal: floor.normal,
       span, prone: this.stance_ === 'prone',
       speed: startSpeed, dt, vx: s.vx, vz: s.vz,
-      kind: SLIDE_DISC_SURFACE_KIND, g: JUMP_TABLE.gravity, maxSlope: MAX_SLOPE_COS,
+      kind: floor.poly.slideKind ?? SLIDE_DISC_SURFACE_KIND, g: JUMP_TABLE.gravity, maxSlope: MAX_SLOPE_COS,   // the floor's own kind (research 201 §3)
     }) : null;
     if (frame?.sliding && floor) {
       const x0 = s.x, y0 = s.y, z0 = s.z;

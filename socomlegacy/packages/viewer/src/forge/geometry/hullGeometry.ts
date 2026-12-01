@@ -1,3 +1,4 @@
+import { SLIDE_FLAGS_MASK, slideFlagsOf, slideKindOfFlags } from '../../steepSlide';
 import type { GroundData } from '../../mover';
 import { commonGroundSurface, FLOOR_NORMAL_Y_MIN, isGroundWords, packCollision, wallWordsOf, type CollisionMesh, type HullPoly, type Surface } from './collision';
 import { addCorner, addFace, addVert, emptyMesh, facePoints, liveFaces, polygonNormal, type EditMesh, type Vec3 } from './editMesh';
@@ -307,13 +308,17 @@ const CAMERA_THROUGH = 2;
  * face properties): its material (the table's index, 0 the map's default), whether it is indoors, its reverb zone, whether
  * the camera passes through it, and its region (the mask of zones drawn from it; regionCull's `WorldPoly.region`).
  */
-export interface SurfaceFields { material: number; inside: boolean; reverbZone: 0 | 1; cameraThrough: boolean; region: number }
+export interface SurfaceFields {
+  material: number; inside: boolean; reverbZone: 0 | 1; cameraThrough: boolean; region: number;
+  /** The slide kind (0-7; the disc's 4), bits 5-7 of the flags word (`../../steepSlide` `slideKindOfFlags`; research 201 s3). */
+  slide: number;
+}
 /** A change of the Surface panel: its fields, or the collision type (and a climbable's flag) as the type tabs set it. */
 export type SurfaceChange = Partial<SurfaceFields> & { type?: CollisionType; climb?: number };
 
 export const surfaceFieldsOf = (s: Surface): SurfaceFields => ({
   material: s[1] & 0xff, inside: (s[4] & INSIDE_FLAG) !== 0, reverbZone: (s[4] & REVERB_FLAG) !== 0 ? 1 : 0,
-  cameraThrough: (s[2] & CAMERA_THROUGH) !== 0, region: s[3] >>> 0,
+  cameraThrough: (s[2] & CAMERA_THROUGH) !== 0, region: s[3] >>> 0, slide: slideKindOfFlags(s[4]),
 });
 
 /** `s` with `c`'s fields set, every other word and bit kept (its type, climb flag, the flags' bits past the reverb zone). */
@@ -325,6 +330,7 @@ export function withSurfaceChange(s: Surface, c: SurfaceChange): Surface {
   if (c.reverbZone !== undefined) flags = c.reverbZone ? flags | REVERB_FLAG : flags & ~REVERB_FLAG;
   if (c.cameraThrough !== undefined) cameratype = c.cameraThrough ? cameratype | CAMERA_THROUGH : cameratype & ~CAMERA_THROUGH;
   if (c.region !== undefined) region = c.region >>> 0;
+  if (c.slide !== undefined) flags = (flags & ~SLIDE_FLAGS_MASK) | slideFlagsOf(c.slide);
   return [ditype, material, cameratype, region, flags >>> 0];
 }
 

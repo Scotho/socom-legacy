@@ -19,7 +19,7 @@ import {
 } from '@s2u/scene';
 import { BULLET_MARK, parseAiMaps, VALVE_OF_ITEM, placeSpawnSlots, spawnsFor, type AiMaps, type EscorteeStart, type GameType, type SpawnSlot, type Spawns } from '@s2u/scene';
 import type { TextureFlags } from './materialSpec';
-import { applyR0004MapPatch, hullModels, mapCollision, r0004DropsClutter, type CollisionOwner, type WorldPoly } from '@s2u/scene';
+import { applyR0004MapPatch, clutterPrototype, hullModels, mapCollision, r0004DropsClutter, type ClutterPrototype, type CollisionOwner, type WorldPoly } from '@s2u/scene';
 import { groundGrid, packGround, type GroundData } from './mover';
 import { placementKey } from './forge/layout';
 import { openingStand, type Stand } from './stand';
@@ -306,6 +306,13 @@ export interface LoadedMap {
    * map's `grid_params`. Absent when the graph would not parse.
    */
   ground?: GroundData;
+  /**
+   * The Forge's clutter (`Piece.clutter`, 2026-12-01): each prop model the map places, walked as a `CLUTTER.ZAR` record's
+   * model is (`@s2u/scene` `clutterPrototype`, over the hull's own models, `hullModels`), so a piece of it placed as
+   * clutter collides as the engine's clutter does (`clutterInstanceCollision`). Only the models that own polygons: one
+   * absent has no collision as clutter. Absent whole when the graph would not parse.
+   */
+  clutterPrototypes?: Record<string, ClutterPrototype>;
   /**
    * Where the fly camera opens (W1.4b, `./stand`): spawn A's (x, z), `EYE` over the ground probe's floor there,
    * or over A's recorded y where the probe finds none. Absent when the map has no measured spawns.
@@ -831,6 +838,7 @@ export async function loadMap(source: AssetSource, path: string, onStage?: OnSta
     ...(types ? { types } : {}),
     ...(characters ? { characters: { catalogue: characters.catalogue, bodies: characters.bodies, diagnostics: [...characterNotes] } } : {}),
     ground: placement.ground,
+    ...(placement.clutterPrototypes ? { clutterPrototypes: placement.clutterPrototypes } : {}),
     doors: placement.doors ?? [],
     gates: placement.gates ?? [],
     cranes: placement.cranes ?? [],
@@ -1438,6 +1446,8 @@ interface Placement {
   collision: CollisionLines;
   /** The same hull as polygons, with its nodes and the grid, for the walk (`LoadedMap.ground`). */
   ground?: GroundData;
+  /** Each placed prop model's clutter walk (`LoadedMap.clutterPrototypes`). */
+  clutterPrototypes?: Record<string, ClutterPrototype>;
   /** DOORS: the map's doors (`./doors`), their owners marked in `ground`. */
   doors?: DoorSpec[];
   /** MAP-07: the map's lever gates (`./gates`), their owners marked in `ground`. */
@@ -1549,9 +1559,11 @@ function place(library: ModelLibrary, bytes: Uint8Array, toc: ZdbEntry[], stem: 
       const node = p.path.split('/').pop()?.split('=')[0] ?? '';
       return scrolls.get(node) ?? null;
     };
-    const { collision, ground, doors, gates, cranes } = hull(models, bytes, toc, stem, notes);
+    const { collision, ground, doors, gates, cranes, clutterPrototypes } = hull(models, bytes, toc, stem, notes,
+      new Set([...placed, ...clutterPlaced].map((p) => p.modelName)));
     return {
       world, props: [...groups.values()], origin: [0, 0, 0], collision, ground, doors, gates, cranes, meta, models,
+      ...(clutterPrototypes ? { clutterPrototypes } : {}),
       rank: (p) => ranks.get(p) ?? 0,
       alternate,
       switchPath,
@@ -1667,21 +1679,32 @@ function textureScroll(bytes: Uint8Array, toc: ZdbEntry[], stem: string, notes: 
  * the chunks, so a hull that does not sit on the floor is a placement bug, not a collision one -- which
  * is most of why the overlay is worth having.
  */
-function hull(models: SceneNode[], bytes: Uint8Array, toc: ZdbEntry[], stem: string, notes: Notes): { collision: CollisionLines; ground?: GroundData; doors?: DoorSpec[]; gates?: GateSpec[]; cranes?: CraneSpec[] } {
+function hull(models: SceneNode[], bytes: Uint8Array, toc: ZdbEntry[], stem: string, notes: Notes, placedModels: ReadonlySet<string> = new Set()):
+  { collision: CollisionLines; ground?: GroundData; doors?: DoorSpec[]; gates?: GateSpec[]; cranes?: CraneSpec[]; clutterPrototypes?: Record<string, ClutterPrototype> } {
   let polys, owners;
+  let clutterPrototypes: Record<string, ClutterPrototype> | undefined;
   try {
     // CLT-2 (research 422; CLT.R2): the worldmodel's hull, then CLUTTER.ZAR's instances' appended -- `mapCollision`,
     // the room's own (`./simMap`), so the two hulls stay one.
     // LATER 1003: with the archive's libraries joined (`hullModels`), as the room's (`./simMap`).
-    const hulls = mapCollision(hullModels(bytes, toc, stem, models, (line) => notes.add(line)), stem, () => parseClutter(Zar.parse(zdbMember(bytes, toc, 'CLUTTER.ZAR'))), WORLD_MODEL);
+    const joined = hullModels(bytes, toc, stem, models, (line) => notes.add(line));
+    const hulls = mapCollision(joined, stem, () => parseClutter(Zar.parse(zdbMember(bytes, toc, 'CLUTTER.ZAR'))), WORLD_MODEL);
     polys = hulls.polys;
     owners = hulls.owners;
     for (const line of hulls.notes) notes.add(line);
+    // The Forge's clutter (`LoadedMap.clutterPrototypes`): each placed model's walk over the same models, those that own
+    // polygons kept (the world's own root is no prop).
+    clutterPrototypes = {};
+    for (const name of placedModels) {
+      if (name === WORLD_MODEL) continue;
+      const proto = clutterPrototype(joined, name);
+      if (proto && proto.owners.some((o) => o.polys.length > 0)) clutterPrototypes[name] = proto;
+    }
   } catch (e) {
     notes.add(`collision: ${say(e)}`);
     return { collision: noCollision() };
   }
-  return { collision: collisionLines(polys), ...groundOf(polys, owners, models, bytes, toc, stem, notes) };
+  return { collision: collisionLines(polys), ...groundOf(polys, owners, models, bytes, toc, stem, notes), clutterPrototypes };
 }
 
 /**

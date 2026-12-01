@@ -101,10 +101,53 @@ export interface Piece {
    * Absent: active, as every node of the disc's 34 maps is (research 318 section 3.1).
    */
   active?: false;
+  /**
+   * The placement's collision off (the Forge's owner (crispy, OT.R112), 2026-12-01: "the option to make props have no
+   * collision ... only if this is native to the engine"): the prop placed with no collision polygons -- a node drawn with
+   * no `di` of its own, as the disc's drawn-only geometry is (research 400) -- so no query of the walk, the shots or the
+   * camera meets it. (The node's `m_hasDI` is not set by hand: the engine computes it from the polygons a node owns,
+   * `FUN_003130b0`, research 422 section 3.) Absent: it collides, as a placed prop always has.
+   */
+  collision?: false;
+  /**
+   * Placed as clutter (the Forge's owner (crispy, OT.R112), 2026-12-01: "make clutter work the same way it works in the
+   * original game/engine"; research 422 section 3): not a node of the scene graph but a `CLUTTER.ZAR` record -- an
+   * instance of the model's master prototype, its matrix and one `scale_inverse`, filed in the grid's cells by its
+   * position and drawn with the cell (`@s2u/scene` `clutter.ts`). So, as on the disc: it collides exactly when its model
+   * owns polygons (`FUN_002d7b00` D:L177843-177860; no `collision` of its own), it is never off at the load (no
+   * `active`), no script, switch or trigger reaches it (no node, no instance), its scale is one factor on every axis,
+   * and it is a disc prototype's (no `content`). Absent: a node, as a placed prop always has been.
+   */
+  clutter?: true;
   /** FCW-07a: the stable authored id. Absent: its row's default (`layoutIds`). */
   id?: string;
   /** FCW-07a: a creator pack's asset, in place of a disc prototype. */
   content?: ContentRef;
+}
+
+/** A column-major 4x4's three axes scaled alike (to 1e-4 of each other): one clutter record's `scale_inverse` holds it. */
+export function evenlyScaled(m: readonly number[]): boolean {
+  const a = Math.hypot(m[0]!, m[1]!, m[2]!), b = Math.hypot(m[4]!, m[5]!, m[6]!), c = Math.hypot(m[8]!, m[9]!, m[10]!);
+  return a > 0 && Math.abs(a - b) <= 1e-4 * a && Math.abs(a - c) <= 1e-4 * a;
+}
+
+/**
+ * Why `l`'s scripts, switches, triggers or Forge objects name a clutter piece (`Piece.clutter`: no node for a script's
+ * show, hide, fade, sound or effect, nor a switch's or a trigger's prop), or null when none does.
+ */
+export function clutterTargetRefusal(l: Pick<Layout, "pieces" | "switches" | "triggers" | "objects" | "mapScript">): string | null {
+  const clutter = new Set(l.pieces.flatMap((p, i) => (p.clutter ? [i] : [])));
+  if (clutter.size === 0) return null;
+  let found: number | null = null;
+  const walk = (v: unknown): void => {
+    if (found !== null || v === null || typeof v !== "object") return;
+    if (Array.isArray(v)) { for (const x of v) walk(x); return; }
+    const o = v as Record<string, unknown>;
+    if (typeof o["piece"] === "number" && clutter.has(o["piece"])) { found = o["piece"]; return; }
+    for (const x of Object.values(o)) walk(x);
+  };
+  walk([l.switches, l.triggers, l.objects, l.mapScript]);
+  return found === null ? null : `piece ${found} is placed as clutter: it has no node for a script, a switch or a trigger to reach`;
 }
 
 export interface SpawnMarker {
@@ -1501,6 +1544,12 @@ function parsePiece(p: unknown, i: number): Piece {
   const locked = lockedFlag(p["locked"], `piece ${i} lock`);
   if (p["active"] !== undefined && p["active"] !== false) throw new Error(`piece ${i} active is not false (absent: active)`);
   const inactive = p["active"] === false;
+  if (p["collision"] !== undefined && p["collision"] !== false) throw new Error(`piece ${i} collision is not false (absent: it collides)`);
+  const noCollision = p["collision"] === false;
+  if (p["clutter"] !== undefined && p["clutter"] !== true) throw new Error(`piece ${i} clutter is not true (absent: a node)`);
+  const clutter = p["clutter"] === true;
+  if (clutter && (inactive || noCollision || p["content"] !== undefined)) throw new Error(`piece ${i} is clutter: it has no active, collision or content of its own`);
+  if (clutter && !evenlyScaled(m as number[])) throw new Error(`piece ${i} is clutter: its scale is not one factor on every axis`);
   const id = authoredId(p["id"], `piece ${i}`);
   let content: ContentRef | undefined;
   if (p["content"] !== undefined) {
@@ -1509,7 +1558,7 @@ function parsePiece(p: unknown, i: number): Piece {
     content = cloneContent(p["content"] as unknown as ContentRef);
     if (p["asset"] !== contentAssetKey(content)) throw new Error(`piece ${i} asset is not its content's key`);
   }
-  return { asset: p["asset"], m: [...m], ...(locked ? { locked: true as const } : {}), ...(inactive ? { active: false as const } : {}), ...(id ? { id } : {}), ...(content ? { content } : {}) };
+  return { asset: p["asset"], m: [...m], ...(locked ? { locked: true as const } : {}), ...(inactive ? { active: false as const } : {}), ...(noCollision ? { collision: false as const } : {}), ...(clutter ? { clutter: true as const } : {}), ...(id ? { id } : {}), ...(content ? { content } : {}) };
 }
 
 function parseRequires(raw: unknown): PackRef[] {
@@ -1803,6 +1852,8 @@ export function parseLayout(text: string): Layout {
     ...(raw["mode"] === undefined ? {} : { mode: parseMode(raw["mode"]) }),
     ...entitiesOfFile(raw),
   };
+  const clutterWhy = clutterTargetRefusal(layout);
+  if (clutterWhy) throw new Error(clutterWhy);
   return layout;
 }
 
@@ -3547,6 +3598,12 @@ export function onlineCreatorLayoutRefusal(l: Layout | ContentLayout): Diagnosti
     // A piece's node off at the load (`Piece.active`, 2026-11-24): the record's piece row has no place for it, so the room
     // would open it on.
     ...placedRefusal(RECORD_CODES.onlineHiddenData, "pieces", l.pieces.filter((p) => p.active === false).length, "props all shown (this layout hides some of its own)"),
+    // A piece's collision off (`Piece.collision`, 2026-12-01): the record's piece row has no place for it either, so the
+    // room would collide with it.
+    ...placedRefusal(RECORD_CODES.onlineHiddenData, "pieces", l.pieces.filter((p) => p.collision === false).length, "props all solid (this layout turns some collision off)"),
+    // A piece placed as clutter (`Piece.clutter`, 2026-12-01): the record's piece row has no place for it either, so the
+    // room would place it as a node.
+    ...placedRefusal(RECORD_CODES.onlineHiddenData, "pieces", l.pieces.filter((p) => p.clutter).length, "props all nodes (this layout places some as clutter)"),
     ...placedRefusal(RECORD_CODES.onlineSwitches, "switches", l.switches?.length ?? 0, "switches"),
     ...placedRefusal(RECORD_CODES.onlineTriggers, "triggers", l.triggers?.length ?? 0, "damage triggers on props"),
     // An ambient effect plays online (the owner, 2026-11-10: "make it ... such that they will load in online games"): the
