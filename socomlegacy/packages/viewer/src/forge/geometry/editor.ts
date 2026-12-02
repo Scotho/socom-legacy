@@ -35,7 +35,7 @@ import { ALPHA_BYTE_MAX, cornerBytes, cornersInBrush, dabCorners, faceBlends, fi
 import type { DrawSources } from './worldMesh';
 import type { FloorLook } from './blank';
 import type { Surface } from './collision';
-import { adjustMapping, align, alignToView, applyTexture, fitMapping, justify, mappedUv, medianTexelScale, pasteLook, refreshUvs, resetMapping, sampleFace, setDetail, textureState, textureTexelScales, worldAligned, type DetailChange, type FaceLook, type Justify, type MappingChange, type TextureSize, type TextureState } from './texturing';
+import { adjustMapping, align, alignToView, applyTexture, faceUvs, fitToRect, justify, mappedUv, moveUvs, transformUvs, medianTexelScale, pasteLook, refreshUvs, resetMapping, sampleFace, setDetail, textureState, textureTexelScales, worldAligned, type DetailChange, type FaceLook, type Justify, type MappingChange, type TextureSize, type TextureState } from './texturing';
 import {
   addObject, buildHull, cloneGeometry, compileDraws, duplicateObject, facesCopy, geometryOfMap, inPlaceCopy, markReshaped, mergeObjects, mul4, objectCopy, objectFaces, objectVerts, removeObject, separateFaces, transformObject, worldSectionsOf,
   type GeoObjectCopy,
@@ -132,8 +132,17 @@ export interface GeometryEditorDeps {
    * only"): the page opens its asset browser on its Textures tab by `anchor`, a pick handed back through `setTexture`.
    */
   browseTextures?: (anchor: HTMLElement) => void;
+  /** The UV Editor's window opened (the page's, `../panels/uvEditor`): the Texture layer's UV Editor button. */
+  openUvEditor?: () => void;
   /** The Layer turned (Geometry, Collision, Texture): the page sets its view's locks for it (`isTexturing`, `isCollision`). */
   onLayer?: () => void;
+  /**
+   * The Display menu's Lit toggle (`WorldView.setUnlit`), mirrored in the vertex paint panel under View: read for the
+   * box, set from it -- one setting, the page's, shown in two places.
+   */
+  lit?: { get: () => boolean; set: (on: boolean) => void };
+  /** The Display menu's UV checker, mirrored on the Texture layer: one setting, the page's. */
+  textureView?: { uvChecker: { get: () => boolean; set: (on: boolean) => void } };
 }
 
 /**
@@ -207,11 +216,6 @@ const FACING_UP_MIN = 0.7;
 /** Select coplanar: within these of a selected face's plane -- its normal's dot, and its distance in world units. */
 const COPLANAR_DOT = 0.999;
 const COPLANAR_DIST = 0.5;
-/** The Texture grid (browser adaptations): at most this many faces drawn, this many lines across one, this far off it, this colour. */
-const TEXTURE_GRID_FACES = 400;
-const TEXTURE_GRID_LINES = 64;
-const TEXTURE_GRID_LIFT = 0.05;
-const TEXTURE_GRID_COLOR = 0xffc94a;
 /**
  * Vertex paint's brush (browser adaptations, `./vertexPaint`): the radius it starts at and its range (metres), the ring's
  * segments, how far apart along the pointer's ray two faces still lie on one place's layers (map units: the disc's layers
@@ -264,8 +268,21 @@ export interface SurfaceStateView {
   slide: number | null;
 }
 
+/** The UV Editor's picture of the selection (`GeometryEditor.uvView`). */
+export interface UvEditorView {
+  /** Each selected face's uvs, corner by corner, the texture's 0..1 a copy. */
+  polys: [number, number][][];
+  /** The texture they share, null where they differ (`mixed`) or wear none. */
+  texture: string | null;
+  mixed: boolean;
+  /** That texture's size in texels, null without one. */
+  size: readonly [number, number] | null;
+}
+
 export interface TextureStateView extends TextureState {
   texture: string | null; texSize: [number, number] | null; natural: number | null; metresPerUnit: number;
+  /** The selected faces wear more than one texture (`texture` null then); false where they share one, or none. */
+  textureMixed: boolean;
   /**
    * The detail pass over the faces whose texture binds one (the map's manifest `detail` record): how many such faces;
    * whether it is drawn over them (`vparams` bit 14, `LoadedMesh.detailOn`); its gate range, squared world units (the
@@ -460,6 +477,10 @@ export class GeometryEditor {
   private vertexFields: { colour: HTMLInputElement; bytes: HTMLElement; alpha: HTMLInputElement; alphaNum: HTMLElement; radius: HTMLInputElement; radiusNum: HTMLElement; strength: HTMLInputElement; strengthNum: HTMLElement; falloff: HTMLSelectElement; colourRow: HTMLElement; alphaRow: HTMLElement } | null = null;
   private readonly vertexChannelTabs = new Map<VertexChannel, { b: HTMLButtonElement; swatch: HTMLElement }>();
   private readonly vertexViewTabs = new Map<VertexView, HTMLButtonElement>();
+  /** The vertex panel's Lit box (`deps.lit`), null without the hook. */
+  private vertexLitBox: HTMLInputElement | null = null;
+  /** The Texture layer's UV checker box (`deps.textureView`), empty without the hook. */
+  private readonly textureViewBoxes: { box: HTMLInputElement; hook: { get: () => boolean } }[] = [];
   /** The Colour and Alpha views' meshes, an object's solid faces and its blending ones, until the world is drawn again. */
   private readonly vertexViewLayer = new Group();
   private readonly vertexViewMeshes = new Map<string, { o: GeoObject; parts: { mesh: Mesh; corners: Int32Array; blend: boolean }[] }>();
@@ -1043,6 +1064,8 @@ export class GeometryEditor {
       )),
       (this.textureGroup = group('Texture',
         this.textureBtn,
+        ...this.textureViewToggles(),
+        ...(deps.openUvEditor ? [this.button('uv-editor', 'UV Editor', 'UV Editor: the texture flat in a window of its own, the selected faces\' texture coordinates over it -- drag a rectangle to fit them into it, drag them to move them', () => deps.openUvEditor!())] : []),
         // Select, Paint, Sample and Apply are the Tool section's (`toolBar`); aligning, scaling, shifting, rotating, fitting
         // and justifying are the Inspector's Texture State and Modify Texture (`textureStateNow`, `modifyTexture`).
       )),
@@ -1067,6 +1090,17 @@ export class GeometryEditor {
     // A double-click on an edge selects its loop (Edge mode; every modeller's): the second click picked the
     // edge (alone, or added with Shift), and its loop joins it.
     deps.input.addEventListener('dblclick', (e) => {
+      // A double-click on a face selects every face of its object (the owner, 2026-12-01: "double clicking a face in
+      // geometry mode should select all the faces in that object"; Face mode, every layer; Shift adds them).
+      // A double-click on a vertex, every vertex of its object (the owner, 2026-12-01: "do the same for vertices").
+      if (this.active && (this.sel.mode === 'face' || this.sel.mode === 'point') && !this.blockOn && !this.polyOn && this.tool === 'select' && this.geo) {
+        const hit = pickFace(this.geo, this.rayAt(this.ndc(e as PointerEvent), this.deps.camera()), this.index);
+        // A vertex at an object's edge may be off its faces: the object of the vertex the click just picked, then.
+        const o = hit?.object ?? (this.sel.mode === 'point' && this.sel.objects.size === 1 ? this.objectById([...this.sel.objects][0]!) : undefined);
+        if (!o) return;
+        this.selectWholeObject(o, (e as MouseEvent).shiftKey);
+        return;
+      }
       if (!this.active || this.sel.mode !== 'edge' || this.blockOn || this.polyOn || !this.lastEdgePick || !this.geo) return;
       // The face under the pointer: the side a loop that cannot go on runs round (`edgeLoop`'s `side`).
       const hit = pickFace(this.geo, this.rayAt(this.ndc(e as PointerEvent), this.deps.camera()), this.index);
@@ -2065,8 +2099,9 @@ export class GeometryEditor {
     this.sel = emptySelection(this.sel.mode);
     this.texelScale = null;
     this.sampled = null;
-    // The map's first texture by name, as the list it replaces opened on.
-    this.textureName = Object.keys(map.textures).sort()[0] ?? null;
+    // No texture until one is chosen (the owner, 2026-12-01: new geometry "should be blank gray" -- it took the map's first
+    // texture by name, an arbitrary one): a new shape is untextured, `UNTEXTURED_NEW_GEOMETRY_COLOR_ADAPTATION`.
+    this.textureName = null;
     // A blank base (bug 17): its floor a plane of its own, as a new map in a level editor starts from what is made in it.
     const floor = map.world.length === 0 ? this.deps.defaultFloor?.() ?? null : null;
     if (floor) {
@@ -2284,8 +2319,29 @@ export class GeometryEditor {
    * object, made from what Build would make of the drawn geometry now, with the objects already edited kept -- drawn in
    * the walk's colours over the world; off, on the drawn geometry again. The selection starts afresh either way.
    */
+  /** Each mesh's selection as it was last left (the drawn geometry's, the collision's), for a layer turned back to it. */
+  private keptSelections = new WeakMap<WorldGeometry, Selection>();
+
+  /**
+   * The selection kept for the mesh now edited (`keptSelections`), its objects that are gone dropped, in `mode` (the
+   * selection mode chosen meanwhile, as a mode change converts it); empty with none kept.
+   */
+  private selectionKeptFor(mode: SelectMode): Selection {
+    const kept = this.geo ? this.keptSelections.get(this.geo) : undefined;
+    if (!kept || !this.geo) return emptySelection(mode);
+    const live = emptySelection(kept.mode);
+    for (const id of kept.objects) {
+      if (!this.objectById(id)) continue;
+      live.objects.add(id);
+      const items = kept.items.get(id);
+      if (items) live.items.set(id, new Set(items));
+    }
+    return live.mode === mode ? live : convertSelection(this.geo, live, mode);
+  }
+
   setCollision(on: boolean, quiet = false): void {
     if (on === this.collisionOn || !this.geo || !this.active) return;
+    this.keptSelections.set(this.geo, this.sel);
     this.previewObjectTransform('position', null);
     this.collisionOutline = null;
     if (on) {
@@ -2302,7 +2358,10 @@ export class GeometryEditor {
     }
     if (this.sampling) this.setTool('select');
     this.sculpting = false;
-    this.sel = emptySelection(this.sel.mode);
+    // Each mesh's own selection kept across the turn (the owner, 2026-12-01: "it should not lose my selection or reset,
+    // it should maintain the selection state across layer changes"): the collision's and the drawn geometry's are
+    // different meshes, so each comes back as it was left.
+    this.sel = this.selectionKeptFor(this.sel.mode);
     this.focus = null;
     this.trisCache.clear();
     this.cageCache.clear();
@@ -2317,7 +2376,8 @@ export class GeometryEditor {
 
   /**
    * The Layer tabs' turn: the drawn geometry, the collision (`setCollision`), or the Texture layer -- the drawn geometry,
-   * painted, not edited (`textureOn`). The selection starts afresh on the Texture layer, the brush down.
+   * painted, not edited (`textureOn`). The selection is kept across every turn (the owner, 2026-12-01): the Texture and
+   * Vertex Paint layers work on the drawn mesh's own; the Collision layer's mesh has its own, kept as it was left.
    */
   setLayer(v: 'geometry' | 'collision' | 'texture' | 'vertex'): void {
     if (!this.geo || !this.active) return;
@@ -2330,13 +2390,13 @@ export class GeometryEditor {
     if (v === 'texture' && !was) {
       if (this.sculpting) this.sculpting = false;
       this.textureOn = true;
-      this.sel = emptySelection(this.sel.mode);
+      // The selection kept (the owner, 2026-12-01): the Texture layer paints the same mesh it was made on.
       this.hoverKey = '';
       this.drawSelection();
       this.deps.say('Texture layer: select faces and Apply the texture, or Paint them (the texture: its button, or the asset browser)');
     } else if (v === 'vertex' && !wasVertex) {
       if (this.sculpting) this.sculpting = false;
-      this.sel = emptySelection(this.sel.mode);
+      // The selection kept (the owner, 2026-12-01): the Vertex Paint layer paints the same mesh, the selection its brush's bounds.
       this.hoverKey = '';
       this.setVertexOn(true);
       this.drawSelection();
@@ -2361,7 +2421,14 @@ export class GeometryEditor {
     if (!this.textureOn) return;
     this.hoverKey = '';
     this.drawHover();
-    this.deps.say(this.paintOn ? `Painting ${name}` : `Texture: ${name} (Apply lays it on the selection; Paint lays it as you click)`);
+    // A click on a tile lays it on the selection, as Apply does (the owner, 2026-12-01: "we already hover show it, so clicking
+    // to apply makes sense"): the hover's preview made real, one undo step. Painting, or nothing selected, it is only chosen.
+    if (!this.paintOn && !this.vertexOn && !this.collisionOn && this.selectedFaceSets().length) {
+      this.texturing('apply');
+      this.deps.say(`Applied ${name} to the selection (Ctrl+Z undoes it)`);
+      return;
+    }
+    this.deps.say(this.paintOn ? `Painting ${name}` : `Texture: ${name} (select faces and click a texture to lay it; Paint lays it as you click)`);
   }
 
   /**
@@ -2943,7 +3010,69 @@ export class GeometryEditor {
       row.append(b);
     }
     this.vertexBrushPanel();
-    return [tag('Paint'), paint, tag('View'), row];
+    const lit = this.vertexLitToggle();
+    return lit ? [tag('Paint'), paint, tag('View'), row, lit] : [tag('Paint'), paint, tag('View'), row];
+  }
+
+  /**
+   * The Display menu's Lit, here too (the owner, 2026-12-01): on, the baked vertex lighting and the rig as the game
+   * draws them; off, unbaked (`applyUnbaked`). It changes the Shaded view; Colour and Alpha draw the bytes whatever it is.
+   */
+  private vertexLitToggle(): HTMLLabelElement | null {
+    const hook = this.deps.lit;
+    if (!hook) return null;
+    const doc = this.deps.doc;
+    const row = doc.createElement('label');
+    row.className = 'fx-toggle fx-geo-check';
+    row.title = 'Lit: the baked vertex lighting and the light rig, as the game draws them. Off: unbaked -- every vertex at 128 (the texture as it is), no rig, the baked alpha kept (a Forge view). Shaded view only: Colour and Alpha draw the bytes over the world, so it is greyed there';
+    const box = doc.createElement('input');
+    box.type = 'checkbox';
+    box.checked = hook.get();
+    box.addEventListener('change', () => hook.set(box.checked));
+    const word = doc.createElement('span');
+    word.textContent = 'Lit';
+    row.append(box, word);
+    this.vertexLitBox = box;
+    return row;
+  }
+
+  /**
+   * The Texture layer's view of its work (the owner, 2026-12-01: the UV checker "integrate nicely with the texture layer"):
+   * the Display menu's UV checker, here beside the texture, set from either place. (The Texture grid it replaces, the
+   * selected faces' repeats in lines, is gone: the owner, 2026-12-01.)
+   */
+  private textureViewToggles(): HTMLLabelElement[] {
+    const hooks = this.deps.textureView;
+    if (!hooks) return [];
+    const doc = this.deps.doc;
+    const make = (word: string, title: string, hook: { get: () => boolean; set: (on: boolean) => void }): HTMLLabelElement => {
+      const row = doc.createElement('label');
+      row.className = 'fx-toggle fx-geo-check';
+      row.title = title;
+      const box = doc.createElement('input');
+      box.type = 'checkbox';
+      // Not read here: the editor is built before the page's view settings exist (a read threw and stopped the page);
+      // the page's `applyView` puts the boxes right (`textureViewChanged`).
+      box.addEventListener('change', () => hook.set(box.checked));
+      const span = doc.createElement('span');
+      span.textContent = word;
+      row.append(box, span);
+      this.textureViewBoxes.push({ box, hook });
+      return row;
+    };
+    return [
+      make('UV Checkerboard', 'UV Checkerboard: every textured surface a checker laid by its own texture coordinates -- one tile one copy of the texture, red growing along U and green along V, a light line where copies meet -- so scale, stretch, direction and seams show (a Forge view; the same as Display > UV Checkerboard)', hooks.uvChecker),
+    ];
+  }
+
+  /** The Display menu's UV checker changed: the Texture layer's box follows. */
+  textureViewChanged(): void {
+    for (const { box, hook } of this.textureViewBoxes) box.checked = hook.get();
+  }
+
+  /** The page's Lit changed (its Display menu, or a restored view): the vertex panel's box follows. */
+  litChanged(): void {
+    if (this.vertexLitBox && this.deps.lit) this.vertexLitBox.checked = this.deps.lit.get();
   }
 
   /**
@@ -3096,6 +3225,13 @@ export class GeometryEditor {
       t.swatch.style.background = hexOf(ch === 'colour' ? bytesHex(b.rgb) : this.alphaHex(b.alpha));
     }
     for (const [v, t] of this.vertexViewTabs) { const on = v === this.vertexView; t.classList.toggle('is-on', on); t.setAttribute('aria-selected', String(on)); }
+    // Lit is the Shaded view's alone (the owner, 2026-12-01): Colour and Alpha draw their overlay of the bytes over the
+    // world, which hides it, so it stands greyed there, kept as set.
+    if (this.vertexLitBox) {
+      const off = this.vertexView !== 'shaded';
+      this.vertexLitBox.disabled = off;
+      this.vertexLitBox.closest('label')?.classList.toggle('is-off', off);
+    }
     if (this.vertexPanel) {
       this.vertexPanel.hidden = !(this.active && this.vertexOn && !this.collisionOn);
       this.vertexPanel.classList.toggle('is-colour', b.channel === 'colour');
@@ -3668,7 +3804,7 @@ export class GeometryEditor {
     const viewDraws = quick ? compileDraws(this.shownGeometry(dg), this.sources, map.grid) : this.draws;
     this.index = this.buildIndex(this.geo);
     this.drawHull();
-    const v = buildWorld({ ...map, world: viewDraws, props: [], lines: null });
+    const v = buildWorld({ ...map, world: viewDraws, props: [], lines: null }, { editorLight: true });
     for (const task of v.revealWorld) task();
     this.deps.prepareView(v);
     this.deps.onViewSwap(v);
@@ -3710,7 +3846,6 @@ export class GeometryEditor {
     // The hover drawn again over what changed (an edit, a new mode, a selection), where the pointer is now.
     this.hoverKey = '';
     this.drawHover();
-    this.drawTextureGrid();
     this.drawBar();
     this.deps.onObjects?.();
     this.deps.onSelect?.();                                    // a selection step, when it changed (the page compares)
@@ -3915,6 +4050,26 @@ export class GeometryEditor {
     if (a.length !== b.length) return `the faces have ${a.length} and ${b.length} points: they need as many each`;
     if (one.o.mesh === two.o.mesh && a.some((v) => b.includes(v))) return 'the faces share a point';
     return null;
+  }
+
+  /**
+   * Every face (Face mode) or every vertex (Vertex mode) of `o` selected -- a double-click on one: the selection those
+   * alone, or with `add` (Shift) they join it. (A hidden object is never picked, so it is never one of them.)
+   */
+  private selectWholeObject(o: GeoObject, add: boolean): void {
+    const mode = this.sel.mode;
+    if (mode !== 'face' && mode !== 'point') return;
+    const faces = objectFaces(o);
+    const all: number[] = mode === 'face' ? faces : [...new Set(faces.flatMap((f) => faceVerts(o.mesh, f)))];
+    if (!all.length) return;
+    if (!add) { this.sel.objects.clear(); this.sel.items.clear(); }
+    this.sel.objects.add(o.id);
+    const items = this.sel.items.get(o.id) ?? new Set<number | string>();
+    for (const x of all) items.add(x);
+    this.sel.items.set(o.id, items);
+    this.drawSelection();
+    const word = mode === 'face' ? 'face' : 'vertex';
+    this.deps.say(`${all.length} ${all.length === 1 ? word : mode === 'face' ? 'faces' : 'vertices'} of ${o.name} selected${add ? ' (added)' : ''}`);
   }
 
   /** The edge the last click picked on screen (Edge mode), for a double-click's loop. */
@@ -6740,23 +6895,31 @@ export class GeometryEditor {
   /** The Texture button as the texture stands: its swatch (the texture drawn small) and its name. */
   private drawTextureButton(): void {
     const name = this.textureName;
-    const rgba = name ? this.forMap?.textures[name] : undefined;
     this.textureLabel.textContent = name ?? 'No texture';
     this.textureBtn.title = `${name ? `Texture: ${name}` : 'No texture'} -- click to choose one from the asset browser's Textures`;
-    const c = this.textureSwatch.getContext('2d');
+    this.drawSwatch(this.textureSwatch, name);
+  }
+
+  /** `name`'s texture drawn small on `canvas` (hidden where the map has no such texture, or with none). */
+  drawSwatch(canvas: HTMLCanvasElement, name: string | null): void {
+    const rgba = name ? this.forMap?.textures[name] : undefined;
+    canvas.hidden = !rgba;
+    const c = canvas.getContext('2d');
     if (!c) return;
-    c.clearRect(0, 0, this.textureSwatch.width, this.textureSwatch.height);
-    this.textureSwatch.hidden = !rgba;
+    c.clearRect(0, 0, canvas.width, canvas.height);
     if (!rgba) return;
     const full = this.deps.doc.createElement('canvas');
     full.width = rgba.width; full.height = rgba.height;
     full.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(rgba.data), rgba.width, rgba.height), 0, 0);
     c.imageSmoothingEnabled = true;
     // Its rows turned over, as the world draws it (the decoder's row 0 is GL's V = 0, the image's foot: `@s2u/gs` `decode`).
-    c.setTransform(1, 0, 0, -1, 0, this.textureSwatch.height);
-    c.drawImage(full, 0, 0, this.textureSwatch.width, this.textureSwatch.height);
+    c.setTransform(1, 0, 0, -1, 0, canvas.height);
+    c.drawImage(full, 0, 0, canvas.width, canvas.height);
     c.setTransform(1, 0, 0, 1, 0, 0);
   }
+
+  /** The asset browser's Textures opened at `anchor`: a texture clicked there is laid on the selected faces (`pickTexture`). */
+  browseTextures(anchor: HTMLElement): void { this.deps.browseTextures?.(anchor); }
 
   /** The last sample's look, while the texture list still shows its texture (a texture picked by hand drops it). */
   private sampled: FaceLook | null = null;
@@ -6788,7 +6951,7 @@ export class GeometryEditor {
       return v !== null && parts.every((x) => x[k] !== null && Math.abs(x[k]! - v) < 1e-3) ? v : null;
     };
     // The texture they wear (one shared, else null): its size in texels and its natural size (`naturalScale`).
-    const names = new Set(sets.flatMap(({ o, faces }) => faces.flatMap((f) => { const face = o.mesh.faces[f]; return face ? [o.mesh.styles[face.style]!.style.textureName] : []; })));
+    const names = new Set(sets.flatMap(({ o, faces }) => faces.flatMap((f) => { const face = o.mesh.faces[f]; return face ? [o.mesh.styles[face.style]!.style.textureName || null] : []; })));
     const name = names.size === 1 ? [...names][0]! : null;
     const size = name ? this.size(name) : null;
     // The detail pass's words over the faces whose texture binds one.
@@ -6806,7 +6969,7 @@ export class GeometryEditor {
     }
     return {
       count: parts.reduce((n, x) => n + x.count, 0), scaleU: pick('scaleU'), scaleV: pick('scaleV'), shiftU: pick('shiftU'), shiftV: pick('shiftV'), rotate: pick('rotate'),
-      texture: name, texSize: size ? [size[0], size[1]] : null, natural: name ? this.naturalScale(name) : null, metresPerUnit: this.forMap?.metersPerUnit ?? 0.1,
+      texture: name, textureMixed: names.size > 1, texSize: size ? [size[0], size[1]] : null, natural: name ? this.naturalScale(name) : null, metresPerUnit: this.forMap?.metersPerUnit ?? 0.1,
       detail: { faces, on: on ?? null, range: range ?? null },
     };
   }
@@ -6864,60 +7027,6 @@ export class GeometryEditor {
     this.sel = sel;
     this.drawSelection();
     this.deps.say(`${n} face${n === 1 ? '' : 's'} selected`);
-  }
-
-  /** The Overlays menu's Texture grid: the selected faces' texture repeats drawn over them, on the Texture layer. */
-  setTextureGrid(on: boolean): void {
-    if (this.textureGridOn === on) return;
-    this.textureGridOn = on;
-    if (this.active) this.drawSelection();
-  }
-  private textureGridOn = false;
-
-  /**
-   * The Texture grid (an overlay, as a modelling tool's UV checker): over each selected face (the first
-   * `TEXTURE_GRID_FACES`) a line wherever one copy of its texture ends and the next begins, along both axes, just off the
-   * face. Drawn into the selection's fixed layer, so it follows every selection and edit.
-   */
-  private drawTextureGrid(): void {
-    if (!this.textureGridOn || !this.active || !this.textureOn) return;
-    const pts: number[] = [];
-    let faces = 0;
-    for (const { o, faces: fs } of this.selectedFaceSets()) for (const f of fs) {
-      if (faces++ >= TEXTURE_GRID_FACES) break;
-      const m = o.mesh, face = m.faces[f];
-      if (!face) continue;
-      const sz = this.size(m.styles[face.style]!.style.textureName);
-      if (!sz) continue;
-      const map = face.mapping ?? fitMapping(m, f, sz);
-      if (!map) continue;
-      const n = faceNormal(m, f);
-      const ps = facePoints(m, f).map((p) => [p[0] + n[0] * TEXTURE_GRID_LIFT, p[1] + n[1] * TEXTURE_GRID_LIFT, p[2] + n[2] * TEXTURE_GRID_LIFT] as Vec3);
-      const uv = ps.map((p) => mappedUv(map, p, sz));
-      for (const [a, b, c] of triangulate(ps)) for (const axis of [0, 1] as const) {
-        const t = [uv[a]![axis], uv[b]![axis], uv[c]![axis]];
-        const lo = Math.ceil(Math.min(...t)), hi = Math.floor(Math.max(...t));
-        if (hi - lo > TEXTURE_GRID_LINES) continue;              // so many copies a line each would be noise
-        const tri = [ps[a]!, ps[b]!, ps[c]!];
-        for (let k = lo; k <= hi; k++) {
-          const cut: Vec3[] = [];
-          for (let e = 0; e < 3; e++) {
-            const t0 = t[e]!, t1 = t[(e + 1) % 3]!;
-            if ((t0 - k) * (t1 - k) > 0 || t0 === t1) continue;
-            const s0 = (k - t0) / (t1 - t0);
-            const p0 = tri[e]!, p1 = tri[(e + 1) % 3]!;
-            cut.push([p0[0] + (p1[0] - p0[0]) * s0, p0[1] + (p1[1] - p0[1]) * s0, p0[2] + (p1[2] - p0[2]) * s0]);
-          }
-          if (cut.length >= 2) pts.push(...cut[0]!, ...cut[1]!);
-        }
-      }
-    }
-    if (!pts.length) return;
-    const g = new BufferGeometry();
-    g.setAttribute('position', new BufferAttribute(Float32Array.from(pts), 3));
-    const lines = new LineSegments(g, new LineBasicMaterial({ color: TEXTURE_GRID_COLOR, transparent: true, opacity: 0.85 }));
-    lines.renderOrder = 11;
-    this.fixed.add(lines);
   }
 
   /**
@@ -7066,6 +7175,78 @@ export class GeometryEditor {
   justifyTexture(how: Justify, together: boolean, repeat: readonly [number, number] = [1, 1]): void {
     const scaleTexel = this.scaleTexel();
     this.edit(how === 'fit' ? 'Fit texture' : `Justify texture ${how}`, () => this.forFaces((m, faces) => justify(m, faces, how, this.size, scaleTexel, { repeat, together })));
+  }
+
+  /* ---------- the UV Editor (`../panels/uvEditor`) ---------- */
+
+  /**
+   * What the UV Editor draws (the owner, 2026-12-01: a mini 2D UV editor, as a level editor's fast texture tool; a browser
+   * adaptation): the selected faces' uvs, a polygon a face, and the texture they wear (one shared, else null, `mixed`
+   * saying whether they differ). Null with no geometry open or nothing selected.
+   */
+  uvView(): UvEditorView | null {
+    if (!this.active) return null;
+    const sets = this.selectedFaceSets();
+    if (!sets.length) return null;
+    const polys: [number, number][][] = [];
+    const names = new Set<string | null>();
+    for (const { o, faces } of sets) for (const f of faces) {
+      const face = o.mesh.faces[f];
+      if (!face) continue;
+      names.add(o.mesh.styles[face.style]?.style.textureName || null);
+      polys.push(faceUvs(o.mesh, f));
+    }
+    const texture = names.size === 1 ? [...names][0]! : null;
+    return { polys, texture, mixed: names.size > 1, size: texture ? this.size(texture) : null };
+  }
+
+  /** A texture's decoded texels (row 0 at v = 0), for the UV Editor's picture; null where the map has none. */
+  textureRgba(name: string | null): { width: number; height: number; data: Uint8Array } | null {
+    const t = name ? this.forMap?.textures[name] : undefined;
+    return t ? { width: t.width, height: t.height, data: new Uint8Array(t.data.buffer, t.data.byteOffset, t.data.length) } : null;
+  }
+
+  /** The selected faces fitted into `rect` (`[u0, v0, u1, v1]`, the texture's 0..1): one edit. */
+  fitUvRect(rect: readonly [number, number, number, number], together: boolean): void {
+    this.previewFaces(null);
+    const scaleTexel = this.scaleTexel();
+    this.edit('Fit texture to rectangle', () => this.forFaces((m, faces) => fitToRect(m, faces, this.size, scaleTexel, rect, together)));
+  }
+
+  /** `fitUvRect` shown live while the rectangle is dragged, no edit; null puts the faces back. */
+  previewUvRect(rect: readonly [number, number, number, number] | null, together = true): void {
+    const scaleTexel = this.scaleTexel();
+    this.previewFaces(rect && ((m, faces) => fitToRect(m, faces, this.size, scaleTexel, rect, together)));
+  }
+
+  /** The selected faces slid across the texture by `du`, `dv` (its 0..1): one edit. */
+  moveUv(du: number, dv: number): void {
+    this.previewFaces(null);
+    if (!du && !dv) return;
+    const scaleTexel = this.scaleTexel();
+    this.edit('Move texture', () => this.forFaces((m, faces) => moveUvs(m, faces, this.size, scaleTexel, du, dv)));
+  }
+
+  /**
+   * The selected faces' uvs through the 2D transform `uv' = A uv + t` (`./texturing` `transformUvs`; the UV Editor's scale
+   * and turn): one edit, `label` its undo step's name.
+   */
+  transformUv(A: readonly [number, number, number, number], t: readonly [number, number], label: string): void {
+    this.previewFaces(null);
+    const scaleTexel = this.scaleTexel();
+    this.edit(label, () => this.forFaces((m, faces) => transformUvs(m, faces, this.size, scaleTexel, A, t)));
+  }
+
+  /** `transformUv` shown live while a handle is dragged, no edit; null puts the faces back. */
+  previewTransformUv(x: { A: readonly [number, number, number, number]; t: readonly [number, number] } | null): void {
+    const scaleTexel = this.scaleTexel();
+    this.previewFaces(x && ((m, faces) => transformUvs(m, faces, this.size, scaleTexel, x.A, x.t)));
+  }
+
+  /** `moveUv` shown live while the faces are dragged, no edit; null puts them back. */
+  previewMoveUv(delta: readonly [number, number] | null): void {
+    const scaleTexel = this.scaleTexel();
+    this.previewFaces(delta && ((m, faces) => moveUvs(m, faces, this.size, scaleTexel, delta[0], delta[1])));
   }
 
   private displace(): void {

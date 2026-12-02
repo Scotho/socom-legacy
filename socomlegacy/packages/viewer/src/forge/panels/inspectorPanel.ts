@@ -240,6 +240,8 @@ function suggestCombo(doc: Document, input: HTMLInputElement, words: readonly st
   btn.disabled = input.disabled;
   const open = (filter: string): void => {
     suggestOpen?.close();
+    // In the window the field is in (a popped-out Inspector's own).
+    doc = input.ownerDocument;
     const shown = words.filter((w) => !filter || w.toLowerCase().includes(filter.toLowerCase()));
     if (!shown.length) return;
     const list = forgeEl(doc, 'div', 'fx-suggest-list');
@@ -343,7 +345,7 @@ export function showInspectorData(dom: Pick<InspectorDom, 'data'>, rows: readonl
   const sig = JSON.stringify([rows, editors.map((e) => [e.label, e.kind, e.value, e.options, e.disabled, e.owner ?? null, !!e.drop, !!e.browse, !!e.gap, !!e.stepsStart, !!e.focus, e.suggest ?? null, !!e.stepMenu, !!e.groupGap, e.peek ? [e.peek.title, e.peek.on] : null])]);
   // Held only while a text or number field is being typed in; a choice (a select, a box) redraws at once, so a field
   // that depends on it (a door's on its map) follows, the focus kept on the same field.
-  const active = doc.activeElement;
+  const active = dom.data.ownerDocument.activeElement;      // its own window's focus (a popped-out Inspector's)
   const typing = active instanceof HTMLInputElement && active.type !== 'checkbox' && dom.data.contains(active);
   if (dom.data.dataset['sig'] === sig || typing) return;
   const refocus = active && dom.data.contains(active) ? active.getAttribute('aria-label') : null;

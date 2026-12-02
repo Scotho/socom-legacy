@@ -47,6 +47,8 @@ body.forge-page :is(input, select, textarea):focus { border-color: var(--fx-gold
 .fx-top, .fx-assets, .fx-outliner, .fx-menu, .fx-check, .fx-saves-list, .fx-lobby-rows, .fx-lobby-lines { --fx-focus-offset: calc(-1 * var(--fx-focus-w)); }
 /* One disabled look: faded at the system's opacity, no hover, no press; a `.fx-why` line says why. Busy is aria-busy. */
 body.forge-page :is(button, select, input):disabled, .fx-fields.is-off, .fx-menu li.is-off { opacity: var(--fx-disabled); cursor: default; }
+/* A greyed toggle's word greyed with its box (the vertex panel's Lit outside the Shaded view). */
+.fx-geo-check.is-off > span { opacity: var(--fx-disabled); cursor: default; }
 body.forge-page [aria-busy="true"] { cursor: progress; }
 .fx-why { margin: var(--s2u-space-1) 0 0; font: var(--fx-type-body); color: var(--fx-dim); }
 
@@ -2781,8 +2783,13 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 .fx-texture-repeat { width: 54px; height: 26px; }
 .fx-texture-treat-row { margin-top: 2px; }
 /* Texture State's Units and its warning (`./panels/textureInspector`): on the field rows' columns, the warning a quiet line. */
-.fx-texture-units-row { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 6px; align-items: center; margin: 0 0 6px; }
-.fx-texture-units { height: 26px; max-width: 140px; }
+/* Texture and Units as the Inspector's property rows (a Door's model): the control the value column's whole width, the
+   asset browser button at its end. */
+.fx-texture-wide { grid-column: 2 / -1; display: flex; align-items: center; gap: 4px; min-width: 0; }
+.fx-texture-wide > .fx-inspect-edit { flex: 1 1 auto; min-width: 0; height: 26px; }
+.fx-texture-current { display: flex; align-items: center; gap: 6px; text-align: left; cursor: pointer; overflow: hidden; }
+.fx-texture-current:disabled { cursor: default; }
+.fx-texture-current > .fx-geo-texture-swatch { width: 16px; height: 16px; }
 .fx-texture-warn { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; font: var(--fx-type-caption); color: var(--fx-gold); }
 .fx-texture-warn[hidden] { display: none; }
 
@@ -3127,6 +3134,9 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 .fx-subfold .fx-prop-value { padding: 0; }
 .fx-subfold .fx-prop-value > :is(.fx-light-rig__num, .fx-light-rig__colour, .fx-setting-num) { height: 26px; box-sizing: border-box; }
 .fx-subfold .fx-prop-value > .fx-light-rig__colour { width: 32px; padding: 0 2px; }
+/* The light rig's number boxes, each named in full just before it on the row (a word, then its box; a little more room before the next word). */
+.fx-light-rig__named .fx-prop-value > .fx-dim { flex: none; font: var(--fx-type-caption); white-space: nowrap; }
+.fx-light-rig__named .fx-prop-value > .fx-dim:not(:first-child) { margin-left: 6px; }
 .fx-subfold .fx-prop-value > div { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; }
 .fx-subfold .fx-prop-value > div > div { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; }
 .fx-subfold .fx-prop-value .fx-range { flex: 1 1 auto; min-width: 40px; }
@@ -3270,3 +3280,52 @@ body.forge-page:not(.fx-pad-in-use) .agent-panel .s2u-prompts { display: none; }
 /* Its commands and fields in the theme's ink on its raised fill (a light theme's too: not white on grey). */
 body.forge-page .agent-panel :is(.agent-panel__code, .agent-panel__field, .agent-panel__manual, .agent-panel__note-field) { background: var(--fx-panel-2); color: var(--fx-text); }
 .fx-status .fx-cell[hidden] { display: none; }   /* the mode word and the counts, kept off the bar (2026-11-25) */
+
+/* The UV Editor (`./panels/uvEditor`; the owner, 2026-12-01: a mini 2D UV editor in a window of its own; a browser
+   adaptation): its toolbar, the canvas filling its panel, a status and a help line under it. On the `--fx-*` aliases, so
+   it reads in every theme. */
+.fx-uv-editor { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.fx-uv-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--fx-divider); }
+.fx-uv-btn { height: 26px; }
+.fx-uv-field { display: inline-flex; align-items: center; gap: 6px; }
+.fx-uv-field .fx-dim { font: var(--fx-type-caption); }
+.fx-uv-snap { height: 26px; }
+.fx-uv-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.fx-uv-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; background: var(--fx-bg); }
+.fx-uv-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: none; outline: none; }
+.fx-uv-status { flex: none; padding: 4px 8px; font: var(--fx-type-caption); color: var(--fx-text); border-top: 1px solid var(--fx-divider); }
+.fx-uv-help { flex: none; padding: 0 8px 6px; font: var(--fx-type-caption); color: var(--fx-dim); }
+/* The UV Editor's canvas and, beside it, the Inspector's Texture State and Modify Texture (the owner, 2026-12-01). */
+.fx-uv-main { flex: 1 1 auto; min-height: 0; display: flex; }
+.fx-uv-main > .fx-uv-stage { flex: 1 1 0; min-width: 160px; }
+/* Padded as the Inspector's body is: its sections reach out by the same (`.fx-inspect-section`'s negative margin), so their
+   rows meet the column's edges as in the Inspector, with nothing to scroll sideways. */
+.fx-uv-side { flex: 0 0 380px; min-width: 0; overflow: hidden auto; padding: 0 var(--s2u-space-3); border-left: 1px solid var(--fx-divider); background: var(--fx-panel); }
+
+/* Floating windows (the owner, 2026-12-01: "make every docking window able to be both dockable and floating";
+   `./shell/dockShell`): a tab group in a window over the workbench -- over the tree and its sashes, under the dock
+   guides -- its bar the tabs, a grip to move it by, Dock and close; a grip at its corner sizes it. On the `--fx-*`
+   aliases, so it reads in every theme. */
+.fx-dg-floats { position: absolute; inset: 0; z-index: var(--fx-z-local); pointer-events: none; }
+.fx-dg-float { position: absolute; pointer-events: auto; border: 1px solid var(--fx-control-edge); border-radius: var(--fx-radius); box-shadow: var(--fx-lift); }
+.fx-dg-float-bar { display: flex; flex: none; align-items: stretch; background: var(--fx-panel-2); border-bottom: 1px solid var(--fx-edge); }
+.fx-dg-float-bar > .fx-dg-tabs { flex: 0 1 auto; min-width: 0; border-bottom: 0; cursor: grab; }
+.fx-dg-float-grab { flex: 1 1 auto; min-width: 24px; cursor: grab; }
+.fx-dg-float-btn { flex: none; align-self: center; height: 24px; margin-right: 4px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--fx-radius); color: var(--fx-dim); background: transparent; font: var(--fx-type-control); cursor: pointer; }
+.fx-dg-float-btn:hover { color: var(--fx-text); border-color: var(--fx-control-edge); background: var(--fx-hover); }
+.fx-dg-float-grip { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; touch-action: none;
+  background: linear-gradient(135deg, transparent 50%, var(--fx-control-edge) 50%, var(--fx-control-edge) 60%, transparent 60%, transparent 72%, var(--fx-control-edge) 72%, var(--fx-control-edge) 82%, transparent 82%); }
+.fx-dg-ghost.is-float { border-style: dashed; }
+/* The sash between the UV Editor's canvas and its texture fields (dragged, or the arrow keys), as the docks' sashes. */
+.fx-uv-sash { flex: none; width: 4px; cursor: col-resize; touch-action: none; background: var(--fx-edge); }
+.fx-uv-sash:hover, .fx-uv-sash:focus-visible, .fx-uv-sash.is-resizing { background: var(--fx-gold); outline: none; }
+/* A float of several panels (the owner, 2026-12-01: "multiple panels/tab in a floating window"): its bar its name and
+   buttons, its tree under it as the docks lay theirs out. */
+.fx-dg-float { display: flex; flex-direction: column; overflow: hidden; background: var(--fx-panel); }
+.fx-dg-float-body { position: relative; display: flex; flex: 1 1 0; min-width: 0; min-height: 0; }
+.fx-dg-float-body > * { flex: 1 1 0; }
+.fx-dg-float-grab { display: flex; align-items: center; padding: 0 10px; overflow: hidden; color: var(--fx-dim); font: var(--fx-type-caption); white-space: nowrap; text-overflow: ellipsis; }
+/* A float popped out into a window of its own (the owner, 2026-12-01): the window's whole page its bar and its panels. */
+body.fx-dg-popout-page { margin: 0; height: 100vh; overflow: hidden; background: var(--fx-panel); }
+.fx-dg-popout { display: flex; flex-direction: column; height: 100vh; min-height: 0; }
+.fx-dg-popout > .fx-dg-body { flex: 1 1 0; }

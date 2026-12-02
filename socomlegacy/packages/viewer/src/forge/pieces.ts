@@ -43,7 +43,7 @@ export class PieceLibrary {
   }
   /** A template built from `one` (its reveal queues run at once: a piece is a few draws), the Draw switches on it unless a preview's. */
   private build(one: LoadedMap, rig: GlobalLighting | null, preview: boolean): { view: WorldView; group: Group; rig: GlobalLighting | null } {
-    const view = buildWorld(one);
+    const view = buildWorld(one, { editorLight: true });   // the Forge's: Lit off's editor light (`BuildWorldOptions`)
     // A preview's own light (the owner, 2026-11-11: most props "quite dark" in the asset browser): its archive's rig,
     // brighter by PREVIEW_BRIGHTEN -- the day / night and a blank map's rig never reach it; the placed ones keep theirs.
     view.setLighting(preview

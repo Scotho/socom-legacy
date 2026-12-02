@@ -101,9 +101,13 @@ export function createAssetTooltip(doc: Document, options: AssetTooltipOptions) 
   const stopPress = (): void => { if (pressTimer !== null) { clearTimeout(pressTimer); pressTimer = null; } press = null; };
   /** Beside the tile: past its right edge, else its left, else below it on a narrow window; inside the window. */
   const place = (tile: HTMLElement): void => {
+    // In the window its tile is in (an asset list popped out into its own: `./shell/dockShell` `popOut`).
+    const tileDoc = tile.ownerDocument;
+    if (root.ownerDocument !== tileDoc || !root.isConnected) tileDoc.body.append(root);
+    const tileWin = tileDoc.defaultView ?? win;
     const r = tile.getBoundingClientRect();
     const w = root.offsetWidth || FALLBACK.width, h = root.offsetHeight || FALLBACK.height;
-    const vw = win?.innerWidth ?? 1024, vh = win?.innerHeight ?? 768, g = ASSET_TIP_GAP_PX;
+    const vw = tileWin?.innerWidth ?? 1024, vh = tileWin?.innerHeight ?? 768, g = ASSET_TIP_GAP_PX;
     let left = r.right + g, top = Math.max(g, Math.min(r.top, vh - h - g));
     if (left + w > vw - g) left = r.left - g - w;
     if (left < g) {                                                     // no room on either side: under the tile, or over it

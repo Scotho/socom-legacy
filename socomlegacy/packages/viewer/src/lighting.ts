@@ -123,6 +123,51 @@ export function applyLighting(part: Lightable, light: Lighting, out: Float32Arra
   }
 }
 
+/**
+ * The unbaked view's own light (Lit off; the owner, 2026-12-01: "some sort of default lighting so we can see the basic
+ * shapes"): a fixed light from above and to one side, each face shaded by its own direction, both sides alike -- an
+ * editor's light, not the map's rig and not the game's (`GlobalLighting` is the rig's; the game has no such view).
+ * `EDITOR_SHADE_FLOOR` is the least a face gets, so nothing goes black. The world's shader computes the same per pixel
+ * off the face's flat normal (`./world`); `editorShade` is its arithmetic, for the tests.
+ */
+export const EDITOR_LIGHT_DIRECTION: readonly [number, number, number] = (() => {
+  const v = [0.35, 1, 0.55];
+  const l = Math.hypot(v[0]!, v[1]!, v[2]!);
+  return [v[0]! / l, v[1]! / l, v[2]! / l] as const;
+})();
+export const EDITOR_SHADE_FLOOR = 0.45;
+
+/** The editor light's factor on a face of normal `n` (unit, or zero for a degenerate one): floor + (1 - floor)|n.L|. */
+export function editorShade(n: readonly number[]): number {
+  const [x, y, z] = EDITOR_LIGHT_DIRECTION;
+  const d = Math.abs(n[0]! * x + n[1]! * y + n[2]! * z);
+  return EDITOR_SHADE_FLOOR + (1 - EDITOR_SHADE_FLOOR) * Math.min(1, d);
+}
+
+/**
+ * The unbaked world's grey when the Forge also hides the textures (Textured off, Lit off): the vertex colour is then
+ * all that is drawn, and at unity it is white. A browser view's choice, the owner's (2026-12-01: "just make it a flat gray
+ * color for all the geometry"); the game has no such view. Mid grey, so the wireframe and the highlights read over it.
+ */
+export const UNBAKED_UNTEXTURED_GREY = 0.5;
+
+/**
+ * The Forge's Lit toggle off: the world with its baked lighting taken back out -- a browser view, the game has no such
+ * mode and nothing here changes a map or a match. Every vertex's RGB is drawn at unity (1.0, the GS's 128: under
+ * MODULATE the texel as it is, SEMANTICS.md §6) in place of the exporter's `prelight` (`record2`), and no rig is applied,
+ * flagged node or not. Alpha is the baked one, kept: it is translucency and blend weight, not light. `level` the RGB drawn:
+ * 1, or `UNBAKED_UNTEXTURED_GREY` with the textures hidden.
+ */
+export function applyUnbaked(part: Lightable, out: Float32Array, stride = 4, offset = 0, level = 1): void {
+  const material = part.colors;
+  const count = material.length / 4;
+  for (let i = 0; i < count; i++) {
+    const o = i * stride + offset;
+    out[o] = level; out[o + 1] = level; out[o + 2] = level;
+    out[o + 3] = material[i * 4 + 3]!;
+  }
+}
+
 /** A colour attribute as `applyLighting` writes it: a packed rgba one, or one slot of an interleaved buffer. */
 export interface ColourAttribute {
   array: unknown;

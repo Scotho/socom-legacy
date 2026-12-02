@@ -37,6 +37,53 @@ function editor(over: Partial<LightRigHooks> = {}) {
 }
 
 describe('the light rig editor (lightRigEditor)', () => {
+  it('a colour picked keeps the intensity: every move of the picker previewed and redrawn, as the page does', () => {
+    // The owner, 2026-12-01: "when I change the color, the light 1 intensity gets reset to 0 or some low number".
+    let now = structuredClone(ATMOSPHERE);
+    const hooks: LightRigHooks = {
+      get: () => now, own: () => false, from: () => 'MP2', skyScrolls: () => true, skyChoices: () => [],
+      preview: (a: Atmosphere) => { now = a; e.draw(); }, commit: (a: Atmosphere) => { now = a; e.draw(); }, reset: vi.fn(), preset: vi.fn(),
+    };
+    const e = buildLightRigEditor(document, hooks);
+    document.body.replaceChildren(e.body);
+    e.draw(true);
+    const colour = e.body.querySelector<HTMLInputElement>('[aria-label="Light 1 colour"]')!;
+    const intensity = e.body.querySelector<HTMLInputElement>('[aria-label="Light 1 intensity"]')!;
+    intensity.value = '2';
+    intensity.dispatchEvent(new Event('change'));
+    // A drag through the picker: darker and darker colours, each an input, then the change.
+    for (const hex of ['#c08040', '#806020', '#403010', '#ffcc80']) { colour.value = hex; colour.dispatchEvent(new Event('input')); }
+    colour.dispatchEvent(new Event('change'));
+    expect(intensity.value).toBe('2');
+    expect(colour.value).toBe('#ffcc80');
+    expect(now.rig.colours[0]![0]).toBeCloseTo(2, 6);
+    expect(now.rig.colours[0]![1]).toBeCloseTo(2 * 0xcc / 255, 6);
+    // A dark colour picked stays dark at the same intensity (its darkness not moved into the number).
+    colour.value = '#404040';
+    colour.dispatchEvent(new Event('input'));
+    expect(intensity.value).toBe('2');
+    expect(colour.value).toBe('#404040');
+    // A preset or a reset (force) still draws the stored rig's own split.
+    e.draw(true);
+    expect(colour.value).toBe('#ffffff');
+    expect(Number(intensity.value)).toBeCloseTo(0.5, 2);
+  });
+
+  it('names its number boxes in full, inline: each word just before its box, one row a light', () => {
+    const { field } = editor();
+    const before = (aria: string): string | null | undefined => field(aria).previousElementSibling?.textContent;
+    expect(before('Light 1 intensity')).toBe('Intensity');
+    expect(before('Light 2 heading (°)')).toBe('Heading °');
+    expect(before('Light 3 elevation (°)')).toBe('Elevation °');
+    expect(before('Ambient intensity')).toBe('Intensity');
+    expect(before('Shadows fall toward (heading °)')).toBe('Fall toward °');
+    expect(before('Shadows fall this steeply (° down)')).toBe('Steepness °');
+    expect(before('Night vision lens alpha')).toBe('Strength');
+    // One row a light: its colour, intensity, heading and elevation together.
+    expect(field('Light 1 intensity').closest('.fx-prop-row')).toBe(field('Light 1 elevation (°)').closest('.fx-prop-row'));
+    expect(field('Light 1 colour').closest('.fx-prop-row')).toBe(field('Light 1 intensity').closest('.fx-prop-row'));
+  });
+
   it('headingOf / directionOf and colourOf / rgbOf are each other\'s inverse', () => {
     for (const [h, el] of [[0, 45], [90, 10], [270, -30], [359, 80]] as const) {
       const back = headingOf(directionOf(h, el));

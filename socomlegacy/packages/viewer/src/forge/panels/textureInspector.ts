@@ -39,6 +39,17 @@ export interface TextureInspectorHooks {
   detail(change: DetailChange, label: string): void;
   previewDetail(change: DetailChange | null): void;
   justify(how: Justify, together: boolean, repeat: readonly [number, number]): void;
+  /**
+   * The Texture row (the owner, 2026-12-01: "show the current active texture for that face in the texture inspector ...
+   * be able to pick there and switch"): the asset browser's Textures opened at `anchor`, a texture clicked there laid on
+   * the selected faces; and a texture's swatch drawn on `canvas`. Without them the row shows the name alone.
+   */
+  browse?(anchor: HTMLElement): void;
+  swatch?(canvas: HTMLCanvasElement, name: string | null): void;
+  /** The asset browser button's icon (markup), as the object rows' browse button wears it. */
+  browseIcon?: string;
+  /** The UV Editor's window opened (`./uvEditor`); without it, no button. */
+  openUvEditor?(): void;
 }
 
 export interface TextureInspector {
@@ -140,8 +151,6 @@ export function buildTextureInspector(doc: Document, hooks: TextureInspectorHook
   };
   dress();
   unitsSel.addEventListener('change', () => { pageSettings.set(UNITS_KEY, unitsSel.value); dress(); refresh(); });
-  const unitsRow = forgeEl(doc, 'label', 'fx-texture-units-row');
-  unitsRow.append(forgeEl(doc, 'span', 'fx-field-caption', 'Units'), unitsSel);
   // The warning: stretched, or far off the texture's natural size; Fix is Reset.
   const warn = forgeEl(doc, 'div', 'fx-texture-warn');
   const warnText = forgeEl(doc, 'span', '');
@@ -197,7 +206,35 @@ export function buildTextureInspector(doc: Document, hooks: TextureInspectorHook
   const detailFields = forgeEl(doc, 'div', 'fx-fields fx-texture-detail');
   detailFields.append(detailRow, distanceRow);
   const count = forgeEl(doc, 'div', 'fx-texture-count');
-  const stateSection = section('textureState', 'Texture State', count, unitsRow, fields, detailFields, warn);
+  // The faces' texture: its swatch and name (Mixed where they differ), a press the asset browser's Textures to switch it.
+  // A property row as the Inspector's others (a Door's model): its name, the control the value column's width, and the
+  // asset browser button at its end.
+  const texBtn = forgeEl(doc, 'button', 'fx-select fx-inspect-edit fx-texture-current') as HTMLButtonElement;
+  texBtn.type = 'button';
+  texBtn.setAttribute('aria-haspopup', 'dialog');
+  texBtn.setAttribute('aria-label', 'Texture of the selected faces');
+  const texSwatch = forgeEl(doc, 'canvas', 'fx-geo-texture-swatch') as HTMLCanvasElement;
+  texSwatch.width = texSwatch.height = 32;
+  texSwatch.hidden = true;
+  const texName = forgeEl(doc, 'span', 'fx-geo-texture-name');
+  texBtn.append(texSwatch, texName);
+  texBtn.addEventListener('click', () => { hooks.browse?.(texBtn); texBtn.blur(); });
+  const texBrowse = forgeEl(doc, 'button', 'fx-tool fx-inspect-browse') as HTMLButtonElement;
+  texBrowse.type = 'button';
+  texBrowse.innerHTML = hooks.browseIcon ?? '';
+  texBrowse.title = 'Browse textures';
+  texBrowse.setAttribute('aria-label', 'Browse textures');
+  texBrowse.addEventListener('click', () => { hooks.browse?.(texBrowse); texBrowse.blur(); });
+  const wide = (caption: string, ...kids: HTMLElement[]): HTMLElement => {
+    const r = forgeEl(doc, 'div', 'fx-field-row fx-texture-wide-row');
+    const v = forgeEl(doc, 'div', 'fx-texture-wide');
+    v.append(...kids);
+    r.append(forgeEl(doc, 'div', 'fx-field-caption', caption), v);
+    return r;
+  };
+  unitsSel.classList.add('fx-inspect-edit');
+  fields.prepend(wide('Texture', texBtn, texBrowse), wide('Units', unitsSel));
+  const stateSection = section('textureState', 'Texture State', count, fields, detailFields, warn);
 
   /* ---------- Modify Texture ---------- */
   const modify = forgeEl(doc, 'div', 'fx-texture-modify');
@@ -235,6 +272,14 @@ export function buildTextureInspector(doc: Document, hooks: TextureInspectorHook
   const fitX = repeat('Fit X'), fitY = repeat('Fit Y');
   const repeats = (): [number, number] => [Math.max(0.01, Number(fitX.value) || 1), Math.max(0.01, Number(fitY.value) || 1)];
   const step = (): { shift: number; rotate: number } => hooks.steps();
+  if (hooks.openUvEditor) {
+    // Its own (not among `buttons`): the window opens with nothing selected too, and shows the selection once there is one.
+    const open = forgeEl(doc, 'button', 'fx-tool fx-texture-btn', 'Open UV Editor') as HTMLButtonElement;
+    open.type = 'button';
+    open.title = 'Open the UV Editor: the texture flat, the selected faces\' texture coordinates over it -- drag a rectangle to fit them into it, drag them to move them';
+    open.addEventListener('click', () => { hooks.openUvEditor!(); open.blur(); });
+    line('UV', open);
+  }
   line('Align',
     btn('World', 'Align to the world: the axis plane nearest each face (a level editor\'s default)', () => hooks.align('world')),
     btn('Face', 'Align to the face: the axes in each face\'s own plane', () => hooks.align('face')),
@@ -282,7 +327,13 @@ export function buildTextureInspector(doc: Document, hooks: TextureInspectorHook
     const s2 = hooks.state();
     last = s2;
     const none = !s2 || s2.count === 0;
-    count.textContent = none ? 'Select faces (Face selection), or objects, to texture them' : `${s2.count} face${s2.count === 1 ? '' : 's'}${s2.texture ? ` · ${s2.texture}` : ''}`;
+    count.textContent = none ? 'Select faces (Face selection), or objects, to texture them' : `${s2.count} face${s2.count === 1 ? '' : 's'}`;
+    const shown = none ? null : s2.texture;
+    texName.textContent = none ? '—' : shown ?? (s2.textureMixed ? 'Mixed' : 'No texture');
+    texBtn.disabled = texBrowse.disabled = none || !hooks.browse;
+    texBtn.title = none ? 'Select faces to see and switch their texture'
+      : `${shown ? `Texture: ${shown}` : s2.textureMixed ? 'The selected faces wear different textures' : 'The selected faces have no texture'} -- click to choose one from the asset browser's Textures; clicking a texture there lays it on the selection`;
+    if (hooks.swatch) hooks.swatch(texSwatch, shown); else texSwatch.hidden = true;
     const m = metres();
     // In Metres a size is needed: faces wearing different textures show blank and take no value.
     const sized = !m || !!s2?.texSize;
@@ -294,6 +345,11 @@ export function buildTextureInspector(doc: Document, hooks: TextureInspectorHook
     show(scaleU, conv(s2?.scaleU, shownScale, 0), m ? 3 : 4, mixed); show(scaleV, conv(s2?.scaleV, shownScale, 1), m ? 3 : 4, mixed);
     show(shiftU, conv(s2?.shiftU, shownShift, 0), m ? 1 : 2, mixed); show(shiftV, conv(s2?.shiftV, shownShift, 1), m ? 1 : 2, mixed);
     show(rotate, s2?.rotate, 2);
+    // A mixed Scale dragged starts at the texture's natural size (`scrubStartOf`), not at 0 (no scale at all).
+    for (const [i, a] of [[scaleU, 0], [scaleV, 1]] as const) {
+      const from = s2?.natural ? shownScale(s2.natural, a) : null;
+      if (from) i.dataset['scrubFrom'] = String(Math.round(from * 10000) / 10000); else delete i.dataset['scrubFrom'];
+    }
     // Detail: only faces whose texture binds a detail pass have one to set.
     const d = s2?.detail;
     const bound = !none && !!d && d.faces > 0;

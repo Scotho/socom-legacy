@@ -169,6 +169,17 @@ export function buildLightRigEditor(doc: Document, hooks: LightRigHooks): LightR
     return r;
   };
 
+  /**
+   * A row whose number boxes are each named in full just before it, inline (the owner, 2026-12-01: "label what all the
+   * number boxes are" -- "make it inline again but write the text full", the rows their own height). On a dock too
+   * narrow for one line the row wraps rather than hiding a box.
+   */
+  const named = (label: string, ...kids: (HTMLElement | string)[]): HTMLElement => {
+    const r = row(label, ...kids);
+    r.classList.add('fx-prop-wrap', 'fx-light-rig__named');
+    return r;
+  };
+
   // LIGHT RIG: the layout's Day / night first (the page's row, `slots.dayNight`), then each light's colour and strength
   // and where it shines from, and the ambient's colour and strength.
   section('Lighting', "GlobalLighting: three directional lights and an ambient; the world root's ShadowVector, NightMission and LensFX_NVG", 'lighting');
@@ -179,21 +190,21 @@ export function buildLightRigEditor(doc: Document, hooks: LightRigHooks): LightR
       colour: colour(`Light ${k + 1} colour`), intensity: num(`Light ${k + 1} intensity`, 0, 2, 0.05),
       heading: num(`Light ${k + 1} heading (°)`, 0, 359, 1), elevation: num(`Light ${k + 1} elevation (°)`, -90, 90, 1),
     };
-    row(`Light ${k + 1}`, l.colour, l.intensity, l.heading, l.elevation);   // each field named on hover (no words between)
+    named(`Light ${k + 1}`, l.colour, 'Intensity', l.intensity, 'Heading °', l.heading, 'Elevation °', l.elevation);
     return l;
   });
   const ambient = { colour: colour('Ambient colour'), intensity: num('Ambient intensity', 0, 2, 0.05) };
-  row('Ambient', ambient.colour, ambient.intensity);
+  named('Ambient', ambient.colour, 'Intensity', ambient.intensity);
 
   // SHADOWS: the world root's ShadowVector -- the way the characters' shadows fall.
   const castHeading = num('Shadows fall toward (heading °)', 0, 359, 1), castDown = num('Shadows fall this steeply (° down)', 1, 90, 1);
-  row('Shadows', castHeading, castDown);
+  named('Shadows', 'Fall toward °', castHeading, 'Steepness °', castDown);
 
   // NIGHT: NightMission (night vision offered) and LensFX_NVG (its lens).
   const nightOn = check('Night mission');
   row('Night mission', nightOn);
   const lensColour = colour('Night vision lens colour'), lensAlpha = num('Night vision lens alpha', 0, 1, 0.01);
-  row('Night vision lens', lensColour, lensAlpha);
+  named('Night vision lens', lensColour, 'Strength', lensAlpha);
 
   // SKY & FOG: a disc map's own dome over the floor (`../skyDome`), or none; then the camera record's fog.
   section('Sky & fog', "A disc map's own sky dome, copied over the floor; cameras/camera: the map's own fog", 'skyFog');
@@ -258,14 +269,27 @@ export function buildLightRigEditor(doc: Document, hooks: LightRigHooks): LightR
       const active = doc.activeElement;
       // Only a number being typed in is left as it is (never a colour, a box or the sky's list); a preset redraws all.
       const put = (i: HTMLInputElement, v: string): void => { if (force || i !== active || i.type !== 'number') i.value = v; };
+      /**
+       * A light's colour and intensity: left as they are while they already make its rgb (the owner, 2026-12-01: "when I
+       * change the color, the light 1 intensity gets reset to 0 or some low number"). Redrawn from the rgb (`colourOf`,
+       * its brightest lane the intensity) a darker colour picked had its darkness moved into the intensity, and the
+       * picker's next move multiplied by that, down toward 0. A preset or a reset (`force`) still redraws the split.
+       */
+      const putColour = (c: HTMLInputElement, i: HTMLInputElement, rgb: readonly number[]): void => {
+        const v = Number(i.value);
+        if (!force && i.value.trim() !== '' && Number.isFinite(v)) {
+          const back = rgbOf(c.value, Math.min(2, Math.max(0, v)));
+          if (back.every((x, k) => Math.abs(x - rgb[k]!) < 1e-6)) return;
+        }
+        const { hex, intensity } = colourOf(rgb);
+        put(c, hex); put(i, String(round2(intensity)));
+      };
       lights.forEach((l, k) => {
         const { heading, elevation } = headingOf(a.rig.directions[k]!);
-        const { hex, intensity } = colourOf(a.rig.colours[k]!);
-        put(l.colour, hex); put(l.intensity, String(round2(intensity)));
+        putColour(l.colour, l.intensity, a.rig.colours[k]!);
         put(l.heading, String(round1(heading))); put(l.elevation, String(round1(elevation)));
       });
-      const amb = colourOf(a.rig.ambient);
-      put(ambient.colour, amb.hex); put(ambient.intensity, String(round2(amb.intensity)));
+      putColour(ambient.colour, ambient.intensity, a.rig.ambient);
       {
         const want: (readonly [string, string, boolean?, string?])[] = [['', 'None (the fog colour)'], ...hooks.skyChoices()];
         const opts = [...skySel.options];

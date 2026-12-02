@@ -5,9 +5,9 @@ import { importCollision, packCollision, hullOfMesh } from '../../src/forge/geom
 import { displacementGrid, makeDisplacement, sculpt } from '../../src/forge/geometry/displacement';
 import { edgeMap, faceNormal, facePoints, faceVerts, liveFaces, polygonNormal, triangulate, vertPos } from '../../src/forge/geometry/editMesh';
 import { cutFace, dissolveEdges, dissolveFaces, dissolveVerts, extrudeFaces, mergeFaces, splitEdge, transformVerts, translation, weldVerts } from '../../src/forge/geometry/ops';
-import { box, cylinder, plane, sphere, type PrimitiveOptions } from '../../src/forge/geometry/primitives';
+import { box, cylinder, NEW_GEOMETRY_COLOR_ADAPTATION, plane, sphere, UNTEXTURED_NEW_GEOMETRY_COLOR_ADAPTATION, type PrimitiveOptions } from '../../src/forge/geometry/primitives';
 import { convertSelection, emptySelection, pick, pickFace, selectionVerts } from '../../src/forge/geometry/selection';
-import { adjustMapping, alignToView, applyTexture, fitMapping, justify, lockMapping, mappedUv, mappingRotation, resetMapping, textureState, textureTexelScales, worldAligned } from '../../src/forge/geometry/texturing';
+import { adjustMapping, alignToView, applyTexture, faceUvs, fitMapping, fitToRect, justify, moveUvs, transformUvs, lockMapping,mappedUv, mappingRotation, resetMapping, textureState, textureTexelScales, worldAligned } from '../../src/forge/geometry/texturing';
 import { addObject, buildHull, compileDraws, compileGeometry, geometryOfMap, markReshaped, objectFaces, separateFaces, transformObject, type WorldGeometry } from '../../src/forge/geometry/world';
 import { compileMesh, importWorld } from '../../src/forge/geometry/worldMesh';
 
@@ -249,6 +249,48 @@ describe('texturing (as a level editor does it)', () => {
       const us = m.faces[f]!.corners.map((c) => m.cUv[c * 2]!);
       expect(Math.max(...us) - Math.min(...us)).toBeCloseTo(1);
     }
+  });
+
+  // The UV Editor (the owner, 2026-12-01: "a mini 2d uv editor ... a fast texture tool"): a rectangle dragged on the texture.
+  it('fit to a rectangle: the faces fill exactly that part of the texture, together or each on its own', () => {
+    const m = plane([0, 0, 0], 10, 10, 2, OPTS);
+    const span = (fs: number[], k: 0 | 1): [number, number] => {
+      const xs = fs.flatMap((f) => m.faces[f]!.corners.map((c) => m.cUv[c * 2 + k]!));
+      return [Math.min(...xs), Math.max(...xs)];
+    };
+    fitToRect(m, [0, 1, 2, 3], SIZE, 1, [0.25, 0.5, 0.75, 1], true);
+    const [u0, u1] = span([0, 1, 2, 3], 0), [v0, v1] = span([0, 1, 2, 3], 1);
+    expect(u0).toBeCloseTo(0.25); expect(u1).toBeCloseTo(0.75);
+    expect(v0).toBeCloseTo(0.5); expect(v1).toBeCloseTo(1);
+    fitToRect(m, [0, 1, 2, 3], SIZE, 1, [0, 0, 0.5, 0.5], false);
+    for (const f of [0, 1, 2, 3]) {
+      const [a, b] = span([f], 0), [c, d] = span([f], 1);
+      expect(a).toBeCloseTo(0); expect(b).toBeCloseTo(0.5); expect(c).toBeCloseTo(0); expect(d).toBeCloseTo(0.5);
+    }
+    // A rectangle dragged backwards is the same rectangle.
+    fitToRect(m, [0], SIZE, 1, [0.5, 0.5, 0, 0], true);
+    expect(span([0], 0)[0]).toBeCloseTo(0); expect(span([0], 0)[1]).toBeCloseTo(0.5);
+  });
+
+  it('move UVs: the faces slide across the texture by that much, their size kept', () => {
+    const m = plane([0, 0, 0], 10, 10, 1, OPTS);
+    justify(m, [0], 'fit', SIZE);
+    const before = faceUvs(m, 0);
+    moveUvs(m, [0], SIZE, 1, 0.25, -0.5);
+    faceUvs(m, 0).forEach(([u, v], k) => { expect(u).toBeCloseTo(before[k]![0] + 0.25); expect(v).toBeCloseTo(before[k]![1] - 0.5); });
+  });
+
+  it('transform UVs: every corner takes the 2D transform, so a scale about a corner and a quarter turn land where drawn', () => {
+    const m = plane([0, 0, 0], 10, 10, 1, OPTS);
+    justify(m, [0], 'fit', SIZE);
+    const before = faceUvs(m, 0);
+    // Twice as wide, about u = 0.5: u' = 2u - 0.5.
+    transformUvs(m, [0], SIZE, 1, [2, 0, 0, 1], [-0.5, 0]);
+    faceUvs(m, 0).forEach(([u, v], k) => { expect(u).toBeCloseTo(2 * before[k]![0] - 0.5); expect(v).toBeCloseTo(before[k]![1]); });
+    // A quarter turn about the origin: (u, v) -> (-v, u).
+    const mid = faceUvs(m, 0);
+    transformUvs(m, [0], SIZE, 1, [0, -1, 1, 0], [0, 0]);
+    faceUvs(m, 0).forEach(([u, v], k) => { expect(u).toBeCloseTo(-mid[k]![1]); expect(v).toBeCloseTo(mid[k]![0]); });
   });
 
   it('align to view: the texture upright as the camera looks at a wall', () => {
@@ -553,5 +595,36 @@ describe("dissolve (a level editor's Backspace; Delete leaves a hole)", () => {
     const m = box([0, 0, 0], [4, 4, 4], OPTS);
     dissolveFaces(m, liveFaces(m));
     expect(liveFaces(m)).toHaveLength(6);
+  });
+});
+
+describe('new geometry with no texture (the owner, 2026-12-01: "it should be blank gray")', () => {
+  const colours = (m: ReturnType<typeof box>): number[][] => {
+    const out: number[][] = [];
+    for (let c = 0; c * 4 < m.cColor.length; c++) out.push(m.cColor.slice(c * 4, c * 4 + 4));
+    return out;
+  };
+
+  it('is drawn the untextured grey, every corner', () => {
+    const m = box([0, 0, 0], [2, 2, 2], { ...OPTS, textureName: null });
+    expect(colours(m).length).toBeGreaterThan(0);
+    for (const c of colours(m)) expect(c).toEqual([...UNTEXTURED_NEW_GEOMETRY_COLOR_ADAPTATION]);
+  });
+
+  it('a grey, not white or black, opaque', () => {
+    const [r, g, b, a] = UNTEXTURED_NEW_GEOMETRY_COLOR_ADAPTATION;
+    expect(r).toBe(g); expect(g).toBe(b);
+    expect(r).toBeGreaterThan(0.2); expect(r).toBeLessThan(0.8);
+    expect(a).toBe(1);
+  });
+
+  it('a textured shape keeps unity, the texture as it is', () => {
+    for (const c of colours(box([0, 0, 0], [2, 2, 2], OPTS))) expect(c).toEqual([...NEW_GEOMETRY_COLOR_ADAPTATION]);
+  });
+
+  it('a texture laid on the grey shape puts its corners back to unity', () => {
+    const m = box([0, 0, 0], [2, 2, 2], { ...OPTS, textureName: null });
+    applyTexture(m, [0, 1, 2, 3, 4, 5], 'brick', SIZE);
+    for (const c of colours(m)) expect(c).toEqual([...NEW_GEOMETRY_COLOR_ADAPTATION]);
   });
 });

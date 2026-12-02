@@ -178,7 +178,8 @@ import { PAD_FOCUS_INPUT } from './shell/padFocus';
 import { holdEarlyPresses } from './shell/earlyPress';
 import { agentModeOf, FORGE_REFUSALS, forgeBusyRefusal, forgeEditRefusal, forgeSurfaceState, type ForgeBusyCause, type ForgeShellState, type ForgeSurfaceState } from './shell/state';
 import { buildInspector, inspectorPanel, dataRows, showInspectorData, type InspectorEditor } from './panels/inspectorPanel';
-import { buildTextureInspector } from './panels/textureInspector';
+import { buildTextureInspector, type TextureInspectorHooks } from './panels/textureInspector';
+import { buildUvEditor, UV_EDITOR_PANEL, type UvEditor } from './panels/uvEditor';
 import { buildSurfaceInspector } from './panels/surfaceInspector';
 import { buildScriptGraph, type FlagUse, type GraphStep, type LegendFlag, type LegendSequence, type ScriptView } from './panels/scriptGraph';
 import { FORGE_TRANSFORM_STUBS_HIDDEN_ADAPTATION } from './transformStubs';
@@ -493,9 +494,9 @@ const VIEW_TOGGLES = [
   { id: 'spawns', label: 'Gizmos', group: 'Overlays', on: true },
   // The map's AI grid (`./aiMapOverlay`; the Forge's owner (crispy, OT.R112), 2026-11-12): every walkable cell, coloured by its soil.
   { id: 'aimap', label: 'AI Navigation', group: 'Overlays', on: false },
-  // The selected faces' texture repeats drawn over them on Geometry mode's Texture layer (the Forge's owner (crispy, OT.R112), 2026-11-17; a UV
-  // checker's overlay, `GeometryEditor.setTextureGrid`).
-  { id: 'texgrid', label: 'Texture grid', group: 'Draw', on: false },
+  // Every textured surface a checker laid by its own texture coordinates (`../uvChecker`, `WorldView.setUvChecker`; the
+  // owner, 2026-12-01): a Forge view, mirrored on the Texture layer (`GeometryEditorDeps.textureView`).
+  { id: 'uvchecker', label: 'UV Checkerboard', group: 'Draw', on: false },
   { id: 'fog', label: 'Fog', group: 'World', on: true },
   { id: 'shadows', label: 'Drop shadows', group: 'World', on: true },
   { id: 'detail', label: 'Detail textures', group: 'World', on: true },
@@ -513,6 +514,12 @@ type ViewToggle = (typeof VIEW_TOGGLES)[number]['id'];
  * fog and clear, the World group's others the draw order, and the picture the renderer: those stay every view's. The
  * Gizmos (`spawns`) are the Overlays menu's, shared by every view as its other switches are (the Forge's owner (crispy, OT.R112), 2026-11-13).
  */
+/**
+ * The view switches never put back from what was kept (the owner, 2026-12-01: "don't make the uv checker on by default,
+ * it should always be off by default everywhere. even the texture layer mode"): off at every start and every layout
+ * opened, on only while turned on by hand.
+ */
+export const VIEW_NOT_KEPT: ReadonlySet<ViewToggle> = new Set<ViewToggle>(['uvchecker']);
 const VIEW_DRAW_OWN = ['geometry', 'wireframe', 'collision', 'grid', 'aimap', 'shadows', 'detail', 'alternate'] as const satisfies readonly ViewToggle[];
 
 /**
@@ -1607,6 +1614,32 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const panelIcon = (key: string): string => { const name = PANEL_ICONS[key]; return name ? icon(name) : ''; };
   const shell: ForgeShellPage = createDockShell({
     doc, workbench, workspace: workspaceDock, tabIcon: panelIcon,
+    // The site's own empty page for it (`public/forge-window.html`), so its address bar shows the site, not about:blank.
+    popOutUrl: `${import.meta.env.BASE_URL}forge-window.html`,
+    // A float popped out into a window of its own (`./shell/dockShell` `popOut`; the owner, 2026-12-01): the page's
+    // number fields' drag and wheel there too, and its keys heard as the page's (Ctrl+Z, the editor's own) -- a key typed
+    // into a field, or one the window's panel took, stays there.
+    popOut: (win) => {
+      const pd = win.document;
+      const offScrub = scrubAllNumbers(pd.body);
+      const offWheel = wheelAllNumbers(pd.body);
+      const typing = (t: EventTarget | null): boolean => {
+        const el = t as HTMLElement | null;
+        return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
+      };
+      const forward = (e: KeyboardEvent): void => {
+        if (e.defaultPrevented || typing(e.target)) return;
+        const again = new KeyboardEvent(e.type, {
+          key: e.key, code: e.code, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey,
+          repeat: e.repeat, bubbles: true, cancelable: true,
+        });
+        doc.body.dispatchEvent(again);
+        if (again.defaultPrevented) e.preventDefault();
+      };
+      pd.addEventListener('keydown', forward);
+      pd.addEventListener('keyup', forward);
+      return () => { offScrub(); offWheel(); pd.removeEventListener('keydown', forward); pd.removeEventListener('keyup', forward); };
+    },
     store: pageSettings, storeKey: FORGE_DOCK_LAYOUT_KEY,
     defaults: { root: DEFAULT_DOCK, homes: { left: 'g-assets', right: 'g-outliner', top: 'g-outliner', bottom: 'g-outliner', center: 'g-viewport' } },
     viewportId: 'viewport',
@@ -1818,6 +1851,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const texturedInput = modeToggle('Textured');
   const wireframeInput = addViewportToggle('wireframe', 'Wireframe');
   const litInput = modeToggle('Lit');
+  litInput.closest('label')!.title = 'Lit: the baked vertex lighting and the light rig, as the game draws them. Off: unbaked -- every vertex at 128 (the texture as it is), no rig, the baked alpha kept (a Forge view)';
   const untexturedInput = addViewportToggle('untextured', 'Untextured highlight');
   /** Textured, Lit and Untextured highlight are the solid draws' own: with Geometry off they stand greyed, kept as set. */
   const syncGeometryDependents = (): void => {
@@ -1830,7 +1864,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   addViewportToggle('collision', 'Collision hull');
   addViewportToggle('grid', 'Workplane');
   addViewportToggle('aimap', 'AI Navigation');                       // the map's AI grid (`./aiMapOverlay`; the Forge's owner (crispy, OT.R112), 2026-11-12)
-  addViewportToggle('texgrid', 'Texture grid');                      // the selected faces' texture repeats, on the Texture layer (2026-11-17)
+  addViewportToggle('uvchecker', 'UV Checkerboard');                      // every textured surface a checker by its coordinates (2026-12-01)
   modeGroup('World');
   addViewportToggle('fog', 'Fog');
   addViewportToggle('shadows', 'Drop shadows');
@@ -2055,6 +2089,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   });
   litInput.addEventListener('change', () => {
     litOn = litInput.checked;
+    geometry?.litChanged();
     applyView();
   });
   for (const [id, checkbox] of viewportToggleInputs) {
@@ -3275,7 +3310,20 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * The Texture layer's Texture State and Modify Texture (a level editor's face edit; the Forge's owner (crispy, OT.R112), 2026-11-17), in the
    * Transform's place while the layer is on: every press one edit on the selected faces (`./panels/textureInspector`).
    */
-  const textureInspector = buildTextureInspector(doc, {
+  /**
+   * The UV Editor (`./panels/uvEditor`; the owner, 2026-12-01: "a mini 2d uv editor ... a button that opens a new texture
+   * tool panel"): a window of its own over the page, so the viewport stays in sight; opened from the Texture layer's
+   * toolbar or the Inspector's Texture State, drawn again whenever the Inspector is (the selection or the geometry changed).
+   */
+  let uvEditorUi: UvEditor | null = null;
+  /** The UV Editor opened: its panel revealed (floating where it last was, or docked where it was docked), framed. */
+  const openUvEditor = (): void => {
+    shell.reveal(UV_EDITOR_PANEL);
+    const ui = uvEditorUi;
+    if (ui) requestAnimationFrame(() => ui.frame());
+  };
+  /** The Texture State's and Modify Texture's hooks: the Inspector's copy and the UV Editor's alike. */
+  const textureHooks: TextureInspectorHooks = {
     state: () => geometry?.textureStateNow() ?? null,
     steps: () => geometry?.textureSteps() ?? { shift: 1, rotate: 15 },
     change: (c, label) => { geometry?.modifyTexture(c, label); drawGeoInspector(); },
@@ -3285,8 +3333,42 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     justify: (how, together, repeat) => { geometry?.justifyTexture(how, together, repeat); drawGeoInspector(); },
     detail: (c, label) => { geometry?.setTextureDetail(c, label); drawGeoInspector(); },
     previewDetail: (c) => { geometry?.previewDetail(c); if (!c) drawGeoInspector(); },
-  });
+    browse: (anchor) => geometry?.browseTextures(anchor),
+    browseIcon: icon('panelAssets'),
+    swatch: (canvas, name) => { if (geometry) geometry.drawSwatch(canvas, name); else canvas.hidden = true; },
+  };
+  const textureInspector = buildTextureInspector(doc, { ...textureHooks, openUvEditor: () => openUvEditor() });
   geoInspector.body.append(...textureInspector.sections);
+  // The UV Editor's own copy (the owner, 2026-12-01: "add all the modify texture fields inside the uv editor as well").
+  const uvTextureInspector = buildTextureInspector(doc, textureHooks);
+  const uvUi = buildUvEditor(doc, {
+    view: () => geometry?.uvView() ?? null,
+    image: (name) => geometry?.textureRgba(name) ?? null,
+    fit: (rect, together) => { geometry?.fitUvRect(rect, together); drawGeoInspector(); },
+    previewFit: (rect, together) => geometry?.previewUvRect(rect, together),
+    move: (du, dv) => { geometry?.moveUv(du, dv); drawGeoInspector(); },
+    previewMove: (d) => geometry?.previewMoveUv(d),
+    transform: (A, t, label) => { geometry?.transformUv(A, t, label); drawGeoInspector(); },
+    previewTransform: (x) => geometry?.previewTransformUv(x),
+  }, uvTextureInspector.sections, () => uvTextureInspector.refresh());
+  uvEditorUi = uvUi;
+  /**
+   * The UV Editor as a panel of the docks (the owner, 2026-12-01: "make this window dockable into the pallete system and
+   * vice versa"): shut till its button opens it, then floating at its own size -- dragged by its tab onto a dock guide it
+   * docks as any panel does, and any panel floats as it does (`./shell/dockShell`).
+   */
+  shell.register({
+    id: UV_EDITOR_PANEL, title: 'UV Editor', tab: 'UV Editor', dock: 'right', order: 70, defaultOpen: true, padLegend: [],
+    float: { width: 820, height: 560 }, startsClosed: true,
+    mount(host) {
+      host.append(uvUi.root);
+      return {
+        dispose: () => { uvUi.root.remove(); },
+        update: () => uvUi.refresh(),
+        visibility: (shown) => { if (shown) requestAnimationFrame(() => uvUi.refresh()); },
+      };
+    },
+  });
   /**
    * The Collision layer's Surface (the Forge's owner (crispy, OT.R112), 2026-11-20): the selected faces' material, indoors, reverb zone, camera
    * pass-through and region (`./panels/surfaceInspector`), under the Transform while the layer is on; each change one edit.
@@ -3304,6 +3386,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     ['scale', [geoInspector.sx, geoInspector.sy, geoInspector.sz]],
   ] as const;
   const drawGeoInspector = (): void => {
+    uvEditorUi?.refresh();
     const on = !!geometry?.isActive();
     if (on && !geoInspector.body.isConnected && inspectorDom.body.parentElement) inspectorDom.body.after(geoInspector.body);
     inspectorDom.body.hidden = on;
@@ -3367,6 +3450,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     navigating: () => fly.navigating(),
     matchHeld: () => match !== null,                             // OT.R68: a match started in Geometry mode reads no editor key
     onHistory: () => refreshUndo(),
+    lit: { get: () => litOn, set: (on) => { litOn = on; litInput.checked = on; applyView(); } },   // the vertex panel's Lit: the Display menu's
+    // The Texture layer's UV checker: the Display menu's, set from either place.
+    textureView: {
+      uvChecker: { get: () => view.uvchecker, set: (on) => { view.uvchecker = on; viewportToggleInputs.get('uvchecker')!.checked = on; applyView(); } },
+    },
     // A tool run again with a setting changed (`amend`): folded into its own step, never a new one.
     onEdit: (label, amend) => { if (amend) foldGeometryNext = true; recordGeometryStep(label); drawGeoInspector(); },
     onSelect: () => { noteSelectionSoon(); drawGeoInspector(); },
@@ -3438,6 +3526,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // first -- one Unhide all step, none when nothing was hidden -- then the view as the layer has it.
     onLayer: () => { quickUnhideAll(); geometryAssets(geometry?.isActive() ?? false); editModeSel.value = editModePicked(); syncViewLocks(); applyView(); drawGeoInspector(); },
     // The Texture button (the Forge's owner (crispy, OT.R112), 2026-11-16): the mini asset browser on Textures, the base's own map its Source.
+    openUvEditor: () => openUvEditor(),
     browseTextures: (anchor) => openAssetPicker(null, 'texture', textureHome(), anchor,
       (asset) => (parseTextureAsset(asset) ? () => { void chooseTexture(asset); } : null)),
     // The edited world takes the base world's place for what the page keeps on a world: its texture pack (ML-3), the
@@ -5210,7 +5299,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   try {
     const raw = JSON.parse(readKey(VIEW_KEY) ?? '{}') as Record<string, unknown>;
     if (raw && typeof raw === 'object') {
-      for (const t of VIEW_TOGGLES) { const value = raw[t.id]; if (typeof value === 'boolean') view[t.id] = value; }
+      for (const t of VIEW_TOGGLES) { const value = raw[t.id]; if (typeof value === 'boolean' && !VIEW_NOT_KEPT.has(t.id)) view[t.id] = value; }
       // The map's facing props (`billboards`: trees and flares turned to the camera) have no switch in the viewport any
       // more, so a view kept with them off would keep them off for good: they are drawn, as the game draws them.
       view.billboards = true;
@@ -5314,6 +5403,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     v.setWireframe(view.wireframe && !(geometry?.isActive() && !geometry.isCollision()));
     v.setGeometry(view.geometry);
     v.setTextured(texturedOn);
+    v.setUvChecker(view.uvchecker);
     v.setUnlit(!litOn);
     v.setUntexturedHighlight(view.untextured);
     v.setShadows(view.shadows);
@@ -5385,7 +5475,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const applyView = (): void => {
     for (const v of [baseView, ...pieces.views(), geometry?.view() ?? null]) if (v) applyWorld(v);
     geometry?.setWireframe(view.wireframe);
-    geometry?.setTextureGrid(view.texgrid);
+    geometry?.textureViewChanged();                           // the Texture layer's UV checker box
     geometry?.applyProps();                                    // Geometry mode's View > Props over what the switches drew
     mapGrid.setVisible(view.grid);
     applyGuides();
@@ -5407,6 +5497,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     syncWorkplaneSnapRow();
     texturedInput.checked = texturedOn;
     litInput.checked = litOn;
+    geometry?.litChanged();                                    // the vertex panel's Lit box
     syncGeometryDependents();
     drawShown = drawKey(lookNow());                            // the scene holds the menus' Draw switches now
     viewportDetailDom.sync();
@@ -5434,7 +5525,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     arrows: lightDirections, onlyUser: onlyUserData, off: [...billboardsOff], selectHidden,
   });
   const putObjectView = (k: KeptView): void => {
-    for (const t of VIEW_TOGGLES) if (typeof k.view[t.id] === 'boolean') view[t.id] = k.view[t.id]!;
+    for (const t of VIEW_TOGGLES) if (typeof k.view[t.id] === 'boolean' && !VIEW_NOT_KEPT.has(t.id)) view[t.id] = k.view[t.id]!;
     texturedOn = k.textured; litOn = k.lit;
     billboardsOn = k.on; billboardsOnTop = k.top; flareGlows = k.glows; lightDirections = k.arrows; onlyUserData = k.onlyUser;
     billboardsOff.clear();
@@ -5675,7 +5766,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (token !== skyToken || !lib) return;
     const dome = skyDomeFor(lib, null);
     if (!dome.world.length) { say(`${want} has no sky to copy (none of its world is textured as a sky)`, true); return; }
-    const view = buildWorld({ ...lib, world: dome.world, props: [], lines: null });
+    const view = buildWorld({ ...lib, world: dome.world, props: [], lines: null }, { editorLight: true });
     view.setLighting({ ...DEFAULT_LIGHTING, rig: lib.lightRig, brighten: lighting.brighten });
     for (const task of view.revealWorld) task();
     if (token !== skyToken) { view.dispose(); return; }
@@ -8938,6 +9029,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   const openAssetPicker = (s: Object3D | null, tab: ObjectTab, source: string, anchor: HTMLElement, take?: (asset: string) => (() => void) | null): void => {
     closeAssetPicker();
+    // In the window its anchor is in: the page's, or a panel's popped out (`./shell/dockShell` `popOut`).
+    const pdoc = anchor.ownerDocument;
     const popup = el(doc, 'div', 'fx-asset-picker');
     popup.setAttribute('role', 'dialog');
     const word = OBJECT_TABS.find(([k]) => k === tab)?.[1] ?? 'Assets';
@@ -8957,12 +9050,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (ghostList) ghostList.scrollTop = scroll;
     assetsSurface.classList.add('is-picking');
     if (assetPickSize) { popup.style.width = `${assetPickSize.w}px`; popup.style.height = `${assetPickSize.h}px`; }
-    doc.body.append(popup);
+    pdoc.body.append(popup);
     // At the Inspector's left (the Forge's owner (crispy, OT.R112), 2026-11-13: "place it the left side of the inspector"), level with the row;
     // inside the window (its right where the Inspector is docked left).
     const r = anchor.getBoundingClientRect();
     const panel = (anchor.closest('.fx-inspector') ?? anchor).getBoundingClientRect();
-    const win = doc.defaultView;
+    const win = pdoc.defaultView;
     const vw = win?.innerWidth ?? 1280, vh = win?.innerHeight ?? 800;
     const w = popup.offsetWidth, h = popup.offsetHeight;
     if (anchor.closest('.fx-inspector')) {
@@ -8997,12 +9090,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (t && (popup.contains(t) || anchor.contains(t))) return;
       closeAssetPicker();
     };
-    doc.addEventListener('keydown', onKey, true);
-    doc.addEventListener('pointerdown', onDown, true);
+    pdoc.addEventListener('keydown', onKey, true);
+    pdoc.addEventListener('pointerdown', onDown, true);
     close.addEventListener('click', () => closeAssetPicker());
     assetPick = {
       s, popup, home, ghost, scroll, take: take ?? ((asset) => (s ? assetDropPlan(s, asset) : null)), tab: objectTab, source: paletteSel.value, query: search.value, filter, chars: showChars,
-      off: () => { doc.removeEventListener('keydown', onKey, true); doc.removeEventListener('pointerdown', onDown, true); },
+      off: () => { pdoc.removeEventListener('keydown', onKey, true); pdoc.removeEventListener('pointerdown', onDown, true); },
     };
     objectTab = tab; showChars = false; search.value = ''; filter = 'all';
     // Its Source the object's own map where the browser lists it (Custom, or a map not listed: as it is).
@@ -14331,7 +14424,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // R6 (7): a content base's world is its authored map; its library (`map`) fills the palette and gives its characters.
     const loaded = b.kind === 'content' ? await loadContentWorld(b, known ? map : null) : null;
     const authored = loaded?.world ?? null;
-    const v = b.kind === 'map' ? buildWorld(map) : authored ? buildWorld(authored) : null;
+    const v = b.kind === 'map' ? buildWorld(map, { editorLight: true }) : authored ? buildWorld(authored, { editorLight: true }) : null;
     if (v) { for (const task of v.revealWorld) task(); for (const task of v.revealProps) task(); }
     // R7-3: the authored map's own props, drawn before the swap as the rest of its world is.
     const ownProps = loaded && loaded.props.length ? await newContentBaseProps(loaded.props) : null;
@@ -14704,6 +14797,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   const openLayoutNow = async (l: Layout): Promise<void> => {
     const opening = bundleOfLayout.get(l) ?? null;                 // FP-6 item 3: this open's own bundle, or none
+    // A layout opens with the switches never kept off (`VIEW_NOT_KEPT`: the UV checker), whatever the last one had.
+    let notKept = false;
+    for (const id of VIEW_NOT_KEPT) if (view[id]) { view[id] = false; const box = viewportToggleInputs.get(id); if (box) box.checked = false; notKept = true; }
+    if (notKept) applyView();
     busy = true;
     busyCause = 'open';
     const stem = l.base.kind === 'map' ? l.base.archive : null;
