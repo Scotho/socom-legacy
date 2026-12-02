@@ -180,6 +180,7 @@ import { agentModeOf, FORGE_REFUSALS, forgeBusyRefusal, forgeEditRefusal, forgeS
 import { buildInspector, inspectorPanel, dataRows, showInspectorData, type InspectorEditor } from './panels/inspectorPanel';
 import { buildTextureInspector, type TextureInspectorHooks } from './panels/textureInspector';
 import { buildUvEditor, UV_EDITOR_PANEL, type UvEditor } from './panels/uvEditor';
+import { ScatterBrush } from './scatterBrush';
 import { buildSurfaceInspector } from './panels/surfaceInspector';
 import { buildScriptGraph, type FlagUse, type GraphStep, type LegendFlag, type LegendSequence, type ScriptView } from './panels/scriptGraph';
 import { FORGE_TRANSFORM_STUBS_HIDDEN_ADAPTATION } from './transformStubs';
@@ -1183,7 +1184,23 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /** AI Navigation mode on (`setNavigation`). */
   let navOn = false;
   // "Tools" before Select (the Forge's owner (crispy, OT.R112), 2026-11-16), as Geometry mode's "Select" and "Layer" label theirs.
-  const placeGroup = group(el(doc, 'span', 'fx-mode-section__label fx-bar-label', 'Tools'), modeBtns.select);
+  // Select as its word, no icon (the owner, 2026-12-01: "show the select button as text ... similar to all the other
+  // modes"): Geometry and AI Navigation mode's Tools are words (`./paintTools` `PaintToolBar`), and a bare word is never
+  // folded to an icon by the compact toolbar (`.fx-tool span { display: none }`).
+  modeBtns.select.replaceChildren(doc.createTextNode('Select'), selectGear);   // its settings' gear kept
+  // Laid out as theirs too (the owner, 2026-12-01: "the spacing and padding should be the same as the geometry mode"):
+  // the shared tool row's tab strip (`.fx-paint-tools` > `.fx-asset-tabs`), the tool in use lit -- Select, or the
+  // Scatter brush while it is on (`scatter.onToggle`).
+  modeBtns.select.className = 'fx-asset-tab is-on';
+  modeBtns.select.setAttribute('role', 'tab');
+  modeBtns.select.setAttribute('aria-selected', 'true');
+  const objectToolTabs = el(doc, 'div', 'fx-asset-tabs fx-geo-layer-tabs');
+  objectToolTabs.setAttribute('role', 'tablist');
+  objectToolTabs.setAttribute('aria-label', 'Tool');
+  objectToolTabs.append(modeBtns.select);
+  const objectToolRow = el(doc, 'div', 'fx-paint-tools');
+  objectToolRow.append(objectToolTabs);
+  const placeGroup = group(el(doc, 'span', 'fx-mode-section__label fx-bar-label', 'Tools'), objectToolRow);
   placeGroup.classList.add('fx-group--modes');
   const geometryModeTools = el(doc, 'div', 'fx-group--modes fx-geo-mode-tools');
   const geometryTools = el(doc, 'div', 'fx-geo-tools');
@@ -1197,6 +1214,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   navModeTools.hidden = true;
   /** Made with the page's gizmo, below; null until then (the toolbar and `setMode` run first). */
   let geometry: GeometryEditor | null = null;
+  /** The clutter brush turned off (Geometry mode taken up); a no-op until the brush is made, below (`clutter`). */
+  let scatterOff = (): void => {};
   /**
    * Each editor mode's own dock layout (the Forge's owner (crispy, OT.R112), 2026-11-15: "everytime we switch modes, save the current layout for
    * that mode, so that when we come back it restores the layout the user had"): the one left kept, the one entered put
@@ -3472,7 +3491,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     baseWorldShown: (on) => { baseView?.setWorldShown(on); if (base?.kind === 'blank') floor.visible = on; },
     onActive: (on) => {
       if (on && navOn) setNavigation(false);                   // Geometry mode taken up (an Outliner row): navigation left
-      if (on) select(null);
+      if (on) { select(null); scatterOff(); }                  // the clutter brush is Object mode's
       toolsRow.classList.toggle('is-geometry', on);
       placeGroup.hidden = on;
       drawGeoInspector();
@@ -3580,6 +3599,130 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       }, true);
     },
   });
+  /**
+   * The scatter brush (`./scatterBrush`; first called the clutter brush, the owner, 2026-12-01: "add a paint clutter brush, it is a new tool in object
+   * mode ... scatter props/clutter"): Object mode's Tools, beside Select; its settings a section of the second toolbar.
+   * What it places is ordinary placed props, as a drop from the asset browser makes them; a stroke one edit.
+   */
+  const surfaceOf = (h: Intersection, from: Vector3): { point: Vector3; normal: Vector3 } => {
+    const n = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld).normalize() : new Vector3(0, 1, 0);
+    if (n.dot(from) > 0) n.negate();                           // toward where the ray came from
+    return { point: h.point.clone(), normal: n };
+  };
+  const scatterRootAsset = (o: Object3D): string | null => {
+    for (const r of roots) if (isUnder(o, r)) { const a = r.userData['forgePiece']; return typeof a === 'string' ? a : null; }
+    return null;
+  };
+  const scatterDown = new Raycaster();
+  /** The props a stroke placed as props though Clutter was asked (not a disc prop), said at its end. */
+  let scatterAsProps = 0;
+  /** The brush's pictures made one after another (`thumbnail`), as the asset browser's own queue does. */
+  let scatterThumbs: Promise<void> = Promise.resolve();
+  const scatter = new ScatterBrush({
+    doc, input, scene, say,
+    active: () => !navOn && !geometry?.isActive() && !playing && match === null && !editsLocked(),
+    surfaceAt: (ndc, skip) => {
+      const h = pickSurface(ndc, skip);
+      return h ? surfaceOf(h, ray.ray.direction) : null;
+    },
+    surfaceBelow: (x, y, z, reach, isClutter) => {
+      scatterDown.set(new Vector3(x, y, z), new Vector3(0, -1, 0));
+      scatterDown.far = reach;
+      const h = scatterDown.intersectObjects([...roots, ...worldTargets()], true).find((x2) => {
+        if (!shown(x2.object)) return false;
+        const a = scatterRootAsset(x2.object);
+        return !(a && isClutter(a));                           // the brush's own props never a ground for more
+      });
+      return h ? surfaceOf(h, scatterDown.ray.direction) : null;
+    },
+    nearby: (at, radius, assets) => roots.flatMap((r) => {
+      const a = r.userData['forgePiece'];
+      if (typeof a !== 'string' || (assets && !assets.has(a)) || lockedOf(r)) return [];
+      const dx = r.position.x - at.x, dz = r.position.z - at.z;
+      return Math.hypot(dx, dz) <= radius && Math.abs(r.position.y - at.y) <= radius ? [{ r, at: r.position.clone() }] : [];
+    }),
+    place: async (asset, at, q, scale, asClutter) => {
+      const r = await newPiece(asset);
+      if (!r) return null;
+      // As clutter where it can be (`clutterRefusal`'s first word: a disc prop -- a pack piece or a block has no model on
+      // the disc), its model's collision read ahead (`clutterProtoOf`) for the hull; else a prop, said once a stroke.
+      const discProp = !r.userData['forgeContent'] && !r.userData['forgeContentKey'] && asset !== FORGE_BLOCK && !!parseAssetId(asset);
+      if (asClutter && discProp) { r.userData['forgeClutter'] = true; void clutterProtoOf(asset); }
+      else if (asClutter) scatterAsProps++;
+      r.quaternion.copy(q);
+      r.scale.setScalar(scale);
+      r.updateMatrixWorld(true);
+      const pose = poseOn(r);                                  // on the record's lattice, as every placed piece
+      r.quaternion.copy(pose.q);
+      r.scale.set(...pose.s);
+      seatOn(r, at);
+      freshName(r);
+      addRoot(r);
+      parentOf.set(r, scatterFolder());                        // every scattered prop in the Outliner's Scatter folder
+      return r;
+    },
+    erase: (rs) => { for (const r of rs) removeRoot(r); refreshBox(); },
+    commit: (placed, erased) => {
+      const asProps = scatterAsProps;
+      scatterAsProps = 0;
+      personEdit('scatter.paint', { placed, erased }, (step) => {
+        edit(selectionIds(), step);
+        scheduleHull();                                        // clutter collides as its model does: the hull made again
+        drawOutliner();
+        say([placed ? `${placed} painted` : '', erased ? `${erased} erased` : '',
+          asProps ? `${asProps} placed as props (only a disc prop can be clutter)` : ''].filter(Boolean).join(' · '));
+      }, true);
+    },
+    panelHost: () => { if (!legendStack.isConnected) viewport.append(legendStack); return legendStack; },
+    // The record's own limit (`RECORD_LIMITS.pieces`): a layout past it is never written (`checkRecord`).
+    pieces: () => ({ used: roots.filter((r) => r.userData['forgePiece']).length, limit: RECORD_LIMITS.pieces }),
+    // A prop's picture: the asset browser's thumbnail, made if it is not yet (one at a time, as the browser's own).
+    thumbnail: (asset) => {
+      const had = assetThumbnailCache.get(asset);
+      if (had) return Promise.resolve(had);
+      const run = scatterThumbs.then(async () => {
+        const again = assetThumbnailCache.get(asset);
+        if (again) return again;
+        const url = assetTiles ? await assetTiles.thumbnail(asset, 160, 120).catch(() => null) : null;
+        if (url) assetThumbnailCache.set(asset, url);
+        return url;
+      });
+      scatterThumbs = run.then(() => undefined, () => undefined);
+      return run;
+    },
+    // The mini browser on the Props tab, as the Inspector's browse buttons open it: a pick one of the brush's props.
+    browse: (anchor, take) => openAssetPicker(null, 'props', paletteSel.value, anchor, (asset) => (parseObjectAsset(asset) || parseTextureAsset(asset) ? null : () => take(asset))),
+    read: (k) => pageSettings.get(k),
+    write: (k, v) => { pageSettings.set(k, v); },
+  });
+  /**
+   * The Outliner's folder the brush's props go into (the owner, 2026-12-01: "put all the clutter/props in a folder"):
+   * the layout's folder named Scatter, made the first time a prop is scattered.
+   */
+  const SCATTER_FOLDER_NAME = 'Scatter';
+  const scatterFolder = (): Object3D => {
+    const had = folders.find((f) => folderName(f) === SCATTER_FOLDER_NAME);
+    if (had) return had;
+    const f = newFolder(SCATTER_FOLDER_NAME);
+    folders.push(f);
+    if (outlineOrdered) outlineOrder = [...outlineOrder, f];
+    return f;
+  };
+  // A tab of Object mode's Tools, beside Select, as Geometry mode's Create beside its Select.
+  scatter.button.className = 'fx-asset-tab';
+  scatter.button.setAttribute('role', 'tab');
+  scatter.button.setAttribute('aria-selected', 'false');
+  objectToolTabs.append(scatter.button);
+  scatterOff = () => scatter.setOn(false);
+  scatter.onToggle = (on) => {
+    if (on) select(null);
+    // The tool in use lit: Scatter while it is on, else Select.
+    modeBtns.select.classList.toggle('is-on', !on);
+    modeBtns.select.setAttribute('aria-selected', String(!on));
+    scatter.button.setAttribute('aria-selected', String(on));
+    drawOutliner();
+  };
+  modeBtns.select.addEventListener('click', () => scatter.setOn(false));
   const navSection = (label: string, ...kids: HTMLElement[]): HTMLDivElement => {
     const sec = el(doc, 'div', 'fx-mode-section fx-geo-section');
     sec.setAttribute('role', 'group');
@@ -3619,7 +3762,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   function setNavigation(on: boolean): void {
     if (on === navOn) return;
     if (on && !discAiNow()) { say('No AI map to edit on this base', true); editModeSel.value = editModePicked(); return; }
-    if (on) geometry?.setActive(false);
+    if (on) { geometry?.setActive(false); scatter.setOn(false); }
     navOn = on;
     if (!on) aiPaint.leave();
     // The overlays left as they are (the owner, 2026-11-25: "the same for the ai nav mode" -- no overlay turned off on
@@ -12669,6 +12812,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const choosePaletteRow = (asset: string): void => {
     // FUI-22 review F2: the list is redrawn, so a pick made from a tile's button hands focus to the redrawn one.
     const refocus = !!doc.activeElement && list.contains(doc.activeElement) && !!doc.activeElement.closest('.fx-asset-pick');
+    // The clutter brush on: the tile one of the props it paints (or taken out), none placed (the owner, 2026-12-01).
+    if (scatter.isOn()) { chosen = asset; scatter.toggleAsset(asset); drawAssets(); return; }
     chosen = asset; drawAssets(); placePropAtCentre(asset);
     if (refocus) {
       for (const li of Array.from(list.children) as HTMLElement[]) if (li.dataset['asset'] === asset) li.querySelector<HTMLElement>('.fx-asset-pick')?.focus();
@@ -18141,6 +18286,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     chosen = asset;
     showChars = false;
     drawAssets();
+    if (scatter.isOn()) { scatter.toggleAsset(asset); return; }   // the clutter brush's props (2026-12-01)
     placePropAtCentre(asset);
   };
   /** FUI-3 (PAD-11): the Props screen -- the palette, the filter's tabs, then the props as a grid in pages (L1 / R1 a page). */

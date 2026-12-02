@@ -1,0 +1,523 @@
+import { BufferGeometry, CircleGeometry, DoubleSide, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Mesh, MeshBasicMaterial, Quaternion, Vector2, Vector3, type Object3D, type Scene } from 'three';
+
+/**
+ * The scatter brush (the owner, 2026-12-01, then "call it the scatter brush/tool"; "add a paint clutter brush, it is a new tool in object mode. It allows us to
+ * scatter props/clutter, Similar to vertex painting where there is a circle, we can define the radius, spacing, density,
+ * etc. Toggle random yaw, random scale, align to surface, etc."; a browser adaptation, FG.R2 -- the game has no editor,
+ * and what it places is ordinary placed props, `Layout.pieces`, as a drop from the asset browser makes them).
+ *
+ * A circle under the pointer (a ring, the ground inside it filled faintly), `radius` across, on the surface. A press and a drag dab as it goes -- a dab every
+ * `spacing` (at least half the radius) along the stroke -- each dab scattering up to `density` props in the ring, none
+ * nearer than `spacing` to another of the brush's props (those placed before included), each stood on the surface
+ * straight under it: turned at random about the vertical (Random yaw), sized at random between `scaleMin` and
+ * `scaleMax` (Random scale), its up the surface's normal (Align to surface), none on a surface steeper than `maxSlope`.
+ * Shift held, the brush erases: the brush's props in the ring taken out. The props are the list chosen (a prop tile's
+ * click while the brush is on adds it, or takes it out), one at random for each. A whole stroke is one edit.
+ */
+export interface ScatterSettings {
+  /** The ring's radius, world units. */
+  radius: number;
+  /** The most props a dab scatters. */
+  density: number;
+  /** The least distance between two of the brush's props, world units (0: none). */
+  spacing: number;
+  randomYaw: boolean;
+  randomScale: boolean;
+  scaleMin: number;
+  scaleMax: number;
+  alignToSurface: boolean;
+  /** The steepest surface a prop stands on, degrees from level. */
+  maxSlope: number;
+  /**
+   * What each is placed as (the owner, 2026-12-01: "a toggle in the window to place as prop or clutter. by default it
+   * should be clutter"): the game's clutter (`Piece.clutter`: an instance of its model, no node, colliding as its model
+   * does -- the disc's own trees and ground cover), or a prop (a node of its own).
+   */
+  placeAs: 'clutter' | 'prop';
+}
+
+/** Its settings with nothing kept: a browser adaptation's own values, a few props across a few metres. */
+export const SCATTER_DEFAULTS: ScatterSettings = {
+  radius: 40, density: 6, spacing: 12, randomYaw: true, randomScale: false, scaleMin: 0.8, scaleMax: 1.2, alignToSurface: false, maxSlope: 40,
+  placeAs: 'clutter',
+};
+/** Each number's bounds. */
+const BOUNDS: Record<'radius' | 'density' | 'spacing' | 'scaleMin' | 'scaleMax' | 'maxSlope', [number, number]> = {
+  radius: [1, 2000], density: [1, 50], spacing: [0, 1000], scaleMin: [0.05, 20], scaleMax: [0.05, 20], maxSlope: [0, 90],
+};
+export const SCATTER_SETTINGS_KEY = 'forge.scatter.settings';
+export const SCATTER_ASSETS_KEY = 'forge.scatter.assets';
+
+/** Settings kept (`text`), each number held to its bounds, Min never over Max; text that will not read, the defaults. */
+export function settingsOf(text: string | null): ScatterSettings {
+  let raw: Record<string, unknown> = {};
+  try { const v = JSON.parse(text ?? '{}') as unknown; if (v && typeof v === 'object' && !Array.isArray(v)) raw = v as Record<string, unknown>; } catch { return { ...SCATTER_DEFAULTS }; }
+  const out: ScatterSettings = { ...SCATTER_DEFAULTS };
+  for (const k of Object.keys(BOUNDS) as (keyof typeof BOUNDS)[]) {
+    const v = raw[k];
+    if (typeof v === 'number' && Number.isFinite(v)) out[k] = Math.min(BOUNDS[k][1], Math.max(BOUNDS[k][0], v));
+  }
+  for (const k of ['randomYaw', 'randomScale', 'alignToSurface'] as const) if (typeof raw[k] === 'boolean') out[k] = raw[k];
+  out.placeAs = raw['placeAs'] === 'prop' ? 'prop' : 'clutter';
+  out.density = Math.round(out.density);
+  if (out.scaleMin > out.scaleMax) [out.scaleMin, out.scaleMax] = [out.scaleMax, out.scaleMin];
+  return out;
+}
+
+/** A small seeded random source (mulberry32): the same seed, the same scatter. */
+export function scatterRng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Up to `count` points in a disc of `radius` about the origin (x, z), each at least `spacing` from every other and from
+ * `taken` (points already there, the same frame): darts thrown, a few tries a point, the ones too near dropped.
+ */
+export function scatterInDisk(rng: () => number, count: number, radius: number, spacing: number, taken: readonly (readonly [number, number])[]): [number, number][] {
+  const out: [number, number][] = [];
+  const near = (x: number, z: number): boolean => {
+    if (spacing <= 0) return false;
+    for (const [a, b] of taken) if (Math.hypot(a - x, b - z) < spacing) return true;
+    for (const [a, b] of out) if (Math.hypot(a - x, b - z) < spacing) return true;
+    return false;
+  };
+  for (let tries = 0; out.length < count && tries < count * 12; tries++) {
+    // Uniform over the disc's area: the square root of the radius's share.
+    const r = radius * Math.sqrt(rng()), t = rng() * Math.PI * 2;
+    const x = r * Math.cos(t), z = r * Math.sin(t);
+    if (!near(x, z)) out.push([x, z]);
+  }
+  return out;
+}
+
+/**
+ * How many more pieces a layout takes: its record's limit (`RECORD_LIMITS.pieces`; a record past its bounds is never
+ * written, so neither saved nor autosaved) less the pieces placed and those a stroke has on their way. Never below none.
+ */
+export function piecesRoom(limit: number, used: number, queued: number): number {
+  return Math.max(0, limit - used - queued);
+}
+
+/** Whether a surface of normal `n` is no steeper than `maxDeg` from level. */
+export function slopeOk(n: Vector3, maxDeg: number): boolean {
+  return Math.acos(Math.min(1, Math.max(-1, n.y / (n.length() || 1)))) * (180 / Math.PI) <= maxDeg + 1e-9;
+}
+
+/** A prop's turn and size: its yaw (random or none), tilted so its up is `normal` where it aligns; its scale. */
+export function scatterPose(s: ScatterSettings, normal: Vector3, rng: () => number): { q: Quaternion; scale: number } {
+  const yaw = s.randomYaw ? rng() * Math.PI * 2 : 0;
+  const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yaw);
+  if (s.alignToSurface) q.premultiply(new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), normal.clone().normalize()));
+  const scale = s.randomScale ? s.scaleMin + (s.scaleMax - s.scaleMin) * rng() : 1;
+  return { q, scale };
+}
+
+/** What a surface under a point is: where, and which way it faces. */
+export interface ScatterSurface { point: Vector3; normal: Vector3 }
+
+export interface ScatterDeps {
+  doc: Document;
+  input: HTMLElement;
+  scene: Scene;
+  say(text: string, warn?: boolean): void;
+  /** The brush in use now (Object mode, its tool on, no match nor Play). */
+  active(): boolean;
+  /** The surface under the pointer at `ndc`, past `skip` (the stroke's own props). */
+  surfaceAt(ndc: Vector2, skip: readonly Object3D[]): ScatterSurface | null;
+  /** The surface straight down from (x, y, z), within `reach`, past the brush's own props (`isClutter`). */
+  surfaceBelow(x: number, y: number, z: number, reach: number, isClutter: (asset: string) => boolean): ScatterSurface | null;
+  /** The placed props within `radius` of `at` (the layout's own, never the map's; none locked): of `assets`, or every one (null). */
+  nearby(at: Vector3, radius: number, assets: ReadonlySet<string> | null): { r: Object3D; at: Vector3 }[];
+  /**
+   * A prop of `asset` made and placed there, turned and sized (the page's own piece), as clutter where `asClutter` and
+   * it can be (a disc prop), else as a prop; null when none was made.
+   */
+  place(asset: string, at: Vector3, q: Quaternion, scale: number, asClutter: boolean): Promise<Object3D | null>;
+  /** Props taken out. */
+  erase(rs: readonly Object3D[]): void;
+  /** A stroke ended: one edit, `placed` props placed and `erased` taken out. */
+  commit(placed: number, erased: number): void;
+  /** Where its settings panel goes: the viewport's lower left, with Geometry mode's Create panel's. */
+  panelHost(): HTMLElement;
+  /** The layout's pieces placed now and the most its record holds (`RECORD_LIMITS.pieces`). */
+  pieces(): { used: number; limit: number };
+  /** A prop's picture (the asset browser's thumbnail: a URL), or null where it has none. */
+  thumbnail?(asset: string): Promise<string | null>;
+  /** The asset browser's props opened at `anchor` (the mini browser), a pick handed to `take`. */
+  browse?(anchor: HTMLElement, take: (asset: string) => void): void;
+  /** A setting's kept value, and one kept. */
+  read(key: string): string | null;
+  write(key: string, value: string): void;
+}
+
+/** The brush's look: gold painting, red erasing (Shift) -- a ring at its edge, the ground it scatters on filled faintly. */
+const PAINT_COLOUR = 0xe0b44c;
+const ERASE_COLOUR = 0xe05050;
+const RING_SEGMENTS = 64;
+const DISC_OPACITY = 0.16;
+
+/** A number setting's row: its word, its bounds' key, its step, its unit (none: a count). */
+const NUMBER_ROWS: readonly { key: keyof typeof BOUNDS; label: string; step: number; unit?: string; note: string; scaled?: true }[] = [
+  { key: 'radius', label: 'Radius', step: 1, unit: 'units', note: 'The brush\'s radius: the circle the props are scattered in' },
+  { key: 'spacing', label: 'Spacing', step: 1, unit: 'units', note: 'The least distance between two props (those placed before too)' },
+  { key: 'density', label: 'Density', step: 1, unit: 'props', note: 'The most props each dab scatters in the circle' },
+  { key: 'scaleMin', label: 'Scale min', step: 0.05, note: 'The smallest a random scale makes a prop', scaled: true },
+  { key: 'scaleMax', label: 'Scale max', step: 0.05, note: 'The largest a random scale makes a prop', scaled: true },
+  { key: 'maxSlope', label: 'Max slope', step: 1, unit: '°', note: 'No prop on a surface steeper than this' },
+];
+const TOGGLE_ROWS: readonly { key: 'randomYaw' | 'randomScale' | 'alignToSurface'; label: string; note: string }[] = [
+  { key: 'randomYaw', label: 'Random yaw', note: 'Each prop turned at random about the vertical' },
+  { key: 'randomScale', label: 'Random scale', note: 'Each prop sized at random between Scale min and Scale max' },
+  { key: 'alignToSurface', label: 'Align to surface', note: 'Each prop tilted to stand square on the surface under it (and the brush laid on it)' },
+];
+
+export class ScatterBrush {
+  private settings: ScatterSettings;
+  private readonly assets: string[];
+  private on = false;
+  private shiftHeld = false;
+  /** The brush in the world: its ring and its filled disc, laid on the surface under the pointer. */
+  private readonly brush = new Group();
+  private readonly ringMaterial = new LineBasicMaterial({ color: PAINT_COLOUR, depthTest: false, transparent: true, opacity: 0.95 });
+  private readonly discMaterial = new MeshBasicMaterial({ color: PAINT_COLOUR, depthTest: false, depthWrite: false, transparent: true, opacity: DISC_OPACITY, side: DoubleSide });
+  private stroke: { pointerId: number; last: Vector3 | null; placed: Object3D[]; erased: number; pending: Promise<unknown>[]; taken: [number, number][]; full: boolean } | null = null;
+  /** The pieces a stroke has asked for and not yet placed (counted against the record's limit). */
+  private queued = 0;
+  private seed = Date.now() >>> 0;
+  /** The tool's button (Object mode's Tools). */
+  readonly button: HTMLButtonElement;
+  /** Its settings, in a panel in the viewport's lower left (as Geometry mode's Create panel), while the brush is on. */
+  private panel: HTMLElement | null = null;
+  /** Told when the brush turns on or off. */
+  onToggle: ((on: boolean) => void) | null = null;
+
+  constructor(private readonly deps: ScatterDeps) {
+    const { doc, input } = deps;
+    this.settings = settingsOf(deps.read(SCATTER_SETTINGS_KEY));
+    this.assets = ((): string[] => {
+      try { const v = JSON.parse(deps.read(SCATTER_ASSETS_KEY) ?? '[]') as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; }
+    })();
+    const pts: number[] = [];
+    for (let i = 0; i < RING_SEGMENTS; i++) { const t = (i / RING_SEGMENTS) * Math.PI * 2; pts.push(Math.cos(t), 0, Math.sin(t)); }
+    const g = new BufferGeometry();
+    g.setAttribute('position', new Float32BufferAttribute(pts, 3));
+    const ring = new LineLoop(g, this.ringMaterial);
+    const disc = new Mesh(new CircleGeometry(1, RING_SEGMENTS).rotateX(-Math.PI / 2), this.discMaterial);
+    for (const o of [ring, disc]) { o.renderOrder = 20; o.frustumCulled = false; }
+    this.brush.add(disc, ring);
+    this.brush.visible = false;
+    deps.scene.add(this.brush);
+    this.button = doc.createElement('button');
+    this.button.type = 'button';
+    this.button.className = 'fx-tool';
+    this.button.textContent = 'Scatter';
+    this.button.title = 'Scatter: paint props across the surface -- the circle scatters the props chosen (click prop tiles in the asset browser to add them); drag to paint, Shift+drag to erase; Esc ends';
+    this.button.setAttribute('aria-pressed', 'false');
+    this.button.addEventListener('click', () => { this.setOn(!this.on); this.button.blur(); });
+    input.addEventListener('pointerdown', (e) => this.onDown(e), true);
+    input.addEventListener('pointermove', (e) => this.onMove(e), true);
+    input.addEventListener('pointerup', (e) => this.onUp(e), true);
+    input.addEventListener('pointercancel', (e) => this.onUp(e), true);
+    input.addEventListener('pointerleave', () => { if (!this.stroke) this.brush.visible = false; });
+    doc.addEventListener('keydown', (e) => {
+      if (e.key === 'Shift') this.setShift(true);
+      if (e.key === 'Escape' && this.on && !this.stroke && this.deps.active()) this.setOn(false);
+    }, true);
+    doc.addEventListener('keyup', (e) => { if (e.key === 'Shift') this.setShift(false); }, true);
+    doc.defaultView?.addEventListener('blur', () => this.setShift(false));
+  }
+
+  /** The brush on or off (its button, Esc, the mode left): its panel shown with it. */
+  setOn(on: boolean): void {
+    if (on === this.on) return;
+    this.on = on;
+    if (!on) { this.brush.visible = false; void this.endStroke(); }
+    this.button.classList.toggle('is-on', on);
+    this.button.setAttribute('aria-pressed', String(on));
+    if (on) this.drawPanel(); else if (this.panel) this.panel.hidden = true;
+    this.onToggle?.(on);
+    if (on) this.deps.say(this.assets.length ? `Scatter: drag to paint ${this.assets.length} prop${this.assets.length === 1 ? '' : 's'}, Shift+drag to erase` : 'Scatter: click prop tiles in the asset browser to choose what it paints');
+  }
+  isOn(): boolean { return this.on; }
+
+  /** A prop tile chosen while the brush is on: added to the props it paints, or taken out if it is there. */
+  toggleAsset(asset: string): void {
+    const at = this.assets.indexOf(asset);
+    if (at >= 0) this.assets.splice(at, 1); else this.assets.push(asset);
+    this.deps.write(SCATTER_ASSETS_KEY, JSON.stringify(this.assets));
+    if (this.on) this.drawPanel();
+    this.deps.say(at >= 0 ? `${asset} taken out of the scatter` : `${asset} added to the scatter (${this.assets.length})`);
+  }
+  hasAsset(asset: string): boolean { return this.assets.includes(asset); }
+
+  /* ---------- the stroke ---------- */
+  private ndcOf(e: PointerEvent): Vector2 {
+    const r = this.deps.input.getBoundingClientRect();
+    return new Vector2(((e.clientX - r.left) / Math.max(1, r.width)) * 2 - 1, -((e.clientY - r.top) / Math.max(1, r.height)) * 2 + 1);
+  }
+  private live(): boolean { return this.on && this.deps.active(); }
+  private onDown(e: PointerEvent): void {
+    // The camera's own (Alt orbits, the right button looks) left to it; a left press is the brush's alone.
+    if (!this.live() || e.button !== 0 || e.altKey) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    if (!this.shiftHeld && !e.shiftKey && !this.assets.length) { this.deps.say('Choose what to scatter first: click prop tiles in the asset browser while the brush is on', true); return; }
+    try { this.deps.input.setPointerCapture(e.pointerId); } catch { /* still heard on the surface */ }
+    this.stroke = { pointerId: e.pointerId, last: null, placed: [], erased: 0, pending: [], taken: [], full: false };
+    this.at(this.ndcOf(e), e.shiftKey);
+  }
+  private onMove(e: PointerEvent): void {
+    if (!this.live()) { this.brush.visible = false; return; }
+    if (this.stroke && e.pointerId !== this.stroke.pointerId) return;
+    this.at(this.ndcOf(e), e.shiftKey);
+  }
+  private onUp(e: PointerEvent): void {
+    if (!this.stroke || e.pointerId !== this.stroke.pointerId) return;
+    try { this.deps.input.releasePointerCapture(e.pointerId); } catch { /* not captured */ }
+    void this.endStroke();
+  }
+  /** The pointer at `ndc`: the brush there; a stroke going on, a dab where it has gone far enough. */
+  private at(ndc: Vector2, erase: boolean): void {
+    const hit = this.deps.surfaceAt(ndc, this.stroke?.placed ?? []);
+    if (!hit) { this.brush.visible = false; return; }
+    this.drawBrush(hit, erase || this.shiftHeld);
+    const st = this.stroke;
+    if (!st) return;
+    // Erasing goes over the ground closely (a quarter of the radius a step), so nothing the circle passes is missed;
+    // painting dabs a spacing (at least half the radius) apart.
+    const erasing = erase || this.shiftHeld;
+    const step = erasing ? this.settings.radius * 0.25 : Math.max(this.settings.spacing, this.settings.radius * 0.5);
+    if (st.last && st.last.distanceTo(hit.point) < step) return;
+    st.last = hit.point.clone();
+    if (erasing) this.eraseAt(hit.point); else this.dab(hit);
+  }
+  /** The brush laid on the surface: level (the scatter is straight down), or on the surface where Align is on. */
+  private drawBrush(hit: ScatterSurface, erase: boolean): void {
+    const n = this.settings.alignToSurface ? hit.normal : new Vector3(0, 1, 0);
+    this.brush.position.copy(hit.point).addScaledVector(hit.normal, 0.2);
+    this.brush.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), n.clone().normalize());
+    this.brush.scale.setScalar(this.settings.radius);
+    this.paintColour(erase);
+    this.brush.visible = true;
+  }
+  private paintColour(erase: boolean): void {
+    this.ringMaterial.color.setHex(erase ? ERASE_COLOUR : PAINT_COLOUR);
+    this.discMaterial.color.setHex(erase ? ERASE_COLOUR : PAINT_COLOUR);
+  }
+  /** A dab: props scattered in the circle, each stood on the surface under it. */
+  private dab(hit: ScatterSurface): void {
+    const st = this.stroke!;
+    const s = this.settings;
+    const set = new Set(this.assets);
+    const c = hit.point;
+    const there = this.deps.nearby(c, s.radius + s.spacing, set).map(({ at }) => [at.x - c.x, at.z - c.z] as [number, number]);
+    const mine = st.taken.map(([x, z]) => [x - c.x, z - c.z] as [number, number]);
+    const rng = scatterRng(this.seed++);
+    // No more than the layout's record holds (the owner, 2026-12-01): past it nothing is saved, so the brush stops there.
+    const { used, limit } = this.deps.pieces();
+    const room = piecesRoom(limit, used, this.queued);
+    if (room <= 0) {
+      if (!st.full) { st.full = true; this.deps.say(`The layout holds at most ${limit} pieces: it is full, nothing more is scattered (erase some, Shift+drag, or delete others)`, true); }
+      return;
+    }
+    for (const [dx, dz] of scatterInDisk(rng, Math.min(s.density, room), s.radius, s.spacing, [...there, ...mine])) {
+      if (piecesRoom(limit, used, this.queued) <= 0) break;
+      const x = c.x + dx, z = c.z + dz;
+      const under = this.deps.surfaceBelow(x, c.y + s.radius, z, s.radius * 2, (a) => set.has(a));
+      if (!under || !slopeOk(under.normal, s.maxSlope)) continue;
+      const asset = this.assets[Math.floor(rng() * this.assets.length)]!;
+      const pose = scatterPose(s, under.normal, rng);
+      st.taken.push([x, z]);
+      this.queued++;
+      st.pending.push(this.deps.place(asset, under.point, pose.q, pose.scale, s.placeAs === 'clutter')
+        .then((r) => { if (r) st.placed.push(r); }, () => undefined)
+        .finally(() => { this.queued--; }));
+    }
+  }
+  /**
+   * Shift: every prop the layout placed in the circle taken out (the owner, 2026-12-01: "shift dragging deletes, should
+   * delete all the user placed ones"), whatever placed it and whatever the list holds now; the map's own and a locked
+   * one stay.
+   */
+  private eraseAt(at: Vector3): void {
+    const st = this.stroke!;
+    const gone = this.deps.nearby(at, this.settings.radius, null).map(({ r }) => r);
+    if (!gone.length) return;
+    this.deps.erase(gone);
+    st.erased += gone.length;
+  }
+  /** The stroke ended: its props made, then one edit for all of it. */
+  private async endStroke(): Promise<void> {
+    const st = this.stroke;
+    this.stroke = null;
+    if (!st) return;
+    await Promise.all(st.pending);
+    if (st.placed.length || st.erased) this.deps.commit(st.placed.length, st.erased);
+    if (this.on) this.drawPanel();                            // its count of the layout's pieces
+  }
+  private setShift(on: boolean): void {
+    if (on === this.shiftHeld) return;
+    this.shiftHeld = on;
+    if (this.brush.visible) this.paintColour(on);
+  }
+
+  /* ---------- the settings panel (as Geometry mode's Create panel: `.fx-create-panel`, its rows `.fx-shape-setting`) ---------- */
+  private keep(): void { this.deps.write(SCATTER_SETTINGS_KEY, JSON.stringify(this.settings)); }
+  private set(patch: Partial<ScatterSettings>): void {
+    this.settings = settingsOf(JSON.stringify({ ...this.settings, ...patch }));
+    this.keep();
+    if (this.brush.visible) this.brush.scale.setScalar(this.settings.radius);
+  }
+  /** The panel drawn again (the brush turned on, a toggle that shows or hides a row, Reset, a prop added or taken out). */
+  private drawPanel(): void {
+    const doc = this.deps.doc;
+    let panel = this.panel;
+    if (!panel) {
+      panel = doc.createElement('div');
+      panel.className = 'fx-ai-legend fx-create-panel fx-tool-panel fx-scatter-panel';
+      panel.setAttribute('role', 'group');
+      panel.setAttribute('aria-label', 'Scatter brush settings');
+      this.panel = panel;
+    }
+    const host = this.deps.panelHost();
+    if (panel.parentElement !== host) host.append(panel);
+    panel.hidden = false;
+    panel.replaceChildren();
+    const head = doc.createElement('div');
+    head.className = 'fx-shape-settings-head';
+    const title = doc.createElement('span');
+    title.className = 'fx-create-panel-shape fx-tool-panel-title';
+    title.textContent = 'Scatter brush';
+    const reset = doc.createElement('button');
+    reset.type = 'button';
+    reset.className = 'fx-shape-reset';
+    reset.textContent = 'Reset';
+    reset.title = 'Every scatter setting back to where it starts';
+    reset.addEventListener('click', () => { this.settings = { ...SCATTER_DEFAULTS }; this.keep(); this.drawPanel(); });
+    head.append(title, reset);
+    panel.append(head);
+    {
+      const row = doc.createElement('label');
+      row.className = 'fx-tool-popup-row fx-shape-setting';
+      row.title = 'Clutter: the game clutter -- an instance of its model with no node, colliding as its model does, out of reach of scripts (as the trees and ground cover on the disc). Prop: a node of its own, which scripts, switches and triggers can reach';
+      const word = doc.createElement('span');
+      word.textContent = 'Place as';
+      const sel = doc.createElement('select');
+      sel.className = 'fx-select';
+      sel.setAttribute('aria-label', 'Place as');
+      for (const [v, w] of [['clutter', 'Clutter'], ['prop', 'Prop']] as const) { const o = doc.createElement('option'); o.value = v; o.textContent = w; sel.append(o); }
+      sel.value = this.settings.placeAs;
+      sel.addEventListener('change', () => { this.set({ placeAs: sel.value === 'prop' ? 'prop' : 'clutter' }); sel.blur(); });
+      row.append(word, sel);
+      panel.append(row);
+    }
+    for (const d of NUMBER_ROWS) {
+      if (d.scaled && !this.settings.randomScale) continue;
+      const row = doc.createElement('label');
+      row.className = 'fx-tool-popup-row fx-shape-setting';
+      row.title = d.note;
+      const word = doc.createElement('span');
+      word.textContent = d.label;
+      const wrap = doc.createElement('span');
+      wrap.className = 'fx-shape-num';
+      const input = doc.createElement('input');
+      input.type = 'number';
+      input.className = 'fx-num';
+      input.min = String(BOUNDS[d.key][0]); input.max = String(BOUNDS[d.key][1]); input.step = String(d.step);
+      input.value = String(Math.round(this.settings[d.key] * 100) / 100);
+      input.setAttribute('aria-label', `Scatter ${d.label}`);
+      // Each value a drag (or a typed digit) passes taken at once; the release's held to its bounds and shown.
+      input.addEventListener('input', () => { const v = Number(input.value); if (input.value.trim() !== '' && Number.isFinite(v)) this.set({ [d.key]: v }); });
+      input.addEventListener('change', () => { input.value = String(Math.round(this.settings[d.key] * 100) / 100); });
+      input.addEventListener('keydown', (k) => { if (k.key === 'Enter') input.blur(); });
+      wrap.append(input);
+      if (d.unit) { const u = doc.createElement('span'); u.className = 'fx-shape-unit'; u.textContent = d.unit; wrap.append(u); }
+      row.append(word, wrap);
+      panel.append(row);
+    }
+    for (const d of TOGGLE_ROWS) {
+      const row = doc.createElement('label');
+      row.className = 'fx-tool-popup-row fx-shape-setting';
+      row.title = d.note;
+      const word = doc.createElement('span');
+      word.textContent = d.label;
+      const box = doc.createElement('input');
+      box.type = 'checkbox';
+      box.checked = this.settings[d.key];
+      box.setAttribute('aria-label', d.label);
+      box.addEventListener('change', () => { this.set({ [d.key]: box.checked }); if (d.key === 'randomScale') this.drawPanel(); });
+      row.append(word, box);
+      panel.append(row);
+    }
+    // The props it scatters (the owner, 2026-12-01: "show the prop/clutter img preview. and also a way to pick assets"):
+    // each its picture and its name, its ✕; Browse… opens the asset browser's props to pick more (a tile's click in the
+    // asset browser itself adds one too).
+    const props = doc.createElement('div');
+    props.className = 'fx-scatter-props';
+    const head2 = doc.createElement('div');
+    head2.className = 'fx-scatter-props-head';
+    const label = doc.createElement('span');
+    label.className = 'fx-scatter-props-label';
+    label.textContent = `Props (${this.assets.length})`;
+    head2.append(label);
+    if (this.deps.browse) {
+      const browse = doc.createElement('button');
+      browse.type = 'button';
+      browse.className = 'fx-shape-reset fx-scatter-browse';
+      browse.textContent = 'Browse…';
+      browse.title = 'Pick props to scatter from the asset browser';
+      browse.addEventListener('click', () => { this.deps.browse!(browse, (a) => { if (!this.assets.includes(a)) this.toggleAsset(a); }); browse.blur(); });
+      head2.append(browse);
+    }
+    props.append(head2);
+    // The layout's pieces against what its record holds: a record past it is never saved.
+    const { used, limit } = this.deps.pieces();
+    const count = doc.createElement('span');
+    count.className = `fx-scatter-count${used >= limit ? ' is-full' : used >= limit * 0.9 ? ' is-near' : ''}`;
+    count.textContent = `Pieces ${used} of ${limit}${used >= limit ? ' · full' : ''}`;
+    count.title = `A layout holds at most ${limit} placed pieces (props and clutter); past that it cannot be saved, so the brush stops there`;
+    props.append(count);
+    if (!this.assets.length) {
+      const hint = doc.createElement('span');
+      hint.className = 'fx-dim fx-scatter-hint';
+      hint.textContent = 'Browse… or click prop tiles in the asset browser to add them';
+      props.append(hint);
+    }
+    const tiles = doc.createElement('div');
+    tiles.className = 'fx-scatter-tiles';
+    for (const a of this.assets) {
+      const chip = doc.createElement('span');
+      chip.className = 'fx-scatter-chip';
+      chip.title = a;
+      const pic = doc.createElement('span');
+      pic.className = 'fx-scatter-pic';
+      const img = doc.createElement('img');
+      img.alt = '';
+      img.setAttribute('aria-hidden', 'true');
+      img.draggable = false;
+      img.hidden = true;
+      pic.append(img);
+      void this.deps.thumbnail?.(a).then((url) => { if (url) { img.src = url; img.hidden = false; } }, () => undefined);
+      const w = doc.createElement('span');
+      w.className = 'fx-scatter-name';
+      w.textContent = a.split('/').pop() ?? a;
+      const x = doc.createElement('button');
+      x.type = 'button';
+      x.className = 'fx-scatter-chip-x';
+      x.textContent = '✕';
+      x.setAttribute('aria-label', `Take ${a} out of the scatter`);
+      x.addEventListener('click', () => this.toggleAsset(a));
+      chip.append(pic, w, x);
+      tiles.append(chip);
+    }
+    if (this.assets.length) props.append(tiles);
+    panel.append(props);
+  }
+}
