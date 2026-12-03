@@ -2,10 +2,11 @@
  * The Forge's look (the owner, 2026-11-24: "a dark mode setting in the preferences, have two styles (socom style (current
  * style)) and a dark mode ... look really nice and cohesive ... feel modern"; 2026-11-25: "add a light mode, and also add
  * a custom mode where we can edit our own custom styles for colors, etc. Like the shortcuts allow the user to
- * import/export their stylesheet via json"; a browser adaptation, the game has no editor). Four themes:
+ * import/export their stylesheet via json"; a browser adaptation, the game has no editor). Five themes:
  * - `socom`, the design system's own (`./tokens.css`);
  * - `dark` and `light`, neutral modern palettes (`./themes.css`, re-pointing the `--fx-*` aliases under
- *   `body[data-forge-theme]`);
+ *   `body[data-forge-theme]`); `dark-blue`, Dark with its first accent, blue (the owner, 2026-12-02: "keep the blue one,
+ *   but add it as a new item in the default themes");
  * - `custom`: one of those three as its base, with the person's own values over any of `CUSTOM_TOKENS` (set on the
  *   body's style, so every rule of `./forge.css` follows). Exported and imported as JSON (`exportCustomTheme`).
  * The choice is this browser's, kept through the page's store (`../pageStore`), never in a layout; Edit > Preferences >
@@ -13,15 +14,16 @@
  */
 import { pageSettings } from '../pageStore';
 
-export type ForgeTheme = 'socom' | 'dark' | 'light' | 'custom';
+export type ForgeTheme = 'socom' | 'dark' | 'dark-blue' | 'light' | 'custom';
 /** A theme a custom one starts from. */
 export type BaseTheme = Exclude<ForgeTheme, 'custom'>;
 
 export const FORGE_THEMES: readonly { id: ForgeTheme; label: string; note: string }[] = [
   { id: 'socom', label: 'SOCOM', note: 'The game’s own look: deep teal, gold, condensed type' },
-  { id: 'dark', label: 'Dark', note: 'A neutral modern dark: graphite surfaces, a blue accent, the system’s UI type' },
+  { id: 'dark', label: 'Dark', note: 'A neutral modern dark: graphite surfaces, a violet accent, the system’s UI type' },
+  { id: 'dark-blue', label: 'Dark Blue', note: 'Dark with a blue accent' },
   { id: 'light', label: 'Light', note: 'A classic light editor: neutral grey panels, near-black text, a steel-blue accent' },
-  { id: 'custom', label: 'Custom', note: 'Your own colours over SOCOM, Dark or Light: edit them below, import or export them as JSON' },
+  { id: 'custom', label: 'Custom', note: 'Your own colours over SOCOM, Dark, Dark Blue or Light: edit them below, import or export them as JSON' },
 ];
 
 /** A token a custom theme may set: its CSS custom property, its words, its group, and whether it is a colour or a length. */
@@ -60,8 +62,8 @@ const KEY = 'forge.theme';
 const CUSTOM_KEY = 'forge.theme.custom';
 const listeners = new Set<(t: ForgeTheme) => void>();
 
-const isTheme = (v: unknown): v is ForgeTheme => v === 'socom' || v === 'dark' || v === 'light' || v === 'custom';
-const isBase = (v: unknown): v is BaseTheme => v === 'socom' || v === 'dark' || v === 'light';
+const isTheme = (v: unknown): v is ForgeTheme => isBase(v) || v === 'custom';
+function isBase(v: unknown): v is BaseTheme { return v === 'socom' || v === 'dark' || v === 'dark-blue' || v === 'light'; }
 
 /** The theme a browser that has chosen none wears (the owner, 2026-11-25: "make the dark theme the default theme"). */
 export const DEFAULT_FORGE_THEME: ForgeTheme = 'dark';

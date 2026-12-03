@@ -15,6 +15,8 @@ export interface PreviewRenderer {
   render(scene: Scene, camera: PerspectiveCamera): void;
   resize(width: number, height: number): void;
   dispose(): void | Promise<void>;
+  /** The clear behind the staged asset, 0-255 sRGB (read each render where `ground` is given). */
+  setClearColor?(rgb: [number, number, number]): void;
 }
 export interface PreviewAsset {
   object: Object3D;
@@ -31,6 +33,13 @@ export interface AssetPreviewOptions {
   renderer?(canvas: HTMLCanvasElement): Promise<PreviewRenderer>;
   clearColor?: [number, number, number];
   /**
+   * No background at all (the owner, 2026-12-02: "is it at all possible to have an alpha background"): the asset drawn
+   * twice a frame, on black and on white, and its alpha read off the difference (`matte`) into a picture with a clear
+   * ground, so it sits on whatever card, stripe or hover is behind it. The renderer's canvas is opaque (`../renderer`:
+   * no draw writes alpha), hence the two draws. Needs the renderer's `setClearColor`; without it, the radial ground.
+   */
+  alpha?: boolean;
+  /**
    * Where the shown asset's sound stands, 0 to 1 (an ambient effect's while it plays), or null: drawn as a thin bar under
    * the picture, never pressed (the owner, 2026-11-11: "a little slider (non interactable) ... of the sound timeline").
    */
@@ -45,6 +54,21 @@ export interface AssetPreviewOptions {
    * ... show any meta data"): its name and its picture's URL (null while it is read), or null -- the asset drawn as a model.
    */
   picture?(asset: string): { name: string; url: string | null } | null;
+}
+/**
+ * The alpha matte of two draws of one picture, on black (`dark`) and on white (`light`), into `out` (RGBA, straight
+ * alpha): where the two agree the picture is opaque; the white showing through is what the asset left uncovered.
+ */
+export function matte(dark: Uint8ClampedArray, light: Uint8ClampedArray, out: Uint8ClampedArray): void {
+  for (let i = 0; i < out.length; i += 4) {
+    const seen = ((light[i]! - dark[i]!) + (light[i + 1]! - dark[i + 1]!) + (light[i + 2]! - dark[i + 2]!)) / 765;
+    const a = Math.max(0, Math.min(1, 1 - seen));
+    out[i + 3] = Math.round(a * 255);
+    if (a <= 0) { out[i] = out[i + 1] = out[i + 2] = 0; continue; }
+    out[i] = Math.min(255, Math.round(dark[i]! / a));
+    out[i + 1] = Math.min(255, Math.round(dark[i + 1]! / a));
+    out[i + 2] = Math.min(255, Math.round(dark[i + 2]! / a));
+  }
 }
 /** The preview's slow turn, radians a second (the panel's Rotate as it was); never while reduced motion is asked for. */
 export const PREVIEW_SPIN_RATE = .35;
@@ -181,7 +205,13 @@ export function createAssetPreview(host: HTMLElement, options: AssetPreviewOptio
   soundCard.setAttribute('aria-hidden', 'true');
   // A flat asset's picture (`options.picture`): a texture's, whole, in the stage.
   const pictureCard = doc.createElement('img'); pictureCard.className = 'fx-preview-picture'; pictureCard.hidden = true; pictureCard.alt = '';
-  stage.append(canvas, soundCard, pictureCard, badgeSlot);
+  // `alpha`: the picture shown is this 2D canvas, the matte of the renderer's two draws (the renderer's canvas kept, unseen).
+  const matted = doc.createElement('canvas'); matted.className = 'fx-preview-matte'; matted.setAttribute('aria-hidden', 'true');
+  const mattedPen = options.alpha ? matted.getContext('2d') : null;
+  const darkPen = options.alpha ? doc.createElement('canvas').getContext('2d', { willReadFrequently: true }) : null;
+  const lightPen = options.alpha ? doc.createElement('canvas').getContext('2d', { willReadFrequently: true }) : null;
+  if (options.alpha) root.classList.add('is-alpha');
+  stage.append(canvas, ...(options.alpha ? [matted] : []), soundCard, pictureCard, badgeSlot);
   root.append(stage, timeline, name, detail, status); host.append(root);
   const drawTimeline = (): void => {
     const f = (shown && options.progress ? options.progress(shown) : null) ?? current?.handle.progress?.() ?? null;
@@ -191,7 +221,7 @@ export function createAssetPreview(host: HTMLElement, options: AssetPreviewOptio
   };
   const scene = new Scene(), pivot = new Group(), camera = new PerspectiveCamera(38, 1, .1, 10000);
   const background = groundTexture();
-  scene.background = background;
+  scene.background = options.alpha ? null : background;   // `alpha`: no ground, its matte clear
   scene.add(pivot);
   // The contact shadow under the prop: laid flat at its foot, as wide as its footprint (show).
   const shadowMap = shadowTexture();
@@ -233,7 +263,23 @@ export function createAssetPreview(host: HTMLElement, options: AssetPreviewOptio
     if (camera.aspect !== width / height) { camera.aspect = width / height; position(); }
     if (width !== widthNow || height !== heightNow) { widthNow = width; heightNow = height; renderer.resize(width, height); }
     if (dt > 0 && !reduced?.matches) { yaw += Math.min(dt, .1) * PREVIEW_SPIN_RATE; position(); }
-    try { renderer.render(scene, camera); return true; }
+    try {
+      if (mattedPen && darkPen && lightPen && renderer.setClearColor) {
+        // The two draws, each copied while it is the canvas's picture (the draw is synchronous), then their matte.
+        const w = canvas.width, h = canvas.height;
+        if (!w || !h) return false;
+        for (const pen of [darkPen, lightPen, mattedPen]) if (pen.canvas.width !== w || pen.canvas.height !== h) { pen.canvas.width = w; pen.canvas.height = h; }
+        renderer.setClearColor([0, 0, 0]); renderer.render(scene, camera);
+        darkPen.clearRect(0, 0, w, h); darkPen.drawImage(canvas, 0, 0);
+        renderer.setClearColor([255, 255, 255]); renderer.render(scene, camera);
+        lightPen.clearRect(0, 0, w, h); lightPen.drawImage(canvas, 0, 0);
+        const out = mattedPen.createImageData(w, h);
+        matte(darkPen.getImageData(0, 0, w, h).data, lightPen.getImageData(0, 0, w, h).data, out.data);
+        mattedPen.putImageData(out, 0, 0);
+        return true;
+      }
+      renderer.render(scene, camera); return true;
+    }
     catch {
       clear(); canvas.hidden = true; status.textContent = 'Preview unavailable. You can still choose this asset in the list.';
       return false;
@@ -248,7 +294,8 @@ export function createAssetPreview(host: HTMLElement, options: AssetPreviewOptio
     if (!creating) creating = (options.renderer ?? (async (element: HTMLCanvasElement) => {
       const view = await (await import('../renderer')).createRenderer(element);
       view.setClearColor(options.clearColor ?? [11, 20, 24]);
-      return { render: (s: Scene, c: PerspectiveCamera) => view.render(s, c), resize: (w: number, h: number) => view.resize(w, h), dispose: () => view.renderer.dispose() };
+      return { render: (s: Scene, c: PerspectiveCamera) => view.render(s, c), resize: (w: number, h: number) => view.resize(w, h), dispose: () => view.renderer.dispose(),
+        setClearColor: (rgb: [number, number, number]) => view.setClearColor(rgb) };
     }))(canvas).then(value => {
       if (disposed) disposeRenderer(value); else renderer = value;
       return value;
@@ -340,6 +387,7 @@ export function createAssetPreview(host: HTMLElement, options: AssetPreviewOptio
       await this.show(asset);
       if (disposed || shown !== asset || !current) return null;
       if (!renderFrame(0, true, { width: captureWidth, height: captureHeight })) return null;
+      if (mattedPen && renderer?.setClearColor) return canvas.hidden ? null : matted.toDataURL('image/png');   // drawn in this task
       await nextFrame();
       if (disposed || shown !== asset || !current || canvas.hidden) return null;
       return canvas.toDataURL('image/png');

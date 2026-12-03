@@ -176,7 +176,9 @@ export function buildLightRigEditor(doc: Document, hooks: LightRigHooks): LightR
    */
   const named = (label: string, ...kids: (HTMLElement | string)[]): HTMLElement => {
     const r = row(label, ...kids);
-    r.classList.add('fx-prop-wrap', 'fx-light-rig__named');
+    r.classList.add('fx-light-rig__named');                  // one line, never wrapped (2026-12-01)
+    // A word shortened in a narrow dock (an ellipsis) still names its box under the pointer.
+    for (const w of r.querySelectorAll<HTMLElement>('.fx-prop-value > .fx-dim')) w.title = w.textContent ?? '';
     return r;
   };
 

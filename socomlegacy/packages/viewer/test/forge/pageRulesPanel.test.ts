@@ -237,13 +237,8 @@ describe('FCW-32 step 4: the Rules panel on the mounted Forge (FUI.R23)', () => 
     // Selected from its row: the Inspector names it.
     row()!.click();
     expect(document.querySelector('[data-forge-panel="inspector"] .fx-inspect-name')!.textContent).toBe('Zone · zone1');
-    // Locked and unlocked by its row (the planner's piece.lock by its id), then deleted by its row.
-    row()!.querySelector<HTMLButtonElement>('button.fx-lock')!.click();
-    await vi.waitFor(() => expect((api.read().layout as { zones?: { id: string; locked?: boolean }[] }).zones!.find((z) => z.id === 'zone1')!.locked).toBe(true));
-    // FC2-4: his lock is an icon, its word on its aria-label (page.ts:7111-7115): 'Unlock <label>' / 'Lock <label>'.
-    await vi.waitFor(() => expect(row()!.querySelector('button.fx-lock')!.getAttribute('aria-label')).toBe('Unlock Zone · zone1'));
-    row()!.querySelector<HTMLButtonElement>('button.fx-lock')!.click();
-    await vi.waitFor(() => expect(row()!.querySelector('button.fx-lock')!.getAttribute('aria-label')).toBe('Lock Zone · zone1'));
+    // No lock on its row (the owner, 2026-12-02: "remove the whole locking/lock mechanism and icon"); deleted by its row.
+    expect(row()!.querySelector('button.fx-lock')).toBeNull();
     row()!.querySelector<HTMLButtonElement>('button[data-rules-entity-delete]')!.click();
     await vi.waitFor(() => expect(row()).toBeNull());
     expect(input.dataset['rulesGizmos']).toBe('zone:vault');

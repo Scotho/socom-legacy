@@ -36,7 +36,6 @@ export interface InspectorDom {
   resetPosition: HTMLButtonElement;
   resetRotation: HTMLButtonElement;
   resetScale: HTMLButtonElement;
-  lock: HTMLButtonElement;
   /** The selection's eye (the owner, 2026-11-24): its nodes off or on at the map's load, as the Outliner's eye. */
   vis: HTMLButtonElement;
   /** The selection's own record, read only, under the transform (`showInspectorData`); hidden with none. */
@@ -94,10 +93,6 @@ export function buildInspector(doc: Document, resetIcon = ''): InspectorDom {
   row('Position', 'fx-position-fields', [x, y, z], resetPosition);
   row('Rotation °', 'fx-rotation-fields', [pitch, yaw, roll], resetRotation);
   row('Scale', 'fx-scale-fields', [sx, sy, sz], resetScale);
-  const lock = forgeEl(doc, 'button', 'fx-lock fx-lock-icon', '');
-  lock.type = 'button';
-  lock.title = 'Lock the selection: it cannot be selected or moved until it is unlocked in the outliner';
-  lock.disabled = true;
   const vis = forgeEl(doc, 'button', 'fx-lock fx-lock-icon fx-vis-icon', '');
   vis.type = 'button';
   vis.hidden = true;
@@ -105,7 +100,7 @@ export function buildInspector(doc: Document, resetIcon = ''): InspectorDom {
   data.hidden = true;
   /**
    * Two folding sections (the owner, 2026-11-11: "the transform section, and Properties section, I want to be able to
-   * collapse them"): Transform (position, rotation, scale and the lock), Properties (the selection's own fields and its
+   * collapse them"): Transform (position, rotation and scale), Properties (the selection's own fields and its
    * record). Each one's open state kept in this browser; Properties drawn only while the selection has some.
    */
   const section = (id: string, title: string, ...content: HTMLElement[]): HTMLDetailsElement => {
@@ -120,11 +115,11 @@ export function buildInspector(doc: Document, resetIcon = ''): InspectorDom {
     d.addEventListener('toggle', () => { pageSettings.set(key, d.open ? '1' : '0'); });
     return d;
   };
-  // The lock in the head, left of the kind at its right, on the same line (the owner, 2026-11-11); an icon (the page's).
-  name.after(lock);
-  lock.before(vis);                                            // the eye left of the lock (the owner, 2026-11-24)
+  // The eye in the head, after the name, the kind at its right (no lock: the owner, 2026-12-02, "remove the whole
+  // locking/lock mechanism and icon").
+  name.after(vis);
   body.append(head, section('transform', 'Transform', fields), section('properties', 'Properties', data));
-  return { body, head, name, kind, fields, x, y, z, pitch, yaw, roll, sx, sy, sz, resetPosition, resetRotation, resetScale, lock, vis, data };
+  return { body, head, name, kind, fields, x, y, z, pitch, yaw, roll, sx, sy, sz, resetPosition, resetRotation, resetScale, vis, data };
 }
 
 /** A data row's value: a number to three places, a list of numbers on one line, anything else as text. */

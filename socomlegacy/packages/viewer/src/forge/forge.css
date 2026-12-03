@@ -7,10 +7,30 @@
 @import './tokens.css';
 @import './themes.css';            /* the Dark theme's aliases (`./theme`): after the SOCOM ones they re-point */
 body.forge-page {
-  --fx-top: 86px;
+  --fx-top: 74px;
   /* The toolbar's own row; the placing tools' row (`.fx-tools-row`) under it, and the docks under both (`--fx-top`). */
-  --fx-top-bar: 46px;
-  --fx-status: 26px;
+  /* Compact chrome for every theme (the owner, 2026-12-01: "less big and bulky ui (but do this for all the themes)"): the
+     toolbar's row, a control's and a toolbar button's height, a list or property row's, a dock tab's -- one set of sizes,
+     read wherever those were written as numbers. */
+  --fx-top-bar: 38px;
+  /* Alternate-row shading, off on trial (the owner, 2026-12-02: "lets try and remove the alternative rows coloring. however I
+     may revert it"): every striped table reads this; set it back to `var(--fx-stripe)` to bring the stripes back. */
+  --fx-row-stripe: var(--fx-stripe);
+  /* A section heading's band (the owner, 2026-12-02: headings "blend in too much with the alternative rows"): the page's
+     ground, a step below the panel where the stripes are a step of ink over it; `none`-like `transparent` takes it off. */
+  --fx-heading-band: var(--fx-bg);   /* back on (the owner, 2026-12-02: "add the alternative rows back") */
+  /* The rule between rows, off (the owner, 2026-12-02: "remove the divider lines between rows, but keep it for the headers"):
+     every row reads this (a heading's own rule stays `--fx-divider`); set it to `var(--fx-divider)` to bring them back. */
+  --fx-row-rule: transparent;
+  /* The rule between a row's name and its value, off (the owner, 2026-12-02: "remove the column line divider"); set it to
+     `var(--fx-divider)` to bring it back. */
+  --fx-col-rule: transparent;
+  --fx-status: 24px;
+  --fx-control-h: 24px;
+  --fx-tool-h: 24px;
+  --fx-row-h: 26px;
+  --fx-tab-h: 26px;
+  --fx-outline-h: 22px;                  /* the Outliner's rows */
   --fx-left: 270px;
   --fx-right: 360px;                       /* the Inspector's transform rows whole: caption, three fields, reset */
   --fx-dock-top: 0px;
@@ -88,7 +108,7 @@ body.forge-page [aria-busy="true"] { cursor: progress; }
   gap: 6px;
   padding: 0 var(--s2u-space-2);
   box-sizing: border-box;
-  background: linear-gradient(var(--fx-panel), var(--fx-bar));
+  background: var(--fx-bar);   /* flat (the owner, 2026-12-01: "less web 2.0") */
   border-bottom: 1px solid var(--fx-edge);
   z-index: var(--fx-z-bar);
   /* LATER 226 (the merge controller's product-track call, 2026-10-21): the row is about 1112-1271 px wide; narrower, it
@@ -103,10 +123,10 @@ body.forge-page [aria-busy="true"] { cursor: progress; }
 .fx-top > .fx-spacer { flex: 1 1 8px; min-width: 8px; }
 .fx-home { display: grid; place-items: center; width: 28px; height: 28px; color: var(--fx-dim); text-decoration: none; }
 .fx-home:hover { color: var(--fx-text); }
-.fx-brand { display: flex; align-items: center; gap: 6px; padding: 0 10px 0 2px; margin-right: var(--s2u-space-1); border-right: 1px solid var(--fx-edge); height: 28px; }
+.fx-brand { display: flex; align-items: center; gap: 6px; padding: 0 10px 0 2px; margin-right: var(--s2u-space-1); border-right: 1px solid var(--fx-edge); height: var(--fx-tool-h); }
 .fx-logo { font-family: var(--s2u-font-display); color: var(--fx-gold); font-size: 20px; letter-spacing: 0.1em; font-style: italic; }
 .fx-badge { padding: 1px 5px; border: 1px solid var(--fx-gold); color: var(--fx-gold); font: var(--fx-type-control); font-family: var(--s2u-font-label); letter-spacing: 0.1em; }
-.fx-group { display: flex; align-items: center; gap: 2px; padding: 0 6px; height: 30px; border-right: 1px solid var(--fx-edge); }
+.fx-group { display: flex; align-items: center; gap: 2px; padding: 0 5px; height: calc(var(--fx-tool-h) + 2px); border-right: 1px solid var(--fx-edge); }
 .fx-label { color: var(--fx-dim); font: var(--fx-type-caption); text-transform: uppercase; letter-spacing: 0.12em; margin-right: var(--s2u-space-1); }
 .fx-tool, .fx-chip, .fx-play, .fx-star {
   font: var(--fx-type-control);
@@ -116,7 +136,7 @@ body.forge-page [aria-busy="true"] { cursor: progress; }
   border-radius: var(--fx-radius);
   cursor: pointer;
 }
-.fx-tool { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 7px; }
+.fx-tool { display: inline-flex; align-items: center; gap: 5px; height: var(--fx-tool-h); padding: 0 6px; }
 /* `display: inline-flex` beats the hidden attribute, the same way the lobby window's flex did (FG-44). */
 .fx-tool[hidden] { display: none; }
 /* A paint bar's tab or Apply hidden on a layer that does not offer it (`./paintTools` `setShown`): the tabs' own display would show it. */
@@ -144,10 +164,10 @@ body.forge-page [aria-busy="true"] { cursor: progress; }
 .fx-select, .fx-search, .fx-num {
   font: var(--fx-type-control);
   color: var(--fx-text);
-  background: var(--fx-bg);
+  background: var(--fx-field);
   border: 1px solid var(--fx-control-edge);
   border-radius: var(--fx-radius);
-  height: 26px;
+  height: var(--fx-control-h);
   padding: 0 6px;
   box-sizing: border-box;
 }
@@ -160,7 +180,7 @@ body.forge-page [aria-busy="true"] { cursor: progress; }
    the label their aria-label); the compact row (<= 2200 px, below; a 1920 window included) packs its tools, groups and gaps tighter. */
 .fx-top > .fx-group--base { display: contents; }
 .fx-top > .fx-group--base > * { flex: 0 0 auto; }
-.fx-top > .fx-group--base::after { content: ''; flex: none; align-self: center; height: 30px; border-right: 1px solid var(--fx-edge); }
+.fx-top > .fx-group--base::after { content: ''; flex: none; align-self: center; height: calc(var(--fx-tool-h) + 2px); border-right: 1px solid var(--fx-edge); }
 .fx-top > .fx-group--base > .fx-select { flex: 0 1 190px; min-width: 112px; }
 .fx-top > .fx-group--base > .fx-name { flex: 0 1 9em; min-width: 96px; }
 .fx-tool--icon > span { display: none; }
@@ -499,7 +519,7 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
   margin: 0;
   font: var(--fx-type-caption);
   text-transform: uppercase;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.1em;
   color: var(--fx-text);
 }
 .fx-panel-head .fx-dim { font: var(--fx-type-caption); }
@@ -541,7 +561,7 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
+  height: var(--fx-control-h);
   padding: 0 var(--s2u-space-2) 0 var(--s2u-space-1);
   cursor: pointer;
   font: var(--fx-type-mono);
@@ -575,7 +595,12 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
   height: 100%;
   aspect-ratio: 4 / 3;
 }
-/* List view: no striping (the owner, 2026-11-25: "remove the alternative rows in the asset browser list mode"). */
+/* List view: alternate-row shading, on trial (the owner, 2026-12-02: "also add it for the asset browser in list mode"; was
+   off, 2026-11-25): every other asset row (a separator not counted) on the Inspector's and the Outliner's stripe; a
+   striped row draws no hover fill (the owner, 2026-11-25), the picked row its own. */
+.fx-assets[data-view="list"] > li[data-asset]:hover { background: none; }
+.fx-assets[data-view="list"] > li[data-asset]:nth-child(even of li[data-asset]:not([hidden])) { background: var(--fx-row-stripe); }
+.fx-assets[data-view="list"] > li[data-asset].is-on.is-on { background: var(--fx-selected); }
 /* List view: the name and its count on one line -- the name truncates, the count keeps its width at the row's right end. */
 .fx-assets[data-view="list"] .fx-asset-card-copy { display: flex; flex: 1 1 auto; flex-direction: row; align-items: baseline; gap: 6px; min-width: 0; }
 .fx-assets[data-view="list"] .fx-asset-card-copy > .fx-asset-name { flex: 1 1 auto; }
@@ -635,9 +660,10 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
   width: 100%;
   aspect-ratio: 4 / 3;
   overflow: hidden;
-  border-radius: var(--fx-radius);
-  /* The preview's own ground while its picture loads (`./assetPreview` `groundTexture`): no checkerboard. */
-  background: radial-gradient(ellipse at 50% 45%, #a8a8a8 0%, #808080 60%, #5c5c5c 100%);
+  border-radius: 0;   /* square corners (the owner, 2026-12-02: "remove the rounded edges for the preview images") */
+  /* No ground of its own (the owner, 2026-12-02: "is it at all possible to have an alpha background"): the picture's clear
+     round the model (`./assetPreview` `alpha`), so the tile's card, a stripe or a hover shows through it. */
+  background: none;
   color: var(--fx-dim);
 }
 /* A Sound tile (the asset browser's Sound tab): no picture, its speaker on the panel's own ground. */
@@ -672,7 +698,7 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
 /* Every folding section looks alike (the owner, 2026-11-11: "in the future when you add new sections, they should all look the same"):
    a dock panel (`.fx-panel`) and a section inside one (`.fx-fold`, the Inspector's Transform and Properties) share these. */
 :is(.fx-panel, .fx-fold) { border-bottom: 1px solid var(--fx-edge); }
-.fx-panel > summary, .fx-fold > summary { padding: 9px 10px; cursor: pointer; background: var(--fx-panel-2); list-style: none; }
+.fx-panel > summary, .fx-fold > summary { padding: 5px 8px; cursor: pointer; background: var(--fx-panel-2); list-style: none; }
 :is(.fx-panel, .fx-fold) > summary::-webkit-details-marker { display: none; }
 /* The disclosure chevron drawn by its border (VP-12: no Unicode mark), turned open. */
 :is(.fx-panel, .fx-fold) > summary::before {
@@ -718,7 +744,7 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
 .fx-inspect-name { flex: 1 1 auto; min-width: 0; font: var(--fx-type-mono); color: var(--fx-gold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fx-inspect-kind { flex: none; font: var(--fx-type-caption); letter-spacing: 0.06em; text-transform: uppercase; color: var(--fx-dim); }
 /* One stepper for every number of the dock: one height, the readout's face. */
-.fx-stepper { box-sizing: border-box; height: 26px; padding: 0 var(--s2u-space-1) 0 var(--s2u-space-2); font: var(--fx-type-mono); }
+.fx-stepper { box-sizing: border-box; height: var(--fx-control-h); padding: 0 var(--s2u-space-1) 0 var(--s2u-space-2); font: var(--fx-type-mono); }
 .fx-fields { display: grid; grid-template-columns: 1fr; gap: 6px; }
 .fx-field-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 /* The Inspector's transform rows: one grid of four columns -- the caption, then X, Y, Z -- each row's caption inline
@@ -756,7 +782,7 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
   display: grid;
   place-items: center;
   width: 20px;
-  height: 26px;
+  height: var(--fx-control-h);
   font: var(--fx-type-control);
   font-family: var(--s2u-font-label);
   color: var(--fx-on-accent);
@@ -772,22 +798,35 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
 .fx-field > .fx-num { border-radius: 0 var(--fx-radius) var(--fx-radius) 0; }
 .fx-outliner { margin: 0; padding: var(--s2u-space-1) 0; list-style: none; max-height: min(45vh, 420px); overflow-y: auto; }
 .fx-tree-branch { display: block; height: auto !important; padding: 0 !important; cursor: default !important; }
-.fx-tree-toggle { display: flex; align-items: center; gap: var(--s2u-space-1); width: 100%; min-width: 0; height: 26px; padding: 0 var(--s2u-space-2); color: var(--fx-text); background: transparent; border: 0; text-align: left; font: var(--fx-type-control); cursor: pointer; }
+.fx-tree-toggle { display: flex; align-items: center; gap: var(--s2u-space-1); width: 100%; min-width: 0; height: var(--fx-control-h); padding: 0 var(--s2u-space-2); color: var(--fx-text); background: transparent; border: 0; text-align: left; font: var(--fx-type-control); cursor: pointer; }
 .fx-tree-toggle:hover { background: var(--fx-hover); }
 .fx-tree-caret { width: 12px; flex: none; color: var(--fx-dim); text-align: center; }
-.fx-outliner-children { margin: 0 0 0 8px; padding: 0 0 0 4px; list-style: none; border-left: 1px solid var(--fx-edge); }
+.fx-outliner-children { margin: 0 0 0 6px; padding: 0 0 0 2px; list-style: none; border-left: 1px solid var(--fx-edge); }
 .fx-outliner-children[hidden] { display: none; }
-.fx-outliner-children > li:not(.fx-tree-branch) { padding-left: 8px; }
-.fx-outliner li { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; cursor: pointer; font: var(--fx-type-mono); }
-/* No striping (the owner, 2026-11-25: "remove the alternative shading in the outliner though, too noisy"): its rows are
-   one face, a hovered or selected row's own background marks it. The Inspector's property grid keeps its stripes. */
+.fx-outliner-children > li:not(.fx-tree-branch) { padding-left: 6px; }
+.fx-outliner li { display: flex; align-items: center; gap: 4px; height: var(--fx-outline-h); padding: 0 6px; cursor: pointer; font: var(--fx-type-control); }
+/* The Outliner compact (the owner, 2026-12-01: "make the outliner less bulky"): its rows, a folder's head, icons and
+   buttons a size down, in the controls' face rather than the readouts' mono. */
+.fx-outliner .fx-tree-toggle { height: var(--fx-outline-h); padding: 0 6px; font: var(--fx-type-control); }
+.fx-outliner li .fx-ico { width: 13px; height: 13px; }
+/* Alternate-row shading in the Outliner, on trial (the owner, 2026-12-02: "try adding back the alternative row colors to
+   the outliner first"; were off, 2026-11-25: "too noisy"): drawn under the list as bands one row tall, scrolling with it,
+   so every visible row alternates whatever its depth -- each row and folder head is `--fx-outline-h` tall. A selected
+   row's own fill draws over its band. Set `--fx-outliner-stripe` to `transparent` to take them off again. */
+.fx-outliner {
+  --fx-outliner-stripe: var(--fx-row-stripe);   /* the Inspector's and Map Settings' alternate row too */
+  background-image: repeating-linear-gradient(to bottom, transparent 0 var(--fx-outline-h), var(--fx-outliner-stripe) var(--fx-outline-h) calc(2 * var(--fx-outline-h)));
+  background-origin: content-box;
+  background-clip: content-box;
+  background-attachment: local;
+}
 /* A branch at any depth (Map Data's and User Data's own too): a block -- its toggle over its rows -- not a row. */
 .fx-outliner li.fx-tree-branch { display: block; height: auto; padding: 0; cursor: default; }
 .fx-outliner li.fx-tree-branch:hover { background: none; }
 /* A branch above a selected row, folded or not: its word (and its caret) in the selection's colour. */
 .fx-outliner li.fx-tree-branch.has-selected > .fx-tree-toggle,
 .fx-outliner li.fx-tree-branch.has-selected > .fx-tree-toggle .fx-tree-caret { color: var(--fx-gold); }
-.fx-outliner-children > li:not(.fx-tree-branch) { padding-left: 8px; }
+.fx-outliner-children > li:not(.fx-tree-branch) { padding-left: 6px; }
 .fx-outliner li > span:first-of-type { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* No hover fill on a row (the owner, 2026-11-25: "remove the hover highlight on the outliner"); its eye and lock still
    show under the pointer, and a selected row keeps its own mark. */
@@ -798,6 +837,9 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
 .fx-outliner li.fx-tree-child { position: relative; }
 /* A row with no children: its caret's room kept, so every icon at a depth stands in one column. */
 .fx-outliner li > .fx-row-caret-room { display: inline-block; cursor: default; }
+/* No focus ring round the whole list (the owner, 2026-12-02: "remove the blue outline in the outliner ... just remove
+   it"): the list takes the keys (`tabIndex` 0) without drawing its focus; the selected rows show where the selection is. */
+.fx-panel .fx-outliner:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
 .fx-outliner li.is-drop { outline: 1px solid var(--fx-gold); outline-offset: -1px; }
 /* A drop between rows: a line above (before) or below (after) the row, as tree views draw it. */
 .fx-outliner li.is-drop-before { box-shadow: inset 0 2px 0 var(--fx-gold); }
@@ -808,10 +850,10 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
 /* A row under a folded parent: hidden (the rows' own display rule would show it). */
 .fx-outliner li[hidden] { display: none !important; }
 /* A folder's row: its icon, its name. */
-.fx-outliner li.fx-folder-row > .fx-ico { flex: none; width: 14px; height: 14px; }
+.fx-outliner li.fx-folder-row > .fx-ico { flex: none; width: 13px; height: 13px; }
 .fx-outliner li .fx-row-label { cursor: default; }
 /* A row renamed in place: its words a field filling their room. */
-.fx-outliner li > .fx-row-rename { flex: 1 1 auto; min-width: 0; height: 22px; padding: 0 var(--s2u-space-1); color: var(--fx-text); background: var(--fx-bg); border: 1px solid var(--fx-gold); border-radius: var(--fx-radius); font: var(--fx-type-mono); outline: none; }
+.fx-outliner li > .fx-row-rename { flex: 1 1 auto; min-width: 0; height: 18px; padding: 0 var(--s2u-space-1); color: var(--fx-text); background: var(--fx-field); border: 1px solid var(--fx-gold); border-radius: var(--fx-radius); font: var(--fx-type-mono); outline: none; }
 .fx-outliner-tools .fx-outliner-folder { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; }
 .fx-outliner-tools .fx-outliner-folder .fx-ico { width: 16px; height: 16px; }
 /* The Outliner's Filter: the View dropdown's look, opened to the left (the dock is at the screen's right edge). */
@@ -823,13 +865,13 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
    when I hover, and show when it is hidden"; the lock "the same style as the eye icon. no circle"): bare icons, shown
    under the pointer or while set. The eye red under the pointer and while hidden; the lock gold. */
 .fx-outliner li > .fx-eye, .fx-outliner li > .fx-lock-icon {
-  flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; box-sizing: border-box;
-  color: var(--fx-ico-quiet); background: none; border: 0; border-radius: 4px; cursor: pointer; visibility: hidden;
+  flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; box-sizing: border-box;
+  color: var(--fx-ico-quiet); background: none; border: 0; border-radius: 3px; cursor: pointer; visibility: hidden;
 }
 /* The row's kind colours its own icon (a team's, a side's, the bomb's, a missing piece's: `.fx-outliner li.fx-team-b .fx-ico`),
    never its lock or eye (the owner, 2026-11-24: "make it consistent across all the object types"): the button's own colour,
    by a selector that outranks every row-kind rule wherever it stands in this file. */
-.fx-outliner li > button.fx-eye .fx-ico, .fx-outliner li > button.fx-lock-icon .fx-ico { width: 14px; height: 14px; color: inherit; stroke-width: 2.6; }
+.fx-outliner li > button.fx-eye .fx-ico, .fx-outliner li > button.fx-lock-icon .fx-ico { width: 12px; height: 12px; color: inherit; stroke-width: 2.6; }
 .fx-outliner li:hover > .fx-eye, .fx-outliner li > .fx-eye.is-off, .fx-outliner li > .fx-eye:focus-visible { visibility: visible; }
 .fx-outliner li > .fx-eye:hover { color: var(--fx-danger); background: color-mix(in srgb, var(--fx-danger) 16%, transparent); }
 .fx-outliner li > .fx-eye.is-off { color: var(--fx-danger); }
@@ -840,7 +882,12 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
 .fx-outliner .fx-outliner-top { display: none; justify-content: center; font-size: 11px; opacity: 0.8; border: 1px dashed var(--fx-line, rgba(255, 255, 255, 0.2)); }
 .fx-outliner.is-dragging .fx-outliner-top { display: flex; }
 /* The two top-level sections (User Objects, Map Objects): a heading row each, never selected, deleted or dragged. */
-.fx-outliner li.fx-outliner-section { padding-left: 4px; font: var(--fx-type-control); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fx-text); background: var(--fx-panel-2); }
+.fx-outliner li.fx-outliner-section { padding-left: 4px; font: var(--fx-type-control); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fx-text); }
+/* The top-level folders (User Objects, Map Objects) and the empty state each one row tall, on the stripes as any row
+   (the owner, 2026-12-02: they "compeletly break the whole alternative rows ... keep them the same size as regular
+   folders"): no band of their own, no taller row. */
+.fx-outliner li.fx-outliner-section, .fx-outliner li.fx-empty { box-sizing: border-box; height: var(--fx-outline-h); min-height: 0; margin: 0; }
+.fx-outliner li.fx-empty { padding: 0 6px; font: var(--fx-type-control); }
 .fx-outliner li.fx-outliner-section > .fx-ico { flex: none; width: 14px; height: 14px; color: var(--fx-gold); }
 .fx-outliner li.fx-outliner-section > .fx-dim { flex: none; font: var(--fx-type-caption); }
 .fx-outliner li.fx-outliner-section.is-implicit > .fx-row-label { color: var(--fx-gold); }
@@ -932,8 +979,6 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
 .fx-vis-icon.is-off { color: var(--fx-danger); border-color: var(--fx-danger); }
 /* An Outliner row's lock: shown under the pointer, or always while the row is locked. */
 .fx-outliner li:hover > .fx-lock-icon, .fx-outliner li.is-locked > .fx-lock-icon, .fx-outliner li > .fx-lock-icon:focus-visible { visibility: visible; }
-.fx-outliner li.is-locked { color: var(--fx-dim); }
-.fx-outliner li.is-locked.is-on { color: var(--fx-gold); }   /* a locked one selected: its words the selection's colour */
 .fx-outliner .fx-lock:not(.fx-lock-icon) { height: 18px; padding: 0 6px; font: var(--fx-type-control); }
 .fx-setting { display: flex; flex-direction: column; gap: var(--s2u-space-1); font: var(--fx-type-control); }
 .fx-setting-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s2u-space-2); color: var(--fx-text); }
@@ -945,7 +990,7 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
 .fx-setting-reset { flex: none; height: 20px; padding: 0 var(--s2u-space-2); font: var(--fx-type-control); }
 .fx-setting-nums { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
 .fx-setting-nums .fx-setting-head { font: var(--fx-type-caption); color: var(--fx-dim); }
-.fx-setting-num { border-radius: var(--fx-radius); height: 26px; }
+.fx-setting-num { border-radius: var(--fx-radius); height: var(--fx-control-h); }
 .fx-setting-note { margin: calc(-1 * var(--s2u-space-1)) 0 0; font: var(--fx-type-body); line-height: 1.4; }
 /* The Map Settings panel's Weapons & equipment (`./panels/arsenalSection`). */
 .fx-arsenal { display: flex; flex-direction: column; gap: var(--s2u-space-2); }
@@ -1034,7 +1079,7 @@ body.is-playing .fx-input { display: none; }
   align-items: center;
   gap: var(--s2u-space-2);
   min-width: 90px;
-  height: 28px;
+  height: var(--fx-tool-h);
   padding: 0 var(--s2u-space-3);
   color: var(--fx-text);
   background: var(--fx-veil);
@@ -1129,7 +1174,7 @@ body.is-playing .fx-viewport-modes { display: none; }
    shared edges single -- on the viewport controls' face, a little more room before Snap than the strip's own gap. */
 .fx-gizmo-tools { display: flex; margin-right: var(--s2u-space-2); }
 .fx-gizmo-tools .fx-tool {
-  height: 28px;
+  height: var(--fx-tool-h);
   gap: var(--s2u-space-1);
   padding: 0 var(--s2u-space-2);
   white-space: nowrap;
@@ -1155,7 +1200,7 @@ body.is-playing .fx-viewport-modes { display: none; }
 .fx-camera-hud .fx-gizmo-tools .fx-tool:last-child { border-radius: 0 var(--fx-radius-pill) var(--fx-radius-pill) 0; }
 .fx-camera-hud .fx-gizmo-space { display: inline-grid; place-items: center; height: 28px; width: 28px; border-radius: 50%; background: var(--fx-veil); border-color: var(--fx-edge); }
 .fx-camera-hud .fx-gizmo-space .fx-ico { width: 16px; height: 16px; }
-.fx-snap-pill { position: relative; display: inline-flex; align-items: stretch; height: 28px; border: 1px solid var(--fx-edge); border-radius: var(--fx-radius-pill); background: var(--fx-veil); }
+.fx-snap-pill { position: relative; display: inline-flex; align-items: stretch; height: var(--fx-tool-h); border: 1px solid var(--fx-edge); border-radius: var(--fx-radius-pill); background: var(--fx-veil); }
 .fx-snap-toggle { display: inline-grid; place-items: center; width: 30px; padding: 0; color: var(--fx-ico-quiet); background: transparent; border: 0; border-radius: var(--fx-radius-pill) 0 0 var(--fx-radius-pill); cursor: pointer; }
 .fx-snap-toggle .fx-ico { width: 16px; height: 16px; }
 .fx-snap-toggle:hover { color: var(--fx-text); background: var(--fx-hover); }
@@ -1167,7 +1212,7 @@ body.is-playing .fx-viewport-modes { display: none; }
 .fx-snap-pill > .fx-viewport-snap { display: flex; }
 .fx-snap-pill .fx-viewport-snap-panel { min-width: 150px; gap: 2px; padding: var(--s2u-space-2); }
 .fx-snap-panel-title { margin-bottom: var(--s2u-space-1); color: var(--fx-dim); font: var(--fx-type-caption); text-transform: uppercase; letter-spacing: 0.08em; }
-.fx-snap-preset { height: 26px; padding: 0 var(--s2u-space-2); color: var(--fx-text); background: transparent; border: 0; border-radius: var(--fx-radius); font: var(--fx-type-control); text-align: left; cursor: pointer; }
+.fx-snap-preset { height: var(--fx-control-h); padding: 0 var(--s2u-space-2); color: var(--fx-text); background: transparent; border: 0; border-radius: var(--fx-radius); font: var(--fx-type-control); text-align: left; cursor: pointer; }
 .fx-snap-preset:hover { background: var(--fx-hover); }
 .fx-snap-preset[aria-pressed="true"] { color: var(--fx-gold); background: var(--fx-selected); }
 .fx-snap-pill .fx-viewport-snap-field { margin-top: var(--s2u-space-1); }
@@ -1216,7 +1261,7 @@ body.is-playing .fx-viewport-modes { display: none; }
   align-items: center;
   justify-content: center;
   gap: var(--s2u-space-2);
-  height: 28px;
+  height: var(--fx-tool-h);
   padding: 0 var(--s2u-space-2);
   color: var(--fx-text);
   background: var(--fx-veil);
@@ -1247,7 +1292,7 @@ body.is-playing .fx-viewport-modes { display: none; }
   display: flex;
   align-items: center;
   gap: var(--s2u-space-2);
-  min-height: 30px;
+  min-height: var(--fx-row-h);
   padding: 0 var(--s2u-space-2);
   color: var(--fx-text);
   background: transparent;
@@ -1750,7 +1795,7 @@ body.is-matching .fx-legend { display: none; }
   font: var(--fx-type-body);
   line-height: 1.4;
 }
-.fx-check .fx-tool { height: 28px; flex: none; padding: 0 10px; }
+.fx-check .fx-tool { height: var(--fx-tool-h); flex: none; padding: 0 10px; }
 .fx-card footer .fx-tool { border-color: var(--fx-control-edge); padding: 0 14px; }
 /* The Select tool's gear, inside its button after its word: its settings popup (`.fx-tool-popup`). */
 .fx-tool-gear {
@@ -1794,7 +1839,19 @@ body.is-matching .fx-legend { display: none; }
 /* The Inspector's Transform and Properties: the dock's one section look (`.fx-fold`, as Map Settings and the rest), each
    the dock's full width over the Inspector's side padding, none apart from the next; Properties gone while it is empty. */
 :is(.fx-dock, .fx-workbench) .fx-panel > .fx-inspector.fx-section { gap: 0; }   /* over the docks' own section gap */
-.fx-inspector > .fx-inspect-head { margin-bottom: var(--s2u-space-2); }
+.fx-inspector > .fx-inspect-head { margin-bottom: 0; }
+/* A small head (the owner, 2026-12-02: "make this section in the inspector less big ... make the text smaller"): one
+   slim line, the name and its kind in small type. */
+.fx-inspector > .fx-inspect-head { min-height: 22px; padding: 2px 0; gap: var(--s2u-space-1); }
+.fx-inspector > .fx-inspect-head > .fx-inspect-name { font-size: 11px; line-height: 16px; }
+.fx-inspector > .fx-inspect-head > .fx-inspect-kind { font-size: 10px; line-height: 16px; }
+/* A compact Inspector (the owner, 2026-12-02: "make the inspector less bulky ... the sections less big"): slimmer rows and
+   fields in every theme, the sections' headings slimmer with every dock section's (above). */
+/* One compact size for every section's rows (the owner, 2026-12-02: "do the same for the map sections ... everywhere ... it
+   should be unified"): the Inspector, Map Settings' groups, the light rig, the Surface, Preferences -- every property table. */
+:is(.fx-inspector, .fx-prop-table, .fx-subfold) { --fx-row-h: 24px; --fx-control-h: 22px; }
+.fx-inspector .fx-prop-row > dd { padding: 1px 4px; }
+:is(.fx-inspector, .fx-prop-table) :is(.fx-num, .fx-select, .fx-search, .fx-inspect-edit:not([type=checkbox]), .fx-inspect-button) { height: var(--fx-control-h); }
 .fx-inspect-section { margin: 0 calc(-1 * var(--s2u-space-3)); }
 .fx-inspect-section:first-of-type { border-top: 1px solid var(--fx-edge); }
 .fx-inspect-section:has(> .fx-inspect-data[hidden]) { display: none; }
@@ -1822,7 +1879,7 @@ body.is-matching .fx-legend { display: none; }
 .fx-help-cols[hidden] { display: none; }
 /* The card's switch (Editor, Walk / Play): one joined pair, the shown one gold. */
 .fx-help-switch { display: inline-flex; align-self: center; border: 1px solid var(--fx-edge); border-radius: var(--fx-radius); overflow: hidden; }
-.fx-help-switch > button { height: 26px; padding: 0 var(--s2u-space-3); color: var(--fx-dim); background: transparent; border: 0; font: var(--fx-type-control); cursor: pointer; }
+.fx-help-switch > button { height: var(--fx-control-h); padding: 0 var(--s2u-space-3); color: var(--fx-dim); background: transparent; border: 0; font: var(--fx-type-control); cursor: pointer; }
 .fx-help-switch > button + button { border-left: 1px solid var(--fx-edge); }
 .fx-help-switch > button:hover { color: var(--fx-text); background: var(--fx-hover); }
 .fx-help-switch > button.is-on { color: var(--fx-gold); background: var(--fx-selected); }
@@ -1961,7 +2018,7 @@ body.is-matching .fx-legend { display: none; }
   gap: 6px;
   padding: 0 var(--s2u-space-2);
   box-sizing: border-box;
-  background: linear-gradient(var(--fx-panel), var(--fx-bar));
+  background: var(--fx-bar);   /* flat (the owner, 2026-12-01: "less web 2.0") */
   border-bottom: 1px solid var(--fx-edge);
   z-index: var(--fx-z-bar);
   overflow-x: auto;
@@ -2017,7 +2074,11 @@ body.is-matching .fx-legend { display: none; }
 /* The light rig's rows: the label, then its widgets in a line as they were. */
 .fx-prop-row { font: var(--fx-type-control); }
 .fx-prop-label { grid-column: 1; color: var(--fx-dim); }
-.fx-prop-value { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.fx-prop-value { grid-column: 2 / -1; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+/* Every parameter on one line (the owner, 2026-12-01: "don't make any parameter wrap. everything should be a single row"):
+   a field or a list gives way where the row is tight; a word, a swatch, a box and a button keep their size. */
+.fx-prop-value > :is(.fx-num, .fx-select, .fx-search, input[type="number"], input[type="text"], select) { flex: 1 1 0; min-width: 28px; width: auto; }
+.fx-prop-value > :is(.fx-dim, span, label, button, input[type="color"], input[type="checkbox"]) { flex: none; }
 /* A setting's row: its label, its control, its readout (or its reset) at the end; a row's further controls under the
    first, in the control's column. Outside a table, the same columns on the row alone. */
 .fx-setting { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; }
@@ -2059,8 +2120,8 @@ body.is-matching .fx-legend { display: none; }
 .fx-prop-table, :is(.fx-dock, .fx-workbench) .fx-panel > .fx-section.fx-prop-table { row-gap: 6px; }
 .fx-fields { gap: 6px; }
 /* The controls in a property row: the stepper's height. */
-.fx-prop-value .fx-select, .fx-setting > .fx-select, .fx-inspect-data .fx-select, .fx-inspect-data .fx-inspect-button { height: 26px; }
-.fx-light-rig__colour { height: 26px; }
+.fx-prop-value .fx-select, .fx-setting > .fx-select, .fx-inspect-data .fx-select, .fx-inspect-data .fx-inspect-button { height: var(--fx-control-h); }
+.fx-light-rig__colour { height: var(--fx-control-h); }
 /* The layout's name: shown, not typed (Saves' Save as names it). */
 .fx-top .fx-name[readonly] { cursor: default; background: transparent; border-color: transparent; text-overflow: ellipsis; }
 .fx-top .fx-name[readonly]:focus { outline: none; }
@@ -2080,6 +2141,33 @@ body.is-matching .fx-legend { display: none; }
 .fx-asset-tab { display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: 12px; padding: 3px 8px; border-radius: var(--fx-radius); border: 1px solid var(--fx-line, rgba(255,255,255,0.15)); background: transparent; color: inherit; cursor: pointer; }
 .fx-asset-tab:hover { background: var(--fx-hover); }
 .fx-asset-tab.is-on { border-color: var(--fx-gold); color: var(--fx-gold); }
+/* The asset kinds in one row (the owner, 2026-12-02: "nicer and more compact ... it wraps too much"): Props, Objects (its
+   eight kinds in a menu), Sounds, Effects, Textures -- never wrapping; narrow, each its icon alone, its name its tooltip. */
+.fx-asset-kinds { position: relative; flex-wrap: nowrap; container: fx-asset-kinds / inline-size; }
+.fx-asset-kinds > .fx-asset-tab { flex: 0 1 auto; min-width: 0; height: var(--fx-control-h); padding: 0 7px; white-space: nowrap; }
+.fx-asset-kinds > .fx-asset-tab > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fx-asset-kinds > .fx-asset-tab .fx-ico, .fx-asset-kinds > .fx-asset-tab .fx-billboard-icon { flex: none; }
+.fx-asset-kinds > .fx-asset-tab:disabled { opacity: var(--fx-disabled); cursor: default; }
+.fx-asset-caret { flex: none; width: 0; height: 0; border: 4px solid transparent; border-top-color: currentColor; transform: translateY(2px); }
+.fx-asset-kind-menu {
+  position: absolute;
+  z-index: var(--fx-z-popup);
+  display: grid;
+  gap: 1px;
+  min-width: 170px;
+  padding: 4px;
+  background: var(--fx-panel);
+  border: 1px solid var(--fx-control-edge);
+  border-radius: var(--fx-radius);
+  box-shadow: var(--fx-lift);
+}
+.fx-asset-kind-menu[hidden] { display: none; }
+.fx-asset-kind-menu > .fx-asset-tab { justify-content: flex-start; height: var(--fx-control-h); padding: 0 8px; border-color: transparent; white-space: nowrap; }
+.fx-asset-kind-menu > .fx-asset-tab.is-on { border-color: transparent; background: var(--fx-selected); }
+@container fx-asset-kinds (max-width: 330px) {
+  .fx-asset-kinds > .fx-asset-tab > span { display: none; }
+  .fx-asset-kinds > .fx-asset-tab { padding: 0 6px; }
+}
 .fx-asset-tab .fx-ico { width: 14px; height: 14px; }
 .fx-asset-tab .fx-billboard-icon { transform: scale(0.85); }
 
@@ -2112,7 +2200,7 @@ body.is-matching .fx-legend { display: none; }
 .fx-dg-column > .fx-dg-sash { height: 4px; cursor: row-resize; }
 .fx-dg-sash:hover, .fx-dg-sash.is-resizing { background: var(--fx-gold); }
 .fx-dg-group { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--fx-panel); }
-.fx-dg-tabs { display: flex; flex: none; align-items: flex-end; gap: 1px; min-height: 30px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; background: var(--fx-panel-2); border-bottom: 1px solid var(--fx-edge); }
+.fx-dg-tabs { display: flex; flex: none; align-items: flex-end; gap: 1px; min-height: var(--fx-row-h); overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; background: var(--fx-panel-2); border-bottom: 1px solid var(--fx-edge); }
 .fx-dg-tab {
   display: inline-flex; flex: none; align-items: center; gap: 6px; height: 29px; padding: 0 10px; border: 0; border-radius: 0;
   color: var(--fx-text); opacity: 0.75; background: transparent; font: var(--fx-type-control); white-space: nowrap; cursor: grab; touch-action: none;
@@ -2123,19 +2211,19 @@ body.is-matching .fx-legend { display: none; }
    a face a step off the strip's, the chosen one joined to its body below (no bottom edge, the panel's colour). */
 .fx-dg-tabs { gap: 2px; padding: 3px 3px 0; }
 .fx-dg-tab {
-  height: 26px; opacity: 0.88; border: 1px solid color-mix(in srgb, var(--fx-edge) 70%, var(--fx-text) 30%); border-bottom: 0;
+  height: var(--fx-control-h); opacity: 0.88; border: 1px solid color-mix(in srgb, var(--fx-edge) 70%, var(--fx-text) 30%); border-bottom: 0;
   border-radius: var(--fx-radius) var(--fx-radius) 0 0; background: color-mix(in srgb, var(--fx-panel-2) 70%, var(--fx-panel) 30%);
 }
-.fx-dg-tab[aria-selected="true"] { border-color: color-mix(in srgb, var(--fx-gold) 45%, var(--fx-edge)); margin-bottom: -1px; height: 31px; }
+.fx-dg-tab[aria-selected="true"] { border-color: color-mix(in srgb, var(--fx-gold) 45%, var(--fx-edge)); margin-bottom: -1px; height: calc(var(--fx-tab-h) + 1px); }
 /* A little larger and roomier (the owner, 2026-11-11: "a bit large and ... more room to breathe, not too large"): 13 px
    words (the body's), wider padding, a taller tab and strip. */
-.fx-dg-tabs { min-height: 34px; }
-.fx-dg-tab { height: 30px; gap: 7px; padding: 0 14px; font: var(--fx-type-body); letter-spacing: 0.02em; }
+.fx-dg-tabs { min-height: calc(var(--fx-tab-h) + 4px); }
+.fx-dg-tab { height: var(--fx-tab-h); gap: 6px; padding: 0 10px; font: var(--fx-type-body); letter-spacing: 0.02em; }
 .fx-dg-tab-icon > .fx-ico { width: 15px; height: 15px; }
 /* The toolbar's menu bar (File, Edit, Window): flat titles; an open menu's list stands in the body, under its title. */
-.fx-menubar { display: flex; align-items: center; gap: 0; height: 30px; padding-right: 6px; border-right: 1px solid var(--fx-edge); }
+.fx-menubar { display: flex; align-items: center; gap: 0; height: calc(var(--fx-tool-h) + 2px); padding-right: 6px; border-right: 1px solid var(--fx-edge); }
 .fx-menubar-menu { position: relative; }
-.fx-menubar-title { display: flex; align-items: center; height: 26px; padding: 0 9px; border-radius: var(--fx-radius); color: var(--fx-text); font: var(--fx-type-control); cursor: pointer; list-style: none; user-select: none; }
+.fx-menubar-title { display: flex; align-items: center; height: var(--fx-control-h); padding: 0 9px; border-radius: var(--fx-radius); color: var(--fx-text); font: var(--fx-type-control); cursor: pointer; list-style: none; user-select: none; }
 .fx-menubar-title::-webkit-details-marker { display: none; }
 .fx-menubar-title:hover, .fx-menubar-menu[open] > .fx-menubar-title { background: var(--fx-hover); color: var(--fx-gold); }
 .fx-menubar-menu:not([open]) > .fx-menubar-list { display: none; }
@@ -2246,7 +2334,7 @@ body.fx-dg-dragging .fx-dg-edges.is-quiet { display: none; }
 /* Among the view's own menus at its top-left: its list opens rightward, under it. */
 .fx-split-menu--left > .fx-split-list { left: 0; right: auto; }
 .fx-split-row {
-  display: flex; align-items: center; gap: var(--s2u-space-2); min-height: 30px; padding: 0 var(--s2u-space-2);
+  display: flex; align-items: center; gap: var(--s2u-space-2); min-height: var(--fx-row-h); padding: 0 var(--s2u-space-2);
   color: var(--fx-text); background: transparent; border: 0; border-radius: var(--fx-radius); font: var(--fx-type-control);
   text-align: left; cursor: pointer;
 }
@@ -2262,7 +2350,7 @@ body.fx-dg-dragging .fx-dg-edges.is-quiet { display: none; }
 .fx-split-view[hidden] { display: none; }
 .fx-split-view.is-active { pointer-events: none; border-color: color-mix(in srgb, var(--fx-gold) 55%, transparent); }
 .fx-split-name {
-  position: absolute; top: var(--s2u-space-2); left: 10px; display: flex; align-items: center; height: 28px; padding: 0 var(--s2u-space-3);
+  position: absolute; top: var(--s2u-space-2); left: 10px; display: flex; align-items: center; height: var(--fx-tool-h); padding: 0 var(--s2u-space-3);
   color: var(--fx-text); background: var(--fx-veil); border: 1px solid var(--fx-edge); border-radius: var(--fx-radius);
   font: var(--fx-type-control); pointer-events: none;
 }
@@ -2509,7 +2597,7 @@ body.forge-page option[value="*custom"]:is(:hover, :focus-visible) { color: var(
 .fx-sg-view.is-on { color: var(--fx-on-accent); background: var(--fx-gold); }
 /* The Map panel's Script row: the map script's button and its count. */
 .fx-map-script-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 8px; }
-.fx-map-script-open { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; }
+.fx-map-script-open { display: inline-flex; align-items: center; gap: 6px; height: var(--fx-control-h); padding: 0 10px; }
 .fx-map-script-open .fx-ico { width: 14px; height: 14px; }
 .fx-map-script-count { font-size: 11px; }
 
@@ -2627,8 +2715,8 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 .fx-tools-row.is-navigation > .fx-mode-section { display: none; }
 /* The editor mode picker (Object, Modelling) and the toolbar groups each mode shows: the other mode's hidden. */
 .fx-top .fx-group[hidden] { display: none; }
-.fx-top .fx-edit-mode { height: 28px; flex: none; min-width: 9.5em; }
-.fx-geo-texture { max-width: 200px; height: 28px; flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.fx-top .fx-edit-mode { height: var(--fx-tool-h); flex: none; min-width: 9.5em; }
+.fx-geo-texture { max-width: 200px; height: var(--fx-tool-h); flex: none; display: inline-flex; align-items: center; gap: 6px; }
 /* The Texture button's swatch and name (the texture chosen in the asset browser's Textures). */
 .fx-geo-texture-swatch { width: 18px; height: 18px; border-radius: 2px; flex: none; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.35); }
 .fx-geo-texture-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2777,16 +2865,16 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 .fx-texture-modify { display: grid; gap: 8px; }
 .fx-texture-row { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 6px; align-items: center; }
 .fx-texture-buttons { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.fx-texture-btn { height: 26px; min-width: 30px; padding: 0 8px; justify-content: center; background: var(--fx-bg); border: 1px solid var(--fx-control-edge); }
+.fx-texture-btn { height: var(--fx-control-h); min-width: 30px; padding: 0 8px; justify-content: center; background: var(--fx-bg); border: 1px solid var(--fx-control-edge); }
 .fx-texture-btn:hover:not(:disabled) { border-color: var(--fx-gold); }
 .fx-texture-repeat-field { display: inline-flex; align-items: center; gap: 4px; font: var(--fx-type-caption); color: var(--fx-dim); }
-.fx-texture-repeat { width: 54px; height: 26px; }
+.fx-texture-repeat { width: 54px; height: var(--fx-control-h); }
 .fx-texture-treat-row { margin-top: 2px; }
 /* Texture State's Units and its warning (`./panels/textureInspector`): on the field rows' columns, the warning a quiet line. */
 /* Texture and Units as the Inspector's property rows (a Door's model): the control the value column's whole width, the
    asset browser button at its end. */
 .fx-texture-wide { grid-column: 2 / -1; display: flex; align-items: center; gap: 4px; min-width: 0; }
-.fx-texture-wide > .fx-inspect-edit { flex: 1 1 auto; min-width: 0; height: 26px; }
+.fx-texture-wide > .fx-inspect-edit { flex: 1 1 auto; min-width: 0; height: var(--fx-control-h); }
 .fx-texture-current { display: flex; align-items: center; gap: 6px; text-align: left; cursor: pointer; overflow: hidden; }
 .fx-texture-current:disabled { cursor: default; }
 .fx-texture-current > .fx-geo-texture-swatch { width: 16px; height: 16px; }
@@ -2849,7 +2937,7 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 .fx-prefs-ask { display: inline-flex; gap: var(--s2u-space-2); margin-left: auto; }
 .fx-prefs-list { flex: 1 1 auto; overflow-y: auto; min-height: 120px; padding-right: 4px; }
 .fx-prefs-group { margin: var(--s2u-space-3) 0 4px; font: var(--fx-type-body); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fx-dim); }
-.fx-prefs-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 28px; align-items: start; gap: var(--s2u-space-2); padding: 5px 4px; border-bottom: 1px solid var(--fx-divider); }
+.fx-prefs-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 28px; align-items: start; gap: var(--s2u-space-2); padding: 5px 4px; border-bottom: 1px solid var(--fx-row-rule); }
 .fx-prefs-row.is-custom .fx-prefs-name::after { content: ' \2022'; color: var(--fx-gold); }
 .fx-prefs-row.has-clash { background: color-mix(in srgb, var(--fx-danger) 8%, transparent); }
 .fx-prefs-row.is-fixed { opacity: 0.6; grid-template-columns: minmax(0, 1fr) auto; }
@@ -2875,7 +2963,7 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 /* Geometry mode's Surface section (`./panels/surfaceInspector`, the Collision layer): a caption and its control a row. */
 .fx-surfprops-rows { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 6px; align-items: center; }
 .fx-surfprops-row { display: contents; }
-.fx-surfprops-row > .fx-select { min-width: 0; width: 100%; box-sizing: border-box; height: 26px; }
+.fx-surfprops-row > .fx-select { min-width: 0; width: 100%; box-sizing: border-box; height: var(--fx-control-h); }
 .fx-surfprops-note { margin: 8px 0 0; }
 .fx-surfprops-note[hidden] { display: none; }
 .fx-surfprops-area { display: flex; gap: 0; }
@@ -2884,10 +2972,10 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
    section, in the accent's outline, the tabs beside it its values. */
 .fx-geo-prop { display: inline-flex; align-items: center; gap: 6px; margin-right: 6px; }
 .fx-geo-prop-word { font: var(--fx-type-caption); letter-spacing: 0.06em; text-transform: uppercase; color: var(--fx-gold); }
-.fx-geo-prop-select { height: 26px; min-width: 112px; border-color: var(--fx-gold); color: var(--fx-text); font-weight: 600; }
+.fx-geo-prop-select { height: var(--fx-control-h); min-width: 112px; border-color: var(--fx-gold); color: var(--fx-text); font-weight: 600; }
 .fx-geo-material { display: inline-flex; align-items: center; gap: 6px; }
 .fx-geo-material[hidden] { display: none; }
-.fx-geo-material > .fx-select { height: 26px; max-width: 180px; }
+.fx-geo-material > .fx-select { height: var(--fx-control-h); max-width: 180px; }
 
 /* The quick hide's line (`./page` `quickHideLine`; the owner, 2026-11-24: "on the bottom left of the viewport, make it
    bigger and more visible"): last in the lower left's legend stack; gold and dashed with its own mark, never the visibility
@@ -2927,9 +3015,9 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
   grid-template-columns: var(--fx-prop-label-w) repeat(3, minmax(0, 1fr)) 22px;
   align-items: center;
   column-gap: 4px;
-  min-height: 30px;
+  min-height: var(--fx-row-h);
   padding-right: 4px;
-  border-bottom: 1px solid var(--fx-divider);
+  border-bottom: 1px solid var(--fx-row-rule);
 }
 .fx-inspector .fx-field-row[hidden] { display: none; }
 .fx-inspect-data { display: block; margin: 0; padding: 0; }
@@ -2937,8 +3025,8 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
   display: grid;
   grid-template-columns: var(--fx-prop-label-w) minmax(0, 1fr);
   align-items: stretch;
-  min-height: 30px;
-  border-bottom: 1px solid var(--fx-divider);
+  min-height: var(--fx-row-h);
+  border-bottom: 1px solid var(--fx-row-rule);
 }
 /* The name column: the row's full height, its divider on its right, the words in the body face. */
 .fx-inspector .fx-field-row > .fx-field-caption, .fx-prop-row > dt {
@@ -2947,7 +3035,7 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
   align-items: center;
   min-width: 0;
   padding: 0 var(--s2u-space-2) 0 var(--s2u-space-3);
-  border-right: 1px solid var(--fx-divider);
+  border-right: 1px solid var(--fx-col-rule);
   font: var(--fx-type-body);
   color: var(--fx-text);
   overflow: hidden;
@@ -2956,7 +3044,7 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 .fx-prop-row > dd { display: flex; align-items: center; min-width: 0; margin: 0; padding: 2px 6px; }
 :where(.fx-inspector .fx-fields > .fx-field-row:nth-child(even of :not([hidden]))),
 :where(.fx-inspect-data > .fx-prop-row:nth-child(even)) {
-  background: var(--fx-stripe);
+  background: var(--fx-row-stripe);
 }
 /* No hover fill on a striped row (the owner, 2026-11-25: "don't add any hover/highlight effect for anywhere we are using
    alternative row coloring"): the Inspector's, Map Settings', the light rig's and the Surface's rows stay as drawn. */
@@ -2982,7 +3070,7 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
   box-shadow: 0 0 0 1px var(--fx-gold);
 }
 .fx-assets[data-view="grid"] .fx-asset-pick { gap: 4px; padding: 4px; }
-.fx-assets[data-view="grid"] .fx-asset-thumbnail { border-radius: var(--fx-radius); transition: filter var(--s2u-dur-fast) var(--s2u-ease); }
+.fx-assets[data-view="grid"] .fx-asset-thumbnail { border-radius: 0; transition: filter var(--s2u-dur-fast) var(--s2u-ease); }
 .fx-assets[data-view="grid"] > li[data-asset]:hover .fx-asset-thumbnail { filter: brightness(1.08); }
 .fx-assets[data-view="grid"] .fx-asset-card-copy { gap: 0; padding: 0 2px 2px; }
 .fx-assets[data-view="grid"] .fx-asset-name { font: var(--fx-type-body); font-size: 12px; line-height: 16px; color: var(--fx-text); }
@@ -3006,10 +3094,10 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 }
 .fx-prop-table > :is(.fx-prop-row, .fx-setting, .fx-toggle),
 .fx-prop-table > :is(.fx-setting-nums, .fx-light-rig__slot) > .fx-setting {
-  min-height: 30px;
-  padding: 2px 6px 2px 0;
-  border-bottom: 1px solid var(--fx-divider);
-  row-gap: 4px;
+  min-height: var(--fx-row-h);
+  padding: 1px 4px 1px 0;
+  border-bottom: 1px solid var(--fx-row-rule);
+  row-gap: 2px;
 }
 .fx-prop-table > :first-child { border-top: 1px solid var(--fx-divider); }
 .fx-prop-table .fx-prop-label,
@@ -3020,7 +3108,7 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
   align-items: center;
   min-width: 0;
   padding: 0 var(--s2u-space-2) 0 var(--s2u-space-3);
-  border-right: 1px solid var(--fx-divider);
+  border-right: 1px solid var(--fx-col-rule);
   font: var(--fx-type-body);
   color: var(--fx-text);
   overflow: hidden;
@@ -3030,12 +3118,12 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 .fx-prop-table .fx-setting > .fx-setting-head > span:first-child { grid-row: 1 / span 2; }
 :where(.fx-prop-table > :is(.fx-prop-row, .fx-setting, .fx-toggle):nth-child(even of :is(.fx-prop-row, .fx-setting, .fx-toggle):not([hidden]))),
 :where(.fx-prop-table > :is(.fx-setting-nums, .fx-light-rig__slot) > .fx-setting:nth-child(even)) {
-  background: var(--fx-stripe);
+  background: var(--fx-row-stripe);
 }
 .fx-prop-table > .fx-setting-note, .fx-prop-table .fx-setting > .fx-setting-note {
   margin: 0;
   padding: 4px var(--s2u-space-3);
-  border-bottom: 1px solid var(--fx-divider);
+  border-bottom: 1px solid var(--fx-row-rule);
 }
 
 /* Foldable sub-sections inside a panel's section (the owner, 2026-11-25: "you can add foldable sub sections for
@@ -3066,9 +3154,9 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
   grid-template-columns: var(--fx-prop-label-w, 38%) minmax(0, 1fr);
   align-items: center;
   column-gap: 6px;
-  min-height: 30px;
+  min-height: var(--fx-row-h);
   padding-right: 6px;
-  border-bottom: 1px solid var(--fx-divider);
+  border-bottom: 1px solid var(--fx-row-rule);
 }
 .fx-inspector .fx-texture-section .fx-field-row { grid-template-columns: var(--fx-prop-label-w, 38%) repeat(2, minmax(0, 1fr)); }
 .fx-surfprops-row > .fx-field-caption, .fx-inspector .fx-texture-section .fx-field-row > .fx-field-caption {
@@ -3077,13 +3165,13 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
   align-items: center;
   min-width: 0;
   padding: 0 var(--s2u-space-2) 0 var(--s2u-space-3);
-  border-right: 1px solid var(--fx-divider);
+  border-right: 1px solid var(--fx-col-rule);
   font: var(--fx-type-body);
   color: var(--fx-text);
 }
 :where(.fx-surfprops-rows > .fx-surfprops-row:nth-child(even of :not([hidden]))),
 :where(.fx-inspector .fx-texture-section .fx-fields > .fx-field-row:nth-child(even of :not([hidden]))) {
-  background: var(--fx-stripe);
+  background: var(--fx-row-stripe);
 }
 .fx-surfprops-row > .fx-toggle { justify-self: start; }
 .fx-surfprops-row[hidden] { display: none; }
@@ -3106,8 +3194,7 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 .fx-subfold > .fx-prop-table { margin-bottom: var(--s2u-space-2); }
 .fx-subfold .fx-prop-row { grid-template-columns: subgrid; }
 .fx-subfold .fx-prop-value { flex-wrap: nowrap; gap: 6px; min-width: 0; padding: 2px 0; }
-.fx-subfold .fx-prop-row.fx-prop-wrap .fx-prop-value { flex-wrap: wrap; }
-.fx-subfold .fx-prop-value > :is(.fx-select, .fx-search, .fx-num, .fx-chip, .fx-tool) { height: 26px; box-sizing: border-box; }
+.fx-subfold .fx-prop-value > :is(.fx-select, .fx-search, .fx-num, .fx-chip, .fx-tool) { height: var(--fx-control-h); box-sizing: border-box; }
 .fx-subfold .fx-prop-value > :is(.fx-search) { flex: 1 1 auto; min-width: 0; }
 .fx-subfold .fx-prop-value > .fx-range { flex: 1 1 auto; min-width: 40px; }
 .fx-subfold .fx-prop-value > .fx-prop-num, .fx-subfold .fx-prop-value > .fx-light-rig__num { flex: none; width: 58px; }
@@ -3117,7 +3204,7 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 /* A group's name inside a table (the ARMORY lists' Rifles, Pistols...): a quiet row of its own, full width. */
 .fx-prop-table > .fx-prop-group {
   grid-column: 1 / -1; display: flex; align-items: center; min-height: 24px; padding: 0 var(--s2u-space-3);
-  font: var(--fx-type-caption); color: var(--fx-dim); border-bottom: 1px solid var(--fx-divider);
+  font: var(--fx-type-caption); color: var(--fx-dim); border-bottom: 1px solid var(--fx-row-rule);   /* as a row's (2026-12-02) */
 }
 /* A page row put into a slot (the layout's Day / night, its Fog distance): laid as the table's own rows. */
 .fx-prop-table > .fx-light-rig__slot { display: contents; }
@@ -3129,10 +3216,10 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 .fx-subfold > .fx-prop-table > :first-child { border-top: 0; }
 .fx-subfold .fx-prop-table > :is(.fx-prop-row, .fx-setting, .fx-toggle),
 .fx-subfold .fx-prop-table > .fx-light-rig__slot > .fx-prop-row {
-  box-sizing: border-box; min-height: 33px; padding: 0 6px 0 0; row-gap: 0; align-items: center;
+  box-sizing: border-box; min-height: var(--fx-row-h); padding: 1px 4px 1px 0; row-gap: 0; align-items: center;
 }
 .fx-subfold .fx-prop-value { padding: 0; }
-.fx-subfold .fx-prop-value > :is(.fx-light-rig__num, .fx-light-rig__colour, .fx-setting-num) { height: 26px; box-sizing: border-box; }
+.fx-subfold .fx-prop-value > :is(.fx-light-rig__num, .fx-light-rig__colour, .fx-setting-num) { height: var(--fx-control-h); box-sizing: border-box; }
 .fx-subfold .fx-prop-value > .fx-light-rig__colour { width: 32px; padding: 0 2px; }
 /* The light rig's number boxes, each named in full just before it on the row (a word, then its box; a little more room before the next word). */
 .fx-light-rig__named .fx-prop-value > .fx-dim { flex: none; font: var(--fx-type-caption); white-space: nowrap; }
@@ -3162,7 +3249,7 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
   background: color-mix(in srgb, var(--fx-panel-2) 35%, transparent);
   overflow: hidden;
 }
-.fx-subfold > summary { min-height: 30px; padding: 0 8px 0 10px; box-sizing: border-box; }
+.fx-subfold > summary { min-height: var(--fx-row-h); padding: 0 8px 0 10px; box-sizing: border-box; }
 .fx-subfold[open] > summary { border-bottom: 1px solid var(--fx-divider); }
 .fx-subfold > .fx-prop-table { margin: 0; border-top: 0; }
 .fx-subfold > .fx-prop-table > :last-child { border-bottom: 0; }
@@ -3191,7 +3278,7 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 /* A group's Preset and Reset at its heading's end (the owner, 2026-11-25: "for each group ... add a preset and reset
    button"): side by side, one chip height, centred on the bar; a Reset with nothing to put back dims. */
 .fx-subfold > summary > .fx-subfold-actions { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
-.fx-subfold > summary > .fx-subfold-actions > .fx-own { flex: none; height: 22px; margin: 0; }
+.fx-subfold > summary > .fx-subfold-actions > .fx-own { flex: none; height: 20px; margin: 0; }
 /* A reverb zone's depth percent: its whole "100%" always shown (the owner, 2026-11-25: "fix these numbers so they are not
    clipped"); the ease-in's words beside its field, in the label ink. */
 .fx-subfold .fx-prop-value .fx-prop-readout.fx-prop-readout--pct { flex: none; width: 4.5ch; min-width: 4.5ch; max-width: none; overflow: visible; text-overflow: clip; }
@@ -3222,8 +3309,12 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 /* The headings set apart from the striped rows (the owner, 2026-11-25): every section -- each dock panel's title (Rules,
    Starter experiences ...), each fold (the Inspector's Transform, Properties) and each settings group (below) -- on the
    accent fill (`--fx-header`). */
-:is(.fx-panel, .fx-fold) > summary { background: var(--fx-header); color: var(--fx-text-strong); }
-:is(.fx-panel, .fx-fold) > summary:hover { background: var(--fx-header-hover); }
+:is(.fx-panel, .fx-fold) > summary { background: var(--fx-heading-band); color: var(--fx-text-strong); }
+/* No accent fill and no hover change on a heading (the owner, 2026-12-02: "remove the header hover color and non hover
+   color"); then set apart from the stripes again (the owner, 2026-12-02: "the section headers ... blend in too much with
+   the alternative rows"): a band one step below the panel (`--fx-heading-band`, the stripes being a step of ink above
+   it), the same under the pointer. */
+:is(.fx-panel, .fx-fold) > summary:hover { background: var(--fx-heading-band); }
 /* No sub-sections (the owner, 2026-11-25: "don't have any sub header/section concepts. just make all the sub sections a top
    level section similar to map settings ... remove the top level map settings section, and make each sub section a normal
    section"): every group (Map, Characters, Lighting ... the light rig's, the Surface's) drawn as a section is -- the whole
@@ -3240,16 +3331,17 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 }
 .fx-subfold.fx-subfold > summary {
   display: flex; align-items: center; gap: 0;
-  min-height: 0;
-  padding: 9px 10px;
+  box-sizing: border-box;
+  min-height: 26px;
+  padding: 2px 8px;
   font: var(--fx-type-caption);
   font-weight: inherit;
   text-transform: uppercase;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.1em;
   color: var(--fx-text-strong);
-  background: var(--fx-header);
+  background: var(--fx-heading-band);
 }
-.fx-subfold.fx-subfold > summary:hover { background: var(--fx-header-hover); color: var(--fx-text-strong); }
+.fx-subfold.fx-subfold > summary:hover { background: var(--fx-heading-band); color: var(--fx-text-strong); }
 .fx-subfold.fx-subfold[open] > summary { border-bottom: 1px solid var(--fx-divider); }
 .fx-subfold.fx-subfold > summary::before {
   content: '';
@@ -3286,10 +3378,10 @@ body.forge-page .agent-panel :is(.agent-panel__code, .agent-panel__field, .agent
    it reads in every theme. */
 .fx-uv-editor { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .fx-uv-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--fx-divider); }
-.fx-uv-btn { height: 26px; }
+.fx-uv-btn { height: var(--fx-control-h); }
 .fx-uv-field { display: inline-flex; align-items: center; gap: 6px; }
 .fx-uv-field .fx-dim { font: var(--fx-type-caption); }
-.fx-uv-snap { height: 26px; }
+.fx-uv-snap { height: var(--fx-control-h); }
 .fx-uv-toggle { display: inline-flex; align-items: center; gap: 6px; }
 .fx-uv-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; background: var(--fx-bg); }
 .fx-uv-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: none; outline: none; }
@@ -3348,3 +3440,12 @@ body.fx-dg-popout-page { margin: 0; height: 100vh; overflow: hidden; background:
 .fx-scatter-name { display: none; }
 .fx-scatter-chip-x { position: absolute; top: 2px; right: 2px; display: inline-grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: var(--fx-radius); background: color-mix(in srgb, var(--fx-panel) 80%, transparent); color: var(--fx-dim); font-size: 10px; cursor: pointer; }
 .fx-scatter-chip-x:hover { color: var(--fx-gold); background: var(--fx-hover); }
+
+/* One line in a narrow dock (the owner, 2026-12-01: "fix this weirdness" -- a Lighting row wider than the dock scrolled the
+   whole panel sideways, its names out of sight and its numbers cut): a row never wider than its column (the value clips,
+   above), a light's three numbers sharing the room left (never under 40 px, so a value reads), and its words giving way
+   last, shortened with an ellipsis only where the dock is narrower still (each box's tooltip names it). */
+.fx-light-rig__named .fx-prop-value { gap: 4px; }
+.fx-light-rig__named .fx-prop-value > .fx-light-rig__num { flex: 1 1 0; min-width: 40px; width: auto; padding: 0 4px; }
+.fx-light-rig__named .fx-prop-value > .fx-dim { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fx-light-rig__named .fx-prop-value > .fx-dim:not(:first-child) { margin-left: 4px; }

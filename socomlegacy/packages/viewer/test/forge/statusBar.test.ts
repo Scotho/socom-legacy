@@ -186,7 +186,9 @@ describe('the mounted Forge\'s status bar (FUI-4)', () => {
     expect(chipWord('issues')).toBe('Not checked');
     expect(chipWord('lobby'), 'no lobby, no lobby chip').toBeNull();
     expect(document.querySelector('.fx-loading-bar')!.getAttribute('role')).toBe('progressbar');
-    expect(document.querySelector('.fx-outliner')!.textContent, 'the empty state names the next step').toMatch(/Nothing placed yet.+(click|spawn)/i);   // his words (PR #5): 'click an asset or an object button to spawn it'
+    // The empty state says nothing (the owner, 2026-12-02: "remove this text from the outliner. keep it clean"); its blank row stays the drop target.
+    expect(document.querySelector('.fx-outliner')!.textContent).not.toMatch(/Nothing placed yet/i);
+    expect(document.querySelector('.fx-outliner li.fx-empty[data-user-empty]')).not.toBeNull();
 
     expect(await api.execute('spawn.place', { team: 'A', at: [0, 80, 0] }, api.read().revision)).toMatchObject({ ok: true });
     expect(chipWord('save')).toBe('Saving…');

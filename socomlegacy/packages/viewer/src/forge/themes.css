@@ -7,48 +7,63 @@
  * gain one the launcher and the game's screens would read. Nothing outside the Forge's chrome changes: the `--s2u-*`
  * tokens the match's HUD and the menus read are untouched, and so are the placed things' hues (teams, sides, axes).
  */
-body.forge-page[data-forge-theme="dark"], .fx-theme-swatch[data-theme="dark"] {
-  /* surfaces, darkest to lit: a graphite ladder, a breath of blue in the darks so the accent sits in it */
-  --fx-deep: #0c0d10;
-  --fx-bg: #111216;
-  --fx-bar: #16171b;
-  --fx-panel: #1a1b20;
-  --fx-panel-2: #212228;
-  --fx-hover: #2a2c33;
-  --fx-selected: #1d2b45;
-  --fx-veil: #111216d9;
-  --fx-veil-strong: #111216f5;
-  --fx-scrim: #05060899;
-  /* ink: three steps, the dim one at 4.6:1 on the panel */
-  --fx-text: #d4d7de;
-  --fx-text-strong: #f3f4f6;
-  --fx-dim: #8b909b;
-  /* the accent: one blue where the SOCOM theme has gold -- the selection, the active tab, a hovered edge, a primary */
-  --fx-gold: #5d9bff;
-  --fx-gold-hi: #8ab7ff;
-  --fx-on-accent: #07111f;
-  /* edges: a hairline between regions, a quiet one round a control, a brighter one under the pointer */
-  --fx-divider: #26282e;
-  --fx-control-edge: #2c2e35;
-  --fx-edge: var(--fx-divider);
-  --fx-edge-hi: #3d4049;
-  --fx-scroll-thumb: #3a3d45;
-  /* states keep their meaning; the danger red a touch softer on graphite */
-  --fx-danger: #ff6b63;
-  --fx-focus: #5d9bff;
-  --fx-axis-shadow: #000000a6;
-  --fx-checker-light: #5a5e68;
-  --fx-checker-dark: #34363d;
-  /* type: the system's UI face (Segoe UI, SF, Roboto) for the editor's own roles; the readouts keep their mono */
+/*
+ * Every theme alike but its colours (the owner, 2026-12-02: "make the socom theme the same as the others, it should just
+ * be the different colors"): one UI face and its four roles, one corner, one lift drawn in each theme's own scrim and ink.
+ * The blocks below set colours alone; the chrome rules after them hold for every theme, SOCOM's included.
+ */
+body.forge-page, .fx-theme-swatch {
+  /* One type for every theme, SOCOM's too (the owner, 2026-12-02: "all themes should share the same underlying font
+     style/boldness"): the UI face and its five roles' weights and sizes; a theme changes colours only. */
   --fx-font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --fx-type-title: 600 14px/20px var(--fx-font-ui);
   --fx-type-body: 400 13px/18px var(--fx-font-ui);
   --fx-type-control: 500 12px/16px var(--fx-font-ui);
   --fx-type-caption: 600 11px/16px var(--fx-font-ui);
-  /* shape: softer corners and a deeper, quieter lift */
-  --fx-radius: 6px;
-  --fx-lift: 0 12px 32px #00000080, 0 1px 0 #ffffff08 inset;
-  --fx-ico-quiet: #aeb2bb;
+  --fx-radius: 3px;
+  --fx-lift: 0 6px 18px var(--fx-scrim), 0 0 0 1px color-mix(in srgb, var(--fx-text) 6%, transparent);
+}
+
+body.forge-page:is([data-forge-theme="dark"], [data-forge-theme="dark-blue"]), .fx-theme-swatch:is([data-theme="dark"], [data-theme="dark-blue"]) {
+  /* surfaces, darkest to lit: a dark neutral-grey ladder (the owner, 2026-12-02: "instead of the panels and background
+     being black, make it a more dark gray, but make the input boxes black"; then "a bit darker gray"; was near black, 2026-12-01), the faintest
+     cool cast so the accent sits in it */
+  --fx-deep: #131315;
+  --fx-bg: #18181a;
+  --fx-bar: #212124;
+  --fx-panel: #1e1e21;
+  --fx-panel-2: #26262a;
+  --fx-hover: #2f2f34;
+  --fx-selected: #2e2547;
+  --fx-veil: #18181ad9;
+  --fx-veil-strong: #18181af5;
+  --fx-scrim: #00000099;
+  /* a field's face black, sunk into the grey panel */
+  --fx-field: #09090a;
+  /* ink: three steps, the dim one at 6.2:1 on the panel */
+  --fx-text: #dadde2;
+  --fx-text-strong: #f2f3f5;
+  --fx-dim: #9aa0aa;
+  /* the accent: one violet where the SOCOM theme has gold -- the selection, the active tab, a hovered edge, a primary
+     (the owner, 2026-12-02: "try" violet; was blue #5b97f5, #86b3ff, on #050c18, focus #5d9bff, selected #213a62): a
+     hue no axis, side or warning uses */
+  --fx-gold: #9b7cf4;
+  --fx-gold-hi: #b9a2ff;
+  --fx-on-accent: #120a24;
+  /* edges: a hairline between regions, a plain one round a control, a brighter one under the pointer -- each visible
+     (the owner, 2026-12-02) */
+  --fx-divider: #333339;
+  --fx-control-edge: var(--fx-field);   /* no edge round a control: its face's own black (the owner, 2026-12-02) */
+  --fx-edge: var(--fx-divider);
+  --fx-edge-hi: #616169;
+  --fx-scroll-thumb: #4d4d55;
+  /* states keep their meaning; the danger red a touch softer on graphite */
+  --fx-danger: #ff6b63;
+  --fx-focus: #a587ff;
+  --fx-axis-shadow: #000000a6;
+  --fx-checker-light: #4c4f57;
+  --fx-checker-dark: #2b2c31;
+  --fx-ico-quiet: #bfc3cb;
   color-scheme: dark;
 }
 
@@ -65,66 +80,81 @@ body.forge-page[data-forge-theme="light"], .fx-theme-swatch[data-theme="light"] 
   --fx-bar: #cbcbcb;
   --fx-panel: #c2c2c2;
   --fx-panel-2: #d4d4d4;
-  --fx-hover: #b6b6b6;
-  --fx-selected: #a7bedf;
+  --fx-hover: #b0b0b0;
+  --fx-selected: #9cb9e6;
   --fx-veil: #c2c2c2d9;
   --fx-veil-strong: #c2c2c2f5;
   --fx-scrim: #00000059;
-  /* ink: near black, the dim one at 5.6:1 on the panel */
-  --fx-text: #1b1b1b;
+  /* fields pure white (the owner, 2026-12-02: "make the background style pure white"), on the mid-grey panels */
+  --fx-field: #ffffff;
+  /* a heading's band lighter than the panel here, the stripes being darker (the owner, 2026-12-02) */
+  --fx-heading-band: var(--fx-panel-2);
+  /* ink and edges darker for contrast (the owner, 2026-12-02: "make the light theme more contrasty. keep the mid
+     grays"): the text at 10.8:1 on the panel, the dim one at 7.1:1 */
+  --fx-text: #0e0e0e;
   --fx-text-strong: #000000;
-  --fx-dim: #474747;
-  --fx-gold: #3a72b0;
-  --fx-gold-hi: #2d5f99;
+  --fx-dim: #333333;
+  --fx-gold: #2560a8;
+  --fx-gold-hi: #1d4f8c;
   --fx-on-accent: #ffffff;
-  --fx-divider: #999999;
-  --fx-control-edge: #8e8e8e;
+  --fx-divider: #858585;
+  --fx-control-edge: #6e6e6e;
   --fx-edge: var(--fx-divider);
-  --fx-edge-hi: #666666;
-  --fx-scroll-thumb: #969696;
-  --fx-danger: #c0362c;
-  --fx-focus: #3a72b0;
+  --fx-edge-hi: #444444;
+  --fx-scroll-thumb: #7d7d7d;
+  --fx-danger: #b02a20;
+  --fx-focus: #2560a8;
   --fx-axis-shadow: #ffffffb3;
   --fx-checker-light: #e2e2e2;
   --fx-checker-dark: #b0b0b0;
-  --fx-font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --fx-type-title: 600 14px/20px var(--fx-font-ui);
-  --fx-type-body: 400 13px/18px var(--fx-font-ui);
-  --fx-type-control: 500 12px/16px var(--fx-font-ui);
-  --fx-type-caption: 600 11px/16px var(--fx-font-ui);
-  --fx-radius: 6px;
-  --fx-lift: 0 12px 32px #0f172a26, 0 1px 2px #0f172a14;
-  --fx-ico-quiet: #3c3c3c;
+  --fx-ico-quiet: #262626;
   color-scheme: light;
 }
 
+/* Light's plain fields (a text, number or search input, a dropdown, a text area with no face of its own) white as its
+   styled ones (`--fx-field`); no weight, so any control's own rule still wins. */
+:where(body.forge-page[data-forge-theme="light"]) :where(input:not([type=checkbox], [type=radio], [type=range], [type=color]), textarea, select) {
+  background-color: var(--fx-field);
+  color: var(--fx-text);
+}
+
+/* Dark Blue (the owner, 2026-12-02: "keep the blue one, but add it as a new item in the default themes"): Dark's every
+   colour (above) with its first accent, blue, in the violet's stead. */
+body.forge-page[data-forge-theme="dark-blue"], .fx-theme-swatch[data-theme="dark-blue"] {
+  --fx-gold: #5b97f5;
+  --fx-gold-hi: #86b3ff;
+  --fx-on-accent: #050c18;
+  --fx-focus: #5d9bff;
+  --fx-selected: #213a62;
+}
+
 /* The toolbar and the status bar: a hairline under and over them, as a modern editor's chrome. */
-body.forge-page:is([data-forge-theme="dark"], [data-forge-theme="light"]) :is(.fx-top, .fx-toolbar) { border-bottom: 1px solid var(--fx-divider); }
-body.forge-page:is([data-forge-theme="dark"], [data-forge-theme="light"]) .fx-status { border-top: 1px solid var(--fx-divider); }
+body.forge-page :is(.fx-top, .fx-toolbar) { border-bottom: 1px solid var(--fx-divider); }
+body.forge-page .fx-status { border-top: 1px solid var(--fx-divider); }
 
 /* The editor's labels in the UI face, not the condensed display one (the logo keeps the brand's). */
-body.forge-page:is([data-forge-theme="dark"], [data-forge-theme="light"]) :is(.fx-badge, .fx-menu-label, .fx-loading-title) { font-family: var(--fx-font-ui); font-style: normal; }
-body.forge-page:is([data-forge-theme="dark"], [data-forge-theme="light"]) .fx-loading-title { letter-spacing: 0.02em; text-transform: none; }
+body.forge-page :is(.fx-badge, .fx-menu-label, .fx-loading-title) { font-family: var(--fx-font-ui); font-style: normal; }
+body.forge-page .fx-loading-title { letter-spacing: 0.02em; text-transform: none; }
 
 /* Small caps-style captions: kept upper case (they mark sections), but tighter, as a modern inspector's. */
-body.forge-page:is([data-forge-theme="dark"], [data-forge-theme="light"]) :is(.fx-label, .fx-section h3, .fx-field-caption, .fx-inspect-kind, .fx-mode-section__label,
+body.forge-page :is(.fx-label, .fx-section h3, .fx-field-caption, .fx-inspect-kind, .fx-mode-section__label,
   .fx-tool-popup-title, .fx-snap-panel-title, .fx-light-rig__title, .fx-billboards-section, .fx-geo-prop-word, .fx-prefs-group,
   .fx-workspace-crumb, .fx-help h3) { letter-spacing: 0.06em; }
 
 /* Controls: a quiet face with a hairline edge, lifting on hover; the accent's edge under the pointer and when chosen. */
-body.forge-page:is([data-forge-theme="dark"], [data-forge-theme="light"]) :is(.fx-tool, .fx-chip, .fx-select, .fx-search, .fx-num) { border-color: var(--fx-control-edge); }
-body.forge-page:is([data-forge-theme="dark"], [data-forge-theme="light"]) :is(.fx-tool, .fx-chip):hover:not(:disabled) { background: var(--fx-hover); border-color: var(--fx-edge-hi); }
-body.forge-page:is([data-forge-theme="dark"], [data-forge-theme="light"]) .fx-chip.is-on { background: var(--fx-selected); }
+body.forge-page :is(.fx-tool, .fx-chip, .fx-select, .fx-search, .fx-num) { border-color: var(--fx-control-edge); }
+body.forge-page :is(.fx-tool, .fx-chip):hover:not(:disabled) { background: var(--fx-hover); border-color: var(--fx-edge-hi); }
+body.forge-page .fx-chip.is-on { background: var(--fx-selected); }
 
 /* The menus, popups and cards: a lifted panel with a hairline edge, the way a modern app floats them. */
-body.forge-page:is([data-forge-theme="dark"], [data-forge-theme="light"]) :is(.fx-card, .fx-menubar-list, .fx-viewport-modes-list, .fx-viewport-snap-panel, .fx-more-popup) {
+body.forge-page :is(.fx-card, .fx-menubar-list, .fx-viewport-modes-list, .fx-viewport-snap-panel, .fx-more-popup) {
   border: 1px solid var(--fx-control-edge);
   box-shadow: var(--fx-lift);
 }
 
 /* Lists: a selected row as a soft accent fill, its words full ink, not the accent itself (the accent marks the edge). */
-body.forge-page:is([data-forge-theme="dark"], [data-forge-theme="light"]) .fx-outliner li.is-on { color: var(--fx-text-strong); background: var(--fx-selected); }
-body.forge-page:is([data-forge-theme="dark"], [data-forge-theme="light"]) .fx-outliner li.is-on::before { background: var(--fx-gold); }
+body.forge-page .fx-outliner li.is-on { color: var(--fx-text-strong); background: var(--fx-selected); }
+body.forge-page .fx-outliner li.is-on::before { background: var(--fx-gold); }
 
 /* The Preferences' SOCOM miniature (`./shortcutEditor`): the design system's own aliases (`./tokens.css`), whatever the
    page wears, so each card shows its own theme. */
@@ -138,15 +168,14 @@ body.forge-page:is([data-forge-theme="dark"], [data-forge-theme="light"]) .fx-ou
   --fx-text: var(--s2u-text);
   --fx-dim: var(--s2u-text-dim);
   --fx-gold: var(--s2u-gold);
-  --fx-divider: var(--s2u-highlight);
-  --fx-radius: var(--s2u-radius-lx-row);
+  --fx-divider: color-mix(in srgb, var(--fx-text) 12%, var(--fx-panel));
   /* the rest of a custom theme's tokens (`./theme` `CUSTOM_TOKENS`), so a SOCOM-based custom theme reads its base here */
   --fx-hover: var(--s2u-surface-hover);
   --fx-text-strong: var(--s2u-text-strong);
   --fx-gold-hi: var(--s2u-gold-display);
   --fx-on-accent: var(--s2u-ground-deep);
-  --fx-control-edge: transparent;
-  --fx-edge-hi: var(--s2u-text-dim);
+  --fx-control-edge: color-mix(in srgb, var(--fx-text) 20%, var(--fx-panel));
+  --fx-edge-hi: color-mix(in srgb, var(--fx-text) 33%, var(--fx-panel));
   --fx-scroll-thumb: var(--s2u-text-dim);
   --fx-danger: var(--s2u-glyph-circle);
   --fx-focus: var(--s2u-focus);

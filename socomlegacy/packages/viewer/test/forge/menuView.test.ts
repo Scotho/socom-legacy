@@ -314,8 +314,10 @@ describe('FUI-3: the Forge\'s menu as the page composes it', () => {
     const sections = (): string[] => [...document.querySelectorAll<HTMLElement>('.fx-menu header [data-forge-menu-section]')].map((t) => t.dataset['forgeMenuSection']!);
     expect(sections()).toEqual(['play', 'build', 'view', 'settings', 'panels', 'forge']);
     const rows = [...document.querySelectorAll<HTMLElement>('.fx-menu li[data-forge-menu-row]')].map((r) => r.dataset['forgeMenuRow']);
-    // PAD-6, PAD-7, PAD-8's row: Check, Lock and Frame selection, the grid and turn steps, the Outliner and Props screens.
-    for (const id of ['check', 'lock-selection', 'frame-selection', 'grid-step', 'turn-step', 'outliner-screen', 'props']) expect(rows, id).toContain(id);
+    // PAD-6, PAD-7, PAD-8's row: Check and Frame selection, the grid and turn steps, the Outliner and Props screens.
+    for (const id of ['check', 'frame-selection', 'grid-step', 'turn-step', 'outliner-screen', 'props']) expect(rows, id).toContain(id);
+    // No lock in the editor (the owner, 2026-12-02: "remove the whole locking/lock mechanism and icon").
+    expect(rows).not.toContain('lock-selection');
     // The View switches, followed by the detail-distance control.
     const views = rows.filter((r) => r?.startsWith('view-'));
     // FC2-4: his View switches begin with Geometry (page.ts:402); his AI map and the UV checker follow the spawns (OT.R112; the UV checker replaced the texture grid, 2026-12-01).
