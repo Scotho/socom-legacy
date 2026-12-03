@@ -22,9 +22,10 @@ describe('OT.R68: the forge editor\'s keys (the shortcut list\'s defaults)', () 
       .toEqual(FORGE_TOOL_ORDER.slice(9).map((tool) => ({ tool })));
   });
 
-  it('group, delete, frame (F and Shift+A), docks, deselect; no Duplicate', () => {
-    expect(['KeyG', 'Delete', 'Backspace', 'KeyF', 'KeyH', 'Escape'].map((c) => press(c)))
-      .toEqual(['group', 'delete', 'delete', 'frame', 'docks', 'deselect']);
+  it('group, delete, frame (F and Shift+A), the quick hide (H, Shift+H, U), deselect; no Duplicate', () => {
+    expect(['KeyG', 'Delete', 'Backspace', 'KeyF', 'KeyH', 'KeyU', 'Escape'].map((c) => press(c)))
+      .toEqual(['group', 'delete', 'delete', 'frame', 'hide', 'unhideAll', 'deselect']);
+    expect(press('KeyH', { shift: true }), 'Shift+H isolates').toBe('hideOthers');
     expect(press('KeyG', { shift: true })).toBe('ungroup');
     expect(press('KeyA', { shift: true })).toBe('frame');
     expect(press('KeyD', { ctrl: true }), 'Duplicate is gone (the Forge\'s owner (crispy, OT.R112), 2026-11-20)').toBeNull();
@@ -36,10 +37,26 @@ describe('OT.R68: the forge editor\'s keys (the shortcut list\'s defaults)', () 
   });
 
   it('while the camera navigates its fly keys are not the editor\'s; the rest still are', () => {
-    for (const c of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'KeyZ', 'KeyC']) expect(press(c, {}, { navigating: true }), c).toBeNull();
+    // R is no fly key now but the gizmo's, and the gizmo's keys are never the editor's while navigating; F, no fly key
+    // either (the owner, 2026-11-28), is Frame's.
+    for (const c of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyZ', 'KeyC']) expect(press(c, {}, { navigating: true }), c).toBeNull();
+    expect(press('KeyF', {}, { navigating: true })).toBe('frame');
     expect(press('KeyG', {}, { navigating: true })).toBe('group');
     expect(press('Delete', {}, { navigating: true })).toBe('delete');
     expect(press('KeyZ', { ctrl: true }, { navigating: true })).toBe('undo');
+  });
+
+  it('the gizmo keys never on a key\'s auto-repeat (RMB let go before W: no switch), a fresh press as before (the owner, 2026-11-28)', () => {
+    for (const c of ['KeyW', 'KeyE', 'KeyR', 'KeyQ']) expect(press(c, { repeat: true }), c).toBeNull();
+    expect(press('KeyW')).toBe('translate');
+  });
+
+  it('R and F fly nowhere by default: the view\'s own rise and sink are keyless, R the gizmo\'s Scale, F Frame (the owner, 2026-11-28)', async () => {
+    const { keysOf } = await import('../src/forge/shortcuts');
+    expect(keysOf('fly.rise')).toEqual([]);
+    expect(keysOf('fly.sink')).toEqual([]);
+    expect(press('KeyR')).toBe('scale');
+    expect(press('KeyF')).toBe('frame');
   });
 
   it('[ ] the prop, , . the turn by the step; M no longer the menu (keyless by default)', () => {

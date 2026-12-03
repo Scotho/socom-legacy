@@ -51,14 +51,47 @@ export function textureScopeOf(libPath: string): TextureScope {
   return parts[parts.length - 1] === 'weapons' ? 'weapons' : 'shared';
 }
 
-/** One texture a map can name (`textureLibrary`, first library wins), with its library and that library's scope. */
-export interface TextureCatalogEntry { name: string; library: string; scope: TextureScope }
+/**
+ * What a texture's library holds, by the last part of its `assetlibs` path (the disc's own filing; a browser adaptation,
+ * FG.R2, for the asset browser's Textures category -- the Forge's owner (crispy, OT.R112), 2026-12-01: "aren't there also like character
+ * textures, weapon textures, particle effect textures"): `clib` and `flib` a map's characters' bodies and gear,
+ * `weapons` the guns', `effects` and `alpha_fx` the particles', `hud`, `hud2`, `hudweaps` and `font` the interface's;
+ * every other -- the map's own (`//mp/<map>`), its sub-libraries (`bcar`, `junkyard`) and the shared props' (`turrets`,
+ * `pavehawk`) -- its environment's.
+ */
+export type TextureKind = 'environment' | 'characters' | 'weapons' | 'effects' | 'hud';
+export function textureKindOf(libPath: string): TextureKind {
+  const last = libPath.toLowerCase().split('/').filter(Boolean).pop() ?? '';
+  if (last === 'clib' || last === 'flib') return 'characters';
+  if (last === 'weapons') return 'weapons';
+  if (last === 'effects' || last === 'alpha_fx') return 'effects';
+  if (last === 'hud' || last === 'hud2' || last === 'hudweaps' || last === 'font') return 'hud';
+  return 'environment';
+}
+
+/**
+ * One texture a map can name (`textureLibrary`, first library wins), with its library, that library's scope and what it
+ * holds (`textureKindOf`); and,
+ * off its record's header (36 section 5), its size and whether it carries alpha (`transparent` or `transp1bit`) -- the
+ * asset browser's Textures filters. Absent where the record will not read.
+ */
+export interface TextureCatalogEntry { name: string; library: string; scope: TextureScope; kind: TextureKind; width?: number; height?: number; alpha?: boolean }
 
 /** Every texture the map's asset libraries hold (`textureLibrary`), sorted by name, each with its library's scope. */
 export function textureCatalog(lib: NonNullable<ReturnType<typeof textureLibrary>>, libs: readonly { stem: string; path: string }[]): TextureCatalogEntry[] {
   const pathOf = new Map(libs.map((l) => [l.stem, l.path]));
-  return [...lib.keys].map(([name, { library }]) => ({ name, library, scope: textureScopeOf(pathOf.get(library) ?? '') }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  return [...lib.keys].map(([name, hit]): TextureCatalogEntry => {
+    const path = pathOf.get(hit.library) ?? '';
+    const entry: TextureCatalogEntry = { name, library: hit.library, scope: textureScopeOf(path), kind: textureKindOf(path) };
+    try {
+      const texdat = hit.zar.child(hit.key, 'texdat');
+      if (texdat) {
+        const r = parseTextureRecord(hit.key.name, hit.zar.data(texdat));
+        Object.assign(entry, { width: r.width, height: r.height, alpha: r.transparent || r.transp1bit });
+      }
+    } catch { /* its record will not read: no size or alpha said */ }
+    return entry;
+  }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**

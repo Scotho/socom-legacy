@@ -5,7 +5,12 @@
 .fx-asset-tip[hidden] { display: none; }
 .fx-asset-preview { min-width: 0; }
 /* Its ground before the first frame: the preview's own (`groundTexture`), a mid-grey lightest behind the prop. */
-.fx-asset-preview canvas { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; border: 1px solid var(--fx-edge); background: radial-gradient(ellipse at 50% 45%, #a8a8a8 0%, #808080 60%, #5c5c5c 100%); border-radius: 6px; }
+/* `alpha`: the renderer's opaque canvas kept for its size, unseen; its matte (a clear ground) laid over it. */
+.fx-preview-stage { position: relative; }
+.fx-asset-preview.is-alpha .fx-preview-stage > canvas:first-child { opacity: 0; }
+.fx-asset-preview .fx-preview-stage > canvas.fx-preview-matte { position: absolute; left: 0; top: 0; width: 100%; height: auto; aspect-ratio: auto; pointer-events: none; }
+.fx-asset-preview .fx-preview-stage > canvas[hidden] + canvas.fx-preview-matte { display: none; }
+.fx-asset-preview canvas { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; border: 0; background: none; border-radius: 0; }   /* on its card, no box of its own (the owner, 2026-12-02) */
 .fx-asset-preview [hidden] { display: none !important; }
 /* The picture, its badges over its lower left (the tile's: particles, sound), gone with the picture. */
 .fx-preview-stage { position: relative; }

@@ -9,7 +9,7 @@ import {
 import type { Blending, BlendingDstFactor, BlendingSrcFactor, Camera, Scene } from 'three';
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial, type Node } from 'three/webgpu';
 import {
-  attribute, cameraPosition, float, log2, materialReference, modelViewMatrix, normalWorld, positionView, positionWorld,
+  attribute, cameraPosition, cross, dFdx, dFdy, float, floor, fract, fwidth, log2, mix, smoothstep, materialReference, modelViewMatrix, normalWorld, positionView, positionWorld,
   renderGroup, select, texture as textureNode, uniform, uv, varying, vec3, vec4, vertexColor,
 } from 'three/tsl';
 import { buildGrid, cellAt, lodDrawn, lodIsLast, lodOpacity, lodVisible, scaledRangeSq, type LodBand } from '@s2u/scene';
@@ -29,9 +29,10 @@ import { onShadowSoftChange, shadowFactor, shadowSoftTaps } from './charShadow';
 import { experimentalAssets, onExperimentalAssetsChange } from './experimentalAssets';
 import {WorldTextureSampling, worldSamplingNames} from './experimentalWorldSampling';
 import { nightLit } from './nightVision';
+import { UV_GRID_EDGE_PX, uvGridImage } from './uvChecker';
 import { fadeMaterial, fadePhase } from './lodFade';
 import type { Rgba } from '@s2u/gs';
-import { applyLighting, brightenOf, colourSlotsOf, DEFAULT_LIGHTING, type Lightable, type Lighting } from './lighting';
+import { applyLighting, applyUnbaked, brightenOf, EDITOR_LIGHT_DIRECTION, EDITOR_SHADE_FLOOR, UNBAKED_UNTEXTURED_GREY, colourSlotsOf, DEFAULT_LIGHTING, type Lightable, type Lighting } from './lighting';
 import { interleaveWorldVertices, WORLD_COLOUR_OFFSET, WORLD_VERTEX_STRIDE } from './worldVertices';
 import type { LoadedMap, LoadedMesh } from './loadMap';
 import {TexturePackTarget} from './texturePackRuntime';
@@ -40,6 +41,7 @@ import { cloneMappedModel, hasMappedModel } from './modelPackHook';
 import { craneRides } from './cranes';
 import {hdTextures} from './hdTexturePack';
 import { releaseWorldInstancing, WorldMeshMaterial } from './worldInstancing';
+import { SKY_DOME_TEXTURE_ADAPTATION } from './forge/skyDome';
 
 /**
  * `gs` decodes a texture's rows bottom-up, which is also what GL calls V = 0, so the data goes to the GPU
@@ -86,13 +88,40 @@ export interface WorldView {
   /** Shows or hides texture samples without changing the wireframe overlay. */
   setTextured(on: boolean): void;
   /**
+   * The Forge's UV checker (`./uvChecker`): every textured surface a checker laid by its own coordinates, the detail and
+   * env passes hidden. Only a view built with `BuildWorldOptions.editorLight`; elsewhere a no-op.
+   */
+  setUvChecker(on: boolean): void;
+  /**
    * Shows or hides the solid draws (a browser adaptation, the Forge's Draw menu's Geometry; the owner, 2026-11-11): off,
    * the world's meshes, lines, detail and environment passes are not drawn, and the wireframe overlay still is -- the
    * topology alone. On by default; the game never turns it off.
    */
   setGeometry(on: boolean): void;
-  /** Shows vertex and texture colour without applying the map's dynamic light rig. */
+  /**
+   * The world's own draws (`worldObjects`: the world chunks, their detail and environment passes, their wireframe
+   * overlays) drawn or not, the props kept as they are -- the forge geometry editor's (a browser adaptation, FG.R2): its
+   * own view stands in for the world once it is edited or quick-hidden. A state of the view, so a later refresh of its
+   * visibility (`setPlacementActive`, `setNodeCut`, a display switch) keeps it, where a bare `visible = false` on the
+   * objects was put back by the next one (the owner, 2026-11-24: quick hide on a native map "doesn't hide the geometry").
+   * On by default; the game never turns it off.
+   */
+  setWorldShown(on: boolean): void;
+  /**
+   * The sky's clouds at `k` times their own drift (the Forge's cloud speed, `LayoutSettings.cloudSpeed`): every scrolling
+   * band of a sky or cloud texture (`SKY_DOME_TEXTURE_ADAPTATION`); 1 the map's own.
+   */
+  setSkyScrollScale(k: number): void;
+  /** Whether any sky or cloud texture of the world scrolls (a cloud speed has something to move). */
+  skyScrolls(): boolean;
+  /** On, the world drawn unbaked (`applyUnbaked`): no light rig on any part, and every vertex's RGB at unity (a flat grey with the textures hidden), its alpha kept. */
   setUnlit(on: boolean): void;
+  /**
+   * The Forge's vertex paint (a browser adaptation; the game has no editor): each part's drawn colours lit again from its
+   * `colors` (the baked `record2`), which the paint edited in place -- through `applyLighting` as at the build, so a node
+   * the engine lights is lit over its new bake and every other one copies it.
+   */
+  recolour(parts: ReadonlySet<LoadedMesh>): void;
   /**
    * Paints the meshes that are drawing without a texture magenta -- the ones whose name was not in the
    * map's `TXR` archive, and the ones whose packets cited no name at all. Both are invisible faults
@@ -180,6 +209,12 @@ export interface WorldView {
    * drawn one pixel wide with the packet's texture running along it, which is what the hardware did.
    */
   setLineStrips(on: boolean): void;
+  /**
+   * Every line strip (a rope, a wire: merged by texture across the world and its props) cut from the view or drawn again
+   * -- the forge's quick hide's, beside the Display menu's own switch (`setLineStrips`), which it never changes (a browser
+   * adaptation: the editor's view alone).
+   */
+  setLineStripsCut(cut: boolean): void;
   /**
    * The detail pass (W1.6): a second draw over every surface whose texture's `mp<N>_lib.rdr` entry
    * carries a `detail` record -- the detail texture at `uv` times the surface's own, blended by the
@@ -381,6 +416,8 @@ interface Drawn {
   off: boolean;
   /** LATER 165: not drawn by its node's opacity at 0 (`setNodeCut`); absent, drawn. */
   cut?: boolean;
+  /** One of the world's own draws (`worldObjects`), not a prop's: `setWorldShown` reaches it. */
+  world?: true;
   shadow: boolean;
   /** The engine's alpha pass (`LoadedMesh.alphaPass`): drawn after the walk, far to near (`./engineOrder`). */
   alphaPass: boolean;
@@ -471,7 +508,17 @@ function applyCoplanarOffset(material: MeshBasicNodeMaterial): void {
   material.polygonOffsetUnits = coplanarPassOffset ? COPLANAR_PASS_OFFSET_ADAPTATION.units : 0;
 }
 
-export function buildWorld(map: LoadedMap): WorldView {
+/** What a world is built for beyond the game's own drawing. */
+export interface BuildWorldOptions {
+  /**
+   * The Forge's editing views (the owner, 2026-12-01: "only editor only for viewing, it should not affect in game"): their
+   * shaders carry Lit off's editor light (`editorShade`). Off -- every match, the menu, the viewer -- the graphs are the
+   * game's alone, with nothing of it compiled in; `setUnlit` still unbakes the colours there, unshaded.
+   */
+  editorLight?: boolean;
+}
+
+export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): WorldView {
   const group = new Group();
   group.name = `${map.archive} worldmodel`;
   group.position.set(map.origin[0], map.origin[1], map.origin[2]);
@@ -510,10 +557,15 @@ export function buildWorld(map: LoadedMap): WorldView {
   let engineOn = false;
   let highlight = false;
   let lineStripsOn = true;
+  let lineStripsCut = false;             // `setLineStripsCut`: the forge's quick hide, beside the Display switch
   let wireframeOn = false;
-  let geometryOn = true;                 // `setGeometry`: the solid draws; the wireframe overlay follows `shownOf`, not this
+  let geometryOn = true;
+  let worldShown = true;                 // `setWorldShown`: the world's own draws (`Drawn.world`), the props aside                 // `setGeometry`: the solid draws; the wireframe overlay follows `shownOf`, not this
   let texturedOn = true;
+  let uvCheckerOn = false;               // `setUvChecker`: the Forge's UV checker in place of the textures (editor views only)
   let unlitOn = false;
+  /** Lit off's RGB (`applyUnbaked`): unity under the textures, a flat grey with them hidden. */
+  const unbakedLevel = (): number => (texturedOn || uvCheckerOn ? 1 : UNBAKED_UNTEXTURED_GREY);
   let shadowsOn = true;
   let alternateOn = false;
   const built: Built[] = [];
@@ -580,8 +632,8 @@ export function buildWorld(map: LoadedMap): WorldView {
   /** Where `frame` last saw the camera, in the group's frame, so switching the order on can order at once. */
   const lastCamera = { x: 0, y: 0, z: 0, seen: false };
   /** Whether a draw draws under the switches, Geometry aside (`setGeometry` hides it, never its wireframe overlay). */
-  const shownOf = (d: Drawn): boolean => (!d.off || alternateOn) && !d.cut && (!d.shadow || shadowsOn)
-    && (!d.line || (lineStripsOn && !wireframeOn)) && (d.lod === null || d.lod.visible);
+  const shownOf = (d: Drawn): boolean => (!d.off || alternateOn) && !d.cut && (worldShown || !d.world) && (!d.shadow || shadowsOn)
+    && (!d.line || (lineStripsOn && !lineStripsCut && !wireframeOn)) && (d.lod === null || d.lod.visible);
   const syncWireframeOverlays = (): void => {
     for (const { source, overlay, instanced } of wireframeOverlays) {
       // Whether its source would draw, Geometry aside (`shownOf`): Geometry off hides the source, never its overlay.
@@ -617,7 +669,8 @@ export function buildWorld(map: LoadedMap): WorldView {
   /** A band whose fade is a ramp at either end (its two ends differ): drawn a mesh per placement (research 439 s4a). */
   const lodRamped = (band: LodBand): boolean => band.nearFade[0] !== band.nearFade[1] || band.farFade[0] !== band.farFade[1];
   /** The scrolling materials beside their offsets, advanced every frame. */
-  const scrolling: { offset: ReturnType<typeof vec2Uniform>; du: number; dv: number }[] = [];
+  const scrolling: { offset: ReturnType<typeof vec2Uniform>; du: number; dv: number; sky: boolean }[] = [];
+  let skyScrollScale = 1;                // `setSkyScrollScale`: the sky's bands' drift, times
   /** LATER 782 (`setNodeUvOffset`): each scrolled path's materials' offsets (`LoadedMesh.scrollPath`), by path. */
   const uvOffsets = new Map<string, ReturnType<typeof vec2Uniform>[]>();
   // Every drawn part beside the buffer its lit colours go into, so a rig change can rewrite them in place (a packed
@@ -625,7 +678,8 @@ export function buildWorld(map: LoadedMap): WorldView {
   const lit: { part: Lightable; attribute: BufferAttribute | InterleavedBufferAttribute }[] = [];
   const relight = (part: Lightable, attribute: BufferAttribute | InterleavedBufferAttribute): void => {
     const slots = colourSlotsOf(attribute);
-    applyLighting(unlitOn ? { ...part, lit: false } : part, unlitOn ? { ...lighting, rigEverywhere: false } : lighting, slots.array, slots.stride, slots.offset);
+    if (unlitOn) applyUnbaked(part, slots.array, slots.stride, slots.offset, unbakedLevel());
+    else applyLighting(part, lighting, slots.array, slots.stride, slots.offset);
     attribute.needsUpdate = true;
   };
   /** How many drawn objects have no texture: the number the status line reports. */
@@ -650,11 +704,45 @@ export function buildWorld(map: LoadedMap): WorldView {
   // browser adaptation on the CPU side only: the same values through the same arithmetic. The per-object ones
   // (`fadeOpacity`, the detail range) and the per-material ones (a scroll's offset, a detail pass's uv scale) stay.
   const brighten = uniform(brightenOf(lighting)).setName('worldBrighten').setGroup(renderGroup);
+  /**
+   * Lit off's editor light (`editorShade`, a Forge view): 1 while the world is drawn unbaked, 0 (the factor 1, the game's
+   * colour untouched) otherwise. Each face's own flat normal from the world position's derivatives, so a part whose normals
+   * were lost (or a line, whose cross is zero: the floor) is shaded too; both sides alike.
+   */
+  // Built only for the Forge's editing views (`BuildWorldOptions.editorLight`); elsewhere `editorLit` is the identity and
+  // the shaders are the game's, node for node.
+  const unbakedShade = options.editorLight ? uniform(0).setName('unbakedShade').setGroup(renderGroup) : null;
+  const editorLit = (c: Node<'vec4'>): Node<'vec4'> => {
+    if (!unbakedShade) return c;
+    const faceCross = cross(dFdx(positionWorld), dFdy(positionWorld));
+    const faceNormal = faceCross.div(faceCross.length().max(1e-12));
+    const factor = float(EDITOR_SHADE_FLOOR).add(float(1 - EDITOR_SHADE_FLOOR).mul(faceNormal.dot(vec3(...EDITOR_LIGHT_DIRECTION)).abs().min(1)));
+    return vec4(c.rgb.mul(mix(float(1), factor, unbakedShade)), c.a);
+  };
+  /**
+   * The UV checker (`./uvChecker`, a Forge view): 1 while it is on, mixed over every sampled texel at the coordinates the
+   * texel was sampled at, the texel's alpha kept (a cut-out keeps its shape). Built only into the Forge's editing views
+   * (`BuildWorldOptions.editorLight`); elsewhere `checkered` is the identity.
+   */
+  const uvCheck = options.editorLight ? uniform(0).setName('uvChecker').setGroup(renderGroup) : null;
+  const checkered = (sample: Node<'vec4'>, at: Node<'vec2'>): Node<'vec4'> => {
+    if (!uvCheck) return sample;
+    const f = fract(at);
+    // The colour grid (`./uvChecker`), repeating: sampled at the coordinates themselves, not their fraction, so the
+    // mip level does not jump at a tile's edge.
+    const grid = textureNode(uvGridTexture(), at).rgb;
+    // The tile edge: the screen pixels to the nearest whole u or v, a line `UV_GRID_EDGE_PX` wide.
+    const w = fwidth(at).max(1e-6);
+    const toEdge = f.min(f.oneMinus()).div(w);
+    const edge = float(1).sub(smoothstep(UV_GRID_EDGE_PX * 0.5, UV_GRID_EDGE_PX, toEdge.x.min(toEdge.y)));
+    const colour = mix(grid, vec3(1, 1, 1), edge);
+    return vec4(mix(sample.rgb, colour, uvCheck), sample.a);
+  };
   const vec2Uniform = (x: number, y: number) => uniform(new Vector2(x, y));
   // The typings do not know a material reference to a texture is a vec4, which is what the sampler yields.
-  const texel = materialReference('map', 'texture') as unknown as Node<'vec4'>;
+  const texel = checkered(materialReference('map', 'texture') as unknown as Node<'vec4'>, uv());
   // The lit colour through the night vision's command 0x5c while the goggles are on (`./nightVision`), before the GS.
-  const lane = nightLit(vertexColor());
+  const lane = nightLit(editorLit(vertexColor()));
   const modulated = vec4(texel.mul(lane)).clamp(0, 1);
   const plain = vec4(lane).clamp(0, 1);
   // The characters' shadow (`./charShadow`, VU1 0x3c): black, source-alpha over the receiver, `Cd * (1 - a)`.
@@ -775,10 +863,10 @@ export function buildWorld(map: LoadedMap): WorldView {
     material.polygonOffsetUnits = b.shadow ? -1 : 0;
     // Textures shown: the game's own expression, node for node. Hidden (the Forge's Draw menu): every sample dropped,
     // a scrolling one's too.
-    const hasTexture = texturedOn && b.textured;
+    const hasTexture = (texturedOn || uvCheckerOn) && b.textured;   // the UV checker draws through the textured graphs
     material.colorNode = highlight && !hasTexture ? MAGENTA
       : carrier ? (hasTexture ? CARRIER : CARRIER_PLAIN)
-      : (texturedOn ? b.scrollNode : undefined) ?? (b.receive ? (hasTexture ? shadowGraphsOf(softShadow).SHADED : shadowGraphsOf(softShadow).SHADED_PLAIN) : (hasTexture ? SHADED_SELF : SHADED_PLAIN_SELF));
+      : (texturedOn || uvCheckerOn ? b.scrollNode : undefined) ?? (b.receive ? (hasTexture ? shadowGraphsOf(softShadow).SHADED : shadowGraphsOf(softShadow).SHADED_PLAIN) : (hasTexture ? SHADED_SELF : SHADED_PLAIN_SELF));
     material.transparent = state.transparent;
     material.depthWrite = state.depthWrite;
     Object.assign(material, blendFactorsFor(state.factors));
@@ -842,7 +930,7 @@ export function buildWorld(map: LoadedMap): WorldView {
       if (scroll) {
         const offset = vec2Uniform(0, 0);
         at = at.add(offset);
-        scrolling.push({ offset, du: scroll[0], dv: scroll[1] });
+        scrolling.push({ offset, du: scroll[0], dv: scroll[1], sky: name !== null && SKY_DOME_TEXTURE_ADAPTATION.test(name) });
       }
       // LATER 782: a scrolled node's own offset (`setNodeUvOffset`), beside the band's: both add to the coordinates.
       // Its cost on MP71 (the dev-disc test `fishHookMotion.devdisc.test.ts`, the loader's case): +0 draws, +5 materials
@@ -858,7 +946,7 @@ export function buildWorld(map: LoadedMap): WorldView {
         const key = (mip && experimentalAssets.mipOn ? 1 : 0) + quality.key(texture!) * 2 + (receive && softShadow ? 8 : 0);
         let colour = variants.get(key);
         if (!colour) {
-          const moved = vec4((quality.sample(texture!, at) ?? gsTexel(texture!, at, mip)).mul(nightLit(vertexColor()))).clamp(0, 1);
+          const moved = vec4(checkered(quality.sample(texture!, at) ?? gsTexel(texture!, at, mip), at).mul(nightLit(editorLit(vertexColor())))).clamp(0, 1);
           colour = vec4(moved.rgb.mul(brighten).mul(receive ? shadowGraphsOf(softShadow).unshadowed : float(1)), moved.a);
           variants.set(key, colour);
         }
@@ -933,7 +1021,7 @@ export function buildWorld(map: LoadedMap): WorldView {
     if (experimentalAssets.detailOn) range.onObjectUpdate(({ object }) => (object ? detailRangeOf.get(object) ?? spec.range : spec.range) * detailDistanceSq * experimentalAssets.detailRangeSq);
     else range.onObjectUpdate(({ object }) => (object ? detailRangeOf.get(object) ?? spec.range : spec.range) * detailDistanceSq);
     // The GS picks the detail's level off the depth as it does the base's; the uv scale does not enter it.
-    const texel = vec4(gsTexel(texture, uv().mul(scale), gsMipLod(map.textureFlags[spec.texture]?.gs)).mul(nightLit(vertexColor()))).clamp(0, 1);
+    const texel = vec4(gsTexel(texture, uv().mul(scale), gsMipLod(map.textureFlags[spec.texture]?.gs)).mul(nightLit(editorLit(vertexColor())))).clamp(0, 1);
     // The visual's centroid at the eye, its range squared over the magnification (`rangeSqScale`, set by `frame`), `<=`
     // the visual's range: `FUN_003374c0` D:L235405-235418. Per vertex, on a point every vertex of the visual shares.
     const centroid = modelViewMatrix.mul(vec4(attribute('detailCentroid', 'vec3'), 1)).xyz;
@@ -995,8 +1083,8 @@ export function buildWorld(map: LoadedMap): WorldView {
     return material;
   };
   const refreshDetail = (): void => {
-    for (const d of details) d.mesh.visible = detailOn && !wireframeOn && geometryOn;
-    for (const e of envPasses) e.mesh.visible = envOn && !wireframeOn && geometryOn;
+    for (const d of details) d.mesh.visible = detailOn && texturedOn && !uvCheckerOn && !wireframeOn && geometryOn;
+    for (const e of envPasses) e.mesh.visible = envOn && texturedOn && !uvCheckerOn && !wireframeOn && geometryOn;
   };
 
   /**
@@ -1075,7 +1163,7 @@ export function buildWorld(map: LoadedMap): WorldView {
     mesh.name = `${base.name} (env)`;
     mesh.frustumCulled = base.frustumCulled;
     mesh.renderOrder = envOrderOf(base);                // the walk's: after the detail pass; the alpha pass's: right after its base (LATER 593)
-    mesh.visible = envOn && !wireframeOn && geometryOn;
+    mesh.visible = envOn && texturedOn && !uvCheckerOn && !wireframeOn && geometryOn;
     base.add(mesh);
     envPasses.push({ mesh, base });
   };
@@ -1120,7 +1208,7 @@ export function buildWorld(map: LoadedMap): WorldView {
     mesh.name = `${base.name} (detail)`;
     mesh.frustumCulled = base.frustumCulled;
     mesh.renderOrder = detailRenderOrder(base.renderOrder, true);      // half a step behind the base, whatever list numbered it
-    mesh.visible = detailOn && !wireframeOn && geometryOn;
+    mesh.visible = detailOn && texturedOn && !uvCheckerOn && !wireframeOn && geometryOn;
     base.add(mesh);
     details.push({ mesh, base });
   };
@@ -1182,7 +1270,7 @@ export function buildWorld(map: LoadedMap): WorldView {
     const c = new Box3().setFromObject(object).getCenter(new Vector3());
     // LATER 593 (F3): the alpha pass keys by the visual's centroid where the caller has it (`Drawn.centre`).
     const centre: [number, number, number] = key ? [key[0]!, key[1]!, key[2]!] : [c.x, c.y, c.z];
-    const d: Drawn = { object, order, cells, alternate, off: alternate, shadow, alphaPass, centre, line, lod };
+    const d: Drawn = { object, order, cells, alternate, off: alternate, shadow, alphaPass, centre, line, lod, ...(queue === revealProps ? {} : { world: true as const }) };
     drawn.push(d);
     drawnByObject.set(object, d);
     object.renderOrder = restOrder(d);
@@ -1210,7 +1298,7 @@ export function buildWorld(map: LoadedMap): WorldView {
   /** LATER 951: the world chunks of a translated node (`LoadedMesh.movePath`), made movable once `movableMesh` stands. */
   const followedWorld: [string, Mesh][] = [];
   for (const part of map.world) {
-    const mesh = new Mesh(geometryOf(part, lighting, lit), materialFor(part.textureName, part.fog, 'mesh', part.cull, part.scroll, true, part.vertexAlpha === true, part.alphaPass === true, part.scrollPath ?? null));
+    const mesh = new Mesh(geometryOf(part, lighting, lit, unlitOn ? unbakedLevel() : null), materialFor(part.textureName, part.fog, 'mesh', part.cull, part.scroll, true, part.vertexAlpha === true, part.alphaPass === true, part.scrollPath ?? null));
     mesh.name = part.textureName ?? 'untextured';
     // LATER 782: the offset `setNodeUvOffset` writes, on the draw (unrendered evidence reads it here).
     if (part.scrollPath && (mesh.material as Basic).userData.uvOffset) mesh.userData.uvOffset = (mesh.material as Basic).userData.uvOffset;
@@ -1368,7 +1456,7 @@ export function buildWorld(map: LoadedMap): WorldView {
         if (!part.textureName) untexturedDraws += count;
         for (let i = 0; i < count; i++) {
           const m = new Matrix4().fromArray(prop.matrices, i * 16);
-          const mesh = new Mesh(geometryOf(rotateNormals(part, m), lighting, lit), flareMaterial);
+          const mesh = new Mesh(geometryOf(rotateNormals(part, m), lighting, lit, unlitOn ? unbakedLevel() : null), flareMaterial);
           mesh.name = `${prop.modelName} (flare)`;
           const pose = { quaternion: new Quaternion(), scale: new Vector3() };
           m.decompose(mesh.position, pose.quaternion, pose.scale);
@@ -1388,7 +1476,7 @@ export function buildWorld(map: LoadedMap): WorldView {
         triangles += (part.indices.length / 3) * count;
         continue;
       }
-      const geometry = geometryOf(rotateNormals(part, rotation), lighting, lit);
+      const geometry = geometryOf(rotateNormals(part, rotation), lighting, lit, unlitOn ? unbakedLevel() : null);
       // F-B (FACADES-2): a prop's texture scroll (`TextureScroll_Object`, `part.scroll`) as a world part's: the skies, the
       // dust and rain that follow, the monitors (180 parts on 8 maps).
       const material = materialFor(part.textureName, part.fog, 'mesh', part.cull, part.scroll, true, part.vertexAlpha === true, part.alphaPass === true);
@@ -1528,7 +1616,7 @@ export function buildWorld(map: LoadedMap): WorldView {
     geometry.setAttribute('uv', new BufferAttribute(strip.uvs, 2));
     const colors = new Float32Array(strip.colors.length);
     const part: Lightable = { colors: strip.colors, normals: strip.normals, lit: false };
-    applyLighting(part, lighting, colors);
+    if (unlitOn) applyUnbaked(part, colors, 4, 0, unbakedLevel()); else applyLighting(part, lighting, colors);
     const attribute = new BufferAttribute(colors, 4);
     geometry.setAttribute('color', attribute);
     lit.push({ part, attribute });
@@ -1591,7 +1679,7 @@ export function buildWorld(map: LoadedMap): WorldView {
       const swapped = cloneMappedModel(data.name) ?? (model !== data.name ? cloneMappedModel(model) : null);
       if (swapped) g.add(swapped);
       else for (const part of data.parts) {
-        const mesh = new Mesh(geometryOf(part, lighting, lit), materialFor(part.textureName, part.fog, 'mesh', part.cull, null, false));
+        const mesh = new Mesh(geometryOf(part, lighting, lit, unlitOn ? unbakedLevel() : null), materialFor(part.textureName, part.fog, 'mesh', part.cull, null, false));
         mesh.name = `${data.name} (${part.textureName ?? 'untextured'})`;
         if (part.node) mesh.userData.node = part.node;   // the kit's scope swap finds it (`./sights` `showScopeNodes`)
         g.add(mesh);
@@ -1610,7 +1698,7 @@ export function buildWorld(map: LoadedMap): WorldView {
     g.name = model.name;
     if (swapped) g.add(swapped);
     else for (const part of model.parts) {
-      const mesh = new Mesh(geometryOf(part, lighting, lit), materialFor(part.textureName, part.fog, 'mesh', part.cull, null, false));
+      const mesh = new Mesh(geometryOf(part, lighting, lit, unlitOn ? unbakedLevel() : null), materialFor(part.textureName, part.fog, 'mesh', part.cull, null, false));
       mesh.name = `${model.name} (${part.textureName ?? 'untextured'})`;
       g.add(mesh);
     }
@@ -1752,19 +1840,41 @@ export function buildWorld(map: LoadedMap): WorldView {
       refreshVisibility();
       refreshDetail();
     },
+    setSkyScrollScale: (k) => { skyScrollScale = Math.max(0, k); },
+    skyScrolls: () => scrolling.some((s) => s.sky && (s.du !== 0 || s.dv !== 0)),
+    setWorldShown: (on) => {
+      if (on === worldShown) return;
+      worldShown = on;
+      refreshVisibility();                                     // its detail and environment passes hang under it: off with it
+    },
     setTextured: (on) => {
       if (on === texturedOn) return;
       texturedOn = on;
       for (const b of built) apply(b);
+      refreshDetail();   // the detail and env passes are texture too: hidden with the base's
+      if (unlitOn) for (const { part, attribute } of lit) relight(part, attribute);   // unbaked: unity or the grey
+    },
+    setUvChecker: (on) => {
+      if (!uvCheck || on === uvCheckerOn) return;      // a view built without the Forge's editor graphs has none
+      uvCheckerOn = on;
+      uvCheck.value = on ? 1 : 0;
+      for (const b of built) apply(b);
+      refreshDetail();                                   // the detail and env passes hidden: the base's coordinates alone
+      if (unlitOn) for (const { part, attribute } of lit) relight(part, attribute);
     },
     setUntexturedHighlight: (on) => {
       if (on === highlight) return;
       highlight = on;
       for (const b of built) if (!b.textured) apply(b);
     },
+    recolour: (parts) => {
+      if (!parts.size) return;
+      for (const { part, attribute } of lit) if (parts.has(part as LoadedMesh)) relight(part, attribute);
+    },
     setUnlit: (on) => {
       if (on === unlitOn) return;
       unlitOn = on;
+      if (unbakedShade) unbakedShade.value = on ? 1 : 0;                  // the editor light (`editorShade`) with the unbaked colours
       for (const { part, attribute } of lit) relight(part, attribute);
       lightingStamp++;
     },
@@ -1826,8 +1936,9 @@ export function buildWorld(map: LoadedMap): WorldView {
       for (const s of scrolling) {
         const v = s.offset.value;
         // Kept in 0..1: a uv offset of 3.04 samples the same texel as 0.04 and drifts in precision.
-        v.x = (v.x + s.du * dt * SKY_SCROLL_TICKS_READING) % 1;
-        v.y = (v.y + s.dv * dt * SKY_SCROLL_TICKS_READING) % 1;
+        const k = s.sky ? skyScrollScale : 1;
+        v.x = (v.x + s.du * k * dt * SKY_SCROLL_TICKS_READING) % 1;
+        v.y = (v.y + s.dv * k * dt * SKY_SCROLL_TICKS_READING) % 1;
       }
       syncWireframeOverlays();
     },
@@ -1897,6 +2008,7 @@ export function buildWorld(map: LoadedMap): WorldView {
       }
     },
     setLineStrips: (on) => { lineStripsOn = on; refreshVisibility(); },
+    setLineStripsCut: (cut) => { if (cut === lineStripsCut) return; lineStripsCut = cut; refreshVisibility(); },
     setShadows: (on) => { if (on === shadowsOn) return; shadowsOn = on; refreshVisibility(); },
     setAlternate: (on) => { if (on === alternateOn) return; alternateOn = on; refreshVisibility(); },
     holdOnNode: (path, gone) => {
@@ -2065,6 +2177,7 @@ function geometryOf(
   part: LoadedMesh,
   light: Lighting,
   lit: { part: Lightable; attribute: BufferAttribute | InterleavedBufferAttribute }[],
+  unbaked: number | null = null,
 ): BufferGeometry {
   const geometry = new BufferGeometry();
   // The colour attribute is the *lit* colour, not the material colour on disc: `record2 * lit`, computed here
@@ -2076,7 +2189,8 @@ function geometryOf(
   if (vertices) {
     geometry.setAttribute('position', vertices.position);
     geometry.setAttribute('uv', vertices.uv);
-    applyLighting(part, light, vertices.buffer.array as Float32Array, WORLD_VERTEX_STRIDE, WORLD_COLOUR_OFFSET);
+    if (unbaked !== null) applyUnbaked(part, vertices.buffer.array as Float32Array, WORLD_VERTEX_STRIDE, WORLD_COLOUR_OFFSET, unbaked);
+    else applyLighting(part, light, vertices.buffer.array as Float32Array, WORLD_VERTEX_STRIDE, WORLD_COLOUR_OFFSET);
     geometry.setAttribute('color', vertices.color);
     lit.push({ part, attribute: vertices.color });
   } else {
@@ -2084,7 +2198,7 @@ function geometryOf(
     geometry.setAttribute('position', new BufferAttribute(part.positions, 3));
     geometry.setAttribute('uv', new BufferAttribute(part.uvs, 2));
     const colors = new Float32Array(part.colors.length);
-    applyLighting(part, light, colors);
+    if (unbaked !== null) applyUnbaked(part, colors, 4, 0, unbaked); else applyLighting(part, light, colors);
     const attribute = new BufferAttribute(colors, 4);
     geometry.setAttribute('color', attribute);
     lit.push({ part, attribute });
@@ -2106,6 +2220,22 @@ function gsTexel(texture: Texture, at: Node<'vec2'>, lod: GsMipLod | null): Node
   const base = log2(positionView.z.negate().max(1e-3)).mul(lod.scale).add(lod.k);
   const level = (experimentalAssets.mipOn ? base.add(experimentalAssets.mipBias) : base).clamp(0, lod.max);
   return sampled.level(level) as unknown as Node<'vec4'>;
+}
+
+/** The UV Checkerboard's colour grid (`./uvChecker`) as one texture for every editing view: repeating, mipmapped. */
+let uvGrid: DataTexture | null = null;
+function uvGridTexture(): DataTexture {
+  if (uvGrid) return uvGrid;
+  const img = uvGridImage();
+  const t = new DataTexture(img.data, img.width, img.height, RGBAFormat);
+  t.colorSpace = NoColorSpace;                                 // the bytes the values, as the map's textures
+  t.wrapS = t.wrapT = RepeatWrapping;
+  t.magFilter = LinearFilter;
+  t.minFilter = LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  uvGrid = t;
+  return t;
 }
 
 export function makeTexture(rgba: Rgba, spec: MaterialSpec, discMips?: readonly Rgba[]): DataTexture {

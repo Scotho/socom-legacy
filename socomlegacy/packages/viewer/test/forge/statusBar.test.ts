@@ -177,14 +177,18 @@ describe('the mounted Forge\'s status bar (FUI-4)', () => {
     let api!: ForgeAgentApi;
     const shell = await mountForge(document, { onAgentReady: (target) => { api = target; } });
     expect(api.read().ready).toBe(true);
-    // The five named cells keep their order (the specs read `.fx-status .fx-cell` by index); the chips are not cells.
+    // The five named cells keep their order (the specs read `.fx-status .fx-cell` by index); the chips are not cells. The
+    // mode word and the counts are hidden (the owner, 2026-11-25).
     const cells = [...document.querySelectorAll<HTMLElement>('.fx-status .fx-cell')];
     expect(cells.map((c) => [...c.classList].find((k) => k.startsWith('fx-cell--')))).toEqual(['fx-cell--mode', 'fx-cell--counts', 'fx-cell--cam', 'fx-cell--speed', 'fx-cell--fps']);
+    expect(cells.slice(0, 2).map((c) => c.hidden)).toEqual([true, true]);
     expect(chipWord('mode')).toBe('Build');
     expect(chipWord('issues')).toBe('Not checked');
     expect(chipWord('lobby'), 'no lobby, no lobby chip').toBeNull();
     expect(document.querySelector('.fx-loading-bar')!.getAttribute('role')).toBe('progressbar');
-    expect(document.querySelector('.fx-outliner')!.textContent, 'the empty state names the next step').toMatch(/Nothing placed yet.+(click|spawn)/i);   // his words (PR #5): 'click an asset or an object button to spawn it'
+    // The empty state says nothing and takes no row (the owner, 2026-12-02: "keep it clean", "remove this empty space").
+    expect(document.querySelector('.fx-outliner')!.textContent).not.toMatch(/Nothing placed yet/i);
+    expect(document.querySelector('.fx-outliner li.fx-empty[data-user-empty]')).toBeNull();
 
     expect(await api.execute('spawn.place', { team: 'A', at: [0, 80, 0] }, api.read().revision)).toMatchObject({ ok: true });
     expect(chipWord('save')).toBe('Saving…');

@@ -447,6 +447,75 @@ export function justify(
   refreshUvs(m, live, size);
 }
 
+/** Face `f`'s uvs, corner by corner (the texture's 0..1 a copy): what the UV Editor draws. */
+export function faceUvs(m: EditMesh, f: number): [number, number][] {
+  const face = m.faces[f];
+  return face ? face.corners.map((c) => [m.cUv[c * 2]!, m.cUv[c * 2 + 1]!] as [number, number]) : [];
+}
+
+/**
+ * The UV Editor's rectangle (the owner, 2026-12-01: a mini 2D UV editor, as a level editor's fast texture tool; a browser
+ * adaptation): `faces` fitted to fill `rect` -- `[u0, v0, u1, v1]` in the texture's 0..1, either corner first -- together
+ * as one surface (Treat as one) or each on its own. Fit's arithmetic (`justify`), its one repeat the rectangle's size,
+ * then moved to the rectangle's corner; each face's mirror kept.
+ */
+export function fitToRect(
+  m: EditMesh, faces: readonly number[], size: TextureSize, scaleTexel: number,
+  rect: readonly [number, number, number, number], together: boolean,
+): void {
+  const u0 = Math.min(rect[0], rect[2]), u1 = Math.max(rect[0], rect[2]);
+  const v0 = Math.min(rect[1], rect[3]), v1 = Math.max(rect[1], rect[3]);
+  if (u1 - u0 < SNAP || v1 - v0 < SNAP) return;
+  justify(m, faces, 'fit', size, scaleTexel, { repeat: [u1 - u0, v1 - v0], together });
+  moveUvs(m, faces, size, scaleTexel, u0, v0);
+}
+
+/** `faces` slid across their texture by `du`, `dv` (its 0..1 a copy): each face's shift, its own texels; its size kept. */
+export function moveUvs(m: EditMesh, faces: readonly number[], size: TextureSize, scaleTexel: number, du: number, dv: number): void {
+  const live = faces.filter((f) => m.faces[f]);
+  for (const f of live) {
+    const face = m.faces[f]!;
+    const sz = size(m.styles[face.style]!.style.textureName);
+    const map = face.mapping ?? (sz && fitMapping(m, f, sz)) ?? worldAligned(faceNormal(m, f), scaleTexel);
+    const [w, h] = sz ?? [1, 1];
+    map.shiftU += du * w;
+    map.shiftV += dv * h;
+    face.mapping = map;
+  }
+  refreshUvs(m, live, size);
+}
+
+/**
+ * The UV Editor's scale and turn (the owner, 2026-12-01): every uv of `faces` taken through the 2D transform
+ * `uv' = A uv + t` -- `A` row by row `[a, b, c, d]` (`u' = a u + b v + tx`, `v' = c u + d v + ty`), in the texture's 0..1.
+ * A face's mapping is a plane per axis, so the transform is laid on its two texel gradients and shifts: each new axis
+ * the gradient's direction, its scale the gradient's length's inverse. A degenerate transform (no area) is refused.
+ */
+export function transformUvs(
+  m: EditMesh, faces: readonly number[], size: TextureSize, scaleTexel: number,
+  A: readonly [number, number, number, number], t: readonly [number, number],
+): void {
+  const [a, b, c, d] = A;
+  if (Math.abs(a * d - b * c) < SNAP) return;
+  const live = faces.filter((f) => m.faces[f]);
+  for (const f of live) {
+    const face = m.faces[f]!;
+    const sz = size(m.styles[face.style]!.style.textureName);
+    const map = face.mapping ?? (sz && fitMapping(m, f, sz)) ?? worldAligned(faceNormal(m, f), scaleTexel);
+    const [w, h] = sz ?? [1, 1];
+    // In texels: tu = gU . p + hU, tv = gV . p + hV, and uv = (tu / w, tv / h).
+    const gU = scale(map.u, 1 / map.scaleU), gV = scale(map.v, 1 / map.scaleV);
+    const nU: Vec3 = [a * gU[0] + b * (w / h) * gV[0], a * gU[1] + b * (w / h) * gV[1], a * gU[2] + b * (w / h) * gV[2]];
+    const nV: Vec3 = [c * (h / w) * gU[0] + d * gV[0], c * (h / w) * gU[1] + d * gV[1], c * (h / w) * gU[2] + d * gV[2]];
+    const hU = a * map.shiftU + b * (w / h) * map.shiftV + w * t[0];
+    const hV = c * (h / w) * map.shiftU + d * map.shiftV + h * t[1];
+    const lu = length(nU), lv = length(nV);
+    if (lu < SNAP || lv < SNAP) continue;
+    face.mapping = { u: scale(nU, 1 / lu), v: scale(nV, 1 / lv), scaleU: 1 / lu, scaleV: 1 / lv, shiftU: hU, shiftV: hV };
+  }
+  refreshUvs(m, live, size);
+}
+
 /**
  * Texture lock: a mapping carried through a move of its face by the column-major 4x4 `mat` (`p' = mat p`), so every
  * point of the moved face takes the texel it had. The axes go through the inverse transpose of the linear part (a

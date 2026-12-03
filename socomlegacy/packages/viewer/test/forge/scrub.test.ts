@@ -92,6 +92,35 @@ describe('scrubNumber', () => {
     expect(seen.changes).toBe(0);
   });
 
+  it('a blank (mixed) field scrubs too: from its scrubFrom where it names one, else from 0 held to its bounds', () => {
+    // The owner, 2026-12-01: "make the drag mouse work on these mixed gui elements, it should work across all the app".
+    let seen = mount('');
+    input.dataset['scrubFrom'] = '0.25';
+    pointer('pointerdown', 0);
+    pointer('pointermove', 10);
+    expect(input.value).toBe('10.25');
+    pointer('pointerup', 10);
+    expect(seen.changes).toBe(1);
+    dispose(); input.remove();
+    seen = mount('');
+    input.min = '1';
+    pointer('pointerdown', 0);
+    pointer('pointermove', 5);
+    expect(input.value).toBe('6');
+    pointer('pointerup', 5);
+    expect(seen.changes).toBe(1);
+  });
+
+  it('Escape on a blank field puts it back blank', () => {
+    const seen = mount('');
+    pointer('pointerdown', 0);
+    pointer('pointermove', 30);
+    expect(input.value).toBe('30');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(seen.cancelled).toBe(true);
+    expect(input.value).toBe('');
+  });
+
   it('a press is live until its release or its Escape, so the page leaves that Escape to the scrub (FX-9)', () => {
     mount('4');
     expect(scrubLive(document)).toBe(false);

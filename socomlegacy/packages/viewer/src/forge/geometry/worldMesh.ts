@@ -101,6 +101,12 @@ export function importWorld(world: readonly LoadedMesh[], grid?: GridParams): Ed
   return m;
 }
 
+/** Whether rgba colours carry an alpha below unity: `../../loadMap` `hasVertexAlpha`'s rule (not imported: the load imports the Forge). */
+export function rampOf(colors: ArrayLike<number>): boolean {
+  for (let i = 3; i < colors.length; i += 4) if (colors[i]! < 1) return true;
+  return false;
+}
+
 const nodeOf = (f: Face): number => (f.group === undefined || f.group < 0 ? NO_NODE : f.group);
 
 /** Growable per-draw arrays the compile fills. */
@@ -190,6 +196,10 @@ export function compileMesh(m: EditMesh, skip?: (face: Face) => boolean, sources
       ...(slot.centroids ? { centroids: Float32Array.from(build.centroids) } : {}),
       ...(slot.triNodes ? { triNodes: Uint16Array.from(build.nodes) } : {}),
     };
+    // The draw blends by its vertex alpha when its colours carry one below unity -- the rule the load reads it by
+    // (`../../loadMap` `hasVertexAlpha`): `PRIM.ABE` is set on every world packet, so a vertex-painted ramp blends as the
+    // disc's terrain layers do (`materialSpec`'s `vertexAlpha`). An untouched draw's colours give back its own flag.
+    if (rampOf(build.colors)) draw.vertexAlpha = true; else delete draw.vertexAlpha;
     if (grid && slot.style.cells) {
       const cells = refiledCells(slot.style.cells, build.positions, build.indices, grid, slot.covered);
       if (cells) draw.cells = cells;

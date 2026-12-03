@@ -13,10 +13,24 @@ import { SEAL_TUNING_DEFAULTS } from './physics';
 export const SLIDE_SPAN_MIN = 4;
 
 /**
- * Surface kind the walker passes. Research 201 §3's disc census: every collision polygon of every map is kind 4
- * (304,126 polygons, bits 28–30). `WorldPoly` does not store those bits, so the walker does not decode them.
+ * The disc's slide kind. Research 201 §3's census: every collision polygon of every map is kind 4 (304,126 polygons,
+ * surface word bits 28–30). The walker passes each floor polygon's own kind (`WorldPoly.slideKind`, read by
+ * `@s2u/scene` `readPoly`), this where a polygon carries none (one built by hand).
  */
 export const SLIDE_DISC_SURFACE_KIND = 4;
+
+/**
+ * The slide kind in the packed ground's flags word (`GroundData.fields`' sixth, `../mover` `packGround`) and the Forge's
+ * surface words (`./forge/geometry/collision` `Surface`'s fifth), bits 5-7 after the app flags (0-2), inside (3) and
+ * the reverb zone (4) -- stored XOR the disc's 4, so a word written before the kind was kept (0 there) reads as the
+ * disc's own kind. A browser adaptation of the layout of our own words; the kind itself is the disc's.
+ */
+export const SLIDE_FLAGS_SHIFT = 5;
+export const SLIDE_FLAGS_MASK = 7 << SLIDE_FLAGS_SHIFT;
+/** A flags word's slide kind (0-7). */
+export const slideKindOfFlags = (flags: number): number => ((flags >>> SLIDE_FLAGS_SHIFT) & 7) ^ SLIDE_DISC_SURFACE_KIND;
+/** A slide kind's bits in a flags word. */
+export const slideFlagsOf = (kind: number): number => (((kind & 7) ^ SLIDE_DISC_SURFACE_KIND) << SLIDE_FLAGS_SHIFT) >>> 0;
 
 /**
  * [reading] How `FUN_0054f330` reads the polygon's top − bottom. Research 201 §3 leaves `FUN_002dbfb0`'s two

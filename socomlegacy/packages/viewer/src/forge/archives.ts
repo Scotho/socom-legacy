@@ -5,7 +5,7 @@ import type { SourceRequest } from '../discSource';
 import type { DecodedLibraryTexture, ForgeRequest, ForgeResponse, ListedArchive } from './forgeWorker';
 import type { TextureCatalogEntry } from '../mapTextures';
 import { copiesOf, type MapCopies } from './mapCensus';
-import type { WeaponSoundEntry } from '../soundData';
+import type { SoundBankKind, WeaponSoundEntry } from '../soundData';
 
 /**
  * FORGE (a browser adaptation, no original): the forge's archives, read by its own decode thread (`./forgeWorker`, the
@@ -44,7 +44,7 @@ export class Archives {
   /** The guns' sounds (`weaponSounds`), asked once. */
   private guns: Promise<WeaponSoundEntry[]> | null = null;
   /** Each archive's script names (`scriptNames`), asked once. */
-  private named = new Map<string, Promise<{ sounds: string[]; effects: string[] } | null>>();
+  private named = new Map<string, Promise<{ sounds: string[]; effects: string[]; soundBanks?: Record<string, SoundBankKind> } | null>>();
   /** The maps being loaded for use now: the census waits on them. */
   private loading = new Set<Promise<unknown>>();
   private censusQueue: Promise<unknown> = Promise.resolve();
@@ -88,9 +88,10 @@ export class Archives {
   }
 
   /**
-   * Every texture archive `stem`'s asset libraries hold (`../mapTextures` `textureCatalog`), each with its library and
-   * scope (the guns', a common library's, the map's own): the asset browser's Textures tab. Asked once, one map at a time
-   * and after any map being loaded for use. Null where it will not read.
+   * Every texture archive `stem`'s asset libraries hold (`../mapTextures` `textureCatalog`), each with its library, its
+   * scope (the guns', a common library's, the map's own) and what it holds (`textureKindOf`: the Textures tab's
+   * Category, its environment's by default): the asset browser's Textures tab. Asked once, one map at a time and after
+   * any map being loaded for use. Null where it will not read.
    */
   textureCatalog(stem: string): Promise<TextureCatalogEntry[] | null> {
     let p = this.textureLists.get(stem);
@@ -124,12 +125,12 @@ export class Archives {
    * Every sound and effect a switch's script may play from archive `stem` (`./scriptAssets`): its banks' sounds and its
    * programs', its sets' effects -- read by the worker, asked once. Null where it will not read.
    */
-  scriptNames(stem: string): Promise<{ sounds: string[]; effects: string[] } | null> {
+  scriptNames(stem: string): Promise<{ sounds: string[]; effects: string[]; soundBanks?: Record<string, SoundBankKind> } | null> {
     let p = this.named.get(stem);
     if (!p) {
       const path = this.paths.get(stem) ?? `RUN/${stem}.ZDB`;
       p = this.ask((id) => ({ kind: 'scriptNames', id, source: this.source, path, archive: stem }))
-        .then((r) => (r.kind === 'scriptNames' ? { sounds: r.sounds, effects: r.effects } : null), () => null);
+        .then((r) => (r.kind === 'scriptNames' ? { sounds: r.sounds, effects: r.effects, soundBanks: r.soundBanks } : null), () => null);
       this.named.set(stem, p);
     }
     return p;

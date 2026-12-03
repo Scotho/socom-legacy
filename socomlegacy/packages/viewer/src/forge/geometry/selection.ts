@@ -298,10 +298,11 @@ export type { EditMesh };
 export class PickIndex {
   private constructor(private readonly entries: { object: GeoObject; min: Vec3; max: Vec3; tris: Float32Array; faces: Int32Array }[]) {}
 
-  static build(world: WorldGeometry): PickIndex {
+  /** `skip`: an object left out besides a hidden one (the editor's quick hide: `./editor` `quickHidden`). */
+  static build(world: WorldGeometry, skip?: (o: GeoObject) => boolean): PickIndex {
     const entries: { object: GeoObject; min: Vec3; max: Vec3; tris: Float32Array; faces: Int32Array }[] = [];
     for (const object of world.objects) {
-      if (object.hidden) continue;
+      if (object.hidden || skip?.(object)) continue;
       const m = object.mesh;
       const tris: number[] = [], faces: number[] = [];
       for (const f of objectFaces(object)) {
@@ -353,6 +354,34 @@ export class PickIndex {
       }
     }
     return best;
+  }
+
+  /**
+   * Every face the ray meets within `within` of the nearest one (a terrain's layers lie on the same points: Vigilance's
+   * grass over its cobbles), nearest first, one hit a face -- what vertex paint chooses the layer it paints from.
+   */
+  pickLayers(ray: Ray, within: number): Hit[] {
+    const all: Hit[] = [];
+    let best = Infinity;
+    for (const e of this.entries) {
+      const tb = PickIndex.boxT(ray, e.min, e.max);
+      if (tb === null || tb > best + within) continue;
+      const t = e.tris;
+      for (let i = 0; i < e.faces.length; i++) {
+        const o = i * 9;
+        const h = rayTriangle(ray, [t[o]!, t[o + 1]!, t[o + 2]!], [t[o + 3]!, t[o + 4]!, t[o + 5]!], [t[o + 6]!, t[o + 7]!, t[o + 8]!]);
+        if (h === null || h > best + within) continue;
+        best = Math.min(best, h);
+        all.push({ object: e.object, face: e.faces[i]!, t: h, at: add(ray.origin, scale(ray.dir, h)) });
+      }
+    }
+    const seen = new Set<string>();
+    return all.filter((h) => h.t <= best + within).sort((a, b) => a.t - b.t).filter((h) => {
+      const k = `${h.object.id}:${h.face}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
   }
 
   /**

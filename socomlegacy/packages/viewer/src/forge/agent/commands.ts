@@ -217,6 +217,10 @@ export function planForgeLayout(current: ForgeLayout, operation: string, args: R
           const piece = l.pieces[Number(a)]!;
           // T10: a pack's piece keeps a turn about the vertical at its own size (`../transformStubs`).
           if (piece.content) fail('UNSUPPORTED', `${field}: ${ref} is a pack piece, which turns about the vertical at its own size: tilt or scale a disc prop instead`);
+          // A clutter piece (`Piece.clutter`): its record holds one scale (`scale_inverse`), so one factor on every axis.
+          if (piece.clutter && field === 'scale' && Array.isArray(value) && !(value[0] === value[1] && value[1] === value[2])) {
+            fail('UNSUPPORTED', `scale: ${ref} is placed as clutter, whose record holds one scale: give one number`);
+          }
           piece.m = posedPieceMatrix(piece.m, field as 'pitch' | 'roll' | 'scale', value, bad);
           break;
         }

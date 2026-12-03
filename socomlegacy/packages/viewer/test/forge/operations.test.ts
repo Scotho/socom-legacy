@@ -126,7 +126,8 @@ describe('FUI-6: the operation registry', () => {
     // FC2 (a browser adaptation; the main controller's call of 2026-11-13, the owner's to overturn): his switch and Forge
     // object stay a person's edits -- an entry in `FORGE_OPERATIONS` would be a new agent capability, not a registry fix.
     const marked = FORGE_EDIT_OPERATIONS.filter((o) => o.personOnly).map((o) => o.id).sort();
-    expect(marked).toEqual(['object.place', 'switch.place']);
+    // The scatter brush's stroke (the owner, 2026-12-01) a person's too: a brush, no agent's edit.
+    expect(marked).toEqual(['object.place', 'scatter.paint', 'switch.place']);
     const published = Object.keys(OPERATION_MANUAL['forge.edit']!.nested ?? {});
     expect(published.length).toBeGreaterThan(0);
     for (const id of marked) {

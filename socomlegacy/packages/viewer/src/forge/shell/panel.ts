@@ -63,6 +63,19 @@ export interface ForgePanel {
   /** Whether this panel's tab group may be moved between docks. Defaults to true. */
   movable?: boolean;
   /**
+   * Opens floating (the owner, 2026-12-01: "make every docking window able to be both dockable and floating"): placed
+   * the first time in a window of its own at this size (CSS pixels), over the workbench, instead of its dock's home.
+   */
+  float?: { width: number; height: number };
+  /** Not shown until revealed (a tool window opened from a button, as the UV Editor): closed at its first register. */
+  startsClosed?: boolean;
+  /**
+   * Whether it may pop out of the page into a browser window of its own (another monitor) from its floating window's ⧉
+   * button -- never by default, only by that press (the owner, 2026-12-01: every floating window may). `false`: a panel
+   * that cannot work in another window; absent, it may.
+   */
+  popOut?: boolean;
+  /**
    * Its own START menu rows, beyond the shell's "Panels" row for it (asked each time the menu draws). A row of id
    * `panel-<id>` is that row: the shell lists it under Panels in place of its generic one.
    */
@@ -118,6 +131,20 @@ export interface ForgeShellPage extends ForgeShell {
   windowItems?(): { id: string; key: string; title: string; docked: boolean }[];
   /** A panel's whole tab out of the docks (the Window menu's close), every section it holds with it. */
   closeTabOf?(id: string): void;
+  /**
+   * Floating windows (the owner, 2026-12-01: "I should be able to snap it off and float it in the window and vice
+   * versa"): a panel's tab floated in a window of its own (at `rect`, the workbench's pixels; else beside where it was),
+   * docked back where it came from, and whether it floats now. The viewport never floats.
+   */
+  floatTabOf?(id: string, rect?: { x: number; y: number; width: number; height: number }): void;
+  dockTabOf?(id: string): void;
+  isFloating?(id: string): boolean;
+  /**
+   * A panel's tab docked by the group holding `target`'s tab -- in its middle (a tab) or at its edge (beside it) --
+   * wherever that group is, the docks or a floating window (the owner, 2026-12-01: "multiple panels/tab in a floating
+   * window"). The drag's own drop, without the pointer.
+   */
+  dockBeside?(id: string, target: string, zone: 'left' | 'right' | 'top' | 'bottom' | 'center'): void;
   /**
    * The docks' whole layout now (the tree, the closed tabs' ways back, the sections' open states), as text; and one put
    * back (the editor's modes each keep their own, the Forge's owner (crispy, OT.R112), 2026-11-15). A text that will not read leaves it as it is.

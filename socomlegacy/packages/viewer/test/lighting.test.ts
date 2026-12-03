@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyLighting, brightenOf, DEFAULT_LIGHTING, FALLBACK_RIG, type Lightable, type Lighting } from '../src/lighting';
+import { applyLighting, applyUnbaked, brightenOf, editorShade, UNBAKED_UNTEXTURED_GREY, DEFAULT_LIGHTING, FALLBACK_RIG, type Lightable, type Lighting } from '../src/lighting';
 import type { GlobalLighting } from '@s2u/scene';
 
 /**
@@ -37,6 +37,60 @@ const lit = (part: Lightable, light: Lighting = LIGHT): number[] => {
   applyLighting(part, light, out);
   return [...out];
 };
+
+describe('applyUnbaked: the Forge Lit toggle off (a browser view, the game has no such mode)', () => {
+  it('draws every RGB at unity (128, the texel as it is) and keeps the baked alpha', () => {
+    const out = new Float32Array(8);
+    applyUnbaked(one([0.5, 0.25, 1.5, 0.75, 0.1, 0.2, 0.3, 0], [0, 1, 0, 0, 1, 0]), out);
+    expect([...out]).toEqual([1, 1, 1, 0.75, 1, 1, 1, 0]);
+  });
+
+  it('ignores the rig and the lit flag: a lit part is unbaked the same', () => {
+    const a = new Float32Array(4), b = new Float32Array(4);
+    applyUnbaked(one([0.5, 0.5, 0.5, 1], [0, 1, 0], true), a);
+    applyUnbaked(one([0.5, 0.5, 0.5, 1], [0, 1, 0], false), b);
+    expect([...a]).toEqual([...b]);
+  });
+
+  it('draws a flat grey when the textures are hidden, the alpha still kept', () => {
+    const out = new Float32Array(4);
+    applyUnbaked(one([0.5, 0.25, 1.5, 0.75], null), out, 4, 0, UNBAKED_UNTEXTURED_GREY);
+    const g = UNBAKED_UNTEXTURED_GREY;
+    expect([...out]).toEqual([g, g, g, 0.75]);
+    expect(g).toBeGreaterThan(0);
+    expect(g).toBeLessThan(1);
+  });
+
+  it('writes the colour slots of an interleaved buffer alone', () => {
+    const out = new Float32Array(12).fill(9);
+    applyUnbaked(one([0.2, 0.2, 0.2, 0.5, 0.3, 0.3, 0.3, 0.25], null), out, 6, 2);
+    expect([...out]).toEqual([9, 9, 1, 1, 1, 0.5, 9, 9, 1, 1, 1, 0.25]);
+  });
+});
+
+describe('editorShade: the fixed light of the unbaked view, so shapes read (a Forge view)', () => {
+  it('lights a floor more than a wall, and walls facing different ways differently', () => {
+    const floor = editorShade([0, 1, 0]);
+    const wallX = editorShade([1, 0, 0]);
+    const wallZ = editorShade([0, 0, 1]);
+    expect(floor).toBeGreaterThan(wallX);
+    expect(floor).toBeGreaterThan(wallZ);
+    expect(Math.abs(wallX - wallZ)).toBeGreaterThan(0.05);
+  });
+
+  it('is two-sided: a face seen from behind is shaded as its front', () => {
+    expect(editorShade([0, -1, 0])).toBeCloseTo(editorShade([0, 1, 0]));
+    expect(editorShade([-1, 0, 0])).toBeCloseTo(editorShade([1, 0, 0]));
+  });
+
+  it('never goes black or above unity', () => {
+    for (const n of [[0, 1, 0], [1, 0, 0], [0, 0, 1], [0.6, 0, -0.8], [0, 0, 0]] as const) {
+      const v = editorShade(n);
+      expect(v).toBeGreaterThan(0.3);
+      expect(v).toBeLessThanOrEqual(1);
+    }
+  });
+});
 
 describe('applyLighting on a part the engine does not light', () => {
   it('draws the baked material colour and nothing else', () => {
