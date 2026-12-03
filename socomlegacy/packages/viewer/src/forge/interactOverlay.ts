@@ -15,7 +15,7 @@ import { doorHinge } from './placedDoors';
  */
 
 /** The overlays' colours: the billboards' own (`./mapDataBillboards`: D a door's, L a ladder's). */
-export const DOOR_SWING_COLOUR = 0xa0c878;
+export const DOOR_SWING_COLOUR = 0xf2d14b;   // the doors' yellow (2026-12-02)
 export const LADDER_CLIMB_COLOUR = 0xe07a5f;
 
 /** The leaf's move from closed to fully open (three's column-major, as `DoorSet`'s `moved` hands it), or null where it will not swing. */
@@ -158,7 +158,7 @@ export function overlayLines(segments: readonly number[], colour: number, name: 
 
 /** The guides' colours for turrets and hostages: their billboards' own (`./mapDataBillboards`: T, H). */
 export const TURRET_GUIDE_COLOUR = 0xc77dff;
-export const HOSTAGE_GUIDE_COLOUR = 0xf2d14b;
+export const HOSTAGE_GUIDE_COLOUR = 0xe08a3c;   // the hostages' orange (2026-12-02)
 
 /** A yaw's way on the ground (degrees; 0 looks down -z, left positive: `../yaw`), as (x, z). */
 export function yawWay(deg: number): [number, number] {
@@ -224,7 +224,7 @@ export function keepWorldTurn(o: Object3D): void {
 }
 
 /** A spectator view's guide colour: its billboard's own (`./mapDataBillboards`: V). */
-export const VIEW_GUIDE_COLOUR = 0xff79c6;
+export const VIEW_GUIDE_COLOUR = 0xb8e04a;   // the views' lime (2026-12-02)
 
 /**
  * A spectator view's look: an arrow from its place `len` along its yaw (degrees, 0 down -z, left positive -- the port's
@@ -249,13 +249,13 @@ export function viewShapes(at: readonly number[], yawDeg: number, pitchDeg: numb
 
 /** The gizmos' colours for a placed or the map's gate and C4 barrier: their billboards' own (G; a damage trigger's X). */
 export const GATE_GUIDE_COLOUR = 0x78c8a8;
-export const BARRIER_GUIDE_COLOUR = 0xff9f43;
+export const BARRIER_GUIDE_COLOUR = 0xe0407a;   // the damage triggers' magenta-red (2026-12-02)
 /**
  * The lines from a context action and a damage trigger to what their programs reach (`./actionSummary`): each its
  * billboard's colour (! and X). An editor guide (FG.R2), never drawn in a match.
  */
 export const ACTION_LINK_COLOUR = 0xe0e0e0;
-export const DAMAGE_LINK_COLOUR = 0xff9f43;
+export const DAMAGE_LINK_COLOUR = 0xe0407a;
 /** How high over each end's origin (its floor) a placed switch's line to its gate is drawn: clear of the floor. An editor value. */
 export const SWITCH_LINK_LIFT = 5;
 /** How near along the ground a reached place may stand to its own mark and still need no line: its own parts. An editor value. */

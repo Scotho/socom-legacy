@@ -1136,19 +1136,22 @@ body.is-playing .fx-input { display: none; }
 .fx-env-swatch { flex: none; width: 14px; height: 14px; border: 1px solid var(--fx-control-edge); border-radius: var(--fx-radius); }
 /* A map data switch's mark, before its word: the billboard's own letter on its colour (set by the page), ringed as drawn. */
 .fx-billboard-icon {
+  /* The kind's picture in dark bold strokes on a disc of its colour (`./markIcons`; the Forge's owner (crispy, OT.R112), 2026-12-02: "nice
+     icons that match what the object is", then "more legiable"), as the viewport draws it -- the same in every theme. */
   display: grid;
   flex: none;
   place-items: center;
+  box-sizing: border-box;
   width: 16px;
   height: 16px;
-  border: 1.5px solid var(--fx-deep);
   border-radius: 50%;
-  color: var(--fx-deep);
-  font: 700 12px/1 var(--s2u-font-label);
+  background: var(--mark-fill, var(--fx-dim));
+  color: #0b1418;
 }
+.fx-billboard-icon > svg { width: 78%; height: 78%; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 /* A billboard as an Outliner row's icon: the row's own icon size, never stretched -- the row's first span is otherwise its
    name, which fills the row -- and the name after it takes the row instead. */
-.fx-outliner li > span.fx-billboard-icon { flex: none; width: 14px; height: 14px; overflow: visible; font-size: 12px; }
+.fx-outliner li > span.fx-billboard-icon { flex: none; width: 16px; height: 16px; overflow: visible; font-size: 12px; }
 .fx-outliner li > span.fx-billboard-icon + span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The Billboards dropdown's Solo, at a map data switch's right: only that kind shown (`.fx-chip.is-on` while it is). */
 .fx-billboard-solo { flex: none; margin-left: auto; height: 20px; padding: 0 var(--s2u-space-2); font: var(--fx-type-caption); }
@@ -2031,7 +2034,7 @@ body.is-matching .fx-legend { display: none; }
 /* Its tools wear their names and their billboards' badges: the toolbar's compact rule (icons alone, `.fx-tool span`) is
    the toolbar's, and these tools' icons are the badges themselves. */
 .fx-tools-row .fx-tool > span { display: inline; }
-.fx-tools-row .fx-tool > .fx-billboard-icon { display: grid; }
+.fx-tools-row .fx-tool > .fx-billboard-icon { display: grid; width: 18px; height: 18px; }   /* a size up, to read (2026-12-02) */
 .fx-tools-row .fx-tool { gap: 6px; padding: 0 8px; }
 /* A section a game mode (the owner, 2026-11-06): its caption, then its groups; greyed whole when its type is not played. */
 .fx-tools-row .fx-mode-section { display: flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; height: 34px; border: 1px solid var(--fx-edge); border-radius: 4px; }
@@ -2134,7 +2137,7 @@ body.is-matching .fx-legend { display: none; }
 .fx-placee { display: inline-flex; align-items: center; margin-left: 4px; }
 .fx-placee[hidden] { display: none; }
 .fx-placee .fx-ico { width: 14px; height: 14px; }
-.fx-placee .fx-billboard-icon { transform: scale(0.85); }
+.fx-placee .fx-billboard-icon { transform: none; }
 
 /* The asset browser's object tabs (`objectTabsRow`): a wrapping row of small tabs, the chosen one lit. */
 .fx-asset-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
@@ -2169,7 +2172,7 @@ body.is-matching .fx-legend { display: none; }
   .fx-asset-kinds > .fx-asset-tab { padding: 0 6px; }
 }
 .fx-asset-tab .fx-ico { width: 14px; height: 14px; }
-.fx-asset-tab .fx-billboard-icon { transform: scale(0.85); }
+.fx-asset-tab .fx-billboard-icon { transform: none; }
 
 /* Other's More... (`moreTools`): its tools in a popup under the button. */
 .fx-more-tools { position: relative; display: inline-flex; }

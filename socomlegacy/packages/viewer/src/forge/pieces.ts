@@ -9,6 +9,7 @@ import { SLOT_CELL, slotBoxSegments, slotSegments, SPAWN_COLOURS } from '../over
 import { buildWorld, type WorldView } from '../world';
 import { facingVector, type GlobalLighting, type SpawnSlot } from '@s2u/scene';
 import { parseAssetId } from './layout';
+import { drawMark } from './markIcons';
 import { prototypeMap } from './library';
 
 /**
@@ -254,7 +255,7 @@ export function extractionZoneMarker(w: number, d: number): Group {
   geometry.setAttribute('position', new BufferAttribute(new Float32Array([
     -x, y, -z, x, y, -z, x, y, -z, x, y, z, x, y, z, -x, y, z, -x, y, z, -x, y, -z,
   ]), 3));
-  const lineMat = new LineBasicMaterial({ color: 0x3fb58a, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false, fog: false });
+  const lineMat = new LineBasicMaterial({ color: ZONE_OUTLINE_COLOUR, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false, fog: false });
   const lines = new LineSegments(geometry, lineMat);
   lines.renderOrder = 10_000;
   lines.raycast = () => undefined;
@@ -281,8 +282,8 @@ export function pointMarker(kind: 'point' | 'view'): Group {
   return g;
 }
 
-/** The tactical zones' outline colour: their billboard's green (`./mapDataBillboards` `tacZones`), a placed zone's too. */
-export const ZONE_OUTLINE_COLOUR = 0x3fb58a;
+/** The tactical zones' outline colour: their billboard's blue (`./mapDataBillboards` `MAP_ZONE_COLOUR`), a placed zone's too. */
+export const ZONE_OUTLINE_COLOUR = 0x6366d8;
 
 /**
  * The base map's tactical zones as ground rectangles (a browser adaptation, FG.R2), the placed zones' look
@@ -428,19 +429,12 @@ export function ghostOf(source: Object3D): Object3D {
  * ghost can show -- so its ghost wears that billboard's letter on its colour (`mark`), square, a constant size on the
  * screen, over the marker's pick box. Freed with the ghost (`disposeGhost`).
  */
-export function ghostIcon(mark: { glyph: string; colour: string }): Sprite {
+export function ghostIcon(mark: { icon: string; colour: string }): Sprite {
   const c = document.createElement('canvas');
-  c.width = c.height = 64;
+  c.width = c.height = 128;
   const g = c.getContext('2d');
-  if (g) {
-    g.fillStyle = mark.colour;
-    g.fillRect(4, 4, 56, 56);
-    g.fillStyle = '#ffffff';
-    g.font = 'bold 40px sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(mark.glyph, 32, 34);
-  }
+  // Its billboard's picture (`./markIcons`, 2026-12-02), square: a placement not yet made.
+  if (g) drawMark(g, mark, 128, { square: true, ringWidth: 8 });
   const tex = new CanvasTexture(c);
   const sprite = new Sprite(new SpriteMaterial({ map: tex, transparent: true, opacity: 0.85, depthTest: false, depthWrite: false, sizeAttenuation: false }));
   sprite.scale.set(GHOST_ICON_SCALE, GHOST_ICON_SCALE, 1);

@@ -108,6 +108,11 @@ describe('billboardSpecs', () => {
     expect(userMarkKind({})).toBeNull();
   });
 
+  it('a crane draws no billboard (the owner, 2026-12-02: "Remove cranes from the overlays completely")', () => {
+    const specs = billboardSpecs([{ key: 'cranes', label: 'Cranes', rows: [{ key: 'crane:0', label: 'hook', title: '', at: [1, 2, 3] }] }], []);
+    expect(specs).toEqual([]);
+  });
+
   it('nothing on the map: no billboards', () => {
     expect(billboardSpecs([], [])).toEqual([]);
   });
@@ -119,6 +124,9 @@ describe('billboardSpecs', () => {
     expect([...ids].sort()).toEqual(MAP_DATA_KIND_TOGGLES.map((t) => t.id).sort());
     expect(rows.filter((r) => 'heading' in r).map((r) => ('heading' in r ? r.heading : ''))).toEqual(['Spawn', 'Objects', 'Demolition \u00b7 Breach', 'Escort \u00b7 Extraction', 'Info', 'Other']);
     expect(ids.indexOf('damage')).toBe(ids.indexOf('flares') + 1);         // Objects, beside the Triggers dropdown
-    expect(ids.slice(-3)).toEqual(['cranes', 'ambients', 'userNpcs']);
+    // Emitters with the objects, no cranes (the owner, 2026-12-02); Other holds the NPCs alone.
+    expect(ids.indexOf('ambients')).toBe(ids.indexOf('damage') + 1);
+    expect(ids).not.toContain('cranes');
+    expect(ids.slice(-1)).toEqual(['userNpcs']);
   });
 });

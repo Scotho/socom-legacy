@@ -177,6 +177,7 @@ import { CARD_SAFE_ATTR, createCardStack, type CardHandle } from './shell/cards'
 import { PAD_FOCUS_INPUT } from './shell/padFocus';
 import { holdEarlyPresses } from './shell/earlyPress';
 import { agentModeOf, FORGE_REFUSALS, forgeBusyRefusal, forgeEditRefusal, forgeSurfaceState, type ForgeBusyCause, type ForgeShellState, type ForgeSurfaceState } from './shell/state';
+import { markSvg } from './markIcons';
 import { buildInspector, inspectorPanel, dataRows, showInspectorData, type InspectorEditor } from './panels/inspectorPanel';
 import { buildTextureInspector, type TextureInspectorHooks } from './panels/textureInspector';
 import { buildUvEditor, UV_EDITOR_PANEL, type UvEditor } from './panels/uvEditor';
@@ -665,13 +666,24 @@ const key = (k: string): string => ` · ${k}`;
 const keyOf = (id: string): string => { const k = keyLabel(id); return k ? key(k) : ''; };
 const icon = (name: string): string => `<svg class="fx-ico" viewBox="0 0 24 24" aria-hidden="true">${ICON[name] ?? ''}</svg>`;
 /**
- * A kind's billboard as an icon (`./mapDataBillboards` `MAP_DATA_MARKS`): its letter on its colour, round for the map's
- * own data and square for the user's placements -- the mark the viewport draws, in the toolbar and the Outliner too.
+ * A kind's billboard as an icon (`./mapDataBillboards` `MAP_DATA_MARKS`, `./markIcons`): its picture in its colour on
+ * a disc of its colour, in dark bold strokes -- the mark the viewport draws, in the toolbar and the Outliner too. Kinds of
+ * two sides (spawns, respawns: SEALs | Terrorists) split the disc down the middle.
  */
-const markBadge = (kind: string): string => {
-  const m = MAP_DATA_MARKS[kind];
+const markBadgeOf = (kinds: readonly string[]): string => {
+  const marks = kinds.map((k) => MAP_DATA_MARKS[k]).filter((m): m is NonNullable<typeof m> => !!m);
+  const m = marks[0];
   if (!m) return icon('place');
-  return `<span class="fx-billboard-icon" aria-hidden="true" style="background:${m.colour}">${m.glyph}</span>`;
+  const colours = [...new Set(marks.map((x) => x.colour))];
+  const ring = colours.length === 2 ? `linear-gradient(90deg, ${colours[0]} 50%, ${colours[1]} 50%)` : colours[0]!;
+  return `<span class="fx-billboard-icon" aria-hidden="true" style="--mark-fill:${ring}">${markSvg(m.icon)}</span>`;
+};
+const markBadge = (kind: string): string => markBadgeOf([kind]);
+/** `markBadgeOf` as an element. */
+const markBadgeEl = (doc: Document, kinds: readonly string[]): HTMLElement => {
+  const t = doc.createElement('template');
+  t.innerHTML = markBadgeOf(kinds);
+  return t.content.firstElementChild as HTMLElement;
 };
 
 function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
@@ -2234,13 +2246,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /** A kind's switch (`billboardRows`): its mark before its word, as the viewport draws it. */
   const kindSwitch = (t: (typeof MAP_DATA_KIND_TOGGLES)[number]): void => {
     const input = billboardToggle(t.label);
-    // Its letter on its colour, split down the middle for a two-sided kind (spawns, respawns: SEALs | Terrorists).
-    const marks = t.kinds.map((k) => MAP_DATA_MARKS[k]!);
-    const colours = [...new Set(marks.map((m) => m.colour))];
-    const badge = el(doc, 'span', 'fx-billboard-icon', marks[0]!.glyph);
-    badge.setAttribute('aria-hidden', 'true');
-    badge.style.background = colours.length === 2 ? `linear-gradient(90deg, ${colours[0]} 50%, ${colours[1]} 50%)` : colours[0]!;
-    input.after(badge);
+    // Its picture in its colour, the ring split down the middle for a two-sided kind (spawns, respawns: SEALs | Terrorists).
+    input.after(markBadgeEl(doc, t.kinds));
     billboardKindIns.set(t.id, input);
   };
   for (const row of billboardRows()) {
@@ -2735,7 +2742,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     return sec;
   };
   toolsRow.append(
-    modeSection('Spawn', 'spawn', group(modeBtns.spawnA, modeBtns.spawnB), group(modeBtns.respawnA, modeBtns.respawnB)),
+    // Spawns and respawns one group, no divider between them (the owner, 2026-12-02).
+    modeSection('Spawn', 'spawn', group(modeBtns.spawnA, modeBtns.spawnB, modeBtns.respawnA, modeBtns.respawnB)),
     // Ambient with the objects (the owner, 2026-11-11).
     modeSection('Objects', 'objects', group(modeBtns.door, modeBtns.ladder, modeBtns.turret, modeBtns.barrier, modeBtns.switch, modeBtns.gate, modeBtns.flare, modeBtns.ambient)),
     // Breach plays the bomb's start and the SEALs' site too (`./objectives` `breachReady`): one section, both modes named.
@@ -8053,7 +8061,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       // Read only, but shown (the owner, 2026-11-25: "it should still show for all the map/read only objects"): the
       // disc's placement's own place and turn.
       fields.classList.add('is-off');
-      inspectName.textContent = `Map prop \u00b7 ${baseSelected.model} \u2014 drag it to make it yours, Delete hides it`;
+      // Its name alone (the owner, 2026-12-02: "remove this helper text ... only show the object name"); the kind says Map prop.
+      inspectName.textContent = baseSelected.model;
       const pos = new Vector3(), q = new Quaternion(), sc = new Vector3();
       baseSelected.matrix.decompose(pos, q, sc);
       fx.value = String(Math.round(pos.x)); fy.value = String(Math.round(pos.y)); fz.value = String(Math.round(pos.z));
@@ -11019,13 +11028,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // Its billboard before its word, as the View's switch draws it (two sides split down the middle).
     const kind = MAP_DATA_KIND_TOGGLES.find((t) => t.id === id);
     let badge: HTMLElement | null = null;
-    if (kind) {
-      const marks = kind.kinds.map((k) => MAP_DATA_MARKS[k]!);
-      const colours = [...new Set(marks.map((m) => m.colour))];
-      badge = el(doc, 'span', 'fx-billboard-icon', marks[0]!.glyph);
-      badge.setAttribute('aria-hidden', 'true');
-      badge.style.background = colours.length === 2 ? `linear-gradient(90deg, ${colours[0]} 50%, ${colours[1]} 50%)` : colours[0]!;
-    }
+    if (kind) badge = markBadgeEl(doc, kind.kinds);
     const input = outlinerFilterRow(label, badge);
     input.addEventListener('change', () => { if (input.checked) outlinerOff.delete(id); else outlinerOff.add(id); drawOutlinerFilter(); drawOutliner(); });
     outlinerKindIns.set(id, input);
@@ -11777,11 +11780,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       + (geoShown && (!!q ? false : geoMadeFolded) ? madeGeo.length : 0) + (geoShown && (!!q ? false : colMadeFolded) ? madeCol.length : 0);
     treeRoots.push(sectionRow('user', 'User Objects', userCount, picks.size > 0 || entityPicked !== null || madeGeo.some((o) => o.selected) || madeCol.some((o) => o.selected)));
     if (!foldedSections.has('user')) {
-      const empty = indented(el(doc, 'li', 'fx-empty',
-        // Nothing placed: a blank row, kept as the drop target (the owner, 2026-12-02: "remove this text from the outliner. keep it clean").
-        q ? 'No matches' : roots.length ? 'Nothing the Filter shows' : ''));
-      empty.dataset['userEmpty'] = '';                         // an asset tile dropped here is placed (`dropAssetInOutline`)
-      treeRoots.push(...(userCount > 0 ? userRows : [empty, ...userRows]));   // the hint beside his empty folder rows (the owner, 2026-11-22: "Show it when only folders exist")
+      // Nothing placed: no row at all (the owner, 2026-12-02: "remove this text from the outliner. keep it clean", then
+      // "remove this empty space"); a tile dropped on the User Objects heading or the list's empty foot is still placed
+      // (`dropAssetInOutline`). A search's or the Filter's emptiness is still said.
+      const why = q ? 'No matches' : roots.length ? 'Nothing the Filter shows' : '';
+      const empty = why ? indented(el(doc, 'li', 'fx-empty', why)) : null;
+      if (empty) empty.dataset['userEmpty'] = '';             // an asset tile dropped here is placed (`dropAssetInOutline`)
+      treeRoots.push(...(userCount > 0 || !empty ? userRows : [empty, ...userRows]));   // the hint beside his empty folder rows (the owner, 2026-11-22: "Show it when only folders exist")
     }
     // Map Objects: the base map's own, read only, by kind as the Overlays menu lists them.
     if (baseMap) {
