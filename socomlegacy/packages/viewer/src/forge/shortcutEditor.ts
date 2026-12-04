@@ -7,6 +7,7 @@
  * has no editor. Every command of the shortcut list (`./shortcuts`), two keys each, set by pressing them; the list's
  * clash and browser checks before a key is kept; Undo, Export and Import; the keys that are not commands listed, greyed.
  */
+import { setToolsPlace, toolsPlace } from './toolsPanel';
 import {
   chordLabel, chordOf, clashesFor, customCount, exportShortcuts, FIXED_KEYS, importShortcuts, isCustom, keyIssues, keysLabel,
   keysOf, onShortcutsChange, pauseKeys, resetAllKeys, setKeysTogether, SHORTCUT_COMMANDS, undoKeyChange, canUndoKeyChange,
@@ -116,6 +117,17 @@ export function openShortcutEditor(doc: Document): void {
   // The custom theme's editor (the owner, 2026-11-25: "a custom mode where we can edit our own custom styles for colors,
   // etc. Like the shortcuts allow the user to import/export their stylesheet via json"): its base, then a row a token --
   // its colour picked or typed, its reset -- and Import, Export and Reset all. Shown while Custom is the theme.
+  // Where the tools stand (`./toolsPanel`; the Forge's owner (crispy, OT.R112), 2026-12-02): the row under the toolbar, or a vertical panel at
+  // the viewport's right -- every mode's and layer's tools, each its picture and its name.
+  appearance.append(el('h3', 'fx-prefs-group', 'Layout'));
+  const toolsLabel = el('label', 'fx-prefs-filter');
+  toolsLabel.title = 'The placing and editing tools in a vertical panel at the viewport\u2019s right, instead of the row under the toolbar';
+  const toolsBox = el('input');
+  toolsBox.type = 'checkbox';
+  toolsBox.checked = toolsPlace() === 'left';
+  toolsBox.addEventListener('change', () => setToolsPlace(toolsBox.checked ? 'left' : 'top'));
+  toolsLabel.append(toolsBox, doc.createTextNode('Tools in a panel at the viewport\u2019s left'));
+  appearance.append(toolsLabel);
   const customPane = el('div', 'fx-theme-custom');
   const customHead = el('div', 'fx-prefs-bar');
   const baseSel = el('select', 'fx-select');

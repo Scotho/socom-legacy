@@ -45,7 +45,7 @@ const c = (id: string, label: string, group: string, scopes: readonly ShortcutSc
 const PLACING: readonly [string, string][] = [
   ['spawnA', 'Spawn A'], ['spawnB', 'Spawn B'], ['respawnA', 'Respawn A'], ['respawnB', 'Respawn B'], ['door', 'Door'],
   ['ladder', 'Ladder'], ['turret', 'Turret'], ['barrier', 'Barrier'], ['switch', 'Switch'], ['gate', 'Gate'], ['flare', 'Flare'],
-  ['bomb', 'Bomb'], ['siteSeal', 'Site seal'], ['siteTerrorist', 'Site terrorist'], ['hostage', 'Hostage'], ['zone', 'Zone'],
+  ['bomb', 'Bomb'], ['siteSeal', 'Site seal'], ['siteTerrorist', 'Site terrorist'], ['hostage', 'Hostage'], ['zone', 'Extraction Zone'],
   ['point', 'Point'], ['view', 'View'], ['npc', 'NPC'],
 ];
 const DIGIT_KEYS = ['Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0',
@@ -125,7 +125,7 @@ export const SHORTCUT_COMMANDS: readonly ShortcutCommand[] = [
   c('geo.ring', 'Select edge ring', 'Geometry: modes and selection', ['geo:edge'], ['KeyG']),
   c('geo.ribs', 'Select ribs', 'Geometry: modes and selection', ['geo:edge'], ['Ctrl+KeyG']),
   c('geo.delete', 'Delete', 'Geometry: edit', GEO_ALL, ['Delete']),
-  c('geo.dissolve', 'Dissolve / Combine Faces', 'Geometry: edit', GEO_ELEMENTS, ['Backspace']),
+  c('geo.dissolve', 'Dissolve', 'Geometry: edit', GEO_ELEMENTS, ['Backspace']),
   c('geo.knife', 'Knife', 'Geometry: edit', GEO_ELEMENTS, ['KeyC']),
   c('geo.connect', 'Connect', 'Geometry: edit', ['geo:point', 'geo:edge'], ['KeyV']),
   c('geo.merge', 'Merge', 'Geometry: edit', ['geo:point', 'geo:edge'], ['KeyM']),

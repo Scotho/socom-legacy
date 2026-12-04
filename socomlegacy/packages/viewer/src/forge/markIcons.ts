@@ -13,14 +13,16 @@ export const MARK_ICON_PATHS: Record<string, string> = {
   spawn: 'M12 3.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z M7 20.5v-3.5a5 5 0 0 1 10 0v3.5',
   // A respawn point: the spawn's figure, a turning arrow at its shoulder (the owner, 2026-12-02: like the spawn's).
   respawn: 'M10 3.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z M5 20.5v-3.5a5 5 0 0 1 9.4-2.4 M21 14.5a3.5 3.5 0 1 1-1-2.5 M21 9.8v2.4h-2.4',
-  // A hostage: a figure with its hands up.
-  hostage: 'M12 3a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 1 0 0-4.4z M12 10v5.5 M12 15.5l-3 5.5 M12 15.5l3 5.5 M12 11.5l-5-4.5 M12 11.5l5-4.5',
+  // A hostage: an H, as the game's own hostage icon (the Forge's owner (crispy, OT.R112), 2026-12-03: "revert it back to the
+  // \"H\" icon ... to resemeble the in game icons").
+  hostage: 'M7 4.5v15 M17 4.5v15 M7 12h10',
   // An NPC: a figure's head and shoulders in a frame.
   npc: 'M5 4h14v16H5z M12 7.5a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 1 0 0-4.4z M8 17a4 4 0 0 1 8 0',
-  // A tactical or extraction zone: an area's four corners round its centre.
-  zone: 'M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5 M12 12h.01',
-  // A tactical point: a map pin.
-  point: 'M12 21s-6.5-5.8-6.5-11a6.5 6.5 0 0 1 13 0c0 5.2-6.5 11-6.5 11z M12 7.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z',
+  // A tactical or extraction zone: an X, as the game's own extraction icon (the Forge's owner (crispy, OT.R112),
+  // 2026-12-03: "make the extraction icon a \"X\" to resemeble the in game icons").
+  zone: 'M6 6l12 12 M18 6L6 18',
+  // A tactical point: a T (the Forge's owner (crispy, OT.R112), 2026-12-03: "remove the square just make it a T").
+  point: 'M5 5h14 M12 5v14.5',
   // A spectator view: a camera.
   view: 'M3 7.5h12v9H3z M15 11l6-3.5v9L15 13',
   // A turret: a gun on a tripod.

@@ -42,7 +42,7 @@ describe('mapDataGroups', () => {
 
   it('names a branch for each kind the map has, in a fixed order', () => {
     expect(groups.map((g) => g.label)).toEqual([
-      'Respawn Points', 'Hostages', 'Bomb Start', 'Turrets', 'Doors', 'Gates', 'Cranes', 'Ladders', 'Context Actions', 'Tactical Points', 'Tactical Zones', 'Spectator Views', 'Flares',
+      'Respawn Points', 'Hostages', 'Bomb Start', 'Turrets', 'Doors', 'Gates', 'Cranes', 'Ladders', 'Context Actions', 'Tactical Points', 'Extraction Zones', 'Spectator Views', 'Flares',
     ]);
   });
 

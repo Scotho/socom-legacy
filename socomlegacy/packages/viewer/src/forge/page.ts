@@ -178,6 +178,11 @@ import { PAD_FOCUS_INPUT } from './shell/padFocus';
 import { holdEarlyPresses } from './shell/earlyPress';
 import { agentModeOf, FORGE_REFUSALS, forgeBusyRefusal, forgeEditRefusal, forgeSurfaceState, type ForgeBusyCause, type ForgeShellState, type ForgeSurfaceState } from './shell/state';
 import { markSvg } from './markIcons';
+import { installTooltips } from './tooltip';
+import { installLegendFolds } from './legendFold';
+import { toolMenu, type ToolMenu } from './toolMenu';
+import { onToolsPlaceChange, setToolsPanelExpanded, toolsPanelExpanded, toolsPlace } from './toolsPanel';
+import { createToolSettingsDock, TOOL_SETTINGS_PANEL } from './toolSettingsDock';
 import { buildInspector, inspectorPanel, dataRows, showInspectorData, type InspectorEditor } from './panels/inspectorPanel';
 import { buildTextureInspector, type TextureInspectorHooks } from './panels/textureInspector';
 import { buildUvEditor, UV_EDITOR_PANEL, type UvEditor } from './panels/uvEditor';
@@ -613,6 +618,8 @@ const ICON: Record<string, string> = {
   panelAssets: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>',
   panelObject: '<rect x="3" y="4" width="7" height="5" rx="1"/><path d="M6.5 9v9h5M6.5 13.5h5"/><rect x="11.5" y="11" width="9" height="5" rx="1"/><rect x="11.5" y="16" width="9" height="4" rx="1"/>',
   panelOutliner: '<path d="M4 5h4M4 5v14M4 12h4M4 19h4"/><path d="M11 5h9M11 12h9M11 19h9"/>',
+  // The Tool panel's: three upright sliders, each its knob at another height (the Forge's owner (crispy, OT.R112), 2026-12-04).
+  panelTool: '<path d="M6 4v16M12 4v16M18 4v16"/><rect x="4" y="13" width="4" height="3" rx="1"/><rect x="10" y="7" width="4" height="3" rx="1"/><rect x="16" y="10" width="4" height="3" rx="1"/>',
   panelInspector: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
   panelMap: '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/>',
   panelLight: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
@@ -951,6 +958,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   for (const e of Array.from(doc.body.children)) e.remove();
   doc.body.className = 'forge-page';
   applyForgeTheme(doc);                                      // the look this browser chose (`./theme`: SOCOM or Dark)
+  installTooltips(doc);                                      // every tooltip in three lines: name, words, keys (`./tooltip`)
+  installLegendFolds(doc);                                   // the viewport's panels fold to their heads (`./legendFold`)
   scrubAllNumbers(doc.body);                                 // every number field drags to change (`./scrub`), as the transform's
   wheelAllNumbers(doc.body);                                 // and steps under the wheel, the pointer on it (`./scrub`)
 
@@ -1014,7 +1023,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     turret: tool('npc', 'Turret', "Place a turret: a copy of a disc map's own (the palette's, or Crossroads'), facing the way you look"),
     point: tool('npc', 'Point', 'Place a tactical point (Charlie, Delta...): a nav point on the compass, beside the map\'s own'),
     view: tool('npc', 'View', 'Place a spectator view: a click takes the camera\'s place and look, beside the map\'s own'),
-    zone: tool('npc', 'Zone', 'Place an extraction zone (Safety, Safety2...): Extraction plays them, beside the map\'s own'),
+    zone: tool('npc', 'Extraction Zone', 'Place an extraction zone (Safety, Safety2...): Extraction plays them, beside the map\'s own'),
     hostage: tool('npc', 'Hostage', 'Place a hostage: Escort and Extraction play them, beside the map\'s own'),
     bomb: tool('bomb', 'Bomb', "Place the bomb's start", 'fx-bomb'),
     siteSeal: tool('bomb', 'Site SEAL', 'Place the site the SEALs plant at', 'fx-side-seal'),
@@ -1459,7 +1468,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const shown = !showChars && OBJECT_GROUP.has(objectTab) ? objectTab : null;
     const word = shown ? OBJECT_TABS.find(([k]) => k === shown)?.[1] ?? '' : '';
     const own = shown ? objectTabButtons.get(shown)?.querySelector('.fx-billboard-icon, svg.fx-ico')?.outerHTML ?? '' : icon('place');
-    objectsTab.innerHTML = `${own}<span>${shown ? `Objects: ${word}` : 'Objects'}</span><i class="fx-asset-caret" aria-hidden="true"></i>`;
+    objectsTab.innerHTML = `${own}<span class="fx-asset-tab-word">${shown ? `Objects: ${word}` : 'Objects'}</span><i class="fx-asset-caret" aria-hidden="true"></i>`;
     objectsTab.classList.toggle('is-on', shown !== null);
     objectsTab.setAttribute('aria-selected', String(shown !== null));
     objectsTab.title = shown ? `Objects: the map's ${tabWords(word)} shown. Click to choose another kind (Door, Ladder, Turret, Damage trigger, Switch, Gate, Flare, Emitters)`
@@ -1474,7 +1483,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // (`markBadge`, the placement's billboard), the props' their mark.
     const own = key === 'props' ? markBadge('userProps') : key === 'texture' ? icon('texture') : key === 'characters' ? icon('npc') : key === 'sound' ? icon('sound') : key === 'effect' ? icon('particles')
       : key === 'ambient' ? markBadge('userEmitters') : modeBtns[key].querySelector('.fx-billboard-icon, svg.fx-ico')?.outerHTML ?? '';
-    b.innerHTML = `${own}<span>${word}</span>`;
+    b.innerHTML = `${own}<span class="fx-asset-tab-word">${word}</span>`;   // its word apart from its badge (a span too)
     b.setAttribute('role', 'tab');
     b.title = key === 'props' ? "The map's props" : key === 'texture' ? "The map's textures, from its asset libraries: chosen for Geometry mode's Texture (Apply, a new shape)" : key === 'characters' ? "The base map's own player models, placed as NPCs"
       : key === 'sound' ? "The map's sounds: each placed as an emitter that plays it (its program yours to change)"
@@ -1671,9 +1680,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // Each a tab (`./shell/dockShell` `dockTabKeyOf`: a panel's `tab`, else its id), its sections stacked as before.
     { kind: 'group', id: 'g-assets', tabs: ['assets'], active: 'assets' },
     { kind: 'group', id: 'g-viewport', tabs: ['viewport'], active: 'viewport' },
-    { kind: 'split', dir: 'column', sizes: [0.45, 0.55], children: [
+    { kind: 'split', dir: 'column', sizes: [0.38, 0.37, 0.25], children: [
       { kind: 'group', id: 'g-outliner', tabs: ['object', 'map', 'content', 'agent'], active: 'object' },
       { kind: 'group', id: 'g-inspector', tabs: ['inspector'], active: 'inspector' },
+      // The active tool's settings (`./toolSettingsDock`; the Forge's owner (crispy, OT.R112), 2026-12-04), under the Inspector.
+      { kind: 'group', id: 'g-tool', tabs: ['tool'], active: 'tool' },
     ] },
   ] };
   /**
@@ -1685,6 +1696,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     inspector: 'panelInspector', map: 'panelMap', view: 'view', settings: 'gear', environment: 'panelLight', rules: 'panelRules',
     starters: 'panelStarters', content: 'panelContent', 'creator-assets': 'panelContent', agent: 'panelAgent',
     script: 'panelScript', 'script-editor': 'panelScript', 'program-editor': 'panelScript',
+    tool: 'panelTool', [TOOL_SETTINGS_PANEL]: 'panelTool',
   };
   const panelIcon = (key: string): string => { const name = PANEL_ICONS[key]; return name ? icon(name) : ''; };
   const shell: ForgeShellPage = createDockShell({
@@ -1879,6 +1891,24 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * mode on, the legends overlap, please make them stack"): the AI map's and the collision's, each shown as its own is.
    */
   const legendStack = el(doc, 'div', 'fx-legend-stack');
+  /**
+   * The Tool panel (`./toolSettingsDock`; the Forge's owner (crispy, OT.R112), 2026-12-04: "a new docked panel, that shows these settings for the
+   * current active tool ... unify all the tool settings here"): every tool's settings -- Create's, an edit tool's last
+   * run, Clip and Mirror, the Vertex brush, the Scatter brush -- docked here, none floating in the viewport any more. A
+   * tool's settings shown bring the panel forward where it is shut or behind another tab.
+   */
+  // Brought forward only while the docks are drawn: with the docks off (or Walk, a match) a tool starting never turns them on.
+  const toolDock = createToolSettingsDock(doc, () => {
+    const docksOff = doc.body.classList.contains('fx-docks-off') || doc.body.classList.contains('is-playing') || doc.body.classList.contains(FORGE_MATCHING_CLASS);
+    if (!docksOff && !shell.isShown(TOOL_SETTINGS_PANEL)) shell.reveal(TOOL_SETTINGS_PANEL);
+  });
+  shell.register({
+    id: TOOL_SETTINGS_PANEL, title: 'Tool', tab: 'Tool', dock: 'right', order: 25, defaultOpen: true, padLegend: [],
+    mount(host) {
+      host.append(toolDock.root);
+      return { dispose: () => { toolDock.root.remove(); } };
+    },
+  });
   /**
    * The quick hide's line (the owner, 2026-11-24: "some small text in the viewport indicates that something is hidden";
    * then "on the bottom left of the viewport, make it bigger and more visible"): in the lower left's legend stack, under
@@ -2628,6 +2658,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   // usage"): `sMode` and `sCounts` stay in the bar, hidden, kept up to date (the specs read the cells by their order).
   sMode.hidden = true;
   sCounts.hidden = true;
+  // No camera position or fly speed shown either (the Forge's owner (crispy, OT.R112), 2026-12-04: "remove the camera speed and cam position in the
+  // bottom toolbar"): hidden alike, kept in their places.
+  sCam.hidden = true;
+  sSpeed.hidden = true;
   statusBar.append(status, notifier.logButton, statusChips.element, sMode, sCounts, sCam, sSpeed, sFps, notifier.log, notifier.live);
   // The loading veil over the viewport, the in-page dialog, the controls card.
   const loading = el(doc, 'div', 'fx-loading');
@@ -2741,15 +2775,32 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     sec.append(el(doc, 'span', 'fx-mode-section__label', label), ...groups);
     return sec;
   };
+  /**
+   * A section's tools in one list (the Forge's owner (crispy, OT.R112), 2026-12-03: "Move all the types into a dropdown for their section. so a
+   * dropdown for spawn section, Another for objects, etc"; `./toolMenu`): its button the section's name and its first
+   * tool's badge; the section's own caption hidden (the button says it). Greyed while every tool in it is
+   * (`refreshModeTools`).
+   */
+  const modeMenus: ToolMenu[] = [];
+  const modeMenuSection = (label: string, key: string, title: string, ...modes: Mode[]): HTMLDivElement => {
+    const items = modes.map((m) => modeBtns[m]);
+    const picture = items[0]?.querySelector('.fx-billboard-icon, svg.fx-ico')?.outerHTML ?? '';
+    const m = toolMenu(doc, { id: key, picture, label, title, items });
+    modeMenus.push(m);
+    const sec = modeSection(label, key, group(m.btn));
+    sec.classList.add('is-menu');
+    return sec;
+  };
   toolsRow.append(
     // Spawns and respawns one group, no divider between them (the owner, 2026-12-02).
-    modeSection('Spawn', 'spawn', group(modeBtns.spawnA, modeBtns.spawnB, modeBtns.respawnA, modeBtns.respawnB)),
+    modeMenuSection('Spawn', 'spawn', 'Spawn: place a spawn or a respawn point, SEALs or Terrorists', 'spawnA', 'spawnB', 'respawnA', 'respawnB'),
     // Ambient with the objects (the owner, 2026-11-11).
-    modeSection('Objects', 'objects', group(modeBtns.door, modeBtns.ladder, modeBtns.turret, modeBtns.barrier, modeBtns.switch, modeBtns.gate, modeBtns.flare, modeBtns.ambient)),
-    // Breach plays the bomb's start and the SEALs' site too (`./objectives` `breachReady`): one section, both modes named.
-    modeSection(`${FORGE_GAME_TYPE_NAME[2]} · ${FORGE_GAME_TYPE_NAME[1]}`, 'demolition', group(modeBtns.bomb, modeBtns.siteSeal, modeBtns.siteTerrorist)),
-    modeSection(`${FORGE_GAME_TYPE_NAME[3]} · ${FORGE_GAME_TYPE_NAME[4]}`, 'escort', group(modeBtns.hostage, modeBtns.zone)),
-    modeSection('Info', 'info', group(modeBtns.point, modeBtns.view)),
+    modeMenuSection('Objects', 'objects', 'Objects: place a door, ladder, turret, damage trigger, switch, gate, flare or emitter', 'door', 'ladder', 'turret', 'barrier', 'switch', 'gate', 'flare', 'ambient'),
+    // The game types' objectives in one list (the Forge's owner (crispy, OT.R112), 2026-12-03: "Move the demolition and breach into a single
+    // dropdown called Objectives"): Demolition's and Breach's bomb and sites (`./objectives` `breachReady`), Escort's and
+    // Extraction's hostages and zones; each greyed where the layout's game type does not play it (`refreshModeTools`).
+    modeMenuSection('Objectives', 'objectives', `Objectives: the bomb’s start and the plant sites (${FORGE_GAME_TYPE_NAME[2]}, ${FORGE_GAME_TYPE_NAME[1]}), hostages and extraction zones (${FORGE_GAME_TYPE_NAME[3]}, ${FORGE_GAME_TYPE_NAME[4]})`, 'bomb', 'siteSeal', 'siteTerrorist', 'hostage', 'zone'),
+    modeMenuSection('Info', 'info', 'Info: place a tactical point or a spectator view', 'point', 'view'),
     modeSection('Other', 'other', group(modeBtns.npc)),
     geometryTools,
     navTools,
@@ -2769,15 +2820,135 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const earlyPresses = holdEarlyPresses(top, [helpBtn, resetLayoutBtn]);
   const untilWired: HTMLElement[] = [toolsRow, viewport, openBtn, modeBtns.select, delBtn, undoBtn, redoBtn, walkBtn, checkBtn, lobbyBtn, saveMapBtn, playBtn];
   for (const c of untilWired) c.toggleAttribute('inert', true);
+  /** Whether the tools stand in the viewport's panel (`placeTools`), not on their row under the toolbar. */
+  let toolsInPanel = false;
   // The wrapped toolbar's height, so the docks and the viewport (top: var(--fx-top)) follow it.
   const fitToolbar = (): void => {
     const h = top.offsetHeight;
     if (h <= 0) return;
     // The tools' row under it (`--fx-top-bar` the toolbar's own), and the docks under both.
     doc.body.style.setProperty('--fx-top-bar', `${h}px`);
+    // The row's height as drawn: none where it is hidden, or empty with its commands in the viewport's palette (CSS).
     doc.body.style.setProperty('--fx-top', `${h + (toolsRow.hidden ? 0 : toolsRow.offsetHeight)}px`);
   };
-  fitToolbar();
+  /**
+   * The tools' place (`./toolsPanel`; the Forge's owner (crispy, OT.R112), 2026-12-02/03): all on the row under the toolbar, or the single-button
+   * commands in a palette floating at the viewport's top left -- every mode's and layer's ("for these picker items, keep
+   * them in the top toolbar: only move the single button commands into the viewport pallete ... do the same for the
+   * other layers and modes"). A section is a command section when its groups hold buttons alone, none opening a picker
+   * (`isCommandSection`); a picker's, a dropdown's, a tab row's or a switch's section stays on the row. A section moved
+   * leaves a marker where it stood, so it goes back to its place; a section of a mode's own tools (Geometry's, the AI
+   * map's: `.fx-geo-tools`) moves into a stand-in that wears that wrapper's `hidden`, and the palette wears the row's mode
+   * classes (`is-geometry`, `is-navigation`), so each mode shows its own commands as the row does.
+   */
+  const toolsPalette = el(doc, 'nav', 'fx-tools-row fx-tools-palette');
+  toolsPalette.setAttribute('aria-label', 'Tools');
+  const paletteMoves: { sec: HTMLElement; mark: Comment }[] = [];
+  const paletteWrappers = new Map<HTMLElement, HTMLElement>();
+  /**
+   * The mode's own settings in the Tool panel's Mode section (`./toolSettingsDock` `modeHost`; the Forge's owner (crispy, OT.R112), 2026-12-04:
+   * "move these Mode/Layer properties into the tool panel ... Mode properties, this is the stuff in the second toolbar
+   * ... Do this for all of our mode/tools"): every section of the row that is not a command's -- Geometry's Surface,
+   * Texture, Vertex Paint, View; the AI map's -- moved there always, whatever the palette's place; its stand-ins wear
+   * their wrappers' `hidden` and the host the row's mode classes, as the palette's do. The row is left the commands
+   * alone (none, with the palette on), and goes where it has nothing to show.
+   */
+  const modeHost = toolDock.modeHost();
+  const modeWrappers = new Map<HTMLElement, HTMLElement>();
+  const wrapperWatch = new MutationObserver(() => {
+    for (const [from, stand] of paletteWrappers) if (stand.hidden !== from.hidden) stand.hidden = from.hidden;
+    for (const [from, stand] of modeWrappers) if (stand.hidden !== from.hidden) stand.hidden = from.hidden;
+    for (const c of ['is-geometry', 'is-navigation']) for (const h of [toolsPalette, modeHost]) h.classList.toggle(c, toolsRow.classList.contains(c));
+  });
+  /** A section of buttons alone, none a picker (`aria-haspopup`): its commands, the palette's. */
+  const isCommandSection = (sec: HTMLElement): boolean => {
+    // A layer's own row marked so (`data-mode-property`: Mesh from Selection, Open UV Editor) is Mode Properties', a button or not.
+    if (sec.dataset['modeProperty'] !== undefined) return false;
+    const groups = Array.from(sec.children).filter((c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains('fx-group'));
+    if (!groups.length) return false;
+    const items = groups.flatMap((g) => Array.from(g.children));
+    // A list of commands (Geometry's Snap, Selection: `data-command-menu`) is a command's, not a picker's.
+    return items.length > 0 && items.every((c) => c instanceof HTMLButtonElement && c.classList.contains('fx-tool') && (!c.hasAttribute('aria-haspopup') || c.dataset['commandMenu'] !== undefined));
+  };
+  function placeTools(): void {
+    toolsInPanel = toolsPlace() === 'left';
+    doc.body.classList.toggle('fx-tools-panel', toolsInPanel);
+    drawToolsFold();
+    // Every section back on the row first, then (in the palette's place) the commands moved out again.
+    for (const { sec, mark } of paletteMoves.splice(0)) { mark.replaceWith(sec); }
+    for (const stand of [...paletteWrappers.values(), ...modeWrappers.values()]) stand.remove();
+    paletteWrappers.clear();
+    modeWrappers.clear();
+    wrapperWatch.disconnect();
+    rowWatch.disconnect();
+    adoptCommands();
+    wrapperWatch.observe(toolsRow, { attributes: true, attributeFilter: ['class'] });
+    wrapperWatch.takeRecords();
+    for (const c of ['is-geometry', 'is-navigation']) for (const h of [toolsPalette, modeHost]) h.classList.toggle(c, toolsRow.classList.contains(c));
+    if (toolsInPanel) { if (toolsPalette.parentElement !== viewport) viewport.append(toolsPalette); } else toolsPalette.remove();
+    rowWatch.observe(toolsRow, { childList: true, subtree: true });
+    toolsPalette.hidden = !toolsInPanel;
+    fitToolbar();
+  }
+  /**
+   * The command sections still on the row moved into the palette -- every time one appears, not only when the place is
+   * set (the Forge's owner (crispy, OT.R112), 2026-12-04: "sometimes I noticed even if the toggle is on, the tools still show in the toolbar"):
+   * a mode's tools built on its first opening (Geometry's), or a section rebuilt, came onto the row after `placeTools`
+   * and stayed there. A section already moved is left where it is.
+   */
+  function adoptCommands(): void {
+    // A wrapper's stand-in in `into` (made once, kept by `stands`), wearing the wrapper's `hidden`.
+    const standIn = (wrapper: HTMLElement, stands: Map<HTMLElement, HTMLElement>, into: HTMLElement): HTMLElement => {
+      let stand = stands.get(wrapper);
+      if (!stand) {
+        stand = el(doc, 'div', wrapper.className);
+        stand.hidden = wrapper.hidden;
+        stands.set(wrapper, stand);
+        into.append(stand);
+        wrapperWatch.observe(wrapper, { attributes: true, attributeFilter: ['hidden'] });
+      }
+      return stand;
+    };
+    for (const child of Array.from(toolsRow.children)) {
+      if (!(child instanceof HTMLElement)) continue;
+      const wrapped = child.classList.contains('fx-geo-tools');
+      const sections = child.classList.contains('fx-mode-section') ? [child]
+        : wrapped ? Array.from(child.querySelectorAll<HTMLElement>(':scope > .fx-mode-section')) : [];
+      for (const sec of sections) {
+        const command = isCommandSection(sec);
+        if (command && !toolsInPanel) continue;                  // a command on the row, the palette off
+        const host = command ? (wrapped ? standIn(child, paletteWrappers, toolsPalette) : toolsPalette)
+          : (wrapped ? standIn(child, modeWrappers, modeHost) : modeHost);
+        const mark = doc.createComment(command ? 'tools palette' : 'tool panel mode');
+        sec.replaceWith(mark);
+        host.append(sec);
+        paletteMoves.push({ sec, mark });
+      }
+    }
+  }
+  /** The row watched while the tools are in the palette: a command section come onto it, moved (`adoptCommands`). */
+  const rowWatch = new MutationObserver(() => {
+    adoptCommands();
+    rowWatch.takeRecords();                                     // its own moves, not news
+    fitToolbar();
+  });
+  /**
+   * The palette's fold (`./toolsPanel` `toolsPanelExpanded`; the Forge's owner (crispy, OT.R112), 2026-12-02): collapsed by default -- each tool
+   * its picture alone, its name its tooltip -- or expanded, its names beside them.
+   */
+  function drawToolsFold(): void {
+    const open = toolsPanelExpanded();
+    toolsPalette.classList.toggle('is-collapsed', !open);
+    toolsFold.setAttribute('aria-expanded', String(open));
+    toolsFold.title = open ? 'Collapse the tools to their icons' : 'Show the tools\u2019 names';
+    toolsFold.innerHTML = `<svg class="fx-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${open ? 'M11 6l-6 6 6 6 M19 6l-6 6 6 6' : 'M13 6l6 6-6 6 M5 6l6 6-6 6'}"/></svg>`;
+  }
+  const toolsFold = el(doc, 'button', 'fx-tool fx-tools-fold') as HTMLButtonElement;
+  toolsFold.type = 'button';
+  toolsFold.addEventListener('click', () => { setToolsPanelExpanded(!toolsPanelExpanded()); drawToolsFold(); toolsFold.blur(); });
+  toolsPalette.append(toolsFold);
+  placeTools();
+  onToolsPlaceChange(placeTools);
   new ResizeObserver(fitToolbar).observe(top);
   new ResizeObserver(fitToolbar).observe(toolsRow);
   /** FUI-2: a card's buttons the pad walks (`./shell/padFocus`). */
@@ -3401,8 +3572,22 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     browseIcon: icon('panelAssets'),
     swatch: (canvas, name) => { if (geometry) geometry.drawSwatch(canvas, name); else canvas.hidden = true; },
   };
-  const textureInspector = buildTextureInspector(doc, { ...textureHooks, openUvEditor: () => openUvEditor() });
-  geoInspector.body.append(...textureInspector.sections);
+  // No UV Editor row in Modify Texture: Mode Properties' UV Editor row opens it (the Forge's owner (crispy, OT.R112), 2026-12-04: "remove the uv
+  // editor button in the tool properties").
+  const textureInspector = buildTextureInspector(doc, textureHooks);
+  // Texture State the selection's, in the Inspector; Modify Texture the tool's, in the Tool panel (the Forge's owner (crispy, OT.R112), 2026-12-04:
+  // "move the modify texture section into the tool panel instead of the inspector"), shown while the Texture layer is on.
+  const [textureStateSection, modifyTextureSection] = textureInspector.sections as [HTMLElement, HTMLElement];
+  geoInspector.body.append(textureStateSection);
+  modifyTextureSection.hidden = true;
+  modifyTextureSection.dataset['toolName'] = 'Modify Texture';
+  // No heading in the Tool panel (CSS), so never folded shut: a kept fold undone, and any fold after it.
+  if (modifyTextureSection instanceof HTMLDetailsElement) {
+    const keepOpen = modifyTextureSection;
+    keepOpen.open = true;
+    keepOpen.addEventListener('toggle', () => { if (!keepOpen.open) keepOpen.open = true; });
+  }
+  toolDock.host().append(modifyTextureSection);
   // The UV Editor's own copy (the owner, 2026-12-01: "add all the modify texture fields inside the uv editor as well").
   const uvTextureInspector = buildTextureInspector(doc, textureHooks);
   const uvUi = buildUvEditor(doc, {
@@ -3453,22 +3638,33 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     uvEditorUi?.refresh();
     const on = !!geometry?.isActive();
     if (on && !geoInspector.body.isConnected && inspectorDom.body.parentElement) inspectorDom.body.after(geoInspector.body);
-    inspectorDom.body.hidden = on;
-    geoInspector.body.hidden = !on;
-    if (!on) return;
+    // The selection alone, never the mode, the layer or the tool (the Forge's owner (crispy, OT.R112), 2026-12-04: "the inspector should not
+    // mention anything about the current mode/tool. if nothing is selected, then showing nothing in the inspector. it
+    // always should reflect the current object selection"), and in every mode (the same day: "the inspector should still
+    // show the data for selected objects, even if we are in other modes/layers. it is universal"): Geometry mode's own
+    // selection drawn by its inspector; else the placements' Inspector shows what it holds (a piece, a prop, map data,
+    // picked in the Outliner or before), empty where nothing is.
+    const picked = on ? geometry!.selectionName() : null;
+    // Modify Texture (in the Tool panel) with the Texture layer, a selection or none: its presses greyed with none.
+    const texturingNow = on && geometry!.isTexturing();
+    if (modifyTextureSection.hidden !== !texturingNow) modifyTextureSection.hidden = !texturingNow;
+    if (texturingNow) textureInspector.refresh();
+    inspectorDom.body.hidden = picked !== null;
+    geoInspector.body.hidden = !on || picked === null;
+    if (!on || picked === null) return;
     // The Texture layer: its texturing in the Transform's place (the geometry is painted there, not moved).
     const texturing = geometry!.isTexturing();
     const vertexing = geometry!.isVertexPainting();
-    if (geoTransform) geoTransform.hidden = texturing || vertexing;
-    for (const sec of textureInspector.sections) sec.hidden = !texturing;
+    // The selection's transform on every layer where whole objects are selected (the Forge's owner (crispy, OT.R112), 2026-12-04: "When geometry
+    // is selected in geo mode, I should see it's transform in the inspector"): on the Texture and Vertex Paint layers,
+    // which edit no faces, shown for whole objects alone.
+    const t = geometry!.objectTransform();
+    if (geoTransform) geoTransform.hidden = (texturing || vertexing) && !t;
+    textureStateSection.hidden = !texturing;
     const surfacing = geometry!.isCollision();
     surfaceInspector.section.hidden = !surfacing;
     if (surfacing) surfaceInspector.refresh();
-    if (texturing) { geoInspector.name.textContent = 'Texture'; textureInspector.refresh(); return; }
-    if (vertexing) { geoInspector.name.textContent = 'Vertex Paint layer: the vertex colours are painted here, the geometry not moved'; return; }
-    const t = geometry!.objectTransform();
-    geoInspector.name.textContent = t ? (t.count > 1 ? `${t.count} objects` : t.name)
-      : geometry!.isTexturing() ? 'Texture layer: the geometry is painted here, not moved' : 'Select an object (Object selection) to edit its transform';
+    geoInspector.name.textContent = picked;
     for (const [part, ins] of geoRows) ins.forEach((i, k) => {
       i.disabled = !t;
       if (doc.activeElement === i || geoScrubbed === i) return; // not under the typing, nor under a drag
@@ -3510,7 +3706,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     drawGeoInspector();
   });
   geometry = new GeometryEditor({
-    doc, scene, input, modeTools: geometryModeTools, tools: geometryTools, statusHost: viewport, legendHost: () => { if (!legendStack.isConnected) viewport.append(legendStack); return legendStack; }, camera: () => fly.viewportCamera(), say,
+    doc, scene, input, modeTools: geometryModeTools, tools: geometryTools, statusHost: viewport, settingsHost: () => toolDock.host(), camera: () => fly.viewportCamera(), say,
     navigating: () => fly.navigating(),
     matchHeld: () => match !== null,                             // OT.R68: a match started in Geometry mode reads no editor key
     onHistory: () => refreshUndo(),
@@ -3718,7 +3914,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
           asProps ? `${asProps} placed as props (only a disc prop can be clutter)` : ''].filter(Boolean).join(' · '));
       }, true);
     },
-    panelHost: () => { if (!legendStack.isConnected) viewport.append(legendStack); return legendStack; },
+    panelHost: () => toolDock.host(),                         // the Tool panel (`./toolSettingsDock`, 2026-12-04)
     // The record's own limit (`RECORD_LIMITS.pieces`): a layout past it is never written (`checkRecord`).
     pieces: () => ({ used: roots.filter((r) => r.userData['forgePiece']).length, limit: RECORD_LIMITS.pieces }),
     // A prop's picture: the asset browser's thumbnail, made if it is not yet (one at a time, as the browser's own).
@@ -3785,20 +3981,23 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const box = el(doc, 'input', '');
     box.type = 'checkbox';
     box.addEventListener('change', () => setAiNav(key, box.checked));
-    row.append(box, el(doc, 'span', '', label));
+    // The switch alone: its row names it (2026-12-04, as Show Props).
+    box.setAttribute('aria-label', label);
+    row.append(box);
     navToggles.set(key, box);
     return row;
   };
+  /** A mode property's row: kept in Mode Properties whatever it holds (`data-mode-property`, `isCommandSection`). */
+  const navRow = (label: string, ...kids: HTMLElement[]): HTMLElement => { const sec = navSection(label, ...kids); sec.dataset['modeProperty'] = ''; return sec; };
   const drawNavToggles = (): void => { for (const [k, box] of navToggles) box.checked = aiNav[k]; };
+  // As the other modes' rows (the Forge's owner (crispy, OT.R112), 2026-12-04: "fix the ai navigation to match the rest: Call it Active Soil Type.
+  // Brush Size. Split view row into multiple rows, one for each toggle"): a row each, its name in the first column.
   navTools.append(
-    navSection('Soil', aiPaint.soilRow),
-    navSection('Size', aiPaint.sizeRow),
-    navSection('View',
-      navToggle('Cells', 'cells', 'The AI cells, coloured by their soil'),
-      navToggle('Links', 'links', 'The links between sub-maps'),
-      navToggle('Routes', 'routes', 'The hostage routes to the extraction zones'),
-      navToggle('Legend', 'legend', 'The AI map legend in the viewport'),
-    ),
+    navRow('Active Soil Type', aiPaint.soilRow),
+    navRow('Brush Size', aiPaint.sizeRow),
+    navRow('Show Cells', navToggle('Show Cells', 'cells', 'The AI cells, coloured by their soil')),
+    navRow('Show Links', navToggle('Show Links', 'links', 'The links between sub-maps')),
+    navRow('Show Routes', navToggle('Show Routes', 'routes', 'The hostage routes to the extraction zones')),
   );
   // Select, Paint, Sample and Apply on the top toolbar, first, called Tools (the Forge's owner (crispy, OT.R112), 2026-11-17: "for all the tools
   // section in geometry and ai nav mode, move it to the top toolbar like the object mode, and call it Tools").
@@ -4594,9 +4793,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (hullView) { scene.remove(hullView.group); hullView.dispose(); }
     hullView = buildHullView(polys, hullFaces, hullMaterial, hullFaintFaces, hullColourBy);
     scene.add(hullView.group);
+    // No legend in the viewport (the Forge's owner (crispy, OT.R112), 2026-12-04: "just remove the whole floating legend panel completely from all modes/layers"): it is drawn, never put on the page -- the
+    // Collision layer's Surface Type in Mode Properties is its Colour by.
     if (!hullLegend) hullLegend = el(doc, 'div', 'fx-ai-legend');
-    if (!hullLegend.isConnected) legendStack.append(hullLegend);
-    if (!legendStack.isConnected) viewport.append(legendStack);
     drawHullLegend(hullLegend, hullView.counts, geometry?.collisionPolys() ? 'Collision (editing)' : 'Collision', {
       by: hullColourBy, ...hullLegendWords(),
       onBy: (by) => { hullColourBy = by; geometry?.setSurfaceProperty(by, true); scheduleHull(); },
@@ -5356,8 +5555,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         aiMapLegend = el(doc, 'div', 'fx-ai-legend');
         aiMapLegend.append(aiLegendKinds, aiLegendHover, aiLegendRoutes);
       }
-      if (!aiMapLegend.isConnected) legendStack.prepend(aiMapLegend);
-      if (!legendStack.isConnected) viewport.append(legendStack);
+      // Kept up to date, never put on the page (the Forge's owner (crispy, OT.R112), 2026-12-04: "just remove the whole floating legend panel completely from all modes/layers").
       drawAiLegendKinds();
       void refreshAiRoutes();
     }
@@ -6198,6 +6396,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (off && !b.dataset['forgeTitle']) b.dataset['forgeTitle'] = b.title;
       b.title = off ? `${b.dataset['forgeTitle']} · ${modeToolWhy(types)}` : b.dataset['forgeTitle'] ?? b.title;
     }
+    // A section's list greyed while every tool in it is (its tools in the list, not the section).
+    for (const m of modeMenus) m.draw();
     for (const sec of toolsRow.querySelectorAll<HTMLElement>('.fx-mode-section')) {
       const tools = [...sec.querySelectorAll<HTMLButtonElement>('.fx-tool')];
       sec.classList.toggle('is-off', tools.length > 0 && tools.every((t) => t.disabled));
@@ -7902,7 +8102,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     return (r.userData['forgePiece'] as string | undefined) ?? `Spawn ${r.userData['forgeSpawn'] as string}`;
   };
   /** FUI-22 (D2): the Inspector head's kind word for a placement. */
-  const kindOf = (r: Object3D): string => (objectOf(r) ? 'Emitter' : bombKindOf(r) ? 'Objective' : r.userData['forgeHostage'] ? 'Hostage' : r.userData['forgeZone'] ? 'Zone' : r.userData['forgePoint'] ? 'Tactical point' : r.userData['forgeView'] ? 'Spectator view' : r.userData['forgeTurret'] ? 'Turret' : r.userData['forgeDoor'] ? 'Door' : r.userData['forgeGate'] ? 'Gate' : r.userData['forgeBarrier'] || r.userData['forgeTrigger'] ? 'Damage trigger' : r.userData['forgeSwitch'] ? 'Switch' : npcOf(r) ? 'NPC' : r.userData['forgeFlare'] !== undefined ? 'Flare' : r.userData['forgeRespawn'] ? 'Respawn point' : r.userData['forgeSpawn'] ? 'Spawn' : 'Piece');
+  const kindOf = (r: Object3D): string => (objectOf(r) ? 'Emitter' : bombKindOf(r) ? 'Objective' : r.userData['forgeHostage'] ? 'Hostage' : r.userData['forgeZone'] ? 'Extraction Zone' : r.userData['forgePoint'] ? 'Tactical point' : r.userData['forgeView'] ? 'Spectator view' : r.userData['forgeTurret'] ? 'Turret' : r.userData['forgeDoor'] ? 'Door' : r.userData['forgeGate'] ? 'Gate' : r.userData['forgeBarrier'] || r.userData['forgeTrigger'] ? 'Damage trigger' : r.userData['forgeSwitch'] ? 'Switch' : npcOf(r) ? 'NPC' : r.userData['forgeFlare'] !== undefined ? 'Flare' : r.userData['forgeRespawn'] ? 'Respawn point' : r.userData['forgeSpawn'] ? 'Spawn' : 'Piece');
   /**
    * The Inspector's pitch, roll and scale (a browser adaptation, FG.R2; FX-9, FX.R3: made real). A single piece shows its
    * own values, read in the `YXZ` order (`./transformStubs` `turnOf`, so yaw stays the turn about Y) -- FN-4: off its turn
@@ -8109,7 +8309,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       return;
     }
     fields.classList.toggle('is-off', !s);
-    if (!s) { inspectName.textContent = 'Nothing selected'; fields.dataset['empty'] = '1'; for (const f of [fx, fy, fz, fyaw]) f.value = ''; return; }
+    if (!s) { inspectName.textContent = ''; fields.dataset['empty'] = '1'; for (const f of [fx, fy, fz, fyaw]) f.value = ''; return; }   // nothing selected: nothing shown (2026-12-04)
     // Local to its parent (the owner, 2026-11-10: "in the inspector show the local transform"), as engines show it.
     const parent = parentOf.get(s);
     inspectName.textContent = parent ? `${nameOf(s)} \u00b7 in ${placedLabel(parent)}` : nameOf(s);
@@ -9874,6 +10074,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   }
   const refreshInspector = (): void => {
     refreshInspectorFields();
+    drawGeoInspector();                                        // which of the two Inspectors the selection is (2026-12-04)
     for (const f of [fx, fy, fz]) f.disabled = false;
     showResets();
     // The record's parent is the Outliner's tree, and a lock an old file carries is not the editor's any more: neither listed under Properties.
@@ -11443,7 +11644,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const li = el(doc, 'li', 'fx-rules-entity');
       li.dataset['rulesEntity'] = ref;
       li.innerHTML = icon(kind === 'spawner' ? 'spawn' : 'place');
-      li.append(el(doc, 'span', '', label), el(doc, 'span', 'fx-dim', 'rules'));
+      li.append(el(doc, 'span', '', label));                    // the name alone (2026-12-04)
       li.classList.toggle('is-on', entityPicked === ref);
       const del = el(doc, 'button', 'fx-chip', 'Delete');
       del.type = 'button';
@@ -11472,7 +11673,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         const li = el(doc, 'li', hidden ? 'fx-hidden-prop' : '');
         li.dataset['mapProp'] = placement.key;
         li.innerHTML = hidden ? icon('trash') : markBadge('mapProps');   // a map prop's billboard (M); hidden, the bin
-        li.append(el(doc, 'span', '', model), el(doc, 'span', 'fx-dim', hidden ? 'invisible in the game' : `#${ordinal}`));
+        li.append(el(doc, 'span', '', model));                  // the name alone (2026-12-04); hidden, the bin and its title say so
         li.title = hidden ? `${placement.key}: invisible in the game (saved with the map); click to make it visible`
           : clutter ? `${model} · ${placement.key} · clutter: the map's ground cover, an instance of its model (no node of its own)` : `${model} · ${placement.key}`;
         li.classList.toggle('is-on', basePicks.items.some((picked) => picked.key === placement.key));
@@ -11530,7 +11731,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if ((want !== 'all' && want !== 'mapProps') || (q && !label.toLowerCase().includes(q))) return [];
       const li = el(doc, 'li', 'fx-content-map-prop');
       li.innerHTML = icon('place');
-      li.append(el(doc, 'span', '', label), el(doc, 'span', 'fx-dim', 'map'));
+      li.append(el(doc, 'span', '', label));                    // the name alone (2026-12-04)
       li.title = 'Authored map prop; its placement belongs to the map';
       li.addEventListener('click', () => focusOn(object));
       li.addEventListener('dblclick', () => focusOn(object));
@@ -11542,7 +11743,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         if (seenMapProps.has(key) || (q && !key.toLowerCase().includes(q))) continue;
         const li = el(doc, 'li', 'fx-hidden-prop');
         li.innerHTML = icon('trash');
-        li.append(el(doc, 'span', '', key.split('@')[0]!), el(doc, 'span', 'fx-dim', 'hidden \u00b7 show'));
+        li.append(el(doc, 'span', '', key.split('@')[0]!));     // the name alone (2026-12-04); the bin and its title say hidden
         li.title = `${key}: a map prop hidden in this layout; click to show it again`;
         li.addEventListener('click', () => showHiddenProp(key));
         mapRows.push(li);
@@ -11671,7 +11872,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const li = el(doc, 'li', 'fx-geometry-row');
       li.dataset['geometryObject'] = o.id;
       li.insertAdjacentHTML('beforeend', icon('geometry'));
-      li.append(el(doc, 'span', 'fx-row-label', o.name), el(doc, 'span', 'fx-dim', o.kind === 'world' ? 'section' : o.kind));
+      // The name alone (the Forge's owner (crispy, OT.R112), 2026-12-04: "remove the box/mesh sub text in the outliner items: it should just be
+      // the object name and count for folders"); its kind in its title.
+      li.append(el(doc, 'span', 'fx-row-label', o.name));
+      if (!li.title) li.title = `${o.name} \u00b7 ${o.kind === 'world' ? 'section' : o.kind}`;
       // Object mode (the Forge's owner (crispy, OT.R112), 2026-11-16: "when I click on the geometry object in the outliner it should not switch to
       // geometry mode. it should just be a normal select like I did in the viewport"): a drawn object's row picks it as a
       // click in the viewport does (`geoPicks`), beside the placements; its double-click opens Geometry mode on it. A

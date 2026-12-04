@@ -46,7 +46,7 @@ export interface InspectorDom {
 export function buildInspector(doc: Document, resetIcon = ''): InspectorDom {
   const body = forgeEl(doc, 'div', 'fx-inspector fx-section');
   const head = forgeEl(doc, 'div', 'fx-inspect-head');
-  const name = forgeEl(doc, 'div', 'fx-inspect-name', 'Nothing selected');
+  const name = forgeEl(doc, 'div', 'fx-inspect-name', '');
   const kind = forgeEl(doc, 'span', 'fx-inspect-kind');
   head.append(name, kind);
   /**

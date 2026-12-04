@@ -187,9 +187,12 @@ export function mapDataGroups(map: MapDataSource, floorAt: (x: number, z: number
   }));
   add('tacPoints', 'Tactical Points', (map.tac?.points ?? []).map((p, i) =>
     at(`tacpoint:${i}`, p.name || `Point ${i + 1}`, [p.x, floorAt(p.x, p.z), p.z], `Tactical map point ${p.name || i + 1}`, p)));
-  add('tacZones', 'Tactical Zones', (map.tac?.zones ?? []).map((z, i) => {
+  // Extraction Zone, everywhere (the Forge's owner (crispy, OT.R112), 2026-12-04: "don't call it just zone or tactical zone, it should be called Extraction Zone, everywhere in the app"): a zone of
+  // another kind (`AI_ZONE_KIND_NAMES`: safe house, guard ...) named by its kind, never called an extraction zone it is not.
+  add('tacZones', 'Extraction Zones', (map.tac?.zones ?? []).map((z, i) => {
     const x = (z.minX + z.maxX) / 2, zz = (z.minZ + z.maxZ) / 2;
-    const row = at(`taczone:${i}`, z.name || `Zone ${i + 1}`, [x, floorAt(x, zz), zz], `Tactical map zone ${z.name || i + 1}, ${Math.round(z.maxX - z.minX)} × ${Math.round(z.maxZ - z.minZ)}`,
+    const word = z.kind === 1 || AI_ZONE_KIND_NAMES[z.kind] === undefined ? 'Extraction Zone' : `Tactical zone (${AI_ZONE_KIND_NAMES[z.kind]})`;
+    const row = at(`taczone:${i}`, z.name || `${word} ${i + 1}`, [x, floorAt(x, zz), zz], `${word} ${z.name || i + 1}, ${Math.round(z.maxX - z.minX)} × ${Math.round(z.maxZ - z.minZ)}`,
       { ...z, ...(AI_ZONE_KIND_NAMES[z.kind] ? { kindName: AI_ZONE_KIND_NAMES[z.kind] } : {}) });
     return { ...row, reach: Math.max(z.maxX - z.minX, z.maxZ - z.minZ) };
   }));

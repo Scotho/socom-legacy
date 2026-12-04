@@ -3,8 +3,8 @@ import type { LoadedMesh } from '../../src/loadMap';
 import { packGround } from '../../src/mover';
 import { importCollision, packCollision, hullOfMesh } from '../../src/forge/geometry/collision';
 import { displacementGrid, makeDisplacement, sculpt } from '../../src/forge/geometry/displacement';
-import { edgeMap, faceNormal, facePoints, faceVerts, liveFaces, polygonNormal, triangulate, vertPos } from '../../src/forge/geometry/editMesh';
-import { cutFace, dissolveEdges, dissolveFaces, dissolveVerts, extrudeFaces, mergeFaces, splitEdge, transformVerts, translation, weldVerts } from '../../src/forge/geometry/ops';
+import { addCorner, addFace, addVert, edgeMap, faceNormal, facePoints, faceVerts, liveFaces, polygonNormal, triangulate, vertPos } from '../../src/forge/geometry/editMesh';
+import { cutFace, dissolveEdges, dissolveFaces, dissolveVerts, extrudeFaces, noneStayed, mergeFaces, splitEdge, transformVerts, translation, weldVerts } from '../../src/forge/geometry/ops';
 import { box, cylinder, NEW_GEOMETRY_COLOR_ADAPTATION, plane, sphere, UNTEXTURED_NEW_GEOMETRY_COLOR_ADAPTATION, type PrimitiveOptions } from '../../src/forge/geometry/primitives';
 import { convertSelection, emptySelection, pick, pickFace, selectionVerts } from '../../src/forge/geometry/selection';
 import { adjustMapping, alignToView, applyTexture, faceUvs, fitMapping, fitToRect, justify, moveUvs, transformUvs, lockMapping,mappedUv, mappingRotation, resetMapping, textureState, textureTexelScales, worldAligned } from '../../src/forge/geometry/texturing';
@@ -593,8 +593,35 @@ describe("dissolve (a level editor's Backspace; Delete leaves a hole)", () => {
 
   it('faces at an angle are never combined: a box\'s six stay six', () => {
     const m = box([0, 0, 0], [4, 4, 4], OPTS);
-    dissolveFaces(m, liveFaces(m));
+    const stayed = noneStayed();
+    dissolveFaces(m, liveFaces(m), stayed);
     expect(liveFaces(m)).toHaveLength(6);
+    expect(stayed).toEqual({ ...noneStayed(), angle: 12 });
+  });
+
+  it('a join that would not lie flat is not made (every edit splits a bent face back), and the reason is named (the owner, 2026-12-04)', () => {
+    const m = plane([0, 0, 0], 8, 8, 2, OPTS);
+    // One outer corner lifted a little: within the coplanar tolerance, off the bent test's.
+    const corner = [...Array(m.verts.length / 3).keys()].find((v) => vertPos(m, v)[0] > 3.9 && vertPos(m, v)[2] > 3.9)!;
+    m.verts[corner * 3 + 1] = 0.05;
+    const stayed = noneStayed();
+    const left = dissolveFaces(m, liveFaces(m), stayed);
+    expect(stayed.bent).toBeGreaterThan(0);
+    expect(left.length).toBeGreaterThan(1);
+  });
+
+  it('faces that touch without sharing their points stay apart, and the reason is named (the owner, 2026-12-04)', () => {
+    const m = plane([0, 0, 0], 4, 4, 1, OPTS);
+    const [f] = liveFaces(m);
+    // A copy of the quad moved one quad over, on points of its own: its left side lies on the first's right side.
+    const corners2 = m.faces[f!]!.corners.map((c) => {
+      const p = vertPos(m, m.cVert[c]!);
+      return addCorner(m, addVert(m, [p[0] + 4, p[1], p[2]]), { uv: [0, 0], color: [1, 1, 1, 1], normal: [0, 1, 0] });
+    });
+    addFace(m, corners2, m.faces[f!]!.style);
+    const stayed = noneStayed();
+    expect(dissolveFaces(m, liveFaces(m), stayed)).toHaveLength(2);
+    expect(stayed).toEqual({ ...noneStayed(), unwelded: 1 });
   });
 });
 

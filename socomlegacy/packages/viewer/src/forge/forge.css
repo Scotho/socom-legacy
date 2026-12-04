@@ -808,7 +808,7 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
 /* The Outliner compact (the owner, 2026-12-01: "make the outliner less bulky"): its rows, a folder's head, icons and
    buttons a size down, in the controls' face rather than the readouts' mono. */
 .fx-outliner .fx-tree-toggle { height: var(--fx-outline-h); padding: 0 6px; font: var(--fx-type-control); }
-.fx-outliner li .fx-ico { width: 13px; height: 13px; }
+.fx-outliner li .fx-ico { flex: none; width: 14px; height: 14px; }   /* one slot with the marks' badges: every name starts alike (2026-12-04) */
 /* Alternate-row shading in the Outliner, on trial (the owner, 2026-12-02: "try adding back the alternative row colors to
    the outliner first"; were off, 2026-11-25: "too noisy"): drawn under the list as bands one row tall, scrolling with it,
    so every visible row alternates whatever its depth -- each row and folder head is `--fx-outline-h` tall. A selected
@@ -961,6 +961,9 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
 .fx-inspect-head > .fx-inspect-kind { align-self: center; }
 .fx-inspect-head > .fx-lock { flex: none; align-self: center; }
 .fx-inspect-head > .fx-lock[hidden] { display: none; }
+/* Nothing selected, nothing shown (the Forge's owner (crispy, OT.R112), 2026-12-04: "if nothing is selected, then showing nothing in the inspector"):
+   the head goes with its name and kind. */
+.fx-inspect-head:has(> .fx-inspect-name:empty):has(> .fx-inspect-kind:empty) { display: none; }
 /* A lock as an icon (the Inspector's head, an Outliner row): bare, dim; gold while locked. */
 /* In a ring, bright, its strokes heavier than the line icons' (the owner, 2026-11-11: "add a circle around the lock, and
    make it brighter ... make it thicker"); under the pointer, filled and gold. */
@@ -1148,10 +1151,15 @@ body.is-playing .fx-input { display: none; }
   background: var(--mark-fill, var(--fx-dim));
   color: #0b1418;
 }
-.fx-billboard-icon > svg { width: 78%; height: 78%; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+/* Centred in its disc on whole pixels, in every list (the Forge's owner (crispy, OT.R112), 2026-12-04: "the icons seem to not be centered in many
+   places in the app, the dropdown window, the outliner, fix it everywhere"): the picture two pixels in from each side
+   (12 px in a 16 px disc, 14 in 18) -- 78 % of the disc fell between pixels and rounded off its middle -- a block, so
+   no line box moves it; the disc itself centred in whatever row it stands in. */
+.fx-billboard-icon { align-self: center; vertical-align: middle; line-height: 0; padding: 0; margin: 0; }
+.fx-billboard-icon > svg { display: block; flex: none; width: calc(100% - 4px); height: calc(100% - 4px); margin: 0; overflow: visible; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 /* A billboard as an Outliner row's icon: the row's own icon size, never stretched -- the row's first span is otherwise its
    name, which fills the row -- and the name after it takes the row instead. */
-.fx-outliner li > span.fx-billboard-icon { flex: none; width: 16px; height: 16px; overflow: visible; font-size: 12px; }
+.fx-outliner li > span.fx-billboard-icon { flex: none; width: 14px; height: 14px; overflow: visible; font-size: 12px; }   /* the row icons' one slot (2026-12-04) */
 .fx-outliner li > span.fx-billboard-icon + span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The Billboards dropdown's Solo, at a map data switch's right: only that kind shown (`.fx-chip.is-on` while it is). */
 .fx-billboard-solo { flex: none; margin-left: auto; height: 20px; padding: 0 var(--s2u-space-2); font: var(--fx-type-caption); }
@@ -1466,6 +1474,9 @@ body.is-playing .fx-camera-speed-feedback { display: none; }
 .fx-axis-end:hover circle, .fx-axis-end:focus-visible circle { filter: drop-shadow(0 0 4px currentColor); stroke-width: 2; }
 .fx-axis-end:focus-visible circle { stroke: var(--fx-text); }
 body.is-playing .fx-axis-widget { display: none; }
+/* The legends (the AI map's, the collision's, the quick hide's line) right of the tools panel at the viewport's bottom
+   left (`./toolsPanel`; the Forge's owner (crispy, OT.R112), 2026-12-03: "move the legend to the right of the floating panels so that it
+   doesn't overlap"): past the icons' narrow column collapsed, its names' wide one expanded. */
 /* FUI-3 (FUI.R6, the review's PAD-5): the legend strip at the status bar, in place of the hint line -- the system's
    prompts (`.s2u-prompts`, glyph + verb), wrapping rather than hiding at any width; a prompt that presses is a touch
    button, the rest of the strip lets the pointer through to the viewport. The Circle wears the owner's red. */
@@ -1500,23 +1511,35 @@ body.is-playing .fx-axis-widget { display: none; }
   pointer-events: none;
 }
 .fx-ai-legend[hidden] { display: none; }
-/* The legends stacked in the viewport's lower left (the AI map's above the collision's), none over another. */
+/* The legends stacked in the viewport's lower right (the AI map's above the collision's), none over another; left of the
+   axis widget (`.fx-axis-widget`, 80px wide at 10px from the edge), clear of the tools panel at the left (the Forge's owner (crispy, OT.R112),
+   2026-12-03: "move these panels to the right side, so that the floating palette doesn't push it/conflict", then "move it
+   to the left of the gizmo"). */
 .fx-legend-stack {
   position: absolute;
-  left: 10px;
+  right: 98px;
   bottom: 40px;
   z-index: var(--fx-z-raised);
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: flex-end;
   gap: 6px;
-  max-height: calc(100% - 80px);
+  max-height: calc(100% - 84px);
   overflow: hidden;
   pointer-events: none;
 }
 .fx-legend-stack > .fx-ai-legend { position: static; }
 .fx-ai-legend__row.is-empty, .fx-ai-legend__hint.is-empty { opacity: 0.45; }
 .fx-ai-legend__head { margin-bottom: 2px; font: var(--fx-type-caption); color: var(--fx-dim); }
+/* A panel folded to its head (`./legendFold`; the Forge's owner (crispy, OT.R112), 2026-12-03: "Make these type of panels foldable ... all of them
+   except for the create panel"): its head takes the pointer, a caret before it; folded, the head alone. */
+.fx-ai-legend:not(.fx-create-panel) > :first-child { pointer-events: auto; cursor: pointer; user-select: none; }
+.fx-ai-legend:not(.fx-create-panel) > :first-child::before {
+  content: '\25be'; display: inline-block; width: 12px; margin-right: 4px; color: var(--fx-dim); transition: transform 0.12s;
+}
+.fx-ai-legend.is-folded > :first-child::before { transform: rotate(-90deg); }
+.fx-ai-legend.is-folded > :not(:first-child) { display: none; }
+.fx-ai-legend.is-folded > :first-child { margin-bottom: 0; }
 /* The collision legend's Colour by switch (`./hull` `drawHullLegend`): beside the title, the one part of the legend that takes the pointer. */
 .fx-ai-legend__head:has(.fx-hull-colour-by) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .fx-hull-colour-by { pointer-events: auto; height: 22px; padding: 0 var(--s2u-space-1); font: var(--fx-type-caption); }
@@ -1836,6 +1859,21 @@ body.is-matching .fx-legend { display: none; }
   box-shadow: var(--fx-lift);
 }
 .fx-tool-popup[hidden] { display: none; }
+/* A tool's list (Geometry's Snap, Selection; the Forge's owner (crispy, OT.R112), 2026-12-03: "compact all these tools"): its tools a column
+   of rows, each its picture and name, greyed and keyed as on the row. */
+.fx-tool-popup.fx-tool-menu-list { width: auto; min-width: 180px; gap: 2px; padding: var(--s2u-space-1); }
+body .fx-tool-popup.fx-tool-menu-list > .fx-tool { justify-content: flex-start; width: 100%; height: 28px; padding: 0 10px; gap: 8px; text-align: left; white-space: nowrap; background: none; border-color: transparent; }
+body .fx-tool-popup.fx-tool-menu-list > .fx-tool:hover:not(:disabled) { background: var(--fx-hover); }
+.fx-tool-menu-list > .fx-tool[hidden] { display: none; }
+/* Its rows' names shown: the list is the body's, outside the tools row, so the toolbar's compact rule (icons alone) would
+   take them. */
+body .fx-tool-popup.fx-tool-menu-list > .fx-tool > span { display: inline; }
+body .fx-tool-popup.fx-tool-menu-list > .fx-tool > .fx-tool-ico { display: block; flex: none; width: 15px; height: 15px; }
+.fx-tool-menu .fx-climb-caret { margin-left: 2px; opacity: 0.7; }
+/* A section made one list (Object mode's; the owner, 2026-12-03): its button says its name, its caption not again. */
+.fx-mode-section.is-menu > .fx-mode-section__label { display: none; }
+body .fx-tool-popup.fx-tool-menu-list > .fx-tool > .fx-billboard-icon { display: grid; flex: none; width: 18px; height: 18px; }
+.fx-tool-menu[aria-expanded="true"] { background: var(--fx-selected); border-color: var(--fx-gold); }
 /* The Inspector's Data: the selection's own record, read only -- a name and its value a row, under the transform. */
 .fx-inspect-data { display: grid; grid-template-columns: minmax(72px, auto) 1fr; gap: 2px var(--s2u-space-2); margin: var(--s2u-space-2) 0; padding-top: var(--s2u-space-2); border-top: 1px solid var(--fx-edge); font: var(--fx-type-caption); }
 .fx-inspect-data[hidden] { display: none; }
@@ -2143,12 +2181,14 @@ body.is-matching .fx-legend { display: none; }
 .fx-asset-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
 .fx-asset-tab { display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: 12px; padding: 3px 8px; border-radius: var(--fx-radius); border: 1px solid var(--fx-line, rgba(255,255,255,0.15)); background: transparent; color: inherit; cursor: pointer; }
 .fx-asset-tab:hover { background: var(--fx-hover); }
+/* A tab its owner hides is gone (the Vertex Paint View's other channel's view, 2026-12-04): `hidden` beats its inline-flex. */
+.fx-asset-tab[hidden] { display: none; }
 .fx-asset-tab.is-on { border-color: var(--fx-gold); color: var(--fx-gold); }
 /* The asset kinds in one row (the owner, 2026-12-02: "nicer and more compact ... it wraps too much"): Props, Objects (its
    eight kinds in a menu), Sounds, Effects, Textures -- never wrapping; narrow, each its icon alone, its name its tooltip. */
 .fx-asset-kinds { position: relative; flex-wrap: nowrap; container: fx-asset-kinds / inline-size; }
 .fx-asset-kinds > .fx-asset-tab { flex: 0 1 auto; min-width: 0; height: var(--fx-control-h); padding: 0 7px; white-space: nowrap; }
-.fx-asset-kinds > .fx-asset-tab > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fx-asset-kinds > .fx-asset-tab > .fx-asset-tab-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .fx-asset-kinds > .fx-asset-tab .fx-ico, .fx-asset-kinds > .fx-asset-tab .fx-billboard-icon { flex: none; }
 .fx-asset-kinds > .fx-asset-tab:disabled { opacity: var(--fx-disabled); cursor: default; }
 .fx-asset-caret { flex: none; width: 0; height: 0; border: 4px solid transparent; border-top-color: currentColor; transform: translateY(2px); }
@@ -2167,10 +2207,8 @@ body.is-matching .fx-legend { display: none; }
 .fx-asset-kind-menu[hidden] { display: none; }
 .fx-asset-kind-menu > .fx-asset-tab { justify-content: flex-start; height: var(--fx-control-h); padding: 0 8px; border-color: transparent; white-space: nowrap; }
 .fx-asset-kind-menu > .fx-asset-tab.is-on { border-color: transparent; background: var(--fx-selected); }
-@container fx-asset-kinds (max-width: 330px) {
-  .fx-asset-kinds > .fx-asset-tab > span { display: none; }
-  .fx-asset-kinds > .fx-asset-tab { padding: 0 6px; }
-}
+/* Each tab its name beside its icon at every width (the Forge's owner (crispy, OT.R112), 2026-12-02: "they should show the text"; was its icon
+   alone under 330 px): a narrow row cuts the names with an ellipsis instead. */
 .fx-asset-tab .fx-ico { width: 14px; height: 14px; }
 .fx-asset-tab .fx-billboard-icon { transform: none; }
 
@@ -2710,6 +2748,118 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 .fx-tile-drag-chip.is-refused { border-color: var(--fx-danger, #e5534b); color: var(--fx-danger, #e5534b); }
 .fx-tile-drag-chip.is-refused::before { content: '\2298  '; }
 
+/* The tools in a vertical panel at the viewport's right (`./toolsPanel`; moved from its left, the Forge's owner (crispy, OT.R112), 2026-12-02: "move
+   the tool panel to the right of the viewport"; the Forge's owner (crispy, OT.R112), 2026-12-02: "move the
+   objects/tools into the viewport on the left as a vertical panel ... for all the modes and layers. have an icon and
+   text for each tool"): the tools row itself, its sections down the panel, each tool a full-width row -- its picture,
+   then its name. Every theme alike (`--fx-*`). */
+body .fx-viewport > .fx-tools-palette {
+  /* Room between tools, the same everywhere in the list (the Forge's owner (crispy, OT.R112), 2026-12-04: "add some spacing between each tool button
+     in the floating panel. not a lot, but just a bit to give it room to breathe"). */
+  --fx-palette-gap: 4px;
+  position: absolute;
+  /* At the viewport's top left, under its Display, Overlays and view buttons (the Forge's owner (crispy, OT.R112), 2026-12-03: "move it top
+     left, but when we open those popup menus, it should go over it"): a step under their layer, so an open menu of
+     theirs draws over the tools. */
+  /* Back at the viewport's top left, a column (the Forge's owner (crispy, OT.R112), 2026-12-03: "Put the floating panels back on the left side",
+     after the bottom's try). */
+  /* Its tools' and arrow's left edge on the Display button's, 10px in (the Forge's owner (crispy, OT.R112), 2026-12-04: "the collapse arrow should
+     be left aligned to the display button ... the tools should also be aligned"): the panel set out by its own padding. */
+  inset: 44px auto auto calc(10px - 6px);
+  z-index: calc(var(--fx-z-float) - 1);
+  width: 196px;
+  height: auto;
+  max-height: calc(100% - 54px);
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: var(--fx-palette-gap);
+  padding: 6px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+  /* No panel of its own (the Forge's owner (crispy, OT.R112), 2026-12-02: "don't have any background panel, make the icons floating"): the tools
+     float over the world, each its own face and lift; the captions read over it by their shadow. */
+  background: none;
+  border: 0;
+  box-shadow: none;
+  pointer-events: none;
+}
+body .fx-viewport > .fx-tools-palette > *,
+body .fx-viewport > .fx-tools-palette .fx-geo-tools > * { pointer-events: auto; }
+body .fx-viewport > .fx-tools-palette .fx-tool { background: var(--fx-bar); border-color: var(--fx-control-edge); box-shadow: 0 2px 6px var(--fx-scrim); }
+body .fx-viewport > .fx-tools-palette .fx-tool.is-on { background: var(--fx-selected); border-color: var(--fx-gold); }
+body .fx-viewport > .fx-tools-palette :is(.fx-mode-section__label, .fx-bar-label) { color: var(--fx-text-strong); text-shadow: 0 1px 3px #000, 0 0 2px #000; }
+body .fx-viewport > .fx-tools-palette .fx-mode-section {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--fx-palette-gap);
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+/* One list, no section captions and no room between sections (the Forge's owner (crispy, OT.R112), 2026-12-04: "just remove the section headers
+   in the floating palette completely ... have no spacing between the sections. just a single list"): every tool 2px
+   from the next, across sections as within one. */
+body .fx-viewport > .fx-tools-palette .fx-mode-section__label { display: none; }
+/* No inset of the row's own (`.fx-group`'s 5px sides and its divider): one column, every tool on the collapse arrow's
+   left edge (the Forge's owner (crispy, OT.R112), 2026-12-04: "it should be a single column. everything should line up"). */
+body .fx-viewport > .fx-tools-palette .fx-mode-section > .fx-group { display: flex; flex-direction: column; align-items: stretch; gap: var(--fx-palette-gap); margin: 0; padding: 0; border: 0; }
+body .fx-viewport > .fx-tools-palette .fx-mode-section > .fx-group > * { width: 100%; box-sizing: border-box; }
+body .fx-viewport > .fx-tools-palette .fx-tool { justify-content: flex-start; height: 26px; padding: 0 8px; gap: 8px; text-align: left; white-space: nowrap; }
+body .fx-viewport > .fx-tools-palette .fx-tool > span { overflow: hidden; text-overflow: ellipsis; }
+body .fx-viewport > .fx-tools-palette :is(select, .fx-select, input[type="range"], .fx-asset-tabs) { width: 100%; max-width: 100%; box-sizing: border-box; }
+body .fx-viewport > .fx-tools-palette .fx-asset-tabs { flex-wrap: wrap; }
+/* Nothing squeezed (the Forge's owner (crispy, OT.R112), 2026-12-02: "the panels is all squished"): a Geometry section is the panel's own flex item
+   through its `display: contents` wrapper, so no `.fx-tools-row > *` rule reaches it -- each section, group and row
+   keeps its whole height and the panel scrolls instead; a row of tabs or a label and its controls wrap to the width. */
+body .fx-viewport > .fx-tools-palette .fx-mode-section { flex: none; overflow: visible; }
+body .fx-viewport > .fx-tools-palette .fx-mode-section :is(.fx-group, .fx-asset-tabs) { flex: none; height: auto; min-height: 0; }
+body .fx-viewport > .fx-tools-palette .fx-mode-section > .fx-group > * { flex: none; }
+body .fx-viewport > .fx-tools-palette .fx-asset-tabs { display: flex; flex-wrap: wrap; gap: 2px; }
+body .fx-viewport > .fx-tools-palette .fx-asset-tabs > * { flex: 1 1 0; min-width: 0; justify-content: center; }
+body .fx-viewport > .fx-tools-palette .fx-bar-label { display: block; align-self: stretch; padding: 4px 2px 0; }
+/* The panel's fold (`./toolsPanel`; the Forge's owner (crispy, OT.R112), 2026-12-02: "collapsible to just icons without the text ... the
+   default"): its button at the panel's head; collapsed, the panel a column of pictures, each tool's name its tooltip --
+   the section captions, the names and any control that is not a tool (a dropdown, a slider, tabs) shown when expanded. */
+.fx-tools-fold { display: none; }
+/* The row under the toolbar, its commands in the palette: its pickers alone, or gone where a mode has none (Object mode's
+   every section a command's), so the docks and the viewport take its height back (`fitToolbar` reads it). */
+/* The row gone wherever it has nothing left (2026-12-04: the mode's settings in the Tool panel, the commands in the palette
+   or on the row), whatever the palette's place; the Tool panel's Mode host (a row of its own) never. */
+.fx-tools-row:not(.fx-tools-palette):not(.fx-tool-mode):not(:has(> .fx-mode-section:not([hidden]), > .fx-geo-tools:not([hidden]) > .fx-mode-section:not([hidden]))) { display: none; }
+body .fx-viewport > .fx-tools-palette > .fx-tools-fold { display: inline-flex; flex: none; align-self: flex-start; justify-content: center; width: 30px; height: 26px; padding: 0; color: var(--fx-text); }  /* a tool's height (the owner, 2026-12-04: "the collapsed/uncollapsed buttons should have the same height") */
+body .fx-viewport > .fx-tools-palette > .fx-tools-fold:hover { color: var(--fx-text-strong); }
+/* No arrow alone in the viewport (the Forge's owner (crispy, OT.R112), 2026-12-04: "if the preference for tools in the viewport is off, then hide
+   the arrow toggle in the viewport"): the palette gone while it is off (`hidden`), or while it holds no tool to show. */
+/* (the owner, 2026-12-04: "when there is no tools, don't show the collapse/uncollapse buttons"): in Geometry and
+   Navigation the placing sections are hidden by the mode's class (`.is-geometry > .fx-mode-section`), not `hidden`, so
+   there only the mode's own tools (`.fx-geo-tools`) count. */
+body .fx-viewport > .fx-tools-palette[hidden],
+body .fx-viewport > .fx-tools-palette:not(.is-geometry):not(.is-navigation):not(:has(> .fx-mode-section:not([hidden]), > .fx-geo-tools:not([hidden]) > .fx-mode-section:not([hidden]))),
+body .fx-viewport > .fx-tools-palette:is(.is-geometry, .is-navigation):not(:has(> .fx-geo-tools:not([hidden]) > .fx-mode-section:not([hidden]))) { display: none; }
+/* Collapsed, every tool where it stood expanded (the Forge's owner (crispy, OT.R112), 2026-12-04: "when the buttons are collapsed, they should have
+   the same height as the uncollapsed button. so that when we toggle we don't see them moving vertically"): the same
+   padding, the same 26px tools, the section captions' room kept (unseen, no width). */
+body .fx-viewport > .fx-tools-palette.is-collapsed { width: auto; }
+body .fx-viewport > .fx-tools-palette.is-collapsed > .fx-tools-fold { align-self: flex-start; }
+body .fx-viewport > .fx-tools-palette.is-collapsed .fx-bar-label { display: none; }
+body .fx-viewport > .fx-tools-palette.is-collapsed .fx-mode-section > .fx-group > :not(.fx-tool) { display: none; }
+body .fx-viewport > .fx-tools-palette.is-collapsed .fx-tool:has(> svg, > canvas, > .fx-billboard-icon) { justify-content: center; width: 30px; height: 26px; padding: 0; }
+/* Its picture alone: a mark's badge, an icon, a texture's swatch; its name, caret and the rest its tooltip's. */
+body .fx-viewport > .fx-tools-palette.is-collapsed .fx-tool:has(> svg, > canvas, > .fx-billboard-icon) > :not(svg, canvas, .fx-billboard-icon) { display: none; }
+body .fx-viewport > .fx-tools-palette.is-collapsed .fx-tool > canvas { width: 18px; height: 18px; }
+body .fx-viewport > .fx-tools-palette.is-collapsed .fx-geo-status { display: none; }
+/* Each tool at the column's left, on the collapse arrow's edge (the Forge's owner (crispy, OT.R112), 2026-12-04: "the tools should align with the
+   collapse toggle"): centred, they sat in from it wherever the column was wider than one tool. */
+body .fx-viewport > .fx-tools-palette.is-collapsed .fx-mode-section > .fx-group { align-items: flex-start; }
+body .fx-viewport > .fx-tools-palette.is-collapsed .fx-mode-section > .fx-group > .fx-tool:has(> svg, > canvas, > .fx-billboard-icon) { width: 30px; }
+
+/* A Geometry tool's picture beside its name, on the row under the toolbar as in the panel (the Forge's owner (crispy, OT.R112), 2026-12-02: "add
+   the icons to the tools even when they are in the top bar"). */
+.fx-tools-row .fx-tool-ico { display: block; width: 15px; height: 15px; }
+
 /* Geometry mode's tools (`./geometry/editor`; a browser adaptation, FG.R2): in the object bar's place in Geometry mode,
    its placing sections hidden and the geometry's labelled sections laid out as theirs are. */
 .fx-geo-tools { display: contents; }
@@ -2729,6 +2879,25 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 .fx-geo-layer-tabs { flex-wrap: nowrap; margin: 0; }
 /* The paint tools' modes and Apply (`./paintTools`): Select | Paint | Sample, then Apply, one group. */
 .fx-paint-tools { display: flex; align-items: center; gap: 6px; }
+/* Apply as the Select / Paint / Sample tabs beside it (2026-12-04): their face, edge, size and hover, every theme alike. */
+body .fx-paint-tools > button.fx-paint-apply {
+  display: inline-flex; align-items: center; gap: 4px; height: auto; min-width: 0; margin: 0;
+  font: inherit; font-size: 12px; font-weight: inherit; padding: 3px 8px; border-radius: var(--fx-radius);
+  border: 1px solid var(--fx-line, rgba(255,255,255,0.15)); background: transparent; color: inherit; box-shadow: none; cursor: pointer;
+}
+body .fx-paint-tools > button.fx-paint-apply:hover:not(:disabled) { background: var(--fx-hover); }
+body .fx-paint-tools > button.fx-paint-apply:disabled { opacity: var(--fx-disabled); cursor: not-allowed; }
+body .fx-paint-tools > button.fx-paint-apply[hidden] { display: none; }
+/* What it lays after its word (2026-12-04): the swatch, then the name, dim, cut short past its room. */
+body .fx-paint-tools > button.fx-paint-apply { max-width: 260px; }
+/* Its word and what it lays always shown: the narrow toolbar's rule hides a tool's spans (`.fx-tool span`), which left
+   Apply an empty pill (2026-12-04). */
+body .fx-paint-tools > button.fx-paint-apply > span { display: inline; }
+body .fx-paint-tools > button.fx-paint-apply > span.fx-paint-apply-swatch { display: inline-block; }
+body .fx-paint-tools > button.fx-paint-apply > canvas.fx-paint-apply-picture { display: inline-block; width: 14px; height: 14px; border: 1px solid var(--fx-control-edge); }
+body .fx-paint-tools > button.fx-paint-apply > canvas.fx-paint-apply-picture[hidden] { display: none; }
+.fx-paint-apply > .fx-paint-apply-swatch { flex: none; width: 10px; height: 10px; margin-left: 2px; border-radius: 2px; }
+.fx-paint-apply > .fx-paint-apply-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fx-dim); }
 /* The Layer tabs on the top toolbar, after Object / Point / Edge / Face: a gap and a rule between them. */
 .fx-geo-layer-top { align-self: center; }
 /* The top bar's labels (Mode, Select, Layer): the second toolbar's section label look, centred on the row. */
@@ -2783,9 +2952,11 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
   pointer-events: none;
 }
 .fx-paint-tip[hidden] { display: none; }
-/* Its status line: a pill at the viewport's foot. */
+/* Its status line: a pill at the viewport's foot, centred (the Forge's owner (crispy, OT.R112), 2026-12-03: "move this select/info window to the
+   bottom center, right now it overlaps with the tools"): clear of the tools panel at the left and the legends and axis
+   widget at the right. */
 .fx-geo-status {
-  position: absolute; left: var(--s2u-space-2); bottom: var(--s2u-space-2); max-width: calc(100% - 2 * var(--s2u-space-2));
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: var(--s2u-space-2); max-width: 50%;
   padding: 2px var(--s2u-space-2); background: var(--fx-veil-strong); border: 1px solid var(--fx-edge); border-radius: var(--fx-radius);
   color: var(--fx-edge-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; z-index: var(--fx-z-raised);
 }
@@ -2795,6 +2966,23 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
    picture and word; its panel the shapes by group, a picture each, the chosen one gold. */
 .fx-geo-block-shape { display: inline-flex; align-items: center; gap: var(--s2u-space-1); }
 .fx-geo-block-shape .fx-shape-icon { width: 18px; height: 18px; flex: none; }
+/* Create's shape inside its own button, two buttons in one as Play and its gear (the Forge's owner (crispy, OT.R112), 2026-12-03: "move the
+   cube/shape button into the create button", then "make it two buttons in one button. similar to how we have the play
+   button with the gear"): Create's word, the divider, the shape's picture and caret -- a press of its own. */
+.fx-asset-tab.has-shape:not([hidden]) { display: inline-flex; align-items: center; }  /* never over its `hidden` (the owner, 2026-12-04: "don't show the create button in texture layer") */
+.fx-asset-tab.has-shape > .fx-geo-block-shape { display: inline-flex; width: auto; gap: 1px; padding: 0 3px; margin-left: 8px; cursor: pointer; }
+.fx-asset-tab.has-shape > .fx-geo-block-shape[hidden] { display: none; }
+.fx-asset-tab.has-shape > .fx-geo-block-shape .fx-shape-icon { width: 15px; height: 15px; }
+.fx-asset-tab.has-shape > .fx-geo-block-shape > .fx-climb-caret { display: inline; font-size: 10px; }
+.fx-asset-tab.has-shape.has-popup > .fx-geo-block-shape { color: var(--fx-gold); background: var(--fx-hover); }
+/* Two buttons drawn as one (a split button; the Forge's owner (crispy, OT.R112), 2026-12-04): joined, one outer edge, a hairline between them; each its own press. */
+.fx-split-button { display: inline-flex; align-items: stretch; min-width: 0; max-width: 100%; }
+.fx-split-button > .fx-tool { margin: 0; border-radius: 0; }
+.fx-split-button > .fx-tool:first-child { border-radius: var(--fx-radius) 0 0 var(--fx-radius); }
+.fx-split-button > .fx-tool:last-child { border-radius: 0 var(--fx-radius) var(--fx-radius) 0; }
+.fx-split-button > .fx-tool + .fx-tool { margin-left: -1px; border-left-color: var(--fx-divider); }
+.fx-split-button > .fx-split-button__more { min-width: 0; overflow: hidden; }
+.fx-split-button > .fx-split-button__more .fx-geo-texture-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fx-shape-menu { width: auto; max-width: calc(100vw - 16px); }
 .fx-shape-grid { display: grid; grid-template-columns: repeat(5, 64px); gap: var(--s2u-space-1); }
 .fx-shape-item {
@@ -2819,9 +3007,87 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 /* Create's settings panel in the viewport's lower left, among the legends (the Forge's owner (crispy, OT.R112), 2026-11-17: "make the settings a
    little window in the viewport (bottom left) similar to legend"): live to the pointer, its head the shape (a click opens
    the shapes), its rows the settings; dimmed gold while it shows a shape hovered in the menu. */
-.fx-legend-stack > .fx-create-panel { position: static; }
-.fx-create-panel { pointer-events: auto; gap: var(--s2u-space-1); width: 270px; max-height: 60vh; overflow-y: auto; }
-.fx-create-panel.is-hover { border-color: var(--fx-gold); }
+/* Every tool's settings docked in the Tool panel (`./toolSettingsDock`; the Forge's owner (crispy, OT.R112), 2026-12-04: "a new docked panel, that
+   shows these settings for the current active tool ... unify all the tool settings here"): no floating face -- each
+   tool's settings a section of the panel, its head the dock's section heading (the band, caption type, a rule under it)
+   with its Reset at the end, its rows the property grid's two columns (the name, then its controls), every theme alike
+   (`--fx-*`). Create's head is still its shape (a press opens the shapes), in gold while a hovered shape previews. */
+.fx-tool-settings { display: flex; flex-direction: column; min-height: 0; }
+/* "No Properties" where a part has none (the Forge's owner (crispy, OT.R112), 2026-12-04). */
+.fx-tool-panel-noprops, .fx-tool-noprops { margin: 0; padding: var(--s2u-space-2) var(--s2u-space-3); }
+.fx-tool-settings > .fx-tool-settings-empty[hidden] { display: none; }
+/* The Tool panel's two sections, always (`./toolSettingsDock`; the Forge's owner (crispy, OT.R112), 2026-12-04: "in the tool panel, always have
+   two sections: 1. Mode Properties (Collapsable) 2. Tool properties (Tool Name) (Collapsable)"): each a dock section
+   (`.fx-fold`, its heading and chevron the shared ones), the tool's name after its word. */
+.fx-tool-settings-panel { display: block; }
+.fx-tool-part > summary > .fx-tool-part-name { margin-left: 6px; color: var(--fx-dim); }
+.fx-tool-part > summary > .fx-tool-part-name:empty { display: none; }
+/* Mode Properties' "No Properties": shown unless one of the mode's settings is (Object mode has none; in Geometry and
+   Navigation the placing sections are hidden by the mode's class, so only the mode's own count). */
+.fx-tool-mode-part:has(> .fx-tool-mode:not(.is-geometry):not(.is-navigation) > .fx-mode-section:not([hidden])) > .fx-tool-mode-empty,
+.fx-tool-mode-part:has(> .fx-tool-mode > .fx-geo-tools:not([hidden]) > .fx-mode-section:not([hidden])) > .fx-tool-mode-empty { display: none; }
+/* The mode's settings as the Inspector's rows: the row's look undone (not fixed, not a bar), each section a row -- its
+   name in the fixed column with its divider, its controls after it, wrapping -- a hairline under each, every other
+   shaded, no hover on the stripes. */
+body nav.fx-tools-row.fx-tool-mode {
+  position: static; inset: auto; height: auto; display: block; padding: 0; gap: 0; margin: 0;
+  background: none; border: 0; box-shadow: none; overflow: visible; z-index: auto;
+}
+body .fx-tool-mode .fx-mode-section {
+  display: grid; grid-template-columns: 38% minmax(0, 1fr); align-items: stretch; gap: 0;
+  height: auto; min-height: 24px; margin: 0; padding: 0; border: 0; border-bottom: 1px solid var(--fx-row-rule); border-radius: 0;
+}
+body .fx-tool-mode .fx-mode-section[hidden] { display: none; }
+body.forge-page .fx-tool-mode .fx-mode-section > .fx-mode-section__label {
+  grid-column: 1; grid-row: 1 / span 20; display: flex; align-items: center; min-width: 0; margin: 0;
+  padding: 0 var(--s2u-space-2) 0 var(--s2u-space-3); border-right: 1px solid var(--fx-col-rule);
+  font: var(--fx-type-body); letter-spacing: normal; text-transform: none; color: var(--fx-text);
+}
+body .fx-tool-mode .fx-mode-section > :not(.fx-mode-section__label) { grid-column: 2; min-width: 0; }
+body .fx-tool-mode .fx-mode-section .fx-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; height: auto; margin: 0; padding: 3px 6px; border: 0; }
+body .fx-tool-mode .fx-mode-section .fx-asset-tabs { flex-wrap: wrap; height: auto; }
+:where(.fx-tool-mode .fx-mode-section:nth-child(even of .fx-mode-section:not([hidden]))) { background: var(--fx-row-stripe); }
+.fx-tool-settings > .fx-ai-legend {
+  position: static; z-index: auto; width: auto; min-width: 0; max-height: none; overflow: visible;
+  gap: 0; padding: 0 0 var(--s2u-space-2); background: none; border: 0; border-bottom: 1px solid var(--fx-edge); border-radius: 0;
+  pointer-events: auto;
+}
+.fx-tool-settings > .fx-ai-legend[hidden] { display: none; }
+/* A tool's own head (its name or Create's shape, and its Reset): a plain first row under Tool Properties' heading, which
+   names the tool -- one heading a section (2026-12-04). */
+.fx-tool-settings > .fx-ai-legend > .fx-shape-settings-head:first-child {
+  box-sizing: border-box; min-height: 26px; margin: 0; padding: 2px 6px 2px var(--s2u-space-3);
+  font: var(--fx-type-body); text-transform: none; letter-spacing: normal; color: var(--fx-text);
+  background: none; border-bottom: 1px solid var(--fx-row-rule);
+}
+.fx-tool-settings > .fx-ai-legend > .fx-shape-settings-head:first-child :is(.fx-create-panel-shape, .fx-tool-panel-title, .fx-vertex-panel-title) {
+  font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; padding-top: 0; padding-bottom: 0;
+}
+.fx-tool-settings > .fx-create-panel.is-hover > .fx-shape-settings-head:first-child { color: var(--fx-gold); }
+/* The rows as the Inspector's (the Forge's owner (crispy, OT.R112), 2026-12-04: "make the tool window have the same look and feel as the
+   inspector. the alternative row coloring"): the panel's whole width, the name in a fixed column with its divider in
+   the body face, the controls in the second, a hairline under each row and every other row shaded -- no hover fill on
+   the stripes (the owner, 2026-11-25). Anything else (a note, Clip's Apply and Cancel, the Scatter props) set in from
+   the edges. */
+.fx-tool-settings > .fx-ai-legend { padding-bottom: 0; }
+.fx-tool-settings > .fx-ai-legend > .fx-shape-settings-head:first-child { margin-bottom: 0; }
+.fx-tool-settings .fx-tool-popup-row.fx-shape-setting {
+  display: grid; grid-template-columns: 38% minmax(0, 1fr); gap: 0; align-items: stretch;
+  min-height: var(--fx-row-h, 24px); margin: 0; border-bottom: 1px solid var(--fx-row-rule); font: var(--fx-type-control);
+}
+.fx-tool-settings .fx-tool-popup-row.fx-shape-setting[hidden] { display: none; }
+.fx-tool-settings .fx-tool-popup-row.fx-shape-setting > :first-child {
+  align-self: stretch; display: flex; align-items: center; min-width: 0;
+  padding: 0 var(--s2u-space-2) 0 var(--s2u-space-3); border-right: 1px solid var(--fx-col-rule);
+  font: var(--fx-type-body); color: var(--fx-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fx-tool-settings .fx-tool-popup-row.fx-shape-setting > :not(:first-child) { align-self: center; justify-self: stretch; min-width: 0; margin: 2px 6px; }
+.fx-tool-settings .fx-tool-popup-row.fx-shape-setting > input[type="checkbox"] { justify-self: start; }
+.fx-tool-settings .fx-tool-popup-row.fx-shape-setting > .fx-select { width: auto; }
+:where(.fx-tool-settings .fx-tool-popup-row.fx-shape-setting:nth-child(even of .fx-shape-setting:not([hidden]))) { background: var(--fx-row-stripe); }
+.fx-tool-settings > .fx-ai-legend > :not(:first-child):not(.fx-shape-setting) { margin: var(--s2u-space-1) var(--s2u-space-3); }
+.fx-tool-settings .fx-shape-settings-head:not(:first-child) { padding: var(--s2u-space-1) 0; }
+.fx-tool-settings .fx-scatter-props { max-width: none; }
 .fx-create-panel .fx-shape-settings-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2u-space-2); }
 .fx-create-panel-shape {
   display: inline-flex; align-items: center; gap: var(--s2u-space-1); padding: 2px 6px 2px 2px;
@@ -2834,8 +3100,11 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 /* The Vertex Paint layer's brush (`./geometry/editor` `vertexBrushPanel`), on Create's panel: its title, the colour well,
    the range sliders filling their row, and the row of the channel painting marked in gold (both themes: `--fx-*`). */
 .fx-vertex-panel-title { font: var(--fx-type-control); color: var(--fx-text); padding: 2px 0; }
-.fx-vertex-panel .fx-shape-num { min-width: 0; }
-.fx-vertex-panel input[type="range"] { flex: 1 1 auto; min-width: 0; accent-color: var(--fx-gold); }
+/* Every brush's rows alike (`./brushLook`; the Forge's owner (crispy, OT.R112), 2026-12-04: "all brushes should have the same look and feel"): a
+   slider filling its row, its value read out after it. */
+.fx-brush-panel .fx-shape-num { min-width: 0; }
+.fx-brush-panel input[type="range"] { flex: 1 1 auto; min-width: 0; accent-color: var(--fx-gold); }
+.fx-brush-panel .fx-shape-num > .fx-shape-unit { flex: none; min-width: 5.5em; text-align: right; font-variant-numeric: tabular-nums; }
 .fx-vertex-colour { width: 34px; height: 22px; padding: 0; border: 1px solid var(--fx-control-edge); border-radius: var(--fx-radius); background: transparent; cursor: pointer; flex: none; }
 .fx-vertex-colour::-webkit-color-swatch-wrapper { padding: 1px; }
 .fx-vertex-colour::-webkit-color-swatch { border: none; border-radius: 2px; }
@@ -2845,8 +3114,8 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 /* Which channel the brush paints, at a glance (the owner, 2026-11-28: "make it more obvious if I am painting in color
    mode vs alpha mode"): the panel's edge and title, the Paint tab lit, and a badge before the cursor tip's words --
    Colour in the gold accent, Alpha in a black-and-white check, transparency's own look. */
-.fx-vertex-panel.is-colour { border-left: 3px solid var(--fx-gold); }
-.fx-vertex-panel.is-alpha { border-left: 3px solid var(--fx-text); }
+/* No coloured strip at the panel's edge (the Forge's owner (crispy, OT.R112), 2026-12-04: "why does this tool have a little purple chip on the left
+   side? remove it here and anywhere else"): the Paint Channel row, the title and the cursor's badge say the channel. */
 .fx-vertex-panel.is-colour .fx-vertex-panel-title { color: var(--fx-gold); }
 .fx-vertex-panel .fx-vertex-panel-title { font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 .fx-vertex-paint-tabs .fx-vertex-channel.is-on { border-color: var(--fx-gold); color: var(--fx-gold); }
@@ -2856,6 +3125,9 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
   font-weight: 700; letter-spacing: 0.04em;
 }
 .fx-paint-tip[data-channel="COLOUR"]::before { background: var(--fx-gold); color: #000; }
+/* The Scatter brush's (2026-12-04): painting in the gold its ring is, erasing in the alert's red. */
+.fx-paint-tip[data-channel="PAINT"]::before { background: var(--fx-gold); color: #000; }
+.fx-paint-tip[data-channel="ERASE"]::before { background: var(--fx-alert); color: #fff; }
 .fx-paint-tip[data-channel="ALPHA"]::before {
   color: #000;
   background: repeating-conic-gradient(#fff 0% 25%, #bbb 0% 50%) 0 0 / 8px 8px;
@@ -2873,6 +3145,28 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 .fx-texture-repeat-field { display: inline-flex; align-items: center; gap: 4px; font: var(--fx-type-caption); color: var(--fx-dim); }
 .fx-texture-repeat { width: 54px; height: var(--fx-control-h); }
 .fx-texture-treat-row { margin-top: 2px; }
+/* Modify Texture in the Tool panel (2026-12-04): its rows the panel's -- the name in the fixed column with its divider,
+   the presses after it, a hairline under each and every other shaded, as the Inspector's (no hover on the stripes). */
+/* No heading of its own and no Inspector inset (the Forge's owner (crispy, OT.R112), 2026-12-04: "fix the spacing issues, and remove the modify
+   section header"): the Inspector section's pull past the panel's edges and its content's margins undone, the rows the
+   Inspector's 24 px with 22 px controls; the section always open (the page keeps it so). */
+body .fx-tool-settings > .fx-texture-section { margin: 0; padding: 0; border-top: 0; --fx-row-h: 24px; --fx-control-h: 22px; }
+body .fx-tool-settings > .fx-texture-section > summary { display: none; }
+body .fx-tool-settings > .fx-texture-section > :not(summary) { margin: 0; }
+.fx-tool-settings > .fx-texture-section .fx-texture-modify { gap: 0; margin: 0; }
+.fx-tool-settings > .fx-texture-section .fx-texture-row {
+  grid-template-columns: 38% minmax(0, 1fr); gap: 0; align-items: stretch; min-height: var(--fx-row-h, 24px); border-bottom: 1px solid var(--fx-row-rule);
+}
+body.forge-page .fx-tool-settings > .fx-texture-section .fx-texture-row > .fx-field-caption {
+  display: flex; align-items: center; min-width: 0; padding: 0 var(--s2u-space-2) 0 var(--s2u-space-3); border-right: 1px solid var(--fx-col-rule);
+  font: var(--fx-type-body); letter-spacing: normal; text-transform: none; color: var(--fx-text);
+}
+.fx-tool-settings > .fx-texture-section .fx-texture-row > .fx-texture-buttons { align-self: center; gap: 3px; padding: 1px 6px; }
+.fx-tool-settings > .fx-texture-section .fx-texture-btn { height: var(--fx-control-h); min-width: 26px; padding: 0 6px; }
+.fx-tool-settings > .fx-texture-section .fx-texture-repeat { height: var(--fx-control-h); }
+:where(.fx-tool-settings > .fx-texture-section .fx-texture-modify > .fx-texture-row:nth-child(even of .fx-texture-row:not([hidden]))) { background: var(--fx-row-stripe); }
+.fx-tool-settings > .fx-texture-section .fx-texture-treat-row { margin: var(--s2u-space-1) var(--s2u-space-3); }
+.fx-tool-settings > .fx-texture-section[hidden] { display: none; }
 /* Texture State's Units and its warning (`./panels/textureInspector`): on the field rows' columns, the warning a quiet line. */
 /* Texture and Units as the Inspector's property rows (a Door's model): the control the value column's whole width, the
    asset browser button at its end. */
@@ -2932,7 +3226,7 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
 .fx-prefs-spacer { flex: 1 1 0; }
 .fx-prefs .fx-tool.is-recording, .fx-prefs-key.is-recording { outline: 2px solid var(--fx-gold); outline-offset: 1px; color: var(--fx-gold); }
 .fx-prefs-msg { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2u-space-2); padding: 6px 10px; margin-bottom: var(--s2u-space-2); font: var(--fx-type-body); line-height: 1.4;
-  border: 1px solid var(--fx-edge); border-left: 3px solid var(--fx-gold); background: var(--fx-panel-2); color: var(--fx-text); }
+  border: 1px solid var(--fx-edge); background: var(--fx-panel-2); color: var(--fx-text); }   /* no edge strip (2026-12-04) */
 .fx-prefs-msg[hidden] { display: none; }
 .fx-prefs-msg[data-kind="warn"] { border-left-color: var(--fx-alert); }
 .fx-prefs-msg[data-kind="error"] { border-left-color: var(--fx-danger); }
@@ -3452,3 +3746,29 @@ body.fx-dg-popout-page { margin: 0; height: 100vh; overflow: hidden; background:
 .fx-light-rig__named .fx-prop-value > .fx-light-rig__num { flex: 1 1 0; min-width: 40px; width: auto; padding: 0 4px; }
 .fx-light-rig__named .fx-prop-value > .fx-dim { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .fx-light-rig__named .fx-prop-value > .fx-dim:not(:first-child) { margin-left: 4px; }
+
+/* The Forge's one tooltip (`./tooltip`; the Forge's owner (crispy, OT.R112), 2026-12-02: "split it into three sections. Title/Main header (1
+   line + Bold), Short description (1 line), Shortcut (1 line)"): its name, its words, its keys -- each one line, cut
+   with an ellipsis; every theme's own colours. */
+.fx-tip {
+  position: fixed;
+  z-index: calc(var(--fx-z-menu) + 10);
+  display: grid;
+  gap: 2px;
+  max-width: 340px;
+  padding: 6px 9px;
+  box-sizing: border-box;
+  background: var(--fx-panel-2);
+  border: 1px solid var(--fx-control-edge);
+  border-radius: var(--fx-radius);
+  box-shadow: var(--fx-lift);
+  pointer-events: none;
+  font: var(--fx-type-body);
+}
+.fx-tip[hidden], .fx-tip > [hidden] { display: none; }
+.fx-tip > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The words two lines at most (the Forge's owner (crispy, OT.R112), 2026-12-02: "let the description wrap to two lines"), cut with an ellipsis. */
+.fx-tip > .fx-tip-desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
+.fx-tip-title { font-weight: 700; color: var(--fx-text-strong); }
+.fx-tip-desc { color: var(--fx-dim); font-size: 12px; }
+.fx-tip-keys { font: var(--fx-type-mono); font-size: 11px; color: var(--fx-gold); }

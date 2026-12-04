@@ -338,11 +338,10 @@ export function drawHullLegend(host: HTMLElement, counts: ReadonlyMap<string, nu
     count.className = 'fx-ai-legend__count';
     count.textContent = (counts.get(k.key) ?? 0).toLocaleString();
     row.append(swatch, label, count);
-    if (!k.note) return [row];
-    const hint = doc.createElement('div');
-    hint.className = `fx-ai-legend__hint${empty ? ' is-empty' : ''}`;
-    hint.textContent = k.note;
-    return [row, hint];
+    // Its name and count alone (the Forge's owner (crispy, OT.R112), 2026-12-03: "remove the descriptions: just keep the main title and count");
+    // its words in its tooltip.
+    if (k.note) row.title = `${k.label}: ${k.note}`;
+    return [row];
   });
   const foot = doc.createElement('div');
   foot.className = 'fx-ai-legend__foot';

@@ -257,6 +257,8 @@ export class AiPaintTool {
     for (const [kind, l] of this.soilLabels) l.textContent = aiSoilName(this.soilOf.get(kind)!);
     for (const [n, b] of this.sizeTabs) { const on = this.size === n; b.classList.toggle('is-on', on); b.setAttribute('aria-selected', String(on)); }
     this.toolBar.show(this.tool);
+    // What Apply lays, on it (2026-12-04): the soil type and its soil.
+    this.toolBar.setApplyWhat(`${AI_PAINT_KINDS.find((x) => x.kind === this.kind)!.label} · ${aiSoilName(this.soilNow())}`, this.colourNow());
     if (!this.deps.active()) { this.deps.input.style.cursor = ''; return; }
     this.deps.input.style.cursor = this.sampleNow() ? sampleCursor() : this.tool === 'paint' ? brushCursor(this.colourNow()) : '';
   }

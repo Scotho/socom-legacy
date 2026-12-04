@@ -54,13 +54,55 @@ export class PaintToolBar {
     }
     this.apply = doc.createElement('button');
     this.apply.type = 'button';
-    this.apply.className = 'fx-tool';
+    // Drawn as the tabs beside it are (`.fx-paint-apply`; the Forge's owner (crispy, OT.R112), 2026-12-04: "why is the apply button not the same
+    // color as the rest of the buttons? can we make this consistent?"), still a tool button to what finds one.
+    this.apply.className = 'fx-tool fx-paint-apply';
     this.apply.dataset['paintApply'] = '';
     this.apply.textContent = 'Apply';
+    this.apply.setAttribute('aria-label', 'Apply');           // its name whatever it shows after it (`setApplyWhat`)
     this.apply.title = opts.titles.apply;
+    this.applyTitle = opts.titles.apply;
     this.apply.addEventListener('click', () => { opts.onApply(); this.apply.blur(); });
     this.row.append(tabs, this.apply);
   }
+
+  /**
+   * What Apply lays, on it after its word (the Forge's owner (crispy, OT.R112), 2026-12-04: "in the apply button can you add the current active
+   * thing. so either texture, surface, soil type etc"): its colour's swatch where it has one, then its name -- "Apply ■
+   * Floor"; null, Apply alone. Its title says it too. Written only when it changes.
+   */
+  setApplyWhat(name: string | null, colour: number | null = null, picture?: (canvas: HTMLCanvasElement) => void): void {
+    const key = `${name ?? ''}|${colour ?? ''}`;
+    if (this.applyKey === key) return;
+    this.applyKey = key;
+    const doc = this.doc;
+    const word = doc.createElement('span');
+    word.textContent = 'Apply';
+    const parts: HTMLElement[] = [word];
+    if (name) {
+      // A texture's own picture, small (the Forge's owner (crispy, OT.R112), 2026-12-04: "for the texture apply button show the image").
+      if (picture) {
+        const pic = doc.createElement('canvas');
+        pic.className = 'fx-paint-apply-swatch fx-paint-apply-picture';
+        pic.width = 16; pic.height = 16;
+        picture(pic);
+        parts.push(pic);
+      } else if (colour !== null) {
+        const sw = doc.createElement('span');
+        sw.className = 'fx-type-swatch fx-paint-apply-swatch';
+        sw.style.background = `#${colour.toString(16).padStart(6, '0')}`;
+        parts.push(sw);
+      }
+      const what = doc.createElement('span');
+      what.className = 'fx-paint-apply-what';
+      what.textContent = name;
+      parts.push(what);
+    }
+    this.apply.replaceChildren(...parts);
+    this.apply.title = name ? `${this.applyTitle} -- lays ${name}` : this.applyTitle;
+  }
+  private applyTitle = '';
+  private applyKey = '';
 
   /**
    * A tool of the caller's own as a tab beside these (Geometry mode's Block; the Forge's owner (crispy, OT.R112), 2026-11-17: "it should be Tool

@@ -1,4 +1,6 @@
-import { BufferGeometry, CircleGeometry, DoubleSide, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Mesh, MeshBasicMaterial, Quaternion, Vector2, Vector3, type Object3D, type Scene } from 'three';
+import { Group, Quaternion, Vector2, Vector3, type Object3D, type Scene } from 'three';
+import { brushRing, brushRingPairs, brushSliderRow, linearScale, logScale, PaintTip, squareScale, type SliderScale } from './brushLook';
+import { brushCursor } from './paintCursor';
 
 /**
  * The scatter brush (the owner, 2026-12-01, then "call it the scatter brush/tool"; "add a paint clutter brush, it is a new tool in object mode. It allows us to
@@ -144,7 +146,7 @@ export interface ScatterDeps {
   erase(rs: readonly Object3D[]): void;
   /** A stroke ended: one edit, `placed` props placed and `erased` taken out. */
   commit(placed: number, erased: number): void;
-  /** Where its settings panel goes: the viewport's lower left, with Geometry mode's Create panel's. */
+  /** Where its settings panel goes: the Tool panel (`./toolSettingsDock`, 2026-12-04), with Geometry mode's Create panel's. */
   panelHost(): HTMLElement;
   /** The layout's pieces placed now and the most its record holds (`RECORD_LIMITS.pieces`). */
   pieces(): { used: number; limit: number };
@@ -160,8 +162,6 @@ export interface ScatterDeps {
 /** The brush's look: gold painting, red erasing (Shift) -- a ring at its edge, the ground it scatters on filled faintly. */
 const PAINT_COLOUR = 0xe0b44c;
 const ERASE_COLOUR = 0xe05050;
-const RING_SEGMENTS = 64;
-const DISC_OPACITY = 0.16;
 
 /** A number setting's row: its word, its bounds' key, its step, its unit (none: a count). */
 const NUMBER_ROWS: readonly { key: keyof typeof BOUNDS; label: string; step: number; unit?: string; note: string; scaled?: true }[] = [
@@ -172,6 +172,15 @@ const NUMBER_ROWS: readonly { key: keyof typeof BOUNDS; label: string; step: num
   { key: 'scaleMax', label: 'Scale max', step: 0.05, note: 'The largest a random scale makes a prop', scaled: true },
   { key: 'maxSlope', label: 'Max slope', step: 1, unit: '°', note: 'No prop on a surface steeper than this' },
 ];
+/** Each number's slider (`./brushLook`): the radius and the scale on a log scale, the spacing fine near 0. */
+const SLIDER_SCALES: Record<keyof typeof BOUNDS, SliderScale> = {
+  radius: logScale(BOUNDS.radius[0], BOUNDS.radius[1]),
+  spacing: squareScale(BOUNDS.spacing[1]),
+  density: linearScale(BOUNDS.density[0], BOUNDS.density[1]),
+  scaleMin: logScale(BOUNDS.scaleMin[0], BOUNDS.scaleMin[1]),
+  scaleMax: logScale(BOUNDS.scaleMax[0], BOUNDS.scaleMax[1]),
+  maxSlope: linearScale(BOUNDS.maxSlope[0], BOUNDS.maxSlope[1]),
+};
 const TOGGLE_ROWS: readonly { key: 'randomYaw' | 'randomScale' | 'alignToSurface'; label: string; note: string }[] = [
   { key: 'randomYaw', label: 'Random yaw', note: 'Each prop turned at random about the vertical' },
   { key: 'randomScale', label: 'Random scale', note: 'Each prop sized at random between Scale min and Scale max' },
@@ -183,17 +192,25 @@ export class ScatterBrush {
   private readonly assets: string[];
   private on = false;
   private shiftHeld = false;
-  /** The brush in the world: its ring and its filled disc, laid on the surface under the pointer. */
+  /**
+   * The brush in the world, laid on the surface under the pointer: the ring every brush draws (`./brushLook`; the Forge's owner (crispy, OT.R112),
+   * 2026-12-04: "make the scatter brush have the same look and feel as the vertex paint brush"), the unit circle scaled to
+   * the radius -- gold painting, red erasing.
+   */
   private readonly brush = new Group();
-  private readonly ringMaterial = new LineBasicMaterial({ color: PAINT_COLOUR, depthTest: false, transparent: true, opacity: 0.95 });
-  private readonly discMaterial = new MeshBasicMaterial({ color: PAINT_COLOUR, depthTest: false, depthWrite: false, transparent: true, opacity: DISC_OPACITY, side: DoubleSide });
+  private readonly paintRing = brushRing(brushRingPairs(), PAINT_COLOUR);
+  private readonly eraseRing = brushRing(brushRingPairs(), ERASE_COLOUR);
+  /** The tip beside the pointer (`./brushLook` `PaintTip`): PAINT or ERASE, then what. */
+  private readonly tip: PaintTip;
+  /** The pointer's client point, for the tip. */
+  private pointerAt: { x: number; y: number } | null = null;
   private stroke: { pointerId: number; last: Vector3 | null; placed: Object3D[]; erased: number; pending: Promise<unknown>[]; taken: [number, number][]; full: boolean } | null = null;
   /** The pieces a stroke has asked for and not yet placed (counted against the record's limit). */
   private queued = 0;
   private seed = Date.now() >>> 0;
   /** The tool's button (Object mode's Tools). */
   readonly button: HTMLButtonElement;
-  /** Its settings, in a panel in the viewport's lower left (as Geometry mode's Create panel), while the brush is on. */
+  /** Its settings, in the Tool panel (as Geometry mode's Create panel), while the brush is on. */
   private panel: HTMLElement | null = null;
   /** Told when the brush turns on or off. */
   onToggle: ((on: boolean) => void) | null = null;
@@ -204,14 +221,9 @@ export class ScatterBrush {
     this.assets = ((): string[] => {
       try { const v = JSON.parse(deps.read(SCATTER_ASSETS_KEY) ?? '[]') as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; }
     })();
-    const pts: number[] = [];
-    for (let i = 0; i < RING_SEGMENTS; i++) { const t = (i / RING_SEGMENTS) * Math.PI * 2; pts.push(Math.cos(t), 0, Math.sin(t)); }
-    const g = new BufferGeometry();
-    g.setAttribute('position', new Float32BufferAttribute(pts, 3));
-    const ring = new LineLoop(g, this.ringMaterial);
-    const disc = new Mesh(new CircleGeometry(1, RING_SEGMENTS).rotateX(-Math.PI / 2), this.discMaterial);
-    for (const o of [ring, disc]) { o.renderOrder = 20; o.frustumCulled = false; }
-    this.brush.add(disc, ring);
+    this.tip = new PaintTip(doc);
+    this.eraseRing.visible = false;
+    this.brush.add(this.paintRing, this.eraseRing);
     this.brush.visible = false;
     deps.scene.add(this.brush);
     this.button = doc.createElement('button');
@@ -225,7 +237,7 @@ export class ScatterBrush {
     input.addEventListener('pointermove', (e) => this.onMove(e), true);
     input.addEventListener('pointerup', (e) => this.onUp(e), true);
     input.addEventListener('pointercancel', (e) => this.onUp(e), true);
-    input.addEventListener('pointerleave', () => { if (!this.stroke) this.brush.visible = false; });
+    input.addEventListener('pointerleave', () => { if (!this.stroke) this.hideBrush(); });
     doc.addEventListener('keydown', (e) => {
       if (e.key === 'Shift') this.setShift(true);
       if (e.key === 'Escape' && this.on && !this.stroke && this.deps.active()) this.setOn(false);
@@ -238,7 +250,7 @@ export class ScatterBrush {
   setOn(on: boolean): void {
     if (on === this.on) return;
     this.on = on;
-    if (!on) { this.brush.visible = false; void this.endStroke(); }
+    if (!on) { this.hideBrush(); void this.endStroke(); }
     this.button.classList.toggle('is-on', on);
     this.button.setAttribute('aria-pressed', String(on));
     if (on) this.drawPanel(); else if (this.panel) this.panel.hidden = true;
@@ -270,12 +282,14 @@ export class ScatterBrush {
     e.preventDefault();
     if (!this.shiftHeld && !e.shiftKey && !this.assets.length) { this.deps.say('Choose what to scatter first: click prop tiles in the asset browser while the brush is on', true); return; }
     try { this.deps.input.setPointerCapture(e.pointerId); } catch { /* still heard on the surface */ }
+    this.pointerAt = { x: e.clientX, y: e.clientY };
     this.stroke = { pointerId: e.pointerId, last: null, placed: [], erased: 0, pending: [], taken: [], full: false };
     this.at(this.ndcOf(e), e.shiftKey);
   }
   private onMove(e: PointerEvent): void {
-    if (!this.live()) { this.brush.visible = false; return; }
+    if (!this.live()) { this.hideBrush(); return; }
     if (this.stroke && e.pointerId !== this.stroke.pointerId) return;
+    this.pointerAt = { x: e.clientX, y: e.clientY };
     this.at(this.ndcOf(e), e.shiftKey);
   }
   private onUp(e: PointerEvent): void {
@@ -286,7 +300,7 @@ export class ScatterBrush {
   /** The pointer at `ndc`: the brush there; a stroke going on, a dab where it has gone far enough. */
   private at(ndc: Vector2, erase: boolean): void {
     const hit = this.deps.surfaceAt(ndc, this.stroke?.placed ?? []);
-    if (!hit) { this.brush.visible = false; return; }
+    if (!hit) { this.hideBrush(); return; }
     this.drawBrush(hit, erase || this.shiftHeld);
     const st = this.stroke;
     if (!st) return;
@@ -307,10 +321,30 @@ export class ScatterBrush {
     this.paintColour(erase);
     this.brush.visible = true;
   }
+  /** Painting or erasing, as every brush shows what it lays: the ring's colour, the cursor's and the tip's badge and words. */
   private paintColour(erase: boolean): void {
-    this.ringMaterial.color.setHex(erase ? ERASE_COLOUR : PAINT_COLOUR);
-    this.discMaterial.color.setHex(erase ? ERASE_COLOUR : PAINT_COLOUR);
+    this.paintRing.visible = !erase;
+    this.eraseRing.visible = erase;
+    this.deps.input.style.cursor = brushCursor(erase ? ERASE_COLOUR : PAINT_COLOUR);
+    this.ownsCursor = true;
+    const n = this.assets.length;
+    const what = erase ? `the scattered props in ${Math.round(this.settings.radius)} units`
+      : n ? `${n === 1 ? this.assets[0]! : `${n} props`} · ${Math.round(this.settings.radius)} units · ${this.settings.density} a dab`
+      : 'no props chosen -- Browse… in the Tool panel';
+    this.tip.show(what, this.pointerAt, erase ? 'ERASE' : 'PAINT');
   }
+  /**
+   * The brush out of sight: its ring, its tip, and the cursor it set -- only its own: every pointer move while it is off
+   * comes here, and clearing the cursor there took the other brushes' (Texture, Collision, Vertex paint) away under
+   * the pointer (the Forge's owner (crispy, OT.R112), 2026-12-04: "surface/collision paint brush is gone/broken").
+   */
+  private hideBrush(): void {
+    this.brush.visible = false;
+    this.tip.hide();
+    if (this.ownsCursor) { this.deps.input.style.cursor = ''; this.ownsCursor = false; }
+  }
+  /** Whether the viewport's cursor is the one this brush set. */
+  private ownsCursor = false;
   /** A dab: props scattered in the circle, each stood on the surface under it. */
   private dab(hit: ScatterSurface): void {
     const st = this.stroke!;
@@ -381,9 +415,10 @@ export class ScatterBrush {
     let panel = this.panel;
     if (!panel) {
       panel = doc.createElement('div');
-      panel.className = 'fx-ai-legend fx-create-panel fx-tool-panel fx-scatter-panel';
+      panel.className = 'fx-ai-legend fx-create-panel fx-tool-panel fx-scatter-panel fx-brush-panel';
       panel.setAttribute('role', 'group');
       panel.setAttribute('aria-label', 'Scatter brush settings');
+      panel.dataset['toolName'] = 'Scatter';
       this.panel = panel;
     }
     const host = this.deps.panelHost();
@@ -420,27 +455,8 @@ export class ScatterBrush {
     }
     for (const d of NUMBER_ROWS) {
       if (d.scaled && !this.settings.randomScale) continue;
-      const row = doc.createElement('label');
-      row.className = 'fx-tool-popup-row fx-shape-setting';
-      row.title = d.note;
-      const word = doc.createElement('span');
-      word.textContent = d.label;
-      const wrap = doc.createElement('span');
-      wrap.className = 'fx-shape-num';
-      const input = doc.createElement('input');
-      input.type = 'number';
-      input.className = 'fx-num';
-      input.min = String(BOUNDS[d.key][0]); input.max = String(BOUNDS[d.key][1]); input.step = String(d.step);
-      input.value = String(Math.round(this.settings[d.key] * 100) / 100);
-      input.setAttribute('aria-label', `Scatter ${d.label}`);
-      // Each value a drag (or a typed digit) passes taken at once; the release's held to its bounds and shown.
-      input.addEventListener('input', () => { const v = Number(input.value); if (input.value.trim() !== '' && Number.isFinite(v)) this.set({ [d.key]: v }); });
-      input.addEventListener('change', () => { input.value = String(Math.round(this.settings[d.key] * 100) / 100); });
-      input.addEventListener('keydown', (k) => { if (k.key === 'Enter') input.blur(); });
-      wrap.append(input);
-      if (d.unit) { const u = doc.createElement('span'); u.className = 'fx-shape-unit'; u.textContent = d.unit; wrap.append(u); }
-      row.append(word, wrap);
-      panel.append(row);
+      // A slider and its value, as the Vertex brush's (`./brushLook` `brushSliderRow`, 2026-12-04).
+      panel.append(brushSliderRow(doc, { label: d.label, note: d.note, scale: SLIDER_SCALES[d.key], value: this.settings[d.key], unit: d.unit, set: (v) => this.set({ [d.key]: v }) }));
     }
     for (const d of TOGGLE_ROWS) {
       const row = doc.createElement('label');

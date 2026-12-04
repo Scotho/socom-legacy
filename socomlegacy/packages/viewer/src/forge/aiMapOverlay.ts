@@ -143,11 +143,10 @@ export function drawAiMapLegend(host: HTMLElement, counts: ReadonlyMap<AiSoilKin
     count.className = 'fx-ai-legend__count';
     count.textContent = k.count.toLocaleString();
     row.append(swatch, label, count);
-    if (!k.hint) return [row];
-    const hint = doc.createElement('div');
-    hint.className = 'fx-ai-legend__hint';
-    hint.textContent = k.hint;
-    return [row, hint];
+    // Its name and count alone (the Forge's owner (crispy, OT.R112), 2026-12-03: "remove the descriptions: just keep the main title and count");
+    // its hint in its tooltip with its note.
+    if (k.hint) row.title = `${row.title} -- ${k.hint}`;
+    return [row];
   });
   const foot = doc.createElement('div');
   foot.className = 'fx-ai-legend__foot';

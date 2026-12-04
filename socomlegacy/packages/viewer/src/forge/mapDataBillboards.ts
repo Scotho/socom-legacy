@@ -101,7 +101,8 @@ export const MAP_DATA_MARKS: Record<string, { glyph: string; icon: string; colou
   // A damage trigger: a destructible whose death runs its program (C4 or damage, or any hit at health 0; `./mapData`).
   damage: { glyph: 'X', icon: 'damage', colour: MAP_DAMAGE_COLOUR, word: 'Damage trigger' },
   tacPoints: { glyph: 'P', icon: 'point', colour: '#5fd38d', word: 'Tactical point' },
-  tacZones: { glyph: 'Z', icon: 'zone', colour: MAP_ZONE_COLOUR, word: 'Tactical zone' },
+  // Extraction Zone, everywhere (the Forge's owner (crispy, OT.R112), 2026-12-04: "don't call it just zone or tactical zone, it should be called Extraction Zone, everywhere in the app").
+  tacZones: { glyph: 'Z', icon: 'zone', colour: MAP_ZONE_COLOUR, word: 'Extraction Zone' },
   scenicViews: { glyph: 'V', icon: 'view', colour: MAP_VIEW_COLOUR, word: 'Spectator view' },
   // A flare: a light's glow (F, flare), the sun's and the sky's too.
   flares: { glyph: 'F', icon: 'flare', colour: '#fff2a8', word: 'Flare' },
@@ -126,7 +127,7 @@ export const MAP_DATA_KIND_TOGGLES: readonly { id: string; label: string; kinds:
   { id: 'ladders', label: 'Ladders', kinds: ['ladders', 'userLadders'] },
   { id: 'actions', label: 'Context actions', kinds: ['actions', 'userSiteSeal', 'userSiteTerrorist', 'userSwitches'] },
   { id: 'tacPoints', label: 'Tactical points', kinds: ['tacPoints', 'userTacPoints'] },
-  { id: 'tacZones', label: 'Tactical zones', kinds: ['tacZones', 'userTacZones'] },
+  { id: 'tacZones', label: 'Extraction Zones', kinds: ['tacZones', 'userTacZones'] },
   { id: 'scenicViews', label: 'Spectator views', kinds: ['scenicViews', 'userScenicViews'] },
   { id: 'flares', label: 'Flares', kinds: ['flares', 'userFlares'] },
   // Under Objects, with the Triggers dropdown that places them (the owner, 2026-11-08).

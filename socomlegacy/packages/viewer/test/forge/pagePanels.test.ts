@@ -237,7 +237,8 @@ describe('FUI-22: the Forge\'s panels pass on the mounted page', () => {
     // A field named by its title, its data-label, else its aria-label (his reverb fields carry only the last).
     expect(numbers.filter((i) => !i.classList.contains('fx-stepper')).map((i) => i.title || i.dataset['label'] || i.getAttribute('aria-label'))).toEqual([]);
     expect(ruleOf('.fx-stepper')).toMatch(/height:/);
-    // The Inspector's head: sticky, the selection's name and kind; nothing selected said in one line.
+    // The Inspector's head: sticky, the selection's name and kind; nothing selected, nothing shown (the Forge's owner (crispy, OT.R112), 2026-12-04:
+    // "if nothing is selected, then showing nothing in the inspector").
     showTab(document, 'object');
     const head = inspectorPanel(document).querySelector<HTMLElement>('.fx-inspect-head')!;
     expect(head).not.toBeNull();
@@ -245,7 +246,7 @@ describe('FUI-22: the Forge\'s panels pass on the mounted page', () => {
     expect(inspectorPanel(document).querySelector('.fx-rotation-fields .fx-field > input[data-label="Yaw"]')).not.toBeNull();
     const field = (label: string): HTMLInputElement => inspectorField(document, label);
     expect(ruleOf('.fx-inspect-head')).toMatch(/position:\s*sticky/);
-    expect(head.querySelector('.fx-inspect-name')!.textContent).toBe('Nothing selected');
+    expect(head.querySelector('.fx-inspect-name')!.textContent).toBe('');
     expect(head.querySelector('.fx-inspect-kind')!.textContent).toBe('');
     expect(await api.execute('piece.place', { asset: 'MP2:crate', at: [0, 0, 0] }, api.read().revision)).toMatchObject({ ok: true });
     await vi.waitFor(() => expect(head.querySelector('.fx-inspect-kind')!.textContent).toBe('Piece'));
