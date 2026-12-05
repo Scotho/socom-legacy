@@ -1,7 +1,7 @@
 import {
   addCorner, addFace, addVert, emptyMesh, faceNormal, newStyleSlot, normalize, sub, type EditMesh, type Vec3,
 } from './editMesh';
-import { refreshUvs, worldAligned, type TextureSize } from './texturing';
+import { fitToTargets, refreshUvs, slopeAligned, type TextureSize } from './texturing';
 
 /**
  * New geometry from primitives (a browser adaptation, after a level editor's block tool; the Forge's owner (crispy, OT.R112), 2026-11-14: "create new
@@ -39,8 +39,18 @@ export interface PrimitiveOptions {
   color?: readonly [number, number, number, number];
 }
 
-/** A mesh of `points` and polygon `rings` (point indices, CCW from outside), textured as `opts` says. */
-export function meshOf(points: readonly Vec3[], rings: readonly number[][], opts: PrimitiveOptions): EditMesh {
+/**
+ * A mesh of `points` and polygon `rings` (point indices, CCW from outside), textured as `opts` says. `uvs`, given for a
+ * ring: its corners' places on its shape's surface unrolled (world units along it, `./blockShapes`), its mapping fitted
+ * to them (`./texturing` `fitToTargets`) so a round shape's faces meet; a ring without, world-aligned.
+ */
+export function meshOf(points: readonly Vec3[], rings: readonly number[][], opts: PrimitiveOptions,
+  uvs?: readonly (readonly (readonly [number, number])[] | null)[], wrap?: { width: number; height: number }): EditMesh {
+  // Texels a world unit of `uvs`: the map's density; or, wrapped once (lat-long, 2026-12-04), the texture's own size over the
+  // wrap's -- its whole width round, its height pole to pole -- when the texture is known (else the map's density, Fit to wrap it).
+  const known = wrap ? opts.size(opts.textureName) : null;
+  const perU = known && wrap ? known[0] / wrap.width : 1 / opts.scaleTexel;
+  const perV = known && wrap ? known[1] / wrap.height : 1 / opts.scaleTexel;
   const m = emptyMesh([newStyleSlot(opts.textureName, 0)]);
   const vs = points.map((p) => addVert(m, p));
   const faces: number[] = [];
@@ -49,7 +59,11 @@ export function meshOf(points: readonly Vec3[], rings: readonly number[][], opts
     const f = addFace(m, corners, 0);
     const n = faceNormal(m, f);
     for (const c of corners) m.cNormal.splice(c * 3, 3, n[0], n[1], n[2]);
-    m.faces[f]!.mapping = worldAligned(n, opts.scaleTexel);
+    const at = uvs?.[faces.length];
+    const fitted = at && at.length === ring.length
+      ? fitToTargets(ring.map((i) => points[i]!), at.map(([u, v]) => [u * perU, v * perV] as [number, number]))
+      : null;
+    m.faces[f]!.mapping = fitted ?? slopeAligned(n, opts.scaleTexel);   // a slope textured in its own plane (2026-12-05)
     faces.push(f);
   }
   refreshUvs(m, faces, opts.size);

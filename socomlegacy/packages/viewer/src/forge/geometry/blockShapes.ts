@@ -1,4 +1,4 @@
-import { add, scale, type EditMesh, type Vec3 } from './editMesh';
+import { add, scale, sub, type EditMesh, type Vec3 } from './editMesh';
 import { meshOf, type PrimitiveOptions } from './primitives';
 
 /**
@@ -54,6 +54,8 @@ export const blockKind = (s: BlockShape): 'box' | 'plane' | 'cylinder' | 'sphere
 /** The sides round a cylinder or a spike, and a sphere's segments and rings (the old fixed primitives' counts). */
 export const BLOCK_SIDES = 16;
 export const BLOCK_SPHERE_RINGS = 10;
+/** A cube sphere's faces across each of its six patches (a Forge choice, no original): 4, so 96 faces, as round as the lat-long one's 160. */
+export const BLOCK_CUBE_SPHERE_DIVISIONS = 4;
 /**
  * Game units a metre: every map's world root says `MetersPerUnit` 0.1 (all 34 maps; research 188's U9, PROVEN), so 10
  * units are a metre. The sizes below are a building's ordinary ones in metres, at that scale.
@@ -104,7 +106,16 @@ export const SHAPE_SETTINGS: Record<BlockShape, readonly ShapeSetting[]> = {
   cylinder: [sidesSetting()],
   pipe: [sidesSetting(), num('wall', 'Wall', 20, 5, 90, 5, "The pipe's wall, a part of its radius", '%')],
   spike: [sidesSetting()],
-  sphere: [sidesSetting(), num('rings', 'Rings', BLOCK_SPHERE_RINGS, 2, 48, 1, 'Rings from pole to pole')],
+  // Its texture's mapping first (the Forge's owner (crispy, OT.R112), 2026-12-04: "yes build the cube sphere with lat-long as an option"): a cube sphere (the default; a repeating texture the same size all over, no
+  // pinch) or lat-long (an image made to wrap once round, as a planet's map or a sky).
+  sphere: [
+    { key: 'mapping', label: 'Mapping', kind: 'choice', value: 'cube',
+      note: 'Cube sphere: a cube rounded out, its six patches each textured as a box face -- a repeating texture the same size all over. Lat-long: the texture wrapped once round, pole to pole (for an image made so, as a planet\u2019s map or a sky)',
+      options: [{ value: 'cube', label: 'Cube sphere' }, { value: 'latlong', label: 'Lat-long' }] },
+    num('divisions', 'Divisions', BLOCK_CUBE_SPHERE_DIVISIONS, 1, 24, 1, 'Cube sphere: faces across each of its six patches -- more is rounder, and more faces'),
+    sidesSetting(),
+    num('rings', 'Rings', BLOCK_SPHERE_RINGS, 2, 48, 1, 'Lat-long: rings from pole to pole (Sides: segments round it)'),
+  ],
   torus: [sidesSetting(), num('tubeSides', 'Tube sides', 8, 3, 32, 1, 'Segments round the tube')],
   stairs: [
     num('steps', 'Steps', 0, 0, 64, 1, `How many steps; 0 picks one each ${STAIR_STEP_RISE_ADAPTATION} units of height`),
@@ -188,6 +199,27 @@ export function stairsRun(a: readonly [number, number], b: readonly [number, num
 }
 type Run = { alongZ: boolean; rev: boolean };
 
+/** A ring's corners' places on an unrolled surface, world units (`Parts.uvs`). */
+type UvRing = [number, number][];
+/** A ring's corners' places read off `at` (by point index, the ring's own table), after any turning of the ring. */
+const ringUv = (ring: readonly number[], at: ReadonlyMap<number, readonly [number, number]>): UvRing | null =>
+  ring.every((i) => at.has(i)) ? ring.map((i) => [at.get(i)![0], at.get(i)![1]]) : null;
+/** The distances along a closed run of points from its first, round to the first again (n + 1 of them): u round a ring. */
+function aroundRun(pts: readonly Vec3[]): number[] {
+  const out = [0];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i]!, b = pts[(i + 1) % pts.length]!;
+    out.push(out[i]! + Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]));
+  }
+  return out;
+}
+/** The distances along an open run of points from its first (as many as the points): v down a meridian, u along a curve. */
+function alongRun(pts: readonly Vec3[]): number[] {
+  const out = [0];
+  for (let i = 1; i < pts.length; i++) { const a = pts[i - 1]!, b = pts[i]!; out.push(out[i - 1]! + Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])); }
+  return out;
+}
+
 /** A ring's normal (Newell's), in the frame's coordinates. */
 function ringNormal(points: readonly Vec3[], ring: readonly number[]): Vec3 {
   const n: Vec3 = [0, 0, 0];
@@ -230,11 +262,18 @@ function runBuilder(x0: number, x1: number, z0: number, z1: number, run: Run, un
   };
   const dir = (dr: number, dy: number, ds: number): Vec3 => { const r = run.rev ? -dr : dr; return run.alongZ ? [ds, dy, r] : [r, dy, ds]; };
   const rings: number[][] = [];
-  const face = (ring: number[], out: Vec3): void => {
+  /** The rings with a place on an unrolled surface (`Parts.uvs`), by ring index. */
+  const uvAt = new Map<number, UvRing>();
+  const face = (ring: number[], out: Vec3, uv?: ReadonlyMap<number, readonly [number, number]>): void => {
     const kept = ring.filter((v, i) => v !== ring[(i + ring.length - 1) % ring.length]);
     if (kept.length < 3) return;
-    rings.push(facing(points, kept, out));
+    const turned = facing(points, kept, out);
+    const u = uv ? ringUv(turned, uv) : null;
+    if (u) uvAt.set(rings.length, u);
+    rings.push(turned);
   };
+  /** Every ring's unrolled place, or null (`Parts.uvs`). */
+  const uvs = (): (UvRing | null)[] => rings.map((_, k) => uvAt.get(k) ?? null);
   /** The boxes of a shape built as one solid (`unite`): made into its outside at `finish`. */
   const boxes: [number, number, number, number, number, number][] = [];
   /** A box from (r0, y0, s0) to (r1, y1, s1): its six faces (none when it has no size); kept for `finish` when uniting. */
@@ -296,7 +335,7 @@ function runBuilder(x0: number, x1: number, z0: number, z1: number, run: Run, un
     }
     boxes.length = 0;
   };
-  return { L, W, points, rings, at, dir, face, cuboid, wall, finish, separate };
+  return { L, W, points, rings, at, dir, face, cuboid, wall, finish, separate, uvs };
 }
 
 /**
@@ -344,9 +383,14 @@ function railingParts(x0: number, x1: number, z0: number, z1: number, h: number,
 
 /** Parts joined: one points list, every ring's indices carried. */
 function merge(...parts: Parts[]): Parts {
-  const points: Vec3[] = [], rings: number[][] = [];
-  for (const p of parts) { const o = points.length; points.push(...p.points); rings.push(...p.rings.map((r) => r.map((i) => i + o))); }
-  return { points, rings };
+  const points: Vec3[] = [], rings: number[][] = [], uvs: (UvRing | null)[] = [];
+  for (const p of parts) {
+    const o = points.length;
+    points.push(...p.points);
+    rings.push(...p.rings.map((r) => r.map((i) => i + o)));
+    uvs.push(...p.rings.map((_, k) => p.uvs?.[k] ?? null));
+  }
+  return { points, rings, uvs };
 }
 /** A box between (x0, y0, z0) and (x1, y1, z1) (`./primitives` `box`'s ring order). */
 function boxParts(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): Parts {
@@ -360,8 +404,15 @@ function cylinderParts(cx: number, cz: number, rx: number, rz: number, y0: numbe
   const points: Vec3[] = [];
   for (const y of [y0, y1]) for (let i = 0; i < n; i++) { const th = (2 * Math.PI * i) / n; points.push([cx + rx * Math.cos(th), y, cz + rz * Math.sin(th)]); }
   const r: number[][] = [Array.from({ length: n }, (_, i) => i), Array.from({ length: n }, (_, i) => n + (n - 1 - i))];
-  for (let i = 0; i < n; i++) r.push([i, n + i, n + ((i + 1) % n), (i + 1) % n]);
-  return { points, rings: r };
+  // Its side unrolled: u round it, v down from its top -- one strip, each side face its own width of it.
+  const S = aroundRun(points.slice(0, n)), H = y1 - y0;
+  const uvs: (UvRing | null)[] = [null, null];
+  for (let i = 0; i < n; i++) {
+    const ring = [i, n + i, n + ((i + 1) % n), (i + 1) % n];
+    r.push(ring);
+    uvs.push(ringUv(ring, new Map([[i, [S[i]!, H]], [n + i, [S[i]!, 0]], [n + ((i + 1) % n), [S[i + 1]!, 0]], [(i + 1) % n, [S[i + 1]!, H]]])));
+  }
+  return { points, rings: r, uvs };
 }
 
 /** Column: a shaft (round, `sides` round; or square), a square base slab and a capital slab when on. */
@@ -409,11 +460,15 @@ function archParts(x0: number, x1: number, z0: number, z1: number, h: number, ru
     b.face([b.at(leg, 0, 0), b.at(leg, spring, 0), b.at(leg, spring, W), b.at(leg, 0, W)], b.dir(1, 0, 0));
     b.face([b.at(L - leg, 0, 0), b.at(L - leg, spring, 0), b.at(L - leg, spring, W), b.at(L - leg, 0, W)], b.dir(-1, 0, 0));
   }
+  // The opening's curved underside unrolled: u along the curve, v across the wall.
+  const C = alongRun(curve.map(([r, y]) => [r, y, 0] as Vec3));
   for (let i = 0; i < n; i++) {
     const [ra, ya] = curve[i]!, [rb, yb] = curve[i + 1]!;
-    b.face([b.at(ra, ya, 0), b.at(rb, yb, 0), b.at(rb, yb, W), b.at(ra, ya, W)], b.dir(L / 2 - (ra + rb) / 2, spring - (ya + yb) / 2, 0));
+    const ring = [b.at(ra, ya, 0), b.at(rb, yb, 0), b.at(rb, yb, W), b.at(ra, ya, W)];
+    b.face(ring, b.dir(L / 2 - (ra + rb) / 2, spring - (ya + yb) / 2, 0),
+      new Map([[ring[0]!, [C[i]!, 0]], [ring[1]!, [C[i + 1]!, 0]], [ring[2]!, [C[i + 1]!, W]], [ring[3]!, [C[i]!, W]]]));
   }
-  return { points: b.points, rings: b.rings };
+  return { points: b.points, rings: b.rings, uvs: b.uvs() };
 }
 
 /** Doorway: a wall along the longer side (`run`) with its doorways through it, floor up. */
@@ -515,15 +570,24 @@ function pipeParts(x0: number, x1: number, z0: number, z1: number, h: number, s:
   };
   const idx: number[][][] = [0, 1].map((inner) => [0, 1].map((top) => Array.from({ length: n }, (_, i) => at(i, inner === 1, top ? h : 0))));
   const P = (inner: number, top: number, i: number): number => idx[inner]![top]![i % n]!;
-  const rings: number[][] = [];
+  const rings: number[][] = [], uvs: (UvRing | null)[] = [];
+  // Its walls unrolled, the outer and the inner each a strip: u round it, v down from its top.
+  const around = [0, 1].map((inner) => aroundRun(Array.from({ length: n }, (_, i) => points[P(inner, 0, i)]!)));
+  const wall = (inner: number, i: number, out: Vec3): void => {
+    const ring = facing(points, [P(inner, 0, i), P(inner, 0, i + 1), P(inner, 1, i + 1), P(inner, 1, i)], out);
+    const S = around[inner]!;
+    rings.push(ring);
+    uvs.push(ringUv(ring, new Map([[P(inner, 0, i), [S[i]!, h]], [P(inner, 0, i + 1), [S[i + 1]!, h]], [P(inner, 1, i + 1), [S[i + 1]!, 0]], [P(inner, 1, i), [S[i]!, 0]]])));
+  };
   for (let i = 0; i < n; i++) {
     const th = (2 * Math.PI * (i + 0.5)) / n, radial: Vec3 = [Math.cos(th) / (rx || 1), 0, Math.sin(th) / (rz || 1)];
-    rings.push(facing(points, [P(0, 0, i), P(0, 0, i + 1), P(0, 1, i + 1), P(0, 1, i)], radial));
-    rings.push(facing(points, [P(1, 0, i), P(1, 0, i + 1), P(1, 1, i + 1), P(1, 1, i)], [-radial[0], 0, -radial[2]]));
+    wall(0, i, radial);
+    wall(1, i, [-radial[0], 0, -radial[2]]);
     rings.push(facing(points, [P(0, 1, i), P(0, 1, i + 1), P(1, 1, i + 1), P(1, 1, i)], [0, 1, 0]));
     rings.push(facing(points, [P(0, 0, i), P(0, 0, i + 1), P(1, 0, i + 1), P(1, 0, i)], [0, -1, 0]));
+    uvs.push(null, null);
   }
-  return { points, rings };
+  return { points, rings, uvs };
 }
 
 /**
@@ -547,14 +611,19 @@ function torusParts(x0: number, x1: number, z0: number, z1: number, h: number, s
     }
   }
   const P = (i: number, j: number): number => (i % n) * m + (j % m);
-  const rings: number[][] = [];
+  const rings: number[][] = [], uvs: (UvRing | null)[] = [];
+  // Unrolled: u round the ring along the tube's middle, v round the tube.
+  const S = aroundRun(Array.from({ length: n }, (_, i) => centre(i)));
+  const T = aroundRun(Array.from({ length: m }, (_, j) => points[P(0, j)]!).map((p) => [Math.hypot(p[0] - cx, p[2] - cz), p[1], 0] as Vec3));
   for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) {
     const r = [P(i, j), P(i + 1, j), P(i + 1, j + 1), P(i, j + 1)];
     const c = [0, 1, 2].map((k) => r.reduce((t, v) => t + points[v]![k]!, 0) / 4);
     const a = centre(i), b = centre(i + 1), mid = [0, 1, 2].map((k) => (a[k]! + b[k]!) / 2);
-    rings.push(facing(points, r, [c[0]! - mid[0]!, c[1]! - mid[1]!, c[2]! - mid[2]!]));
+    const ring = facing(points, r, [c[0]! - mid[0]!, c[1]! - mid[1]!, c[2]! - mid[2]!]);
+    rings.push(ring);
+    uvs.push(ringUv(ring, new Map([[r[0]!, [S[i]!, T[j]!]], [r[1]!, [S[i + 1]!, T[j]!]], [r[2]!, [S[i + 1]!, T[j + 1]!]], [r[3]!, [S[i]!, T[j + 1]!]]])));
   }
-  return { points, rings };
+  return { points, rings, uvs };
 }
 
 /**
@@ -617,7 +686,105 @@ export function worldToFrame(f: BlockFrame, p: Vec3): Vec3 {
 }
 
 /** A shape's points (in the frame: x along u, y along n, z along v) and its faces (point rings, CCW from outside). */
-interface Parts { points: Vec3[]; rings: number[][]; smooth?: { centre: Vec3; radii: Vec3 } }
+/**
+ * A shape's points and faces; `uvs`, a ring's corners' places on its surface unrolled -- world units along the surface,
+ * u round it, v down it (the Forge's owner (crispy, OT.R112), 2026-12-04: "can we fix all the uv texturing for the basic shapes, such as spheres, spikes, torus. or any of the shapes") -- for the round surfaces (null: a flat face, world-aligned as before).
+ */
+interface Parts {
+  points: Vec3[]; rings: number[][]; uvs?: (UvRing | null)[]; smooth?: { centre: Vec3; radii: Vec3 };
+  /**
+   * The texture wrapped once over the shape (lat-long): `uvs` spanning `width` by `height` world units are the whole texture,
+   * at the texture's own size when it is known (`./primitives` `meshOf`); absent, `uvs` are world units at the map's density.
+   */
+  wrap?: { width: number; height: number };
+}
+
+/**
+ * A sphere filling the box (an ellipsoid round (cx, h/2, cz), radii rx, h/2, rz), by its Mapping (2026-12-04):
+ * - **cube** -- a cube rounded out (equal angles across each patch, so its faces come out near square and near the same
+ *   size), its six patches `divisions` faces across, each patch unrolled flat: u and v the arc along it, upright on the
+ *   four round its middle, laid out as a cube's cross: the middle's four running on round it, the top and bottom on from the
+ *   front. A repeating texture the same size all over; seams where the cross's edges meet.
+ * - **latlong** -- `n` round and `rings` pole to pole, each four-sided band face split in two triangles so every face takes
+ *   its exact place on the lat-long map (a flat mapping can fit a triangle exactly, never a tapered quad): u round from 0 to
+ *   the whole width, v pole to pole -- the texture wrapped once (`wrap`), pinched at the poles, one seam down a side.
+ */
+function sphereParts(cx: number, cz: number, rx: number, rz: number, h: number, n: number, s: ShapeSettings): Parts {
+  const ry = h / 2;
+  const smooth = { centre: [cx, ry, cz] as Vec3, radii: [rx, ry, rz] as Vec3 };
+  const onSphere = (d: Vec3): Vec3 => { const l = Math.hypot(d[0], d[1], d[2]) || 1; return [cx + (rx * d[0]) / l, ry + (ry * d[1]) / l, cz + (rz * d[2]) / l]; };
+  const R = (rx + ry + rz) / 3;
+  if (c_(s, 'mapping', 'cube') === 'latlong') {
+    const rng = Math.max(2, Math.round(n_(s, 'rings', BLOCK_SPHERE_RINGS)));
+    const points: Vec3[] = [[cx, h, cz]];
+    for (let r = 1; r < rng; r++) {
+      const phi = (Math.PI * r) / rng;
+      for (let i = 0; i < n; i++) { const th = (2 * Math.PI * i) / n; points.push([cx + rx * Math.sin(phi) * Math.cos(th), ry + ry * Math.cos(phi), cz + rz * Math.sin(phi) * Math.sin(th)]); }
+    }
+    const bottom = points.length;
+    points.push([cx, 0, cz]);
+    const at = (r: number, i: number): number => 1 + (r - 1) * n + (i % n);
+    // The whole map: once round (the equator's length) by pole to pole (half of it), in world units.
+    const W = 2 * Math.PI * R, H = Math.PI * R;
+    const U = (i: number): number => (W * i) / n, V = (r: number): number => (H * r) / rng;
+    const rings: number[][] = [], uvs: (UvRing | null)[] = [];
+    const put = (ring: number[], table: [number, [number, number]][]): void => { rings.push(ring); uvs.push(ringUv(ring, new Map(table))); };
+    for (let i = 0; i < n; i++) put([0, at(1, i + 1), at(1, i)], [[0, [(U(i) + U(i + 1)) / 2, 0]], [at(1, i + 1), [U(i + 1), V(1)]], [at(1, i), [U(i), V(1)]]]);
+    for (let r = 1; r < rng - 1; r++) for (let i = 0; i < n; i++) {
+      const a = at(r, i), b = at(r, i + 1), c = at(r + 1, i + 1), d = at(r + 1, i);
+      const t: [number, [number, number]][] = [[a, [U(i), V(r)]], [b, [U(i + 1), V(r)]], [c, [U(i + 1), V(r + 1)]], [d, [U(i), V(r + 1)]]];
+      put([a, b, c], t);
+      put([a, c, d], t);
+    }
+    for (let i = 0; i < n; i++) put([bottom, at(rng - 1, i), at(rng - 1, i + 1)], [[bottom, [(U(i) + U(i + 1)) / 2, H]], [at(rng - 1, i), [U(i), V(rng - 1)]], [at(rng - 1, i + 1), [U(i + 1), V(rng - 1)]]]);
+    return { points, rings, uvs, smooth, wrap: { width: W, height: H } };
+  }
+  // The cube sphere: each patch its outward axis, its right and its up (up +y round the middle; the top and bottom patches
+  // upright toward -z), a grid of equal angles across it.
+  const k = Math.max(1, Math.round(n_(s, 'divisions', BLOCK_CUBE_SPHERE_DIVISIONS)));
+  const patches: { out: Vec3; right: Vec3; up: Vec3 }[] = [
+    { out: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0] }, { out: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0] },
+    { out: [0, 0, -1], right: [-1, 0, 0], up: [0, 1, 0] }, { out: [-1, 0, 0], right: [0, 0, 1], up: [0, 1, 0] },
+    { out: [0, 1, 0], right: [1, 0, 0], up: [0, 0, -1] }, { out: [0, -1, 0], right: [1, 0, 0], up: [0, 0, 1] },
+  ];
+  const points: Vec3[] = [];
+  const index = new Map<string, number>();
+  const point = (d: Vec3): number => {
+    const p = onSphere(d);
+    const key = p.map((c) => Math.round(c * 1e6)).join(',');
+    let i = index.get(key);
+    if (i === undefined) { i = points.length; points.push(p); index.set(key, i); }
+    return i;
+  };
+  const rings: number[][] = [], uvs: (UvRing | null)[] = [];
+  const angle = (j: number): number => -Math.PI / 4 + (Math.PI / 2) * (j / k);
+  // Laid out as a cube's cross (2026-12-05, "yes" to running the texture on round the middle): the four round the middle
+  // side by side, each going on from the one before, so the middle has the one seam where the last meets the first; the
+  // top patch over the front one and the bottom under it, each going on from its edge. A quarter turn's arc a patch.
+  const side = (R * Math.PI) / 2;
+  const shiftOf = (p: number): [number, number] => (p < 4 ? [p * side, 0] : [0, p === 4 ? -side : side]);
+  for (const [p, { out, right, up }] of patches.entries()) {
+    const [du, dv] = shiftOf(p);
+    const grid: number[][] = [];
+    for (let j = 0; j <= k; j++) {
+      grid.push([]);
+      for (let i = 0; i <= k; i++) {
+        const a = Math.tan(angle(i)), b = Math.tan(angle(j));
+        grid[j]!.push(point([out[0] + right[0] * a + up[0] * b, out[1] + right[1] * a + up[1] * b, out[2] + right[2] * a + up[2] * b]));
+      }
+    }
+    for (let j = 0; j < k; j++) for (let i = 0; i < k; i++) {
+      // u along its right, v down from its top: the arc across the patch, its radius the shape's mean.
+      const u = (ii: number): number => du + R * (angle(ii) + Math.PI / 4), v = (jj: number): number => dv + R * (Math.PI / 4 - angle(jj));
+      const raw = [grid[j]![i]!, grid[j]![i + 1]!, grid[j + 1]![i + 1]!, grid[j + 1]![i]!];
+      const c = [0, 1, 2].map((q) => raw.reduce((t, x) => t + points[x]![q]!, 0) / 4);
+      const ring = facing(points, raw, [c[0]! - cx, c[1]! - ry, c[2]! - cz]);
+      rings.push(ring);
+      uvs.push(ringUv(ring, new Map([[raw[0]!, [u(i), v(j)]], [raw[1]!, [u(i + 1), v(j)]], [raw[2]!, [u(i + 1), v(j + 1)]], [raw[3]!, [u(i), v(j + 1)]]])));
+    }
+  }
+  return { points, rings, uvs, smooth };
+}
 
 /**
  * The shape over the rectangle [x0, x1] x [z0, z1] and up to `h` along the normal (`h` > 0; a pull the other way is
@@ -654,28 +821,29 @@ function partsUp(shape: BlockShape, x0: number, x1: number, z0: number, z1: numb
     for (let i = 0; i < n; i++) { const th = (2 * Math.PI * i) / n; points.push([cx + rx * Math.cos(th), 0, cz + rz * Math.sin(th)]); }
     points.push([cx, h, cz]);
     const r: number[][] = [Array.from({ length: n }, (_, i) => i)];
-    for (let i = 0; i < n; i++) r.push([i, n, (i + 1) % n]);
-    return { points, rings: r };
-  }
-  // A sphere filling the box: an ellipsoid, `n` round and `rings` pole to pole (`./primitives` `sphere`'s layout).
-  const rng = Math.max(2, Math.round(n_(s, 'rings', BLOCK_SPHERE_RINGS)));
-  const ry = h / 2;
-  const points: Vec3[] = [[cx, h, cz]];
-  for (let r = 1; r < rng; r++) {
-    const phi = (Math.PI * r) / rng;
+    // Its side unrolled as a cone is (2026-12-05, "yes" to: the spike's sides "don't match ... a zigzag near the point"): laid
+    // flat, a fan round the one tip -- each foot point its slant from the tip, each side the angle it spans at the tip -- so
+    // every side is its exact shape and meets its neighbours along the whole edge; one seam where the fan closes. The
+    // fan stands centred under the tip, v down from it.
+    const tip = points[n]!;
+    const slant = (i: number): number => { const p = points[i % n]!; return Math.hypot(p[0] - tip[0], p[1] - tip[1], p[2] - tip[2]); };
+    const spans = Array.from({ length: n }, (_, i) => {
+      const a = sub(points[i]!, tip), b = sub(points[(i + 1) % n]!, tip);
+      return Math.acos(Math.max(-1, Math.min(1, (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (slant(i) * slant(i + 1)))));
+    });
+    const whole = spans.reduce((t, x) => t + x, 0);
+    const turn = [-whole / 2];
+    for (const x of spans) turn.push(turn[turn.length - 1]! + x);
+    const flat = (i: number): [number, number] => [slant(i) * Math.sin(turn[i]!), slant(i) * Math.cos(turn[i]!)];
+    const uvs: (UvRing | null)[] = [null];
     for (let i = 0; i < n; i++) {
-      const th = (2 * Math.PI * i) / n;
-      points.push([cx + rx * Math.sin(phi) * Math.cos(th), ry + ry * Math.cos(phi), cz + rz * Math.sin(phi) * Math.sin(th)]);
+      const ring = [i, n, (i + 1) % n];
+      r.push(ring);
+      uvs.push(ringUv(ring, new Map([[i, flat(i)], [n, [0, 0]], [(i + 1) % n, flat(i + 1)]])));
     }
+    return { points, rings: r, uvs };
   }
-  const bottom = points.length;
-  points.push([cx, 0, cz]);
-  const at = (r: number, i: number): number => 1 + (r - 1) * n + (i % n);
-  const faces: number[][] = [];
-  for (let i = 0; i < n; i++) faces.push([0, at(1, i + 1), at(1, i)]);
-  for (let r = 1; r < rng - 1; r++) for (let i = 0; i < n; i++) faces.push([at(r, i), at(r, i + 1), at(r + 1, i + 1), at(r + 1, i)]);
-  for (let i = 0; i < n; i++) faces.push([bottom, at(rng - 1, i), at(rng - 1, i + 1)]);
-  return { points, rings: faces, smooth: { centre: [cx, ry, cz], radii: [rx, ry, rz] } };
+  return sphereParts(cx, cz, rx, rz, h, n, s);
 }
 
 /**
@@ -684,7 +852,7 @@ function partsUp(shape: BlockShape, x0: number, x1: number, z0: number, z1: numb
  * out) -- by its settings (`shapeSettings`). A quad ignores `h`; `ramp` makes stairs' ramp in their place.
  */
 export function blockParts(shape: BlockShape, f: BlockFrame, a: readonly [number, number], b: readonly [number, number], h: number,
-  settings: ShapeSettings = {}, run: Run = stairsRun(a, b), ramp = false): { points: Vec3[]; rings: number[][]; smooth?: { centre: Vec3; radii: Vec3; flip: boolean } } {
+  settings: ShapeSettings = {}, run: Run = stairsRun(a, b), ramp = false): { points: Vec3[]; rings: number[][]; uvs?: (UvRing | null)[]; wrap?: { width: number; height: number }; smooth?: { centre: Vec3; radii: Vec3; flip: boolean } } {
   const [x0, x1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0])];
   const [z0, z1] = [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
   const down = shape !== 'quad' && h < 0;
@@ -693,7 +861,9 @@ export function blockParts(shape: BlockShape, f: BlockFrame, a: readonly [number
   const points = p.points.map(([x, y, z]) => frameToWorld(f, x, down ? -y : y, z));
   // Mirrored through the plane: each ring reversed, so its faces still wind counter-clockwise from outside.
   const out = down ? p.rings.map((r) => [...r].reverse()) : p.rings;
-  return { points, rings: out, ...(p.smooth ? { smooth: { ...p.smooth, flip: down } } : {}) };
+  // Each ring's places turned with it.
+  const uvs = p.uvs?.map((u) => (u && down ? [...u].reverse() : u));
+  return { points, rings: out, ...(uvs ? { uvs } : {}), ...(p.wrap ? { wrap: p.wrap } : {}), ...(p.smooth ? { smooth: { ...p.smooth, flip: down } } : {}) };
 }
 
 /** The extent below which a drag or a pull makes nothing (game units): a click, not a shape. */
@@ -711,7 +881,7 @@ export function blockMakes(shape: BlockShape, a: readonly [number, number], b: r
 export function blockMesh(shape: BlockShape, f: BlockFrame, a: readonly [number, number], b: readonly [number, number], h: number, opts: PrimitiveOptions,
   run: Run = stairsRun(a, b), settings: ShapeSettings = {}): EditMesh {
   const parts = blockParts(shape, f, a, b, h, settings, run);
-  const m = meshOf(parts.points, parts.rings, opts);
+  const m = meshOf(parts.points, parts.rings, opts, parts.uvs, parts.wrap);
   const sm = parts.smooth;
   if (sm) {
     for (let c = 0; c < m.cVert.length; c++) {

@@ -60,7 +60,8 @@ export function openShortcutEditor(doc: Document): void {
   card.setAttribute('aria-label', 'Preferences');
   const head = el('header');
   const title = el('h2', '', 'Preferences');
-  // Two pages (the owner, 2026-11-24: "a dark mode setting in the preferences"): Appearance, then the shortcuts.
+  // Three pages: Editor (the Forge's owner (crispy, OT.R112), 2026-12-04: "add a new tab for Editor ... make this page the first page";
+  // the layout), Appearance (the owner, 2026-11-24: "a dark mode setting in the preferences"), then the shortcuts.
   const tabs = el('div', 'fx-prefs-tabs');
   tabs.setAttribute('role', 'tablist');
   const tabButton = (label: string): HTMLButtonElement => {
@@ -70,6 +71,7 @@ export function openShortcutEditor(doc: Document): void {
     tabs.append(b);
     return b;
   };
+  const editorTab = tabButton('Editor');
   const appearanceTab = tabButton('Appearance');
   const shortcutsTab = tabButton('Shortcuts');
   const changed = el('span', 'fx-prefs-count');
@@ -119,7 +121,9 @@ export function openShortcutEditor(doc: Document): void {
   // its colour picked or typed, its reset -- and Import, Export and Reset all. Shown while Custom is the theme.
   // Where the tools stand (`./toolsPanel`; the Forge's owner (crispy, OT.R112), 2026-12-02): the row under the toolbar, or a vertical panel at
   // the viewport's right -- every mode's and layer's tools, each its picture and its name.
-  appearance.append(el('h3', 'fx-prefs-group', 'Layout'));
+  const editorPane = el('div', 'fx-prefs-pane fx-prefs-appearance fx-prefs-editor');
+  editorPane.setAttribute('role', 'tabpanel');
+  editorPane.append(el('h3', 'fx-prefs-group', 'Layout'));
   const toolsLabel = el('label', 'fx-prefs-filter');
   toolsLabel.title = 'The placing and editing tools in a vertical panel at the viewport\u2019s right, instead of the row under the toolbar';
   const toolsBox = el('input');
@@ -127,7 +131,7 @@ export function openShortcutEditor(doc: Document): void {
   toolsBox.checked = toolsPlace() === 'left';
   toolsBox.addEventListener('change', () => setToolsPlace(toolsBox.checked ? 'left' : 'top'));
   toolsLabel.append(toolsBox, doc.createTextNode('Tools in a panel at the viewport\u2019s left'));
-  appearance.append(toolsLabel);
+  editorPane.append(toolsLabel);
   const customPane = el('div', 'fx-theme-custom');
   const customHead = el('div', 'fx-prefs-bar');
   const baseSel = el('select', 'fx-select');
@@ -328,24 +332,26 @@ export function openShortcutEditor(doc: Document): void {
   shortcutsPane.setAttribute('role', 'tabpanel');
   shortcutsPane.append(bar, msg, list);
   /** A page shown: its tab marked, the other page hidden; the shortcuts' key recording only while they show. */
-  const showPage = (page: 'appearance' | 'shortcuts'): void => {
+  const showPage = (page: 'editor' | 'appearance' | 'shortcuts'): void => {
     const shortcuts = page === 'shortcuts';
-    appearance.hidden = shortcuts;
+    editorPane.hidden = page !== 'editor';
+    appearance.hidden = page !== 'appearance';
     shortcutsPane.hidden = !shortcuts;
     // No veil and no blur over the editor while Appearance shows (the owner, 2026-11-25: "I want to see the changes in the
     // editor"): a theme chosen or a colour edited shows on the page behind at once.
     modal.classList.toggle('is-appearance', !shortcuts);
     changed.hidden = !shortcuts;
-    appearanceTab.classList.toggle('is-on', !shortcuts);
-    shortcutsTab.classList.toggle('is-on', shortcuts);
-    appearanceTab.setAttribute('aria-selected', String(!shortcuts));
-    shortcutsTab.setAttribute('aria-selected', String(shortcuts));
+    for (const [t, p] of [[editorTab, 'editor'], [appearanceTab, 'appearance'], [shortcutsTab, 'shortcuts']] as const) {
+      t.classList.toggle('is-on', page === p);
+      t.setAttribute('aria-selected', String(page === p));
+    }
     // The search field on the shortcuts' page; the Appearance tab itself on its own (a card focused would ring it as chosen).
-    if (shortcuts) search.focus(); else appearanceTab.focus({ focusVisible: false } as FocusOptions);
+    if (shortcuts) search.focus(); else (page === 'editor' ? editorTab : appearanceTab).focus({ focusVisible: false } as FocusOptions);
   };
+  editorTab.addEventListener('click', () => showPage('editor'));
   appearanceTab.addEventListener('click', () => showPage('appearance'));
   shortcutsTab.addEventListener('click', () => showPage('shortcuts'));
-  card.append(head, appearance, shortcutsPane, footer);
+  card.append(head, editorPane, appearance, shortcutsPane, footer);
   modal.append(card);
   doc.body.append(modal);
 
@@ -531,7 +537,7 @@ export function openShortcutEditor(doc: Document): void {
   modal.addEventListener('pointerdown', (e) => { if (e.target === modal) close(); });
   open = { close };
   draw();
-  showPage('appearance');
+  showPage('editor');
 }
 
 /** The editor closed, where it is open (a page torn down). */

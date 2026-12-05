@@ -689,6 +689,10 @@ export class GeometryEditor {
    * `.fx-asset-tab` look): what Geometry mode's tools edit, the drawn geometry or the collision (`setCollision`).
    */
   private layerSel!: HTMLSelectElement;
+  /** The selection modes' twins in the floating tools panel (2026-12-04), kept to the toolbar's (`drawBar`). */
+  private modeTwins = new Map<SelectMode, HTMLButtonElement>();
+  /** The Layer dropdown's twin in Mode Properties (2026-12-04), kept to the toolbar's. */
+  private layerTwin: HTMLSelectElement | null = null;
   private layerGroup!: HTMLElement;
   /** The drawn geometry, in either mode. */
   private get drawGeometry(): WorldGeometry | null { return this.collisionOn ? this.drawGeo : this.geo; }
@@ -946,7 +950,17 @@ export class GeometryEditor {
     const label = (text: string, extra = ''): HTMLSpanElement => {
       const l = doc.createElement('span'); l.className = `fx-mode-section__label fx-bar-label${extra}`; l.textContent = text; return l;
     };
-    deps.modeTools.append(label('Select'), ...MODES.map((m) => this.button(`mode-${m.mode}`, m.label, `Select ${m.plural} (${m.key})`, () => this.setMode(m.mode))));
+    deps.modeTools.append(label('Select'), ...MODES.map((m) => {
+      const b = this.button(`mode-${m.mode}`, m.label, `Select ${m.plural} (${m.key})`, () => this.setMode(m.mode));
+      // Its picture before its name, the floating panel's own (the Forge's owner (crispy, OT.R112), 2026-12-04: "add these icons to the top
+      // buttons as well").
+      const name = doc.createElement('span');
+      name.textContent = m.label;
+      b.innerHTML = toolIconSvg(`select-${m.mode}`);
+      b.append(name);
+      b.classList.add('fx-geo-mode-btn');
+      return b;
+    }));
     // A dropdown, as the Mode's (the Forge's owner (crispy, OT.R112), 2026-12-03: "Make the layer buttons a dropdown instead").
     const layerRow = doc.createElement('select');
     layerRow.className = 'fx-select fx-edit-mode fx-geo-layer-select';
@@ -979,6 +993,38 @@ export class GeometryEditor {
     const layerLabel = label('Layer', ' fx-geo-layer-label');
     deps.modeTools.append(layerLabel, layerRow);
     this.layerGroup = layerRow;
+    // And in Mode Properties, its first row (2026-12-04: "I want the layer dropdown to be also in the toolbar like before. I want it in
+    // both places for ease of use"): a twin of the toolbar's, the same layers, either one's change the other's (`collisionUi`).
+    const layerTwin = layerRow.cloneNode(true) as HTMLSelectElement;
+    layerTwin.id = 'fx-geo-layer-panel';
+    layerTwin.classList.remove('fx-geo-layer-top');
+    layerTwin.addEventListener('change', () => {
+      this.setLayer(layerTwin.value as 'geometry' | 'collision' | 'texture' | 'vertex');
+      this.collisionUi();
+      layerTwin.blur();
+    });
+    this.layerTwin = layerTwin;
+    const layerSec = group('Layer', layerTwin);
+    layerSec.dataset['modeProperty'] = '';
+    deps.tools.prepend(layerSec);
+    // The selection modes again, first in the floating tools panel (the Forge's owner (crispy, OT.R112), 2026-12-04: "duplicate the select vertex/edge/face/object buttons in the floating panel in the viewport. add icons for them, they should be at the top of the list then some spacing then the rest of the tools"): each its picture and its name, a gap after them
+    // (`.fx-geo-select-twins`); a command section, so the panel takes it (`placeTools`), and hidden on the row under the
+    // toolbar when the panel is off -- the top toolbar has them there.
+    const twins = group('Select', ...MODES.map((m) => {
+      const b = doc.createElement('button');
+      b.type = 'button';
+      b.className = 'fx-tool';
+      b.innerHTML = toolIconSvg(`select-${m.mode}`);
+      const name = doc.createElement('span');
+      name.textContent = m.label;
+      b.append(name);
+      b.dataset['title'] = `Select ${m.plural}`;
+      b.addEventListener('click', () => { this.setMode(m.mode); b.blur(); });
+      this.modeTwins.set(m.mode, b);
+      return b;
+    }));
+    twins.classList.add('fx-geo-select-twins');
+    deps.tools.prepend(twins);
     // Two sections (the Forge's owner (crispy, OT.R112), 2026-11-20: "lets just go with a Edit and Select section"): the tools that change the
     // geometry, then those that change the selection. A section with no tool for the mode is hidden (`drawBar`).
     deps.tools.append(
@@ -2610,6 +2656,7 @@ export class GeometryEditor {
   private collisionUi(): void {
     if (this.layerSel) {
       this.layerSel.value = this.collisionOn ? 'collision' : this.textureOn ? 'texture' : this.vertexOn ? 'vertex' : 'geometry';
+      if (this.layerTwin) this.layerTwin.value = this.layerSel.value;
     }
     this.layerGroup?.classList.toggle('is-collision', this.collisionOn);
     if (this.surfaceGroup) this.surfaceGroup.hidden = !this.collisionOn;
@@ -4041,6 +4088,12 @@ export class GeometryEditor {
     // Create on: the selection modes off (the Forge's owner (crispy, OT.R112), 2026-11-18: "if we are in create mode for geometry, disable all the
     // select tools, as it doesn't make sense to select a face in create mode"); Esc or Select brings them back.
     for (const m of MODES) {
+      const twin = this.modeTwins.get(m.mode);
+      if (twin) {
+        twin.classList.toggle('is-on', this.sel.mode === m.mode);
+        twin.disabled = this.blockOn;
+        twin.title = withKeys(twin.dataset['title'] ?? '', `geo.mode.${m.mode}`);
+      }
       const b = this.buttons.get(`mode-${m.mode}`);
       if (!b) continue;
       b.classList.toggle('is-on', this.sel.mode === m.mode);
@@ -6138,13 +6191,18 @@ export class GeometryEditor {
     title.title = 'The shape Create makes: click for the shapes';
     title.innerHTML = `${blockShapeIcon(shape)}<span>${label}</span><span class="fx-climb-caret">\u25be</span>`;
     title.addEventListener('click', () => { this.toggleShapeMenu?.(); title.blur(); });
-    head.append(title);
+    // A row of its own, as the settings' (the Forge's owner (crispy, OT.R112), 2026-12-04: "can you put the shape in the 2nd column, make the
+    // label called shape"): its word, then the shape's button.
+    const shapeRow = doc.createElement('div');
+    shapeRow.className = 'fx-tool-popup-row fx-shape-setting fx-shape-row';
+    const shapeWord = doc.createElement('span');
+    shapeWord.textContent = 'Shape';
+    shapeRow.append(shapeWord, title);
     if (!defs.length) {
       const none = doc.createElement('div');
       none.className = 'fx-tool-popup-note';
       none.textContent = shape === 'polygon' ? 'Click its points one by one, then the first again (or Enter) to close it, then pull its height' : 'No settings: its size is the drag and the pull';
-      head.classList.add('is-alone');
-      box.append(head, none);
+      box.append(shapeRow, none);
       return;
     }
     const reset = doc.createElement('button');
@@ -6154,7 +6212,7 @@ export class GeometryEditor {
     reset.title = `Every ${label} setting back to where it starts`;
     reset.addEventListener('click', () => { delete this.shapeSettingsStore[shape]; this.shapeSettingsChanged(shape); });
     head.append(reset);
-    box.append(head);
+    box.append(head, shapeRow);
     for (const d of defs) box.append(this.settingRow(d, now[d.key]!, (v) => this.setShapeSetting(shape, d.key, v), (v) => this.previewSetting(shape, d.key, v)));
   }
 

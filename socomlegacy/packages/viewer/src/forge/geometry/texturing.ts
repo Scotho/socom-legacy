@@ -36,11 +36,80 @@ function axesFor(n: Vec3): { u: Vec3; v: Vec3 } {
   return { u, v: normalize(cross(u, n)) };
 }
 
+/**
+ * The mapping that best gives a face's corners `points` the texel coordinates `targets` (least squares in the face's plane;
+ * exact for a triangle) -- how a round shape's faces take their unrolled surface (the Forge's owner (crispy, OT.R112), 2026-12-04: "can we fix all the uv texturing for the basic shapes, such as spheres, spikes, torus. or any of the shapes": each face's
+ * coordinates its place on the unrolled surface, `./blockShapes`, so neighbours meet and the texture keeps its size).
+ * Never mirrored: a fit that would show the texture back to front is made from the targets with u turned round. Null for a
+ * degenerate face or targets that do not change over it.
+ */
+export function fitToTargets(points: readonly (readonly number[])[], targets: readonly (readonly [number, number])[]): TextureMapping | null {
+  if (points.length < 3 || targets.length !== points.length) return null;
+  // The face's plane: its normal (Newell's), two axes in it, its first point the origin.
+  const n: Vec3 = [0, 0, 0];
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i]!, q = points[(i + 1) % points.length]!;
+    n[0] += (p[1]! - q[1]!) * (p[2]! + q[2]!); n[1] += (p[2]! - q[2]!) * (p[0]! + q[0]!); n[2] += (p[0]! - q[0]!) * (p[1]! + q[1]!);
+  }
+  if (length(n) < SNAP) return null;
+  const nn = normalize(n);
+  const e1 = normalize(Math.abs(nn[1]) < 0.9 ? cross([0, 1, 0], nn) : cross([1, 0, 0], nn));
+  const e2 = cross(nn, e1);
+  const o = points[0]!;
+  const xy = points.map((p) => { const d = sub(p, o); return [dot(d, e1), dot(d, e2)] as const; });
+  // The normal equations of t = a x + b y + c over the corners, solved by Cramer's rule.
+  const solve = (t: readonly number[]): [number, number, number] | null => {
+    let sxx = 0, sxy = 0, syy = 0, sx = 0, sy = 0, sxt = 0, syt = 0, st = 0;
+    const k = xy.length;
+    xy.forEach(([x, y], i) => { sxx += x * x; sxy += x * y; syy += y * y; sx += x; sy += y; sxt += x * t[i]!; syt += y * t[i]!; st += t[i]!; });
+    const M = [[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, k]] as const;
+    const det3 = (m: readonly (readonly number[])[]): number =>
+      m[0]![0]! * (m[1]![1]! * m[2]![2]! - m[1]![2]! * m[2]![1]!) - m[0]![1]! * (m[1]![0]! * m[2]![2]! - m[1]![2]! * m[2]![0]!) + m[0]![2]! * (m[1]![0]! * m[2]![1]! - m[1]![1]! * m[2]![0]!);
+    const D = det3(M);
+    if (Math.abs(D) < 1e-12) return null;
+    const r = [sxt, syt, st];
+    const col = (j: number): number => det3(M.map((row, i) => row.map((v, c) => (c === j ? r[i]! : v)))) / D;
+    return [col(0), col(1), col(2)];
+  };
+  const axis = (abc: [number, number, number]): { axis: Vec3; scaleT: number; shift: number } | null => {
+    const g: Vec3 = [e1[0] * abc[0] + e2[0] * abc[1], e1[1] * abc[0] + e2[1] * abc[1], e1[2] * abc[0] + e2[2] * abc[1]];
+    const gl = length(g);
+    if (gl < SNAP) return null;
+    return { axis: scale(g, 1 / gl), scaleT: 1 / gl, shift: abc[2] - dot(o, g) };
+  };
+  const fit = (us: readonly number[]): TextureMapping | null => {
+    const a = solve(us), b = solve(targets.map((t) => t[1]));
+    const u = a && axis(a), v = b && axis(b);
+    return u && v ? { u: u.axis, v: v.axis, scaleU: u.scaleT, scaleV: v.scaleT, shiftU: u.shift, shiftV: v.shift } : null;
+  };
+  const m = fit(targets.map((t) => t[0]));
+  // Seen from in front, u runs right and v down (`axesFor`: u x v = -n); the other way round is a mirror.
+  if (m && dot(cross(m.u, m.v), nn) > 0) return fit(targets.map((t) => -t[0]));
+  return m;
+}
+
 /** World-aligned: the axes of the axis plane nearest the face (a level editor's default), at `scaleTexel` world units a texel. */
 export function worldAligned(normal: readonly number[], scaleTexel: number): TextureMapping {
   const ax = Math.abs(normal[0]!), ay = Math.abs(normal[1]!), az = Math.abs(normal[2]!);
   const snapped: Vec3 = ay >= ax && ay >= az ? [0, Math.sign(normal[1]!) || 1, 0] : ax >= az ? [Math.sign(normal[0]!) || 1, 0, 0] : [0, 0, Math.sign(normal[2]!) || 1];
   return { ...axesFor(snapped), scaleU: scaleTexel, scaleV: scaleTexel, shiftU: 0, shiftV: 0 };
+}
+
+/**
+ * A new shape's face mapping (a browser adaptation; the Forge's owner (crispy, OT.R112), 2026-12-05, "yes" to sloped faces
+ * "stretched along the slope"): the nearest axis plane's axes (`worldAligned`) laid onto the face -- u as it falls in the face, v
+ * square to it toward where the axis plane's v falls -- so a ramp's, roof's or pyramid's slope keeps one texel a `scaleTexel`
+ * along it, running the way its neighbours' textures run. An axis-aligned face gets exactly `worldAligned`'s.
+ */
+export function slopeAligned(normal: readonly number[], scaleTexel: number): TextureMapping {
+  const world = worldAligned(normal, scaleTexel);
+  const n = normalize(normal);
+  const onto = (a: readonly number[]): Vec3 => sub(a, scale(n, dot(a, n)));
+  const u = normalize(onto(world.u));
+  const pv = onto(world.v);
+  const v = normalize(sub(pv, scale(u, dot(pv, u))));
+  if (length(u) < SNAP || length(v) < SNAP) return world;
+  return { ...world, u, v };
 }
 
 /** Face-aligned: the axes in the face's own plane. */

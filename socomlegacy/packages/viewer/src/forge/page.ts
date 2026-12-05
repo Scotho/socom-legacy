@@ -1045,39 +1045,31 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     modeBtns[mode].querySelector('svg.fx-ico')?.remove();
   }
   /**
-   * The Select tool's settings (a browser adaptation, FG.R2): a gear inside the Select button opens them (as does the
-   * button's context menu -- a right-click, or the keyboard's menu key), in a popup under the button. A body-level popup:
-   * the toolbar scrolls sideways and would clip it.
+   * The Select tool's settings (a browser adaptation, FG.R2), in Tool Properties (the Forge's owner (crispy, OT.R112), 2026-12-04: "move
+   * the select gear settings into the tool properties panel and remove the gear icon"): a section of its own, shown while
+   * Object mode's Select is the tool in use (`frame` keeps it so), a row each -- the word, then its switch.
    */
-  const selectGear = el(doc, 'span', 'fx-tool-gear');
-  selectGear.innerHTML = icon('gear');
-  selectGear.title = 'Select settings';
-  selectGear.setAttribute('aria-hidden', 'true');
-  modeBtns.select.append(selectGear);
-  keyTitled(modeBtns.select, () => { const k = forgeToolKeyLabel('select'); return `Select${k ? key(k) : ''} · the gear (or a right-click): its settings`; });
-  const selectSettings = el(doc, 'div', 'fx-tool-popup');
-  selectSettings.id = 'fx-select-settings';
-  selectSettings.setAttribute('role', 'dialog');
-  selectSettings.setAttribute('aria-label', 'Select settings');
-  selectSettings.hidden = true;
-  /** A switch row as the View panel draws its toggles (`.fx-toggle`): the input and its word. */
+  keyTitled(modeBtns.select, () => { const k = forgeToolKeyLabel('select'); return `Select${k ? key(k) : ''} · its settings in Tool Properties`; });
+  const selectPanel = el(doc, 'div', 'fx-create-panel fx-tool-panel fx-brush-panel fx-select-panel');
+  selectPanel.dataset['toolName'] = 'Select';
+  selectPanel.setAttribute('role', 'group');
+  selectPanel.setAttribute('aria-label', 'Select settings');
+  selectPanel.hidden = true;                                   // no title of its own: the section's heading names it (2026-12-04)
   const selectToggle = (setting: string, label: string, title: string): HTMLInputElement => {
-    const row = el(doc, 'label', 'fx-toggle');
+    const row = el(doc, 'label', 'fx-tool-popup-row fx-shape-setting');
     const i = el(doc, 'input');
     i.type = 'checkbox';
     i.dataset['forgeSetting'] = setting;
+    i.setAttribute('aria-label', label);
     row.title = title;
-    row.append(i, el(doc, 'span', '', label));
-    selectSettings.append(row);
+    row.append(el(doc, 'span', '', label), i);
+    selectPanel.append(row);
     return i;
   };
-  selectSettings.append(el(doc, 'div', 'fx-tool-popup-title', 'Select'));
   const selectMapPropsIn = selectToggle('selectMapProps', 'Select map data',
-    'A click or a selection box picks the base map’s own props and data (spawns, hostages, sites, zones, doors...); off, they are passed over (the Outliner still selects them)');
+    'A click or a selection box picks the base map’s own props and data (spawns, hostages, sites, zones, doors...); off, they are passed over -- a click looks through them (the Outliner still selects them)');
   const selectUserPropsIn = selectToggle('selectUserProps', 'Select user data',
-    'A click or a selection box picks your placements (props, spawns, objectives, objects...); off, they are passed over (the Outliner still selects them)');
-  selectSettings.append(el(doc, 'div', 'fx-tool-popup-note',
-    'Off, a click looks through them to what is behind. A kind switched off in the Overlays dropdown is passed over too; props always follow the first two. The Outliner selects any.'));
+    'A click or a selection box picks your placements (props, spawns, objectives, objects...); off, they are passed over -- a click looks through them (the Outliner still selects them)');
   const moveBtn = tool('move', 'Move', '');
   const turnBtn = tool('turn', 'Rotate', '');
   const scaleBtn = tool('scale', 'Scale', '');   // FX-9: a piece's scale, an axis or whole
@@ -1207,7 +1199,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   // Select as its word, no icon (the owner, 2026-12-01: "show the select button as text ... similar to all the other
   // modes"): Geometry and AI Navigation mode's Tools are words (`./paintTools` `PaintToolBar`), and a bare word is never
   // folded to an icon by the compact toolbar (`.fx-tool span { display: none }`).
-  modeBtns.select.replaceChildren(doc.createTextNode('Select'), selectGear);   // its settings' gear kept
+  modeBtns.select.replaceChildren(doc.createTextNode('Select'));   // its settings in Tool Properties (2026-12-04), no gear
   // Laid out as theirs too (the owner, 2026-12-01: "the spacing and padding should be the same as the geometry mode"):
   // the shared tool row's tab strip (`.fx-paint-tools` > `.fx-asset-tabs`), the tool in use lit -- Select, or the
   // Scatter brush while it is on (`scatter.onToggle`).
@@ -2805,7 +2797,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     geometryTools,
     navTools,
   );
-  doc.body.append(top, toolsRow, workbench, statusBar, checkSheet, modal, help, workspaceDock, selectSettings, playSettings);
+  doc.body.append(top, toolsRow, workbench, statusBar, checkSheet, modal, help, workspaceDock, playSettings);
   /*
    * The early tap (product track, a browser adaptation with no original; shadow's GPU trace at 1da70bdac): the shell is on
    * the page from here while the renderer starts below (WebGPU's start, slow on a real GPU), its listeners wired only
@@ -2933,8 +2925,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     fitToolbar();
   });
   /**
-   * The palette's fold (`./toolsPanel` `toolsPanelExpanded`; the Forge's owner (crispy, OT.R112), 2026-12-02): collapsed by default -- each tool
-   * its picture alone, its name its tooltip -- or expanded, its names beside them.
+   * The palette's fold (`./toolsPanel` `toolsPanelExpanded`; the Forge's owner (crispy, OT.R112), 2026-12-02): collapsed -- each tool its
+   * picture alone, its name its tooltip -- or expanded, its names beside them; expanded until the user first collapses it (2026-12-04).
    */
   function drawToolsFold(): void {
     const open = toolsPanelExpanded();
@@ -3812,6 +3804,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    */
   const aiPaint = new AiPaintTool({
     doc, input, scene, say,
+    settingsHost: () => toolDock.host(),                         // its brush's settings in Tool Properties (2026-12-04)
     active: () => navOn && match === null,                       // OT.R68: a match started in AI Navigation mode reads no editor key
     cellAt: (ndc) => {
       const ai = paintedAiNow();
@@ -3882,7 +3875,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const dx = r.position.x - at.x, dz = r.position.z - at.z;
       return Math.hypot(dx, dz) <= radius && Math.abs(r.position.y - at.y) <= radius ? [{ r, at: r.position.clone() }] : [];
     }),
-    place: async (asset, at, q, scale, asClutter) => {
+    place: async (asset, at, q, scale, asClutter, fits) => {
       const r = await newPiece(asset);
       if (!r) return null;
       // As clutter where it can be (`clutterRefusal`'s first word: a disc prop -- a pack piece or a block has no model on
@@ -3897,6 +3890,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       r.quaternion.copy(pose.q);
       r.scale.set(...pose.s);
       seatOn(r, at);
+      r.updateMatrixWorld(true);
+      if (fits && !fits(r)) { if (asClutter && !discProp) scatterAsProps--; return null; }   // No overlap: not placed
       freshName(r);
       addRoot(r);
       parentOf.set(r, scatterFolder());                        // every scattered prop in the Outliner's Scatter folder
@@ -3933,6 +3928,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     },
     // The mini browser on the Props tab, as the Inspector's browse buttons open it: a pick one of the brush's props.
     browse: (anchor, take) => openAssetPicker(null, 'props', paletteSel.value, anchor, (asset) => (parseObjectAsset(asset) || parseTextureAsset(asset) ? null : () => take(asset))),
+    // A prop tile's drag (the props list's own pointer drag), dropped on the brush's props area (2026-12-04).
+    dragAsset: () => { const a = tileDragAsset(); return a && !parseObjectAsset(a) && !parseTextureAsset(a) ? a : null; },
     read: (k) => pageSettings.get(k),
     write: (k, v) => { pageSettings.set(k, v); },
   });
@@ -3994,7 +3991,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   // Brush Size. Split view row into multiple rows, one for each toggle"): a row each, its name in the first column.
   navTools.append(
     navRow('Active Soil Type', aiPaint.soilRow),
-    navRow('Brush Size', aiPaint.sizeRow),
     navRow('Show Cells', navToggle('Show Cells', 'cells', 'The AI cells, coloured by their soil')),
     navRow('Show Links', navToggle('Show Links', 'links', 'The links between sub-maps')),
     navRow('Show Routes', navToggle('Show Routes', 'routes', 'The hostage routes to the extraction zones')),
@@ -4008,7 +4004,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (on && !discAiNow()) { say('No AI map to edit on this base', true); editModeSel.value = editModePicked(); return; }
     if (on) { geometry?.setActive(false); scatter.setOn(false); }
     navOn = on;
-    if (!on) aiPaint.leave();
+    if (!on) aiPaint.leave(); else aiPaint.enter();          // its Tool Properties (the AI brush) drawn with the mode
     // The overlays left as they are (the owner, 2026-11-25: "the same for the ai nav mode" -- no overlay turned off on
     // entering); the AI map the mode holds on is `syncViewLocks`' own, put back by it on leaving.
     select(null);
@@ -9989,7 +9985,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const point = s.userData['forgePoint'] as { name: string; kind: number } | undefined;
     if (point) {
       out.push({ label: 'Name', kind: 'text', value: point.name, covers: ['point.name'], disabled: off, title: 'Its first letter (C..Z) is its compass badge', set: set('name') });
-      out.push({ label: 'Kind', kind: 'number', value: point.kind, covers: ['point.kind'], disabled: off, title: '0-31; 1 a nav point the compass marks', set: set('kind') });
+      // The kinds by what carries them on the disc (research 75 s5.1, all 206 named points): 0 every spectator and
+      // StartBomb, 1 every NATO letter (the compass's nav mark: `../hudState` `setNavPoints`), 2 the hostage and player
+      // starts. Only 1 is read in a match; 0 and 2 are named by their disc use, their reader in the original untraced.
+      // A kind outside these (3-31, a layout's own) is kept, shown by its number.
+      const kinds: [string, string][] = [['0', '0 · Spectator / Bomb Start'], ['1', '1 · Nav Point (Compass)'], ['2', '2 · Start Point']];
+      if (!kinds.some(([k]) => Number(k) === point.kind)) kinds.push([String(point.kind), `${point.kind} · Unknown`]);
+      out.push({ label: 'Kind', kind: 'select', value: String(point.kind), options: kinds, covers: ['point.kind'], disabled: off,
+        title: 'Only Nav Point (1) does anything in a match: the compass marks it by its name’s first letter. The others are the kinds the disc’s spectator, bomb and start points carry',
+        set: (v) => set('kind')(Number(v)) });
     }
     const view = s.userData['forgeView'] as { name: string; yaw: number; pitch: number } | undefined;
     if (view) {
@@ -17703,34 +17707,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   docksBtn.addEventListener('click', () => setDocks(doc.body.classList.contains('fx-docks-off')));
   // A button of the objects' row spawns its object at the view's centre, selected (`spawnAtCentre`): no tool left armed.
   for (const [k, b] of Object.entries(modeBtns)) b.addEventListener('click', () => { geometry?.setActive(false); if (k !== 'select') spawnAtCentre({ kind: k as SpawnKind }); });
-  /* The Select tool's settings: the gear (a click on it also takes the Select tool, as the button would) or the
-     button's context menu opens them under the button; a press elsewhere or Escape closes them. */
-  const placeSelectSettings = (): void => {
-    const r = modeBtns.select.getBoundingClientRect();
-    selectSettings.style.left = `${Math.max(8, r.left)}px`;
-    selectSettings.style.top = `${r.bottom + 6}px`;
-  };
-  const setSelectSettingsOpen = (open: boolean): void => {
-    selectSettings.hidden = !open;
-    modeBtns.select.classList.toggle('has-popup', open);
-    if (!open) return;
-    selectMapPropsIn.checked = selectMapProps;
-    selectUserPropsIn.checked = selectUserProps;
-    placeSelectSettings();
-    selectMapPropsIn.focus();
-  };
-  selectGear.addEventListener('click', () => setSelectSettingsOpen(selectSettings.hidden));
-  modeBtns.select.addEventListener('contextmenu', (e) => { e.preventDefault(); setSelectSettingsOpen(true); });
-  doc.addEventListener('pointerdown', (e) => {
-    const t = e.target as Node;
-    if (!selectSettings.hidden && !selectSettings.contains(t) && !selectGear.contains(t)) setSelectSettingsOpen(false);
-  });
-  doc.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || selectSettings.hidden) return;
-    e.stopPropagation();
-    setSelectSettingsOpen(false);
-    modeBtns.select.focus();
-  }, true);
+  // The Select tool's settings on the Tool panel's body (the Tool panel shows the section in use).
+  toolDock.host().append(selectPanel);
   selectMapPropsIn.addEventListener('change', () => {
     selectMapProps = selectMapPropsIn.checked;
     writeView();
@@ -19515,6 +19493,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   let fpsAt = last, frames = 0;
   const frame = (now: number): void => {
     packOverlay.refresh();                                   // ML-9's F1 / F2: the strip as the Play or a load starts and ends
+    // The Select tool's section in Tool Properties: shown while Object mode's Select is the tool in use, its switches as the
+    // view holds them; written only on a change (the Tool panel's observer hears every write).
+    const selectShown = !navOn && !geometry?.isActive() && !scatter.isOn() && !playing && match === null;
+    if (selectPanel.hidden === selectShown) selectPanel.hidden = !selectShown;
+    if (selectMapPropsIn.checked !== selectMapProps) selectMapPropsIn.checked = selectMapProps;
+    if (selectUserPropsIn.checked !== selectUserProps) selectUserPropsIn.checked = selectUserProps;
     const realDt = (now - last) / 1000, dt = Math.min(realDt, 0.1);   // AQ-17: the render scale counts the real frame
     last = now;
     // FUI-22: the list's tiles told when their dock is drawn or not (Docks, Walk, a match); their tooltip's frame.

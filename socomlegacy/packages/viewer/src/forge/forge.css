@@ -2755,8 +2755,13 @@ body.fx-tile-dragging, body.fx-tile-dragging * { user-select: none; cursor: grab
    then its name. Every theme alike (`--fx-*`). */
 body .fx-viewport > .fx-tools-palette {
   /* Room between tools, the same everywhere in the list (the Forge's owner (crispy, OT.R112), 2026-12-04: "add some spacing between each tool button
-     in the floating panel. not a lot, but just a bit to give it room to breathe"). */
-  --fx-palette-gap: 4px;
+     in the floating panel. not a lot, but just a bit to give it room to breathe"; 2026-12-04 again: "add more vertical spacing/gaps
+     between the tools in the floating panel"). */
+  --fx-palette-gap: 8px;
+  /* Bigger buttons (the owner, 2026-12-04: "lets make these pallete buttons bigger, right now they are too small"). */
+  --fx-palette-btn-h: 34px;
+  --fx-palette-btn-w: 40px;
+  --fx-palette-ico: 20px;
   position: absolute;
   /* At the viewport's top left, under its Display, Overlays and view buttons (the Forge's owner (crispy, OT.R112), 2026-12-03: "move it top
      left, but when we open those popup menus, it should go over it"): a step under their layer, so an open menu of
@@ -2807,7 +2812,7 @@ body .fx-viewport > .fx-tools-palette .fx-mode-section__label { display: none; }
    left edge (the Forge's owner (crispy, OT.R112), 2026-12-04: "it should be a single column. everything should line up"). */
 body .fx-viewport > .fx-tools-palette .fx-mode-section > .fx-group { display: flex; flex-direction: column; align-items: stretch; gap: var(--fx-palette-gap); margin: 0; padding: 0; border: 0; }
 body .fx-viewport > .fx-tools-palette .fx-mode-section > .fx-group > * { width: 100%; box-sizing: border-box; }
-body .fx-viewport > .fx-tools-palette .fx-tool { justify-content: flex-start; height: 26px; padding: 0 8px; gap: 8px; text-align: left; white-space: nowrap; }
+body .fx-viewport > .fx-tools-palette .fx-tool { justify-content: flex-start; height: var(--fx-palette-btn-h); padding: 0 10px; gap: 10px; text-align: left; white-space: nowrap; }
 body .fx-viewport > .fx-tools-palette .fx-tool > span { overflow: hidden; text-overflow: ellipsis; }
 body .fx-viewport > .fx-tools-palette :is(select, .fx-select, input[type="range"], .fx-asset-tabs) { width: 100%; max-width: 100%; box-sizing: border-box; }
 body .fx-viewport > .fx-tools-palette .fx-asset-tabs { flex-wrap: wrap; }
@@ -2829,7 +2834,7 @@ body .fx-viewport > .fx-tools-palette .fx-bar-label { display: block; align-self
 /* The row gone wherever it has nothing left (2026-12-04: the mode's settings in the Tool panel, the commands in the palette
    or on the row), whatever the palette's place; the Tool panel's Mode host (a row of its own) never. */
 .fx-tools-row:not(.fx-tools-palette):not(.fx-tool-mode):not(:has(> .fx-mode-section:not([hidden]), > .fx-geo-tools:not([hidden]) > .fx-mode-section:not([hidden]))) { display: none; }
-body .fx-viewport > .fx-tools-palette > .fx-tools-fold { display: inline-flex; flex: none; align-self: flex-start; justify-content: center; width: 30px; height: 26px; padding: 0; color: var(--fx-text); }  /* a tool's height (the owner, 2026-12-04: "the collapsed/uncollapsed buttons should have the same height") */
+body .fx-viewport > .fx-tools-palette > .fx-tools-fold { display: inline-flex; flex: none; align-self: flex-start; justify-content: center; width: var(--fx-palette-btn-w); height: var(--fx-palette-btn-h); padding: 0; color: var(--fx-text); }  /* a tool's height (the owner, 2026-12-04: "the collapsed/uncollapsed buttons should have the same height") */
 body .fx-viewport > .fx-tools-palette > .fx-tools-fold:hover { color: var(--fx-text-strong); }
 /* No arrow alone in the viewport (the Forge's owner (crispy, OT.R112), 2026-12-04: "if the preference for tools in the viewport is off, then hide
    the arrow toggle in the viewport"): the palette gone while it is off (`hidden`), or while it holds no tool to show. */
@@ -2846,19 +2851,27 @@ body .fx-viewport > .fx-tools-palette.is-collapsed { width: auto; }
 body .fx-viewport > .fx-tools-palette.is-collapsed > .fx-tools-fold { align-self: flex-start; }
 body .fx-viewport > .fx-tools-palette.is-collapsed .fx-bar-label { display: none; }
 body .fx-viewport > .fx-tools-palette.is-collapsed .fx-mode-section > .fx-group > :not(.fx-tool) { display: none; }
-body .fx-viewport > .fx-tools-palette.is-collapsed .fx-tool:has(> svg, > canvas, > .fx-billboard-icon) { justify-content: center; width: 30px; height: 26px; padding: 0; }
+body .fx-viewport > .fx-tools-palette.is-collapsed .fx-tool:has(> svg, > canvas, > .fx-billboard-icon) { justify-content: center; width: var(--fx-palette-btn-w); height: var(--fx-palette-btn-h); padding: 0; }
 /* Its picture alone: a mark's badge, an icon, a texture's swatch; its name, caret and the rest its tooltip's. */
 body .fx-viewport > .fx-tools-palette.is-collapsed .fx-tool:has(> svg, > canvas, > .fx-billboard-icon) > :not(svg, canvas, .fx-billboard-icon) { display: none; }
-body .fx-viewport > .fx-tools-palette.is-collapsed .fx-tool > canvas { width: 18px; height: 18px; }
+body .fx-viewport > .fx-tools-palette.is-collapsed .fx-tool > canvas { width: 22px; height: 22px; }
 body .fx-viewport > .fx-tools-palette.is-collapsed .fx-geo-status { display: none; }
 /* Each tool at the column's left, on the collapse arrow's edge (the Forge's owner (crispy, OT.R112), 2026-12-04: "the tools should align with the
    collapse toggle"): centred, they sat in from it wherever the column was wider than one tool. */
 body .fx-viewport > .fx-tools-palette.is-collapsed .fx-mode-section > .fx-group { align-items: flex-start; }
-body .fx-viewport > .fx-tools-palette.is-collapsed .fx-mode-section > .fx-group > .fx-tool:has(> svg, > canvas, > .fx-billboard-icon) { width: 30px; }
+body .fx-viewport > .fx-tools-palette.is-collapsed .fx-mode-section > .fx-group > .fx-tool:has(> svg, > canvas, > .fx-billboard-icon) { width: var(--fx-palette-btn-w); }
 
 /* A Geometry tool's picture beside its name, on the row under the toolbar as in the panel (the Forge's owner (crispy, OT.R112), 2026-12-02: "add
    the icons to the tools even when they are in the top bar"). */
 .fx-tools-row .fx-tool-ico { display: block; width: 15px; height: 15px; }
+/* The selection modes' twins (the owner, 2026-12-04): first in the floating panel, a gap after them; never on the row under the toolbar
+   (the top toolbar has the modes). */
+.fx-tools-row:not(.fx-tools-palette) .fx-geo-select-twins { display: none; }
+body .fx-viewport > .fx-tools-palette .fx-geo-select-twins { margin-bottom: 12px; }
+/* The top toolbar's selection modes: the same pictures before their names (the owner, 2026-12-04). */
+.fx-tool.fx-geo-mode-btn { display: inline-flex; align-items: center; gap: 6px; }
+.fx-tool.fx-geo-mode-btn > .fx-tool-ico { display: block; flex: none; width: 16px; height: 16px; }
+body .fx-viewport > .fx-tools-palette .fx-tool > :is(.fx-ico, .fx-tool-ico) { width: var(--fx-palette-ico); height: var(--fx-palette-ico); flex: none; }
 
 /* Geometry mode's tools (`./geometry/editor`; a browser adaptation, FG.R2): in the object bar's place in Geometry mode,
    its placing sections hidden and the geometry's labelled sections laid out as theirs are. */
@@ -2972,7 +2985,10 @@ body .fx-paint-tools > button.fx-paint-apply > canvas.fx-paint-apply-picture[hid
 .fx-asset-tab.has-shape:not([hidden]) { display: inline-flex; align-items: center; }  /* never over its `hidden` (the owner, 2026-12-04: "don't show the create button in texture layer") */
 .fx-asset-tab.has-shape > .fx-geo-block-shape { display: inline-flex; width: auto; gap: 1px; padding: 0 3px; margin-left: 8px; cursor: pointer; }
 .fx-asset-tab.has-shape > .fx-geo-block-shape[hidden] { display: none; }
-.fx-asset-tab.has-shape > .fx-geo-block-shape .fx-shape-icon { width: 15px; height: 15px; }
+/* Crisp in Create's button (the owner, 2026-12-04: "the shape button in the create button is a bit distorted"): an even half of the icons'
+   32-unit box, never squeezed, its lines a steady width at this size instead of thinned with it. */
+.fx-asset-tab.has-shape > .fx-geo-block-shape .fx-shape-icon { width: 16px; height: 16px; min-width: 16px; flex: none; aspect-ratio: 1; }
+.fx-asset-tab.has-shape > .fx-geo-block-shape .fx-shape-icon path { vector-effect: non-scaling-stroke; stroke-width: 1.25; }
 .fx-asset-tab.has-shape > .fx-geo-block-shape > .fx-climb-caret { display: inline; font-size: 10px; }
 .fx-asset-tab.has-shape.has-popup > .fx-geo-block-shape { color: var(--fx-gold); background: var(--fx-hover); }
 /* Two buttons drawn as one (a split button; the Forge's owner (crispy, OT.R112), 2026-12-04): joined, one outer edge, a hairline between them; each its own press. */
@@ -3096,6 +3112,11 @@ body .fx-tool-mode .fx-mode-section .fx-asset-tabs { flex-wrap: wrap; height: au
 }
 .fx-create-panel-shape:hover { background: var(--fx-hover); border-color: var(--fx-control-edge); }
 .fx-create-panel-shape .fx-shape-icon { width: 22px; height: 22px; }
+/* The shape in its own row's second column (the owner, 2026-12-04): at the column's start, its height a row's; gold while one
+   is hovered in the shapes menu (the settings shown are that shape's). */
+.fx-shape-row > .fx-create-panel-shape { justify-self: start; align-self: center; }
+.fx-shape-row > .fx-create-panel-shape .fx-shape-icon { width: 18px; height: 18px; }
+.fx-create-panel.is-hover .fx-shape-row > .fx-create-panel-shape { color: var(--fx-gold); }
 .fx-create-panel .fx-shape-setting { grid-template-columns: 100px 1fr; }
 /* The Vertex Paint layer's brush (`./geometry/editor` `vertexBrushPanel`), on Create's panel: its title, the colour well,
    the range sliders filling their row, and the row of the channel painting marked in gold (both themes: `--fx-*`). */
@@ -3720,23 +3741,40 @@ body.fx-dg-popout-page { margin: 0; height: 100vh; overflow: hidden; background:
 .fx-dg-popout > .fx-dg-body { flex: 1 1 0; }
 /* The scatter brush's settings (the owner, 2026-12-01; `./scatterBrush`): a panel in the viewport's lower left, as Geometry
    mode's Create panel (`.fx-create-panel`, rows `.fx-shape-setting`); the props it paints as chips at its foot. */
-.fx-scatter-props { display: grid; gap: 6px; max-width: 280px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--fx-divider); }
+.fx-scatter-props { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-width: 280px; margin: 6px 0; padding-bottom: 6px; border-bottom: 1px solid var(--fx-divider); }   /* first in the panel: its rule under it */
 .fx-scatter-props-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .fx-scatter-props-label { font: var(--fx-type-caption); color: var(--fx-dim); }
 .fx-scatter-hint { font: var(--fx-type-caption); }
+/* The empty props area: a darker, dashed well with its Add button (the Forge's owner, 2026-12-04: "make it more obvious that I need to
+   add a prop"); every theme by its tokens. */
+.fx-scatter-well {
+  /* The + at the left, the tiles scrolling beside it when they overflow (the owner, 2026-12-04: "add a scrollbar when the items overflow
+     the container"); min-width 0 so the grid cell holds it to the panel's width instead of growing with the tiles. */
+  display: flex; align-items: flex-start; gap: 4px; min-width: 0;
+  min-height: 72px; padding: 6px;
+  background: var(--fx-deep); border: 1px dashed var(--fx-divider); border-radius: var(--fx-radius);
+}
+/* Kept with props in it (the owner, 2026-12-04: "keep the black background area, even if there is props in there"). */
+.fx-scatter-well.is-empty { align-items: center; }
+.fx-scatter-well .fx-scatter-hint { flex: 1 1 auto; min-width: 0; padding: 0 6px; }
+.fx-scatter-well .fx-scatter-hint { color: var(--fx-dim); }
+.fx-scatter-props.is-drop .fx-scatter-well { border-color: var(--fx-focus); }
 /* The layout's pieces against the record's limit: gold near it, red at it. */
 .fx-scatter-count { font: var(--fx-type-caption); color: var(--fx-dim); }
 .fx-scatter-count.is-near { color: var(--fx-gold); }
 .fx-scatter-count.is-full { color: var(--fx-alert); }
 /* One row of square cards (the owner, 2026-12-01: "smaller ... a 1:1 ratio ... max 1 row, after that overflow scroll"):
    the name its tooltip. */
-.fx-scatter-tiles { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; overflow-y: hidden; padding-bottom: 2px; scrollbar-width: thin; }
+.fx-scatter-tiles { display: flex; flex-wrap: nowrap; gap: 4px; flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; padding-bottom: 4px; scrollbar-width: thin; }
 .fx-scatter-chip { position: relative; flex: none; width: 52px; height: 52px; padding: 2px; box-sizing: border-box; border: 1px solid var(--fx-control-edge); border-radius: var(--fx-radius); background: var(--fx-panel-2); }
 .fx-scatter-pic { display: grid; place-items: center; width: 100%; height: 100%; border-radius: var(--fx-radius); background: var(--fx-bg); overflow: hidden; }
 .fx-scatter-pic > img { width: 100%; height: 100%; object-fit: cover; }
 .fx-scatter-name { display: none; }
 .fx-scatter-chip-x { position: absolute; top: 2px; right: 2px; display: inline-grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: var(--fx-radius); background: color-mix(in srgb, var(--fx-panel) 80%, transparent); color: var(--fx-dim); font-size: 10px; cursor: pointer; }
 .fx-scatter-chip-x:hover { color: var(--fx-gold); background: var(--fx-hover); }
+/* The + tile after the props (the owner, 2026-12-04): a chip's size, dashed, empty. */
+.fx-scatter-more { flex: none; display: grid; place-items: center; border-style: dashed; background: var(--fx-panel-2); color: var(--fx-text); font: var(--fx-type-title); cursor: pointer; }
+.fx-scatter-more:hover { color: var(--fx-text-strong); border-color: var(--fx-focus); background: var(--fx-hover); }
 
 /* One line in a narrow dock (the owner, 2026-12-01: "fix this weirdness" -- a Lighting row wider than the dock scrolled the
    whole panel sideways, its names out of sight and its numbers cut): a row never wider than its column (the value clips,

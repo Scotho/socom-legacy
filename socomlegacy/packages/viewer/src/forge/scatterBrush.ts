@@ -1,4 +1,4 @@
-import { Group, Quaternion, Vector2, Vector3, type Object3D, type Scene } from 'three';
+import { Box3, Group, Quaternion, Vector2, Vector3, type Object3D, type Scene } from 'three';
 import { brushRing, brushRingPairs, brushSliderRow, linearScale, logScale, PaintTip, squareScale, type SliderScale } from './brushLook';
 import { brushCursor } from './paintCursor';
 
@@ -28,6 +28,11 @@ export interface ScatterSettings {
   scaleMin: number;
   scaleMax: number;
   alignToSurface: boolean;
+  /**
+   * No prop overlapping another of the scatter's (the Forge's owner (crispy, OT.R112), 2026-12-04: "add a setting in scatter, to prevent collisions with other objects in the scatter. right now we can place objects and they can collide/overlap with other placed objects in the same scatter"): each one's footprint -- its model's ground extent at its turn and
+   * scale, a circle -- kept clear of every placed prop of the brush's props; one that would overlap is not placed.
+   */
+  noOverlap: boolean;
   /** The steepest surface a prop stands on, degrees from level. */
   maxSlope: number;
   /**
@@ -40,7 +45,7 @@ export interface ScatterSettings {
 
 /** Its settings with nothing kept: a browser adaptation's own values, a few props across a few metres. */
 export const SCATTER_DEFAULTS: ScatterSettings = {
-  radius: 40, density: 6, spacing: 12, randomYaw: true, randomScale: false, scaleMin: 0.8, scaleMax: 1.2, alignToSurface: false, maxSlope: 40,
+  radius: 40, density: 6, spacing: 12, randomYaw: true, randomScale: false, scaleMin: 0.8, scaleMax: 1.2, alignToSurface: false, noOverlap: true, maxSlope: 40,
   placeAs: 'clutter',
 };
 /** Each number's bounds. */
@@ -59,7 +64,7 @@ export function settingsOf(text: string | null): ScatterSettings {
     const v = raw[k];
     if (typeof v === 'number' && Number.isFinite(v)) out[k] = Math.min(BOUNDS[k][1], Math.max(BOUNDS[k][0], v));
   }
-  for (const k of ['randomYaw', 'randomScale', 'alignToSurface'] as const) if (typeof raw[k] === 'boolean') out[k] = raw[k];
+  for (const k of ['randomYaw', 'randomScale', 'alignToSurface', 'noOverlap'] as const) if (typeof raw[k] === 'boolean') out[k] = raw[k];
   out.placeAs = raw['placeAs'] === 'prop' ? 'prop' : 'clutter';
   out.density = Math.round(out.density);
   if (out.scaleMin > out.scaleMax) [out.scaleMin, out.scaleMax] = [out.scaleMax, out.scaleMin];
@@ -121,6 +126,16 @@ export function scatterPose(s: ScatterSettings, normal: Vector3, rng: () => numb
   return { q, scale };
 }
 
+/** A placed prop's footprint: the circle round its centre (x, z) its world box's wider half spans, on the ground plane. */
+export function footprintOf(box: Box3): { x: number; z: number; r: number } {
+  return { x: (box.min.x + box.max.x) / 2, z: (box.min.z + box.max.z) / 2, r: Math.max(box.max.x - box.min.x, box.max.z - box.min.z) / 2 };
+}
+
+/** Whether footprint `a` overlaps any of `others` (circles; touching is not overlapping). */
+export function footprintOverlaps(a: { x: number; z: number; r: number }, others: readonly { x: number; z: number; r: number }[]): boolean {
+  return others.some((o) => Math.hypot(o.x - a.x, o.z - a.z) < a.r + o.r - 1e-6);
+}
+
 /** What a surface under a point is: where, and which way it faces. */
 export interface ScatterSurface { point: Vector3; normal: Vector3 }
 
@@ -139,9 +154,10 @@ export interface ScatterDeps {
   nearby(at: Vector3, radius: number, assets: ReadonlySet<string> | null): { r: Object3D; at: Vector3 }[];
   /**
    * A prop of `asset` made and placed there, turned and sized (the page's own piece), as clutter where `asClutter` and
-   * it can be (a disc prop), else as a prop; null when none was made.
+   * it can be (a disc prop), else as a prop; null when none was made. `fits`, given: asked of the prop seated, before it is
+   * added -- false, it is dropped (No overlap).
    */
-  place(asset: string, at: Vector3, q: Quaternion, scale: number, asClutter: boolean): Promise<Object3D | null>;
+  place(asset: string, at: Vector3, q: Quaternion, scale: number, asClutter: boolean, fits?: (r: Object3D) => boolean): Promise<Object3D | null>;
   /** Props taken out. */
   erase(rs: readonly Object3D[]): void;
   /** A stroke ended: one edit, `placed` props placed and `erased` taken out. */
@@ -154,6 +170,8 @@ export interface ScatterDeps {
   thumbnail?(asset: string): Promise<string | null>;
   /** The asset browser's props opened at `anchor` (the mini browser), a pick handed to `take`. */
   browse?(anchor: HTMLElement, take: (asset: string) => void): void;
+  /** The prop an asset browser tile's drag carries now, or null (none, or not a prop): the props area takes it on release. */
+  dragAsset?(): string | null;
   /** A setting's kept value, and one kept. */
   read(key: string): string | null;
   write(key: string, value: string): void;
@@ -181,7 +199,8 @@ const SLIDER_SCALES: Record<keyof typeof BOUNDS, SliderScale> = {
   scaleMax: logScale(BOUNDS.scaleMax[0], BOUNDS.scaleMax[1]),
   maxSlope: linearScale(BOUNDS.maxSlope[0], BOUNDS.maxSlope[1]),
 };
-const TOGGLE_ROWS: readonly { key: 'randomYaw' | 'randomScale' | 'alignToSurface'; label: string; note: string }[] = [
+const TOGGLE_ROWS: readonly { key: 'randomYaw' | 'randomScale' | 'alignToSurface' | 'noOverlap'; label: string; note: string }[] = [
+  { key: 'noOverlap', label: 'No overlap', note: 'No prop placed where its footprint would overlap another of the scatter\u2019s props (their models\u2019 size, turn and scale); Spacing still adds room' },
   { key: 'randomYaw', label: 'Random yaw', note: 'Each prop turned at random about the vertical' },
   { key: 'randomScale', label: 'Random scale', note: 'Each prop sized at random between Scale min and Scale max' },
   { key: 'alignToSurface', label: 'Align to surface', note: 'Each prop tilted to stand square on the surface under it (and the brush laid on it)' },
@@ -330,7 +349,7 @@ export class ScatterBrush {
     const n = this.assets.length;
     const what = erase ? `the scattered props in ${Math.round(this.settings.radius)} units`
       : n ? `${n === 1 ? this.assets[0]! : `${n} props`} · ${Math.round(this.settings.radius)} units · ${this.settings.density} a dab`
-      : 'no props chosen -- Browse… in the Tool panel';
+      : 'no props chosen -- add one with + in the Tool panel';
     this.tip.show(what, this.pointerAt, erase ? 'ERASE' : 'PAINT');
   }
   /**
@@ -370,10 +389,22 @@ export class ScatterBrush {
       const pose = scatterPose(s, under.normal, rng);
       st.taken.push([x, z]);
       this.queued++;
-      st.pending.push(this.deps.place(asset, under.point, pose.q, pose.scale, s.placeAs === 'clutter')
+      st.pending.push(this.deps.place(asset, under.point, pose.q, pose.scale, s.placeAs === 'clutter', s.noOverlap ? (r) => this.clearOfOthers(r, set) : undefined)
         .then((r) => { if (r) st.placed.push(r); }, () => undefined)
         .finally(() => { this.queued--; }));
     }
+  }
+  /**
+   * No overlap: whether `r`, seated, keeps clear of every placed prop of `set` (the brush's props; the stroke's own placed
+   * ones already among them, each added as it resolves). Each footprint read off its world box.
+   */
+  private clearOfOthers(r: Object3D, set: ReadonlySet<string>): boolean {
+    const mine = footprintOf(new Box3().setFromObject(r));
+    if (mine.r <= 0) return true;
+    const others = this.deps.nearby(r.position, Number.POSITIVE_INFINITY, set)
+      .filter(({ r: o }) => o !== r)
+      .map(({ r: o }) => footprintOf(new Box3().setFromObject(o)));
+    return !footprintOverlaps(mine, others);
   }
   /**
    * Shift: every prop the layout placed in the circle taken out (the owner, 2026-12-01: "shift dragging deletes, should
@@ -438,6 +469,95 @@ export class ScatterBrush {
     reset.addEventListener('click', () => { this.settings = { ...SCATTER_DEFAULTS }; this.keep(); this.drawPanel(); });
     head.append(title, reset);
     panel.append(head);
+    // First, seen without scrolling (the Forge's owner (crispy, OT.R112), 2026-12-04: "move the props area above the place as row. It
+    // should be first"). The props it scatters (the owner, 2026-12-01: "show the prop/clutter img preview. and also a way to pick assets"):
+    // each its picture and its name, its ✕; the + tile opens the asset browser's props to pick more (a tile's click in the
+    // asset browser itself adds one too).
+    const props = doc.createElement('div');
+    props.className = 'fx-scatter-props';
+    const head2 = doc.createElement('div');
+    head2.className = 'fx-scatter-props-head';
+    const label = doc.createElement('span');
+    label.className = 'fx-scatter-props-label';
+    label.textContent = `Props (${this.assets.length})`;
+    head2.append(label);
+    props.append(head2);
+    // The layout's pieces against what its record holds: a record past it is never saved.
+    const { used, limit } = this.deps.pieces();
+    const count = doc.createElement('span');
+    count.className = `fx-scatter-count${used >= limit ? ' is-full' : used >= limit * 0.9 ? ' is-near' : ''}`;
+    count.textContent = `Pieces ${used} of ${limit}${used >= limit ? ' · full' : ''}`;
+    count.title = `A layout holds at most ${limit} placed pieces (props and clutter); past that it cannot be saved, so the brush stops there`;
+    props.append(count);
+    // Empty: a darker, dashed well asking for props (the Forge's owner (crispy, OT.R112), 2026-12-04: "when the prop area is empty ... make it more obvious that I need to add a prop ... a button to add a prop. Or add a little darker area to indicate that a user can drop a prop there from the asset browser") -- a + button (the mini browser), and the asset browser's
+    // tiles dropped in it, or clicked there. The well stays with props in it, the tiles inside (2026-12-04: "keep the black
+    // background area, even if there is props in there").
+    const well = doc.createElement('div');
+    well.className = `fx-scatter-well${this.assets.length ? '' : ' is-empty'}`;
+    props.append(well);
+    // The mini browser opened at `anchor` (the + tile; the head's Browse gone, 2026-12-04: "remove the browse
+    // button from the row, we have a add props button inside anyway").
+    const openPicker = (anchor: HTMLButtonElement): void => {
+      this.deps.browse?.(anchor, (a) => { if (!this.assets.includes(a)) this.toggleAsset(a); });
+      anchor.blur();
+    };
+    // The whole area takes a prop tile dragged onto it (the asset browser's pointer drag, as an Inspector row takes one).
+    const mark = (on: boolean): void => { props.classList.toggle('is-drop', on); };
+    props.addEventListener('pointermove', () => mark(!!this.deps.dragAsset?.()));
+    props.addEventListener('pointerleave', () => mark(false));
+    props.addEventListener('pointerup', () => {
+      mark(false);
+      const a = this.deps.dragAsset?.();
+      if (a && !this.assets.includes(a)) this.toggleAsset(a);
+    });
+    const tiles = doc.createElement('div');
+    tiles.className = 'fx-scatter-tiles';
+    for (const a of this.assets) {
+      const chip = doc.createElement('span');
+      chip.className = 'fx-scatter-chip';
+      chip.title = a;
+      const pic = doc.createElement('span');
+      pic.className = 'fx-scatter-pic';
+      const img = doc.createElement('img');
+      img.alt = '';
+      img.setAttribute('aria-hidden', 'true');
+      img.draggable = false;
+      img.hidden = true;
+      pic.append(img);
+      void this.deps.thumbnail?.(a).then((url) => { if (url) { img.src = url; img.hidden = false; } }, () => undefined);
+      const w = doc.createElement('span');
+      w.className = 'fx-scatter-name';
+      w.textContent = a.split('/').pop() ?? a;
+      const x = doc.createElement('button');
+      x.type = 'button';
+      x.className = 'fx-scatter-chip-x';
+      x.textContent = '✕';
+      x.setAttribute('aria-label', `Take ${a} out of the scatter`);
+      x.addEventListener('click', () => this.toggleAsset(a));
+      chip.append(pic, w, x);
+      tiles.append(chip);
+    }
+    // The + tile at the row's left, outside the scrolling tiles, so it always shows -- empty or not, the same button (2026-12-04:
+    // "when we have props, there should be a placeholder + button"; "move the + button to the left of the row"; "when empty, still
+    // show the default text, but make the button the same as when we have items"). Empty, the hint beside it; else the tiles.
+    if (this.deps.browse) {
+      const more = doc.createElement('button');
+      more.type = 'button';
+      more.className = 'fx-scatter-chip fx-scatter-more';
+      more.textContent = '+';
+      more.title = this.assets.length ? 'Add another prop to scatter (or drag one here from the asset browser)' : 'Add a prop to scatter (or drag one here from the asset browser)';
+      more.setAttribute('aria-label', this.assets.length ? 'Add another prop' : 'Add a prop');
+      more.addEventListener('click', () => openPicker(more));
+      well.append(more);
+    }
+    if (this.assets.length) well.append(tiles);
+    else {
+      const hint = doc.createElement('span');
+      hint.className = 'fx-scatter-hint';
+      hint.textContent = 'No props yet. Drag props here from the asset browser, or click their tiles there';
+      well.append(hint);
+    }
+    panel.append(props);
     {
       const row = doc.createElement('label');
       row.className = 'fx-tool-popup-row fx-shape-setting';
@@ -472,68 +592,5 @@ export class ScatterBrush {
       row.append(word, box);
       panel.append(row);
     }
-    // The props it scatters (the owner, 2026-12-01: "show the prop/clutter img preview. and also a way to pick assets"):
-    // each its picture and its name, its ✕; Browse… opens the asset browser's props to pick more (a tile's click in the
-    // asset browser itself adds one too).
-    const props = doc.createElement('div');
-    props.className = 'fx-scatter-props';
-    const head2 = doc.createElement('div');
-    head2.className = 'fx-scatter-props-head';
-    const label = doc.createElement('span');
-    label.className = 'fx-scatter-props-label';
-    label.textContent = `Props (${this.assets.length})`;
-    head2.append(label);
-    if (this.deps.browse) {
-      const browse = doc.createElement('button');
-      browse.type = 'button';
-      browse.className = 'fx-shape-reset fx-scatter-browse';
-      browse.textContent = 'Browse…';
-      browse.title = 'Pick props to scatter from the asset browser';
-      browse.addEventListener('click', () => { this.deps.browse!(browse, (a) => { if (!this.assets.includes(a)) this.toggleAsset(a); }); browse.blur(); });
-      head2.append(browse);
-    }
-    props.append(head2);
-    // The layout's pieces against what its record holds: a record past it is never saved.
-    const { used, limit } = this.deps.pieces();
-    const count = doc.createElement('span');
-    count.className = `fx-scatter-count${used >= limit ? ' is-full' : used >= limit * 0.9 ? ' is-near' : ''}`;
-    count.textContent = `Pieces ${used} of ${limit}${used >= limit ? ' · full' : ''}`;
-    count.title = `A layout holds at most ${limit} placed pieces (props and clutter); past that it cannot be saved, so the brush stops there`;
-    props.append(count);
-    if (!this.assets.length) {
-      const hint = doc.createElement('span');
-      hint.className = 'fx-dim fx-scatter-hint';
-      hint.textContent = 'Browse… or click prop tiles in the asset browser to add them';
-      props.append(hint);
-    }
-    const tiles = doc.createElement('div');
-    tiles.className = 'fx-scatter-tiles';
-    for (const a of this.assets) {
-      const chip = doc.createElement('span');
-      chip.className = 'fx-scatter-chip';
-      chip.title = a;
-      const pic = doc.createElement('span');
-      pic.className = 'fx-scatter-pic';
-      const img = doc.createElement('img');
-      img.alt = '';
-      img.setAttribute('aria-hidden', 'true');
-      img.draggable = false;
-      img.hidden = true;
-      pic.append(img);
-      void this.deps.thumbnail?.(a).then((url) => { if (url) { img.src = url; img.hidden = false; } }, () => undefined);
-      const w = doc.createElement('span');
-      w.className = 'fx-scatter-name';
-      w.textContent = a.split('/').pop() ?? a;
-      const x = doc.createElement('button');
-      x.type = 'button';
-      x.className = 'fx-scatter-chip-x';
-      x.textContent = '✕';
-      x.setAttribute('aria-label', `Take ${a} out of the scatter`);
-      x.addEventListener('click', () => this.toggleAsset(a));
-      chip.append(pic, w, x);
-      tiles.append(chip);
-    }
-    if (this.assets.length) props.append(tiles);
-    panel.append(props);
   }
 }
