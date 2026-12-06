@@ -82,7 +82,9 @@ export const SHORTCUT_COMMANDS: readonly ShortcutCommand[] = [
   // The Forge editor (placing), outside Geometry mode.
   c('forge.deselect', 'Deselect, back to the Select tool', 'Forge editor', ['forge'], ['Escape']),
   c('forge.delete', 'Delete', 'Forge editor', ['forge'], ['Delete', 'Backspace']),
-  c('forge.frame', 'Frame selection', 'Forge editor', ['forge'], ['KeyF', 'Shift+KeyA']),
+  // Shift+A no Frame (the Forge's owner (crispy, OT.R112), 2026-12-05: "just remove shift a as a map frame command"): Shift is the fly boost and
+  // A its strafe left, so a boosted strafe threw the camera onto the selection.
+  c('forge.frame', 'Frame selection', 'Forge editor', ['forge'], ['KeyF']),
   c('forge.selectAll', 'Select all', 'Forge editor', ['forge'], ['Ctrl+KeyA']),
   c('forge.invert', 'Invert selection', 'Forge editor', ['forge'], ['Ctrl+KeyI']),
   c('forge.group', 'Group into a folder', 'Forge editor', ['forge'], ['KeyG']),
@@ -116,7 +118,7 @@ export const SHORTCUT_COMMANDS: readonly ShortcutCommand[] = [
   c('geo.mode.face', 'Face mode', 'Geometry: modes and selection', GEO_ALL, ['Digit3']),
   c('geo.mode.object', 'Object mode', 'Geometry: modes and selection', GEO_ALL, ['Digit4']),
   c('geo.back', 'Deselect, then back to Object mode', 'Geometry: modes and selection', GEO_ALL, ['Escape']),
-  c('geo.frame', 'Frame selection', 'Geometry: modes and selection', GEO_ALL, ['Shift+KeyA']),
+  c('geo.frame', 'Frame selection', 'Geometry: modes and selection', GEO_ALL, []),   // no key by default (Shift+A taken off, 2026-12-05)
   c('geo.selectAll', 'Select all', 'Geometry: modes and selection', GEO_ALL, ['Ctrl+KeyA']),
   c('geo.invert', 'Invert selection', 'Geometry: modes and selection', GEO_ALL, ['Ctrl+KeyI']),
   c('geo.grow', 'Grow selection', 'Geometry: modes and selection', GEO_ELEMENTS, ['NumpadAdd']),
@@ -271,8 +273,24 @@ export function isCustom(id: string): boolean {
   const cmd = BY_ID.get(id);
   return !!cmd && id in custom && custom[id]!.join() !== cmd.defaults.join();
 }
-/** Whether key event `e` is one of command `id`'s keys. */
+/**
+ * A browser adaptation (FG.R2; an agent instrument): a key event that names its command (`commandKeyEvent`) rather than a
+ * key -- an agent's `editor.command` -- is that command's and no other's, whatever keys it is bound to (none included),
+ * so it runs every handler a press of its key runs, in the same order.
+ */
+export const COMMAND_EVENT_FIELD = 'forgeCommand';
+const commandOfEvent = (e: ChordEvent): string | undefined => (e as unknown as Record<string, unknown>)[COMMAND_EVENT_FIELD] as string | undefined;
+/** A `keydown` naming command `id`, to dispatch as a key press would be (on the page's body: the window's and the document's listeners both hear it). */
+export function commandKeyEvent(id: string): KeyboardEvent {
+  const e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true });
+  Object.defineProperty(e, COMMAND_EVENT_FIELD, { value: id });
+  return e;
+}
+
+/** Whether key event `e` is one of command `id`'s keys (or names `id`: `commandKeyEvent`). */
 export function isShortcut(id: string, e: ChordEvent): boolean {
+  const named = commandOfEvent(e);
+  if (named !== undefined) return named === id;
   const ch = chordOf(e);
   return !!ch && keysOf(id).includes(ch);
 }

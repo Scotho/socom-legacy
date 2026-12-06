@@ -20,7 +20,10 @@ describe('the shortcut list', () => {
     expect(keysOf('geo.merge')).toEqual(['KeyM']);
     expect(keysOf('geo.flip')).toEqual(['KeyF']);
     expect(keysOf('geo.quadSlice')).toEqual(['Ctrl+KeyD']);
-    expect(keysOf('forge.frame')).toEqual(['KeyF', 'Shift+KeyA']);
+    // Shift+A no Frame (the Forge's owner (crispy, OT.R112), 2026-12-05: "just remove shift a as a map frame command"): Shift is the fly boost and
+    // A its strafe, so it threw the camera onto the selection mid-flight. Geometry mode's Frame has no key of its own now.
+    expect(keysOf('forge.frame')).toEqual(['KeyF']);
+    expect(keysOf('geo.frame')).toEqual([]);
     expect(keysOf('knife.back')).toEqual(['Delete']);
     expect(keysOf('outliner.rename')).toEqual(['F2']);
     expect(SHORTCUT_COMMANDS.some((c) => /duplicate/i.test(c.id))).toBe(false);

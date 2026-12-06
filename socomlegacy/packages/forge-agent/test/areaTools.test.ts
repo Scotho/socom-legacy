@@ -226,6 +226,6 @@ describe("AX-6: the tool list", () => {
     expect(listed.arguments!.anyOf!.some((b) => b.title.split(" | ").includes("piece.place"))).toBe(true);
     expect(tool("capture").inputSchema.type).toBe("object");
     for (const name of AREA_TOOL_NAMES) expect(tool(name).description).toContain("agent_guide");
-    expect(JSON.stringify(tools).length).toBeLessThan(40 * 1024);
+    expect(JSON.stringify(tools).length).toBeLessThan(44 * 1024); // raised from 40 KB for the editor, geometry, pointer and control operations
   });
 });

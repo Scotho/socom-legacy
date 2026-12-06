@@ -46,6 +46,25 @@ const probeArguments = objectOf({
   step: { type: 'number', minimum: 1, maximum: 1000 },
   limit: integer(1, FORGE_PROBE_LIMITS.candidates),
 }, ['kind']);
+/** Geometry mode's vocabulary, as the viewer's (`viewer/src/forge/agent/geometry.ts`, `../geometry/blockShapes`), held equal by its test. */
+export const GEOMETRY_MODES = ['object', 'point', 'edge', 'face'] as const;
+export const GEOMETRY_LAYERS = ['geometry', 'collision'] as const;
+export const GEOMETRY_SHAPES = ['block', 'quad', 'ramp', 'pyramid', 'cylinder', 'pipe', 'spike', 'sphere', 'torus', 'stairs', 'ladder', 'railing',
+  'column', 'arch', 'doorway', 'window', 'room', 'roof'] as const;
+export const GEOMETRY_TOOLS = ['extrude', 'inset', 'bevel', 'extend', 'thicken', 'bridge', 'fill', 'loopcut', 'connect', 'subdivide',
+  'merge', 'collapse', 'mergemeshes', 'separate', 'flip', 'snapgrid', 'snapvert', 'snapedge', 'dissolve', 'delete',
+  'selectall', 'invert', 'grow', 'shrink', 'loop', 'ring', 'ribs', 'copy', 'paste'] as const;
+/** A plan corner [x, z] in game units. */
+export const EDIT_MODES = ['object', 'geometry', 'navigation'] as const;
+export const EDIT_LAYERS = ['geometry', 'collision', 'texture', 'vertex'] as const;
+export const ASSET_TABS = ['props', 'door', 'ladder', 'turret', 'barrier', 'switch', 'gate', 'flare', 'sound', 'effect', 'ambient', 'texture'] as const;
+/** A pointer's point: a world [x, y, z], or a screen [x, y] (-1..1 each way) with space 'screen'. */
+const pointerPoint: JsonSchema = { type: 'array', items: number, minItems: 2, maxItems: 3 };
+const pointerShape = {
+  space: choice('world', 'screen'), button: choice('left', 'right', 'middle'),
+  modifiers: objectOf({ shift: flag, ctrl: flag, alt: flag }, []),
+};
+const planCorner: JsonSchema = { type: 'array', items: number, minItems: 2, maxItems: 2 };
 const op = <Name extends string>(name: Name, permission: ForgePermission, description: string, inputSchema = objectOf()) =>
   ({ name, permission, description, inputSchema, mutates: permission !== 'inspect' && permission !== 'diagnose' });
 /** This is the complete dispatch allowlist; no property names, global hooks or server-backed commands pass through. */
@@ -173,6 +192,55 @@ export const FORGE_OPERATIONS = [
   op('rules.variable.delete', 'edit', 'Delete a variable\'s declaration; refused while a rule names it', objectOf({ id: authoredId })),
   op('rules.config.set', 'edit', 'Set the mode\'s configuration values (checked against its published parameters)', objectOf({ params: arbitraryObject })),
   op('rules.clear', 'edit', 'Remove the layout\'s rules, its rules mode and its requirement on their pack'),
+  // A browser adaptation (FG.R2: the game has no editor): Geometry mode's own shapes, selection modes and Edit tools, each
+  // the person's button run (viewer/src/forge/agent/geometry.ts), one undo step of the page's history. Clip, Mirror and
+  // Knife are not here: they take a line or points drawn on screen.
+  op('geometry.read', 'inspect', 'Read Geometry mode: on or off, the layer, the selection mode, every object (id, name, kind, bounds) and the selection; with id, that object\'s points and faces (by index) to select from', objectOf({ id: text }, [])),
+  op('geometry.mode', 'edit', 'Turn Geometry mode on or off (as the mode picker), and choose the layer shapes are edited on: geometry (drawn) or collision', objectOf({ on: flag, layer: choice(...GEOMETRY_LAYERS) }, ['on'])),
+  op('geometry.create', 'edit', 'Create a shape as the Create tool does: two plan corners from [x, z] and to [x, z] on the level y (default 0), pulled up height (a negative height down); settings the shape\'s own (Create\'s panel). The made object selected', objectOf({
+    shape: choice(...GEOMETRY_SHAPES), from: planCorner, to: planCorner, y: number, height: number, settings: arbitraryObject,
+  }, ['shape', 'from', 'to', 'height'])),
+  op('geometry.select', 'edit', 'Select in a mode as a click does: object (whole objects), point, edge or face; picks [{id, items}] -- items point or face indices, or edges "a_b" (their two point indices). Empty picks clear it', objectOf({
+    mode: choice(...GEOMETRY_MODES), picks: { type: 'array', maxItems: 512, items: objectOf({ id: text, items: { type: 'array', maxItems: 4096 } }, ['id']) },
+  }, ['mode'])),
+  op('geometry.tool', 'edit', 'Run an Edit or Select tool on the selection, as its button: settings the Tool panel\'s for this run (extrude distance; inset amount, steps; bevel width, segments, shape; extend and thicken amount; subdivide cutsX, cutsY or cuts; loopcut cuts; merge range, distance; bridge segments)', objectOf({
+    tool: choice(...GEOMETRY_TOOLS), settings: arbitraryObject,
+  }, ['tool'])),
+  op('geometry.textures', 'inspect', 'List the textures a disc map holds, to lay on geometry: map (default the base\'s texture map), query (part of a name), offset and limit (1..200); each its asset id for geometry.texture', objectOf({
+    map: text, query: text, offset: integer(0, 100_000), limit: integer(1, 200),
+  }, [])),
+  op('geometry.texture', 'edit', 'Lay a texture on the selection as Apply does: the whole selected objects (Object mode) or the selected faces (Face mode); texture an asset id texture.<map>:<name> from geometry.textures, lent to this map when it is another map\'s', objectOf({ texture: text })),
+  // A browser adaptation (FG.R2): the whole editor -- its modes and layers, every shortcut-list command (run as its key),
+  // and every asset browser tab's tiles placed as a drop places them (viewer/src/forge/agent/editorOps.ts).
+  op('editor.mode', 'edit', 'Choose the editor mode as its picker does -- object, geometry or navigation (AI Navigation) -- and, in geometry, the layer: geometry, collision (surfaces), texture or vertex (Vertex Paint)', objectOf({
+    mode: choice(...EDIT_MODES), layer: choice(...EDIT_LAYERS),
+  }, ['mode'])),
+  op('editor.command', 'edit', 'Run a shortcut-list command by id as a press of its key runs it (every mode, layer and running tool that answers it; bound to a key or not): editor.commands lists the ids, where each applies and its words', objectOf({ id: text })),
+  op('editor.commands', 'inspect', 'List the shortcut-list commands editor.command runs: id, label, heading, the modes it applies in (scopes), its layer; group filters by heading', objectOf({ group: text }, [])),
+  op('assets.browse', 'inspect', 'List an asset browser tab\'s tiles on its chosen map (palette.set chooses it): props, door, ladder, turret, barrier (damage trigger), switch, gate, flare, sound, effect, ambient (emitters) or texture; query filters, offset and limit (1..200) page', objectOf({
+    tab: choice(...ASSET_TABS), query: text, offset: integer(0, 100_000), limit: integer(1, 200),
+  }, ['tab'])),
+  op('asset.place', 'edit', 'Place a tile\'s asset (assets.browse) at a world point as a drop places it -- props, objects (door, turret, gate, damage trigger, switch, flare), sounds, effects and emitters -- facing yaw radians; tab "ladder" places a Ladder tile\'s prop as a ladder', objectOf({
+    asset: text, at: point, yaw: number, tab: choice('ladder'),
+  }, ['asset', 'at'])),
+  // A browser adaptation (FG.R2): the editor's own controls (toolbar, palette, Tool panel) and the viewport's pointer, so
+  // every tool, brush and setting runs its own code (viewer/src/forge/agent/controls.ts, pointer.ts).
+  op('editor.controls', 'inspect', 'List the controls drawn now -- the toolbar\'s tools, the viewport palette, the Tool panel\'s Mode and Tool Properties (brush size, strength, scatter, Create\'s shape, Clip, Mirror, vertex colour, surface, the AI map\'s brush) -- each with its key, kind, value, options and range; area (toolbar, tools, palette, panel) and query narrow it', objectOf({
+    area: choice('toolbar', 'tools', 'palette', 'panel'), query: text,
+  }, [])),
+  op('editor.control', 'edit', 'Work one control by its key (editor.controls) as a hand does: press a button or a tool, tick a box, set a field or a list (value); a toggle is pressed only where value differs', objectOf({
+    key: { type: 'string', maxLength: 240 }, value: {},
+  }, ['key'])),
+  op('pointer.click', 'edit', 'Click the viewport where a world point [x, y, z] is drawn now (space "screen": [x, y], -1..1) as a mouse does -- for the active tool: select, place a point (Knife, Polygon, Clip, Mirror), sample, a brush dab; double for a double-click; modifiers held. A point out of view is refused: aim the camera first', objectOf({
+    at: pointerPoint, ...pointerShape, double: flag,
+  }, ['at'])),
+  op('pointer.stroke', 'edit', 'Drag across the viewport through points (world [x, y, z], or screen with space "screen") as a mouse does: a brush stroke (Scatter, texture and Vertex Paint, the AI map), Create\'s drag, a box select, a gizmo drag; right button and modifiers as asked', objectOf({
+    points: { type: 'array', items: pointerPoint, minItems: 2, maxItems: 256 }, ...pointerShape,
+  }, ['points'])),
+  op('geometry.move', 'edit', 'Move the selection (objects, or the points of the selected points, edges or faces) by delta [x, y, z] game units, as one gizmo drag', objectOf({ delta: point })),
+  op('geometry.transform', 'edit', 'Set the selected objects\' Transform row (Object mode): position [x, y, z], rotation degrees [x, y, z], or scale [x, y, z], about their centre', objectOf({
+    part: choice('position', 'rotation', 'scale'), value: point,
+  })),
   op('rules.import', 'import', 'Import a rules pack\'s files (s2u-pack.json and one rules member, as rules.export gives them) as the layout\'s rules, adopted with its own reference; inline only while the whole request (every member, JSON-escaped, not one member\'s characters) is within RULES_INLINE_BYTES, else refused RULES_TOO_LARGE; a larger one travels in forge.import\'s chunked envelope', objectOf({ files: {
     type: 'array', minItems: 1, maxItems: 8, items: objectOf({ path: { type: 'string', maxLength: 240 }, text: { type: 'string', maxLength: RULES_INLINE_BYTES } }),
   } })),
@@ -283,6 +351,24 @@ export const FORGE_EXAMPLES: Readonly<Record<ForgeOperationName, unknown>> = {
   'rules.variable.delete': { id: 'score' },
   'rules.config.set': { params: { scoreLimit: 100 } },
   'rules.clear': {},
+  'geometry.read': {},
+  'geometry.mode': { on: true, layer: 'geometry' },
+  'geometry.create': { shape: 'block', from: [-100, -50], to: [100, 50], y: 0, height: 40 },
+  'geometry.select': { mode: 'face', picks: [{ id: 'geo:1', items: [4] }] },
+  'geometry.tool': { tool: 'extrude', settings: { distance: 20 } },
+  'geometry.textures': { query: 'wall', limit: 20 },
+  'geometry.texture': { texture: 'texture.MP2:wall01' },
+  'editor.mode': { mode: 'geometry', layer: 'texture' },
+  'editor.command': { id: 'geo.bevel' },
+  'editor.commands': { group: 'geometry' },
+  'assets.browse': { tab: 'door', limit: 20 },
+  'asset.place': { asset: 'door.MP2:bdoor_4', at: [120, 0, -40], yaw: 1.5708 },
+  'editor.controls': { area: 'panel' },
+  'editor.control': { key: 'size', value: 32 },
+  'pointer.click': { at: [0, 0, 0] },
+  'pointer.stroke': { points: [[-100, 0, 0], [100, 0, 0]] },
+  'geometry.move': { delta: [0, 20, 0] },
+  'geometry.transform': { part: 'rotation', value: [0, 90, 0] },
   'rules.import': { files: [{ path: 's2u-pack.json', text: '{"schema":"s2u-pack"}' }, { path: 'rules/koth.json', text: '{"schema":"s2u-rules"}' }] },
   'rules.read': { section: 'vocabulary' },
   'rules.check': {},

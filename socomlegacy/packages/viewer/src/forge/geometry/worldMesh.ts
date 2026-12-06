@@ -135,7 +135,98 @@ class DrawBuild {
  */
 export type DrawSources = Map<LoadedMesh, { mesh: EditMesh; verts: Int32Array; corners: Int32Array }>;
 
-export function compileMesh(m: EditMesh, skip?: (face: Face) => boolean, sources?: DrawSources, grid?: GridParams): LoadedMesh[] {
+/**
+ * The draws of the last compile kept for the next (a browser adaptation, performance step 2, 2026-12-05: an edit
+ * recompiled every draw of the map, 13-24 ms on the disc's maps, though it touched one or two). A draw is handed back
+ * only when everything it was compiled from is still the same -- its faces and their corners, groups and stored normals,
+ * its slot, and each of its vertices' point, uv, colour, normal and centroid read against the draw's own arrays -- so
+ * a reused draw is the one a compile would make now. A draw with a displaced face is always compiled afresh.
+ */
+export class DrawCache {
+  private now = new Map<string, CachedDraw>();
+  private next = new Map<string, CachedDraw>();
+  /**
+   * `seed`: another cache asked when this one has no draw for a key (the quick hide's view, 2026-12-05: its first compile
+   * takes every draw no hidden face is in from the full draws' cache -- the same checks decide).
+   */
+  constructor(private readonly seed?: DrawCache) {}
+  /** A compile starts: what it does not use is let go at its end. */
+  begin(): void { this.next = new Map(); }
+  end(): void { this.now = this.next; this.next = new Map(); }
+  clear(): void { this.now = new Map(); this.next = new Map(); }
+  take(key: string): CachedDraw | undefined { return this.now.get(key) ?? this.seed?.peek(key); }
+  /** What this cache holds for `key`, not counted as taken. */
+  peek(key: string): CachedDraw | undefined { return this.now.get(key); }
+  keep(key: string, entry: CachedDraw): void { this.next.set(key, entry); }
+}
+
+interface CachedDraw {
+  draw: LoadedMesh; verts: Int32Array; corners: Int32Array;
+  /** Per face in order: its index, group (`NO_GROUP` for none), corner count, corners, 1 when it stores a normal. */
+  faces: Int32Array;
+  /** The stored normals of the faces that have one, in order. */
+  normals: Float64Array;
+  slot: string;
+  unused: Int32Array;
+  grid: GridParams | undefined;
+}
+
+const NO_GROUP = -0x7fffffff;
+
+const slotKey = (slot: StyleSlot): string => JSON.stringify([slot.style, slot.normals, slot.faceNormals, slot.centroids, slot.rank, slot.base ?? null, slot.triNodes ?? false, slot.covered ?? null]);
+
+function sameNumber(a: number, b: number): boolean { return a === b ? a !== 0 || 1 / a === 1 / b : a !== a && b !== b; }
+
+/** The faces, slot and grid a cached draw was compiled from, against now. */
+function sameMakeup(e: CachedDraw, m: EditMesh, slot: StyleSlot, faces: readonly number[], grid: GridParams | undefined): boolean {
+  if (e.grid !== grid || e.slot !== slotKey(slot)) return false;
+  const unused = slot.unused ?? [];
+  if (unused.length !== e.unused.length) return false;
+  for (let i = 0; i < unused.length; i++) if (unused[i] !== e.unused[i]) return false;
+  const F = e.faces, N = e.normals;
+  let p = 0, q = 0;
+  for (const fi of faces) {
+    const f = m.faces[fi]!;
+    if (f.disp) return false;
+    if (F[p++] !== fi || F[p++] !== (f.group ?? NO_GROUP) || F[p++] !== f.corners.length) return false;
+    for (const c of f.corners) if (F[p++] !== c) return false;
+    if (F[p++] !== (f.normal ? 1 : 0)) return false;
+    if (f.normal) for (let k = 0; k < 3; k++) if (q >= N.length || !sameNumber(N[q++]!, f.normal[k]!)) return false;
+  }
+  return p === F.length && q === N.length;
+}
+
+/** Each of a cached draw's vertices against its corner now (as a compile would write it, in 32-bit floats). */
+function sameVertices(e: CachedDraw, m: EditMesh): boolean {
+  const d = e.draw, cs = e.corners, vs = e.verts, n = cs.length;
+  if (d.positions.length !== n * 3) return false;
+  const f = Math.fround;
+  let ramp = false;
+  for (let i = 0; i < n; i++) {
+    const c = cs[i]!, v = m.cVert[c]!;
+    if (v !== vs[i]) return false;
+    if (f(m.verts[v * 3]!) !== d.positions[i * 3] || f(m.verts[v * 3 + 1]!) !== d.positions[i * 3 + 1] || f(m.verts[v * 3 + 2]!) !== d.positions[i * 3 + 2]) return false;
+    if (f(m.cUv[c * 2]!) !== d.uvs[i * 2] || f(m.cUv[c * 2 + 1]!) !== d.uvs[i * 2 + 1]) return false;
+    for (let k = 0; k < 4; k++) if (f(m.cColor[c * 4 + k]!) !== d.colors[i * 4 + k]) return false;
+    if (d.colors[i * 4 + 3]! < 1) ramp = true;
+    if (d.normals) for (let k = 0; k < 3; k++) if (f(m.cNormal[c * 3 + k]!) !== d.normals[i * 3 + k]) return false;
+    if (d.centroids) for (let k = 0; k < 3; k++) if (f(m.cCentroid[c * 3 + k]!) !== d.centroids[i * 3 + k]) return false;
+  }
+  // The blend flag as the compile sets it (a live stroke writes a draw's colours in place, never its flag).
+  return ramp === (d.vertexAlpha === true);
+}
+
+function makeupOf(m: EditMesh, slot: StyleSlot, faces: readonly number[], grid: GridParams | undefined): Pick<CachedDraw, 'faces' | 'normals' | 'slot' | 'unused' | 'grid'> {
+  const F: number[] = [], N: number[] = [];
+  for (const fi of faces) {
+    const f = m.faces[fi]!;
+    F.push(fi, f.group ?? NO_GROUP, f.corners.length, ...f.corners, f.normal ? 1 : 0);
+    if (f.normal) N.push(f.normal[0], f.normal[1], f.normal[2]);
+  }
+  return { faces: Int32Array.from(F), normals: Float64Array.from(N), slot: slotKey(slot), unused: Int32Array.from(slot.unused ?? []), grid };
+}
+
+export function compileMesh(m: EditMesh, skip?: (face: Face) => boolean, sources?: DrawSources, grid?: GridParams, cache?: DrawCache, key = ''): LoadedMesh[] {
   const byStyle = new Map<number, number[]>();
   m.faces.forEach((f, i) => {
     if (!f || skip?.(f)) return;
@@ -147,6 +238,14 @@ export function compileMesh(m: EditMesh, skip?: (face: Face) => boolean, sources
   for (const s of order) {
     const slot = m.styles[s]!;
     const faces = byStyle.get(s)!;
+    const cacheKey = `${key}|${s}`;
+    const hit = cache?.take(cacheKey);
+    if (hit && sameMakeup(hit, m, slot, faces, grid) && sameVertices(hit, m)) {
+      sources?.set(hit.draw, { mesh: m, verts: hit.verts, corners: hit.corners });
+      cache!.keep(cacheKey, hit);
+      out.push(hit.draw);
+      continue;
+    }
     const build = new DrawBuild();
     // The plain faces' corners, in corner order.
     const used = new Set<number>();
@@ -204,7 +303,9 @@ export function compileMesh(m: EditMesh, skip?: (face: Face) => boolean, sources
       const cells = refiledCells(slot.style.cells, build.positions, build.indices, grid, slot.covered);
       if (cells) draw.cells = cells;
     }
-    sources?.set(draw, { mesh: m, verts: Int32Array.from(fromVert), corners: Int32Array.from(fromCorner) });
+    const verts = Int32Array.from(fromVert), corners = Int32Array.from(fromCorner);
+    sources?.set(draw, { mesh: m, verts, corners });
+    if (cache && !faces.some((fi) => m.faces[fi]!.disp)) cache.keep(cacheKey, { draw, verts, corners, ...makeupOf(m, slot, faces, grid) });
     out.push(draw);
   }
   return out;

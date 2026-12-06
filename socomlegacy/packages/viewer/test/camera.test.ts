@@ -613,6 +613,80 @@ describe('the Forge editor\'s R/F vertical moves stay in the Forge (FP-1b; REVIE
   });
 });
 
+describe("the forge editor's right-button look holds through the pointer lock's comings and goings (a browser adaptation, FG.R2)", () => {
+  // The Forge's owner (crispy, OT.R112), 2026-12-05: "sometimes while I am flying around with rmb and shift, my camera gets stuck or moves
+  // somewhere random".
+  const lockTo = (el: Element | null): void => {
+    Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => el });
+    document.dispatchEvent(new Event('pointerlockchange'));
+  };
+  const mouse = (c: HTMLCanvasElement, type: string, init: { button?: number; x?: number; y?: number; mx?: number; my?: number } = {}): void => {
+    const e = new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', button: init.button ?? -1, clientX: init.x ?? 0, clientY: init.y ?? 0, bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'movementX', { value: init.mx ?? 0 });
+    Object.defineProperty(e, 'movementY', { value: init.my ?? 0 });
+    c.dispatchEvent(e);
+  };
+  const forgeFly = (): { c: HTMLCanvasElement; fly: FlyCamera } => {
+    const c = canvas();
+    (document as unknown as { exitPointerLock: () => void }).exitPointerLock = () => undefined;   // the browser lets go later
+    const fly = new FlyCamera(c, { forgeKbm: true });
+    fly.setScale(0.1);
+    fly.setPose({ x: 0, y: 0, z: 0, yaw: 0, pitch: 0 });
+    return { c, fly };
+  };
+
+  it('a right press made again before the last lock has gone still looks once that lock goes', () => {
+    const { c, fly } = forgeFly();
+    mouse(c, 'pointerdown', { button: 2, x: 100, y: 100 });
+    lockTo(c);
+    mouse(c, 'pointerup', { button: 2 });                    // asks the lock to go; the browser has not yet
+    mouse(c, 'pointerdown', { button: 2, x: 100, y: 100 });  // pressed again at once, the old lock still standing
+    lockTo(null);                                            // the old lock goes now
+    mouse(c, 'pointermove', { x: 100, y: 100 });
+    mouse(c, 'pointermove', { x: 140, y: 100 });
+    expect(fly.pose().yaw).not.toBe(0);                     // the drag look took over: the mouse still turns the view
+    mouse(c, 'pointerup', { button: 2 });
+    lockTo(null);
+    fly.dispose();
+  });
+
+  it('a wildly large locked report (the lock\'s first, or any) never throws the view round; ordinary ones still turn it', () => {
+    const { c, fly } = forgeFly();
+    mouse(c, 'pointerdown', { button: 2, x: 100, y: 100 });
+    lockTo(c);
+    mouse(c, 'pointermove', { mx: 900, my: -700 });          // the browser's first report after the lock
+    expect(fly.pose().yaw).toBe(0);
+    expect(fly.pose().pitch).toBe(0);
+    mouse(c, 'pointermove', { mx: 10, my: 0 });              // an ordinary move turns it
+    const turned = fly.pose().yaw;
+    expect(turned).not.toBe(0);
+    mouse(c, 'pointermove', { mx: 8000, my: 6000 });         // a spike: dropped
+    expect(fly.pose().yaw).toBe(turned);
+    mouse(c, 'pointermove', { mx: 10, my: 0 });              // and ordinary moves go on after it
+    expect(fly.pose().yaw).not.toBe(turned);
+    mouse(c, 'pointerup', { button: 2 });
+    lockTo(null);
+    fly.dispose();
+  });
+
+  it('ordinary moves turn the view exactly as before: the same angle for the same counts', () => {
+    const { c, fly } = forgeFly();
+    mouse(c, 'pointerdown', { button: 2, x: 100, y: 100 });
+    lockTo(c);
+    mouse(c, 'pointermove', { mx: 0, my: 0 });               // the first report, dropped
+    mouse(c, 'pointermove', { mx: 30, my: 0 });
+    const turn = (a: number, b: number): number => ((b - a + 540) % 360) - 180;   // degrees, the wrap taken out
+    const once = turn(0, fly.pose().yaw);
+    const before = fly.pose().yaw;
+    mouse(c, 'pointermove', { mx: 30, my: 0 });
+    expect(once).not.toBe(0);
+    expect(turn(before, fly.pose().yaw)).toBeCloseTo(once, 9);
+    mouse(c, 'pointerup', { button: 2 });
+    lockTo(null);
+    fly.dispose();
+  });
+});
+
 describe("the forge editor camera's numbers are named (FP-1b; REVIEW-B 15; browser adaptations, FG.R2)", () => {
   it('names its collision radius, the orthographic wheel zoom, its bounds and the Z / C step, and uses no bare literal for them', async () => {
     const cam = await import('../src/camera');

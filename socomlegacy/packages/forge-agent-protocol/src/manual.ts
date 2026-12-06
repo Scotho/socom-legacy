@@ -107,6 +107,36 @@ const WIRE: Readonly<Record<string, WireEntry>> = {
       `Bounded: at most ${FORGE_PROBE_LIMITS.samples} samples (a finer step is widened) and ${FORGE_PROBE_LIMITS.budgetMs} ms; past a bound the answer is partial and names it in bounds. ` +
       'A diagnostic that never certifies traversability: walk it in Play (forge.play) to know. Piece refs hold for one revision.',
     returns: '{kind, revision, hit?, y?, point?, normal?, surface?, others?, candidates?, samples?, sampleCap?, step?, partial, bounds, traversability: "unverified", diagnostic}.' },
+  // A browser adaptation (FG.R2): Geometry mode's read; its edits (geometry.mode, create, select, tool, move, transform) ride forge.edit.
+  'forge.geometry': { summary: "Geometry mode: objects, selection, an object's points and faces", area: 'forge', args: forgeDef('geometry.read').inputSchema,
+    example: {}, examples: [{ id: 'geo:1' }], runs: ['geometry.read'],
+    description: 'Read Geometry mode without changing anything: whether it is on, the layer, the selection mode, every object on the layer (id, name, kind, bounds min and max) and the selection. ' +
+      'With id: that object\'s points (flat [x, y, z, ...] by index) and faces (each its point indices in order; null for a deleted face) -- the indices geometry.select takes; an edge is "a_b", its two points. ' +
+      'Edit it through forge.edit: geometry.mode {on}, geometry.create, geometry.select, geometry.tool, geometry.move, geometry.transform. Object ids hold while the object stands; indices change when a tool reshapes it: read again after a tool.',
+    returns: '{active, layer, mode, objects, selection} or {id, verts, faces}.' },
+  'forge.textures': { summary: "List a disc map's textures to lay on geometry", area: 'forge', args: forgeDef('geometry.textures').inputSchema,
+    example: { query: 'wall', limit: 20 }, examples: [{ map: 'MP2', offset: 20, limit: 20 }], runs: ['geometry.textures'],
+    description: 'List the textures a disc map holds (its own libraries and the shared ones), by name: map (default the base\'s texture map; a blank base\'s library map), ' +
+      'query (part of a name, case ignored), offset and limit (1..200, default 50). Each item: asset (texture.<map>:<name>, what geometry.texture takes), name, library, scope, kind, width, height. ' +
+      'Lay one with forge.edit {operation: "geometry.texture", arguments: {texture}} on the selection.',
+    returns: '{map, total, offset, items}.' },
+  'forge.commands': { summary: 'List the commands editor.command runs', area: 'forge', args: forgeDef('editor.commands').inputSchema,
+    example: {}, examples: [{ group: 'geometry' }], runs: ['editor.commands'],
+    description: 'List every command of the editor\'s shortcut list -- General, Forge tools (the placing tools), Geometry (selection modes, Edit and Select tools), the running tools\' keys (knife, line, clip, create, polygon, paint), Camera, Walk, Outliner -- with its id, label, heading (group), the modes it applies in (scopes) and its layer. ' +
+      'Run one through forge.edit {operation: "editor.command", arguments: {id}}: it runs as a press of its key, bound or not, in the mode and layer the editor is in (editor.mode sets them).',
+    returns: '{commands: [{id, label, group, scopes, layer, note?}]}.' },
+  'forge.browse': { summary: "List an asset browser tab's tiles to place", area: 'forge', args: forgeDef('assets.browse').inputSchema,
+    example: { tab: 'door' }, examples: [{ tab: 'sound', query: 'alarm', limit: 20 }], runs: ['assets.browse'],
+    description: 'List the asset browser\'s tiles of a tab on its chosen map (forge.edit palette.set {archive} chooses the map): props, door, ladder, turret, barrier (damage trigger), switch, gate, flare, sound, effect, ambient (emitters), texture. ' +
+      'Each item: asset (what asset.place takes; texture.* ones geometry.texture takes), name, meta. Place one with forge.edit {operation: "asset.place", arguments: {asset, at, yaw}} (a ladder tile with tab "ladder").',
+    returns: '{tab, map, total, offset, items}.' },
+  'forge.controls': { summary: "List the editor\'s controls drawn now", area: 'forge', args: forgeDef('editor.controls').inputSchema,
+    example: {}, examples: [{ area: 'panel' }, { query: 'scatter' }], runs: ['editor.controls'],
+    description: 'List every control the editor draws now, where a person sees it: the toolbar (tools, toolbar areas: toolbar, tools), the viewport palette (palette) and the Tool panel (panel: Mode Properties, then the active tool\'s Tool Properties). ' +
+      'Each control: key (area/section/label), kind (button, toggle, checkbox, radio, number, range, text, color, select), value, options, min/max/step, pressed, disabled. A tool\'s settings show while it is on: press the tool first. ' +
+      'Work one with forge.edit {operation: "editor.control", arguments: {key, value}}; a key\'s label alone does where only one control reads so. ' +
+      'Brushes and drawn tools then run on the viewport with forge.edit pointer.stroke {points} and pointer.click {at} at world points in view (aim the camera first).',
+    returns: '{mode, layer, controls: [{key, area, section, label, kind, value?, options?, min?, max?, step?, pressed?, disabled}]}.' },
   'forge.edit': { summary: 'Apply one nested edit {operation, arguments} as one undo step', area: 'forge-edit', args: objectOf({ operation: choice(...FORGE_EDITS), arguments: arbitraryObject }, ['operation']),
     example: { operation: 'piece.move', arguments: FORGE_EXAMPLES['piece.move'] },
     description: 'Apply one typed edit to the layout as one undoable step: {operation: <a nested operation>, arguments: <its args>} at expectedRevision (the revision forge.read or the last result answered). layout.batch stages several edits as one step. Refs hold for one revision: read them again after any edit. Only edit-permission operations pass; any other is PERMISSION_DENIED.',

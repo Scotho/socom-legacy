@@ -147,9 +147,15 @@ export function forgeKeyAction(e: ForgeKeyEvent, s: ForgeKeyState): ForgeKeyActi
   // Geometry mode first: a key one of its own commands has in its scopes now is its (Hammer's V, P, M and F there).
   const chord = chordOf(e);
   if (s.outliner && chord && commandsOn(chord, ['outliner']).length) return null;   // the focused Outliner's own
+  // The camera's while it navigates -- before Geometry mode's Frame: Shift+A is a boosted strafe left mid-flight, and
+  // framed the camera onto the selection (the Forge's owner (crispy, OT.R112), 2026-12-05: "shift + a when something is selected").
+  if (s.navigating && flyKey(e)) return null;
+  // Nor any Ctrl+ or Shift+ command while it navigates, undo and redo aside (the Forge's owner (crispy, OT.R112), 2026-12-05: "when I am in
+  // rmb(flying), disable all the ctrl + key and shift + key commands that do any sort of selection or anything like that. they
+  // conflict"): Shift is the fly boost, held under the fly keys and whatever else a hand meets.
+  if (s.navigating && (e.ctrlKey || e.metaKey || e.shiftKey) && !isShortcut('app.undo', e) && !isShortcut('app.redo', e)) return null;
   if (s.geometry && isShortcut('geo.frame', e)) return 'frame';           // Geometry mode's Frame: the page frames
   if (s.geometry && chord && s.geometryScopes && commandsOn(chord, s.geometryScopes).some((c) => !c.scopes.includes('forge'))) return null;
-  if (s.navigating && flyKey(e)) return null;                    // the camera's while it navigates
   // Walk and Play: their keys (none by default) start them and stop them.
   if (isShortcut('app.walk', e)) return s.playing ? 'stopWalk' : 'walk';
   if (isShortcut('app.play', e)) return s.playing ? 'stopWalk' : 'play';

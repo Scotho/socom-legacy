@@ -242,7 +242,7 @@ import { libraryProps, palette, type PaletteEntry } from './library';
 import { standingPose } from './figure';
 import { ASSET_DRAG_MIME } from './assetDrag';
 import { forgeKeyAction, forgeLeaseExit, forgeToolKeyHelp, forgeToolKeyLabel, type ForgeKeyState } from './keys';
-import { isShortcut, keyLabel, keysLabel, keysOf, keysPaused, loadKeyboardLayout, onShortcutsChange, SHORTCUT_COMMANDS } from './shortcuts';
+import { commandKeyEvent, isShortcut, keyLabel, keysLabel, keysOf, keysPaused, loadKeyboardLayout, onShortcutsChange, SHORTCUT_COMMANDS, shortcutCommand } from './shortcuts';
 import { openShortcutEditor } from './shortcutEditor';
 import { applyForgeTheme } from './theme';
 import { propRow } from './panels/propGrid';
@@ -459,6 +459,9 @@ const SWITCH_LOOK_TILES: readonly (readonly [SwitchLookId, string])[] = [['lever
 type Mode = 'select' | 'spawnA' | 'spawnB' | 'respawnA' | 'respawnB' | 'npc' | 'hostage' | 'zone' | 'point' | 'view' | 'turret' | 'door' | 'ladder' | 'gate' | 'barrier' | 'flare' | 'bomb' | 'siteSeal' | 'siteTerrorist' | 'switch' | 'ambient';
 /** An object of the objects' row (and the asset browser's object tiles) that spawns (`spawnAtCentre`). */
 type SpawnKind = Exclude<Mode, 'select'>;
+/** A browser adaptation (an agent instrument): how often, and how long apart, `assets.browse` reads a tab still reading (5 s in all). */
+const AGENT_TILES_TRIES = 50;
+const AGENT_TILES_WAIT_MS = 100;
 
 /**
  * The placing tools a game type alone plays (a browser adaptation, FG.R2; the owner, 2026-11-06): the bomb's start and
@@ -3605,7 +3608,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       host.append(uvUi.root);
       return {
         dispose: () => { uvUi.root.remove(); },
-        update: () => uvUi.refresh(),
+        update: () => { if (shell.isShown(UV_EDITOR_PANEL)) uvUi.refresh(); },   // shut, nothing to draw (its opening draws it)
         visibility: (shown) => { if (shown) requestAnimationFrame(() => uvUi.refresh()); },
       };
     },
@@ -3627,7 +3630,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     ['scale', [geoInspector.sx, geoInspector.sy, geoInspector.sz]],
   ] as const;
   const drawGeoInspector = (): void => {
-    uvEditorUi?.refresh();
+    // Drawn only while its panel is shown (performance, 2026-12-05: its size read forced the page's layout on every
+    // selection and edit, the panel shut); opened, it draws itself (`visibility`).
+    if (shell.isShown(UV_EDITOR_PANEL)) uvEditorUi?.refresh();
     const on = !!geometry?.isActive();
     if (on && !geoInspector.body.isConnected && inspectorDom.body.parentElement) inspectorDom.body.after(geoInspector.body);
     // The selection alone, never the mode, the layer or the tool (the Forge's owner (crispy, OT.R112), 2026-12-04: "the inspector should not
@@ -3745,7 +3750,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       applyView();                                             // the Wireframe: the faces' edges in the mode, the triangles out of it
     },
     // A Build: the hull the placements rest on too (Place, the gizmo's snap), not only the collision view.
-    onBuilt: () => { refreshPlacementGround(); scheduleHull(); },
+    // The collision view made again only while something shows it (performance, 2026-12-05: every edit's Build rebuilt
+    // it, hidden); hidden, the stale one let go, and `applyView` makes it afresh when Draw's Collision comes on.
+    onBuilt: () => {
+      refreshPlacementGround();
+      if (hullWanted() || geometry?.collisionPolys()) scheduleHull();
+      else if (hullView) { if (hullTimer) { clearTimeout(hullTimer); hullTimer = null; } scene.remove(hullView.group); hullView.dispose(); hullView = null; }
+    },
     // A drag's collision drawn as it goes (the Forge's owner (crispy, OT.R112), 2026-11-15: "see the colors move as i edit the geometry"): at once,
     // the placed pieces' composed over it as the view has them; the drag over, the edit's own rebuild draws it.
     onCollisionPreview: (ground) => {
@@ -5162,13 +5173,20 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /** Whether a placement is out of the editor's view: quick-hidden (it or one above it), or its node off (`inactiveOf`). */
   const outOfView = (r: Object3D): boolean => inactiveOf(r) || editorHiddenNow(r);
   /** Each placement drawn or not by the editor's hiding (`editorHidden`), its billboard with it. */
-  let editorHiddenKey = '';
+  /** Each placement's shown state as last applied, in `roots` order (a frame's compare; it was a string of them a frame). */
+  const editorShownWas: boolean[] = [];
   const applyEditorHidden = (): void => {
-    for (const r of roots) r.visible = !outOfView(r) && !(userPropsOff && r.userData['forgePiece']);
-    const key = roots.map((r) => (r.visible ? '1' : '0')).join('');
+    let changed = roots.length !== editorShownWas.length;
+    editorShownWas.length = roots.length;
+    for (let i = 0; i < roots.length; i++) {
+      const r = roots[i]!;
+      const shown = !outOfView(r) && !(userPropsOff && r.userData['forgePiece']);
+      r.visible = shown;
+      if (editorShownWas[i] !== shown) { editorShownWas[i] = shown; changed = true; }
+    }
     // The user billboards rebuilt without them: flagged, not by emptying `userMarksOf` -- with every placement deleted
     // that matched the empty `roots`, so the last ones' marks stayed drawn.
-    if (key !== editorHiddenKey) { editorHiddenKey = key; userMarksStale = true; drawQuickHideNotice(); }
+    if (changed) { userMarksStale = true; drawQuickHideNotice(); }
   };
   /**
    * The quick hide's map props and map data (`./quickHide`; the owner, 2026-11-24: H, Shift+H, U, "editor only(temp)"):
@@ -7870,6 +7888,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   switchLinks.userData['forgeGuideKind'] = 'userSwitches';
   scene.add(switchLinks);
   let switchLinksKey = '';
+  /** The link lines' and the reach's numbers as last drawn (`syncSwitchLinks`). */
+  let switchLinksPts: number[] = [];
+  let switchPropReachSegs: number[] = [];
+  const sameNumbers = (a: readonly number[], b: readonly number[]): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
   /**
    * A switch on a prop's reach (the Forge's owner (crispy, OT.R112), 2026-11-14: "why do custom switches not draw the blue gizmo like the other
    * switches"): its reach and height reach round the prop's middle, drawn as `addSwitchGuide` draws a switch's own --
@@ -7926,16 +7948,18 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       }
       for (const end of ends) pts.push(r.position.x, r.position.y + SWITCH_LINK_LIFT, r.position.z, end[0]!, end[1]!, end[2]!);
     }
-    const key = pts.map((v) => v.toFixed(1)).join(',');
-    if (key !== switchLinksKey) {
-      switchLinksKey = key;
+    // Compared number for number with the lines as drawn (it was every number made a string, every frame); a key of ''
+    // still asks for a redraw.
+    if (switchLinksKey === '' || !sameNumbers(pts, switchLinksPts)) {
+      switchLinksKey = 'drawn';
+      switchLinksPts = pts;
       switchLinks.geometry.setAttribute('position', new BufferAttribute(new Float32Array(pts), 3));
       switchLinks.geometry.computeBoundingSphere();
     }
     switchLinks.visible = pts.length > 0 && view.spawns && !playing && guideShown('userSwitches');
-    const reachKey = reachSegs.map((v) => v.toFixed(1)).join(',');
-    if (reachKey !== switchPropReachKey) {
-      switchPropReachKey = reachKey;
+    if (switchPropReachKey === '' || !sameNumbers(reachSegs, switchPropReachSegs)) {
+      switchPropReachKey = 'drawn';
+      switchPropReachSegs = reachSegs;
       if (switchPropReach) { scene.remove(switchPropReach); disposeGuide(switchPropReach); switchPropReach = null; }
       if (reachSegs.length) { switchPropReach = guideIn(reachSegs, reachTris, null, SWITCH_REACH_COLOUR, 'userSwitches'); scene.add(switchPropReach); }
     }
@@ -12757,17 +12781,19 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     refreshBox();
   };
   /** A spawn begun at `ndc` (its object made, then seated there); false: refused (Play, a held layout, a tool its game type does not play). */
+  /** An object its game type does not play (`refreshModeTools`): its refusal's words (said), else null. */
+  const spawnRefusal = (what: SpawnWhat): string | null => {
+    if (!('kind' in what)) return null;
+    const b = modeBtns[what.kind];
+    if (!(b.disabled && b.dataset['forgeModeOff'] === 'true')) return null;
+    const types = MODE_TOOL_TYPES[what.kind];
+    const why = types ? modeToolWhy(types) : 'This object is off for this game type';
+    notifier.refused(why);
+    return why;
+  };
   const dropStart = (what: SpawnWhat, ndc: Vector2): boolean => {
     if (spawnDrop || playing || editsLocked() || refuseEdit()) return false;
-    if ('kind' in what) {
-      // An object its game type does not play (`refreshModeTools`): refused, and said.
-      const b = modeBtns[what.kind];
-      if (b.disabled && b.dataset['forgeModeOff'] === 'true') {
-        const types = MODE_TOOL_TYPES[what.kind];
-        notifier.refused(types ? modeToolWhy(types) : 'This object is off for this game type');
-        return false;
-      }
-    }
+    if (spawnRefusal(what)) return false;
     const d: Drop = { what, s: null, before: selectionIds(), ndc: ndc.clone(), seated: false, done: null };
     spawnDrop = d;
     void makeSpawn(what).then((s) => {
@@ -12806,6 +12832,71 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   /** A prop tile's click (the pad's pick, the agent's choose): the prop spawned at the view's centre, selected. */
   const placePropAtCentre = (asset: string): void => spawnAtCentre({ prop: asset });
+  /**
+   * A browser adaptation (FG.R2; an agent instrument, `asset.place`): an asset browser tile's asset placed at the world
+   * point `at` facing `yaw` -- the same spawn a drop makes (`makeSpawn`), refused as a drop is (`spawnRefusal`), seated on
+   * `at` as the drop seats it and kept as the drop keeps it (one person-shaped edit, selected). `tab` 'ladder' takes the
+   * Ladder tab's prop as a ladder, as that tab's tile does.
+   */
+  const agentPlaceAsset = async (asset: string, at: readonly [number, number, number], yaw: number, tab?: string): Promise<{ said: string }> => {
+    if (playing || editsLocked() || spawnDrop) throw new ForgeAgentError('BLOCKED', 'Placing waits while Play, a lobby hold or a drag is under way');
+    if (refuseEdit()) throw new ForgeAgentError('BLOCKED', 'The editor refused the edit (a held layout)');
+    const what: SpawnWhat = tab === 'ladder' ? ((objectChoice.ladder = asset), { kind: 'ladder' })
+      : parseObjectAsset(asset) ? spawnOfAsset(asset) : { prop: asset };
+    const why = spawnRefusal(what);
+    if (why) throw new ForgeAgentError('REFUSED', why);
+    const before = selectionIds();
+    const s = await makeSpawn(what);
+    if (!s) throw new ForgeAgentError('REFUSED', status.textContent || `${asset} could not be made here`);
+    addRoot(s.r);
+    if (!s.fixed) { seatOn(s.r, new Vector3(at[0], at[1], at[2])); s.r.rotation.y = yaw; s.r.updateMatrixWorld(true); }
+    refreshBox();
+    let said = '';
+    const kept = personEdit(s.record, s.payload, (step) => { s.commit?.(); select(s.r); said = s.said(); say(said); edit(before, step); }, true);
+    if (!kept) { removeRoot(s.r); refreshBox(); throw new ForgeAgentError('REFUSED', status.textContent || 'The edit was refused'); }
+    return { said };
+  };
+  /**
+   * A browser adaptation (an agent instrument, `editor.mode`): the mode picker's choice (`editModeSel`'s change: Object,
+   * Geometry, AI Navigation) made, then Geometry mode's layer (Geometry, Collision, Texture, Vertex Paint) as its picker sets it.
+   */
+  const agentEditMode = (mode: 'object' | 'geometry' | 'navigation', layer?: 'geometry' | 'collision' | 'texture' | 'vertex'): { mode: string; layer: string | null } => {
+    if (playing || match) throw new ForgeAgentError('PLAYING', 'Stop Play before changing modes');
+    const to = mode === 'geometry' ? 'modelling' : mode;
+    if (to !== 'navigation') setNavigation(false);
+    geometry?.setActive(to === 'modelling');
+    if (to === 'navigation') setNavigation(true);
+    if (to === 'modelling' && !geometry?.isActive()) throw new ForgeAgentError('REFUSED', status.textContent || 'Geometry mode would not open on this base');
+    if (layer) {
+      if (to !== 'modelling') throw new ForgeAgentError('INVALID_ARGUMENT', 'A layer is Geometry mode\'s: mode "geometry"');
+      geometry!.setLayer(layer);
+    }
+    editModeSel.value = editModePicked();
+    const now = editModeNow();
+    return { mode: now === 'object' || now === 'navigation' ? now : 'geometry', layer: now === 'object' || now === 'navigation' ? null : now === 'modelling' ? 'geometry' : now };
+  };
+  /**
+   * A browser adaptation (an agent instrument, `editor.command`): command `id` of the shortcut list run as a press of its
+   * key runs it -- every handler that answers a key (the page's, Geometry mode's, a running tool's) hears it, in that
+   * order, whatever key it is bound to (`./shortcuts` `commandKeyEvent`). Handled when one of them took it.
+   */
+  const agentCommand = (id: string): { id: string; handled: boolean } => {
+    const cmd = shortcutCommand(id);
+    if (!cmd) throw new ForgeAgentError('NOT_FOUND', `No command ${id} (editor.commands lists them)`);
+    const e = commandKeyEvent(id);
+    doc.body.dispatchEvent(e);
+    return { id, handled: e.defaultPrevented };
+  };
+  /** The asset browser tab's tiles as an agent reads them: read again until its map's lists are (null while they read). */
+  const agentTiles = async (tab: ObjectTab): Promise<{ id: string; name: string; meta: string }[]> => {
+    for (let tries = 0; tries < AGENT_TILES_TRIES; tries++) {
+      const got = tab === 'props' ? entriesOfPalette.map((e) => ({ id: e.asset, name: e.model, meta: `placed ${e.placed}` }))
+        : tab === 'characters' ? [] : objectTiles(tab);
+      if (got) return got;
+      await new Promise((r) => setTimeout(r, AGENT_TILES_WAIT_MS));
+    }
+    throw new ForgeAgentError('NOT_READY', `The ${tab} tab's list is still reading: retry`);
+  };
   /** An asset's object (or a prop) as a spawn: an object tile's choice taken up (`objectChoice`), the ladders' tab's prop a ladder. */
   const spawnOfAsset = (asset: string): SpawnWhat => {
     const o = parseObjectAsset(asset);
@@ -13062,6 +13153,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   ambientGuides.userData['forgeGuideKind'] = 'userEmitters';
   scene.add(ambientGuides);
   let ambientGuideKey = '';
+  /** The guide's points as last drawn (`syncAmbientGuides`). */
+  let ambientGuidePts: number[] = [];
   /**
    * Taken out (the Forge's owner (crispy, OT.R112), 2026-11-13: "remove the sphere gizmo from effects ... it clogs up the viewport"): no effect
    * draws its hearing; the switch kept off so a guide drawn before stays unseen. The drawing below is kept for a return.
@@ -13080,9 +13173,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (max > 0) pts.push(...sphereSegments(at, max, 3, 6, 48));
       if (min > 0 && min < max) pts.push(...bombSiteShapes(at, min, -1).segments);
     }
-    const key = pts.length ? `${pts.length}:${pts[0]!.toFixed(1)}:${pts[pts.length - 1]!.toFixed(1)}` : '';
-    if (key !== ambientGuideKey) {
-      ambientGuideKey = key;
+    // Every number compared (it was the count and the first and last alone, so a guide moved in the middle stayed where it
+    // was drawn); `ambientGuideKey` '' still asks for a redraw.
+    const same = ambientGuideKey !== '' && pts.length === ambientGuidePts.length && pts.every((v, i) => v === ambientGuidePts[i]);
+    if (!same) {
+      ambientGuideKey = 'drawn';
+      ambientGuidePts = pts;
       ambientGuides.geometry.setAttribute('position', new BufferAttribute(new Float32Array(pts), 3));
       ambientGuides.geometry.computeBoundingSphere();
     }
@@ -18986,6 +19082,56 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     clipboard: () => clipboard,
     queryAssets: (query, cursor) => creatorCatalogue.queryCreatorAssets(query, cursor),
     checkPlacement: (ref, transform) => creatorCatalogue.checkPlacement(ref, transform),
+    // A browser adaptation (FG.R2): the editor's modes, commands and asset placing as the agent drives them (`./agent/editorOps`).
+    editorOps: () => ({
+      mode: agentEditMode, command: agentCommand, tiles: agentTiles, paletteMap: () => paletteStem(), place: agentPlaceAsset,
+      pointer: () => ({
+        input,
+        project: (p) => {
+          const v = new Vector3(p[0], p[1], p[2]).project(fly.viewportCamera());
+          if (v.z < -1 || v.z > 1 || Math.abs(v.x) > 1 || Math.abs(v.y) > 1) return null;
+          const r = input.getBoundingClientRect();
+          return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
+        },
+        frame: () => new Promise<void>((res) => { requestAnimationFrame(() => res()); }),
+      }),
+      controlRoots: () => ({ toolbar: top, tools: toolsRow, palette: toolsPalette, panel: toolDock.root }),
+      where: () => {
+        const now = editModeNow();
+        return now === 'object' || now === 'navigation' ? { mode: now, layer: null } : { mode: 'geometry', layer: now === 'modelling' ? 'geometry' : now };
+      },
+    }),
+    // A browser adaptation (FG.R2): Geometry mode as the agent drives it -- the editor's own buttons (`./agent/geometry`).
+    geometry: () => {
+      const g = geometry;
+      if (!g) return null;
+      return {
+        state: () => g.agentState(), mesh: (id) => g.agentMesh(id),
+        setMode: (on, layer) => { const out = g.agentSetMode(on, layer); editModeSel.value = editModePicked(); return out; },
+        create: (shape, from, to, y, height, settings) => g.agentCreate(shape, from, to, y, height, settings),
+        select: (mode, picks) => g.agentSelect(mode, picks), tool: (tool, settings) => g.agentTool(tool, settings),
+        move: (delta) => g.agentMove(delta), transform: (part, value) => g.agentTransform(part, value),
+        // The Textures tab's own catalog (`archives.textureCatalog`), kept as the tab keeps it.
+        textures: async (map) => {
+          const stem = map ?? textureHome();
+          if (!stem || absent.has(stem)) throw new ForgeAgentError('NOT_FOUND', `No map ${stem || '(none: open a base)'} to read textures from`);
+          const kept = textureCatalogs.get(stem);
+          const got: TextureCatalogEntry[] = kept ?? (await archives.textureCatalog(stem)) ?? [];
+          textureCatalogs.set(stem, got);
+          textureCatalogAsked.add(stem);
+          return { map: stem, items: got.map((e) => ({ asset: textureAssetId(stem, e.name), name: e.name, library: e.library, scope: e.scope, kind: e.kind,
+            ...(e.width ? { width: e.width } : {}), ...(e.height ? { height: e.height } : {}) })) };
+        },
+        // As the Textures tab's choice: lent to this map where it is another's (`lendTexture`), then laid on the selection.
+        texture: async (asset) => {
+          const name = await lendTexture(asset, true);
+          if (!name) throw new ForgeAgentError('NOT_FOUND', `${asset} would not read (forge.textures lists a map's textures)`);
+          const out = g.agentTexture(name);
+          drawAssets();
+          return out;
+        },
+      };
+    },
     // AX-17 (a browser adaptation): forge.probe reads the placement check's own grid and the pieces' bounds, by ref.
     probeWorld: () => {
       refreshPlacementGround();
@@ -19368,7 +19514,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const g = c.getContext('2d');
     g?.setTransform(1, 0, 0, -1, 0, c.height);
     g?.drawImage(raw, 0, 0);
-    return c.toDataURL();
+    // Encoded off the page's thread (performance, 2026-12-05: `toDataURL`'s PNG encode held the page 90-120 ms as the
+    // Textures dock opened): a blob's address, an image's `src` as the data URL was. `toDataURL` where `toBlob` is not.
+    if (typeof c.toBlob !== 'function' || typeof URL.createObjectURL !== 'function') return c.toDataURL();
+    const blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, 'image/png'));
+    return blob ? URL.createObjectURL(blob) : c.toDataURL();
   };
   const assetThumbnailQueue: string[] = [];
   const assetThumbnailQueued = new Set<string>();

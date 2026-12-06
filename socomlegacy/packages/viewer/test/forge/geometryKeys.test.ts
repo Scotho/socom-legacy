@@ -21,7 +21,7 @@ describe('the keys in Geometry mode', () => {
     for (const code of ['KeyD', 'KeyC', 'KeyV', 'KeyX']) expect(forgeKeyAction(key(code, { ctrlKey: true }), on), code).toBeNull();
   });
 
-  it('the General commands stay the page\'s: undo, redo, saves, the gizmo, the docks; Shift+A frames', () => {
+  it('the General commands stay the page\'s: undo, redo, saves, the gizmo, the docks', () => {
     const on = geo('geo:object');
     expect(forgeKeyAction(key('KeyZ', { ctrlKey: true }), on)).toBe('undo');
     expect(forgeKeyAction(key('KeyY', { ctrlKey: true }), on)).toBe('redo');
@@ -29,8 +29,33 @@ describe('the keys in Geometry mode', () => {
     for (const [code, a] of [['KeyW', 'translate'], ['KeyE', 'rotate'], ['KeyR', 'scale'], ['KeyQ', 'space'], ['KeyH', 'hide'], ['KeyU', 'unhideAll']] as const) {
       expect(forgeKeyAction(key(code), on), code).toBe(a);
     }
-    expect(forgeKeyAction(key('KeyA', { shiftKey: true }), on)).toBe('frame');
     expect(forgeKeyAction(key('KeyH', { shiftKey: true }), on), 'the quick hide works in Geometry mode too').toBe('hideOthers');
+  });
+
+  it('while the camera flies (RMB held), no Ctrl+ or Shift+ command runs but undo and redo', () => {
+    // The Forge's owner (crispy, OT.R112), 2026-12-05: "when I am in rmb(flying), disable all the ctrl + key and shift + key commands that do
+    // any sort of selection or anything like that. they conflict" -- Shift is the fly boost, held under the fly keys.
+    for (const s of [geo('geo:object'), geo('geo:face'), state]) {
+      const flying = { ...s, navigating: true };
+      for (const [code, mods] of [['KeyH', { shiftKey: true }], ['KeyG', { shiftKey: true }], ['KeyA', { ctrlKey: true }], ['KeyS', { ctrlKey: true }],
+        ['KeyO', { ctrlKey: true }], ['KeyI', { ctrlKey: true }], ['KeyD', { ctrlKey: true }]] as const) {
+        expect(forgeKeyAction(key(code, mods), flying), `${JSON.stringify(mods)} ${code}`).toBeNull();
+      }
+      expect(forgeKeyAction(key('KeyZ', { ctrlKey: true }), flying)).toBe('undo');
+      expect(forgeKeyAction(key('KeyY', { ctrlKey: true }), flying)).toBe('redo');
+      expect(forgeKeyAction(key('KeyZ', { ctrlKey: true, shiftKey: true }), flying)).toBe('redo');
+    }
+    expect(forgeKeyAction(key('KeyH', { shiftKey: true }), state), 'not flying: Shift+H isolates as ever').toBe('hideOthers');
+    expect(forgeKeyAction(key('KeyS', { ctrlKey: true }), state), 'not flying: Ctrl+S as ever').toBe('saves');
+  });
+
+  it('Shift+A frames nothing, flying or not, in Geometry mode and out of it', () => {
+    // The Forge's owner (crispy, OT.R112), 2026-12-05: "when I press shift then a it resets my camera ... shift + a when something is
+    // selected ... just remove shift a as a map frame command" -- Shift is the fly boost and A the strafe.
+    for (const s of [geo('geo:object'), geo('geo:face'), state]) {
+      expect(forgeKeyAction(key('KeyA', { shiftKey: true }), { ...s, navigating: true })).toBeNull();
+      expect(forgeKeyAction(key('KeyA', { shiftKey: true }), s)).toBeNull();
+    }
   });
 
   it('V, P, M and F are Geometry mode\'s where it has them (Connect, Fill Hole, Merge, Quick Bevel / Flip)', () => {

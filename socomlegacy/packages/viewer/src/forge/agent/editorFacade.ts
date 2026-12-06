@@ -19,6 +19,8 @@ import type { BombMarkerKind } from '../pieces';
 import { GRID_STEP_LADDER, onLadder, pastedPlaces, TURN_STEP_LADDER } from '../placement';
 import { recordOfLayout } from '../record';
 import { probeForge, type ForgeProbeWorld } from './probe';
+import { AGENT_GEOMETRY_OPERATIONS, runAgentGeometry, type ForgeAgentGeometry } from './geometry';
+import { AGENT_EDITOR_OPERATIONS, AGENT_EDITOR_READS, runAgentEditorOp, type ForgeAgentEditorOps } from './editorOps';
 import {
   checkForgeRecord, checkForgeRules, exportRulesPack, FORGE_AUTHORING_SCHEMA, FORGE_AUTHORING_VERSION, forgeModeList, importRulesPack, layoutOfAuthoring,
   parseForgeLayout, RulesPackError, sealForgeRules, spawnerSources, type ForgeLayout, type RulesPackFile,
@@ -175,6 +177,13 @@ export interface ForgeAgentEditor {
    * bounds by ref and a hull owner's ref -- for `world.probe` (`./probe`). Absent, `world.probe` refuses UNSUPPORTED.
    */
   probeWorld?(): Omit<ForgeProbeWorld, 'gridStep'>;
+  /**
+   * A browser adaptation (FG.R2): Geometry mode's editor as the agent drives it (`./geometry`), or null before the page has
+   * one. Absent, the geometry operations refuse UNSUPPORTED.
+   */
+  geometry?(): ForgeAgentGeometry | null;
+  /** A browser adaptation (FG.R2): the editor's modes, commands and asset placing as the agent drives them (`./editorOps`). */
+  editorOps?(): ForgeAgentEditorOps | null;
   starterContext(guard: () => void): Promise<StarterContext>;
   missingPacks(): PackRef[];
   missingPacksWords(what: string, packs: readonly PackRef[]): string;
@@ -445,6 +454,21 @@ export function createForgeEditorFacade(editor: ForgeAgentEditor): ForgeEditorFa
       if (!editor.probeWorld) throw new ForgeAgentError('UNSUPPORTED', 'The probe is not available on this page');
       const probeWorld = editor.probeWorld;
       return immediate(() => probeForge({ ...probeWorld(), gridStep: editor.gridStep() }, args, agentLayoutRevision()));
+    }
+    // A browser adaptation (FG.R2): Geometry mode's read and edits, each the person's own button (`./geometry`); an edit one
+    // step of the page's history, the layout revision advanced as a person's edit advances it.
+    if ((AGENT_EDITOR_OPERATIONS as readonly string[]).includes(operation)) {
+      const ops = editor.editorOps?.() ?? null;
+      if (!ops) throw new ForgeAgentError('UNSUPPORTED', 'The editor operations are not available on this page');
+      if (AGENT_EDITOR_READS.includes(operation)) return immediate(() => runAgentEditorOp(ops, operation, args));
+      return immediate(async () => { const out = await runAgentEditorOp(ops, operation, args); revisions.changed(); return out; });
+    }
+    if ((AGENT_GEOMETRY_OPERATIONS as readonly string[]).includes(operation)) {
+      const g = editor.geometry?.() ?? null;
+      if (!g) throw new ForgeAgentError('UNSUPPORTED', 'Geometry mode is not available on this page');
+      if (operation === 'geometry.read') return noop(runAgentGeometry(g, operation, args));
+      if (operation === 'geometry.textures') return immediate(() => runAgentGeometry(g, operation, args));
+      return immediate(async () => { const out = await runAgentGeometry(g, operation, args); revisions.changed(); return out; });
     }
     if (operation === 'issues.read') return noop({ issues: revisions.issues?.issues ?? [], notes: revisions.issues?.notes ?? [] });
     if (operation === 'saves.list') return noop(editor.named().map(({ id, name, savedAt, record }) => ({ id, name, savedAt, record })));

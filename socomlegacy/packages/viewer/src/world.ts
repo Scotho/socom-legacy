@@ -516,9 +516,116 @@ export interface BuildWorldOptions {
    * game's alone, with nothing of it compiled in; `setUnlit` still unbakes the colours there, unshaded.
    */
   editorLight?: boolean;
+  /**
+   * The textures the view makes, kept by their owner across builds (`TextureStore`; the Forge's geometry editor, which
+   * builds its view again on every edit): the same texture for the same image, mip chain and sampler, so an edit uploads
+   * no texture again. The view never disposes a texture of the store's.
+   */
+  textureStore?: TextureStore;
+  /**
+   * The world draws' geometry kept by their owner across builds (`GeometryStore`; the Forge's geometry editor): a draw
+   * handed to a build again -- the same `LoadedMesh`, which the editor's compile keeps for a draw an edit left alone --
+   * draws from the geometry already on the GPU. The view never disposes a geometry of the store's.
+   */
+  geometryStore?: GeometryStore;
+}
+
+/**
+ * The world draws' geometry of a run of views of one map, kept between them (a browser adaptation, performance,
+ * 2026-12-05: every edit made and uploaded a buffer for each of a map's draws -- 987 on M72 -- though it changed one or
+ * two). Each colour buffer remembers the light it was baked under (`bakedUnder`), so a view lighting it the same way
+ * writes nothing. A build `begin`s, takes what it reuses and keeps what it makes; once the views before it are gone,
+ * `prune` disposes what that build did not use.
+ */
+export class GeometryStore {
+  private byPart = new Map<LoadedMesh, BufferGeometry>();
+  private used = new Set<LoadedMesh>();
+  private readonly all = new Set<BufferGeometry>();
+  begin(): void { this.used = new Set(); }
+  take(part: LoadedMesh): BufferGeometry | undefined {
+    const g = this.byPart.get(part);
+    if (g) this.used.add(part);
+    return g;
+  }
+  keep(part: LoadedMesh, g: BufferGeometry): void {
+    const was = this.byPart.get(part);
+    if (was && was !== g) { this.all.delete(was); was.dispose(); }
+    this.byPart.set(part, g);
+    this.all.add(g);
+    this.used.add(part);
+  }
+  owns(g: BufferGeometry): boolean { return this.all.has(g); }
+  /**
+   * The geometry holding any of `attributes` never handed out again (the editor's live drag wrote into it: its numbers
+   * may no longer be its draw's); still owned, so the view drawing it keeps it, and disposed at the next `prune`.
+   */
+  forgetUsing(attributes: ReadonlySet<object>): void {
+    if (!attributes.size) return;
+    for (const [part, g] of this.byPart) {
+      const hit = Object.values(g.attributes).some((a) => attributes.has(a) || attributes.has((a as { data?: object }).data ?? a));
+      if (hit) { this.byPart.delete(part); this.dropped.add(g); }
+    }
+  }
+  private readonly dropped = new Set<BufferGeometry>();
+  /** Every geometry the last build did not use, disposed: call once no view drawing from them is left. */
+  prune(): void {
+    for (const [part, g] of this.byPart) if (!this.used.has(part)) { this.byPart.delete(part); this.all.delete(g); g.dispose(); }
+    for (const g of this.dropped) { this.all.delete(g); g.dispose(); }
+    this.dropped.clear();
+  }
+  dispose(): void {
+    for (const g of this.all) g.dispose();
+    this.all.clear();
+    this.byPart.clear();
+    this.used.clear();
+    this.dropped.clear();
+  }
+}
+
+/** The light a kept colour buffer was baked under (`GeometryStore`): unbaked at a level, or lit by a rig, everywhere or not. */
+const bakedUnder = new WeakMap<object, string>();
+const rigIds = new WeakMap<object, number>();
+let nextRigId = 1;
+function rigIdOf(rig: unknown): number {
+  if (!rig || typeof rig !== 'object') return 0;
+  let id = rigIds.get(rig);
+  if (!id) { id = nextRigId++; rigIds.set(rig, id); }
+  return id;
+}
+
+/**
+ * The textures of a run of views of one map, kept between them (a browser adaptation, performance, 2026-12-05: the
+ * Forge's geometry editor built its view again on every edit, every texture of the map made and uploaded again with it
+ * -- most of an edit's time on the largest maps). `make` is `makeTexture`, answered from the store when the same image,
+ * disc mips and sampler were made before; the owner disposes them (`dispose`) when it is done with the map.
+ */
+export class TextureStore {
+  private byImage = new WeakMap<object, Map<string, DataTexture>>();
+  private mipIds = new WeakMap<object, number>();
+  private nextMip = 1;
+  private readonly all = new Set<DataTexture>();
+  make(rgba: Rgba, spec: MaterialSpec, discMips?: readonly Rgba[]): DataTexture {
+    let mip = 0;
+    if (discMips) { mip = this.mipIds.get(discMips) ?? 0; if (!mip) { mip = this.nextMip++; this.mipIds.set(discMips, mip); } }
+    const key = `${spec.bilinear ? 1 : 0}${spec.mipmaps ? 1 : 0}${spec.wrapS}${spec.wrapT}|${mip}`;
+    let byKey = this.byImage.get(rgba);
+    if (!byKey) { byKey = new Map(); this.byImage.set(rgba, byKey); }
+    let t = byKey.get(key);
+    if (!t) { t = makeTexture(rgba, spec, discMips); byKey.set(key, t); this.all.add(t); }
+    return t;
+  }
+  owns(t: Texture): boolean { return this.all.has(t as DataTexture); }
+  dispose(): void {
+    for (const t of this.all) t.dispose();
+    this.all.clear();
+    this.byImage = new WeakMap();
+  }
 }
 
 export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): WorldView {
+  /** A texture as the view makes it: the store's when it has one (`BuildWorldOptions.textureStore`). */
+  const newTexture = (rgba: Rgba, spec: MaterialSpec, discMips?: readonly Rgba[]): DataTexture =>
+    options.textureStore ? options.textureStore.make(rgba, spec, discMips) : makeTexture(rgba, spec, discMips);
   const group = new Group();
   group.name = `${map.archive} worldmodel`;
   group.position.set(map.origin[0], map.origin[1], map.origin[2]);
@@ -676,11 +783,38 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
   // Every drawn part beside the buffer its lit colours go into, so a rig change can rewrite them in place (a packed
   // attribute, or CPS H12's interleaved colour slots: `colourSlotsOf`).
   const lit: { part: Lightable; attribute: BufferAttribute | InterleavedBufferAttribute }[] = [];
-  const relight = (part: Lightable, attribute: BufferAttribute | InterleavedBufferAttribute): void => {
+  /** The light the view bakes colours under now (`bakedUnder`'s words). */
+  const bakeState = (): string => (unlitOn ? `u${unbakedLevel()}` : `l${rigIdOf(lighting.rig)}${lighting.rigEverywhere ? 'e' : ''}`);
+  /**
+   * A draw's colours baked again under the view's light. With a geometry store (the editor's views), a buffer already
+   * baked under it is left as it is -- the same numbers, no upload; `force` (a draw's colours themselves changed:
+   * `recolour`) writes regardless.
+   */
+  const relight = (part: Lightable, attribute: BufferAttribute | InterleavedBufferAttribute, force = false): void => {
+    const store = !!options.geometryStore;
+    const state = store ? bakeState() : '';
+    if (store && !force && bakedUnder.get(attribute) === state) return;
     const slots = colourSlotsOf(attribute);
     if (unlitOn) applyUnbaked(part, slots.array, slots.stride, slots.offset, unbakedLevel());
     else applyLighting(part, lighting, slots.array, slots.stride, slots.offset);
     attribute.needsUpdate = true;
+    if (store) bakedUnder.set(attribute, state);
+  };
+  /** Kept colour buffers taken from the store, baked again (if need be) under this view's light before its first frame. */
+  const unsettled: { part: Lightable; attribute: BufferAttribute | InterleavedBufferAttribute }[] = [];
+  /** A world draw's geometry: the store's, kept from an earlier view, else made (and kept). */
+  const worldGeometry = (part: LoadedMesh): BufferGeometry => {
+    const store = options.geometryStore;
+    const kept = store?.take(part);
+    if (kept) {
+      const attribute = kept.getAttribute('color') as BufferAttribute | InterleavedBufferAttribute;
+      lit.push({ part, attribute });
+      unsettled.push({ part, attribute });
+      return kept;
+    }
+    const g = geometryOf(part, lighting, lit, unlitOn ? unbakedLevel() : null);
+    if (store) { bakedUnder.set(g.getAttribute('color'), bakeState()); store.keep(part, g); }
+    return g;
   };
   /** How many drawn objects have no texture: the number the status line reports. */
   let untexturedDraws = 0;
@@ -900,7 +1034,7 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
     const spec = materialSpec(flags, fog, blendGraded, cull, undefined, vertexAlpha);
     let texture = name === null ? undefined : textures.get(name);
     if (!texture && name !== null && rgba) {
-      texture = makeTexture(rgba, spec, map.textureMips?.[name]);
+      texture = newTexture(rgba, spec, map.textureMips?.[name]);
       textures.set(name, texture);
     }
     // Backface culling is the visual's own flag on the disc (`VISUAL_FLAG_CULL`, `@s2u/scene`).
@@ -1055,7 +1189,7 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
     if (!texture) {
       // A detail texture's own `CLAMP_1` is REPEAT on both axes on all 65 detail records whose texture is
       // on the disc; 62 of them ask `TEX1` for the mipmaps the minification at `uv` times needs.
-      texture = makeTexture(rgba, { ...materialSpec(map.textureFlags[spec.texture], fog, true, false), wrapS: 'repeat', wrapT: 'repeat' },
+      texture = newTexture(rgba, { ...materialSpec(map.textureFlags[spec.texture], fog, true, false), wrapS: 'repeat', wrapT: 'repeat' },
         map.textureMips?.[spec.texture]);
       textures.set(spec.texture, texture);
     }
@@ -1109,7 +1243,7 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
     if (!m || !rgba) return null;
     let texture = textures.get(m.texture);
     if (!texture) {
-      texture = makeTexture(rgba, materialSpec(map.textureFlags[m.texture], fog, true, false), map.textureMips?.[m.texture]);
+      texture = newTexture(rgba, materialSpec(map.textureFlags[m.texture], fog, true, false), map.textureMips?.[m.texture]);
       textures.set(m.texture, texture);
     }
     const V = positionWorld.sub(cameraPosition);
@@ -1298,7 +1432,7 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
   /** LATER 951: the world chunks of a translated node (`LoadedMesh.movePath`), made movable once `movableMesh` stands. */
   const followedWorld: [string, Mesh][] = [];
   for (const part of map.world) {
-    const mesh = new Mesh(geometryOf(part, lighting, lit, unlitOn ? unbakedLevel() : null), materialFor(part.textureName, part.fog, 'mesh', part.cull, part.scroll, true, part.vertexAlpha === true, part.alphaPass === true, part.scrollPath ?? null));
+    const mesh = new Mesh(worldGeometry(part), materialFor(part.textureName, part.fog, 'mesh', part.cull, part.scroll, true, part.vertexAlpha === true, part.alphaPass === true, part.scrollPath ?? null));
     mesh.name = part.textureName ?? 'untextured';
     // LATER 782: the offset `setNodeUvOffset` writes, on the draw (unrendered evidence reads it here).
     if (part.scrollPath && (mesh.material as Basic).userData.uvOffset) mesh.userData.uvOffset = (mesh.material as Basic).userData.uvOffset;
@@ -1869,7 +2003,7 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
     },
     recolour: (parts) => {
       if (!parts.size) return;
-      for (const { part, attribute } of lit) if (parts.has(part as LoadedMesh)) relight(part, attribute);
+      for (const { part, attribute } of lit) if (parts.has(part as LoadedMesh)) relight(part, attribute, true);   // its colours changed
     },
     setUnlit: (on) => {
       if (on === unlitOn) return;
@@ -1889,6 +2023,8 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
       for (const { part, attribute } of lit) relight(part, attribute);
     },
     frame: (camera, dt, view = DEFAULT_RENDER_VIEW) => {
+      // Kept buffers baked under another view's light: baked under this one's before it draws (none written when the same).
+      if (unsettled.length) { for (const { part, attribute } of unsettled) relight(part, attribute); unsettled.length = 0; }
       const magnification = view.magnification > 0 ? view.magnification : 1;
       rangeSqScale.value = 1 / magnification;
       // The view range (`FUN_001f1470`): the fog's far and the far clip, each relative to its own base, every frame a
@@ -2123,7 +2259,7 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
         geometries.add(object.geometry as BufferGeometry);
         if (object instanceof InstancedMesh) object.dispose();
       }
-      for (const geometry of geometries) geometry.dispose();
+      for (const geometry of geometries) if (!options.geometryStore?.owns(geometry)) geometry.dispose();   // a store's its owner's
       group.clear();
       movable.length = 0;
       for (const { material } of built) material.dispose();
@@ -2135,7 +2271,7 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
       for (const { mesh } of envPasses) if (mesh instanceof InstancedMesh) mesh.dispose();
       for (const g of heldBuilt.values()) for (const child of g?.children ?? []) if (child instanceof Mesh) child.geometry.dispose();
       for (const g of Object.values(grenades)) for (const child of g.children) if (child instanceof Mesh) child.geometry.dispose();
-      for (const texture of textures.values()) texture.dispose();
+      for (const texture of textures.values()) if (!options.textureStore?.owns(texture)) texture.dispose();   // a store's its owner's
       releaseWorldInstancing();                          // IP5: the shared instance buffers let this world's meshes go
     },
   };

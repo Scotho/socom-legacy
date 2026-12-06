@@ -4,7 +4,7 @@ import {
 } from './editMesh';
 import { displacementGrid } from './displacement';
 import { Topo } from './topology';
-import { objectFaces, objectVerts, type GeoObject, type WorldGeometry } from './world';
+import { objectFaces, objectFacesIndex, objectVerts, type GeoObject, type WorldGeometry } from './world';
 
 /**
  * Selection in a level editor's four modes (a browser adaptation; the Forge's owner (crispy, OT.R112), 2026-11-14: "an object mode, point mode, edge
@@ -162,9 +162,15 @@ export function pick(world: WorldGeometry, sel: Selection, ray: Ray, tolerance: 
 }
 
 /** The points a selection moves in an object: an object's every point, a face's, an edge's two, a point itself. */
-export function selectionVerts(sel: Selection, object: GeoObject): Set<number> {
+export function selectionVerts(sel: Selection, object: GeoObject, facesOf?: (o: GeoObject) => number[]): Set<number> {
   const m = object.mesh;
-  if (sel.mode === 'object') return sel.objects.has(object.id) ? objectVerts(object) : new Set();
+  if (sel.mode === 'object') {
+    if (!sel.objects.has(object.id)) return new Set();
+    if (!facesOf) return objectVerts(object);
+    const out = new Set<number>();
+    for (const f of facesOf(object)) for (const c of m.faces[f]!.corners) out.add(m.cVert[c]!);
+    return out;
+  }
   const items = sel.items.get(object.id);
   if (!items) return new Set();
   if (sel.mode === 'point') return new Set([...items] as number[]);
@@ -198,7 +204,8 @@ export function convertSelection(world: WorldGeometry, sel: Selection, mode: Sel
 /** A selection's middle: where the gizmo stands. */
 export function selectionCentre(world: WorldGeometry, sel: Selection): Vec3 | null {
   let sum: Vec3 = [0, 0, 0], n = 0;
-  for (const object of world.objects) for (const v of selectionVerts(sel, object)) { sum = add(sum, vertPos(object.mesh, v)); n++; }
+  const facesOf = objectFacesIndex();                          // a world's objects share a mesh: its faces read once
+  for (const object of world.objects) for (const v of selectionVerts(sel, object, facesOf)) { sum = add(sum, vertPos(object.mesh, v)); n++; }
   return n ? scale(sum, 1 / n) : null;
 }
 
@@ -301,12 +308,36 @@ export class PickIndex {
   /** `skip`: an object left out besides a hidden one (the editor's quick hide: `./editor` `quickHidden`). */
   static build(world: WorldGeometry, skip?: (o: GeoObject) => boolean): PickIndex {
     const entries: { object: GeoObject; min: Vec3; max: Vec3; tris: Float32Array; faces: Int32Array }[] = [];
+    // Each mesh's live faces by group, read once (performance step 3, 2026-12-05): the disc's world is one mesh under
+    // many objects, and `objectFaces` read every face of it once for each object.
+    const buckets = new Map<GeoObject['mesh'], { all: number[]; byGroup: Map<number, number[]> }>();
+    const facesOf = (o: GeoObject): readonly number[] => {
+      let b = buckets.get(o.mesh);
+      if (!b) {
+        b = { all: [], byGroup: new Map() };
+        const fs = o.mesh.faces;
+        for (let i = 0; i < fs.length; i++) {
+          const f = fs[i];
+          if (!f) continue;
+          b.all.push(i);
+          if (f.group !== undefined) { const l = b.byGroup.get(f.group); if (l) l.push(i); else b.byGroup.set(f.group, [i]); }
+        }
+        buckets.set(o.mesh, b);
+      }
+      return o.group === undefined ? b.all : b.byGroup.get(o.group) ?? [];
+    };
     for (const object of world.objects) {
       if (object.hidden || skip?.(object)) continue;
       const m = object.mesh;
       const tris: number[] = [], faces: number[] = [];
-      for (const f of objectFaces(object)) {
+      for (const f of facesOf(object)) {
         const face = m.faces[f]!;
+        if (!face.disp && face.corners.length === 3) {
+          // A triangle as it stands (`triangulate`'s one triangle, 0 1 2), its points read straight off the mesh.
+          for (const c of face.corners) { const v = m.cVert[c]! * 3; tris.push(m.verts[v]!, m.verts[v + 1]!, m.verts[v + 2]!); }
+          faces.push(f);
+          continue;
+        }
         let list: Vec3[][];
         if (face.disp) {
           const g = displacementGrid(m, f);

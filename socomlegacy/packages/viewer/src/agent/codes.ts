@@ -88,6 +88,8 @@ export const AGENT_CODE_WORDS: Readonly<Record<string, string>> = Object.freeze(
   // AX-17: the agent's read-only spatial probe (forge.probe).
   PROBE_TOO_LARGE: 'The agent asked to probe too wide an area at once. It probes a smaller one.',
   NO_GROUND: 'This base has no ground to check yet. Open a map or a blank base.',
+  // Geometry mode's edits (a browser adaptation): refused while the mode is off.
+  GEOMETRY_OFF: 'Geometry mode is off. The agent turns it on first.',
   PLAYING: 'Stop Play before editing.',
   CANCELLED: 'The request was cancelled.',
   ABORTED: 'The request was stopped.',
