@@ -91,7 +91,7 @@ test('Frostfire flash: capture visible gameplay before, during and after the eff
     // (LATER 1357): WXO-OWNFRAG's crouched throw (`./roomOwnFrag`, from SELFKILL-CROUCH's crouch-and-settle), not a
     // self-kill -- crouched and settled BEFORE the Mark141 is selected, the spec's own look kept (this yaw, the set
     // pitch), a refusal facing 90 deg on; the flashbang must leave the hand (a ThrowInfo) before the white-out is awaited.
-    const { info: flashThrow } = await crouchedRoomThrow(page, `Frostfire ${yaw}`, { hold: 0.1, tries: 4,
+    const { info: flashThrow } = await crouchedRoomThrow(page, `Frostfire ${yaw}`, { hold: 0.167, tries: 4,   /* LATER 1302: 0.167 s keeps the old 0.1 s hold's power (0.271) past the two dead frames */
       select: async () => { expect(await page.evaluate(() => window.__viewer.selectItem('Mark141'))).toBe(true); } });
     expect(flashThrow).not.toBeNull();
     await expect.poll(() => page.evaluate(() => window.__viewer.whiteOut().level),

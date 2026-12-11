@@ -1,5 +1,5 @@
 import { GAMEPAD_BUTTON } from './pageMap';
-import { pressureKey } from './padIni';
+import { checkPrepared, pressureKey } from './padIni';
 import { BUTTONS, type Button, type Input, type ScriptEvent, ScriptError, isStickHalf } from './script';
 import { runTimeline, type RunTimelineOptions } from './timeline';
 
@@ -27,7 +27,9 @@ import { runTimeline, type RunTimelineOptions } from './timeline';
  * as the keyboard-bound PCSX2 [Pad1] has no half push but the prepared ones.
  *
  * Every live event is kept and written as `live.script` in the script grammar, timed from the session's zero, so a
- * player's session replays as an automated run.
+ * player's session on keys (--sticks digital) replays as an automated run; one that holds an analog stick push
+ * (--sticks xinput, `analogScale`) is refused by a --script replay (./padIni pressureKey: never rounded), and its
+ * header says so.
  */
 
 /** A chord's modifier: a PS2 button, or the pad's touchpad press (read from the pad, never a PS2 button). */
@@ -105,7 +107,12 @@ export class LivePadReader {
   private next = LivePadReader.HEADER_LINES + 1;
   private last = 0;
 
-  constructor(readonly chord: Chord = DEFAULT_CHORD, readonly layout: PadLayout = PAD_LAYOUTS.standard) {
+  /**
+   * `analogScale` (the owner, 2026-11-28: "i can't turn slowly"): each stick half is its axis times this scale -- PCSX2's
+   * [Pad1] AxisScale (./padIni AXIS_SCALE), so the page takes the push PCSX2 reads from the same pad -- in steps of
+   * 1/128 (a DualShock2 axis byte's half range), at most 1, followed while held. Absent: on or off at STICK_ON_AT.
+   */
+  constructor(readonly chord: Chord = DEFAULT_CHORD, readonly layout: PadLayout = PAD_LAYOUTS.standard, readonly opts: { analogScale?: number } = {}) {
     checkChord(chord);
   }
 
@@ -130,10 +137,15 @@ export class LivePadReader {
       }
       else emit(b, down(b) ? 1 : 0);
     }
+    const scale = this.opts.analogScale;
     for (const [half, axis, sign] of STICK) {
       if (!isStickHalf(half)) continue;
       const v = (pad.axes[axis] ?? 0) * sign;
-      emit(half, v >= STICK_ON_AT ? 1 : 0);
+      if (scale === undefined) { emit(half, v >= STICK_ON_AT ? 1 : 0); continue; }
+      const p = v > 0 ? Math.min(1, Math.round(v * scale * 128) / 128) : 0;
+      if ((this.held.get(half) ?? 0) === p) continue;
+      if (p === 0) this.held.delete(half); else this.held.set(half, p);
+      out.push({ t, input: half, pressure: p, line: this.next++ });
     }
     this.last = t;
     return out;
@@ -142,8 +154,10 @@ export class LivePadReader {
 
 /** A live session as a script: LivePadReader.HEADER_LINES comment lines, then one event per line. */
 export function liveScriptText(events: readonly ScriptEvent[], chord: Chord): string {
+  let replay = 'replay it with --script';
+  try { checkPrepared(events); } catch { replay = 'not replayable with --script: it holds an analog stick push no [Pad1] key plays, never rounded'; }
   const head = [
-    '# EPH live session: a person on one pad, recorded by the harness (replay it with --script).',
+    `# EPH live session: a person on one pad, recorded by the harness (${replay}).`,
     `# light Triangle chord: ${chord.modifier} held with ${chord.input} = ${chord.input} at ${chord.pressure}${chord.solo ? `; ${chord.modifier} alone (solo) = ${chord.input} at ${chord.pressure}` : ''}`,
     '# t_ms input pressure, from the session zero',
   ];
@@ -190,6 +204,8 @@ export interface LivePadSourceOptions {
   readonly wait?: () => Promise<void>;
   readonly chord?: Chord;
   readonly layout?: PadLayout;
+  /** The sticks read as analog values at this scale (LivePadReader's `analogScale`); absent, on or off. */
+  readonly analogScale?: number;
 }
 
 /** One physical pad, polled until stopped; every event it emits is kept in `recorded` for live.script. */
@@ -200,7 +216,7 @@ export class LivePadSource implements InputSource {
   private stopped = false;
 
   constructor(private readonly opts: LivePadSourceOptions) {
-    this.reader = new LivePadReader(opts.chord ?? DEFAULT_CHORD, opts.layout ?? PAD_LAYOUTS.standard);
+    this.reader = new LivePadReader(opts.chord ?? DEFAULT_CHORD, opts.layout ?? PAD_LAYOUTS.standard, opts.analogScale === undefined ? {} : { analogScale: opts.analogScale });
   }
 
   get chord(): Chord { return this.reader.chord; }

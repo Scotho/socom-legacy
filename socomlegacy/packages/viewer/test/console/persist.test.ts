@@ -5,7 +5,7 @@ import { bootConsole, type ConsolePage } from '../../src/console/app';
 import { liveCard } from '../../src/console/adapters/card';
 import { liveSession } from '../../src/console/adapters/session';
 import { sampleAdapters } from '../../src/console/sampleAdapters';
-import type { Adapters } from '../../src/console/state';
+import { pageHold, type Adapters } from '../../src/console/state';
 import { fetchAccountService } from '../../src/connectHost';
 import { cardProfileEdits } from '../../src/modern/profile/cardEdits';
 import { createSession, type ModernSession } from '../../src/modern/session';
@@ -66,7 +66,7 @@ let page: ConsolePage | null = null;
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); mountShell(document); });
 afterEach(() => { page?.dispose(); page = null; localStorage.clear(); sessionStorage.clear(); vi.restoreAllMocks(); });
 
-function boot(answers: Partial<Record<string, Answer[]>> = {}, mode: 'page' | 'overlay' = 'page', here: () => Promise<{ host: string; port: number } | null> = async () => HERE) {
+function boot(answers: Partial<Record<string, Answer[]>> = {}, mode: 'page' | 'overlay' = 'page', here: () => Promise<{ host: string; port: number } | null> = async () => HERE, cardless = false, leaves = false) {
   const f = fakeFetch(answers);
   const plain = fetchAccountService(BASE, f.fetch);
   const remember = fetchAccountService(BASE, f.fetch, undefined, undefined, { credentials: INCLUDE });
@@ -74,7 +74,8 @@ function boot(answers: Partial<Record<string, Answer[]>> = {}, mode: 'page' | 'o
   const modern: ModernSession = createSession(plain, { ...NO_TIMERS, services: { remember, forget } });
   const card = liveCard();
   const session = liveSession(() => { page?.render(); }, {
-    session: modern, policy: POLICY, here, ...(mode === 'page' ? { card: cardProfileEdits() } : { card: null }),
+    session: modern, policy: POLICY, here, ...(mode === 'page' && !cardless ? { card: cardProfileEdits() } : { card: null }),
+    ...(leaves ? { leavesServer: () => true } : {}),
   });
   const A: Adapters = { ...sampleAdapters(), data: 'live', states: undefined, card, session };
   page = bootConsole(document, window, A, { keymap: true, mode, ...(mode === 'overlay' ? { page: { gameHolds: () => false, roundRunning: () => false, gamePage: () => true } } : {}) });
@@ -433,5 +434,207 @@ describe('PERSONA-PERSIST (a), the review\'s F2: a failed universe read neither 
     expect(recordOf(name)!.SAVEPASSWORD).toBe(0);
     expect(modern.state()).toBe('agreement');
     expect(ctl.S.overlay).toBe('agreement');
+  });
+});
+
+/**
+ * LATER 2047's fold (the Codex review's FAIL at e3b83af242, high): the page closes its session at `pagehide`
+ * (`../../src/modern/session` `pageSession`), and only the load's quick sign-in signs the player in again -- the card's
+ * first persona for this server with SAVE PASSWORD: YES (`../../src/console/adapters/session` `quickPersona`). So the
+ * launcher holds a signed-in session that persona is not (`../../src/console/state` `pageHold` 'session'), and the
+ * Leaderboard row opens a new tab over it. The adapter's `restores()` and the quick sign-in read the one rule: each case
+ * below reloads and checks the persona the next load's quick sign-in tries against what `restores()` answered.
+ */
+describe('LATER 2047: a signed-in session the next load cannot restore holds the launcher page', () => {
+  /** The sample adapters' disc, kept whole in this browser: the page holds nothing of its own (`pageHold` 'disc' apart). */
+  function kept<T extends { ctl: ConsolePage['ctl'] }>(b: T): T {
+    b.ctl.A.disc = { ...b.ctl.A.disc, kept: () => ({ bytes: 1, backend: 'opfs', whole: true }) };
+    return b;
+  }
+  /** Signs in as the card's `at`th persona, Remember me as `remember`, and accepts the agreement. */
+  async function signInAs(ctl: ConsolePage['ctl'], at: number, remember: boolean): Promise<void> {
+    ctl.openSignIn();
+    ctl.S.si.persona = at;
+    if (ctl.S.si.remember !== remember) ctl.press('l1');
+    ctl.S.si.text = gen('pw');
+    ctl.siSubmit();
+    await flush();
+    ctl.press('cross');                                              // Accept
+  }
+  async function signOut(ctl: ConsolePage['ctl']): Promise<void> {
+    ctl.doAct('signout');
+    ctl.S.confirmRow = 1;                                            // Yes (the token kept)
+    ctl.press('cross');
+    await flush();
+  }
+  /** The Leaderboard act as a key press: the same tab, or a new one. */
+  function leaderboard(ctl: ConsolePage['ctl']): { here: string[]; tab: string[] } {
+    const here: string[] = [];
+    const tab: string[] = [];
+    ctl.A.server.openPageHere = (n: string) => { here.push(n); };
+    ctl.A.server.openPage = (n: string) => { tab.push(n); };
+    ctl.S.input = 'pointer';
+    ctl.doAct('leaderboard');
+    return { here, tab };
+  }
+  /** The last `nextLoadTries` load (LATER 2057 (e): its state is read, not only the name its quick sign-in tried). */
+  let nextLoad: ReturnType<typeof boot> | null = null;
+  /** A reload: the name the next load's quick sign-in tries, or null when it tries none. */
+  async function nextLoadTries(): Promise<string | null> {
+    page!.dispose(); page = null;
+    mountShell(document);
+    const next = kept(boot({ '/account/login': [success()] }));
+    nextLoad = next;
+    await flush();
+    const l = logins(next.f.calls);
+    return l.length === 0 ? null : String(l[0]!.body!['name']);
+  }
+  /** LATER 2057 (e): the next load's player reaches signed-in as `name` (the agreement accepted if asked). */
+  async function nextLoadSignedInAs(name: string): Promise<void> {
+    const n = nextLoad!;
+    if (n.modern.state() === 'agreement') { n.ctl.press('cross'); await flush(); }
+    expect(n.modern.state()).toBe('signed-in');
+    expect(n.modern.account()?.name).toBe(name);
+  }
+
+  it('LATER 2057 (d): Back restoring the launcher from the back-forward cache signs the remembered persona in again; a plain pageshow does not', async () => {
+    const name = gen('n');
+    seedPersona(name, true, 5);
+    const { ctl, modern, f } = kept(boot({ '/account/login': [success(), success()] }));
+    await flush();
+    ctl.press('cross');                                              // Accept
+    expect(modern.state()).toBe('signed-in');
+    modern.close();                                                  // the page's pagehide (`../../src/modern/session` pageSession)
+    expect(modern.state()).toBe('signed-out');
+    const shown = (persisted: boolean): void => {
+      const e = new Event('pageshow');
+      Object.defineProperty(e, 'persisted', { value: persisted });
+      window.dispatchEvent(e);
+    };
+    shown(false);                                                    // not from the cache: the boot's once stands
+    await flush();
+    expect(logins(f.calls)).toHaveLength(1);
+    shown(true);                                                     // from the back-forward cache: tried again, once
+    await flush();
+    expect(logins(f.calls)).toHaveLength(2);
+    expect(String(logins(f.calls)[1]!.body!['name'])).toBe(name);
+    if (modern.state() === 'agreement') { ctl.press('cross'); await flush(); }
+    expect(modern.state()).toBe('signed-in');
+    expect(modern.account()?.name).toBe(name);
+  });
+
+  // Codex's FAIL on (d): the Back arriving while the load's own quick sign-in is still unanswered waited for nothing and was
+  // skipped (the once still set), so the player stayed signed out. It now waits for that attempt to end, then tries once.
+  it('LATER 2057 (d): Back while the load\'s quick sign-in is still unanswered: it waits, then signs the remembered persona in', async () => {
+    const name = gen('n');
+    seedPersona(name, true, 5);
+    const { ctl, modern, f } = kept(boot({ '/account/login': [success(), success()] }));
+    // no flush: the load's attempt is under way when the page is hidden and shown again from the cache
+    expect(ctl.A.session.quickPending?.()).toBe(true);
+    modern.close();                                                  // the pagehide
+    const e = new Event('pageshow');
+    Object.defineProperty(e, 'persisted', { value: true });
+    window.dispatchEvent(e);
+    await flush(); await flush();
+    // the load's attempt, and the return's when that one ended signed out -- never skipped, never more than one more
+    expect(logins(f.calls).length).toBeGreaterThanOrEqual(1);
+    expect(logins(f.calls).length).toBeLessThanOrEqual(2);
+    if (modern.state() === 'agreement') { ctl.press('cross'); await flush(); }
+    expect(modern.state()).toBe('signed-in');
+    expect(modern.account()?.name).toBe(name);
+  });
+
+  it('LATER 2057 (b): an address naming a server (`server=`, dropped by the way back): the remembered persona signed in is held, a new tab', async () => {
+    const name = gen('n');
+    seedPersona(name, true, 5);
+    const { ctl, modern } = kept(boot({ '/account/login': [success()] }, 'page', async () => HERE, false, true));
+    await flush();
+    ctl.press('cross');                                              // Accept
+    expect(modern.state()).toBe('signed-in');
+    expect(ctl.A.session.restores?.()).toBe(false);
+    expect(pageHold(ctl.S, ctl.A)).toBe('session');
+    expect(leaderboard(ctl)).toEqual({ here: [], tab: ['Leaderboard'] });
+  });
+
+  it('(c) the remembered persona, signed in by the load\'s quick sign-in: restored, nothing held, the same tab', async () => {
+    const name = gen('n');
+    seedPersona(name, true, 5);
+    const { ctl, modern } = kept(boot({ '/account/login': [success()] }));
+    await flush();
+    ctl.press('cross');                                              // Accept
+    expect(modern.state()).toBe('signed-in');
+    expect(ctl.A.session.restores?.()).toBe(true);
+    expect(pageHold(ctl.S, ctl.A)).toBeNull();
+    expect(leaderboard(ctl)).toEqual({ here: ['Leaderboard'], tab: [] });
+    expect(await nextLoadTries()).toBe(name);
+    await nextLoadSignedInAs(name);                                  // LATER 2057 (e): reached, not only tried
+  });
+
+  it('(c) a ticked sign-in files YES: restored, nothing held', async () => {
+    const name = gen('n');
+    seedPersona(name);
+    const { ctl, modern } = kept(boot({ '/account/login': [success()] }));
+    await flush();
+    await signInAs(ctl, 0, true);
+    expect(modern.state()).toBe('signed-in');
+    expect(ctl.A.session.restores?.()).toBe(true);
+    expect(pageHold(ctl.S, ctl.A)).toBeNull();
+    expect(await nextLoadTries()).toBe(name);
+    await nextLoadSignedInAs(name);
+  });
+
+  it('(a) signed in with Remember me unticked: \'session\' held, the Leaderboard row opens a new tab', async () => {
+    const name = gen('n');
+    seedPersona(name);
+    const { ctl, modern } = kept(boot({ '/account/login': [success()] }));
+    await flush();
+    await signInAs(ctl, 0, false);
+    expect(modern.state()).toBe('signed-in');
+    expect(ctl.A.session.restores?.()).toBe(false);
+    expect(pageHold(ctl.S, ctl.A)).toBe('session');
+    expect(leaderboard(ctl)).toEqual({ here: [], tab: ['Leaderboard'] });
+    expect(await nextLoadTries()).toBeNull();
+  });
+
+  it('(a) the quick sign-in\'s rule, not a second copy: signed in as a persona other than the one the next load tries -- held, even filed YES', async () => {
+    const first = gen('a');
+    const other = gen('b');
+    seedPersona(first, true, 5);                                     // the card's first YES for this server: the one tried
+    seedPersona(other);
+    const { ctl, modern } = kept(boot({ '/account/login': [success(), success(), success()] }));
+    await flush();
+    ctl.press('cross');                                              // the quick sign-in's agreement: Accept
+    await signOut(ctl);
+    await signInAs(ctl, 1, true);                                    // `other`, ticked: filed YES, but not the one tried
+    expect([modern.state(), modern.account()?.name, recordOf(other)!.SAVEPASSWORD]).toEqual(['signed-in', other, 1]);
+    expect(ctl.A.session.restores?.()).toBe(false);
+    expect(pageHold(ctl.S, ctl.A)).toBe('session');
+    expect(await nextLoadTries()).toBe(first);
+  });
+
+  it('(b) a browser that remembers nothing (no card to file on): \'session\' held', async () => {
+    const name = gen('n');
+    seedPersona(name, true, 5);
+    const { ctl, modern } = kept(boot({ '/account/login': [success()] }, 'page', async () => HERE, true));
+    await flush();
+    expect(modern.state()).toBe('signed-out');                       // no quick sign-in without the card
+    ctl.openSignIn();
+    ctl.S.si.persona = 0;
+    ctl.S.si.text = gen('pw');
+    ctl.siSubmit();
+    await flush();
+    ctl.press('cross');
+    expect(modern.state()).toBe('signed-in');
+    expect(ctl.A.session.restores?.()).toBe(false);
+    expect(pageHold(ctl.S, ctl.A)).toBe('session');
+    expect(leaderboard(ctl)).toEqual({ here: [], tab: ['Leaderboard'] });
+  });
+
+  it('(d) signed out: nothing held, the same tab', async () => {
+    const { ctl, modern } = kept(boot());
+    await flush();
+    expect(modern.state()).toBe('signed-out');
+    expect(pageHold(ctl.S, ctl.A)).toBeNull();
+    expect(leaderboard(ctl)).toEqual({ here: ['Leaderboard'], tab: [] });
   });
 });

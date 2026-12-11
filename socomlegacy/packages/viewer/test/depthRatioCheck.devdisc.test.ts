@@ -39,7 +39,7 @@ const YAW = 270;
 const POSES = { 'A-d30': [1197.12, 0, 1780], 'A-d100': [1127.12, 0, 1780] } as const;
 const PITCHES = [0, -5, 5];
 const KNOCK_MAX_CROUCH = 54;
-const PORT_OFFSET_PER_PX = 0.0023822;
+const PORT_OFFSET_PER_PX = 0.0023822;   // the record hfov's ty (before LATER 1765: 0.0023820 at 35 deg exact); printed only, no assertion
 const REACH = 3000;
 
 /**

@@ -12,7 +12,7 @@ import { buildManual } from "./manual.js";
 export { assertJsonData, validateSchema, type JsonSchema } from "./schema.js";
 /** The page's schema constructors (`text`, `point`, `refs`, `choice`, `objectOf`...), for a schema built beside the manual's. */
 export * as JSON_SCHEMA from "./schema.js";
-export { FORGE_EXAMPLES, FORGE_INPUT_OPERATIONS, FORGE_OPERATIONS, FORGE_PLAY_AXES, FORGE_PLAY_BUTTONS, FORGE_PROBE_EXAMPLES, FORGE_PROBE_LIMITS, RULES_INLINE_BYTES,
+export { FORGE_EXAMPLES, FORGE_INPUT_OPERATIONS, FORGE_OPERATIONS, FORGE_PLAY_AXES, FORGE_PLAY_BUTTONS, FORGE_PROBE_EXAMPLES, FORGE_PROBE_LIMITS, GEOMETRY_LAYERS, GEOMETRY_MODES, GEOMETRY_SHAPES, GEOMETRY_TOOLS, EDIT_MODES, EDIT_LAYERS, ASSET_TABS, RULES_INLINE_BYTES,
   type ForgeOperationName, type ForgePermission } from "./forgeOperations.js";
 export { TESTROOM_INNER_OPERATIONS, TESTROOM_INPUT_OPERATIONS, TESTROOM_SETTINGS_OPERATIONS, type TestroomInnerOperation } from "./testroomOperations.js";
 export { MANUAL_AREAS, MANUAL_AREA_DESCRIPTIONS, type ManualArea, type ManualEntry, type NestedManualEntry } from "./manual.js";
@@ -86,6 +86,12 @@ export const OPERATIONS: Readonly<Record<string, Operation>> = Object.freeze({
   "forge.placement": op("diagnose", ["forge-editor"], false, "Inspect a proposed queried asset placement; sampled diagnostics never certify traversability"),
   // AX-17 (a browser adaptation): ground height, a ray's first hit or free floor, read off the placement check's collision.
   "forge.probe": op("diagnose", ["forge-editor"], false, "Probe ground height, a ray's first hit or free floor near a point; a diagnostic that never certifies traversability"),
+  // A browser adaptation (FG.R2): Geometry mode read -- its objects, selection and one object's points and faces; its edits ride forge.edit.
+  "forge.geometry": op("inspect", ["forge-editor"], false, "Read Geometry mode: its objects, selection, and one object's points and faces"),
+  "forge.textures": op("inspect", ["forge-editor"], false, "List a disc map's textures to lay on geometry"),
+  "forge.commands": op("inspect", ["forge-editor"], false, "List the shortcut-list commands editor.command runs"),
+  "forge.browse": op("inspect", ["forge-editor"], false, "List an asset browser tab's tiles to place"),
+  "forge.controls": op("inspect", ["forge-editor"], false, "List the editor's controls drawn now: tools, palette, Tool panel"),
   "forge.edit": op(
     "edit",
     ["forge-editor"],
@@ -674,6 +680,7 @@ export const REFUSAL_HINTS: Readonly<Record<string, string>> = Object.freeze({
   // AX-17: forge.probe's bounds and the hull it reads.
   PROBE_TOO_LARGE: `The probe is past its bound (a free radius of at most ${FORGE_PROBE_LIMITS.radius} units, a ray of at most ${FORGE_PROBE_LIMITS.ray}): probe a smaller area, or split it into several probes.`,
   NO_GROUND: "The loaded base has no collision hull to read: open a map or blank base (target.status map), then retry.",
+  GEOMETRY_OFF: "Geometry mode is off: forge.edit {operation: \"geometry.mode\", arguments: {on: true}}, then retry.",
   CANCELLED: "The request was cancelled (by the player, a stop or a disconnect): read target.status before retrying.",
   ABORTED: "The action was aborted on the page: read target.status before retrying.",
   DISPOSED: `The page target was torn down: call agent_status, and ${RE_PAIR} if no session is paired.`,

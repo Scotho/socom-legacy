@@ -109,7 +109,7 @@ export interface ShellOptions {
 }
 
 /** LCM-LB: the footer's fine line for `ShellOptions.footer` (a short commit, as the record's, when the build named one). */
-function footerLine(kind: 'record' | 'release'): string {
+export function footerLine(kind: 'record' | 'release'): string {
   if (kind === 'record') return `Project record generated from the repository at commit ${siteData.commit}.`;
   const commit = viewerCommit();
   return `Built from release ${pageVersion()}${commit ? ` (${commit.slice(0, 9)})` : ''}.`;

@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { fileDiscMounted, noteDiscSource, resetFileDiscForTest } from '../../src/pwa/fileDisc';
 import { UNSAVED_EDIT_MARK, readHoldSignals, reloadHeld } from '../../src/pwa/matchSignals';
 import {
-  RELEASE_POLL_MS, UPDATE_NOTICE, controllerChangeAction, createUpdateClient, updateNoticeHidden, watchInstalledRelease, type RegistrationHandle, type WorkerHandle,
+  RELEASE_POLL_MS, UPDATE_NOTICE, checkForUpdate, controllerChangeAction, createUpdateClient, updateNoticeHidden, watchInstalledRelease, type RegistrationHandle, type WorkerHandle,
 } from '../../src/pwa/update';
 
 /**
@@ -380,5 +383,52 @@ describe('LATER 1269: a register() that resolves with nothing', () => {
     } finally { process.off('unhandledRejection', onRejection); }
     expect(rejected).toEqual([]);
     expect(seen).toBe(0);
+  });
+});
+
+/**
+ * LATER 2315 (a browser adaptation): `registration.update()` rejects in the field ("invalid state", "newestWorker is
+ * null"). The poll and the held page check go through `checkForUpdate`, which never rejects or throws, so a failed
+ * check is not an unhandled rejection at every poll.
+ */
+describe('LATER 2315: a failed update check is not an unhandled rejection', () => {
+  const reg = (update: () => Promise<unknown>): RegistrationHandle => ({ waiting: null, installing: null, update, addEventListener() {} });
+
+  it('checkForUpdate resolves when update rejects, when it throws, when it resolves and when it returns no promise', async () => {
+    let calls = 0;
+    await expect(checkForUpdate(reg(() => { calls += 1; return Promise.reject(new Error('invalid state')); }))).resolves.toBeUndefined();
+    await expect(checkForUpdate(reg(() => { calls += 1; throw new Error('newestWorker is null'); }))).resolves.toBeUndefined();
+    await expect(checkForUpdate(reg(() => { calls += 1; return Promise.resolve(); }))).resolves.toBeUndefined();
+    await expect(checkForUpdate(reg(() => { calls += 1; return 7 as unknown as Promise<unknown>; }))).resolves.toBeUndefined();
+    expect(calls).toBe(4);
+  });
+
+  it('a held page whose version check fails shows the notice and leaves no unhandled rejection', async () => {
+    const rejected: unknown[] = [];
+    const onRejection = (r: unknown): void => { rejected.push(r); };
+    process.on('unhandledRejection', onRejection);
+    const events: string[] = [];
+    let updates = 0;
+    try {
+      const client = createUpdateClient({
+        hadController: true, inMatch: () => false, fileDisc: () => true,
+        reload: () => { events.push('reload'); }, showNotice: () => { events.push('notice'); },
+      });
+      client.applyVersionChange(reg(() => { updates += 1; return Promise.reject(new Error('invalid state')); }));
+      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 0));
+    } finally { process.off('unhandledRejection', onRejection); }
+    expect(updates).toBe(1);
+    expect(events).toEqual(['notice']);
+    expect(rejected).toEqual([]);
+  });
+
+  it('neither the poll in boot.ts nor update.ts calls update() bare (source pins)', () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const boot = readFileSync(resolve(here, '../../src/pwa/boot.ts'), 'utf8');
+    const update = readFileSync(resolve(here, '../../src/pwa/update.ts'), 'utf8');
+    expect(boot).toContain('void checkForUpdate(reg)');
+    expect(boot).not.toContain('void reg.update()');
+    expect(update).not.toContain('void reg.update();');
   });
 });

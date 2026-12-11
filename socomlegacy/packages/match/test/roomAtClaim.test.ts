@@ -165,7 +165,9 @@ describe('LATER 1141: the room takes the round\'s aim point `at` (protocol 19)',
         while (near(x) < gap) x += 0.01;
         const pose = { tick: room.tick, feet: [x, 0, at[2]] as V3, yaw: 0, posture: 'stand' as const, alive: true, tilt: null };
         // The stand-in of `rewindOutcome.test.ts`, its other calls a step makes (`remember`, ...) answered with nothing.
-        const stand: Record<string | symbol, unknown> = { hostages: [{ id: HOSTAGE_ID_BASE + 1, character: 0, history: [pose] }], targetable: () => true };
+        // `seatPushBodies` (HOSTAGE-SOLID: `Room.seatBodies` spreads it into every seat's push-apart): no living hostage
+        // body here -- the proxy's `() => undefined` for it threw in the step's walker (box-stg29).
+        const stand: Record<string | symbol, unknown> = { hostages: [{ id: HOSTAGE_ID_BASE + 1, character: 0, history: [pose] }], targetable: () => true, seatPushBodies: () => [] };
         (room as unknown as { extraction: unknown }).extraction = new Proxy(stand, { get: (t, k) => (k in t ? t[k] : () => undefined) });
       },
     });

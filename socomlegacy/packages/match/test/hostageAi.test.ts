@@ -49,7 +49,7 @@ function watching(random = seq(0.5), w: HostageWorld = world()): HostageAi {
 }
 
 describe('the hostage AI on the server (HX-3)', () => {
-  it("spawned online a hostage enters 0x17 sub-state 3 standing (FUN_00573130 D:L434903-434915), after 2 s sub-state 2 crouching after 0.25 + U(0, 0.95) s (STANCE_DELAY_READING, FUN_00563100 D:L427285), after 5 more sub-state 5 (HOSTAGE_TIMERS_READING; FUN_00601910 D:L511764-511910)", () => {
+  it("spawned online a hostage enters 0x17 sub-state 3 standing (FUN_00573130 D:L434903-434915), after 2 s sub-state 2 asking the crouch with 0.25 + U(0, 0.95) s (STANCE_DELAY_READING, FUN_00563100 D:L427285) -- refused by the body's gate, so it stands (HOSTAGE-START-POSE) -- after 5 more sub-state 5 (HOSTAGE_TIMERS_READING; FUN_00601910 D:L511764-511910)", () => {
     expect(HOSTAGE_TIMERS_READING).toMatchObject({ restrained: 2, hold: 5, getDown: 10, crouch: 10, rest: 0.5 });
     expect(STANCE_DELAY_READING).toEqual({ base: 0.25, spread: 0.95 });
     for (const r of [0, 0.5, 0.999]) {
@@ -69,17 +69,18 @@ describe('the hostage AI on the server (HX-3)', () => {
       const delay = STANCE_DELAY_READING.base + r * STANCE_DELAY_READING.spread;
       expect(ai.stanceDelay).toBeCloseTo(delay - GAME_FRAME_DT, 6);  // the same frame's post-tick took one dt
       expect(ai.stance).toBe(0);
-      // Crouched on the first frame whose post-tick takes the delay below 0 (FUN_0056f970 D:L432948-432953).
+      // HOSTAGE-START-POSE: the request is consumed on the first frame whose post-tick takes the delay below 0
+      // (FUN_0056f970 D:L432948-432953) and the body's gate refuses it (FUN_00558080 -> FUN_0058ae10): standing, cleared.
       let frames = 1;
-      while (ai.stance === 0 && frames < 100) { steps(ai, 1); frames++; }
-      expect(ai.stance).toBe(1);
+      while (ai.requestedStance === 1 && frames < 100) { steps(ai, 1); frames++; }
+      expect([ai.stance, ai.requestedStance]).toEqual([0, 0]);
       expect(frames * GAME_FRAME_DT).toBeGreaterThan(delay);
       expect((frames - 1) * GAME_FRAME_DT).toBeLessThanOrEqual(delay);
       steps(ai, framesFor(HOSTAGE_TIMERS_READING.hold) - frames);   // `frames` counted the entry frame
       expect(ai.sub).toBe(2);
       steps(ai, 1);
       expect(ai.sub).toBe(5);
-      expect(ai.stance).toBe(1);
+      expect(ai.stance).toBe(0);                                 // HOSTAGE-START-POSE: the original's escortee stands
     }
   });
 
@@ -199,7 +200,7 @@ describe('the hostage AI on the server (HX-3)', () => {
   it("state 9 stands without a navigation binding (FUN_005fc590 D:L509203-509205); state 0x11 online jumps to sub-state 2 and fades 0.75/s to 0, hidden at 0, 1.33 s at most (HOSTAGE_FADE_READING; D:L422191-422212)", () => {
     expect(HOSTAGE_FADE_READING).toEqual({ rate: 0.75 });
     const ai = watching(seq(0.5));
-    expect(ai.stance).toBe(1);
+    expect(ai.stance).toBe(0);                                // HOSTAGE-START-POSE: its sub-2 crouch refused by the gate
     expect(ai.follow(3)).toBe(true);                          // OnCommand case 4's moves: clear(0), push 9
     expect(ai.stack.ids).toEqual([9, 0x17]);
     expect(ai.follow(3)).toBe(true);                          // already following: 9 kept, nothing pushed

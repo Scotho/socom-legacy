@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
-import { controlsButton, dockOf, expectBase, forgeMenu, openMenu, placingTool, pressForgeMenu } from './forgeBase';
+import { controlsButton, dockOf, expectBase, forgeMenu, openMenu, pressForgeMenu, pressPlacingTool } from './forgeBase';
 
 /**
  * LATER 230 (the merge controller's product-track call, 2026-10-21): the forge's menu had no way in but the pad's START.
@@ -109,6 +109,9 @@ test.describe('a phone, 390x844, no pad', () => {
 
   // The re-review's G1 and G2: on a one-character value (Rounds) the ‹'s and the ›'s touch areas do not meet -- the ‹'s
   // inner half is the ‹'s -- and each lies inside its own row, so a tap at a row's edge is never the next row's arrow.
+  // PR #6 (crispy, OT.R112, 2026-11-25: the match's rows "the user/lobby creator can define these"): Rounds and Players
+  // left the map's rows; Workplane step (`../src/forge/page.ts` 'grid-step', `placement.ts` GRID_STEP_LADDER: 25, 10, 5)
+  // steps down to a one-character value and stands for it.
   test('the arrows\' touch areas: never over each other on a one-character value, inside their own row', async ({ page }) => {
     await padStub(page, false);
     await page.goto('/forge');
@@ -116,9 +119,9 @@ test.describe('a phone, 390x844, no pad', () => {
     await expect(menuWay(page)).toBeVisible({ timeout: 30_000 });
     await pressForgeMenu(page, 'tap');                                   // FC2-4 (EDITOR-MAP T1): Controls > Forge menu (M)
     await expect(forgeMenu(page)).toBeVisible();
-    const rounds = row(page, 'Rounds');
+    const rounds = row(page, 'Workplane step');
     await rounds.scrollIntoViewIfNeeded();
-    // A single digit first (the default may be 10 or more): stepped down on the ‹ itself, not at a point.
+    // A single digit first (the default is 25): stepped down on the ‹ itself, not at a point.
     for (let n = 0; n < 12 && !/^\d$/.test(await rounds.locator('.fx-menu-text').innerText()); n++) {
       await rounds.locator('.fx-menu-step', { hasText: '‹' }).dispatchEvent('click');
     }
@@ -275,12 +278,12 @@ test.describe('FUI-3: the pad menu\'s sections, sub-screens and the legend', () 
   test.describe('a desktop window, 1280x800', () => {
     test.use({ viewport: { width: 1280, height: 800 } });
 
-    test('R1 pages the sections; the Outliner screen selects a spawn, Square locks it, Circle pops before it closes', async ({ page }) => {
+    test('R1 pages the sections; the Outliner screen selects a spawn and says so, Circle pops before it closes', async ({ page }) => {
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.message));
       await livePad(page);
       await ready(page);
-      await placingTool(page, 'Spawn SEAL').click();                  // OT.R112: the tools row's label (`./forgeBase`)
+      await pressPlacingTool(page, 'Spawn SEAL');                  // LATER 2218: Spawn's list, then its tool (`./forgeBase`)
       await page.locator('.fx-input').click();
       await expect(page.locator('.fx-outliner')).toContainText('Spawn A');
       // OT.R112: Q is the Select tool now; the number keys choose the placing tools, 1 Spawn SEAL (`../src/forge/keys.ts`
@@ -305,11 +308,13 @@ test.describe('FUI-3: the pad menu\'s sections, sub-screens and the legend', () 
       await expect(page.locator('.fx-menu')).toBeHidden();
       await expect(page.locator('.fx-outliner li.is-on')).toContainText('Spawn A');
 
+      // LATER 2218 (public PR #6, OT.R112; the Forge's owner, 2026-12-02: no lock in the editor): the row has no Square
+      // (`../src/forge/page.ts` `outlinerScreen`: no `secondary`; `lockedOf: () => false`), so its Lock step is gone; the
+      // row says the spawn the Cross above selected (its value 'Selected', was the lock's 'Locked').
       await menuTo(page, 'outliner-screen');
       await press(page, CROSS);
-      await press(page, SQUARE);                                        // locks it; the screen stays
-      await expect(onRow(page).locator('.fx-menu-value')).toHaveText('Locked');
-      await expect(page.locator('.fx-outliner li.is-locked')).toContainText('Spawn A');
+      await expect(crumb(page)).toHaveText('Forge › Outliner');
+      await expect(onRow(page).locator('.fx-menu-value')).toHaveText('Selected');
       await press(page, CIRCLE);
       await expect(crumb(page)).toHaveText('Forge');
       await expect(page.locator('.fx-menu')).toBeVisible();
@@ -359,6 +364,11 @@ test.describe('FUI-3: the pad menu\'s sections, sub-screens and the legend', () 
     test('the legend shows every prompt of the Select tool on screen, the system\'s glyphs, the Circle red', async ({ page }) => {
       await livePad(page);
       await ready(page);
+      // PR #6 (crispy, 2026-11-25: the legend "only show it if the user is using a controller"; page.ts `padInUse`): a pad
+      // at rest shows none, so the pad is used first -- START opens the menu and START closes it.
+      await press(page, START);
+      await press(page, START);
+      await expect(page.locator('.fx-menu')).toBeHidden();
       const legend = page.locator('.fx-viewport ul.s2u-prompts.fx-legend.is-pad');
       await expect(legend).toBeVisible();
       const prompts = legend.locator('.s2u-prompt');
@@ -370,7 +380,7 @@ test.describe('FUI-3: the pad menu\'s sections, sub-screens and the legend', () 
         expect(b.x, `prompt ${i} inside on the left`).toBeGreaterThanOrEqual(0);
         expect(b.x + b.width, `prompt ${i} inside on the right`).toBeLessThanOrEqual(760);
       }
-      await placingTool(page, 'Spawn SEAL').click();                  // OT.R112: the tools row's label (`./forgeBase`)
+      await pressPlacingTool(page, 'Spawn SEAL');                  // LATER 2218: Spawn's list, then its tool (`./forgeBase`)
       await page.locator('.fx-input').click();
       await page.keyboard.press('KeyQ');                                // the Select tool (OT.R112: Q): its legend with a selection
       // The docks are drawers at 760 px (folded): the spawn is selected the pad's way, from the menu's Outliner screen.

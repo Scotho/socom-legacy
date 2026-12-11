@@ -49,7 +49,8 @@ export function gearVisible(name: string, flags?: ReadonlyMap<string, boolean>):
 }
 export function actorsOf(frame: SceneFrame, models: number): SceneFrame['body'][] {
   const actors = [frame.body, ...frame.others];
-  if (actors.length > MAX_PLAYERS) throw new Error('Prototype actor limit exceeded');
+  // XBOX-HOSTAGES: the seats and the room's hostages (ids 240-255, the match's HOSTAGE_ID_BASE: sixteen at most).
+  if (actors.length > MAX_PLAYERS + 16) throw new Error('Prototype actor limit exceeded');
   const ids = new Set<number>();
   for (const actor of actors) {
     if (ids.has(actor.id)) throw new Error('Duplicate prototype actor');
@@ -74,7 +75,7 @@ export interface SceneRenderer {
 export type PrototypeHud = Pick<HudState,
   'setVisible' | 'setWeaponIcon' | 'setFireMode' | 'setPlayerName' | 'setHealth' | 'setScoreRows' | 'setTimer' | 'setScoreboard' |
   'setSpectator' | 'setRoundScreen' | 'startRound' | 'postMessage' | 'setAction' | 'setZoom' | 'feed' | 'state' |
-  'setExtraMarks' | 'setDefuseTimer' | 'setHoldBar' | 'setBombCarrier' | 'setNearbyAction' | 'setClimbPrompt' |
+  'setExtraMarks' | 'setHostageMarks' | 'setDefuseTimer' | 'setHoldBar' | 'setBombCarrier' | 'setNearbyAction' | 'setClimbPrompt' |
   'setOverlay' | 'setStartMenu' | 'setSpectatorHud' | 'setVoice' | 'setTalkMarks' | 'setCommandMenu' | 'setTextLine' | 'addBitmaps'>;
 export function sceneFrame(camera: PerspectiveCamera, body: Pick<BodyRig, 'at'>, pose: ReturnType<typeof prototypePose>,
   origin: readonly [number, number, number]): SceneFrame {
@@ -82,5 +83,7 @@ export function sceneFrame(camera: PerspectiveCamera, body: Pick<BodyRig, 'at'>,
     palette: pose.palette, local: pose.skeleton.local, world: pose.skeleton.world } };
 }
 export function bodyModel(body: SceneFrame['body'], out: Matrix4): Matrix4 {
-  return out.makeRotationY(body.yawRadians).setPosition(...body.position);
+  // The position's three numbers named (LW-ALLOC, a browser adaptation): a spread call made an iterator at every draw.
+  const p = body.position;
+  return out.makeRotationY(body.yawRadians).setPosition(p[0], p[1], p[2]);
 }

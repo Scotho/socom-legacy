@@ -119,10 +119,12 @@ export const WEAPON_LINE_BODIES_PLACEHOLDER = 'hull-only' as 'hull-only' | 'bone
  * followed by an item leaves the empty mount 3 picked, no line. Not cast at all (the port's own gates): a slide, a mounted
  * turret, an AI body. Named gaps (the read's G1-G4): the launcher mounts' models are inferred (a capture of the line with
  * the LAW up settles it: `WEAPON_LINE_MOUNT_MODEL_READING`); no aim-point refresh on the item path was found; the writer of
- * actor+0x388 is unread; whether the line is cast when dead is unread. The exception (GRENADE-LOWERS, 2026-11-25; a
- * capture, the port's match reading, pending review): a hand grenade up (class 'y') casts NO line -- PC 2's
- * L1578-PROBE-WEAPONS (r0004: items 121 / 126, the muzzle probe refused, no weapon-line push) and GRENADE-LOWER-r0004 (the
- * line never fires with the grenade up, still or walking); `Walker.handGrenadeUp`, after the launcher's gate.
+ * actor+0x388 is unread; whether the line is cast when dead is unread. A hand grenade up is no exception (LATER 1616,
+ * GRENADE-CLIMB-r0004, a capture of r0004 on PC 3; reading, pending review): a still body 10 / 15 u from MP2's crate with
+ * the M67 in hand stores its contact at the line's height (feet + 11.48), freshly per trial, as with the rifle -- the
+ * firearm mount's line. *Was* (GRENADE-LOWERS, 2026-11-25): no line with a hand grenade up, on GRENADE-LOWER-r0004's "the
+ * line never fires"; PC 2's L1578-PROBE-WEAPONS (the muzzle probe refused, no weapon-line push) stands for the push
+ * (LATER 1578), which `Walker.handGrenadeUp` is kept wired to gate.
  */
 export const WEAPON_LINE_ITEM_MODEL_READING = 'by-mount' as const;
 

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { parseRdr, Zar } from '@s2u/archive';
+import { parseRdr, rdrGet, Zar, type RdrNode } from '@s2u/archive';
 import { parseAnimSets } from '@s2u/scene';
 import {
   SKB_EVENTS, SKB_KEY_TYPE, UI_PARAMS_RDR, decodeTextInput, findSoftKeyboard, isEmptySkbKey, readSoftKeyboards, sameSkbKey,
@@ -84,13 +84,22 @@ describe.skipIf(!HAVE)('UiParams.rdr on the disc (research 119 §1-§2)', () => 
     }
   });
 
-  it('the start key is Switch1 on all but KEYBOARD (M); the name fields are 310 / 190 px; the chat edits two lines', () => {
+  it('the start key is Switch1 on all but KEYBOARD (M); the name fields are 310 px (MPPLAYERNAME: r0004 gives 310, the file 190, LATER 1790); the chat edits two lines', () => {
     const { layouts } = disc().params;
     const start = (n: string) => { const l = findSoftKeyboard(layouts, n)!; return l.grid[l.startGridPos[1] - 1]![l.startGridPos[0] - 1]!; };
     expect(start('KEYBOARD')).toEqual({ type: SKB_KEY_TYPE.CHAR, value: 0x4d });
     for (const [n] of LAYOUTS.slice(2)) expect(start(n).type).toBe(SKB_KEY_TYPE.SWITCH);
     expect(findSoftKeyboard(layouts, 'CREATEPLAYERNAME')!.userStringWidth).toBe(310);
-    expect(findSoftKeyboard(layouts, 'MPPLAYERNAME')!.userStringWidth).toBe(190);
+    expect(findSoftKeyboard(layouts, 'MPPLAYERNAME')!.userStringWidth).toBe(310);
+    expect(findSoftKeyboard(layouts, 'MPPLAYERNAME2')!.userStringWidth).toBe(310);
+    // the file's own value, read raw from the disc record (not through readSoftKeyboard): 190 for both, so the 310 is the r0004 name test's (LATER 1790)
+    const z = Zar.parse(READERC!);
+    const root = parseRdr(z.data(z.root.children.find((c) => c.name.toLowerCase() === UI_PARAMS_RDR.member.toLowerCase())!));
+    const recs = (rdrGet(root, 'SoftKeyboards') as RdrNode[]).filter(Array.isArray) as RdrNode[];
+    for (const n of ['MPPLAYERNAME', 'MPPLAYERNAME2']) {
+      const rec = recs.find((r) => rdrGet(r, 'Name') === n)!;
+      expect([n, rdrGet(rec, 'UserStringWidth')]).toEqual([n, '190']);
+    }
     expect(findSoftKeyboard(layouts, 'ChatSkb')).toMatchObject({ userStringWidth: 400, userStringLineHeight: 26 });
     expect(findSoftKeyboard(layouts, 'ChatSkb')!.pieces.map((p) => p.length)).toEqual([3, 3, 4, 4]);
   });

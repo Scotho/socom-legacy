@@ -4,6 +4,7 @@ import { VIEW_SINCE_PROTOCOL, type ServerEvent } from '../../net/protocol';
 import type { LoadedSegment, ReplayClient, ReplaySeek } from '../../replay/replayClient';
 import { loadKindOf, replayMapRefusal, type ReplayLoadKind } from '../../replay/refusalKind';
 import { keepCameraChoice, readCameraChoice, type CameraChoiceStore, type ReplayCamera } from './cameraChoice';
+import { REPLAY_EXTRA } from './extra';
 import { askReplayGrant, publicReplayAddress, replayAddress, type ReplayEntry } from './data';
 import type { ReplayStage, ReplayStageContext, SpectatorControls, SpectatorMode, SpectatorPress } from './stage';
 import type { TransportClient } from './transport';
@@ -407,6 +408,7 @@ export function worldStage(o: WorldStageOptions = {}): ReplayStage {
        */
       const cameras = o.cameras;
       let chosen: ReplayCamera = readCameraChoice(cameras);
+      let extraState = REPLAY_EXTRA?.read(cameras) ?? '';      // the private build's extra's state (`./extra`), kept beside the camera choice
       let waiting = true;
       /**
        * PV-8 (the review's F2): the fetched header carries the player's view -- its protocol at or over `VIEW_SINCE_PROTOCOL`,
@@ -588,6 +590,13 @@ export function worldStage(o: WorldStageOptions = {}): ReplayStage {
           steer: lane,                                          // RVK-B (the module's doc)
           // E17 (B-83): the entry's named match, for the room's GAME DETAILS (`ReplayWorldHost.details`)
           details: () => ({ region: entry.region ?? null, lobbyName: entry.lobbyName ?? null }),
+          ...(REPLAY_EXTRA ? { extra: () => extraState } : {}), // `./extra`: read by the test room once a frame
+          // LUI-15 (RB-21): this page holds the pad (the console walks the viewer with it), so the frame reads it at rest
+          padHeld: () => !disposed && ctx.padHeld?.() === true,
+          // LUI-17 (RB.R9): what of the held pad the world still reads (the pad map's world buttons), none once disposed
+          padShared: () => (disposed ? null : ctx.padShared?.() ?? null),
+          // LUI-17 mend: the buttons the world never reads (Circle, the page's way out), none once disposed
+          padMasked: () => (disposed ? [] : ctx.padMasked?.() ?? []),
         };
         frame = doc.createElement('iframe');
         frame.className = 'mur__frame';
@@ -678,6 +687,14 @@ export function worldStage(o: WorldStageOptions = {}): ReplayStage {
         steer: (held) => { if (!disposed) lane.set(held); },
         look: (dx, dy) => { if (!disposed) lane.look(dx, dy); },
         notch: (n) => { if (!disposed) lane.notch(n); },
+        ...(REPLAY_EXTRA ? {                                    // `./extra`: the bar's control, kept; a state the extra lacks refused
+          extra: () => extraState,
+          setExtra: (state: string) => {
+            if (!REPLAY_EXTRA?.states.some((s) => s.id === state)) return;
+            extraState = state;
+            REPLAY_EXTRA?.keep(state, cameras);
+          },
+        } : {}),
       };
 
       return {

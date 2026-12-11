@@ -509,6 +509,16 @@ sorted by `+0x580` (total points) + `+0x5c8` (round points). With no ghost test 
 **Implementation suggestion.** Keep the ghost's row; drop a departed player's row at once (the port removes the player
 on leave, which matches). Owed: a capture of the scoreboard with a ghost seated (ONL-19).
 
+*2026-12-02 (SCOREBOARD-LATE-SEAT; reading, pending review):* the builder lists actors only, so a late console still in
+the game lobby or loading -- no actor on any other console until its own load (`LATE_SEAT_ACTOR_READING`, research 322
+§5.3) -- has no row; nor in the round lists, read off the same actors' blocks (research 216 §8). The port: the room
+marks such a seat's score row (`ScoreRow.awaitingLoad`, match `room.ts` `scoreEvent`) and the SELECT board and the round
+lists leave it out (viewer `scoreboard.ts` `onBoard`, `roundPresentation.ts` `roundScreenAt`), the page's own row always
+listed; the row stays for the consoles' count (`INFO_CLIENT_COUNT_READING`). Not changed here: the TEAMMATES menu, which
+lists actors in the original too (`FUN_0022f5b0` D:L81444-81472), still lists the row. Tests: match
+`roomScoreLateSeat.test.ts`, viewer `scoreboardLateSeat.test.ts`. Owed: ONL-32's capture of a late join, the board held on
+a seated console while the joiner sits in the game lobby.
+
 ### 6.14 AUTOCOMM_TEXT_PLACEHOLDER (note only; research 91 §16)
 
 **What I did.** `FUN_0058ed60` D:L449760-449885 (comm id -> command name); `orders.rdr` in `RUN/READERC.ZAR`
@@ -1021,8 +1031,10 @@ readers are `body+0x2f8` = the `lhand` node handle (`node_table.out`), a differe
 reaches 0 the stun bit `+0x1060 & 0x10` is cleared. With the 91 §14 value 2, the flashbang's 2.0 lasts 1 s. For a
 player, the controller's `OnStunDamage` (vtable +0x50 = FUN_00597c00, D:L454530-454586) acts only on stun type 0
 (Mark141). It plays `blindplayer0%d` (string 0x65e668, level 1..3 by facing and distance under 150 u) at the start.
-The `+0x1060` bit 4 is never set anywhere (only cleared: D:L459713, 459802, 461214, 461229), so its five readers are
-dead. **No player-visible effect of the recovery factor was found.**
+The `+0x1060` bit 4 is set by the blast knock (`FUN_0057e770` D:L441031-441033, under `DAT_0045a0c1 == 0` -- r0004's twin `DAT_0045d481`: offline
+only, the port's reading; r0004 D4:L481621-481623 / D4:L481699-481701) and cleared at D:L459713, 459802, 461214, 461229
+-- CORRECTED 2026-11-30 (LATER 1747's review; was "never set anywhere"), so its readers are live offline
+(`DEATH_FORCED_PRONE_READING`, not modelled). **No player-visible effect of the recovery factor was found.**
 **Implementation suggestion.** None for the match. (The flashbang white-out is C3's.)
 **Owed evidence.** None needed for the match.
 

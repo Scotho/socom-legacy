@@ -1,11 +1,13 @@
 import {
-  AutoplaySearch, BriefingRoomChat, BriefingRoomCommands, isLobbyId, seedBriefingRoomValves,
+  AutoplaySearch, BriefingRoomChat, BriefingRoomCommands, isLobbyId, moderationMessagesOf, seedBriefingRoomValves, type ModerationMessage,
   type AutoplayService, type BriefingRoomService, type ChannelListEntry, type ChatFwdLine, type ChatLinesReply, type LobbyChatService, type ServerSystemMessage, type MissionRecord, type GameListEntry, type GameListFilterQuery,
   type CurrentGameHeld, type GameListQuery, type JoinChannelQuery, type RoomPlayerEntry,
   type RoomLobby, type RoundQueueLine, type UiCommandHost, type UiVarManager, type ValveStore, type WorldReply, type ZAnimUiCommand,
 } from '@s2u/ui';
+import { ownerRespawnMap } from '@s2u/archive/respawnMaps';
 import type { Say, SayWithdrawn } from '../../match/src/noticeHold';
 import { gameListPing, type DoorPingCacheDeps } from './gamePing';
+import { censorIfOn } from './profanityFilter';
 
 /**
  * ONL-12's page half (web research 162 §4): the briefing room's requests to SVC-06's endpoint (research 154 §1) --
@@ -123,6 +125,8 @@ export type ChatLinesReplyWithSays = ChatLinesReply & {
   says?: readonly (Say | SayWithdrawn)[];
   /** CLAN-INVITES (`CLAN_INVITE_LIVE_ADAPTATION`, a browser adaptation): central's mark -- the caller's received clan invitations changed (`./clanInvitationsHost` `withClanInvitationNotice`). */
   clanInvitations?: true;
+  /** MODERATION-CORE (LATER 1682; a browser adaptation): the caller's moderation messages told once (`./modMessages` `withModMessages`). */
+  modMessages?: readonly ModerationMessage[];
 };
 
 /** OA-3: one entry of `says` checked field by field -- a withdrawal `{ id, withdrawn: true }`, or a say (no `kind`, or `'say'`); unknown fields dropped; null when not of the shape. */
@@ -151,7 +155,8 @@ export function chatReplyOf(raw: unknown): ChatFwdLine[] | ChatLinesReplyWithSay
   const list = record(raw)['system'];
   const sayList = record(raw)['says'];
   const invites = record(raw)['clanInvitations'] === true;                     // CLAN_INVITE_LIVE_ADAPTATION
-  if (list === undefined && sayList === undefined && !invites) return lines;
+  const mods = record(raw)['modMessages'] === undefined ? [] : moderationMessagesOf(record(raw)['modMessages']);   // MODERATION-CORE
+  if (list === undefined && sayList === undefined && !invites && mods.length === 0) return lines;
   const system: ServerSystemMessage[] = [];
   for (const x of Array.isArray(list) ? list : []) {
     const m = x !== null && typeof x === 'object' ? x as Record<string, unknown> : {};
@@ -159,7 +164,10 @@ export function chatReplyOf(raw: unknown): ChatFwdLine[] | ChatLinesReplyWithSay
   }
   const says: (Say | SayWithdrawn)[] = [];
   for (const x of Array.isArray(sayList) ? sayList : []) { const e = sayOf(x); if (e) says.push(e); }
-  return { lines, ...(list !== undefined ? { system } : {}), ...(sayList !== undefined ? { says } : {}), ...(invites ? { clanInvitations: true as const } : {}) };
+  return {
+    lines, ...(list !== undefined ? { system } : {}), ...(sayList !== undefined ? { says } : {}), ...(invites ? { clanInvitations: true as const } : {}),
+    ...(mods.length > 0 ? { modMessages: mods } : {}),
+  };
 }
 
 /**
@@ -281,7 +289,7 @@ export interface BriefingRoomMount {
 export function connectBriefingRoom(host: UiCommandHost, m: BriefingRoomMount): { commands: BriefingRoomCommands; autoplay: AutoplaySearch; service: AutoplayService | undefined; chat: BriefingRoomChat; launch(): void; frame(): void } {
   const service = m.service ? sessionBriefingRoom(m.service, m.ticket, m.sessionLost) : undefined;
   // ONL-23 (research 266 §1): the lobby server's chat -- `SendMediusChat`, the lines polled and drawn.
-  const chat = new BriefingRoomChat({ uiVars: m.uiVars, lobby: m.lobby, service, rooms: m.rooms, event: m.event, ticket: m.service ? m.ticket : undefined, ...(m.round ? { round: m.round } : {}), ...(m.loading ? { loading: m.loading } : {}) });
+  const chat = new BriefingRoomChat({ uiVars: m.uiVars, lobby: m.lobby, service, rooms: m.rooms, event: m.event, ticket: m.service ? m.ticket : undefined, ...(m.round ? { round: m.round } : {}), ...(m.loading ? { loading: m.loading } : {}), censor: censorIfOn });   // PSR-6: others' words, the option's
   chat.register(host);
   // GAME-PING: a door's answer draws the held games again (`redrawGameList`, nothing sent); a session's change clears it.
   const gamePing = m.gamePing ? gameListPing(m.gamePing.roomDoor, { ...m.gamePing, changed: () => { commands.redrawGameList(); } }) : null;
@@ -289,6 +297,7 @@ export function connectBriefingRoom(host: UiCommandHost, m: BriefingRoomMount): 
   const commands: BriefingRoomCommands = new BriefingRoomCommands({
     uiVars: m.uiVars, valves: m.valves, lobby: m.lobby, rooms: m.rooms, inputString: m.inputString, event: m.event,
     service, ticket: m.service ? m.ticket : undefined, ...(m.missions ? { missions: m.missions } : {}), chat, ...(m.now ? { now: m.now } : {}),
+    respawnAlso: (n: number, type: number) => ownerRespawnMap(`MP${n}`, type),   // DGR A2 (OT.R137): a respawn Desert Glory game reads SUPPRESSION
     ...(m.currentGame ? { currentGame: m.currentGame } : {}),
     ...(gamePing ? { gamePing: gamePing.cell } : {}),
   });

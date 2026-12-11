@@ -15,6 +15,9 @@ import { ambienceLoops, emitterPosition, LADDER_SLIDE_SOUND, loopKey, renderAmbi
 import { WalkSounds, type WalkSignals } from '../src/walkSounds';
 import type { AnimStats } from '../src/animator';
 import { footfallsHeard } from '../src/remotePlayers';
+import { RoundAudioHost } from '../src/roundAudioHost';
+import { mountSound } from '../src/matchSound';
+import { PerspectiveCamera } from 'three';
 import { BodyFlag, type BodyState } from '../src/net/protocol';
 import { type Pcm16Stream, type StoredStream } from '@s2u/sound';
 
@@ -436,6 +439,273 @@ describe("LATER 1220 (b): the loops hold voices as the original's do (research 8
     expect(busy()).toBe(held);
     audio.setAmbience(false);
     expect(busy()).toBe(0);
+  });
+});
+
+/**
+ * LATER 2025 (2) (the crane-sound read s4 item 5): a scene program's held voice, one per slot (`FUN_0026e7c0`, D:L117649-117695
+ * -- one per animation instance and sound name), as `WorldHooks.soundSlot` hands it: `start` plays a placed loop through
+ * the bank's +0x14 play (D:L112458-112462), `place` moves it (`FUN_00347420`, CSndInstance::SetPos, D:L244475-244486) and
+ * its gains follow from the stored place each frame (`FUN_00346ea0` D:L244311-244385 re-runs `FUN_00342670`'s RANGE gain and
+ * pan, as the ladder slide's), `stop` ends it at once (`FUN_00347610` / `FUN_00347810`, D:L112500-112508: the slot's fade
+ * not above 0). MP81's `~CRANE`: `RANGE 100 300` (`sounds.rdr`, set `MP81_AM`). Skipped without the disc's banks and MP81.
+ */
+const haveMp81Sound = existsSync(resolve(fixtures, 'RUN/SOUNDS/BNKSTORE.ZAR')) && existsSync(resolve(fixtures, 'RUN/MP81.ZDB'));
+let data81: SoundData | null | undefined;
+async function mp81(): Promise<SoundData> {
+  if (data81 === undefined) data81 = await soundFromDisc(new FsAssetSource(fixtures), 'RUN/MP81.ZDB', 'MP81');
+  if (!data81) throw new Error('no sound data');
+  return data81;
+}
+
+describe(`a scene program's held sound slot (LATER 2025 (2): MP81's ~CRANE)${haveMp81Sound ? '' : ' (no RUN/SOUNDS/BNKSTORE.ZAR or RUN/MP81.ZDB under the fixtures: skipped)'}`, () => {
+  it.skipIf(!haveMp81Sound)('a held slot is one placed loop: its gains follow `place` through RANGE 100..300 with no restart; `stop` ends it', async () => {
+    const out = new Recorder(), audio = new GameAudio(out);
+    audio.setData(await mp81()); out.unlock(); audio.setListener(IDENTITY);
+    audio.sceneSlot('1:~CRANE', 'start', '~CRANE', [0, 0, -200], 1);
+    expect(out.loops).toHaveLength(1);
+    const loop = out.loops[0]!, far = [...loop.gains];
+    expect(far[0]).toBeGreaterThan(0);                                       // inside 300: heard
+    audio.sceneSlot('1:~CRANE', 'place', '~CRANE', [0, 0, -50], 1);           // inside 100: the full range gain
+    expect(out.loops).toHaveLength(1);                                       // the same voice moved, not a new play
+    expect(loop.gains[0]).toBeGreaterThan(far[0]!);
+    const near = loop.gains[0];
+    audio.sceneSlot('1:~CRANE', 'place', '~CRANE', [0, 0, -99], 1);
+    expect(loop.gains[0]).toBeCloseTo(near, 6);                              // under 100: the same full gain
+    audio.sceneSlot('1:~CRANE', 'place', '~CRANE', [60, 0, -60], 1);          // to the right: the right side louder
+    expect(loop.gains[1]).toBeGreaterThan(loop.gains[0]);
+    audio.sceneSlot('1:~CRANE', 'place', '~CRANE', [0, 0, -350], 1);          // past 300: silent, still held
+    expect(loop.gains).toEqual([0, 0]);
+    expect(loop.stopped).toBe(false);
+    audio.sceneSlot('1:~CRANE', 'place', '~CRANE', [0, 0, -150], 1);
+    expect(loop.gains[0]).toBeGreaterThan(0);
+    audio.setListener([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 400, 1]);      // the listener moves 550 away: the frame's update follows
+    expect(loop.gains).toEqual([0, 0]);
+    audio.sceneSlot('1:~CRANE', 'stop', '~CRANE', null, 1);
+    expect(loop.stopped).toBe(true);
+    expect(out.loops).toHaveLength(1);
+    audio.sceneSlot('1:~CRANE', 'place', '~CRANE', [0, 0, -50], 1);           // no voice in the slot: a re-place starts none
+    expect(out.loops).toHaveLength(1);
+  });
+
+  // The crane review (seat-door, 2026-12-04, FAIL): the page is made WITHOUT `inline` (audio.ts's gameAudio, matchMount's)
+  // and plays only the loops the worker rendered -- so these tests make their GameAudio so (F1), and a start that finds
+  // no render yet is begun at the first re-place that can play (F2).
+  it.skipIf(!haveMp81Sound)("F1: the worker renders the held slots' loops (MP81's ~CRANE) and a page without `inline` plays the slot", async () => {
+    const data = await mp81();
+    expect(ambienceLoops(data).map((l) => l.name).some((k) => k === '~CRANE' || k.startsWith('~CRANE@'))).toBe(true);
+    const loops = renderAmbienceLoops(data, 1, 0.02);
+    expect(loops.map((l) => l.name).some((k) => k === '~CRANE' || k.startsWith('~CRANE@'))).toBe(true);
+    const out = new Recorder(), audio = new GameAudio(out, () => 0.5, { inline: false });
+    audio.setData(data); out.unlock(); audio.setListener(IDENTITY); audio.setLoops(loops);
+    const before = out.loops.length;
+    audio.sceneSlot('1:~CRANE', 'start', '~CRANE', [0, 0, -50], 1);
+    expect(out.loops.length).toBe(before + 1);
+    expect(out.loops.at(-1)!.gains[0]).toBeGreaterThan(0);
+  });
+
+  it.skipIf(!haveMp81Sound)('F2: a start before the worker\'s render is kept and begun at the first re-place that can play', async () => {
+    const data = await mp81();
+    const out = new Recorder(), audio = new GameAudio(out, () => 0.5, { inline: false });
+    audio.setData(data); out.unlock(); audio.setListener(IDENTITY);
+    const before = out.loops.length;
+    audio.sceneSlot('1:~CRANE', 'start', '~CRANE', [0, 0, -50], 1);           // no render in yet: nothing plays
+    expect(out.loops.length).toBe(before);
+    audio.setLoops(renderAmbienceLoops(data, 1, 0.02));
+    audio.sceneSlot('1:~CRANE', 'place', '~CRANE', [0, 0, -60], 1);           // the hook moves on: the slot begins
+    expect(out.loops.length).toBe(before + 1);
+    const crane = out.loops.at(-1)!;
+    expect(crane.gains[0]).toBeGreaterThan(0);
+    audio.sceneSlot('1:~CRANE', 'place', '~CRANE', [0, 0, -70], 1);           // and is moved, not begun again
+    expect(out.loops.length).toBe(before + 1);
+    audio.sceneSlot('1:~CRANE', 'stop', '~CRANE', null, 1);
+    expect(crane.stopped).toBe(true);
+    audio.sceneSlot('1:~CRANE', 'place', '~CRANE', [0, 0, -50], 1);           // stopped: a re-place begins none
+    expect(out.loops.length).toBe(before + 1);
+  });
+
+  // R605 (the controller, 2026-12-04T18:11Z): the late start brings the page only to the state the original is in --
+  // a loop whose slot the game STILL holds sounds once the audio can play; one released before that stays silent.
+  it.skipIf(!haveMp81Sound)('R605 (1): a slot still held when the worker\'s render lands sounds at the next frame, with no re-place', async () => {
+    const data = await mp81();
+    const out = new Recorder(), audio = new GameAudio(out, () => 0.5, { inline: false });
+    audio.setData(data); out.unlock(); audio.setListener(IDENTITY);
+    const before = out.loops.length;
+    audio.sceneSlot('1:~CRANE', 'start', '~CRANE', [0, 0, -50], 1);
+    expect(out.loops.length).toBe(before);
+    audio.setLoops(renderAmbienceLoops(data, 1, 0.02));
+    audio.setListener(IDENTITY);                                             // the next frame
+    expect(out.loops.length).toBe(before + 1);
+    expect(out.loops.at(-1)!.gains[0]).toBeGreaterThan(0);
+  });
+
+  it.skipIf(!haveMp81Sound)('R605 (2): a slot started and released before the audio is ready stays silent', async () => {
+    const data = await mp81();
+    const out = new Recorder(), audio = new GameAudio(out, () => 0.5, { inline: false });
+    audio.setData(data); out.unlock(); audio.setListener(IDENTITY);
+    const before = out.loops.length;
+    audio.sceneSlot('1:~CRANE', 'start', '~CRANE', [0, 0, -50], 1);
+    audio.sceneSlot('1:~CRANE', 'stop', '~CRANE', null, 1);                  // the game released it: nothing owed
+    audio.setLoops(renderAmbienceLoops(data, 1, 0.02));
+    audio.setListener(IDENTITY);
+    audio.sceneSlot('1:~CRANE', 'place', '~CRANE', [0, 0, -60], 1);
+    expect(out.loops.length).toBe(before);
+  });
+
+  // R613 (seat-door's re-review F1): the test room and the match page build the world BEFORE the map's sound data lands
+  // (main.ts, matchMount.ts), so a self-starting program (MP10 / MP11's choppers) starts its slot first. By R605's rule
+  // a slot the game still holds when the data arrives begins; setData(null) and another map's data drop it.
+  it.skipIf(!haveMp81Sound)("R613: a slot started before the map's sound data begins once the data and the render land; null or another map's data drops it", async () => {
+    const data = await mp81();
+    const out = new Recorder(), audio = new GameAudio(out, () => 0.5, { inline: false });
+    out.unlock(); audio.setListener(IDENTITY);
+    audio.sceneSlot('1:~CRANE', 'start', '~CRANE', [0, 0, -50], 1);           // the world first: no data yet
+    audio.setData(data);
+    audio.setLoops(renderAmbienceLoops(data, 1, 0.02));
+    const before = out.loops.length;
+    audio.setListener(IDENTITY);                                             // the next frame
+    expect(out.loops.length).toBe(before + 1);
+    const crane = out.loops.at(-1)!;
+    expect(crane.gains[0]).toBeGreaterThan(0);
+    audio.setData(null);                                                     // the teardown: dropped
+    expect(crane.stopped).toBe(true);
+    audio.sceneSlot('1:~CRANE', 'start', '~CRANE', [0, 0, -50], 1);
+    audio.setData({ ...data, archive: 'OTHER' });                            // another map's data: dropped
+    audio.setData(data); audio.setLoops(renderAmbienceLoops(data, 1, 0.02));
+    const n = out.loops.length;
+    audio.setListener(IDENTITY);
+    expect(out.loops.length).toBe(n);
+  });
+
+  // R617 (1): the round's start keeps the held slots -- NetPage resets the world FIRST (netPage.ts: `client.newEpoch` ->
+  // `WorldState.reset` -> the self-starting programs start their slots) and only then calls `roundAudio.roundStart`; the
+  // original's stop-all is the round SCREENS' (ROUND_SCREENS_STOP_ALL_READING, `RoundAudioHost.reset`), before the level reopens.
+  it.skipIf(!haveMp81Sound)('R617 (1): in the real order -- the world\'s restart, then the round audio\'s start -- the held loop still sounds', async () => {
+    const data = await mp81();
+    const out = new Recorder(), audio = new GameAudio(out, () => 0.5, { inline: false });
+    audio.setData(data); out.unlock(); audio.setListener(IDENTITY); audio.setLoops(renderAmbienceLoops(data, 1, 0.02));
+    const host = new RoundAudioHost(audio, () => 0);
+    host.reset();                                                            // the last round's screens: the stop-all
+    audio.sceneSlot('2:~CRANE', 'start', '~CRANE', [0, 0, -50], 1);           // the world's reset restarts the program
+    const loop = out.loops.at(-1)!;
+    host.roundStart(null, false);                                            // then the round audio's start
+    expect(loop.stopped).toBe(false);
+    audio.setListener(IDENTITY);
+    expect(loop.gains[0]).toBeGreaterThan(0);
+    host.reset();                                                            // the next screens stop it
+    expect(loop.stopped).toBe(true);
+  });
+
+  // R645 (seat-door's fifth read of 8e8b2b4637, (1); Codex): a reset that is not the level's end STOPS THE VOICES AND KEEPS
+  // THE SLOTS -- the world still holds them. A connection drop in mid-round (NetPage.retry -> RoundAudioHost.reset) rejoins
+  // the SAME round: the world is not reset and its programs only re-place their slots, so a deleted slot stayed silent until
+  // the next round. Only the world's own stop, another map's data and the level's end (`reset(true)`) delete one.
+  it.skipIf(!haveMp81Sound)("R645 (1): a mid-round reset (the rejoin) stops the held loop's voice and keeps the slot: the next frame plays it again; the level's end drops it", async () => {
+    const data = await mp81();
+    const out = new Recorder(), audio = new GameAudio(out, () => 0.5, { inline: false });
+    audio.setData(data); out.unlock(); audio.setListener(IDENTITY); audio.setLoops(renderAmbienceLoops(data, 1, 0.02));
+    const host = new RoundAudioHost(audio, () => 0);
+    audio.sceneSlot('2:~CRANE', 'start', '~CRANE', [0, 0, -50], 1);
+    const first = out.loops.at(-1)!;
+    expect(first.stopped).toBe(false);
+    host.reset();                                                            // NetPage.retry: the same round rejoined
+    expect(first.stopped).toBe(true);
+    const n = out.loops.length;
+    audio.setListener(IDENTITY);                                             // the next frame
+    expect(out.loops.length, 'the held loop begins again').toBe(n + 1);
+    const again = out.loops.at(-1)!;
+    expect(again.stopped).toBe(false);
+    expect(again.gains[0]).toBeGreaterThan(0);
+    audio.sceneSlot('2:~CRANE', 'place', '~CRANE', [0, 0, -40], 1);          // the program's re-place follows it
+    expect(out.loops.length).toBe(n + 1);
+    host.reset(true);                                                        // the level left: the slot goes
+    expect(again.stopped).toBe(true);
+    audio.setListener(IDENTITY);
+    expect(out.loops.length, "nothing begins after the level's end").toBe(n + 1);
+  });
+
+  // R645 (2) (Codex, confirmed by seat-door): a hidden tab draws no frame while the round screens come up; a next-round
+  // snapshot resets the world, which starts its slots, and only THEN the first frame sees the screens and resets the round's
+  // audio -- which must not delete what the world just started. Through `mountSound`, as the pages.
+  it.skipIf(!haveMp81Sound)("R645 (2): the screens first seen AFTER the world's restart (a hidden tab) keep the restarted slot: it sounds when they are down", async () => {
+    const data = await mp81();
+    const out = new Recorder(), audio = new GameAudio(out, () => 0.5, { inline: false });
+    let up = false;
+    const s = mountSound({
+      audio, screenUp: () => up, side: () => 'terrorist',
+      walk: { mode: () => 'walk', drawnFeet: () => [0, 0, 0], posture: () => 'stand', stance: () => 'stand', grid: () => null },
+      fly: { groundWish: () => ({ forward: 0, right: 0, boost: false }) }, loadouts: { type: () => 1 },
+    } as never);
+    audio.setData(data); out.unlock();
+    const rendered = renderAmbienceLoops(data, 1, 0.02); audio.setLoops(rendered);
+    const craneSound = rendered.find((l) => l.name === '~CRANE' || l.name.startsWith('~CRANE@'))!.sound;
+    const cranes = () => out.loops.filter((l) => l.sound === craneSound && !l.stopped);
+    const cam = new PerspectiveCamera();
+    const eye = { eye: [0, 0, 0] as [number, number, number], target: [0, 0, -1] as [number, number, number] };
+    s.frame(cam, eye);                                                       // round 1 in play, no screen
+    s.sceneSlot('2:~CRANE', 'start', '~CRANE', [0, 0, -50], 1);               // the next round's world restart, unseen screens
+    up = true; s.frame(cam, eye);                                            // the tab's first frame: the screens, first seen
+    expect(cranes().length, 'silent under the screens').toBe(0);
+    up = false; s.frame(cam, eye);                                           // the screens down
+    expect(cranes().length, 'the restarted slot sounds').toBeGreaterThan(0);
+    s.dispose();
+  });
+
+  // R620 (2) (seat-door's re-review of 6781d7f42b): from round 2 the world's restart comes while the last round's screen
+  // still counts as up (netPage `newEpoch` before `screens = null`; a snapshot can overtake `roundStart`), and the match's
+  // sound dropped every start under a screen. One rule for the three late starts (audio locked, data late, screen up):
+  // a start is remembered and begins when it can, while the game still holds the slot. Through `mountSound`, as the pages.
+  it.skipIf(!haveMp81Sound)('R620: a start under a round screen begins when the screen is down if still held; one stopped meanwhile stays silent', async () => {
+    const data = await mp81();
+    const out = new Recorder(), audio = new GameAudio(out, () => 0.5, { inline: false });
+    let up = false;
+    const s = mountSound({
+      audio, screenUp: () => up, side: () => 'terrorist',
+      walk: { mode: () => 'walk', drawnFeet: () => [0, 0, 0], posture: () => 'stand', stance: () => 'stand', grid: () => null },
+      fly: { groundWish: () => ({ forward: 0, right: 0, boost: false }) }, loadouts: { type: () => 1 },
+    } as never);
+    audio.setData(data); out.unlock();
+    const rendered = renderAmbienceLoops(data, 1, 0.02); audio.setLoops(rendered);
+    const craneSound = rendered.find((l) => l.name === '~CRANE' || l.name.startsWith('~CRANE@'))!.sound;
+    const cranes = () => out.loops.filter((l) => l.sound === craneSound);   // the beds and emitters the frame starts aside
+    const cam = new PerspectiveCamera();
+    const eye = { eye: [0, 0, 0] as [number, number, number], target: [0, 0, -1] as [number, number, number] };
+    up = true; s.frame(cam, eye);                                            // the screens: the stop-all
+        s.sceneSlot('2:~CRANE', 'start', '~CRANE', [0, 0, -50], 1);               // the world's restart under the screen
+    s.sceneSlot('3:~CRANE', 'start', '~CRANE', [0, 0, -50], 1);
+    s.sceneSlot('3:~CRANE', 'stop', '~CRANE', null, 1);                       // released before the screen goes
+    s.frame(cam, eye);
+    expect(cranes()).toHaveLength(0);                                        // nothing under the screen
+    up = false; s.frame(cam, eye);                                           // the round on
+    expect(cranes()).toHaveLength(1);                                        // the held one, not the released one
+    expect(cranes()[0]!.gains[0]).toBeGreaterThan(0);
+  });
+
+  it.skipIf(!haveMp81Sound)('two slots of one name are two voices; a start on a held slot stops its voice and plays anew; a teardown drops them all', async () => {
+    const out = new Recorder(), audio = new GameAudio(out);
+    audio.setData(await mp81()); out.unlock(); audio.setListener(IDENTITY);
+    audio.sceneSlot('1:~CRANE', 'start', '~CRANE', [0, 0, -50], 1);
+    audio.sceneSlot('2:~CRANE', 'start', '~CRANE', [0, 0, -250], 1);
+    expect(out.loops).toHaveLength(2);
+    const [one, two] = out.loops as [typeof out.loops[number], typeof out.loops[number]];
+    expect(one.gains[0]).toBeGreaterThan(two.gains[0]);
+    const twoWas = [...two.gains];
+    audio.sceneSlot('1:~CRANE', 'place', '~CRANE', [0, 0, -400], 1);
+    expect(one.gains).toEqual([0, 0]);
+    expect(two.gains).toEqual(twoWas);                                       // the other hook's voice untouched
+    audio.sceneSlot('1:~CRANE', 'stop', '~CRANE', null, 1);
+    expect(one.stopped).toBe(true);
+    expect(two.stopped).toBe(false);
+    audio.sceneSlot('2:~CRANE', 'start', '~CRANE', [0, 0, -50], 1);           // 0x80 on a held slot (D:L112451-112455)
+    expect(two.stopped).toBe(true);
+    expect(out.loops).toHaveLength(3);
+    const three = out.loops[2]!;
+    audio.stopTransient();
+    expect(three.stopped).toBe(true);
+    audio.sceneSlot('3:~CRANE', 'start', '~CRANE', [0, 0, -50], 1);
+    const four = out.loops.at(-1)!;
+    audio.setData(null);
+    expect(four.stopped).toBe(true);
   });
 });
 

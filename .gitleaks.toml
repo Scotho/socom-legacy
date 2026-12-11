@@ -1,0 +1,63 @@
+# gitleaks for this repository: its default rules, less seven lines that are read and hold no secret.
+# The rule generic-api-key fires on the word "key" or "token" beside a quoted string. Each entry below names one file
+# AND one line of it (condition AND) for that one rule: any other finding, in these files too, is a real one to read.
+title = "SOCOM Legacy"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "a design token's name, resolved in a test"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''(?:^|/)shared/ds/tokens\.test\.ts$''']
+regexes = ['''resolve\(tokens, '--s2u-shelf-h-compact'\)''']
+
+[[allowlists]]
+description = "the name of a browser-storage slot: the Forge's favourites"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''(?:^|/)packages/viewer/src/forge/favourites\.ts$''']
+regexes = ['''FAVOURITES_KEY = 's2u-forge-favourites';''']
+
+[[allowlists]]
+description = "the name of a browser-storage slot: the Forge's docking tree"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''(?:^|/)packages/viewer/src/pageStore\.ts$''']
+regexes = ['''FORGE_DOCK_LAYOUT_KEY = 's2u-forge-dock';''']
+
+[[allowlists]]
+description = "the name of a browser-storage slot: the Xbox page's last failed report"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''(?:^|/)packages/viewer/src/xboxDiagnostics\.ts$''']
+regexes = ['''XBOX_TRACE_FAILURE_KEY = 's2u\.xboxDiagnostics\.failure\.v1';''']
+
+[[allowlists]]
+description = "a CSS class name: the key cap of the Forge's legend"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''(?:^|/)packages/viewer/src/forge/shell/legend\.ts$''']
+regexes = ['''key\.className = 's2u-prompt__key';''']
+
+[[allowlists]]
+description = "two keyboard chords: the Forge's Redo row"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''(?:^|/)packages/viewer/src/forge/shortcuts\.ts$''']
+regexes = ['''c\('app\.redo', 'Redo', 'General', EVERYWHERE, \['Ctrl\+KeyY', 'Ctrl\+Shift\+KeyZ'\]\)''']
+
+[[allowlists]]
+description = "a sentence of a parity claim: names of saved-message slots on a memory card"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''(?:^|/)docs/parity/registry/frontend\.json$''']
+regexes = ['''the ten UI-variable keys MPLOCALSOP1-5, MPTAUNTMSG1-5\.''']

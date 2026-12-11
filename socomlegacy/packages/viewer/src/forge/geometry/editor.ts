@@ -1,5 +1,9 @@
+import { freezeGeometry, thawGeometry, type FrozenGeometry } from './snapshot';
 import { scrubbing } from '../scrub';
+import { toolIconSvg } from '../toolIcons';
+import { toolMenu, type ToolMenu } from '../toolMenu';
 import { brushCursor, hexOf, sampleCursor } from '../paintCursor';
+import { brushRing, PaintTip, thickLines } from '../brushLook';
 import { PaintToolBar, type PaintTool } from '../paintTools';
 import { blockShapeIcon } from './blockShapeIcons';
 import {
@@ -9,33 +13,37 @@ import {
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { tightenGizmo } from '../gizmoPick';
 import { chordOf, commandsOn, isShortcut, keyLabel, keysLabel, keysPaused, onShortcutsChange, shortcutCommand, type ShortcutScope } from '../shortcuts';
-import { vec4 } from 'three/tsl';
+import { attribute, vec4 } from 'three/tsl';
 import { Line2NodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu';
 import { LineSegments2 } from 'three/examples/jsm/lines/webgpu/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import type { LoadedMap, LoadedMesh } from '../../loadMap';
 import type { GroundData } from '../../mover';
-import { buildWorld, type WorldView } from '../../world';
+import { buildWorld, GeometryStore, TextureStore, type WorldView } from '../../world';
 import { commonGroundSurface, FLOOR_NORMAL_Y_MIN, floorOrWall, floorWordsOf, wallWordsOf } from './collision';
 import { displacementGrid, makeDisplacement, sculpt } from './displacement';
 import { add, cloneMesh, cross, dot, edgeKey, edgeMap, edgeOfKey, faceNormal, normalize, scale, sub, facePoints, faceVerts, length, liveFaces, polygonNormal, triangulate, vertPos, type EditMesh, type TextureMapping, type Vec3 } from './editMesh';
 import { buildHullWith, CLIMB_FLAG_DEFAULT, CLIMB_FLAGS, LADDER_CLIMB_FLAG, climbFlagOf, COLLISION_TYPES, collisionTypeOf, followersOf, hullGeometryOf, moveFollower, readByCamera, surfaceFieldsOf, twinIndexOf, withCollisionType, withSurfaceChange, withTwins, wordsOf, type CollisionType, type SurfaceChange, type SurfaceFields } from './hullGeometry';
-import { HULL_COLOUR_BY, HULL_COLOURS, HULL_PROPERTY_VALUES, MATERIAL_COUNT, materialColour, materialLabel, materialName, type HullColourBy, type HullViewPoly } from '../hull';
+import { HULL_COLOUR_BY, HULL_COLOURS, HULL_PROPERTY_VALUES, MATERIAL_COUNT, materialColour, materialLabel, materialName, slideValueOf, type HullColourBy, type HullViewPoly } from '../hull';
+import { slideKindOfFlags } from '../../steepSlide';
 import { lastRefusal } from './topology';
 /** Why the last tool was undone (`./topology` `transact`), as a message's tail; empty when it was not. */
 const refusedWhy = (): string => (lastRefusal ? ` (refused: ${lastRefusal} -- the mesh is as it was)` : '');
-import { BRIDGE_OPEN_ONLY, fillHoles, thickenFaces, THICKEN_NOT_OPEN, mergeVerts, mergeGroups, edgeMergeGroups, onFrameGrid, placeVerts, clipFaces, mirrorMatrix, collapseEdgeGroups, collapseFaces, extendEdges, EXTEND_NOT_OPEN, loopCutAt, splitEdge, bevelEdges, bridgeEdgeRuns, bridgeEdges, bridgeEdgesBlocked, bridgeFaces, bridgeRunsBlocked, connectEdges, edgeFaceCount, extrudeClosedEdges, extrudeOrExtendVerts, isBent, joinFlatPairs, splitBentFaces, deleteEdges, extrudeEdges, extrudeFacesBy, insetFaces, knifeCut, loopCut, orientPulled, subdivideEdges, subdivideFaces, type KnifePoint, deleteFaces, deleteVerts, dissolveEdges, dissolveFaces, dissolveVerts, extrudeFaces, flipFaces, snapVerts, transformVerts } from './ops';
+import { BRIDGE_OPEN_ONLY, fillHoles, thickenFaces, THICKEN_NOT_OPEN, mergeVerts, mergeGroups, edgeMergeGroups, onFrameGrid, placeVerts, clipFaces, mirrorMatrix, collapseEdgeGroups, collapseFaces, extendEdges, EXTEND_NOT_OPEN, loopCutAt, splitEdge, bevelEdges, bridgeEdgeRuns, bridgeEdges, bridgeEdgesBlocked, bridgeFaces, bridgeRunsBlocked, connectEdges, edgeFaceCount, extrudeClosedEdges, extrudeOrExtendVerts, isBent, joinFlatPairs, splitBentFaces, deleteEdges, extrudeEdges, extrudeFacesBy, insetFaces, knifeCut, loopCut, orientPulled, subdivideEdges, subdivideFaces, type KnifePoint, deleteFaces, deleteVerts, dissolveEdges, dissolveFaces, noneStayed, type FacesStayed, dissolveVerts, extrudeFaces, flipFaces, snapVerts, transformVerts } from './ops';
 import { box, cylinder, plane, sphere, UNTEXTURED_FLOOR_COLOR_ADAPTATION, type PrimitiveOptions } from './primitives';
 import { flatWorkplane, rayOnWorkplane, workplaneFrame, type Workplane } from '../mapGrid';
 import { knifeSnapped, type KnifeFrame, type KnifePrev } from './knifeSnap';
 import { BLOCK_PREVIEW_SIZE_ADAPTATION, BLOCK_SHAPE_GROUPS, BLOCK_SHAPES, cleanOutline, outlineCrosses, polygonMesh, SHAPE_SETTINGS, shapeSettings, type ShapeSetting, type ShapeSettings, blockKind, blockMakes, blockMesh, blockParts, frameToWorld, stairsRampMesh, stairsRun, worldToFrame, type BlockFrame, type BlockShape } from './blockShapes';
-import { convertSelection, edgeLoop, edgeRibs, edgeRing, emptySelection, growSelection, pick, pickFace, PickIndex, selectedFaces, selectionCentre, selectionVerts, type PickOp, type Ray, type SelectMode, type Selection } from './selection';
-import type { DrawSources } from './worldMesh';
+import { ForgeAgentError } from '../agent/api';
+import type { AgentGeometryMesh, AgentGeometryResult, AgentGeometryState, AgentGeometryTool } from '../agent/geometry';
+import { convertSelection, edgeLoop, edgeRibs, edgeRing, emptySelection, growSelection, pick, pickFace, PickIndex, selectedFaces, selectionCentre, selectionVerts, type Hit, type PickOp, type Ray, type SelectMode, type Selection } from './selection';
+import { ALPHA_BYTE_MAX, cornerBytes, cornersInBrush, dabCorners, faceBlends, fillCorners, nearestCorner, ObjectFaceIndex, RGB_BYTE_MAX, VERTEX_FALLOFFS, VERTEX_UNITY, vertexViewParts, type CornerWeight, type VertexBrush, type VertexChannel, type VertexFalloff } from './vertexPaint';
+import { DrawCache, type DrawSources } from './worldMesh';
 import type { FloorLook } from './blank';
 import type { Surface } from './collision';
-import { adjustMapping, align, alignToView, applyTexture, fitMapping, justify, mappedUv, medianTexelScale, pasteLook, refreshUvs, resetMapping, sampleFace, setDetail, textureState, textureTexelScales, worldAligned, type DetailChange, type FaceLook, type Justify, type MappingChange, type TextureSize, type TextureState } from './texturing';
+import { adjustMapping, align, alignToView, applyTexture, faceUvs, fitToRect, justify, mappedUv, moveUvs, transformUvs, medianTexelScale, pasteLook, refreshUvs, resetMapping, sampleFace, setDetail, textureState, textureTexelScales, worldAligned, type DetailChange, type FaceLook, type Justify, type MappingChange, type TextureSize, type TextureState } from './texturing';
 import {
-  addObject, buildHull, cloneGeometry, compileDraws, duplicateObject, facesCopy, geometryOfMap, inPlaceCopy, markReshaped, mergeObjects, mul4, objectCopy, objectFaces, objectVerts, removeObject, separateFaces, transformObject, worldSectionsOf,
+  addObject, buildHull, cloneGeometry, compileDraws, objectFacesIndex, duplicateObject, facesCopy, geometryOfMap, inPlaceCopy, markReshaped, mergeObjects, mul4, objectCopy, objectFaces, objectVerts, removeObject, separateFaces, transformObject, worldSectionsOf,
   type GeoObjectCopy,
   type GeoObject, type WorldGeometry,
 } from './world';
@@ -62,8 +70,11 @@ export interface GeometryEditorDeps {
   tools: HTMLElement;
   /** Where the status line goes (over the viewport). */
   statusHost: HTMLElement;
-  /** The viewport's lower-left legend stack (the page's), for Create's settings panel; absent, the status host. */
-  legendHost?: () => HTMLElement;
+  /**
+   * The Tool panel's body (the page's `./toolSettingsDock`; the Forge's owner (OT.R112), 2026-12-04: "unify all the tool settings here"),
+   * where Create's, an edit tool's, Clip and Mirror's and the Vertex brush's settings go; absent, the status host.
+   */
+  settingsHost?: () => HTMLElement;
   /** The geometry's undo state changed (the toolbar's Undo and Redo answer for it in Geometry mode). */
   onHistory: () => void;
   /**
@@ -130,8 +141,17 @@ export interface GeometryEditorDeps {
    * only"): the page opens its asset browser on its Textures tab by `anchor`, a pick handed back through `setTexture`.
    */
   browseTextures?: (anchor: HTMLElement) => void;
+  /** The UV Editor's window opened (the page's, `../panels/uvEditor`): the Texture layer's UV Editor button. */
+  openUvEditor?: () => void;
   /** The Layer turned (Geometry, Collision, Texture): the page sets its view's locks for it (`isTexturing`, `isCollision`). */
   onLayer?: () => void;
+  /**
+   * The Display menu's Lit toggle (`WorldView.setUnlit`), mirrored in the vertex paint panel under View: read for the
+   * box, set from it -- one setting, the page's, shown in two places.
+   */
+  lit?: { get: () => boolean; set: (on: boolean) => void };
+  /** The Display menu's UV checker, mirrored on the Texture layer: one setting, the page's. */
+  textureView?: { uvChecker: { get: () => boolean; set: (on: boolean) => void } };
 }
 
 /**
@@ -205,11 +225,44 @@ const FACING_UP_MIN = 0.7;
 /** Select coplanar: within these of a selected face's plane -- its normal's dot, and its distance in world units. */
 const COPLANAR_DOT = 0.999;
 const COPLANAR_DIST = 0.5;
-/** The Texture grid (browser adaptations): at most this many faces drawn, this many lines across one, this far off it, this colour. */
-const TEXTURE_GRID_FACES = 400;
-const TEXTURE_GRID_LINES = 64;
-const TEXTURE_GRID_LIFT = 0.05;
-const TEXTURE_GRID_COLOR = 0xffc94a;
+/**
+ * Vertex paint's brush (browser adaptations, `./vertexPaint`): the radius it starts at and its range (metres), the ring's
+ * segments, how far apart along the pointer's ray two faces still lie on one place's layers (map units: the disc's layers
+ * share their points), and at most this many of the vertices it reaches marked under it.
+ */
+const VERTEX_RADIUS_M = 2;
+const VERTEX_RADIUS_MIN_M = 0.1;
+const VERTEX_RADIUS_MAX_M = 50;
+const VERTEX_RING_SEGMENTS = 64;
+/** The radius slider's steps, from `VERTEX_RADIUS_MIN_M` to `VERTEX_RADIUS_MAX_M` on a log scale (a browser adaptation). */
+/**
+ * How far New Blend Mesh lifts its copy off the faces it copies, map units along their normals (a browser adaptation, FG.R2:
+ * the disc's layers lie on their ground's very points, drawn after it). 0.05 (5 mm at 10 units a metre; the Forge's owner (OT.R112),
+ * 2026-12-04: "make the gap much smaller so that there is no z-fighting", from 0.25): over the 24-bit depth step at the
+ * camera's near plane 4 (`../../camera`) -- about 0.0006 at 200 units' range, 0.015 at 1,000 -- by three times or more
+ * wherever one edits from; past about 1,500 units the two may meet in one step.
+ */
+const BLEND_MESH_LIFT_ADAPTATION = 0.05;
+/** New Blend Mesh's title. */
+const MESH_FROM_SELECTION_TITLE = 'New Blend Mesh: the selected faces copied as a mesh of their own, just over them and selected, wearing the texture on its right (none chosen, the faces\u2019 own) -- paint its alpha as any mesh';
+const RADIUS_SLIDER_STEPS = 1000;
+const radiusOfSlider = (t: number): number => {
+  const m = VERTEX_RADIUS_MIN_M * (VERTEX_RADIUS_MAX_M / VERTEX_RADIUS_MIN_M) ** (t / RADIUS_SLIDER_STEPS);
+  return m < 10 ? Math.round(m * 10) / 10 : Math.round(m);
+};
+const sliderOfRadius = (m: number): number =>
+  Math.round((Math.log(Math.max(VERTEX_RADIUS_MIN_M, m) / VERTEX_RADIUS_MIN_M) / Math.log(VERTEX_RADIUS_MAX_M / VERTEX_RADIUS_MIN_M)) * RADIUS_SLIDER_STEPS);
+const VERTEX_LAYER_EPS = 0.05;
+const VERTEX_DOTS_MAX = 4000;
+/** What the Vertex Paint layer shows (a browser adaptation): the world as drawn, its vertex colours alone, or its vertex alpha. */
+type VertexView = 'shaded' | 'colour' | 'alpha';
+const VERTEX_VIEWS: readonly { view: VertexView; label: string; title: string }[] = [
+  { view: 'shaded', label: 'Shaded', title: 'Shaded: the world as the game draws it (texture times the vertex colour, each blend layer by its alpha) -- nothing is painted here' },
+  { view: 'colour', label: 'Colour', title: 'Colour: see and paint the vertex colours alone, the bytes the disc stores (128 grey = the texture as it is); a blend layer shown over the layer under it by its alpha' },
+  { view: 'alpha', label: 'Alpha', title: 'Alpha: see and paint the vertex alpha alone (white opaque, black gone) -- the layer a stroke starts on, a blend layer over the one under it' },
+];
+/** A byte triple as a CSS / three hex colour, the bytes as they are (128 a mid grey: the renderer's output is linear). */
+const bytesHex = (rgb: readonly number[]): number => (Math.min(255, rgb[0]!) << 16) | (Math.min(255, rgb[1]!) << 8) | Math.min(255, rgb[2]!);
 
 /** A face as it stood before a preview: what `restoreFaces` puts back. */
 interface FaceSnapshot { m: EditMesh; f: number; style: number; mapping: TextureMapping | undefined; uvs: [number, number][]; styles: number }
@@ -226,10 +279,25 @@ export interface SurfaceStateView {
   reverbZone: 0 | 1 | null;
   cameraThrough: boolean | null;
   region: number | null;
+  /** Their slide kind (0-7, the disc's 4); null where they differ. */
+  slide: number | null;
+}
+
+/** The UV Editor's picture of the selection (`GeometryEditor.uvView`). */
+export interface UvEditorView {
+  /** Each selected face's uvs, corner by corner, the texture's 0..1 a copy. */
+  polys: [number, number][][];
+  /** The texture they share, null where they differ (`mixed`) or wear none. */
+  texture: string | null;
+  mixed: boolean;
+  /** That texture's size in texels, null without one. */
+  size: readonly [number, number] | null;
 }
 
 export interface TextureStateView extends TextureState {
   texture: string | null; texSize: [number, number] | null; natural: number | null; metresPerUnit: number;
+  /** The selected faces wear more than one texture (`texture` null then); false where they share one, or none. */
+  textureMixed: boolean;
   /**
    * The detail pass over the faces whose texture binds one (the map's manifest `detail` record): how many such faces;
    * whether it is drawn over them (`vparams` bit 14, `LoadedMesh.detailOn`); its gate range, squared world units (the
@@ -273,9 +341,13 @@ const OUTLINE_EDGES_MAX = 6000;
 const HANDLE_GEOMETRY = new BoxGeometry(1, 1, 1);
 
 /** Empties a drawing layer, freeing what each child made for itself (never the handles' shared cube). */
+/** Objects a group's clearing takes off but never disposes: kept to be drawn again (the hover's cage handles). */
+const KEPT_OBJECTS = new WeakSet<Object3D>();
+
 function clearGroup(g: Group): void {
   for (const c of [...g.children]) {
     g.remove(c);
+    if (KEPT_OBJECTS.has(c)) continue;
     const m = c as Mesh;
     if (m.geometry && m.geometry !== HANDLE_GEOMETRY) m.geometry.dispose();
     (m.material as { dispose?: () => void } | undefined)?.dispose?.();
@@ -322,10 +394,16 @@ export interface GeometrySelectionState { mode: SelectMode; objects: string[]; i
  * objects of collision editing (`./hullGeometry`) as they stood, null before it was opened.
  */
 /** An Outliner row of a geometry layer: an object, its kind ('world' a map section), and whether it is selected. */
-export interface OutlineRow { id: string; name: string; kind: GeoObject['kind'] | 'world'; selected: boolean }
+export interface OutlineRow {
+  id: string; name: string; kind: GeoObject['kind'] | 'world'; selected: boolean;
+  /** Its node off at the load (`GeoObject.hidden`, saved). Absent: on. */
+  hidden?: true;
+  /** Quick-hidden in this editor (`quickHidden`, not saved). Absent: no. */
+  quickHidden?: true;
+}
 
 /** `authored`: a person's edit made it (bug 1's `savedGeometry`); absent, as `edited` says. */
-export interface GeometrySnapshot { map: LoadedMap; geo: WorldGeometry; edited: boolean; authored?: boolean; hull?: WorldGeometry | null }
+export interface GeometrySnapshot { map: LoadedMap; geo: FrozenGeometry; edited: boolean; authored?: boolean; hull?: FrozenGeometry | null }
 
 
 /** The camera's letters while it navigates, as the page's (`../keys` `FLY_LETTERS`). */
@@ -338,9 +416,9 @@ function meshSaver(): { save(m: EditMesh): void; restore(): void } {
   };
 }
 
-/** Dissolve's title in Point and Edge mode, and Combine Faces' in Face mode (the same button, the reference editor's names). */
+/** Dissolve's title in Point and Edge mode, and in Face mode (the same button, one name: the Forge's owner (OT.R112), 2026-12-03). */
 const DISSOLVE_TITLE = 'Dissolve (Backspace): the selected points or edges go and the faces round them merge, no hole';
-const COMBINE_TITLE = 'Combine Faces (Backspace): the edges between selected faces that lie flat together taken away, so they make one face (faces at an angle stay apart)';
+const COMBINE_TITLE = 'Dissolve (Backspace): in Face mode, the edges between selected faces that lie flat together taken away, so they make one face (faces at an angle stay apart)';
 
 /** A Shift-drag extrude's new face during the drag (`GeometryEditor.liveMade`). */
 interface LiveMadeFace { at: Vec3[]; moves: boolean[]; texel: number; size: readonly [number, number]; slots: { attr: BufferAttribute | InterleavedBufferAttribute; i: number; k: number; uv: [number, number] }[] }
@@ -389,6 +467,64 @@ export class GeometryEditor {
    * brush laying the chosen texture (`textureName`) on the faces a click or a drag passes over, as Apply lays it.
    */
   private textureOn = false;
+  /**
+   * The Vertex Paint layer (the Forge's owner (crispy, OT.R112), 2026-11-28: "a full vertex blending painting similar to our texture painting ...
+   * only allow what is natively allowed in engine ... only edit the baked part"; `./vertexPaint`): the drawn geometry, its
+   * shape left alone as on the Texture layer, and a brush laying the disc's own per-vertex RGBA -- the baked colour
+   * (`record2`, which the engine's rig multiplies only on a lit node), or the alpha a texture layer blends by -- on the
+   * corners within its radius. Select, Paint, Sample and Apply as every paint layer; Ctrl while painting smooths.
+   */
+  private vertexOn = false;
+  /** The Texture and Vertex Paint layers: the geometry is painted there, never reshaped. */
+  private get shapeLocked(): boolean { return this.textureOn || this.vertexOn; }
+  /** The vertex brush (its radius in metres apart, `vertexRadiusM`, turned into map units where it is used). */
+  private readonly vbrush: Omit<VertexBrush, 'radius'> = { channel: 'colour', rgb: [VERTEX_UNITY, VERTEX_UNITY, VERTEX_UNITY], alpha: 0, strength: 0.5, falloff: 'smooth' };
+  private vertexRadiusM = VERTEX_RADIUS_M;
+  /** What the layer shows -- and so what it paints: Colour the RGB, Alpha the alpha, Shaded nothing (`setVertexView`). */
+  private vertexView: VertexView = 'colour';
+  /** New Blend Mesh's button: pressable with faces or objects selected (`drawBar`). */
+  private meshFromSelectionBtn: HTMLButtonElement | null = null;
+  /** The name on New Blend Mesh's texture half: the texture the mesh wears, or the faces' own. */
+  private blendMeshTexName: HTMLElement | null = null;
+  /** The Vertex Paint layer's rows (Paint Channel, View, Lit, Blend Mesh), shown with the layer. */
+  private readonly vertexRows: HTMLElement[] = [];
+  /**
+   * A layer's row, marked a mode property (`data-mode-property`): a row of one button (Mesh from Selection, Open UV Editor) is
+   * Mode Properties' still, never taken for a command and moved to the palette or the toolbar (the Forge's owner (OT.R112), 2026-12-04:
+   * "where is the blend layer button now? I don't see it").
+   */
+  private keepVertexRow(row: HTMLElement): HTMLElement { this.vertexRows.push(row); row.dataset['modeProperty'] = ''; return row; }
+  /** The brush panel's word on what the alpha does (shown with the Alpha alone). */
+  /** The geometry `vpIndex` was read off: a new map's (a new base, an undo's copy) reads it again. */
+  private vpIndexGeo: WorldGeometry | null = null;
+  private vertexPanel: HTMLElement | null = null;
+  private vertexPanelTitle: HTMLElement | null = null;
+  /** The panel's fields, set from the brush as it stands (`vertexUi`). */
+  private vertexFields: { colour: HTMLInputElement; bytes: HTMLElement; alpha: HTMLInputElement; alphaNum: HTMLElement; radius: HTMLInputElement; radiusNum: HTMLElement; strength: HTMLInputElement; strengthNum: HTMLElement; falloff: HTMLSelectElement; colourRow: HTMLElement; alphaRow: HTMLElement } | null = null;
+  private readonly vertexChannelTabs = new Map<VertexChannel, { b: HTMLButtonElement; swatch: HTMLElement }>();
+  private readonly vertexViewTabs = new Map<VertexView, HTMLButtonElement>();
+  /** The vertex panel's Lit box (`deps.lit`), null without the hook. */
+  private vertexLitBox: HTMLInputElement | null = null;
+  /** The Texture layer's UV checker box (`deps.textureView`), empty without the hook. */
+  private readonly textureViewBoxes: { box: HTMLInputElement; hook: { get: () => boolean } }[] = [];
+  /** The Colour and Alpha views' meshes, an object's solid faces and its blending ones, until the world is drawn again. */
+  private readonly vertexViewLayer = new Group();
+  private readonly vertexViewMeshes = new Map<string, { o: GeoObject; parts: { mesh: Mesh; corners: Int32Array; blend: boolean }[] }>();
+  /** The faces by object for the brush's reach, read off the geometry as drawn (`redrawWorld` drops it). */
+  private vpIndex: ObjectFaceIndex | null = null;
+  /** Each corner's drawn vertex in the view (its part, its index there), for a stroke's live colour (`redrawWorld` drops it). */
+  private vpSlots: Map<EditMesh, { parts: LoadedMesh[]; part: Int32Array; vertex: Int32Array }> | null = null;
+  /**
+   * A vertex stroke: its pointer, where the last dab was, whether it smooths (Ctrl at its press), the layer it paints (the
+   * alpha: the texture of the face it started on, `vertexHitAt`; the colour: every face, `undefined`), what it changed,
+   * and the parts and objects to redraw at the next frame.
+   */
+  private vstroke: {
+    pointerId: number; lastX: number; lastY: number; smooth: boolean; layer: string | null | undefined; locked: boolean;
+    corners: number; parts: Set<LoadedMesh>; objects: Set<string>; queued: boolean; refused: boolean;
+    /** Every draw and object the whole stroke painted (`parts` and `objects` are emptied each frame, once redrawn). */
+    allParts: Set<LoadedMesh>; allObjects: Set<string>;
+  } | null = null;
   /** The textures as the brush's previews draw them (the hover, the stroke), one each by name. */
   private readonly brushTextures = new Map<string, DataTexture>();
   /** A stroke's painted faces, drawn textured until its end compiles the world (one rebuild a stroke, not a face). */
@@ -399,8 +535,13 @@ export class GeometryEditor {
   private drawGeo: WorldGeometry | null = null;
   private hullGeo: WorldGeometry | null = null;
   private textureGroup!: HTMLElement;
+  /** The Texture layer's other rows (Show UV Checkerboard, UV Editor), shown with `textureGroup`. */
+  private readonly textureRows: HTMLElement[] = [];
+  private keepTextureRow(row: HTMLElement): HTMLElement { this.textureRows.push(row); row.dataset['modeProperty'] = ''; return row; }
   private displaceGroup!: HTMLElement;
   private surfaceGroup!: HTMLElement;
+  /** The Collision layer's second row: the chosen property's values (`surfaceGroup` the property's dropdown). */
+  private surfaceValueGroup!: HTMLElement;
   /**
    * Collision painting (the Forge's owner (crispy, OT.R112), 2026-11-15: "more of a paint brush, click to paint the current type ... a collision
    * paint mode toggle in the collision layer settings ... a paint brush/sample tool ... not a dropdown, but more of a
@@ -420,10 +561,10 @@ export class GeometryEditor {
    */
   private surfaceProp: HullColourBy = 'type';
   /** Each property's brush: what Paint and Apply lay for it. */
-  private readonly brush: { inside: boolean; reverbZone: 0 | 1; material: number; cameraThrough: boolean } = { inside: true, reverbZone: 0, material: 0, cameraThrough: true };
+  private readonly brush: { inside: boolean; reverbZone: 0 | 1; material: number; cameraThrough: boolean; slide: number } = { inside: true, reverbZone: 0, material: 0, cameraThrough: true, slide: 0 };
   private propSel: HTMLSelectElement | null = null;
   private readonly propRows = new Map<HullColourBy, HTMLElement>();
-  private readonly valueTabs: { by: 'indoors' | 'reverb' | 'camera'; value: boolean | number; b: HTMLButtonElement }[] = [];
+  private readonly valueTabs: { by: 'indoors' | 'reverb' | 'camera' | 'slide'; value: boolean | number; b: HTMLButtonElement }[] = [];
   private materialSel: HTMLSelectElement | null = null;
   private materialSwatch: HTMLElement | null = null;
   /**
@@ -431,7 +572,8 @@ export class GeometryEditor {
    * text (especially useful for climbable types)", "also when we are not in paint mode"): the face's type under the
    * pointer and, while painting and a click would change it, what it becomes -- `Floor -> Climbable 4 Crate`.
    */
-  private paintTip: HTMLElement | null = null;
+  /** The tip beside the pointer (`../brushLook` `PaintTip`, every brush's one look). */
+  private readonly paintTip: PaintTip;
   private pointerClient: { x: number; y: number } | null = null;
   /** A face's words in the tip's words: its type, and a climbable one's flag. */
   private typeWords(s: Surface): string {
@@ -441,18 +583,10 @@ export class GeometryEditor {
     const f = climbFlagOf(s);
     return `${label} ${CLIMB_FLAGS.find((c) => c.flag === f)?.short ?? f}`;
   }
-  private showPaintTip(text: string | null): void {
+  private showPaintTip(text: string | null, channel?: VertexChannel): void {
     const at = this.pointerClient;
-    if (!text || !at) { if (this.paintTip) this.paintTip.hidden = true; return; }
-    if (!this.paintTip) {
-      this.paintTip = this.deps.doc.createElement('div');
-      this.paintTip.className = 'fx-paint-tip';
-      this.deps.doc.body.append(this.paintTip);
-    }
-    this.paintTip.hidden = false;
-    this.paintTip.textContent = text;
-    this.paintTip.style.left = `${Math.round(at.x + 18)}px`;
-    this.paintTip.style.top = `${Math.round(at.y + 18)}px`;
+    // Vertex paint's channel, a badge before the words (`.fx-paint-tip[data-channel]`): COLOUR or ALPHA at a glance.
+    this.paintTip.show(text, at, channel ? (channel === 'colour' ? 'COLOUR' : 'ALPHA') : undefined);
   }
   private climbMenu: HTMLElement | null = null;
 
@@ -544,10 +678,49 @@ export class GeometryEditor {
    * and a collision layer"; then "like a quicktab, similar to ... the little tabs in the asset browser", their
    * `.fx-asset-tab` look): what Geometry mode's tools edit, the drawn geometry or the collision (`setCollision`).
    */
-  private readonly layerTabs = new Map<'geometry' | 'collision' | 'texture', HTMLButtonElement>();
+  private layerSel!: HTMLSelectElement;
+  /** The selection modes' twins in the floating tools panel (2026-12-04), kept to the toolbar's (`drawBar`). */
+  private modeTwins = new Map<SelectMode, HTMLButtonElement>();
+  /** The Layer dropdown's twin in Mode Properties (2026-12-04), kept to the toolbar's. */
+  private layerTwin: HTMLSelectElement | null = null;
   private layerGroup!: HTMLElement;
   /** The drawn geometry, in either mode. */
   private get drawGeometry(): WorldGeometry | null { return this.collisionOn ? this.drawGeo : this.geo; }
+  /**
+   * Quick hide (the Forge's owner (crispy, OT.R112), 2026-11-24: "quick hide/isolate objects ... editor only(temp)"; a browser adaptation, the game
+   * has no editor): the objects hidden in this editor for now, by id, on either layer -- undrawn, unpicked, their edges
+   * gone. Never written into the geometry (`GeoObject.hidden`), its file, its Build or a match; a new base clears it.
+   */
+  private readonly quickHidden = new Set<string>();
+  /**
+   * Whether an object is out of the editor's view: hidden in the geometry, or quick-hidden here -- on the Collision layer
+   * a hull object with its drawn object's (its node's, `hullNode`; its solid's, `hullOf`), so switching layers keeps the
+   * same objects out (the Forge's owner (crispy, OT.R112), 2026-11-24: "when we switch geometry layer, it should all work seamlessly").
+   */
+  private readonly isHidden = (o: GeoObject): boolean => {
+    if (o.hidden || this.quickHidden.has(o.id)) return true;
+    if (!this.collisionOn || !this.quickHidden.size) return false;
+    const drawn = this.quickDrawnHidden();
+    return (o.hullNode !== undefined && o.hullNode >= 0 && drawn.groups.has(o.hullNode)) || (o.hullOf !== undefined && drawn.ids.has(o.hullOf));
+  };
+  /** The drawn layer's quick-hidden objects, by node and by id (kept while neither the hide nor the layer changes). */
+  private quickDrawnCache: { key: string; groups: Set<number>; ids: Set<string> } | null = null;
+  private quickDrawnHidden(): { groups: Set<number>; ids: Set<string> } {
+    const drawn = this.collisionOn ? this.drawGeo : this.geo;
+    const key = `${[...this.quickHidden].join('|')}#${drawn?.objects.length ?? 0}`;
+    if (this.quickDrawnCache?.key === key) return this.quickDrawnCache;
+    const groups = new Set<number>(), ids = new Set<string>();
+    for (const o of drawn?.objects ?? []) if (this.quickHidden.has(o.id)) { ids.add(o.id); if (o.group !== undefined) groups.add(o.group); }
+    this.quickDrawnCache = { key, groups, ids };
+    return this.quickDrawnCache;
+  }
+  /** The pick index over the objects shown (`quickHidden` left out with the hidden). */
+  private buildIndex(g: WorldGeometry): PickIndex { return PickIndex.build(g, this.isHidden); }
+  /** `g` as drawn: each quick-hidden object flagged hidden on a copy (its mesh shared), the geometry itself untouched. */
+  private shownGeometry(g: WorldGeometry): WorldGeometry {
+    if (!this.quickHidden.size) return g;
+    return { ...g, objects: g.objects.map((o) => (this.quickHidden.has(o.id) && !o.hidden ? { ...o, hidden: true } : o)) };
+  }
   private forMap: LoadedMap | null = null;
   private sel: Selection = emptySelection('object');
   /** The object the last pick landed on: its points and edges drawn in point and edge mode, to pick from. */
@@ -616,6 +789,16 @@ export class GeometryEditor {
   private index: PickIndex | null = null;
   /** A left press not on the gizmo: a click at its release, or a drag select once it moves past `PAINT_DRAG_PX`. */
   private press: { x: number; y: number; ndc: Vector2; pointerId: number; shift: boolean; ctrl: boolean; painting: boolean; lastX: number; lastY: number } | null = null;
+  /** The textures the editor's views share (`../../world` `TextureStore`), for the map they were made for. */
+  private textureStore = new TextureStore();
+  /** The world draws' geometry the editor's views share (`../../world` `GeometryStore`), for the same map. */
+  private geometryStore = new GeometryStore();
+  private textureStoreFor: LoadedMap | null = null;
+  /** Stores of maps left, disposed once the view drawing from them is gone (`redrawWorld`). */
+  private readonly retiredStores: { dispose(): void }[] = [];
+  /** The last compile's draws, kept for the next (`./worldMesh` `DrawCache`): the full draws', and the quick hide's view's. */
+  private readonly drawCache = new DrawCache();
+  private readonly viewCache = new DrawCache(this.drawCache);
   /** Where each drawn vertex came from (`compileDraws`' sources), for the live drag. */
   private sources: DrawSources = new Map();
   /**
@@ -728,16 +911,19 @@ export class GeometryEditor {
   private readonly textureSwatch: HTMLCanvasElement;
   private readonly textureLabel: HTMLSpanElement;
   private readonly buttons = new Map<string, HTMLButtonElement>();
+  /** The tool buttons that open a list of tools (`menuTool`): each its button and its tools, drawn with them (`drawBar`). */
+  private readonly menuTools: ToolMenu[] = [];
 
   constructor(private readonly deps: GeometryEditorDeps) {
     const { doc } = deps;
+    this.paintTip = new PaintTip(doc);
     this.overlay.name = 'forge-geometry-overlay';
     this.overlay.matrixAutoUpdate = false;
     this.hover.name = 'forge-geometry-hover';
     this.fixed.name = 'forge-geometry-fixed';
     this.edges.name = 'forge-geometry-edges';
     this.edges.visible = this.wireOn;
-    deps.scene.add(this.edges, this.overlay, this.fixed, this.hover, this.pivot, this.strokeLayer, this.knifeLayer, this.lineLayer);
+    deps.scene.add(this.edges, this.overlay, this.fixed, this.hover, this.pivot, this.strokeLayer, this.knifeLayer, this.lineLayer, this.vertexViewLayer);
     this.gizmo = new TransformControls(deps.camera(), deps.input);
     this.gizmo.disconnect();                                   // driven by the editor's own pointer handlers below
     tightenGizmo(this.gizmo);                                  // hit only near its handles, no negative-side handles (`../gizmoPick`)
@@ -764,36 +950,81 @@ export class GeometryEditor {
     const label = (text: string, extra = ''): HTMLSpanElement => {
       const l = doc.createElement('span'); l.className = `fx-mode-section__label fx-bar-label${extra}`; l.textContent = text; return l;
     };
-    deps.modeTools.append(label('Select'), ...MODES.map((m) => this.button(`mode-${m.mode}`, m.label, `Select ${m.plural} (${m.key})`, () => this.setMode(m.mode))));
-    const layerRow = doc.createElement('div');
-    layerRow.className = 'fx-asset-tabs fx-geo-layer-tabs';
-    layerRow.setAttribute('role', 'tablist');
+    deps.modeTools.append(label('Select'), ...MODES.map((m) => {
+      const b = this.button(`mode-${m.mode}`, m.label, `Select ${m.plural} (${m.key})`, () => this.setMode(m.mode));
+      // Its picture before its name, the floating panel's own (the Forge's owner (OT.R112), 2026-12-04: "add these icons to the top
+      // buttons as well").
+      const name = doc.createElement('span');
+      name.textContent = m.label;
+      b.innerHTML = toolIconSvg(`select-${m.mode}`);
+      b.append(name);
+      b.classList.add('fx-geo-mode-btn');
+      return b;
+    }));
+    // A dropdown, as the Mode's (the Forge's owner (OT.R112), 2026-12-03: "Make the layer buttons a dropdown instead").
+    const layerRow = doc.createElement('select');
+    layerRow.className = 'fx-select fx-edit-mode fx-geo-layer-select';
+    layerRow.id = 'fx-geo-layer';
     layerRow.setAttribute('aria-label', 'Layer');
+    layerRow.title = 'Layer: Geometry, Surface/Collision, Texture or Vertex Paint';
+    layerRow.addEventListener('change', () => {
+      const v = layerRow.value as 'geometry' | 'collision' | 'texture' | 'vertex';
+      this.setLayer(v);
+      this.collisionUi();                                      // the list as it stands (a refused turn left as it was)
+      layerRow.blur();                                         // the keys go back to the viewport
+    });
     for (const [v, label, title] of [
       ['geometry', 'Geometry', 'Edit the drawn geometry'],
       // Surface/Collision (the Forge's owner (crispy, OT.R112), 2026-11-20): the layer holds the faces' surface properties as well as the hull.
       ['collision', 'Surface/Collision', 'Edit the collision with the same tools, and its surfaces: the Property in the Surface section sets what Paint, Sample and Apply change'],
       ['texture', 'Texture', 'Paint textures on the faces: choose a texture, then click or drag over faces (the geometry is not edited here)'],
+      ['vertex', 'Vertex Paint', 'Paint the vertices: their baked colour (the Colour view), or the alpha a texture layer blends over the one under it by (the Alpha view) -- the disc\u2019s own per-vertex RGBA; the geometry is not edited here'],
     ] as const) {
-      const b = doc.createElement('button');
-      b.type = 'button';
-      b.className = 'fx-asset-tab';
-      b.setAttribute('role', 'tab');
-      b.textContent = label;
-      b.title = title;
-      b.addEventListener('click', () => {
-        this.setLayer(v);
-        this.collisionUi();                                    // the tabs as they stand (a refused turn left as it was)
-        b.blur();                                              // the keys go back to the viewport
-      });
-      this.layerTabs.set(v, b);
-      layerRow.append(b);
+      const o = doc.createElement('option');
+      o.value = v;
+      o.textContent = label;
+      o.title = title;
+      layerRow.append(o);
     }
+    this.layerSel = layerRow;
     // On the top toolbar beside the selection modes (the Forge's owner (crispy, OT.R112), 2026-11-16: "move the layer switch from the second
     // toolbar to the top most toolbar next to the object/point/edge/face"), a gap between them.
     layerRow.classList.add('fx-geo-layer-top');
-    deps.modeTools.append(label('Layer', ' fx-geo-layer-label'), layerRow);
+    const layerLabel = label('Layer', ' fx-geo-layer-label');
+    deps.modeTools.append(layerLabel, layerRow);
     this.layerGroup = layerRow;
+    // And in Mode Properties, its first row (2026-12-04: "I want the layer dropdown to be also in the toolbar like before. I want it in
+    // both places for ease of use"): a twin of the toolbar's, the same layers, either one's change the other's (`collisionUi`).
+    const layerTwin = layerRow.cloneNode(true) as HTMLSelectElement;
+    layerTwin.id = 'fx-geo-layer-panel';
+    layerTwin.classList.remove('fx-geo-layer-top');
+    layerTwin.addEventListener('change', () => {
+      this.setLayer(layerTwin.value as 'geometry' | 'collision' | 'texture' | 'vertex');
+      this.collisionUi();
+      layerTwin.blur();
+    });
+    this.layerTwin = layerTwin;
+    const layerSec = group('Layer', layerTwin);
+    layerSec.dataset['modeProperty'] = '';
+    deps.tools.prepend(layerSec);
+    // The selection modes again, first in the floating tools panel (the Forge's owner (OT.R112), 2026-12-04: "duplicate the select vertex/edge/face/object buttons in the floating panel in the viewport. add icons for them, they should be at the top of the list then some spacing then the rest of the tools"): each its picture and its name, a gap after them
+    // (`.fx-geo-select-twins`); a command section, so the panel takes it (`placeTools`), and hidden on the row under the
+    // toolbar when the panel is off -- the top toolbar has them there.
+    const twins = group('Select', ...MODES.map((m) => {
+      const b = doc.createElement('button');
+      b.type = 'button';
+      b.className = 'fx-tool';
+      b.innerHTML = toolIconSvg(`select-${m.mode}`);
+      const name = doc.createElement('span');
+      name.textContent = m.label;
+      b.append(name);
+      b.dataset['title'] = `Select ${m.plural}`;
+      b.addEventListener('click', () => { this.setMode(m.mode); b.blur(); });
+      this.modeTwins.set(m.mode, b);
+      return b;
+    }));
+    twins.classList.add('fx-geo-select-twins');
+    deps.tools.prepend(twins);
     // Two sections (the Forge's owner (crispy, OT.R112), 2026-11-20: "lets just go with a Edit and Select section"): the tools that change the
     // geometry, then those that change the selection. A section with no tool for the mode is hidden (`drawBar`).
     deps.tools.append(
@@ -816,13 +1047,18 @@ export class GeometryEditor {
         this.button('mergemeshes', 'Merge Meshes', 'Merge Meshes: the selected objects made one object, the first picked (nothing welded: their shapes stay as they are, in one mesh)', () => this.mergeMeshes()),
         this.button('separate', 'Separate', 'Separate (Alt+N): make the selected faces an object of their own', () => this.separate()),
         this.button('flip', 'Flip', 'Flip all faces of the selected objects (in Face mode: of the objects the selected faces are in)', () => this.edit('Flip faces', () => this.forFaces((m, fs, o) => flipFaces(m, this.sel.mode === 'face' ? objectFaces(o) : fs)))),
-        this.button('snapgrid', 'Snap to Grid', 'Snap to Grid (Ctrl+B): every selected point (or the points of the selected edges or faces) put on the grid of the snap step, on the workplane', () => this.snapToGrid()),
-        this.button('snapvert', 'Snap to Vertex', 'Snap to Vertex (B): the selected points all moved onto the last one picked (they stay separate points; Merge joins them)', () => this.snapToVertex()),
-        this.button('snapedge', 'Snap Edges', 'Snap Edges (I): the first selected edge moved onto the second, end to end the way they run', () => this.snapEdgeToEdge()),
+        // The snaps in one list (the Forge's owner (OT.R112), 2026-12-03: "compact all these tools"; Snap to Grid, Vertex, Edges).
+        this.menuTool('snap', 'snapgrid', 'Snap', 'Snap: put the selection on the grid, onto a vertex or onto an edge', [
+          this.button('snapgrid', 'Snap to Grid', 'Snap to Grid (Ctrl+B): every selected point (or the points of the selected edges or faces) put on the grid of the snap step, on the workplane', () => this.snapToGrid()),
+          this.button('snapvert', 'Snap to Vertex', 'Snap to Vertex (B): the selected points all moved onto the last one picked (they stay separate points; Merge joins them)', () => this.snapToVertex()),
+          this.button('snapedge', 'Snap Edges', 'Snap Edges (I): the first selected edge moved onto the second, end to end the way they run', () => this.snapEdgeToEdge()),
+        ]),
         this.button('dissolve', 'Dissolve', DISSOLVE_TITLE, () => this.dissolveSelection()),
         this.button('delete', 'Delete', 'Delete the selection and the faces it is part of, leaving a hole (Delete)', () => this.deleteSelection()),
       )),
       (this.selectGroup = group('Select',
+        // The selection's tools in one list (the Forge's owner (OT.R112), 2026-12-03: "compact all these tools"); their keys as before.
+        this.menuTool('selection', 'selectall', 'Selection', 'Selection: select all, invert, grow, shrink, edge loops, rings and ribs', [
         this.button('selectall', 'Select All', 'Select All: every object (Object mode), or every point, edge or face of the objects you have something selected in', () => this.selectAll(false)),
         this.button('invert', 'Invert Selection', 'Invert Selection: what is selected let go, and everything else (in the same objects) selected', () => this.selectAll(true)),
         this.button('grow', 'Grow Selection', 'Grow Selection (Numpad +): the points, edges or faces touching the selection added', () => this.growSelection('grow')),
@@ -830,6 +1066,7 @@ export class GeometryEditor {
         this.button('loop', 'Select Edge Loop', 'Select Edge Loop (L): the selected edges’ loops added (a double-click on an edge selects its loop)', () => this.selectEdges('loop')),
         this.button('ring', 'Select Edge Ring', 'Select Edge Ring (G): the selected edges’ rings added (across the even-sided faces beside them)', () => this.selectEdges('ring')),
         this.button('ribs', 'Select Ribs', 'Select Ribs (Ctrl+G): from a selected run or loop of edges, the edges across it on both sides, out through the four-sided faces', () => this.selectRibs()),
+        ]),
       )),
     );
     // The texture a button, not a list (the Forge's owner (crispy, OT.R112), 2026-11-16): the asset browser's Textures tab chooses it.
@@ -888,7 +1125,7 @@ export class GeometryEditor {
     this.propRows.set('type', typeRow);
     this.toolBar = new PaintToolBar(doc, {
       onTool: (t) => this.setTool(t),
-      onApply: () => (this.textureOn ? this.texturing('apply') : this.applyCollisionType()),
+      onApply: () => (this.vertexOn ? this.vertexApply() : this.textureOn ? this.texturing('apply') : this.applyCollisionType()),
       titles: {
         select: 'Select: pick faces (or objects, edges, vertices) to Apply to; drag to select many (Esc)',
         paint: 'Paint: click or drag over faces to lay the active texture or collision type; Shift+click samples',
@@ -901,7 +1138,9 @@ export class GeometryEditor {
     // Block beside Select (the Forge's owner (crispy, OT.R112), 2026-11-17: "bring back the select workflow to the geometry mode, it should be a tool
     // and turned on by default ... Tool Select | Block"), its shape beside the section while it is on.
     this.toolBar.addTab('block', 'Create', 'Create: drag a shape out -- press and drag a rectangle on the workplane (shown; on its grid while snapping) or on the surface pressed (by its normal, unsnapped), let go, move to set its height, click or Enter to make it. Esc cancels, then back to Select', 'apply', () => this.setBlockOn(true));
-    this.toolBar.tabOf('block')?.after(this.blockToolUi());
+    // The shape inside Create's own button (the Forge's owner (OT.R112), 2026-12-03: "move the cube/shape button into the create button").
+    const createTab = this.toolBar.tabOf('block');
+    if (createTab) { createTab.classList.add('has-shape'); createTab.append(this.blockToolUi(createTab)); }
     // The tools on the top toolbar, first, as Object mode's (the Forge's owner (crispy, OT.R112), 2026-11-17: "for all the tools section in geometry
     // and ai nav mode, move it to the top toolbar like the object mode, and call it Tools ... make sure the tools are the
     // first in the list(left)"): before the selection modes and the layers.
@@ -911,21 +1150,34 @@ export class GeometryEditor {
     // layer"): Select and Create alone; the Collision and Texture layers show the rest (`collisionUi`).
     for (const k of ['paint', 'sample', 'apply']) this.toolBar.setShown(k, false);
     deps.tools.append(
-      (this.surfaceGroup = group('Surface',
-        this.propertyUi(),
+      // Two rows (the Forge's owner (OT.R112), 2026-12-04: "Move this into two rows: Surface Type: dropdown, Active Surface: floor,... Do
+      // that for each surface type"): which property paints (Collision, Material ...), then that property's values --
+      // the Collision types, or the chosen property's own row (`propertyRows`, each shown with its property).
+      (this.surfaceGroup = group('Surface Type', this.propertyUi())),
+      (this.surfaceValueGroup = group('Active Surface',
         typeRow,
         ...this.propertyRows(),
       )),
-      (this.textureGroup = group('Texture',
-        this.textureBtn,
-        // Select, Paint, Sample and Apply are the Tool section's (`toolBar`); aligning, scaling, shifting, rotating, fitting
-        // and justifying are the Inspector's Texture State and Modify Texture (`textureStateNow`, `modifyTexture`).
-      )),
+      // Three rows (the Forge's owner (OT.R112), 2026-12-04: "Split texture into three rows: Active Texture: texture picture, Show UV
+      // Checkerboard: Toggle, Open UV Editor"), each its name in the first column. Select, Paint, Sample and Apply are the
+      // Tool section's (`toolBar`); aligning, scaling, shifting ... Modify Texture's (`modifyTexture`).
+      (this.textureGroup = group('Active Texture', this.textureBtn)),
+      ...this.textureViewToggles().map(([name, box]) => this.keepTextureRow(group(name, box))),
+      ...(deps.openUvEditor ? [this.keepTextureRow(group('UV Editor', this.button('uv-editor', 'Open UV Editor', 'UV Editor: the texture flat in a window of its own, the selected faces\' texture coordinates over it -- drag a rectangle to fit them into it, drag them to move them', () => deps.openUvEditor!())))] : []),
+      // A row each, as the Texture layer's (the Forge's owner (OT.R112), 2026-12-04: "do the same for the vertex paint mode
+      // properties"): Paint Channel, View, Lit -- each its name in the first column.
+      ...this.vertexToolUi().map(([name, kid]) => this.keepVertexRow(group(name, kid))),
+      // A mesh made of the selected faces, in their place (the Forge's owner (OT.R112), 2026-12-04: "There should still be a button that
+      // creates a mesh from selection in the vertex layer"): a plain copy -- no layer of its own, nothing special -- to
+      // texture and paint as any mesh.
+      // New Blend Mesh and the texture it wears, one split button (the Forge's owner (OT.R112), 2026-12-04: "allow us to select a texture to
+      // create the mesh from. Call the button New Blend Mesh").
+      this.keepVertexRow(group('Blend Mesh', this.blendMeshUi())),
       (this.displaceGroup = group('Displace',
         this.button('displace', 'Displace', 'Make the selected four-sided faces displacements', () => this.displace()),
         this.button('sculpt', 'Sculpt', 'Click a displacement to raise it (Shift lowers, Ctrl smooths)', () => { this.sculpting = !this.sculpting; this.drawBar(); }),
       )),
-      (this.viewGroup = group('View', this.propsToggle())),
+      (this.viewGroup = group('Show Props', this.propsToggle())),   // its name the row's, the switch alone after it (2026-12-04)
     );
     this.status = doc.createElement('span');
     this.status.className = 'fx-geo-status';
@@ -936,10 +1188,21 @@ export class GeometryEditor {
     deps.input.addEventListener('pointermove', (e) => this.onPointerMove(e), true);
     deps.input.addEventListener('pointerup', (e) => this.onPointerUp(e), true);
     deps.input.addEventListener('pointerleave', () => { this.hoverAt = null; this.drawHover(); this.drawBlockStart(null); });
-    deps.input.addEventListener('pointercancel', () => { this.press = null; });
+    deps.input.addEventListener('pointercancel', () => { this.press = null; this.endVertexStroke(); });
     // A double-click on an edge selects its loop (Edge mode; every modeller's): the second click picked the
     // edge (alone, or added with Shift), and its loop joins it.
     deps.input.addEventListener('dblclick', (e) => {
+      // A double-click on a face selects every face of its object (the Forge's owner (OT.R112), 2026-12-01: "double clicking a face in
+      // geometry mode should select all the faces in that object"; Face mode, every layer; Shift adds them).
+      // A double-click on a vertex, every vertex of its object (the Forge's owner (OT.R112), 2026-12-01: "do the same for vertices").
+      if (this.active && (this.sel.mode === 'face' || this.sel.mode === 'point') && !this.blockOn && !this.polyOn && this.tool === 'select' && this.geo) {
+        const hit = pickFace(this.geo, this.rayAt(this.ndc(e as PointerEvent), this.deps.camera()), this.index);
+        // A vertex at an object's edge may be off its faces: the object of the vertex the click just picked, then.
+        const o = hit?.object ?? (this.sel.mode === 'point' && this.sel.objects.size === 1 ? this.objectById([...this.sel.objects][0]!) : undefined);
+        if (!o) return;
+        this.selectWholeObject(o, (e as MouseEvent).shiftKey);
+        return;
+      }
       if (!this.active || this.sel.mode !== 'edge' || this.blockOn || this.polyOn || !this.lastEdgePick || !this.geo) return;
       // The face under the pointer: the side a loop that cannot go on runs round (`edgeLoop`'s `side`).
       const hit = pickFace(this.geo, this.rayAt(this.ndc(e as PointerEvent), this.deps.camera()), this.index);
@@ -963,9 +1226,12 @@ export class GeometryEditor {
    */
   reset(): void {
     this.setActive(false);
+    this.forgetVertexPaint();
     if (this.drawn) this.deps.onViewSwap(null);
     this.disposeView();
+    this.releaseTextures();
     this.geo = null;
+    this.quickHidden.clear();                                  // the quick hide is this base's view's
     this.forMap = null;
     this.draws = null;
     this.built = null;
@@ -1050,11 +1316,11 @@ export class GeometryEditor {
   }
 
   /**
-   * View > Props (the Forge's owner (crispy, OT.R112), 2026-11-15): props cannot be edited in Geometry mode and stand in the way, so the mode hides
-   * them, and the box shows them again to judge the geometry among them. The choice is kept while the page is open; out
-   * of the mode the props are always drawn.
+   * View > Props (the Forge's owner (crispy, OT.R112), 2026-11-15): props cannot be edited in Geometry mode; the box hides them to see the geometry
+   * alone. Shown by default (the Forge's owner (crispy, OT.R112), 2026-11-25: "when switching to geometry mode, don't default hide the props"). The
+   * choice is kept while the page is open; out of the mode the props are always drawn.
    */
-  private showProps = false;
+  private showProps = true;
   /** View > Props again over the page's own drawing (a Display switch redraws the props). */
   applyProps(): void { if (this.active && !this.showProps) this.deps.propsShown(false); }
   private propsBox: HTMLInputElement | null = null;
@@ -1077,9 +1343,10 @@ export class GeometryEditor {
     box.type = 'checkbox';
     box.checked = this.showProps;
     box.addEventListener('change', () => { this.showProps = box.checked; if (this.active) this.deps.propsShown(this.showProps); });
-    const word = this.deps.doc.createElement('span');
-    word.textContent = 'Props';
-    row.append(box, word);
+    // The switch alone: its name is its row's, "Show Props" in the first column (the Forge's owner (OT.R112), 2026-12-04: "put the text
+    // Show Props where it currently says View. I just want a single toggle in the 2nd column"), every layer alike.
+    box.setAttribute('aria-label', 'Show Props');
+    row.append(box);
     this.propsBox = box;
     return row;
   }
@@ -1104,52 +1371,74 @@ export class GeometryEditor {
     clearGroup(this.edges);
     this.edgeRefs = null;
     if (!this.active || !this.geo) return;
-    const positions: number[] = [];
-    const refMeshes: EditMesh[] = [], meshOf: number[] = [], vertOf: number[] = [];
+    const refMeshes: EditMesh[] = [];
     const meshes = new Map<EditMesh, Set<number | undefined> | null>();
     for (const o of this.geo.objects) {
-      if (o.hidden) continue;
+      if (this.isHidden(o)) continue;
       const groups = meshes.get(o.mesh);
       if (o.group === undefined) meshes.set(o.mesh, null);
       else if (groups !== null) meshes.set(o.mesh, new Set([...(groups ?? []), o.group]));
     }
+    // Each edge once (its two points' indices as one number, no text key: a disc map has tens of thousands; performance
+    // step 1, 2026-12-05), written straight into the arrays the lines draw from.
+    const pairs: number[] = [];                                  // per edge: mesh index, point a, point b (-1 points: a displacement's)
+    const loose: number[] = [];                                  // a displacement edge's two ends, xyz xyz
     for (const [m, groups] of meshes) {
-      const faces = liveFaces(m).filter((f) => !groups || groups.has(m.faces[f]!.group));
       const mi = refMeshes.push(m) - 1;
-      for (const e of edgeMap(m, faces.filter((f) => !m.faces[f]!.disp)).values()) {
-        positions.push(...vertPos(m, e.a), ...vertPos(m, e.b));
-        meshOf.push(mi, mi);
-        vertOf.push(e.a, e.b);
-      }
-      for (const f of faces) {
-        if (!m.faces[f]!.disp) continue;
-        const g = displacementGrid(m, f);
-        const side = Math.round(Math.sqrt(g.points.length));
-        for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) {
-          const k = j * side + i;
-          if (i + 1 < side) { positions.push(...g.points[k]!, ...g.points[k + 1]!); meshOf.push(mi, mi); vertOf.push(-1, -1); }
-          if (j + 1 < side) { positions.push(...g.points[k]!, ...g.points[k + side]!); meshOf.push(mi, mi); vertOf.push(-1, -1); }
+      const nv = m.verts.length / 3;
+      const seen = new Set<number>();
+      for (let f = 0; f < m.faces.length; f++) {
+        const face = m.faces[f];
+        if (!face || (groups && !groups.has(face.group))) continue;
+        if (face.disp) {
+          const g = displacementGrid(m, f);
+          const side = Math.round(Math.sqrt(g.points.length));
+          for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) {
+            const k = j * side + i;
+            if (i + 1 < side) { loose.push(...g.points[k]!, ...g.points[k + 1]!); pairs.push(mi, -1, -1); }
+            if (j + 1 < side) { loose.push(...g.points[k]!, ...g.points[k + side]!); pairs.push(mi, -1, -1); }
+          }
+          continue;
+        }
+        const cs = face.corners;
+        for (let i = 0; i < cs.length; i++) {
+          const a = m.cVert[cs[i]!]!, b = m.cVert[cs[(i + 1) % cs.length]!]!;
+          if (a === b) continue;
+          const lo = a < b ? a : b, hi = a < b ? b : a, key = lo * nv + hi;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          pairs.push(mi, lo, hi);
         }
       }
     }
-    if (!positions.length) return;
+    if (!pairs.length) return;
     // Drawn as the world's own Wireframe is (`../../world` `wireframeMaterial`): the same white, opacity and depth offset
     // through the same wireframe path, so the lines read the same in every mode (the Forge's owner (crispy, OT.R112), 2026-11-15). Each edge a-b is
     // a triangle a-b-a, whose wireframe is the edge itself.
-    const tri: number[] = [], triMesh: number[] = [], triVert: number[] = [];
-    for (let k = 0; k < positions.length / 6; k++) {
-      const a = positions.slice(k * 6, k * 6 + 3), b = positions.slice(k * 6 + 3, k * 6 + 6);
-      tri.push(...a, ...b, ...a);
-      triMesh.push(meshOf[k * 2]!, meshOf[k * 2 + 1]!, meshOf[k * 2]!);
-      triVert.push(vertOf[k * 2]!, vertOf[k * 2 + 1]!, vertOf[k * 2]!);
+    const count = pairs.length / 3;
+    const tri = new Float32Array(count * 9), triMesh = new Int32Array(count * 3), triVert = new Int32Array(count * 3);
+    let li = 0;
+    for (let k = 0; k < count; k++) {
+      const mi = pairs[k * 3]!, a = pairs[k * 3 + 1]!, b = pairs[k * 3 + 2]!;
+      const o = k * 9;
+      if (a < 0) {
+        for (let q = 0; q < 3; q++) { tri[o + q] = loose[li + q]!; tri[o + 3 + q] = loose[li + 3 + q]!; tri[o + 6 + q] = loose[li + q]!; }
+        li += 6;
+      } else {
+        const vs = refMeshes[mi]!.verts;
+        for (let q = 0; q < 3; q++) { tri[o + q] = vs[a * 3 + q]!; tri[o + 3 + q] = vs[b * 3 + q]!; tri[o + 6 + q] = vs[a * 3 + q]!; }
+      }
+      triMesh[k * 3] = mi; triMesh[k * 3 + 1] = mi; triMesh[k * 3 + 2] = mi;
+      triVert[k * 3] = a; triVert[k * 3 + 1] = b; triVert[k * 3 + 2] = a;
     }
     const geo = new BufferGeometry();
-    geo.setAttribute('position', new BufferAttribute(Float32Array.from(tri), 3));
+    geo.setAttribute('position', new BufferAttribute(tri, 3));
     const lines = new Mesh(geo, edgeMaterial());
+    lines.renderOrder = 10;                                    // over the Vertex Paint layer's Colour and Alpha views
     lines.frustumCulled = false;
     lines.renderOrder = 9;
     this.edges.add(lines);
-    this.edgeRefs = { meshes: refMeshes, meshOf: Int32Array.from(triMesh), verts: Int32Array.from(triVert) };
+    this.edgeRefs = { meshes: refMeshes, meshOf: triMesh, verts: triVert };
   }
 
   /**
@@ -1265,7 +1554,7 @@ export class GeometryEditor {
     l.visible = false;
     return l;
   })();
-  private blockShapeSel: HTMLButtonElement | null = null;
+  private blockShapeSel: HTMLElement | null = null;
   /** Create's menu: its button redrawn (the shape chosen), and closed; the shape its hover previews (`previewShape`). */
   private drawShapeButton: (() => void) | null = null;
   private closeShapeMenu: (() => void) | null = null;
@@ -1385,6 +1674,7 @@ export class GeometryEditor {
   outlineObjects(layer: 'geometry' | 'collision' = this.collisionOn ? 'collision' : 'geometry'): OutlineRow[] {
     const row = (o: GeoObject, on: boolean): OutlineRow => ({
       id: o.id, name: o.name, kind: o.hullNode !== undefined ? 'world' as const : o.kind, selected: on && this.active && this.sel.objects.has(o.id),
+      ...(o.hidden ? { hidden: true as const } : {}), ...(this.quickHidden.has(o.id) ? { quickHidden: true as const } : {}),
     });
     if (this.geo) {
       if (layer === (this.collisionOn ? 'collision' : 'geometry')) return this.geo.objects.map((o) => row(o, true));
@@ -1423,7 +1713,7 @@ export class GeometryEditor {
   /** Onto the layer that holds `id`, when it is the other one. */
   private toLayerOf(id: string): void {
     const l = this.layerOf(id);
-    if (l && (l === 'collision') !== this.collisionOn) this.setCollision(l === 'collision');
+    if (l && (l === 'collision') !== this.collisionOn) { this.setCollision(l === 'collision'); this.collisionUi(); this.deps.onLayer?.(); }
   }
 
   /** The map's world sections, read once a map (`outlineObjects`). */
@@ -1534,6 +1824,151 @@ export class GeometryEditor {
    * command where it can.
    */
 
+  /* ---------- quick hide (`quickHidden`: the editor's view alone) ---------- */
+
+  /**
+   * The objects Geometry mode's selection is on, whole (a point, edge or face selection's objects), or none while the
+   * mode is off: what the quick hide's H hides there.
+   */
+  selectedObjectIds(): string[] {
+    return this.active ? [...this.sel.objects] : [];
+  }
+
+  /**
+   * The selection's name for the Inspector's heading -- its one object's name, else how many -- on any layer and in any
+   * selection mode (a face's object, an edge's); null while nothing is selected (the Forge's owner (OT.R112), 2026-12-04: "if nothing is
+   * selected, then showing nothing in the inspector. it always should reflect the current object selection").
+   */
+  selectionName(): string | null {
+    const objs = this.selectedObjectIds().map((id) => this.objectById(id)).filter((o): o is GeoObject => !!o);
+    if (!objs.length) return null;
+    return objs.length > 1 ? `${objs.length} objects` : objs[0]!.name;
+  }
+
+  /**
+   * How many geometry objects the quick hide has out of the view: the drawn layer's (the notice's count -- the Collision
+   * layer's objects follow theirs and are not counted again); every id while the drawn layer is not open.
+   */
+  quickHiddenCount(): number {
+    const drawn = this.collisionOn ? this.drawGeo : this.geo;
+    return drawn ? drawn.objects.filter((o) => this.quickHidden.has(o.id)).length : this.quickHidden.size;
+  }
+  /** Whether the object `id` is quick-hidden. */
+  isQuickHidden(id: string): boolean { return this.quickHidden.has(id); }
+  /**
+   * A test instrument (a development build's `__forgeQuickHide`, no game behaviour): the quick hide as the editor draws it
+   * -- the hidden ids, its own view's drawn triangles (none: no view of its own), the wireframe's edge segments, the
+   * layer, the mode.
+   */
+  quickHideDebug(): { hidden: string[]; viewTris: number | null; edgeSegments: number; collision: boolean; active: boolean; objects: number } {
+    let viewTris: number | null = null;
+    if (this.drawn?.group.parent) {
+      viewTris = 0;
+      this.drawn.group.traverseVisible((o) => {
+        if (!(o instanceof Mesh)) return;
+        const ix = o.geometry.getIndex();
+        viewTris! += (ix ? ix.count : o.geometry.getAttribute('position')?.count ?? 0) / 3;
+      });
+    }
+    let edgeSegments = 0;
+    this.edges.traverseVisible((o) => { const a = (o as Mesh).geometry?.getAttribute?.('position'); if (a) edgeSegments += a.count / 2; });
+    return { hidden: this.quickHiddenIds(), viewTris, edgeSegments, collision: this.collisionOn, active: this.active, objects: this.geo?.objects.length ?? 0 };
+  }
+  /** The quick-hidden objects' ids, sorted (a history step's record of them). */
+  quickHiddenIds(): string[] { return [...this.quickHidden].sort(); }
+  /** The quick hide set to exactly `ids` (an undo or a redo putting a step's back); drawn again only when it changed. */
+  setQuickHidden(ids: readonly string[]): void {
+    const want = new Set(ids);
+    if (want.size === this.quickHidden.size && [...want].every((id) => this.quickHidden.has(id))) return;
+    this.quickHidden.clear();
+    for (const id of want) this.quickHidden.add(id);
+    this.quickHideChanged();
+  }
+
+  /** The objects `ids` quick-hidden (they leave the selection); how many were newly hidden. */
+  quickHide(ids: readonly string[]): number {
+    let n = 0;
+    for (const id of ids) if (this.objectById(id) && !this.quickHidden.has(id)) { this.quickHidden.add(id); n++; }
+    if (n) this.quickHideChanged();
+    return n;
+  }
+
+  /** Every shown object on the layer but `keep` quick-hidden (isolate); how many were newly hidden. */
+  quickHideOthers(keep: readonly string[]): number {
+    if (!this.geo) return 0;
+    const kept = new Set(keep);
+    // Both layers (the Forge's owner (crispy, OT.R112), 2026-11-24: switching layers "should all work seamlessly"): the drawn layer's objects not
+    // kept, and the Collision layer's -- a hull object stays only with a kept drawn object (its node's, `hullNode`; its
+    // solid's, `hullOf`) or kept itself; one of a node with no drawn faces (a clip, a ladder's hull) goes, as no pick could
+    // have kept it.
+    const drawnLayer = this.collisionOn ? this.drawGeo : this.geo;
+    const hullLayer = this.collisionOn ? this.geo : this.collisionLayerNow();
+    const keptGroups = new Set((drawnLayer?.objects ?? []).filter((o) => kept.has(o.id) && o.group !== undefined).map((o) => o.group!));
+    const drawnIds = (drawnLayer?.objects ?? []).filter((o) => !kept.has(o.id) && !o.hidden && !this.quickHidden.has(o.id) && !this.isBaseFloor(o)).map((o) => o.id);
+    const hullIds = (hullLayer?.objects ?? []).filter((o) => !kept.has(o.id) && !this.quickHidden.has(o.id)
+      && !(o.hullNode !== undefined && o.hullNode >= 0 && keptGroups.has(o.hullNode)) && !(o.hullOf !== undefined && kept.has(o.hullOf))
+      // A blank base's own floor's hull stays with its floor.
+      && !(o.hullOf !== undefined && (drawnLayer?.objects ?? []).some((d) => d.id === o.hullOf && this.isBaseFloor(d)))).map((o) => o.id);
+    let n = 0;
+    for (const id of [...drawnIds, ...hullIds]) if (!this.quickHidden.has(id)) { this.quickHidden.add(id); n++; }
+    if (n) this.quickHideChanged();
+    return n;
+  }
+
+  /** Every quick-hidden object shown again; how many. */
+  quickUnhideAll(): number {
+    const n = this.quickHidden.size;
+    if (!n) return 0;
+    this.quickHidden.clear();
+    this.quickHideChanged();
+    return n;
+  }
+
+  /**
+   * The Outliner's eye on the drawn layer's objects `ids` (the Forge's owner (crispy, OT.R112), 2026-11-24): each one's node off (`hidden`) or on
+   * at the map's load -- `GeoObject.hidden`, saved with the geometry; Build leaves its hull passed over. One step of the
+   * history. The Collision layer's objects follow their nodes and take no eye. False when nothing turned.
+   */
+  setObjectsHidden(ids: readonly string[], hidden: boolean): boolean {
+    if (this.collisionOn) { this.deps.say('The Collision layer follows the geometry: hide its object on the Geometry layer', true); return false; }
+    if (!this.openBase() || !this.geo) return false;
+    const turn = ids.flatMap((id) => { const o = this.objectById(id); return o && !!o.hidden !== hidden && !this.isBaseFloor(o) ? [o] : []; });
+    if (!turn.length) return false;
+    this.edit(hidden ? 'Hide geometry' : 'Show geometry', () => {
+      for (const o of turn) { if (hidden) o.hidden = true; else delete o.hidden; }
+      if (hidden) for (const o of turn) { this.sel.objects.delete(o.id); this.sel.items.delete(o.id); }
+      return true;
+    }, { selectionTouched: false, shapeKept: true });
+    return true;
+  }
+
+  /** The view drawn again without (or with) the quick-hidden objects, the selection let go of any hidden. */
+  private quickHideChanged(): void {
+    if (this.sel.objects.size && [...this.sel.objects].some((id) => this.quickHidden.has(id))) {
+      const mode = this.sel.mode;
+      const keep = [...this.sel.objects].filter((id) => !this.quickHidden.has(id));
+      const items = this.sel.items;
+      this.sel = emptySelection(mode);
+      for (const id of keep) { this.sel.objects.add(id); const it = items.get(id); if (it) this.sel.items.set(id, it); }
+    }
+    if (this.focus && this.quickHidden.has(this.focus)) this.focus = null;
+    if (!this.geo) return;
+    // Either layer: the drawn world's view follows the hide too (on the Collision layer it stands under the hull view, and
+    // a quick hide let go there -- a layer switch's Unhide all -- must bring the world back with it).
+    if (!this.quickHidden.size && !this.edited) {
+      // Nothing hidden and nothing edited: the base's own world drawn again, as before any of it.
+      if (this.drawn) this.deps.onViewSwap(null);
+      this.disposeView();
+      this.deps.baseWorldShown(true);
+      if (this.collisionOn) { this.redraw(); return; }       // the hull objects, their index and edges, on the base's world
+      this.index = this.buildIndex(this.geo);
+      this.drawEdges();
+      this.drawSelection();
+      return;
+    }
+    this.redrawWorld();                                        // from the drawn geometry, on either layer
+  }
+
   /** The objects `ids` deleted: a made one taken out, a map section's faces taken away (its hull with them at Build). */
   deleteObjects(ids: readonly string[]): void {
     const geo = this.geo;
@@ -1617,7 +2052,9 @@ export class GeometryEditor {
    * yaw, roll) and its scale along them. Null outside object selection, or with nothing selected.
    */
   objectTransform(): { name: string; count: number; position: Vec3; rotation: Vec3; scale: Vec3 } | null {
-    if (!this.active || !this.geo || this.sel.mode !== 'object' || this.textureOn) return null;   // the Texture layer moves nothing
+    // Whole objects on every layer, the Texture and Vertex Paint layers' too (the Forge's owner (OT.R112), 202...: "... from any layer"); their
+    // faces, edges and points are still edited on the Geometry and Collision layers alone.
+    if (!this.active || !this.geo || this.sel.mode !== 'object') return null;
     const objs = [...this.sel.objects].map((id) => this.objectById(id)).filter((o): o is GeoObject => !!o);
     const first = objs[0];
     const c = first ? selectionCentre(this.geo, this.sel) : null;
@@ -1763,7 +2200,7 @@ export class GeometryEditor {
     // The mode left, what was selected in it let go (the Forge's owner (crispy, OT.R112), 2026-11-16: "when switching modes on the top bar,
     // deselect whatever we selected in that mode"), as Object mode's own selection is on entering this one.
     if (!on) this.sel = emptySelection(this.sel.mode);
-    if (!on && this.textureOn) { this.setTool('select'); this.textureOn = false; this.collisionUi(); }   // the page's locks follow its onActive
+    if (!on && this.shapeLocked) { this.setTool('select'); this.textureOn = false; this.setVertexOn(false); this.collisionUi(); }   // the page's locks follow its onActive
     if (on) {
       const map = this.deps.map();
       if (!map) { this.deps.say('Geometry editing needs a disc map as the base', true); return; }
@@ -1777,19 +2214,22 @@ export class GeometryEditor {
     this.deps.propsShown(on ? this.showProps : true);
     this.drawEdges();
     this.drawSelection();
+    this.drawVertexView();                                     // the world back where the Colour / Alpha view hid it
   }
 
   /* ---------- state ---------- */
 
   private open(map: LoadedMap): void {
     this.disposeView();
+    if (this.textureStoreFor !== map) this.releaseTextures();   // no view draws from the last map's textures now
+    this.forgetVertexPaint();
     this.leaveCollision();
     // The map's geometry as read: its collision as read too, no collision edits carried over (a browser run, 2026-11-15:
     // an undo back to the read map left the last edit standing on the Collision layer, kept here by `leaveCollision`).
     this.hullGeo = null;
     this.collisionOutline = null;
     this.geo = geometryOfMap(map);
-    this.index = PickIndex.build(this.geo);
+    this.index = this.buildIndex(this.geo);
     this.forMap = map;
     this.draws = null;
     this.built = null;
@@ -1799,8 +2239,9 @@ export class GeometryEditor {
     this.sel = emptySelection(this.sel.mode);
     this.texelScale = null;
     this.sampled = null;
-    // The map's first texture by name, as the list it replaces opened on.
-    this.textureName = Object.keys(map.textures).sort()[0] ?? null;
+    // No texture until one is chosen (the Forge's owner (OT.R112), 2026-12-01: new geometry "should be blank gray" -- it took the map's first
+    // texture by name, an arbitrary one): a new shape is untextured, `UNTEXTURED_NEW_GEOMETRY_COLOR_ADAPTATION`.
+    this.textureName = null;
     // A blank base (bug 17): its floor a plane of its own, as a new map in a level editor starts from what is made in it.
     const floor = map.world.length === 0 ? this.deps.defaultFloor?.() ?? null : null;
     if (floor) {
@@ -1852,7 +2293,7 @@ export class GeometryEditor {
    * An edit named `label`: done, redrawn, and a step of the page's one history (bug 20: `onEdit`), one step an edit. The
    * collision rebuilt once the edits settle (`buildSoon`).
    */
-  private edit(label: string, change: () => boolean | void, opts: { selectionTouched?: boolean; shapeKept?: boolean } = {}): void {
+  private edit(label: string, change: () => boolean | void, opts: { selectionTouched?: boolean; shapeKept?: boolean; paint?: boolean } = {}): void {
     if (!this.geo) return;
     const geo = this.geo;
     const nodesBefore = this.collisionOn ? new Map(geo.objects.map((o) => [o.id, o.hullNode])) : null;
@@ -1904,9 +2345,15 @@ export class GeometryEditor {
     this.edited = true;
     this.authored = true;
     this.collisionOutline = null;
-    this.redraw();
+    // A paint stroke (`paint`: vertex colours alone) is on screen already -- each dab wrote its colours into the drawn
+    // draws as it went (`vertexSlots`) -- and changes no shape and no collision: the world is not compiled and built
+    // again, nor the hull, which froze the page a moment at every release (the Forge's owner (OT.R112), 2026-12-04: "everytime I paint I
+    // get little freezes after I release the mouse"). With a quick hide out, the draws the save and Play read are not
+    // the drawn ones: then the world is compiled again as before.
+    const painted = opts.paint === true && this.quickHidden.size === 0 && !!this.drawn && this.sources.size > 0;   // its colours drawn live
+    if (!painted) this.redraw();
     if (this.rerun === 'quiet') return;                         // a live run again: nothing kept until the release
-    this.buildSoon();
+    if (!painted) this.buildSoon();
     this.deps.onEdit(label, this.rerun === 'amend');
   }
 
@@ -1917,8 +2364,20 @@ export class GeometryEditor {
   snapshot(): GeometrySnapshot | null {
     const geo = this.drawGeometry;
     if (!geo || !this.forMap) return null;
-    return { map: this.forMap, geo: cloneGeometry(geo), edited: this.edited, authored: this.authored, hull: this.hullGeo ? cloneGeometry(this.hullGeo) : null };
+    // Frozen against the step before it (`./snapshot`, 2026-12-05: undo fast and light): what an edit left the same --
+    // most of the map, on most edits -- is the step before's own chunks and faces, so a step costs what changed.
+    const prev = this.lastSnap && this.lastSnap.map === this.forMap ? this.lastSnap : null;
+    const snap: GeometrySnapshot = {
+      map: this.forMap, geo: freezeGeometry(geo, prev?.geo ?? null), edited: this.edited, authored: this.authored,
+      hull: this.hullGeo ? freezeGeometry(this.hullGeo, prev?.hull ?? null) : null,
+    };
+    this.lastSnap = snap;
+    this.lastSnapAt = this.editCount;
+    return snap;
   }
+  /** The last step taken (`snapshot`) or put back (`restoreSnapshot`), and the edit count it stands at. */
+  private lastSnap: GeometrySnapshot | null = null;
+  private lastSnapAt = -1;
 
   /**
    * Bug 1 (the Forge's owner (crispy, OT.R112), 2026-11-16: "Edits aren't saved"): the geometry as a layout saves it (`./geometryFile`) -- the drawn
@@ -1950,7 +2409,7 @@ export class GeometryEditor {
       ...(w.original && fresh.original ? { original: fresh.original } : {}),
       ...(w.clearedNodes ? { clearedNodes: w.clearedNodes } : {}), ...(w.clearedSolids ? { clearedSolids: w.clearedSolids } : {}),
     });
-    this.restoreSnapshot({ map, geo: world(saved.geo), edited: true, authored: true, hull: saved.hull ? world(saved.hull) : null });
+    this.restoreSnapshot({ map, geo: freezeGeometry(world(saved.geo), null), edited: true, authored: true, hull: saved.hull ? freezeGeometry(world(saved.hull), null) : null });
     return true;
   }
 
@@ -1975,6 +2434,8 @@ export class GeometryEditor {
   }
 
   restoreSnapshot(s: GeometrySnapshot | null): void {
+    this.lastSnap = s;                                         // the state now: a paint's step after it builds on it
+    this.lastSnapAt = this.editCount;
     this.previewObjectTransform('position', null);             // an undo mid field drag: the drag's preview let go first
     if (!this.rerun) { this.lastOp = null; this.drawToolPanel(); }   // an undo or redo: the last tool's adjusting over
     const map = this.deps.map();
@@ -1992,12 +2453,13 @@ export class GeometryEditor {
       if (!this.forMap || this.forMap !== map) return;
       if (this.drawn) this.deps.onViewSwap(null);
       this.open(this.forMap);                                  // the map's geometry as read (a blank base: its floor again)
-      if (!this.edited) this.deps.baseWorldShown(true);
+      if (this.quickHidden.size) this.redrawWorld();           // the quick hide's still out: the editor's own view stays
+      else if (!this.edited) this.deps.baseWorldShown(true);
       if (onCollision) this.setCollision(true, true);
     } else {
       if (s.map !== map) return;
       if (this.forMap !== s.map) this.open(s.map);
-      const draw = cloneGeometry(s.geo), stepHull = s.hull ? cloneGeometry(s.hull) : null;
+      const draw = thawGeometry(s.geo), stepHull = s.hull ? thawGeometry(s.hull) : null;
       const hull = this.collisionOn ? stepHull ?? hullGeometryOf(draw, null) : stepHull;
       if (this.collisionOn && hull) { this.drawGeo = draw; this.geo = this.hullGeo = hull; }
       else { if (this.collisionOn) this.leaveCollision(); this.geo = draw; this.hullGeo = stepHull; }
@@ -2017,8 +2479,29 @@ export class GeometryEditor {
    * object, made from what Build would make of the drawn geometry now, with the objects already edited kept -- drawn in
    * the walk's colours over the world; off, on the drawn geometry again. The selection starts afresh either way.
    */
+  /** Each mesh's selection as it was last left (the drawn geometry's, the collision's), for a layer turned back to it. */
+  private keptSelections = new WeakMap<WorldGeometry, Selection>();
+
+  /**
+   * The selection kept for the mesh now edited (`keptSelections`), its objects that are gone dropped, in `mode` (the
+   * selection mode chosen meanwhile, as a mode change converts it); empty with none kept.
+   */
+  private selectionKeptFor(mode: SelectMode): Selection {
+    const kept = this.geo ? this.keptSelections.get(this.geo) : undefined;
+    if (!kept || !this.geo) return emptySelection(mode);
+    const live = emptySelection(kept.mode);
+    for (const id of kept.objects) {
+      if (!this.objectById(id)) continue;
+      live.objects.add(id);
+      const items = kept.items.get(id);
+      if (items) live.items.set(id, new Set(items));
+    }
+    return live.mode === mode ? live : convertSelection(this.geo, live, mode);
+  }
+
   setCollision(on: boolean, quiet = false): void {
     if (on === this.collisionOn || !this.geo || !this.active) return;
+    this.keptSelections.set(this.geo, this.sel);
     this.previewObjectTransform('position', null);
     this.collisionOutline = null;
     if (on) {
@@ -2035,12 +2518,15 @@ export class GeometryEditor {
     }
     if (this.sampling) this.setTool('select');
     this.sculpting = false;
-    this.sel = emptySelection(this.sel.mode);
+    // Each mesh's own selection kept across the turn (the Forge's owner (OT.R112), 2026-12-01: "it should not lose my selection or reset,
+    // it should maintain the selection state across layer changes"): the collision's and the drawn geometry's are
+    // different meshes, so each comes back as it was left.
+    this.sel = this.selectionKeptFor(this.sel.mode);
     this.focus = null;
     this.trisCache.clear();
     this.cageCache.clear();
     this.hoverKey = '';
-    if (this.geo) this.index = PickIndex.build(this.geo);
+    if (this.geo) this.index = this.buildIndex(this.geo);
     this.collisionUi();
     this.drawHull();
     this.drawEdges();
@@ -2050,23 +2536,32 @@ export class GeometryEditor {
 
   /**
    * The Layer tabs' turn: the drawn geometry, the collision (`setCollision`), or the Texture layer -- the drawn geometry,
-   * painted, not edited (`textureOn`). The selection starts afresh on the Texture layer, the brush down.
+   * painted, not edited (`textureOn`). The selection is kept across every turn (the Forge's owner (OT.R112), 2026-12-01): the Texture and
+   * Vertex Paint layers work on the drawn mesh's own; the Collision layer's mesh has its own, kept as it was left.
    */
-  setLayer(v: 'geometry' | 'collision' | 'texture'): void {
+  setLayer(v: 'geometry' | 'collision' | 'texture' | 'vertex'): void {
     if (!this.geo || !this.active) return;
-    const was = this.textureOn;
+    const was = this.textureOn, wasVertex = this.vertexOn;
     if (this.tool !== 'select') this.setTool('select');        // a layer turned: Select, its default
     if (v !== 'texture' && was) this.textureOn = false;
+    if (v !== 'vertex' && wasVertex) this.setVertexOn(false);
     if (v === 'collision') { this.setCollision(true); if (!this.collisionOn && was) this.textureOn = false; this.collisionUi(); this.deps.onLayer?.(); return; }
-    if (this.collisionOn) this.setCollision(false, v === 'texture');
+    if (this.collisionOn) this.setCollision(false, v === 'texture' || v === 'vertex');
     if (v === 'texture' && !was) {
       if (this.sculpting) this.sculpting = false;
       this.textureOn = true;
-      this.sel = emptySelection(this.sel.mode);
+      // The selection kept (the Forge's owner (OT.R112), 2026-12-01): the Texture layer paints the same mesh it was made on.
       this.hoverKey = '';
       this.drawSelection();
       this.deps.say('Texture layer: select faces and Apply the texture, or Paint them (the texture: its button, or the asset browser)');
-    } else if (v === 'geometry' && was) this.deps.say('Geometry layer');
+    } else if (v === 'vertex' && !wasVertex) {
+      if (this.sculpting) this.sculpting = false;
+      // The selection kept (the Forge's owner (OT.R112), 2026-12-01): the Vertex Paint layer paints the same mesh, the selection its brush's bounds.
+      this.hoverKey = '';
+      this.setVertexOn(true);
+      this.drawSelection();
+      this.deps.say(`Vertex Paint layer: ${this.vertexViewWords()}`);
+    } else if (v === 'geometry' && (was || wasVertex)) this.deps.say('Geometry layer');
     this.collisionUi();
     this.drawBar();
     this.deps.onLayer?.();
@@ -2074,6 +2569,8 @@ export class GeometryEditor {
 
   /** The Texture layer on (Geometry mode's): the geometry is painted, not edited, here. */
   isTexturing(): boolean { return this.active && this.textureOn; }
+  /** The Vertex Paint layer on (Geometry mode's): the vertex colours are painted, the geometry not edited, here. */
+  isVertexPainting(): boolean { return this.active && this.vertexOn; }
 
   /**
    * A texture chosen from the asset browser (a tile, or the Texture button's mini browser): the active texture -- what
@@ -2084,7 +2581,14 @@ export class GeometryEditor {
     if (!this.textureOn) return;
     this.hoverKey = '';
     this.drawHover();
-    this.deps.say(this.paintOn ? `Painting ${name}` : `Texture: ${name} (Apply lays it on the selection; Paint lays it as you click)`);
+    // A click on a tile lays it on the selection, as Apply does (the Forge's owner (OT.R112), 2026-12-01: "we already hover show it, so clicking
+    // to apply makes sense"): the hover's preview made real, one undo step. Painting, or nothing selected, it is only chosen.
+    if (!this.paintOn && !this.vertexOn && !this.collisionOn && this.selectedFaceSets().length) {
+      this.texturing('apply');
+      this.deps.say(`Applied ${name} to the selection (Ctrl+Z undoes it)`);
+      return;
+    }
+    this.deps.say(this.paintOn ? `Painting ${name}` : `Texture: ${name} (select faces and click a texture to lay it; Paint lays it as you click)`);
   }
 
   /**
@@ -2157,7 +2661,7 @@ export class GeometryEditor {
     if (this.collisionOn) {
       this.hullGeo = this.geo; this.geo = this.drawGeo; this.drawGeo = null; this.collisionOn = false;
       this.sel = emptySelection(this.sel.mode);
-      if (this.geo) this.index = PickIndex.build(this.geo);
+      if (this.geo) this.index = this.buildIndex(this.geo);
     }
     if (!this.forMap) this.hullGeo = null;
     this.collisionUi();
@@ -2166,29 +2670,32 @@ export class GeometryEditor {
 
   /** The toolbar for the mode: Surface for collision, Texture and Displace for the drawn geometry. */
   private collisionUi(): void {
-    for (const [v, b] of this.layerTabs) {
-      const on = v === 'collision' ? this.collisionOn : v === 'texture' ? this.textureOn && !this.collisionOn : !this.collisionOn && !this.textureOn;
-      b.classList.toggle('is-on', on);
-      b.setAttribute('aria-selected', String(on));
+    if (this.layerSel) {
+      this.layerSel.value = this.collisionOn ? 'collision' : this.textureOn ? 'texture' : this.vertexOn ? 'vertex' : 'geometry';
+      if (this.layerTwin) this.layerTwin.value = this.layerSel.value;
     }
     this.layerGroup?.classList.toggle('is-collision', this.collisionOn);
     if (this.surfaceGroup) this.surfaceGroup.hidden = !this.collisionOn;
-    if (!this.collisionOn && !this.textureOn && this.tool !== 'select') { this.endStroke(); this.tool = 'select'; }
+    if (this.surfaceValueGroup) this.surfaceValueGroup.hidden = !this.collisionOn;
+    if (!this.collisionOn && !this.shapeLocked && this.tool !== 'select') { this.endStroke(); this.tool = 'select'; }
     // The Tool section on every layer: Select and Block on the Geometry layer; Paint, Sample and Apply too on the
     // Collision layer; Select, Paint, Sample and Apply on the Texture layer (it makes no shape).
-    if (this.textureOn && this.blockOn) this.setBlockOn(false);
+    if (this.shapeLocked && this.blockOn) this.setBlockOn(false);
     if (this.toolBar) {
-      const paints = this.collisionOn || this.textureOn;
+      const paints = this.collisionOn || this.shapeLocked;
       for (const k of ['paint', 'sample', 'apply']) this.toolBar.setShown(k, paints);
-      this.toolBar.setShown('block', !this.textureOn);
+      this.toolBar.setShown('block', !this.shapeLocked);
     }
     this.paintUi();
     // The Texture section the Texture layer's (the Geometry layer edits shape alone; a tile dropped still textures);
     // Create, Edit and Displace never on it -- the geometry is not edited there.
     if (this.textureGroup) this.textureGroup.hidden = !this.textureOn || this.collisionOn;
-    if (this.displaceGroup) this.displaceGroup.hidden = !DISPLACE_TOOLS_SHOWN || this.collisionOn || this.textureOn;
-    if (this.editGroup) this.editGroup.hidden = this.textureOn;
-    if (this.selectGroup) this.selectGroup.hidden = this.textureOn;
+    for (const r of this.textureRows) r.hidden = !this.textureOn || this.collisionOn;
+    for (const r of this.vertexRows) r.hidden = !this.vertexOn || this.collisionOn;
+    this.vertexUi();
+    if (this.displaceGroup) this.displaceGroup.hidden = !DISPLACE_TOOLS_SHOWN || this.collisionOn || this.shapeLocked;
+    if (this.editGroup) this.editGroup.hidden = this.shapeLocked;
+    if (this.selectGroup) this.selectGroup.hidden = this.shapeLocked;
     this.applyWorldShown();
   }
 
@@ -2200,11 +2707,11 @@ export class GeometryEditor {
     if (!this.collisionOn || !this.geo) return null;
     const out: HullViewPoly[] = [];
     for (const o of this.geo.objects) {
-      if (o.hidden) continue;
+      if (this.isHidden(o)) continue;
       const words = wordsOf(o, null);
       for (const f of liveFaces(o.mesh)) {
         const w = words(f);
-        out.push({ points: facePoints(o.mesh, f).flat(), ditype: w[0], material: w[1], cameratype: w[2], region: w[3], appflags: w[4], inside: (w[4] >> 3) & 1, reverbZone: (w[4] >> 4) & 1 });
+        out.push({ points: facePoints(o.mesh, f).flat(), ditype: w[0], material: w[1], cameratype: w[2], region: w[3], appflags: w[4], inside: (w[4] >> 3) & 1, reverbZone: (w[4] >> 4) & 1, slideKind: slideKindOfFlags(w[4]) });
       }
     }
     return out;
@@ -2236,17 +2743,16 @@ export class GeometryEditor {
     sel.value = this.surfaceProp;
     sel.addEventListener('change', () => { this.setSurfaceProperty(sel.value as HullColourBy); sel.blur(); });
     this.propSel = sel;
-    const word = doc.createElement('span');
-    word.className = 'fx-geo-prop-word';
-    word.textContent = 'Property';
-    wrap.append(word, sel);
+    // No "Property" word before it (the Forge's owner (OT.R112), 2026-12-03: "remove the property text here"): the section's caption and
+    // the list's own value say it; its aria-label names it.
+    wrap.append(sel);
     return wrap;
   }
 
   /** Each property's value tabs (Area, Reverb zone, Camera) and the Material list, all hidden but the chosen one's. */
   private propertyRows(): HTMLElement[] {
     const doc = this.deps.doc;
-    const tabsRow = (by: 'indoors' | 'reverb' | 'camera', aria: string): HTMLElement => {
+    const tabsRow = (by: 'indoors' | 'reverb' | 'camera' | 'slide', aria: string): HTMLElement => {
       const row = doc.createElement('div');
       row.className = 'fx-asset-tabs fx-geo-layer-tabs';
       row.setAttribute('role', 'tablist');
@@ -2293,7 +2799,7 @@ export class GeometryEditor {
     this.materialSwatch = sw;
     mat.append(sw, sel);
     this.propRows.set('material', mat);
-    return [tabsRow('indoors', 'Area'), tabsRow('reverb', 'Reverb zone'), mat, tabsRow('camera', 'Camera')];
+    return [tabsRow('indoors', 'Area'), tabsRow('reverb', 'Reverb zone'), mat, tabsRow('camera', 'Camera'), tabsRow('slide', 'Slide')];
   }
 
   /** The Property chosen (the Collision section's list, or the legend's): its tabs shown, the view coloured by it. */
@@ -2310,8 +2816,9 @@ export class GeometryEditor {
   }
 
   /** A value tab clicked (or a material chosen): the brush for that property, what Paint and Apply lay. */
-  private pickBrush(by: 'indoors' | 'reverb' | 'camera' | 'material', value: boolean | number): void {
+  private pickBrush(by: 'indoors' | 'reverb' | 'camera' | 'material' | 'slide', value: boolean | number): void {
     if (by === 'indoors') this.brush.inside = value === true;
+    else if (by === 'slide') this.brush.slide = Number(value) & 7;
     else if (by === 'reverb') this.brush.reverbZone = value === 1 ? 1 : 0;
     else if (by === 'camera') this.brush.cameraThrough = value === true;
     else this.brush.material = Number(value) & 0xff;
@@ -2328,6 +2835,7 @@ export class GeometryEditor {
       case 'reverb': return { reverbZone: this.brush.reverbZone };
       case 'material': return { material: this.brush.material };
       case 'camera': return { cameraThrough: this.brush.cameraThrough };
+      case 'slide': return { slide: this.brush.slide };
       default: return {};
     }
   }
@@ -2343,6 +2851,7 @@ export class GeometryEditor {
       case 'reverb': return HULL_PROPERTY_VALUES.reverb[f.reverbZone].label;
       case 'material': return materialName(f.material, this.deps.defaultMaterial?.());
       case 'camera': return HULL_PROPERTY_VALUES.camera[f.cameraThrough ? 1 : 0].label;
+      case 'slide': return slideValueOf(f.slide).label;
       default: return this.typeWords(s);
     }
   }
@@ -2353,6 +2862,7 @@ export class GeometryEditor {
       case 'reverb': return HULL_PROPERTY_VALUES.reverb[this.brush.reverbZone].label;
       case 'material': return materialName(this.brush.material, this.deps.defaultMaterial?.());
       case 'camera': return HULL_PROPERTY_VALUES.camera[this.brush.cameraThrough ? 1 : 0].label;
+      case 'slide': return slideValueOf(this.brush.slide).label;
       default: return `${this.typeLabel(this.collisionType)}${this.collisionType === 'climbable' ? ` ${this.climbFlag}` : ''}`;
     }
   }
@@ -2363,6 +2873,7 @@ export class GeometryEditor {
       case 'reverb': return HULL_PROPERTY_VALUES.reverb[this.brush.reverbZone].colour;
       case 'material': return materialColour(this.brush.material);
       case 'camera': return HULL_PROPERTY_VALUES.camera[this.brush.cameraThrough ? 1 : 0].colour;
+      case 'slide': return slideValueOf(this.brush.slide).colour;
       default: return TYPE_COLOURS[this.collisionType];
     }
   }
@@ -2374,6 +2885,7 @@ export class GeometryEditor {
       case 'reverb': this.brush.reverbZone = f.reverbZone; break;
       case 'material': this.brush.material = f.material; break;
       case 'camera': this.brush.cameraThrough = f.cameraThrough; break;
+      case 'slide': this.brush.slide = slideValueOf(f.slide).value; break;
       default: {
         const t = collisionTypeOf(s);
         if (t === 'climbable') this.climbFlag = climbFlagOf(s);
@@ -2395,7 +2907,7 @@ export class GeometryEditor {
   private setTool(t: PaintTool): void {
     if (this.blockOn) { this.blockOn = false; this.blockCancel(); }   // Select, Paint or Sample chosen: Block off
     if (this.poly) this.polyCancel();                               // and a polygon half-drawn
-    if (!this.collisionOn && !this.textureOn) t = 'select';
+    if (!this.collisionOn && !this.shapeLocked) t = 'select';
     if (t === 'paint' && this.textureOn && !this.textureName) { this.deps.say('Choose a texture first (the Texture button, or the asset browser)', true); t = this.tool; }
     if (t === this.tool) { this.paintUi(); this.drawBar(); return; }   // Select again after Create: the select modes back
     this.endStroke();
@@ -2408,6 +2920,13 @@ export class GeometryEditor {
     this.drawHover();
     this.paintUi();
     this.drawBar();
+    if (this.vertexOn) {
+      const what = this.vbrush.channel === 'alpha' ? `alpha ${this.vbrush.alpha}` : `colour ${this.vbrush.rgb.join(' ')}`;
+      const where = this.sel.objects.size ? ' on the selection alone' : '';
+      if (t === 'paint') this.deps.say(`Paint ${what}${where}: click or drag (radius ${this.vertexRadiusM} m); Ctrl+drag smooths; Shift+click samples; Esc selects`);
+      else if (t === 'sample') this.deps.say(`Sample: click a vertex to take its ${this.vbrush.channel}; Esc selects`);
+      return;
+    }
     const what = this.textureOn ? this.textureName ?? 'the texture' : this.brushLabel();
     if (t === 'paint') this.deps.say(`Paint ${what}: click or drag over faces (${this.sel.mode === 'object' ? 'whole objects' : 'one face at a time'}); Shift+click samples; Esc selects`);
     else if (t === 'sample') this.deps.say(`Sample: click a face to take its ${this.textureOn ? 'texture' : this.surfaceProp === 'type' ? 'collision type' : HULL_COLOUR_BY.find((c) => c.by === this.surfaceProp)?.label.toLowerCase()}; Esc selects`);
@@ -2469,7 +2988,7 @@ export class GeometryEditor {
     if (!count) return null;
     return {
       count, read, collision: collision ?? null, material: shared.material ?? null, inside: shared.inside ?? null, reverbZone: shared.reverbZone ?? null,
-      cameraThrough: shared.cameraThrough ?? null, region: shared.region ?? null,
+      cameraThrough: shared.cameraThrough ?? null, region: shared.region ?? null, slide: shared.slide ?? null,
     };
   }
 
@@ -2500,13 +3019,21 @@ export class GeometryEditor {
    * The tabs and the cursor as the brush stands: the painting type's tab lit (none while the brush is down), the cursor
    * a ring in its colour while painting (the Forge's owner (crispy, OT.R112), 2026-11-15: "another cursor ... to indicate we are painting").
    */
+  /** What Apply lays, on it (2026-12-04): the texture, the surface the Collision brush lays, the vertex colour or alpha. */
+  private drawApplyWhat(): void {
+    this.toolBar?.setApplyWhat(
+      this.collisionOn ? this.brushLabel() : this.vertexOn ? this.vertexWhat() : this.textureOn ? this.textureName ?? 'No texture' : null,
+      this.collisionOn ? this.brushColour() : this.vertexOn ? this.vertexColourHex() : null,
+      // The Texture layer's: the texture itself, small, as its Active Texture button shows it.
+      !this.collisionOn && !this.vertexOn && this.textureOn && this.textureName ? (c) => this.drawSwatch(c, this.textureName) : undefined);
+  }
   private paintUi(): void {
     for (const [t, b] of this.typeTabs) { const on = t === this.collisionType; b.classList.toggle('is-on', on); b.setAttribute('aria-selected', String(on)); }
     // The chosen Property's tabs alone, each lit by its brush.
     if (this.propSel && this.propSel.value !== this.surfaceProp) this.propSel.value = this.surfaceProp;
     for (const [by, row] of this.propRows) row.hidden = by !== this.surfaceProp;
     for (const t of this.valueTabs) {
-      const now = t.by === 'indoors' ? this.brush.inside : t.by === 'reverb' ? this.brush.reverbZone : this.brush.cameraThrough;
+      const now = t.by === 'indoors' ? this.brush.inside : t.by === 'reverb' ? this.brush.reverbZone : t.by === 'slide' ? slideValueOf(this.brush.slide).value : this.brush.cameraThrough;
       const on = now === t.value;
       t.b.classList.toggle('is-on', on);
       t.b.setAttribute('aria-selected', String(on));
@@ -2518,14 +3045,15 @@ export class GeometryEditor {
     }
     if (this.materialSwatch) this.materialSwatch.style.background = hexOf(materialColour(this.brush.material));
     this.toolBar?.show(this.blockOn ? 'block' : this.tool);
+    this.drawApplyWhat();
     // Create's shape always shown beside it (the Forge's owner (crispy, OT.R112), 2026-11-17: "don't hide the create dropdown when the create button
     // is not active. I want to see the dropdown all the time"): gone with Create's own button on the Texture layer alone.
-    if (this.blockShapeSel) { this.blockShapeSel.hidden = this.textureOn; if (this.textureOn) this.closeShapeMenu?.(); }
-    if (this.createPanel) { const shown = this.active && this.blockOn && !this.textureOn; if (shown && this.createPanel.hidden) this.drawShapeSettings?.(); this.createPanel.hidden = !shown; }
+    if (this.blockShapeSel) { this.blockShapeSel.hidden = this.shapeLocked; if (this.shapeLocked) this.closeShapeMenu?.(); }
+    if (this.createPanel) { const shown = this.active && this.blockOn && !this.shapeLocked; if (shown && this.createPanel.hidden) this.drawShapeSettings?.(); this.createPanel.hidden = !shown; }
     if (this.climbFlagLabel) this.climbFlagLabel.textContent = CLIMB_FLAGS.find((c) => c.flag === this.climbFlag)?.short ?? String(this.climbFlag);
     if (!this.collisionOn) this.closeClimbMenu();
-    if (!this.collisionOn && !this.textureOn) this.showPaintTip(null);
-    this.deps.input.style.cursor = this.blockOn || this.polyOn ? 'crosshair' : this.sampleNow ? sampleCursor() : this.paintOn ? brushCursor(this.textureOn ? HIGHLIGHT : this.brushColour()) : '';
+    if (!this.collisionOn && !this.shapeLocked) this.showPaintTip(null);
+    this.deps.input.style.cursor = this.blockOn || this.polyOn ? 'crosshair' : this.sampleNow ? sampleCursor() : this.paintOn ? brushCursor(this.vertexOn ? this.vertexColourHex() : this.textureOn ? HIGHLIGHT : this.brushColour()) : '';
   }
 
   /** The face under `n` painted the current type, with its twins; whether anything new was painted. */
@@ -2580,6 +3108,7 @@ export class GeometryEditor {
 
   /** A stroke over: one undo step for all it painted (the faces already hold their new words), nothing for none. */
   private endStroke(): void {
+    this.endVertexStroke();
     const st = this.stroke;
     this.stroke = null;
     if (!st || !st.faces) { clearGroup(this.strokeLayer); return; }
@@ -2594,6 +3123,808 @@ export class GeometryEditor {
     this.edit('Paint collision', () => {
       this.deps.say(`${st.faces} face${st.faces === 1 ? '' : 's'} painted ${this.brushLabel()}`);
     }, { selectionTouched: false, shapeKept: true });
+  }
+
+  /* ---------- the Vertex Paint layer (`./vertexPaint`) ---------- */
+
+  /**
+   * The Vertex Paint section: what the layer shows and what it paints, one choice (the Forge's owner (crispy, OT.R112), 2026-11-28: "when I am in
+   * color mode I can only paint color ... in alpha mode I can only paint alpha ... in shaded mode, I can't paint anything
+   * ... make it more strict so I always see what I am painting"): Shaded, Colour (its brush's swatch), Alpha (its grey);
+   * and the brush's panel.
+   */
+  private vertexToolUi(): [string, HTMLElement][] {
+    const doc = this.deps.doc;
+    // Paint: what the brush lays (the Forge's owner (crispy, OT.R112), 2026-11-28: "make it more obvious if I am painting in color mode vs alpha
+    // mode"), each tab its brush's swatch, the one painting lit gold.
+    const paint = doc.createElement('div');
+    paint.className = 'fx-asset-tabs fx-geo-layer-tabs fx-vertex-paint-tabs';
+    paint.setAttribute('role', 'tablist');
+    paint.setAttribute('aria-label', 'Vertex paint channel');
+    for (const [ch, text, title] of [
+      ['colour', 'Colour', 'Paint Colour: the brush lays the baked RGB (128 the texture as it is) on every face it reaches'],
+      ['alpha', 'Alpha', 'Paint Alpha: the brush lays the alpha a texture layer blends by (0 gone, 128 opaque), on the layer a stroke starts on'],
+    ] as const) {
+      const b = doc.createElement('button');
+      b.type = 'button';
+      b.className = `fx-asset-tab fx-vertex-channel is-${ch}`;
+      b.setAttribute('role', 'tab');
+      b.title = title;
+      const swatch = doc.createElement('span');
+      swatch.className = 'fx-type-swatch';
+      const word = doc.createElement('span');
+      word.textContent = text;
+      b.append(swatch, word);
+      b.addEventListener('click', () => { this.pickVertexChannel(ch); b.blur(); });
+      this.vertexChannelTabs.set(ch, { b, swatch });
+      paint.append(b);
+    }
+    // View: what is seen. Colour and Alpha show the channel they name, and paint it; Shaded shows the game's look.
+    const row = doc.createElement('div');
+    row.className = 'fx-asset-tabs fx-geo-layer-tabs';
+    row.setAttribute('role', 'tablist');
+    row.setAttribute('aria-label', 'Vertex view');
+    for (const v of VERTEX_VIEWS) {
+      const b = doc.createElement('button');
+      b.type = 'button';
+      b.className = 'fx-asset-tab';
+      b.setAttribute('role', 'tab');
+      b.title = v.title;
+      b.textContent = v.label;
+      b.addEventListener('click', () => { this.setVertexView(v.view); b.blur(); });
+      this.vertexViewTabs.set(v.view, b);
+      row.append(b);
+    }
+    this.vertexBrushPanel();
+    const lit = this.vertexLitToggle();
+    const rows: [string, HTMLElement][] = [['Paint Channel', paint], ['View', row]];
+    if (lit) rows.push(['Lit', lit]);
+    return rows;
+  }
+
+  /**
+   * The Display menu's Lit, here too (the Forge's owner (OT.R112), 2026-12-01): on, the baked vertex lighting and the rig as the game
+   * draws them; off, unbaked (`applyUnbaked`). It changes the Shaded view; Colour and Alpha draw the bytes whatever it is.
+   */
+  private vertexLitToggle(): HTMLLabelElement | null {
+    const hook = this.deps.lit;
+    if (!hook) return null;
+    const doc = this.deps.doc;
+    const row = doc.createElement('label');
+    row.className = 'fx-toggle fx-geo-check';
+    row.title = 'Lit: the baked vertex lighting and the light rig, as the game draws them. Off: unbaked -- every vertex at 128 (the texture as it is), no rig, the baked alpha kept (a Forge view). Shaded view only: Colour and Alpha draw the bytes over the world, so it is greyed there';
+    const box = doc.createElement('input');
+    box.type = 'checkbox';
+    box.checked = hook.get();
+    box.addEventListener('change', () => hook.set(box.checked));
+    box.setAttribute('aria-label', 'Lit');                      // the switch alone: its row names it (2026-12-04)
+    row.append(box);
+    this.vertexLitBox = box;
+    return row;
+  }
+
+  /**
+   * The Texture layer's view of its work (the Forge's owner (OT.R112), 2026-12-01: the UV checker "integrate nicely with the texture layer"):
+   * the Display menu's UV checker, here beside the texture, set from either place. (The Texture grid it replaces, the
+   * selected faces' repeats in lines, is gone: the Forge's owner (OT.R112), 2026-12-01.)
+   */
+  /** The Texture layer's view switches, each its row's name and its switch alone (the row names it, 2026-12-04). */
+  private textureViewToggles(): [string, HTMLLabelElement][] {
+    const hooks = this.deps.textureView;
+    if (!hooks) return [];
+    const doc = this.deps.doc;
+    const make = (word: string, title: string, hook: { get: () => boolean; set: (on: boolean) => void }): HTMLLabelElement => {
+      const row = doc.createElement('label');
+      row.className = 'fx-toggle fx-geo-check';
+      row.title = title;
+      const box = doc.createElement('input');
+      box.type = 'checkbox';
+      // Not read here: the editor is built before the page's view settings exist (a read threw and stopped the page);
+      // the page's `applyView` puts the boxes right (`textureViewChanged`).
+      box.addEventListener('change', () => hook.set(box.checked));
+      box.setAttribute('aria-label', word);
+      row.append(box);
+      this.textureViewBoxes.push({ box, hook });
+      return row;
+    };
+    return [
+      ['Show UV Checkerboard', make('Show UV Checkerboard', 'UV Checkerboard: every textured surface a checker laid by its own texture coordinates -- one tile one copy of the texture, red growing along U and green along V, a light line where copies meet -- so scale, stretch, direction and seams show (a Forge view; the same as Display > UV Checkerboard)', hooks.uvChecker)],
+    ];
+  }
+
+  /** The Display menu's UV checker changed: the Texture layer's box follows. */
+  textureViewChanged(): void {
+    for (const { box, hook } of this.textureViewBoxes) box.checked = hook.get();
+  }
+
+  /** The page's Lit changed (its Display menu, or a restored view): the vertex panel's box follows. */
+  litChanged(): void {
+    if (this.vertexLitBox && this.deps.lit) this.vertexLitBox.checked = this.deps.lit.get();
+  }
+
+
+  /** The brush's settings in the Tool panel, as Create's are (`.fx-create-panel`; docked since 2026-12-04): shown on the Vertex Paint layer. */
+  private vertexBrushPanel(): void {
+    const doc = this.deps.doc;
+    const panel = doc.createElement('div');
+    panel.className = 'fx-ai-legend fx-create-panel fx-vertex-panel fx-brush-panel';
+    panel.dataset['toolName'] = 'Vertex Paint';                // the Tool Properties heading's name (`../toolSettingsDock`)
+    panel.setAttribute('role', 'group');
+    panel.setAttribute('aria-label', 'Vertex brush');
+    panel.hidden = true;
+    const head = doc.createElement('div');
+    head.className = 'fx-shape-settings-head';
+    const title = doc.createElement('span');
+    title.className = 'fx-vertex-panel-title';
+    title.textContent = 'Painting Colour';
+    this.vertexPanelTitle = title;
+    const reset = doc.createElement('button');
+    reset.type = 'button';
+    reset.className = 'fx-shape-reset';
+    reset.textContent = 'Reset';
+    reset.title = 'The brush back to where it starts: colour 128 (the texture as it is), alpha 0, 2 m, 50 %, smooth';
+    reset.addEventListener('click', () => {
+      Object.assign(this.vbrush, { rgb: [VERTEX_UNITY, VERTEX_UNITY, VERTEX_UNITY], alpha: 0, strength: 0.5, falloff: 'smooth' });
+      this.vertexRadiusM = VERTEX_RADIUS_M;
+      this.vertexBrushChanged();
+      reset.blur();
+    });
+    head.append(title, reset);
+    const row = (label: string, note: string, ...kids: HTMLElement[]): HTMLElement => {
+      const r = doc.createElement('label');
+      r.className = 'fx-tool-popup-row fx-shape-setting';
+      r.title = note;
+      const word = doc.createElement('span');
+      word.textContent = label;
+      const wrap = doc.createElement('span');
+      wrap.className = 'fx-shape-num';
+      wrap.append(...kids);
+      r.append(word, wrap);
+      return r;
+    };
+    const unit = (text = ''): HTMLElement => { const u = doc.createElement('span'); u.className = 'fx-shape-unit'; u.textContent = text; return u; };
+    const colour = doc.createElement('input');
+    colour.type = 'color';
+    colour.className = 'fx-vertex-colour';
+    colour.setAttribute('aria-label', 'Colour');
+    colour.addEventListener('input', () => {
+      const v = parseInt(colour.value.slice(1), 16);
+      if (!Number.isFinite(v)) return;
+      this.vbrush.rgb = [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+      this.vertexBrushChanged();
+    });
+    const bytes = unit();
+    const unity = doc.createElement('button');
+    unity.type = 'button';
+    unity.className = 'fx-shape-reset';
+    unity.textContent = '128';
+    unity.title = 'Unity: 128 128 128, the texture drawn as it is (the PS2’s 1.0)';
+    unity.addEventListener('click', (e) => { e.preventDefault(); this.vbrush.rgb = [VERTEX_UNITY, VERTEX_UNITY, VERTEX_UNITY]; this.vertexBrushChanged(); unity.blur(); });
+    const colourRow = row('Colour', `The baked RGB the brush lays, the disc’s bytes: 128 the texture as it is, below darker, above brighter (to ${RGB_BYTE_MAX}: the GS clamps the product, not the vertex)`, colour, bytes, unity);
+    const alpha = doc.createElement('input');
+    alpha.type = 'range';
+    alpha.min = '0'; alpha.max = String(ALPHA_BYTE_MAX); alpha.step = '1';
+    alpha.setAttribute('aria-label', 'Alpha');
+    const alphaNum = unit();
+    alpha.addEventListener('input', () => { this.vbrush.alpha = Number(alpha.value); this.vertexBrushChanged(); });
+    const alphaRow = row('Alpha', `The alpha the brush lays: 0 the layer gone, ${ALPHA_BYTE_MAX} opaque (the read clamps it at unity: no more opaque than opaque)`, alpha, alphaNum);
+    // The radius a slider (the Forge's owner (crispy, OT.R112), 2026-11-28), on a log scale: as fine at 0.1 m as at 50 m.
+    const radius = doc.createElement('input');
+    radius.type = 'range';
+    radius.min = '0'; radius.max = String(RADIUS_SLIDER_STEPS); radius.step = '1';
+    radius.setAttribute('aria-label', 'Radius');
+    const radiusNum = unit();
+    radius.addEventListener('input', () => { this.vertexRadiusM = radiusOfSlider(Number(radius.value)); this.vertexBrushChanged(); });
+    const strength = doc.createElement('input');
+    strength.type = 'range';
+    strength.min = '1'; strength.max = '100'; strength.step = '1';
+    strength.setAttribute('aria-label', 'Strength');
+    const strengthNum = unit();
+    strength.addEventListener('input', () => { this.vbrush.strength = Number(strength.value) / 100; this.vertexBrushChanged(); });
+    const falloff = doc.createElement('select');
+    falloff.className = 'fx-select';
+    falloff.setAttribute('aria-label', 'Falloff');
+    for (const f of VERTEX_FALLOFFS) { const o = doc.createElement('option'); o.value = f.value; o.textContent = f.label; falloff.append(o); }
+    falloff.addEventListener('change', () => { this.vbrush.falloff = falloff.value as VertexFalloff; this.vertexBrushChanged(); falloff.blur(); });
+    panel.append(head, colourRow, alphaRow,
+      row('Radius', 'How far the brush reaches round the point under it, in metres (every vertex within it is painted, by the falloff)', radius, radiusNum),
+      row('Strength', 'How far one dab moves a vertex toward the brush at its centre (the falloff takes it down to 0 at the radius)', strength, strengthNum),
+      row('Falloff', 'How the brush fades from its centre to its radius: Smooth, Linear, or Constant (all of it at full)', falloff));
+    (this.deps.settingsHost?.() ?? this.deps.statusHost).append(panel);
+    this.vertexPanel = panel;
+    this.vertexFields = { colour, bytes, alpha, alphaNum, radius, radiusNum, strength, strengthNum, falloff, colourRow, alphaRow };
+    this.vertexUi();
+  }
+
+  /** The brush changed in its panel: the panel, the tabs, the cursor and the ring drawn as it now is. */
+  private vertexBrushChanged(): void {
+    this.vertexUi();
+    this.paintUi();
+    this.hoverKey = '';
+    this.drawHover();
+  }
+
+  /** The Vertex Paint layer on or off: its stroke ended, its views drawn or let go. */
+  private setVertexOn(on: boolean): void {
+    if (on === this.vertexOn) return;
+    if (!on) { this.endVertexStroke(); this.showPaintTip(null); }
+    // Shaded on every opening, the world as the game draws it (the Forge's owner (OT.R112), 2026-12-04: "when we switch to vertex paint
+    // mode, keep it on shaded mode by default"): the Colour or Alpha view left last is not kept.
+    if (on) this.vertexView = 'shaded';
+    this.vertexOn = on;
+    this.drawVertexView();
+    this.vertexUi();
+  }
+
+  /** The Vertex Paint tabs, panel and texture as the brush stands. */
+  private vertexUi(): void {
+    const b = this.vbrush;
+    for (const [ch, t] of this.vertexChannelTabs) {
+      const on = ch === b.channel;
+      t.b.classList.toggle('is-on', on);
+      t.b.setAttribute('aria-selected', String(on));
+      t.swatch.style.background = hexOf(ch === 'colour' ? bytesHex(b.rgb) : this.alphaHex(b.alpha));
+    }
+    // The views the channel has: Shaded and its own (the Forge's owner (OT.R112), 2026-12-04: "for the view only show Shaded/Colour when the
+    // Colour channel is selected, and Shaded/Alpha when the Alpha Channel is selected"); the other channel's view is
+    // never the one on (`pickVertexChannel` moves the view with the channel).
+    for (const [v, t] of this.vertexViewTabs) {
+      const on = v === this.vertexView;
+      t.classList.toggle('is-on', on);
+      t.setAttribute('aria-selected', String(on));
+      const mine = v === 'shaded' || v === b.channel;
+      if (t.hidden !== !mine) t.hidden = !mine;
+    }
+    // Lit is the Shaded view's alone (the Forge's owner (OT.R112), 2026-12-01): Colour and Alpha draw their overlay of the bytes over the
+    // world, which hides it, so it stands greyed there, kept as set.
+    if (this.vertexLitBox) {
+      const off = this.vertexView !== 'shaded';
+      this.vertexLitBox.disabled = off;
+      this.vertexLitBox.closest('label')?.classList.toggle('is-off', off);
+    }
+    if (this.vertexPanel) {
+      this.vertexPanel.hidden = !(this.active && this.vertexOn && !this.collisionOn);
+      this.vertexPanel.classList.toggle('is-colour', b.channel === 'colour');
+      this.vertexPanel.classList.toggle('is-alpha', b.channel === 'alpha');
+    }
+    if (this.vertexPanelTitle) this.vertexPanelTitle.textContent = b.channel === 'colour' ? 'Painting Colour' : 'Painting Alpha';
+    const f = this.vertexFields;
+    if (!f) return;
+    f.colour.value = `#${bytesHex(b.rgb).toString(16).padStart(6, '0')}`;
+    f.bytes.textContent = b.rgb.join(' ');
+    f.alpha.value = String(b.alpha);
+    f.alphaNum.textContent = String(b.alpha);
+    f.radius.value = String(sliderOfRadius(this.vertexRadiusM));
+    f.radiusNum.textContent = `${this.vertexRadiusM < 10 ? this.vertexRadiusM.toFixed(1) : Math.round(this.vertexRadiusM)} m`;
+    f.strength.value = String(Math.round(b.strength * 100));
+    f.strengthNum.textContent = `${Math.round(b.strength * 100)} %`;
+    f.falloff.value = b.falloff;
+    // The channel's own value alone (the Forge's owner (crispy, OT.R112), 2026-11-28: "in color mode, I can only change the color").
+    f.colourRow.hidden = b.channel !== 'colour';
+    f.alphaRow.hidden = b.channel !== 'alpha';
+  }
+
+  /** An alpha byte as the grey the Alpha view draws it (white opaque). */
+  private alphaHex(alpha: number): number {
+    const g = Math.round((Math.min(ALPHA_BYTE_MAX, alpha) / ALPHA_BYTE_MAX) * 255);
+    return bytesHex([g, g, g]);
+  }
+  /** The brush's colour on screen: its RGB, or its alpha's grey. */
+  private vertexColourHex(): number { return this.vbrush.channel === 'colour' ? bytesHex(this.vbrush.rgb) : this.alphaHex(this.vbrush.alpha); }
+  /** What the brush lays, in words. */
+  private vertexWhat(): string { return this.vbrush.channel === 'colour' ? `colour ${this.vbrush.rgb.join(' ')}` : `alpha ${this.vbrush.alpha}`; }
+  /** The brush's radius in map units. */
+  private vertexRadius(): number { return this.vertexRadiusM / (this.forMap?.metersPerUnit ?? 1); }
+
+  /** The layer's words for what its view shows and paints. */
+  private vertexViewWords(): string {
+    const what = this.vbrush.channel === 'colour'
+      ? `Painting COLOUR -- the baked RGB, ${this.vbrush.rgb.join(' ')} (128 the texture as it is), on every face the brush reaches`
+      : `Painting ALPHA -- ${this.vbrush.alpha} (0 gone, 128 opaque), on the layer a stroke starts on (the selection's, where there is one)`;
+    return `${VERTEX_VIEWS.find((x) => x.view === this.vertexView)?.label ?? ''} view. ${what}`;
+  }
+
+  /**
+   * The view chosen (the Forge's owner (crispy, OT.R112), 2026-11-28: "actually allow vertex painting in shaded mode"): Colour and Alpha show the
+   * channel they name and paint it (`vbrush.channel` follows them); Shaded shows the game's look and paints the channel
+   * chosen in the Paint tabs.
+   */
+  private setVertexView(v: VertexView): void {
+    this.vertexView = v;
+    if (v !== 'shaded') this.vbrush.channel = v;
+    this.drawVertexView();
+    this.vertexBrushChanged();
+    this.deps.say(this.vertexViewWords());
+  }
+
+  /**
+   * The Paint tabs: the channel the brush lays. In the Colour or Alpha view the view follows it, so what is painted is
+   * what is seen; in Shaded the view stays.
+   */
+  private pickVertexChannel(ch: VertexChannel): void {
+    this.vbrush.channel = ch;
+    if (this.vertexView !== 'shaded' && this.vertexView !== ch) { this.vertexView = ch; this.drawVertexView(); }
+    this.vertexBrushChanged();
+    this.deps.say(this.vertexViewWords());
+  }
+
+  /**
+   * What the brush may paint (the Forge's owner (crispy, OT.R112), 2026-11-28: "When I select geometry, I can only paint on that geometry"): by
+   * selected object, its faces (Object mode: all; Face mode: those selected) or, in Point and Edge mode, the points
+   * selected; null with nothing selected -- every face under the brush.
+   */
+  private vertexScope(): Map<string, { faces: Set<number> | null; verts: Set<number> | null }> | null {
+    if (!this.sel.objects.size) return null;
+    const out = new Map<string, { faces: Set<number> | null; verts: Set<number> | null }>();
+    const mode = this.sel.mode;
+    for (const id of this.sel.objects) {
+      const items = this.sel.items.get(id);
+      if (mode === 'object') { out.set(id, { faces: null, verts: null }); continue; }
+      if (mode === 'face') { out.set(id, { faces: new Set([...(items ?? [])] as number[]), verts: null }); continue; }
+      const verts = new Set<number>();
+      for (const it of items ?? []) {
+        if (mode === 'point') verts.add(it as number);
+        else for (const v of edgeOfKey(it as string)) verts.add(v);
+      }
+      out.set(id, { faces: null, verts });
+    }
+    return out;
+  }
+
+  /** The faces by object for the brush and the views, read off the geometry now (another geometry: read again). */
+  private faceIndex(): ObjectFaceIndex | null {
+    const g = this.geo;
+    if (!g) return null;
+    if (!this.vpIndex || this.vpIndexGeo !== g) { this.vpIndex = ObjectFaceIndex.build(g, this.isHidden); this.vpIndexGeo = g; }
+    return this.vpIndex;
+  }
+
+  /**
+   * Everything vertex paint read off the geometry let go (a new base, a map opened: the old map's faces must never be
+   * drawn or painted over the new one): the stroke, the face index, the live slots and their draws, the views' meshes.
+   */
+  private forgetVertexPaint(): void {
+    this.vstroke = null;
+    this.vpIndex = null;
+    this.vpIndexGeo = null;
+    this.vpSlots = null;
+    this.sources = new Map();
+    clearGroup(this.vertexViewLayer);
+    this.vertexViewMeshes.clear();
+  }
+
+  /** A face's texture (its draw style's), null for none. */
+  private textureOf(o: GeoObject, f: number): string | null {
+    const face = o.mesh.faces[f];
+    return (face && o.mesh.styles[face.style]?.style.textureName) || null;
+  }
+
+  /**
+   * The face the brush is over at `n`, and every face lying there with it (`PickIndex.pickLayers`: a terrain's layers
+   * share their points): the hit is a blending layer's where one lies there (the layer drawn over the others), else
+   * the nearest face.
+   */
+  private vertexHitAt(n: Vector2): { hit: Hit; layers: Hit[] } | null {
+    if (!this.geo) return null;
+    const ray = this.rayAt(n, this.deps.camera());
+    const layers = this.index ? this.index.pickLayers(ray, VERTEX_LAYER_EPS) : [];
+    const first = layers[0] ?? pickFace(this.geo, ray, this.index);
+    if (!first) return null;
+    const order = new Map(this.geo.objects.map((o, i) => [o, i] as const));
+    // Among layers lying together: the selection's (a selection bounds the brush -- a new blend layer is selected when
+    // made, so it is the one painted, never the faces under it: the Forge's owner (OT.R112), 2026-12-04: "when it goes below we can't
+    // paint it unless we explicitly hide everything else"); then the top one -- the object made last, then the style drawn
+    // last; a face already blending before an equal.
+    const rank = (h: Hit): number => h.object.mesh.styles[h.object.mesh.faces[h.face]?.style ?? 0]?.rank ?? 0;
+    const picked = layers.filter((h) => this.sel.objects.has(h.object.id));
+    const pool = picked.length ? picked : layers;
+    const hit = pool.length > 1
+      ? [...pool].sort((a, b) => (order.get(b.object) ?? 0) - (order.get(a.object) ?? 0) || rank(b) - rank(a)
+        || Number(faceBlends(b.object.mesh, b.face)) - Number(faceBlends(a.object.mesh, a.face)))[0]!
+      : pool[0] ?? first;
+    return { hit, layers: layers.length ? layers : [first] };
+  }
+
+
+  /** The corners a dab at `centre` reaches: on every face (`layer` undefined), or on faces wearing `layer` alone. */
+  private vertexReach(centre: readonly number[], layer: string | null | undefined): { o: GeoObject; hits: CornerWeight[] }[] {
+    const index = this.faceIndex();
+    if (!index) return [];
+    const r = this.vertexRadius();
+    const scope = this.vertexScope();
+    const out: { o: GeoObject; hits: CornerWeight[] }[] = [];
+    for (const { object: o, faces } of index.near(centre, r)) {
+      const sc = scope ? scope.get(o.id) : null;
+      if (scope && !sc) continue;                              // the selection's objects alone
+      const m = o.mesh;
+      let fs = sc?.faces ? faces.filter((f) => sc.faces!.has(f)) : faces;
+      if (layer !== undefined) fs = fs.filter((f) => { const face = m.faces[f]; return !!face && ((m.styles[face.style]?.style.textureName) || null) === layer; });
+      let hits = cornersInBrush(m, fs, centre, r, this.vbrush.falloff);
+      if (sc?.verts) hits = hits.filter((h) => sc.verts!.has(m.cVert[h.corner]!));
+      if (hits.length) out.push({ o, hits });
+    }
+    return out;
+  }
+
+  /** Each corner's drawn vertex in the view: its part and its index there (`sources`, one draw a corner). */
+  private vertexSlots(): Map<EditMesh, { parts: LoadedMesh[]; part: Int32Array; vertex: Int32Array }> {
+    if (this.vpSlots) return this.vpSlots;
+    const out = new Map<EditMesh, { parts: LoadedMesh[]; part: Int32Array; vertex: Int32Array }>();
+    for (const [part, src] of this.sources) {
+      let s = out.get(src.mesh);
+      if (!s) {
+        const n = src.mesh.cVert.length;
+        s = { parts: [], part: new Int32Array(n).fill(-1), vertex: new Int32Array(n) };
+        out.set(src.mesh, s);
+      }
+      const pi = s.parts.push(part) - 1;
+      const slots = s;
+      src.corners.forEach((c, i) => { if (c >= 0 && c < slots.part.length) { slots.part[c] = pi; slots.vertex[c] = i; } });
+    }
+    this.vpSlots = out;
+    return out;
+  }
+
+  /** A stroke starts: the layer it paints read off the face it starts on (the alpha's), its first dab laid. */
+  private beginVertexStroke(e: PointerEvent, n: Vector2): void {
+    // A map not drawn by the editor yet (a native map opened, nothing edited: its own world shown): its view drawn first,
+    // so each dab has the drawn vertices to colour live (`vertexSlots` reads them off it) -- else the stroke changed the
+    // geometry and nothing on screen (the Forge's owner (OT.R112), 2026-12-04: "open a native map ... try to color a red color on a vertex
+    // ... nothing happens").
+    if (!this.drawn || !this.sources.size) this.redrawWorld();
+    this.vstroke = {
+      pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY, smooth: e.ctrlKey || e.metaKey, layer: undefined, locked: false,
+      corners: 0, parts: new Set(), objects: new Set(), queued: false, refused: false, allParts: new Set(), allObjects: new Set(),
+    };
+    this.dabVertexAt(n);
+    try { this.deps.input.setPointerCapture(e.pointerId); } catch { /* the release still arrives over the viewport */ }
+  }
+
+  /**
+   * New Blend Mesh and its texture: two buttons joined, as Create and its shape are -- the texture chosen while New Blend
+   * Mesh is greyed (a greyed button takes no press, its insides neither). The texture half opens the asset browser's
+   * Textures; the one chosen is the editor's texture, the Texture layer's too.
+   */
+  private blendMeshUi(): HTMLElement {
+    const doc = this.deps.doc;
+    const make = this.button('meshFromSelection', 'New Blend Mesh', MESH_FROM_SELECTION_TITLE, () => this.meshFromSelection());
+    this.meshFromSelectionBtn = make;
+    const tex = doc.createElement('button');
+    tex.type = 'button';
+    tex.className = 'fx-tool fx-geo-texture fx-split-button__more';
+    tex.setAttribute('aria-haspopup', 'dialog');
+    tex.title = 'The texture New Blend Mesh wears -- click to choose one from the asset browser\u2019s Textures; none chosen, the faces\u2019 own';
+    tex.innerHTML = toolIconSvg('texture');
+    const name = doc.createElement('span');
+    name.className = 'fx-geo-texture-name';
+    name.textContent = this.textureName ?? 'Faces\u2019 own';
+    const caret = doc.createElement('span');
+    caret.className = 'fx-climb-caret';
+    caret.textContent = '\u25be';
+    tex.append(name, caret);
+    tex.addEventListener('click', () => { this.deps.browseTextures?.(tex); tex.blur(); });
+    this.blendMeshTexName = name;
+    const split = doc.createElement('span');
+    split.className = 'fx-split-button';
+    split.setAttribute('role', 'group');
+    split.setAttribute('aria-label', 'New blend mesh');
+    split.append(make, tex);
+    return split;
+  }
+
+  /**
+   * Mesh from Selection: each selected set of faces copied as an object of its own on the same points (`facesCopy`), its
+   * texture, mapping and vertex colours as they are, and selected -- one edit. No hull of its own: the faces under it
+   * stand for it, as they did.
+   */
+  private meshFromSelection(): void {
+    const g = this.geo;
+    if (!g) return;
+    const sets = this.selectedFaceSets();
+    if (!sets.length) { this.deps.say('Select the faces (Face mode) or objects to make a mesh of', true); return; }
+    let faces = 0;
+    const name = this.textureName;
+    this.edit('New blend mesh', () => {
+      const made: GeoObject[] = [];
+      for (const { o, faces: fs } of sets) {
+        const got = facesCopy(g, o, fs, `${o.name} blend mesh`);
+        if (!got) continue;
+        const { solid: _solid, ...copy } = got;
+        const m = copy.mesh;
+        const all = liveFaces(m);
+        // The texture chosen on its right half, kept where the faces' own lay; none chosen, the faces' own.
+        if (name) applyTexture(m, all, name, this.size, { align: 'keep', scaleTexel: this.scaleTexel() });
+        // A little off the faces it copies, so the two never fight for one depth (the Forge's owner (OT.R112), 2026-12-04: "make it sit
+        // slightly above the selected faces to prevent z-fighting"; then, over a draw-order rule, "just add the spacing like
+        // before, it is simpler and less complicated for users to understand"): each point along its faces' mean normal.
+        const nrm = new Map<number, Vec3>();
+        for (const f of all) {
+          const n = faceNormal(m, f);
+          for (const v of faceVerts(m, f)) nrm.set(v, add(nrm.get(v) ?? [0, 0, 0], n));
+        }
+        for (const [v, n] of nrm) {
+          if (length(n) < 1e-9) continue;
+          const p = add(vertPos(m, v), scale(normalize(n), BLEND_MESH_LIFT_ADAPTATION));
+          m.verts[v * 3] = p[0]; m.verts[v * 3 + 1] = p[1]; m.verts[v * 3 + 2] = p[2];
+        }
+        made.push(addObject(g, copy));
+        faces += all.length;
+      }
+      if (!made.length) return false;
+      this.sel = this.madeSelection(made.map((p) => ({ o: p, faces: objectFaces(p) })));
+      return true;
+    });
+    if (faces) this.deps.say(`Blend mesh made of ${faces} face${faces === 1 ? '' : 's'}${name ? `, wearing ${name}` : ''}, just over them and selected: paint its alpha as any mesh's`);
+  }
+
+  /** A dab where the pointer is at `n`: the corners within the radius moved toward the brush (or smoothed). */
+  private dabVertexAt(n: Vector2): void {
+    const vs = this.vstroke;
+    if (!vs) return;
+    const at = this.vertexHitAt(n);
+    if (!at) return;
+    if (vs.refused) return;
+    if (!vs.locked) {
+      // Alpha paints what the brush reaches, as the colour does -- the selection's faces where there is one -- with no
+      // layer of its own (the Forge's owner (OT.R112), 2026-12-04: "remove the whole concept of blend layer, it should really be just like
+      // I am creating a new mesh with the same faces and then applying a alpha paint to it. there should be no special
+      // logic for blend layer").
+      vs.layer = undefined;
+      vs.locked = true;
+    }
+    const brush: VertexBrush = { ...this.vbrush, rgb: [...this.vbrush.rgb], radius: this.vertexRadius() };
+    const slots = this.vertexSlots();
+    for (const { o, hits } of this.vertexReach(at.hit.at, vs.layer)) {
+      const changed = dabCorners(o.mesh, hits, brush, vs.smooth ? 'smooth' : 'paint');
+      if (!changed.length) continue;
+      vs.corners += changed.length;
+      vs.objects.add(o.id);
+      vs.allObjects.add(o.id);
+      // The view's drawn colours carry the new bake at once (lit again where the engine lights: `WorldView.recolour`).
+      const s = slots.get(o.mesh);
+      if (!s) continue;
+      for (const c of changed) {
+        const p = s.part[c]!;
+        if (p < 0) continue;                                   // a displaced face's grid: drawn at the stroke's end
+        const part = s.parts[p]!, i = s.vertex[c]!;
+        for (let k = 0; k < 4; k++) part.colors[i * 4 + k] = o.mesh.cColor[c * 4 + k]!;
+        vs.parts.add(part);
+        vs.allParts.add(part);
+      }
+    }
+    if (vs.queued || (!vs.parts.size && !vs.objects.size)) return;
+    vs.queued = true;
+    requestAnimationFrame(() => {
+      vs.queued = false;
+      this.drawn?.recolour(vs.parts);
+      vs.parts.clear();
+      this.recolourVertexView(vs.objects);
+      vs.objects.clear();
+    });
+  }
+
+  /** A stroke over: one undo step for all it changed (the corners hold their new bytes already), nothing for none. */
+  private endVertexStroke(): void {
+    const vs = this.vstroke;
+    this.vstroke = null;
+    if (!vs || !vs.corners) return;
+    const what = vs.smooth ? 'Smooth vertex colours' : this.vbrush.channel === 'alpha' ? 'Paint vertex alpha' : 'Paint vertex colour';
+    // Alpha laid on a draw compiled opaque (no ramp when it was drawn): its material blends nothing until the world is
+    // compiled again, so that stroke's release compiles it (the draw then blends, and the next strokes are paint's
+    // alone); the colour, or alpha on a draw that blends already, shows as it is painted.
+    const opaque = this.vbrush.channel === 'alpha' && [...vs.allParts].some((p) => !p.vertexAlpha);
+    this.edit(what, () => {
+      this.deps.say(`${what}: ${vs.corners} vertex change${vs.corners === 1 ? '' : 's'}${vs.layer !== undefined ? ` on ${vs.layer ?? 'untextured faces'}` : ''}`);
+    }, { selectionTouched: false, shapeKept: true, paint: !opaque });
+  }
+
+  /** The selected corners: every corner of the selected objects, faces, or of the faces at the selected points or edges. */
+  private vertexSelectionCorners(): { o: GeoObject; corners: number[] }[] {
+    const out: { o: GeoObject; corners: number[] }[] = [];
+    for (const id of this.sel.objects) {
+      const o = this.objectById(id);
+      if (!o) continue;
+      const m = o.mesh, items = this.sel.items.get(id);
+      const corners = new Set<number>();
+      if (this.sel.mode === 'object' || this.sel.mode === 'face') {
+        const faces = this.sel.mode === 'object' ? objectFaces(o) : [...(items ?? [])] as number[];
+        for (const f of faces) for (const c of m.faces[f]?.corners ?? []) corners.add(c);
+      } else {
+        const verts = new Set<number>();
+        for (const it of items ?? []) {
+          if (this.sel.mode === 'point') verts.add(it as number);
+          else for (const v of edgeOfKey(it as string)) verts.add(v);
+        }
+        for (const f of objectFaces(o)) for (const c of m.faces[f]!.corners) if (verts.has(m.cVert[c]!)) corners.add(c);
+      }
+      if (corners.size) out.push({ o, corners: [...corners] });
+    }
+    return out;
+  }
+
+  /** Apply on the Vertex Paint layer: the brush's channel laid on the selection's corners exactly, one edit. */
+  private vertexApply(): void {
+    if (!this.geo) return;
+    const sets = this.vertexSelectionCorners();
+    if (!sets.length) { this.deps.say('Select objects, faces, edges or vertices first, to Apply the brush to', true); return; }
+    this.edit(this.vbrush.channel === 'alpha' ? 'Set vertex alpha' : 'Set vertex colour', () => {
+      let n = 0;
+      for (const { o, corners } of sets) n += fillCorners(o.mesh, corners, this.vbrush).length;
+      if (!n) { this.deps.say(`The selection is ${this.vertexWhat()} already`); return false; }
+      this.deps.say(`${n} vertex corner${n === 1 ? '' : 's'} set ${this.vertexWhat()}`);
+      return true;
+    }, { shapeKept: true });
+  }
+
+  /** Sample on the Vertex Paint layer: the nearest vertex's colour or alpha (the channel's) as the brush's. */
+  private sampleVertex(n: Vector2): boolean {
+    const at = this.vertexHitAt(n);
+    if (!at) { this.deps.say('Sample: no face there', true); return false; }
+    const m = at.hit.object.mesh;
+    const c = nearestCorner(m, at.hit.face, at.hit.at);
+    if (c === null) return false;
+    const b = cornerBytes(m, c);
+    if (this.vbrush.channel === 'colour') this.vbrush.rgb = [b[0], b[1], b[2]]; else this.vbrush.alpha = b[3];
+    this.vertexBrushChanged();
+    this.deps.say(`Sampled ${this.vertexWhat()}${this.vbrush.channel === 'alpha' ? ` (${this.textureOf(at.hit.object, at.hit.face) ?? 'untextured'})` : ''}`);
+    return true;
+  }
+
+
+  /**
+   * The brush under the pointer while painting or sampling: a ring on the surface at the radius (and one where the
+   * falloff is half), the vertices it reaches marked, strong to weak; the tip the vertex's bytes and what a dab lays.
+   */
+  private drawVertexHover(at: { x: number; y: number }): void {
+    const found = this.vertexHitAt(new Vector2(at.x, at.y));
+    if (!found) { this.showPaintTip(null); if (this.hoverKey) { this.hoverKey = ''; this.clearHover(); } return; }
+    const { hit, layers } = found;
+    const m = hit.object.mesh;
+    const c = nearestCorner(m, hit.face, hit.at);
+    const bytes = c === null ? null : cornerBytes(m, c);
+    const tex = this.textureOf(hit.object, hit.face);
+    const kinds = new Set(layers.map((h) => this.textureOf(h.object, h.face)));
+    const where = this.vbrush.channel === 'alpha' ? ` · ${tex ?? 'untextured'}${kinds.size > 1 ? ` (top of ${kinds.size} layers)` : ''}` : '';
+    const now = bytes ? (this.vbrush.channel === 'colour' ? `RGB ${bytes[0]} ${bytes[1]} ${bytes[2]}` : `Alpha ${bytes[3]}`) : '';
+    if (this.sampleNow) this.showPaintTip(`Sample: ${now}${where}`, this.vbrush.channel);
+    else {
+      const to = this.vbrush.channel === 'colour' ? this.vbrush.rgb.join(' ') : String(this.vbrush.alpha);
+      this.showPaintTip(`${now} → ${this.vstroke?.smooth ? 'smooth' : to}${where}${this.sel.objects.size ? ' · selection only' : ''}`, this.vbrush.channel);
+    }
+    const r = this.vertexRadius();
+    const key = `v:${hit.object.id}:${hit.face}:${hit.at.map((x) => x.toFixed(2)).join(',')}:${r}:${this.vbrush.channel}:${this.vbrush.falloff}:${this.sampleNow}:${this.vertexColourHex()}`;
+    if (key === this.hoverKey) return;
+    this.hoverKey = key;
+    this.clearHover();
+    if (this.sampleNow) {
+      if (c !== null) this.hover.add(this.handles(vertPos(m, m.cVert[c]!), HANDLE_PX + 6, HOVER, false));
+      return;
+    }
+    // The ring in the face's plane, turned to face the eye, lifted off the surface a little.
+    const cam = this.deps.camera();
+    let nrm = normalize(faceNormal(m, hit.face));
+    const eye = cam.getWorldPosition(new Vector3());
+    if (dot(nrm, sub([eye.x, eye.y, eye.z], hit.at)) < 0) nrm = scale(nrm, -1);
+    const side = Math.abs(nrm[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    const u = normalize(cross(nrm, side)), w = cross(nrm, u);
+    const centre = add(hit.at, scale(nrm, Math.max(0.02, r * 0.01)));
+    const ring = (radius: number): number[] => {
+      const out: number[] = [];
+      for (let i = 0; i < VERTEX_RING_SEGMENTS; i++) {
+        const a0 = (i / VERTEX_RING_SEGMENTS) * Math.PI * 2, a1 = ((i + 1) / VERTEX_RING_SEGMENTS) * Math.PI * 2;
+        out.push(...add(centre, add(scale(u, Math.cos(a0) * radius), scale(w, Math.sin(a0) * radius))));
+        out.push(...add(centre, add(scale(u, Math.cos(a1) * radius), scale(w, Math.sin(a1) * radius))));
+      }
+      return out;
+    };
+    const colour = this.vertexColourHex();
+    // The ring every brush draws (`../brushLook`): a dark edge, the colour -- Alpha's dashed white and grey, never mistaken
+    // for a colour -- and the falloff's inner ring.
+    this.hover.add(brushRing(ring(r), colour, { dashed: this.vbrush.channel !== 'colour', inner: this.vbrush.falloff !== 'constant' ? ring(r * 0.5) : null }));
+    // The vertices a click reaches, the near half bigger (the alpha's: its layer's alone).
+    const layer = this.vbrush.channel === 'alpha' ? tex : undefined;
+    const strong: number[] = [], weak: number[] = [];
+    let count = 0;
+    for (const { o, hits } of this.vertexReach(hit.at, layer)) {
+      for (const h of hits) {
+        if (count++ >= VERTEX_DOTS_MAX) break;
+        (h.weight >= 0.5 ? strong : weak).push(...vertPos(o.mesh, o.mesh.cVert[h.corner]!));
+      }
+    }
+    if (strong.length) this.hover.add(this.handles(strong, HANDLE_PX - 2, colour, true));
+    if (weak.length) this.hover.add(this.handles(weak, HANDLE_PX - 4, colour, true));
+  }
+
+  /** A vertex view's colours from the corners' (`cColor`): the bytes as they are (Colour), or the alpha's grey (Alpha). */
+  private vertexViewColours(src: Float32Array, blend: boolean, out: Float32Array): void {
+    const colour = this.vertexView === 'colour';
+    for (let i = 0; i * 4 < src.length; i++) {
+      const a = Math.min(1, src[i * 4 + 3]!);
+      if (colour) {
+        for (let k = 0; k < 3; k++) out[i * 4 + k] = Math.min(1, (src[i * 4 + k]! * VERTEX_UNITY) / 255);
+        out[i * 4 + 3] = blend ? a : 1;
+      } else {
+        out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = a;
+        out[i * 4 + 3] = 1;
+      }
+    }
+  }
+
+  /**
+   * The Colour and Alpha views (a browser adaptation): each shown object's faces drawn over the world in their vertex
+   * colours alone, or their alpha's grey -- its blending faces drawn after its solid ones, so a blend layer shows over the
+   * layer it lies on (in Colour by its alpha, as the GS blends it). Shaded draws nothing: the world as it is.
+   */
+  private drawVertexView(): void {
+    clearGroup(this.vertexViewLayer);
+    this.vertexViewMeshes.clear();
+    const g = this.geo;
+    // The Colour and Alpha views are their colours alone: the textured world is not drawn under them (the Forge's owner (OT.R112),
+    // 2026-12-04: "it should not show in any textures when I am in alpha view ... in alpha mode, I should only see
+    // black/white, no textures"). Drawn under, a draw could win the depth test over the view where they lie together
+    // (a Forge blend layer is biased toward the eye) and its texture came through. The view's solid faces stand in for
+    // the world (opaque, writing depth, so the near hides the far); the editor's view hidden, or the base map's world
+    // where the geometry has not been edited (no view of the editor's yet). Every other view, layer or mode: shown.
+    const viewOn = this.active && this.vertexOn && !this.collisionOn && this.vertexView !== 'shaded' && !!g;
+    if (this.drawn) { if (this.drawn.group.visible === viewOn) this.drawn.group.visible = !viewOn; }
+    else if (this.active) this.deps.baseWorldShown(!viewOn);
+    if (!viewOn || !g) return;
+    for (const { object: o, faces } of this.faceIndex()?.entries ?? []) {
+      const { solid, blend } = vertexViewParts(o.mesh, faces, displacementGrid);
+      const parts: { mesh: Mesh; corners: Int32Array; blend: boolean }[] = [];
+      for (const [part, isBlend] of [[solid, false], [blend, true]] as const) {
+        if (!part) continue;
+        const geom = new BufferGeometry();
+        geom.setAttribute('position', new BufferAttribute(part.positions, 3));
+        const colours = new Float32Array(part.colors.length);
+        this.vertexViewColours(part.colors, isBlend, colours);
+        geom.setAttribute('color', new BufferAttribute(colours, 4));
+        geom.userData['source'] = part.colors;                 // the colours a displaced vertex keeps (it names no corner)
+        const mat = new MeshBasicNodeMaterial();
+        mat.colorNode = attribute('color', 'vec4');
+        mat.side = DoubleSide;
+        // In three's transparent list, so after every world draw (the world draws in the opaque list by the engine's walk,
+        // `renderOrder` up to thousands: a draw walked later painted its texture over the view -- Blizzard, 2-28); no depth
+        // written, tested against the world's, the wireframe (10) and the hover (11+) over it.
+        // The solid faces opaque and writing depth, the world they stand in for being hidden (above); the blending ones
+        // drawn over them, blended, writing none.
+        mat.transparent = isBlend;
+        mat.depthWrite = !isBlend;
+        // Over every world draw: at an
+        // equal bias the depth test chose which showed, so textures came through the Alpha view (the Forge's owner (OT.R112), 2026-12-04: "it
+        // should not show in any textures when I am in alpha view"). The blending faces still over the solid ones.
+        mat.polygonOffset = true;
+        mat.polygonOffsetFactor = isBlend ? -4 : -3;
+        mat.polygonOffsetUnits = isBlend ? -4 : -3;
+        const mesh = new Mesh(geom, mat);
+        mesh.renderOrder = isBlend ? 6 : 5;
+        mesh.frustumCulled = false;
+        this.vertexViewLayer.add(mesh);
+        parts.push({ mesh, corners: part.corners, blend: isBlend });
+      }
+      if (parts.length) this.vertexViewMeshes.set(o.id, { o, parts });
+    }
+  }
+
+  /** The views' colours of `ids` read again off their corners (a stroke's frame). */
+  private recolourVertexView(ids: ReadonlySet<string>): void {
+    if (this.vertexView === 'shaded') return;
+    for (const id of ids) {
+      const e = this.vertexViewMeshes.get(id);
+      if (!e) continue;
+      const m = e.o.mesh;
+      for (const p of e.parts) {
+        const attr = p.mesh.geometry.getAttribute('color') as BufferAttribute;
+        const src = (p.mesh.geometry.userData['source'] as Float32Array);
+        for (let i = 0; i < p.corners.length; i++) {
+          const c = p.corners[i]!;
+          if (c < 0) continue;
+          for (let k = 0; k < 4; k++) src[i * 4 + k] = m.cColor[c * 4 + k]!;
+        }
+        this.vertexViewColours(src, p.blend, attr.array as Float32Array);
+        attr.needsUpdate = true;
+      }
+    }
   }
 
   /** How long the last rebuild took (ms): for a probe of the cost, not shown. */
@@ -2611,6 +3942,14 @@ export class GeometryEditor {
 
   /* ---------- drawing ---------- */
 
+  /** The views' kept textures let go (no view of the editor's draws from them any more). */
+  private releaseTextures(): void {
+    for (const old of this.retiredStores.splice(0)) old.dispose();
+    this.textureStore.dispose();
+    this.geometryStore.dispose();
+    this.textureStoreFor = null;
+  }
+
   private disposeView(): void {
     if (!this.drawn) return;
     this.deps.scene.remove(this.drawn.group);
@@ -2626,7 +3965,7 @@ export class GeometryEditor {
       this.cageCache.clear();
       this.hoverKey = '';
       if (!this.geo) return;
-      this.index = PickIndex.build(this.geo);
+      this.index = this.buildIndex(this.geo);
       this.drawHull();
       this.drawEdges();
       this.drawSelection();
@@ -2644,18 +3983,40 @@ export class GeometryEditor {
     const dg = this.drawGeometry;
     if (!this.geo || !dg || !map) return;
     this.sources = new Map();
-    this.draws = compileDraws(dg, this.sources, map.grid);                // bug 16: a moved draw refiled in its cells
-    this.index = PickIndex.build(this.geo);
+    this.vpIndex = null;                                       // the brush's reach and live slots read again off this drawing
+    this.vpSlots = null;
+    // The quick hide is the view's alone: the draws Play and the save read (`editedMap`) keep every object; the view's
+    // own draws (and the sources its live drag reads) leave the quick-hidden out.
+    const quick = this.quickHidden.size > 0;
+    // Each compile hands back the draws an edit left the same (`DrawCache`, performance step 2): one cache for the full
+    // draws, one for the view's while a quick hide leaves some out, so neither undoes the other's.
+    this.draws = compileDraws(dg, quick ? undefined : this.sources, map.grid, this.drawCache);                // bug 16: a moved draw refiled in its cells
+    const viewDraws = quick ? compileDraws(this.shownGeometry(dg), this.sources, map.grid, this.viewCache) : this.draws;
+    if (!quick) this.viewCache.clear();
+    this.index = this.buildIndex(this.geo);
     this.drawHull();
-    const v = buildWorld({ ...map, world: this.draws, props: [], lines: null });
+    // The map's textures kept from one view to the next (`TextureStore`, 2026-12-05): an edit uploads none again. A store
+    // a map; the last map's let go once its view is gone (below).
+    if (this.textureStoreFor !== map) {
+      if (this.textureStoreFor) this.retiredStores.push(this.textureStore, this.geometryStore);
+      this.textureStore = new TextureStore();
+      this.geometryStore = new GeometryStore();
+      this.textureStoreFor = map;
+    }
+    // The draws the compile handed back unchanged draw from their geometry already on the GPU (`GeometryStore`, 2026-12-05).
+    this.geometryStore.begin();
+    const v = buildWorld({ ...map, world: viewDraws, props: [], lines: null }, { editorLight: true, textureStore: this.textureStore, geometryStore: this.geometryStore });
     for (const task of v.revealWorld) task();
     this.deps.prepareView(v);
     this.deps.onViewSwap(v);
     this.disposeView();
+    for (const old of this.retiredStores.splice(0)) old.dispose();   // the last map's view gone, its textures with it
+    this.geometryStore.prune();                                // the last view gone: the geometry this one did not take let go
     this.drawn = v;
     this.deps.scene.add(v.group);
     this.deps.baseWorldShown(false);
     this.drawEdges();                                          // the faces' edges as edited
+    this.drawVertexView();                                     // the Colour / Alpha views as the colours now stand
     this.drawSelection();
   }
 
@@ -2688,7 +4049,6 @@ export class GeometryEditor {
     // The hover drawn again over what changed (an edit, a new mode, a selection), where the pointer is now.
     this.hoverKey = '';
     this.drawHover();
-    this.drawTextureGrid();
     this.drawBar();
     this.deps.onObjects?.();
     this.deps.onSelect?.();                                    // a selection step, when it changed (the page compares)
@@ -2711,13 +4071,15 @@ export class GeometryEditor {
       return new Points(g, new PointsMaterial({ color, size, sizeAttenuation: false, depthTest: false, transparent: true }));
     };
     // Only what is selected is drawn here; the point or edge under the pointer is the hover's (`drawHover`).
+    const facesOf = objectFacesIndex();                       // each object's faces read once for the whole drawing
     for (const id of this.sel.objects) {
       const o = this.objectById(id);
       if (!o) continue;
       // Collision mode: a lighter fill, the face's collision colour read through it (the collision view's own, under it).
       if (this.sel.mode === 'object') {
-        add(faceMesh(this.trianglesOf(o, objectFaces(o)), HIGHLIGHT, this.collisionOn ? 0.12 : 0.3));
-        const outline = this.featureEdges(o, objectFaces(o));
+        const faces = facesOf(o);
+        add(faceMesh(this.trianglesOf(o, faces), HIGHLIGHT, this.vertexOn ? 0.06 : this.collisionOn ? 0.12 : 0.3));   // faint on Vertex Paint: the paint seen
+        const outline = this.featureEdges(o, faces);
         if (outline) add(this.thickLines(outline, HIGHLIGHT, OUTLINE_PX));
       }
       const items = this.sel.items.get(id);
@@ -2725,7 +4087,7 @@ export class GeometryEditor {
       // An object with points or edges selected keeps its cage and handles shown, as a level editor keeps a mesh's in its tools.
       if (this.sel.mode === 'point') this.fixed.add(this.handles(this.cageOf(o).points, HANDLE_PX, HOVER, true));
       if (this.sel.mode === 'face') {
-        add(faceMesh(this.trianglesOf(o, items as Set<number>), HIGHLIGHT, this.collisionOn ? 0.15 : 0.45));
+        add(faceMesh(this.trianglesOf(o, items as Set<number>), HIGHLIGHT, this.vertexOn ? 0.08 : this.collisionOn ? 0.15 : 0.45));
         // Each selected face's outline, on either layer (it was the Collision layer's alone).
         add(this.thickLines([...edgeMap(o.mesh, [...items as Set<number>]).values()].flatMap((e) => [...vertPos(o.mesh, e.a), ...vertPos(o.mesh, e.b)]), HIGHLIGHT, OUTLINE_PX));
       }
@@ -2733,7 +4095,12 @@ export class GeometryEditor {
       if (this.sel.mode === 'point') add(this.handles([...items].flatMap((v) => vertPos(o.mesh, v as number)), HANDLE_PX + 5, HIGHLIGHT, true));
     }
     const centre = selectionCentre(geo, this.sel);
-    if (centre && !(this.paintOn && this.collisionOn) && !this.textureOn && !this.lineTool) {   // painting, the Texture layer or Clip / Mirror: no gizmo
+    // No gizmo under a brush or a sampler, nor with Clip / Mirror. On the Texture and Vertex Paint layers, any selection --
+    // points, edges, faces or objects -- while the Select tool is on, as on the Geometry layer (the Forge's owner (OT.R112), 2026-12-04:
+    // "is there a good reason we don't allow face level selects in these modes to use transform" -- "yes do that"); their
+    // other edit tools stay the Geometry and Collision layers'.
+    const lockedOk = !this.shapeLocked || (!this.paintOn && !this.sampleNow);
+    if (centre && !(this.paintOn && this.collisionOn) && lockedOk && !this.lineTool) {
       this.pivot.position.set(centre[0], centre[1], centre[2]);
       if (this.space === 'local') this.pivot.quaternion.copy(this.localFrame());
       else this.pivot.quaternion.identity();
@@ -2751,10 +4118,21 @@ export class GeometryEditor {
   }
 
   private drawBar(): void {
+    if (this.meshFromSelectionBtn) {
+      const none = !this.selectedFaceSets().length;
+      if (this.meshFromSelectionBtn.disabled !== none) this.meshFromSelectionBtn.disabled = none;
+    }
     this.drawToolPanel();                                      // shown only while its tool's result stands, Create off
+    if (this.vertexOn) this.vertexUi();                        // the Vertex Paint layer's rows follow the selection
     // Create on: the selection modes off (the Forge's owner (crispy, OT.R112), 2026-11-18: "if we are in create mode for geometry, disable all the
     // select tools, as it doesn't make sense to select a face in create mode"); Esc or Select brings them back.
     for (const m of MODES) {
+      const twin = this.modeTwins.get(m.mode);
+      if (twin) {
+        twin.classList.toggle('is-on', this.sel.mode === m.mode);
+        twin.disabled = this.blockOn;
+        twin.title = withKeys(twin.dataset['title'] ?? '', `geo.mode.${m.mode}`);
+      }
       const b = this.buttons.get(`mode-${m.mode}`);
       if (!b) continue;
       b.classList.toggle('is-on', this.sel.mode === m.mode);
@@ -2771,30 +4149,35 @@ export class GeometryEditor {
     // The Edit tools a selection mode has no use for, not shown (the Forge's owner (crispy, OT.R112), 2026-11-18: "if an edit tool cannot even be used
     // in that mode, don't show it at all for that mode"); those it has, greyed while the selection gives them nothing to
     // do ("the edit tools should only be enabled ... if that operation can be done"), the reason in the title.
-    // Dissolve is Combine Faces in Face mode, as the reference editor names it there (the Forge's owner (crispy, OT.R112), 2026-11-20).
+    // Dissolve in every mode, its name and picture the same (the Forge's owner (OT.R112), 2026-12-03: "put it back as dissolve in face mode
+    // instead of combined faces, and use the dissolve icon"; in place of 2026-11-20's Combine Faces): in Face mode its
+    // words say what it does there (the faces lying flat together made one).
     const dissolveButton = this.buttons.get('dissolve');
     if (dissolveButton) {
       const face = this.sel.mode === 'face';
-      dissolveButton.textContent = face ? 'Combine Faces' : 'Dissolve';
       dissolveButton.dataset['title'] = stripKey(face ? COMBINE_TITLE : DISSOLVE_TITLE);
     }
     for (const [id, modes] of Object.entries(EDIT_TOOL_MODES)) {
       const b = this.buttons.get(id);
       if (!b) continue;
       if (!b.dataset['title']) b.dataset['title'] = b.title;
-      const shown = modes.includes(this.sel.mode);
-      b.hidden = !shown;
-      const why = shown ? this.toolBlocked(id) : null;
-      b.disabled = !shown || why !== null;
+      // Only the tools the mode can use shown (the Forge's owner (OT.R112), 2026-12-04: "for geometry tools, only show the tools
+      // that can be used in that mode"; back to 2026-11-18's rule, in place of 2026-12-03's every tool shown, greyed).
+      const usable = modes.includes(this.sel.mode);
+      b.hidden = !usable;
+      const why = usable ? this.toolBlocked(id) : null;
+      b.disabled = !usable || why !== null;
       const cmd = id === 'dissolve' ? 'geo.dissolve' : id === 'delete' ? 'geo.delete' : TOOL_COMMAND[id];
       const keyed = cmd ? withKeys(b.dataset['title'] ?? '', cmd) : (b.dataset['title'] ?? '');
       b.title = why === null ? keyed : `${keyed} -- ${why}`;
     }
+    // A list's button: shown while one of its tools is, pressable while one of those can act, its words its own.
+    for (const m of this.menuTools) m.draw(this.shapeLocked);
     // A section with no tool the mode has: hidden whole, its name with it.
     for (const sec of [this.editGroup, this.selectGroup]) {
       if (!sec) continue;
       const any = [...sec.querySelectorAll<HTMLButtonElement>('button.fx-tool')].some((b) => !b.hidden);
-      sec.hidden = this.textureOn || !any;
+      sec.hidden = this.shapeLocked || !any;
     }
     this.buttons.get('sculpt')?.classList.toggle('is-on', this.sculpting);
     this.buttons.get('sample')?.classList.toggle('is-on', this.sampling);
@@ -2810,11 +4193,22 @@ export class GeometryEditor {
     ].filter(Boolean).join(' / ');
   }
 
+  /** A tool button that opens a list of tools (`../toolMenu`), its button kept with the tools' (`buttons`). */
+  private menuTool(id: string, icon: string, label: string, title: string, items: HTMLButtonElement[]): HTMLButtonElement {
+    const m = toolMenu(this.deps.doc, { id, picture: toolIconSvg(icon), label, title, items });
+    this.buttons.set(id, m.btn);
+    this.menuTools.push(m);
+    return m.btn;
+  }
+
   private button(id: string, label: string, title: string, run: () => void): HTMLButtonElement {
     const b = this.deps.doc.createElement('button');
     b.type = 'button';
     b.className = 'fx-tool';
-    b.textContent = label;
+    // Its picture before its name (`../toolIcons`; shown in the viewport's tools panel, `../toolsPanel`), else its name alone.
+    const pic = toolIconSvg(id);
+    if (pic) { b.innerHTML = pic; const name = this.deps.doc.createElement('span'); name.textContent = label; b.append(name); }
+    else b.textContent = label;
     b.title = stripKey(title);
     b.dataset['title'] = b.title;                              // its words; its keys added from the shortcut list (`drawBar`)
     b.addEventListener('click', () => run());
@@ -2839,7 +4233,7 @@ export class GeometryEditor {
   private toolBlocked(id: string): string | null {
     if (id === 'knife') return null;                           // a tool clicked on the mesh: no selection needed
     // Select All and Invert in Object mode need no selection: every object on the layer is theirs.
-    if ((id === 'selectall' || id === 'invert') && this.sel.mode === 'object') return this.geo?.objects.some((o) => !o.hidden) ? null : 'nothing on this layer';
+    if ((id === 'selectall' || id === 'invert') && this.sel.mode === 'object') return this.geo?.objects.some((o) => !this.isHidden(o)) ? null : 'nothing on this layer';
     const picked: { o: GeoObject; item: number | string }[] = [];
     for (const oid of this.sel.objects) {
       const o = this.objectById(oid);
@@ -2892,6 +4286,26 @@ export class GeometryEditor {
     if (a.length !== b.length) return `the faces have ${a.length} and ${b.length} points: they need as many each`;
     if (one.o.mesh === two.o.mesh && a.some((v) => b.includes(v))) return 'the faces share a point';
     return null;
+  }
+
+  /**
+   * Every face (Face mode) or every vertex (Vertex mode) of `o` selected -- a double-click on one: the selection those
+   * alone, or with `add` (Shift) they join it. (A hidden object is never picked, so it is never one of them.)
+   */
+  private selectWholeObject(o: GeoObject, add: boolean): void {
+    const mode = this.sel.mode;
+    if (mode !== 'face' && mode !== 'point') return;
+    const faces = objectFaces(o);
+    const all: number[] = mode === 'face' ? faces : [...new Set(faces.flatMap((f) => faceVerts(o.mesh, f)))];
+    if (!all.length) return;
+    if (!add) { this.sel.objects.clear(); this.sel.items.clear(); }
+    this.sel.objects.add(o.id);
+    const items = this.sel.items.get(o.id) ?? new Set<number | string>();
+    for (const x of all) items.add(x);
+    this.sel.items.set(o.id, items);
+    this.drawSelection();
+    const word = mode === 'face' ? 'face' : 'vertex';
+    this.deps.say(`${all.length} ${all.length === 1 ? word : mode === 'face' ? 'faces' : 'vertices'} of ${o.name} selected${add ? ' (added)' : ''}`);
   }
 
   /** The edge the last click picked on screen (Edge mode), for a double-click's loop. */
@@ -2961,7 +4375,7 @@ export class GeometryEditor {
     if (this.lineTool) this.setLineTool(null);
     if (this.lastOp) { this.lastOp = null; this.drawToolPanel(); }             // and ends the last tool's adjusting
     // Choosing a selection mode is choosing to select, not paint -- but on the Texture layer it is what a dab covers.
-    if (this.tool !== 'select' && !this.textureOn) this.setTool('select');
+    if (this.tool !== 'select' && !this.shapeLocked) this.setTool('select');
     this.sel = convertSelection(this.geo, this.sel, mode);
     this.drawSelection();
   }
@@ -2970,10 +4384,11 @@ export class GeometryEditor {
   private selectedFaceSets(): { o: GeoObject; faces: number[] }[] {
     if (!this.geo) return [];
     const out: { o: GeoObject; faces: number[] }[] = [];
+    const facesOf = objectFacesIndex();                       // a world's objects share a mesh: its faces read once
     for (const id of this.sel.objects) {
       const o = this.objectById(id);
       if (!o) continue;
-      const faces = this.sel.mode === 'object' ? objectFaces(o) : this.sel.mode === 'face' ? [...(this.sel.items.get(id) ?? [])] as number[] : [];
+      const faces = this.sel.mode === 'object' ? facesOf(o) : this.sel.mode === 'face' ? [...(this.sel.items.get(id) ?? [])] as number[] : [];
       if (faces.length) out.push({ o, faces });
     }
     return out;
@@ -3015,6 +4430,9 @@ export class GeometryEditor {
     if (!this.geo) return;
     if (this.sel.mode === 'object') { this.deleteSelection(); return; }
     let kept = 0, made = 0;
+    const stayed: FacesStayed = noneStayed();
+    const faceObjects = this.sel.mode !== 'point' ? [...this.sel.objects].filter((id) => this.sel.items.get(id)?.size).length : 0;
+    const picked = [...this.sel.items.values()].reduce((n, s) => n + s.size, 0);
     const after = emptySelection(this.sel.mode === 'face' ? 'face' : this.sel.mode);
     this.edit(this.sel.mode === 'face' ? 'Combine faces' : 'Dissolve', () => {
       if (!this.sel.objects.size) return false;
@@ -3023,9 +4441,9 @@ export class GeometryEditor {
         const items = this.sel.items.get(id);
         if (!o || !items?.size) continue;
         if (this.sel.mode === 'point') { const r = dissolveVerts(o.mesh, items as Set<number>); kept += r.kept; made += r.faces.length; }
-        else if (this.sel.mode === 'edge') { const r = dissolveEdges(o.mesh, [...items].map((k) => edgeOfKey(k as string))); kept += r.kept; made += r.faces.length; }
+        else if (this.sel.mode === 'edge') { const r = dissolveEdges(o.mesh, [...items].map((k) => edgeOfKey(k as string)), stayed); kept += r.kept; made += r.faces.length; }
         else {
-          const left = dissolveFaces(o.mesh, [...items] as number[]);
+          const left = dissolveFaces(o.mesh, [...items] as number[], stayed);
           made += left.length;
           after.objects.add(id);
           after.items.set(id, new Set(left));
@@ -3037,7 +4455,28 @@ export class GeometryEditor {
       return made > 0;
     });
     const what = this.sel.mode === 'face' ? 'faces combined' : `${this.sel.mode === 'point' ? 'points' : 'edges'} dissolved`;
-    if (kept) this.deps.say(`${what}; ${kept} left (on a border, or their faces would not make one face)${refusedWhy()}`, made === 0);
+    if (kept && this.sel.mode === 'point') this.deps.say(`${what}; ${kept} left (on a border, or their faces would not make one face)${refusedWhy()}`, made === 0);
+    // Edge and Face mode name each reason an edge stayed (the Forge's owner (OT.R112), 2026-12-04: "when I try to dissolve multiple
+    // faces into one, it sometimes doesn't completely dissolve ... is this a bug, or a limitation?"; "same thing seems
+    // to happen when trying to dissolve edges"): Face mode said nothing, Edge mode only "on a border, or ...".
+    if (this.sel.mode !== 'point') {
+      const why = [
+        stayed.flipped ? `${stayed.flipped} between faces wound opposite ways (one faces the other way)` : '',
+        stayed.angle ? `${stayed.angle} between faces not in one plane` : '',
+        stayed.bent ? `${stayed.bent} where the joined face would not lie flat (its corners off one plane: it would fold, so it stays split)` : '',
+        stayed.unwelded ? `${stayed.unwelded} where faces touch without sharing an edge (points not shared, or a point on one side only: Merge the points first)` : '',
+        stayed.open - stayed.unwelded * 2 > 0 ? `${stayed.open - stayed.unwelded * 2} on a border (one face)` : '',
+        stayed.many ? `${stayed.many} of three faces or more` : '',
+        stayed.shape ? `${stayed.shape} where joining would not make one simple face` : '',
+        faceObjects > 1 ? `selection in ${faceObjects} objects (only joins within one object: Merge Meshes first)` : '',
+      ].filter(Boolean);
+      // Faces left apart with no reason found: said all the same, never silent (the Forge's owner (OT.R112), 2026-12-04: "can we get an
+      // error message or warning?").
+      const apart = this.sel.mode === 'face' && made > faceObjects;
+      if (!why.length && apart) why.push(`${made} faces left: they share no edge the dissolve could find`);
+      const head = this.sel.mode === 'face' ? `Dissolve: ${picked} faces made ${made}` : `Dissolve: ${made ? 'some' : 'no'} edges taken away`;
+      if (why.length || lastRefusal) this.deps.say(`${head}; left -- ${why.join('; ')}${refusedWhy()}`, made === 0 || apart);
+    }
   }
 
   private extrude(): void { this.parametric('extrude', 'Extrude', () => this.extrudeRun()); }
@@ -3198,6 +4637,171 @@ export class GeometryEditor {
     }
     refreshUvs(m, made, this.size);
   }
+  /* ---------- the agent's hands (`../agent/geometry`; a browser adaptation, FG.R2): each the person's own button ---------- */
+
+  /** Geometry mode as the agent reads it: on or off, the layer, the selection mode, the layer's objects and the selection. */
+  agentState(): AgentGeometryState {
+    const objects = (this.active ? this.geo?.objects ?? [] : []).map((o) => {
+      const min: Vec3 = [Infinity, Infinity, Infinity], max: Vec3 = [-Infinity, -Infinity, -Infinity];
+      for (const v of selectionVerts(this.objectSelection([o.id]), o)) {
+        const p = vertPos(o.mesh, v);
+        for (let i = 0; i < 3; i++) { min[i] = Math.min(min[i]!, p[i]!); max[i] = Math.max(max[i]!, p[i]!); }
+      }
+      const r = (n: number): number => Math.round(n * 1000) / 1000;
+      const box = Number.isFinite(min[0]);
+      return { id: o.id, name: o.name, kind: o.kind, min: box ? min.map(r) as Vec3 : null, max: box ? max.map(r) as Vec3 : null };
+    });
+    return {
+      active: this.active, layer: this.collisionOn ? 'collision' : this.textureOn ? 'texture' : this.vertexOn ? 'vertex' : 'geometry',
+      mode: this.sel.mode, objects,
+      selection: { mode: this.sel.mode, objects: [...this.sel.objects], items: [...this.sel.items].map(([id, items]) => ({ id, items: [...items] })) },
+    };
+  }
+
+  /** An object's points and live faces by index (the indices `agentSelect` takes), or null when the layer has none of that id. */
+  agentMesh(id: string): AgentGeometryMesh | null {
+    const o = this.active ? this.objectById(id) : undefined;
+    if (!o) return null;
+    const mine = new Set(objectFaces(o));
+    return { id, verts: [...o.mesh.verts], faces: o.mesh.faces.map((f, i) => (f && mine.has(i) ? faceVerts(o.mesh, i) : null)) };
+  }
+
+  /** The agent's run of `act`: whether it made an edit, and the last words the editor said doing it. */
+  private agentRun(act: () => void, changedBy: 'edit' | 'selection' = 'edit'): AgentGeometryResult {
+    const deps = this.deps as { say: GeometryEditorDeps['say'] };
+    const say = deps.say;
+    let said: string | null = null, warned = false;
+    deps.say = (text, warn) => { said = text; warned = !!warn; say(text, warn); };
+    const edits = this.editCount;
+    const selWas = JSON.stringify(this.agentState().selection);
+    try { act(); } finally { deps.say = say; }
+    const changed = changedBy === 'edit' ? this.editCount !== edits : JSON.stringify(this.agentState().selection) !== selWas;
+    return { changed, said, warned, state: this.agentState() };
+  }
+
+  /** Geometry mode on or off (as the mode picker turns it), and the layer: geometry or collision. */
+  agentSetMode(on: boolean, layer?: 'geometry' | 'collision'): AgentGeometryResult {
+    return this.agentRun(() => {
+      this.setActive(on);
+      if (on && layer) this.setLayer(layer);
+    }, 'selection');
+  }
+
+  /** Create's shape from plan corners `from`, `to` on the level `y`, `height` high, its settings over Create's own. */
+  agentCreate(shape: Exclude<BlockShape, 'polygon'>, from: [number, number], to: [number, number], y: number, height: number,
+    given: Record<string, number | string | boolean>): AgentGeometryResult {
+    const known = new Set(SHAPE_SETTINGS[shape].map((d) => d.key));
+    const unknown = Object.keys(given).filter((k) => !known.has(k));
+    if (unknown.length) throw new ForgeAgentError('INVALID_ARGUMENT', `${shape} has no setting ${unknown.join(', ')}${known.size ? ` (its settings: ${[...known].join(', ')})` : ' (it has none)'}`);
+    if (this.shapeLocked) throw new ForgeAgentError('BLOCKED', 'The Texture and Vertex Paint layers make no shapes: geometry.mode {on: true, layer: "geometry"}');
+    if (!blockMakes(shape, from, to, height)) throw new ForgeAgentError('INVALID_ARGUMENT', 'That shape has no size: give it some width, depth and height');
+    if (this.blockOn) this.setBlockOn(false);
+    if (this.knifeOn) this.setKnife(false);
+    if (this.lineTool) this.setLineTool(null);
+    const frame: BlockFrame = { origin: [0, y, 0], u: [1, 0, 0], n: [0, 1, 0], v: [0, 0, 1] };
+    const settings = shapeSettings(shape, { ...this.settingsFor(shape), ...given });
+    let made: string | null = null;
+    const out = this.agentRun(() => { made = this.makeShape(shape, frame, from, to, height, null, settings); });
+    return { ...out, made: made ? [made] : [] };
+  }
+
+  /** A selection set as clicks set it, each pick checked against its object's points, edges or faces. */
+  agentSelect(mode: SelectMode, picks: readonly { id: string; items: readonly (number | string)[] }[]): AgentGeometryResult {
+    for (const { id, items } of picks) {
+      const o = this.objectById(id);
+      if (!o) throw new ForgeAgentError('NOT_FOUND', `No geometry object ${id} on this layer`);
+      if (mode === 'object') continue;
+      const faces = objectFaces(o);
+      const ok = mode === 'face' ? new Set<number | string>(faces)
+        : mode === 'point' ? new Set<number | string>(selectionVerts(this.objectSelection([id]), o))
+          : new Set<number | string>(faces.flatMap((f) => { const vs = faceVerts(o.mesh, f); return vs.map((a, i) => edgeKey(a, vs[(i + 1) % vs.length]!)); }));
+      const missing = items.filter((it) => !ok.has(it));
+      if (missing.length) throw new ForgeAgentError('NOT_FOUND', `${id} has no ${mode} ${missing.slice(0, 8).join(', ')} (forge.geometry {id} reads its points and faces)`);
+    }
+    if (this.blockOn) this.setBlockOn(false);
+    if (this.knifeOn) this.setKnife(false);
+    if (this.lineTool) this.setLineTool(null);
+    if (this.lastOp) { this.lastOp = null; this.drawToolPanel(); }
+    return this.agentRun(() => {
+      this.sel = emptySelection(mode);
+      for (const { id, items } of picks) { this.sel.objects.add(id); if (mode !== 'object') this.sel.items.set(id, new Set(items)); }
+      this.drawSelection();
+      this.drawBar();
+    }, 'selection');
+  }
+
+  /** An Edit or Select tool's button pressed on the selection, its Tool panel settings `given` for this run alone. */
+  agentTool(tool: AgentGeometryTool, given: Record<string, number>): AgentGeometryResult {
+    const groups = tool === 'subdivide' ? ['subdivide', 'subdivideEdges'] : [tool];
+    const defs = groups.flatMap((g) => (TOOL_SETTINGS[g] ?? []).map((d) => ({ g, d })));
+    for (const [k, v] of Object.entries(given)) {
+      const hit = defs.find((x) => x.d.key === k);
+      if (!hit) throw new ForgeAgentError('INVALID_ARGUMENT', `${tool} has no setting ${k}${defs.length ? ` (its settings: ${defs.map((x) => x.d.key).join(', ')})` : ' (it has none)'}`);
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < hit.d.min || v > hit.d.max) throw new ForgeAgentError('INVALID_ARGUMENT', `${tool} ${k} must be a number from ${hit.d.min} to ${hit.d.max}`);
+    }
+    const run: Record<AgentGeometryTool, () => void> = {
+      extrude: () => this.extrude(), inset: () => this.inset(), bevel: () => this.bevel(), extend: () => this.extendSelection(), thicken: () => this.thicken(),
+      bridge: () => this.bridge(), fill: () => this.fillSelection(), loopcut: () => this.loopCutSelection(), connect: () => this.connectSelection(),
+      subdivide: () => this.subdivide(), merge: () => this.mergeSelection(), collapse: () => this.collapseSelection(), mergemeshes: () => this.mergeMeshes(),
+      separate: () => this.separate(),
+      flip: () => this.edit('Flip faces', () => this.forFaces((m, fs, o) => flipFaces(m, this.sel.mode === 'face' ? objectFaces(o) : fs))),
+      snapgrid: () => this.snapToGrid(), snapvert: () => this.snapToVertex(), snapedge: () => this.snapEdgeToEdge(), dissolve: () => this.dissolveSelection(),
+      delete: () => this.deleteSelection(), selectall: () => this.selectAll(false), invert: () => this.selectAll(true),
+      grow: () => this.growSelection('grow'), shrink: () => this.growSelection('shrink'), loop: () => this.selectEdges('loop'), ring: () => this.selectEdges('ring'),
+      ribs: () => this.selectRibs(), copy: () => this.command('copy'), paste: () => this.command('paste'),
+    };
+    // The settings for this run alone: the person's own put back after it (never written to their preferences).
+    const kept = new Map(groups.map((g) => [g, this.toolStore[g]] as const));
+    for (const [k, v] of Object.entries(given)) { const g = defs.find((x) => x.d.key === k)!.g; this.toolStore[g] = { ...this.toolStore[g], [k]: v }; }
+    const selecting = ['selectall', 'invert', 'grow', 'shrink', 'loop', 'ring', 'ribs', 'copy'].includes(tool);
+    try { return this.agentRun(run[tool], selecting ? 'selection' : 'edit'); }
+    finally { for (const [g, v] of kept) { if (v === undefined) delete this.toolStore[g]; else this.toolStore[g] = v; } }
+  }
+
+  /** The selection moved by `delta` as one gizmo drag: whole objects in Object mode, else the points of what is selected. */
+  agentMove(delta: [number, number, number]): AgentGeometryResult {
+    if (!this.sel.objects.size) throw new ForgeAgentError('NOT_FOUND', 'Nothing is selected: geometry.select first');
+    if (this.shapeLocked) throw new ForgeAgentError('BLOCKED', 'The Texture and Vertex Paint layers move no shapes');
+    const mat = new Matrix4().makeTranslation(delta[0], delta[1], delta[2]).elements;
+    return this.agentRun(() => {
+      if (this.sel.mode === 'object') { this.transformObjects(mat, false); return; }
+      this.edit(`Transform ${modeWord(this.sel.mode, 2)}`, () => {
+        for (const id of this.sel.objects) {
+          const o = this.objectById(id);
+          if (!o) continue;
+          transformVerts(o.mesh, selectionVerts(this.sel, o), mat, { textureLock: true, size: this.size });
+          markReshaped(o);
+        }
+      });
+    });
+  }
+
+  /** The selected objects' Transform row set (Object mode): position, rotation in degrees, or scale. */
+  agentTransform(part: 'position' | 'rotation' | 'scale', value: [number, number, number]): AgentGeometryResult {
+    if (this.sel.mode !== 'object' || !this.sel.objects.size) throw new ForgeAgentError('NOT_FOUND', 'Select whole objects first: geometry.select {mode: "object"}');
+    return this.agentRun(() => this.setObjectTransform(part, value));
+  }
+
+  /**
+   * Texture `name` (already in this map's tables: `../page` `lendTexture`) laid on the selection as a drop on it lays it
+   * (`dropTexture`): every face of the selected objects, or the selected faces -- one edit, the chosen texture taken up.
+   */
+  agentTexture(name: string): AgentGeometryResult {
+    if (this.collisionOn) throw new ForgeAgentError('BLOCKED', 'Textures are laid on the Geometry layer: geometry.mode {on: true, layer: "geometry"}');
+    const sets = this.selectedFaceSets();
+    if (!sets.length) throw new ForgeAgentError('NOT_FOUND', 'Select objects or faces first: geometry.select {mode: "object" or "face"}');
+    return this.agentRun(() => {
+      this.setTexture(name);
+      const scaleTexel = this.scaleTexel();
+      this.edit('Texture faces', () => {
+        for (const s of sets) applyTexture(s.o.mesh, s.faces, name, this.size, { align: 'keep', scaleTexel });
+        return true;
+      });
+      const n = sets.reduce((k, s) => k + s.faces.length, 0);
+      this.deps.say(`${name} on ${n} face${n === 1 ? '' : 's'}`);
+    });
+  }
+
   testSelect(mode: SelectMode, picks: readonly { id: string; items: readonly (number | string)[] }[]): void {
     if (!this.geo || this.blockOn || this.knifeOn) return;
     this.sel = emptySelection(mode);
@@ -3266,18 +4870,19 @@ export class GeometryEditor {
   }
 
   /**
-   * The last parametric tool's settings, in a panel in the viewport's lower left (as Create's): a row each, changed live
+   * The last parametric tool's settings, in the Tool panel (as Create's; docked since 2026-12-04): a row each, changed live
    * as a value is dragged and kept at its release (`rerunLast`), Reset putting them back where they start. Shown while
    * the tool's result stands and nothing else has been done.
    */
   private drawToolPanel(rebuild = false): void {
     const op = this.lastOp;
     const defs = op ? TOOL_SETTINGS[op.tool] ?? [] : [];
-    const shown = !!op && defs.length > 0 && this.active && !this.blockOn && !this.polyOn && !this.textureOn && !this.lineTool;
+    const shown = !!op && defs.length > 0 && this.active && !this.blockOn && !this.polyOn && !this.shapeLocked && !this.lineTool;
     if (!shown) { if (this.toolPanel) this.toolPanel.hidden = true; return; }
     // Built again only for another run (or Reset): a field being dragged is never taken from under the pointer.
     if (this.toolPanel && this.toolPanelFor === op && !rebuild) { this.toolPanel.hidden = false; return; }
     this.toolPanelFor = op;
+    if (this.toolPanel) this.toolPanel.dataset['toolName'] = op!.title;
     const doc = this.deps.doc;
     let panel = this.toolPanel;
     if (!panel) {
@@ -3285,10 +4890,11 @@ export class GeometryEditor {
       panel.className = 'fx-ai-legend fx-create-panel fx-tool-panel';
       panel.setAttribute('role', 'group');
       panel.setAttribute('aria-label', 'Edit tool settings');
-      (this.deps.legendHost?.() ?? this.deps.statusHost).append(panel);
+      (this.deps.settingsHost?.() ?? this.deps.statusHost).append(panel);
       this.toolPanel = panel;
     }
     panel.hidden = false;
+    panel.dataset['toolName'] = op!.title;
     panel.replaceChildren();
     const head = doc.createElement('div');
     head.className = 'fx-shape-settings-head';
@@ -3333,6 +4939,15 @@ export class GeometryEditor {
     if (!this.geo || (this.sel.mode !== 'face' && this.sel.mode !== 'edge')) { this.deps.say('Subdivide works on faces or edges', true); return; }
     let made = 0;
     if (this.sel.mode === 'face') {
+      // Cuts X and Y both 0 (kept in this browser) cut nothing, and the panel to change them opens only after a cut:
+      // a fresh Subdivide puts them back to their 1 x 1 and says so (the Forge's owner (crispy, OT.R112), 2026-11-28: "Subdivide: nothing made").
+      // A live change in the panel (`rerun`) is left as set.
+      let reset = false;
+      if (!this.rerun && !this.tp('subdivide', 'cutsX') && !this.tp('subdivide', 'cutsY')) {
+        delete this.toolStore['subdivide'];
+        writeToolSettings(this.toolStore);
+        reset = true;
+      }
       this.edit('Subdivide faces', () => {
         const parts: { o: GeoObject; faces: number[] }[] = [];
         const ok = this.forFaces((m, faces, o) => {
@@ -3347,8 +4962,10 @@ export class GeometryEditor {
         this.sel = this.madeSelection(parts);
         return true;
       });
-      if (made) this.deps.say(`Subdivided: ${made} faces`);
-      else this.deps.say(`Subdivide: nothing made${refusedWhy()}`, true);
+      const why = refusedWhy() || (!this.tp('subdivide', 'cutsX') && !this.tp('subdivide', 'cutsY')
+        ? ' (Cuts X and Cuts Y are both 0)' : ' (Quad Slice cuts four-cornered faces only: none of the selected faces has four corners)');
+      if (made) this.deps.say(`Subdivided: ${made} faces${reset ? ' (Cuts X and Y were both 0, so nothing could be cut: put back to 1 x 1)' : ''}`);
+      else this.deps.say(`Subdivide: nothing made${why}`, true);
       return;
     }
     this.edit('Subdivide edges', () => {
@@ -3839,7 +5456,7 @@ export class GeometryEditor {
       panel.className = 'fx-ai-legend fx-create-panel fx-tool-panel';
       panel.setAttribute('role', 'group');
       panel.setAttribute('aria-label', 'Clip and Mirror settings');
-      (this.deps.legendHost?.() ?? this.deps.statusHost).append(panel);
+      (this.deps.settingsHost?.() ?? this.deps.statusHost).append(panel);
       this.linePanel = panel;
     }
     panel.hidden = false;
@@ -3849,6 +5466,7 @@ export class GeometryEditor {
     const title = doc.createElement('span');
     title.className = 'fx-create-panel-shape fx-tool-panel-title';
     title.textContent = kind === 'clip' ? 'Clip' : 'Mirror';
+    panel.dataset['toolName'] = title.textContent;
     head.append(title);
     panel.append(head);
     if (kind === 'clip') {
@@ -4528,8 +6146,10 @@ export class GeometryEditor {
    */
   command(c: GeometryCommand): void {
     if (!this.geo || !this.active) return;
-    if (this.textureOn) { this.deps.say('The Texture layer paints textures only: switch to the Geometry or Collision layer to edit shapes', true); return; }
+    // Deleted on every layer, faces as whole objects (the Forge's owner (OT.R112), 2026-12-04: "also allow deleting faces in those layers");
+    // the other shape edits the Geometry and Collision layers' alone.
     if (c === 'delete') { this.deleteSelection(); return; }
+    if (this.shapeLocked) { this.deps.say(`The ${this.vertexOn ? 'Vertex Paint layer paints vertex colours' : 'Texture layer paints textures'} only: switch to the Geometry or Collision layer to edit shapes`, true); return; }
     if (c === 'paste') { this.pasteClip(); return; }
     if (this.sel.mode === 'point' || this.sel.mode === 'edge') {
       this.deps.say(`${c[0]!.toUpperCase()}${c.slice(1)} works on faces or whole objects: vertices and edges are parts of faces (switch to Face or Object mode)`, true);
@@ -4548,7 +6168,9 @@ export class GeometryEditor {
 
   /** Whether `c` has anything to act on now (the Edit menu's rows). */
   canCommand(c: GeometryCommand): boolean {
-    if (!this.geo || !this.active || this.textureOn) return false;
+    if (!this.geo || !this.active) return false;
+    if (c === 'delete' && this.shapeLocked) return this.sel.objects.size > 0;   // any selection, any layer (2026-12-04)
+    if (this.shapeLocked) return false;
     if (c === 'paste') return !!this.clip && this.clip.layer === (this.collisionOn ? 'collision' : 'geometry');
     if (c === 'delete') return this.sel.objects.size > 0;
     return (this.sel.mode === 'face' || this.sel.mode === 'object') && this.sel.objects.size > 0;
@@ -4649,11 +6271,13 @@ export class GeometryEditor {
    * are (the toolbar would clip it). Hovering one previews it in the viewport (`previewShape`; "when hovering over an item
    * it shows a live preview of the shape in the viewport"); a click chooses it.
    */
-  private blockToolUi(): HTMLButtonElement {
+  private blockToolUi(anchor: HTMLElement): HTMLElement {
     const doc = this.deps.doc;
-    const btn = doc.createElement('button');
-    btn.type = 'button';
-    btn.className = 'fx-tool fx-geo-block-shape';
+    // A part of Create's button (a button in a button is not allowed): its press opens the shapes, not Create.
+    const btn = doc.createElement('span');
+    btn.className = 'fx-tool-gear fx-geo-block-shape';            // Play's gear's split (the Forge's owner (OT.R112), 2026-12-03: "two buttons in one button")
+    btn.setAttribute('role', 'button');
+    btn.tabIndex = 0;
     btn.setAttribute('aria-label', 'Create shape');
     btn.setAttribute('aria-haspopup', 'menu');
     btn.setAttribute('aria-expanded', 'false');
@@ -4686,7 +6310,8 @@ export class GeometryEditor {
       }
       menu.append(title, grid);
     }
-    // The settings in a panel in the viewport's lower left while Create is on (the Forge's owner (crispy, OT.R112), 2026-11-17: "in create mode make
+    // The settings in the Tool panel while Create is on (docked there since 2026-12-04, `../toolSettingsDock`; first a panel in the viewport's
+    // lower left -- the Forge's owner (OT.R112), 2026-11-17: "in create mode make
     // the settings a little window in the viewport (bottom left) similar to legend, so the user can easily adjust the
     // settings from the viewport ... the settings change as we hover each item ... simplify the workflow"): the shape
     // hovered in the menu's, else the chosen one's; its head the shape, a click opening the menu.
@@ -4694,15 +6319,19 @@ export class GeometryEditor {
     panel.className = 'fx-ai-legend fx-create-panel';
     panel.setAttribute('role', 'group');
     panel.setAttribute('aria-label', 'Create settings');
+    panel.dataset['toolName'] = 'Create';
     panel.hidden = true;
-    (this.deps.legendHost?.() ?? this.deps.statusHost).append(panel);
+    (this.deps.settingsHost?.() ?? this.deps.statusHost).append(panel);
     this.createPanel = panel;
     this.drawShapeSettings = () => this.drawSettingsInto(panel);
     menu.addEventListener('pointerleave', () => this.previewShape(null));
     doc.body.append(menu);
     const draw = (): void => {
       const label = BLOCK_SHAPES.find((x) => x.shape === this.blockShape)?.label ?? 'Box';
-      btn.innerHTML = `${blockShapeIcon(this.blockShape)}<span>${label}</span><span class="fx-climb-caret">\u25be</span>`;
+      // Its picture and caret inside Create's button; its name in its tooltip.
+      btn.innerHTML = `${blockShapeIcon(this.blockShape)}<span class="fx-climb-caret">\u25be</span>`;
+      btn.title = `Shape: ${label} -- click for the shapes (hover one to preview it)`;
+      btn.setAttribute('aria-label', `Create shape: ${label}`);
       for (const [sh, b] of items) { b.classList.toggle('is-on', sh === this.blockShape); b.setAttribute('aria-checked', String(sh === this.blockShape)); }
       this.drawShapeSettings?.();
     };
@@ -4712,22 +6341,26 @@ export class GeometryEditor {
       if (menu.hidden) return;
       menu.hidden = true;
       btn.setAttribute('aria-expanded', 'false');
+      anchor.classList.remove('has-popup');
       this.previewShape(null);
       doc.removeEventListener('pointerdown', outside, true);
       doc.removeEventListener('keydown', key, true);
     };
     const open = (): void => {
       draw();
-      const r = btn.getBoundingClientRect();
+      const r = anchor.getBoundingClientRect();                 // under Create's whole button
       const width = doc.defaultView?.innerWidth ?? 1024;
       menu.hidden = false;
+      anchor.classList.add('has-popup');
       menu.style.left = `${Math.max(8, Math.min(r.left, width - menu.offsetWidth - 8))}px`;
       menu.style.top = `${r.bottom + 6}px`;
       btn.setAttribute('aria-expanded', 'true');
       doc.addEventListener('pointerdown', outside, true);
       doc.addEventListener('keydown', key, true);
     };
-    btn.addEventListener('click', () => { if (menu.hidden) open(); else close(); btn.blur(); });
+    // Its press its own: the shapes open, Create's click not run (`stopPropagation`); Enter or Space as a button's.
+    btn.addEventListener('click', (e) => { e.stopPropagation(); if (menu.hidden) open(); else close(); btn.blur(); });
+    btn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); if (menu.hidden) open(); else close(); } });
     this.toggleShapeMenu = () => { if (menu.hidden) open(); else close(); };
     this.drawShapeButton = draw;
     this.closeShapeMenu = close;
@@ -4763,13 +6396,18 @@ export class GeometryEditor {
     title.title = 'The shape Create makes: click for the shapes';
     title.innerHTML = `${blockShapeIcon(shape)}<span>${label}</span><span class="fx-climb-caret">\u25be</span>`;
     title.addEventListener('click', () => { this.toggleShapeMenu?.(); title.blur(); });
-    head.append(title);
+    // A row of its own, as the settings' (the Forge's owner (OT.R112), 2026-12-04: "can you put the shape in the 2nd column, make the
+    // label called shape"): its word, then the shape's button.
+    const shapeRow = doc.createElement('div');
+    shapeRow.className = 'fx-tool-popup-row fx-shape-setting fx-shape-row';
+    const shapeWord = doc.createElement('span');
+    shapeWord.textContent = 'Shape';
+    shapeRow.append(shapeWord, title);
     if (!defs.length) {
       const none = doc.createElement('div');
       none.className = 'fx-tool-popup-note';
       none.textContent = shape === 'polygon' ? 'Click its points one by one, then the first again (or Enter) to close it, then pull its height' : 'No settings: its size is the drag and the pull';
-      head.classList.add('is-alone');
-      box.append(head, none);
+      box.append(shapeRow, none);
       return;
     }
     const reset = doc.createElement('button');
@@ -4779,7 +6417,7 @@ export class GeometryEditor {
     reset.title = `Every ${label} setting back to where it starts`;
     reset.addEventListener('click', () => { delete this.shapeSettingsStore[shape]; this.shapeSettingsChanged(shape); });
     head.append(reset);
-    box.append(head);
+    box.append(head, shapeRow);
     for (const d of defs) box.append(this.settingRow(d, now[d.key]!, (v) => this.setShapeSetting(shape, d.key, v), (v) => this.previewSetting(shape, d.key, v)));
   }
 
@@ -5165,26 +6803,36 @@ export class GeometryEditor {
     if (!b || !geo) return;
     const shape = this.blockShape;
     if (!blockMakes(shape, b.a, b.b, b.h)) { this.deps.say('Create: pull it some height first', true); return; }
-    const run = stairsRun(b.a, b.b);
-    const opts = { textureName: this.textureName, size: this.size, scaleTexel: this.scaleTexel() };
-    const settings = this.settingsFor(shape);
     if (shape !== 'quad' && Math.abs(b.h) > 1e-3 && !this.cannotPull(b.frame)) this.lastPull = Math.abs(b.h);   // the next shape's, where it cannot pull
-    const mesh = this.shapeMesh(shape, b.frame, b.a, b.b, b.h, opts, run, settings);
+    this.blockCancel();
+    this.makeShape(shape, b.frame, b.a, b.b, b.h, b.snap, this.settingsFor(shape));
+    this.syncBlockHandles();
+  }
+
+  /** A shape made on `f` from plan corners `a`, `b`, `h` high, as one edit; the made object selected. Its id, or null. */
+  private makeShape(shape: BlockShape, f: BlockFrame, a: readonly [number, number], b: readonly [number, number], h: number, snap: number | null,
+    settings: ShapeSettings): string | null {
+    const geo = this.geo;
+    if (!geo) return null;
+    const run = stairsRun(a, b);
+    const opts = { textureName: this.textureName, size: this.size, scaleTexel: this.scaleTexel() };
+    const mesh = this.shapeMesh(shape, f, a, b, h, opts, run, settings);
     const surface = this.newSolidSurface();
     const label = BLOCK_SHAPES.find((x) => x.shape === shape)?.label ?? 'Box';
-    const made = { frame: b.frame, x: [Math.min(b.a[0], b.b[0]), Math.max(b.a[0], b.b[0])] as [number, number], z: [Math.min(b.a[1], b.b[1]), Math.max(b.a[1], b.b[1])] as [number, number], y: [Math.min(0, b.h), Math.max(0, b.h)] as [number, number], snap: b.snap, run };
-    this.blockCancel();
+    const made = { frame: f, x: [Math.min(a[0], b[0]), Math.max(a[0], b[0])] as [number, number], z: [Math.min(a[1], b[1]), Math.max(a[1], b[1])] as [number, number], y: [Math.min(0, h), Math.max(0, h)] as [number, number], snap, run };
+    let id: string | null = null;
     this.edit(`Create ${label.toLowerCase()}`, () => {
       const o = addObject(geo, { name: label, kind: blockKind(shape), mesh, ...(surface ? { solid: surface } : {}) });
       // Stairs or a ladder drawn: their collision the ramp, or the ladder's box -- the object's own hull taken over by it,
       // so it goes where they go (`followersOf`) and with them when they are deleted.
-      const hullOwn = this.collisionOn || !o.solid ? null : this.shapeHull(shape, b.frame, b.a, b.b, b.h, opts, run, o.solid);
+      const hullOwn = this.collisionOn || !o.solid ? null : this.shapeHull(shape, f, a, b, h, opts, run, o.solid);
       if (hullOwn) this.setShapeHull(o, hullOwn);
       this.sel = this.madeSelection([{ o, faces: objectFaces(o) }]);
       this.focus = o.id;
       this.lastBlock = { id: o.id, shape, ...made, textureName: this.textureName, verts: [...o.mesh.verts], settings: { ...settings } };
+      id = o.id;
     });
-    this.syncBlockHandles();
+    return id;
   }
 
   /**
@@ -5195,7 +6843,7 @@ export class GeometryEditor {
   private syncBlockHandles(): void {
     const lb = this.lastBlock;
     const o = lb && this.geo?.objects.find((x) => x.id === lb.id);
-    let ok = !!(lb && o && this.blockOn && !this.textureOn && this.sel.objects.size === 1 && this.sel.objects.has(lb.id));
+    let ok = !!(lb && o && this.blockOn && !this.shapeLocked && this.sel.objects.size === 1 && this.sel.objects.has(lb.id));
     if (ok && lb && o) {
       const v = o.mesh.verts;
       if (v.length !== lb.verts.length) ok = false;
@@ -5631,6 +7279,7 @@ export class GeometryEditor {
    * layer its collision type and climb flag -- as the active one. Whether it took one.
    */
   private sampleAt(n: Vector2): boolean {
+    if (this.vertexOn) return this.sampleVertex(n);
     const hit = this.geo && pickFace(this.geo, this.rayAt(n, this.deps.camera()), this.index);
     if (!hit) { this.deps.say('Sample: no face there', true); return false; }
     if (this.collisionOn) {
@@ -5658,6 +7307,8 @@ export class GeometryEditor {
     this.textureName = name && this.forMap?.textures[name] ? name : null;
     this.sampled = null;
     this.drawTextureButton();
+    this.drawApplyWhat();                                      // Apply names the texture it lays
+    if (this.blendMeshTexName) this.blendMeshTexName.textContent = this.textureName ?? 'Faces\u2019 own';
   }
 
   /**
@@ -5705,23 +7356,31 @@ export class GeometryEditor {
   /** The Texture button as the texture stands: its swatch (the texture drawn small) and its name. */
   private drawTextureButton(): void {
     const name = this.textureName;
-    const rgba = name ? this.forMap?.textures[name] : undefined;
     this.textureLabel.textContent = name ?? 'No texture';
     this.textureBtn.title = `${name ? `Texture: ${name}` : 'No texture'} -- click to choose one from the asset browser's Textures`;
-    const c = this.textureSwatch.getContext('2d');
+    this.drawSwatch(this.textureSwatch, name);
+  }
+
+  /** `name`'s texture drawn small on `canvas` (hidden where the map has no such texture, or with none). */
+  drawSwatch(canvas: HTMLCanvasElement, name: string | null): void {
+    const rgba = name ? this.forMap?.textures[name] : undefined;
+    canvas.hidden = !rgba;
+    const c = canvas.getContext('2d');
     if (!c) return;
-    c.clearRect(0, 0, this.textureSwatch.width, this.textureSwatch.height);
-    this.textureSwatch.hidden = !rgba;
+    c.clearRect(0, 0, canvas.width, canvas.height);
     if (!rgba) return;
     const full = this.deps.doc.createElement('canvas');
     full.width = rgba.width; full.height = rgba.height;
     full.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(rgba.data), rgba.width, rgba.height), 0, 0);
     c.imageSmoothingEnabled = true;
     // Its rows turned over, as the world draws it (the decoder's row 0 is GL's V = 0, the image's foot: `@s2u/gs` `decode`).
-    c.setTransform(1, 0, 0, -1, 0, this.textureSwatch.height);
-    c.drawImage(full, 0, 0, this.textureSwatch.width, this.textureSwatch.height);
+    c.setTransform(1, 0, 0, -1, 0, canvas.height);
+    c.drawImage(full, 0, 0, canvas.width, canvas.height);
     c.setTransform(1, 0, 0, 1, 0, 0);
   }
+
+  /** The asset browser's Textures opened at `anchor`: a texture clicked there is laid on the selected faces (`pickTexture`). */
+  browseTextures(anchor: HTMLElement): void { this.deps.browseTextures?.(anchor); }
 
   /** The last sample's look, while the texture list still shows its texture (a texture picked by hand drops it). */
   private sampled: FaceLook | null = null;
@@ -5753,7 +7412,7 @@ export class GeometryEditor {
       return v !== null && parts.every((x) => x[k] !== null && Math.abs(x[k]! - v) < 1e-3) ? v : null;
     };
     // The texture they wear (one shared, else null): its size in texels and its natural size (`naturalScale`).
-    const names = new Set(sets.flatMap(({ o, faces }) => faces.flatMap((f) => { const face = o.mesh.faces[f]; return face ? [o.mesh.styles[face.style]!.style.textureName] : []; })));
+    const names = new Set(sets.flatMap(({ o, faces }) => faces.flatMap((f) => { const face = o.mesh.faces[f]; return face ? [o.mesh.styles[face.style]!.style.textureName || null] : []; })));
     const name = names.size === 1 ? [...names][0]! : null;
     const size = name ? this.size(name) : null;
     // The detail pass's words over the faces whose texture binds one.
@@ -5771,7 +7430,7 @@ export class GeometryEditor {
     }
     return {
       count: parts.reduce((n, x) => n + x.count, 0), scaleU: pick('scaleU'), scaleV: pick('scaleV'), shiftU: pick('shiftU'), shiftV: pick('shiftV'), rotate: pick('rotate'),
-      texture: name, texSize: size ? [size[0], size[1]] : null, natural: name ? this.naturalScale(name) : null, metresPerUnit: this.forMap?.metersPerUnit ?? 0.1,
+      texture: name, textureMixed: names.size > 1, texSize: size ? [size[0], size[1]] : null, natural: name ? this.naturalScale(name) : null, metresPerUnit: this.forMap?.metersPerUnit ?? 0.1,
       detail: { faces, on: on ?? null, range: range ?? null },
     };
   }
@@ -5800,7 +7459,7 @@ export class GeometryEditor {
    */
   selectSimilar(how: 'coplanar' | 'texture' | 'floors' | 'walls' | 'ceilings'): void {
     if (!this.geo || !this.active) return;
-    const visible = this.geo.objects.filter((o) => !o.hidden);
+    const visible = this.geo.objects.filter((o) => !this.isHidden(o));
     const seeds = this.selectedFaceSets();
     let pool = visible;
     if (how === 'floors' || how === 'walls' || how === 'ceilings') { if (seeds.length) pool = seeds.map((x) => x.o); }
@@ -5829,60 +7488,6 @@ export class GeometryEditor {
     this.sel = sel;
     this.drawSelection();
     this.deps.say(`${n} face${n === 1 ? '' : 's'} selected`);
-  }
-
-  /** The Overlays menu's Texture grid: the selected faces' texture repeats drawn over them, on the Texture layer. */
-  setTextureGrid(on: boolean): void {
-    if (this.textureGridOn === on) return;
-    this.textureGridOn = on;
-    if (this.active) this.drawSelection();
-  }
-  private textureGridOn = false;
-
-  /**
-   * The Texture grid (an overlay, as a modelling tool's UV checker): over each selected face (the first
-   * `TEXTURE_GRID_FACES`) a line wherever one copy of its texture ends and the next begins, along both axes, just off the
-   * face. Drawn into the selection's fixed layer, so it follows every selection and edit.
-   */
-  private drawTextureGrid(): void {
-    if (!this.textureGridOn || !this.active || !this.textureOn) return;
-    const pts: number[] = [];
-    let faces = 0;
-    for (const { o, faces: fs } of this.selectedFaceSets()) for (const f of fs) {
-      if (faces++ >= TEXTURE_GRID_FACES) break;
-      const m = o.mesh, face = m.faces[f];
-      if (!face) continue;
-      const sz = this.size(m.styles[face.style]!.style.textureName);
-      if (!sz) continue;
-      const map = face.mapping ?? fitMapping(m, f, sz);
-      if (!map) continue;
-      const n = faceNormal(m, f);
-      const ps = facePoints(m, f).map((p) => [p[0] + n[0] * TEXTURE_GRID_LIFT, p[1] + n[1] * TEXTURE_GRID_LIFT, p[2] + n[2] * TEXTURE_GRID_LIFT] as Vec3);
-      const uv = ps.map((p) => mappedUv(map, p, sz));
-      for (const [a, b, c] of triangulate(ps)) for (const axis of [0, 1] as const) {
-        const t = [uv[a]![axis], uv[b]![axis], uv[c]![axis]];
-        const lo = Math.ceil(Math.min(...t)), hi = Math.floor(Math.max(...t));
-        if (hi - lo > TEXTURE_GRID_LINES) continue;              // so many copies a line each would be noise
-        const tri = [ps[a]!, ps[b]!, ps[c]!];
-        for (let k = lo; k <= hi; k++) {
-          const cut: Vec3[] = [];
-          for (let e = 0; e < 3; e++) {
-            const t0 = t[e]!, t1 = t[(e + 1) % 3]!;
-            if ((t0 - k) * (t1 - k) > 0 || t0 === t1) continue;
-            const s0 = (k - t0) / (t1 - t0);
-            const p0 = tri[e]!, p1 = tri[(e + 1) % 3]!;
-            cut.push([p0[0] + (p1[0] - p0[0]) * s0, p0[1] + (p1[1] - p0[1]) * s0, p0[2] + (p1[2] - p0[2]) * s0]);
-          }
-          if (cut.length >= 2) pts.push(...cut[0]!, ...cut[1]!);
-        }
-      }
-    }
-    if (!pts.length) return;
-    const g = new BufferGeometry();
-    g.setAttribute('position', new BufferAttribute(Float32Array.from(pts), 3));
-    const lines = new LineSegments(g, new LineBasicMaterial({ color: TEXTURE_GRID_COLOR, transparent: true, opacity: 0.85 }));
-    lines.renderOrder = 11;
-    this.fixed.add(lines);
   }
 
   /**
@@ -6031,6 +7636,78 @@ export class GeometryEditor {
   justifyTexture(how: Justify, together: boolean, repeat: readonly [number, number] = [1, 1]): void {
     const scaleTexel = this.scaleTexel();
     this.edit(how === 'fit' ? 'Fit texture' : `Justify texture ${how}`, () => this.forFaces((m, faces) => justify(m, faces, how, this.size, scaleTexel, { repeat, together })));
+  }
+
+  /* ---------- the UV Editor (`../panels/uvEditor`) ---------- */
+
+  /**
+   * What the UV Editor draws (the Forge's owner (OT.R112), 2026-12-01: a mini 2D UV editor, as a level editor's fast texture tool; a browser
+   * adaptation): the selected faces' uvs, a polygon a face, and the texture they wear (one shared, else null, `mixed`
+   * saying whether they differ). Null with no geometry open or nothing selected.
+   */
+  uvView(): UvEditorView | null {
+    if (!this.active) return null;
+    const sets = this.selectedFaceSets();
+    if (!sets.length) return null;
+    const polys: [number, number][][] = [];
+    const names = new Set<string | null>();
+    for (const { o, faces } of sets) for (const f of faces) {
+      const face = o.mesh.faces[f];
+      if (!face) continue;
+      names.add(o.mesh.styles[face.style]?.style.textureName || null);
+      polys.push(faceUvs(o.mesh, f));
+    }
+    const texture = names.size === 1 ? [...names][0]! : null;
+    return { polys, texture, mixed: names.size > 1, size: texture ? this.size(texture) : null };
+  }
+
+  /** A texture's decoded texels (row 0 at v = 0), for the UV Editor's picture; null where the map has none. */
+  textureRgba(name: string | null): { width: number; height: number; data: Uint8Array } | null {
+    const t = name ? this.forMap?.textures[name] : undefined;
+    return t ? { width: t.width, height: t.height, data: new Uint8Array(t.data.buffer, t.data.byteOffset, t.data.length) } : null;
+  }
+
+  /** The selected faces fitted into `rect` (`[u0, v0, u1, v1]`, the texture's 0..1): one edit. */
+  fitUvRect(rect: readonly [number, number, number, number], together: boolean): void {
+    this.previewFaces(null);
+    const scaleTexel = this.scaleTexel();
+    this.edit('Fit texture to rectangle', () => this.forFaces((m, faces) => fitToRect(m, faces, this.size, scaleTexel, rect, together)));
+  }
+
+  /** `fitUvRect` shown live while the rectangle is dragged, no edit; null puts the faces back. */
+  previewUvRect(rect: readonly [number, number, number, number] | null, together = true): void {
+    const scaleTexel = this.scaleTexel();
+    this.previewFaces(rect && ((m, faces) => fitToRect(m, faces, this.size, scaleTexel, rect, together)));
+  }
+
+  /** The selected faces slid across the texture by `du`, `dv` (its 0..1): one edit. */
+  moveUv(du: number, dv: number): void {
+    this.previewFaces(null);
+    if (!du && !dv) return;
+    const scaleTexel = this.scaleTexel();
+    this.edit('Move texture', () => this.forFaces((m, faces) => moveUvs(m, faces, this.size, scaleTexel, du, dv)));
+  }
+
+  /**
+   * The selected faces' uvs through the 2D transform `uv' = A uv + t` (`./texturing` `transformUvs`; the UV Editor's scale
+   * and turn): one edit, `label` its undo step's name.
+   */
+  transformUv(A: readonly [number, number, number, number], t: readonly [number, number], label: string): void {
+    this.previewFaces(null);
+    const scaleTexel = this.scaleTexel();
+    this.edit(label, () => this.forFaces((m, faces) => transformUvs(m, faces, this.size, scaleTexel, A, t)));
+  }
+
+  /** `transformUv` shown live while a handle is dragged, no edit; null puts the faces back. */
+  previewTransformUv(x: { A: readonly [number, number, number, number]; t: readonly [number, number] } | null): void {
+    const scaleTexel = this.scaleTexel();
+    this.previewFaces(x && ((m, faces) => transformUvs(m, faces, this.size, scaleTexel, x.A, x.t)));
+  }
+
+  /** `moveUv` shown live while the faces are dragged, no edit; null puts them back. */
+  previewMoveUv(delta: readonly [number, number] | null): void {
+    const scaleTexel = this.scaleTexel();
+    this.previewFaces(delta && ((m, faces) => moveUvs(m, faces, this.size, scaleTexel, delta[0], delta[1])));
   }
 
   private displace(): void {
@@ -6329,6 +8006,15 @@ export class GeometryEditor {
 
   /** The live drag ends: `restore` puts its vertices back (no move made); else the release's rebuild replaces them. */
   private endLive(restore: boolean): void {
+    // Kept as the drag left them (no restore): the drawn buffers it wrote into are never reused by a later view
+    // (`GeometryStore.forgetUsing`) -- an edit the release makes, or refuses, draws them again from the mesh.
+    if (!restore) {
+      const touched = new Set<object>();
+      for (const l of this.live) { touched.add(l.attr); if ('data' in l.attr && l.attr.data) touched.add(l.attr.data); }
+      for (const u of this.liveUv) { touched.add(u.attr); if ('data' in u.attr && u.attr.data) touched.add(u.attr.data); }
+      for (const lf of this.liveMade) for (const sl of lf.slots) { touched.add(sl.attr); if ('data' in sl.attr && sl.attr.data) touched.add(sl.attr.data); }
+      this.geometryStore.forgetUsing(touched);
+    }
     if (restore) {
       this.moveLive(new Matrix4());
       // The texture as it was drawn (not as the mapping would lay it at rest: a disc uv a mapping only approximates).
@@ -6400,8 +8086,14 @@ export class GeometryEditor {
     if (this.lineTool) { this.lineDown(n, e.pointerId); return; } // Clip / Mirror: a line drawn or an end moved
     // Create on: a resize handle of the shape just made first (`handleDown`); then the gizmo (the Forge's owner (crispy, OT.R112), 2026-11-17: "use
     // the gizmos after the shape is created"); else a new shape (`blockDown`, below).
-    if (this.blockOn && !this.textureOn && this.block?.phase !== 'height' && this.handleDown(n, e)) return;
-    if (this.blockOn && !this.textureOn && this.block?.phase === 'height') { this.blockCommit(); return; }
+    if (this.blockOn && !this.shapeLocked && this.block?.phase !== 'height' && this.handleDown(n, e)) return;
+    if (this.blockOn && !this.shapeLocked && this.block?.phase === 'height') { this.blockCommit(); return; }
+    // The vertex brush: Shift+click samples, a press starts a stroke the drag carries on (Ctrl at the press: it smooths).
+    if (this.paintOn && this.vertexOn) {
+      if (e.shiftKey) { this.sampleAt(n); return; }
+      this.beginVertexStroke(e, n);
+      return;
+    }
     // Shift+click while painting: a sample, the brush kept (the Forge's owner (crispy, OT.R112), 2026-11-16).
     if (this.paintOn && e.shiftKey && (this.collisionOn || this.textureOn)) { this.sampleAt(n); return; }
     // Collision painting: a click starts a stroke the drag carries on (`paintFaceAt`); never the gizmo's.
@@ -6428,8 +8120,8 @@ export class GeometryEditor {
       }
     }
     // Create on, the gizmo not under the press: a new shape, never a pick.
-    if (this.polyOn && !this.textureOn) { this.polyDown(n); return; }
-    if (this.blockOn && !this.textureOn) { this.blockDown(n, e); return; }
+    if (this.polyOn && !this.shapeLocked) { this.polyDown(n); return; }
+    if (this.blockOn && !this.shapeLocked) { this.blockDown(n, e); return; }
     const ray = this.rayAt(n, cam);
     if (this.sculpting) { this.sculptAt(ray, e); return; }
     // A press: a click picks at its release; a drag past the slop paints the selection (`paintAt`).
@@ -6504,7 +8196,7 @@ export class GeometryEditor {
     if (this.knifeOn) { this.knifeHover = this.knifeAt(this.pointer); this.drawKnife(); return; }
     if (this.lineTool) { this.lineMove(this.pointer, e.pointerId); return; }
     if (this.handleDrag && this.handleDrag.pointerId === e.pointerId) { this.handleMove(this.pointer); return; }
-    this.drawBlockStart((this.blockOn || this.polyOn) && !this.textureOn ? this.pointer : null);
+    this.drawBlockStart((this.blockOn || this.polyOn) && !this.shapeLocked ? this.pointer : null);
     const st = this.stroke;
     if (st && st.pointerId === e.pointerId) {
       // Sampled along the way from the last event, as a drag select is, so a quick sweep skips no face.
@@ -6519,6 +8211,21 @@ export class GeometryEditor {
       st.lastX = e.clientX;
       st.lastY = e.clientY;
       if (changed) this.drawStrokeSoon();
+    }
+    const vs = this.vstroke;
+    if (vs && vs.pointerId === e.pointerId) {
+      // A dab every few pixels along the way (as the face strokes sample), so a quick sweep leaves no gap.
+      const r = this.deps.input.getBoundingClientRect();
+      const dist = Math.hypot(e.clientX - vs.lastX, e.clientY - vs.lastY);
+      if (dist >= PAINT_STEP_PX) {
+        const steps = Math.min(PAINT_SAMPLES_MAX, Math.ceil(dist / PAINT_STEP_PX));
+        for (let i = 1; i <= steps; i++) {
+          const x = vs.lastX + ((e.clientX - vs.lastX) * i) / steps, y = vs.lastY + ((e.clientY - vs.lastY) * i) / steps;
+          this.dabVertexAt(new Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1));
+        }
+        vs.lastX = e.clientX;
+        vs.lastY = e.clientY;
+      }
     }
     const press = this.press;
     if (press && press.pointerId === e.pointerId) {
@@ -6564,6 +8271,30 @@ export class GeometryEditor {
   }
 
   /**
+   * Point mode's hover: a handle on every point of `o`, kept from one hover to the next while its cage stands
+   * (performance, 2026-12-05: each pointer move that changed the nearest point made them all again -- every point of a
+   * large world object, 678 ms over one paint stroke on M72). Made again when the geometry changes (`cageCache`).
+   */
+  private cageHandle: { cage: Cage; mesh: InstancedMesh } | null = null;
+  private cageHandlesOf(o: GeoObject): InstancedMesh {
+    const cage = this.cageOf(o);
+    const kept = this.cageHandle;
+    if (kept && kept.cage === cage) {
+      this.clouds.add(kept.mesh);                              // sized again only if the camera moved since (`frameHandles`)
+      return kept.mesh;
+    }
+    if (kept) {
+      kept.mesh.removeFromParent();
+      (kept.mesh.material as MeshBasicMaterial).dispose();
+      kept.mesh.dispose();
+    }
+    const mesh = this.handles(cage.points, HANDLE_PX, HOVER, true);
+    KEPT_OBJECTS.add(mesh);
+    this.cageHandle = { cage, mesh };
+    return mesh;
+  }
+
+  /**
    * What a click would take, lit under the pointer (the Forge's owner (crispy, OT.R112), 2026-11-14: "when I am in face mode and I am hovering over
    * a face it shows a highlight"): the object in object mode, the face in face mode, the nearest point or edge -- with the
    * object's own points or edges faintly, to see what is there -- in point and edge mode. Nothing while the gizmo is
@@ -6576,6 +8307,8 @@ export class GeometryEditor {
     // 2026-11-17: "when we are in create mode, it should not do the hover select").
     const off = !this.active || !geo || !at || this.blockOn || this.polyOn || this.gizmo.dragging || (!this.sampling && this.gizmo.object && this.gizmo.axis !== null) || this.deps.navigating();
     if (off) { this.showPaintTip(null); if (this.hoverKey) { this.hoverKey = ''; this.clearHover(); } return; }
+    // The vertex brush's ring and reach while painting or sampling (its own drawing, `drawVertexHover`).
+    if (this.vertexOn && (this.paintOn || this.sampleNow)) { this.drawVertexHover(at); return; }
     const ray = this.rayAt(new Vector2(at.x, at.y), this.deps.camera());
     const hit = pickFace(geo, ray, this.index);
     const tolerance = hit ? Math.max(0.05, hit.t * 0.015) : 1;
@@ -6585,8 +8318,15 @@ export class GeometryEditor {
     const chosen = (id: string, item: number | string): boolean => !!this.sel.items.get(id)?.has(item);
     // The face's collision type at the pointer on the Collision layer, painting or not (the Forge's owner (crispy, OT.R112), 2026-11-15).
     const textureAt = (o: GeoObject, f: number): string => { const face = o.mesh.faces[f]; return (face && o.mesh.styles[face.style]?.style.textureName) || 'no texture'; };
-    if (!(hit && (this.collisionOn || this.textureOn))) this.showPaintTip(null);
-    else if (!this.paintOn) this.showPaintTip(this.textureOn ? textureAt(hit.object, hit.face) : this.propWords(wordsOf(hit.object, null)(hit.face)));
+    // Selecting on the Vertex Paint layer: the vertex nearest the pointer's bytes in the tip.
+    const vertexTip = (o: GeoObject, f: number): string => {
+      const c = nearestCorner(o.mesh, f, hit!.at);
+      if (c === null) return '';
+      const b = cornerBytes(o.mesh, c);
+      return `RGB ${b[0]} ${b[1]} ${b[2]} · Alpha ${b[3]} · ${textureAt(o, f)}`;
+    };
+    if (!(hit && (this.collisionOn || this.shapeLocked))) this.showPaintTip(null);
+    else if (!this.paintOn) this.showPaintTip(this.vertexOn ? vertexTip(hit.object, hit.face) : this.textureOn ? textureAt(hit.object, hit.face) : this.propWords(wordsOf(hit.object, null)(hit.face)));
     if (hit && this.sampleNow) this.showPaintTip(`Sample: ${this.collisionOn ? this.propWords(wordsOf(hit.object, null)(hit.face)) : textureAt(hit.object, hit.face)}`);
     if (hit && this.paintOn && this.textureOn && this.textureName && !this.sampleNow) {
       // The texture brush: what a click lays, drawn on the dab's faces as laid, with their outline; the tip old -> new.
@@ -6648,7 +8388,7 @@ export class GeometryEditor {
         if (!shown) return;
         // Point mode: a handle on every point of the object (hidden where the geometry stands in front); edge mode: the
         // one edge alone (the Forge's owner (crispy, OT.R112), 2026-11-14: no other edges lit).
-        if (mode === 'point') this.hover.add(this.handles(this.cageOf(shown).points, HANDLE_PX, HOVER, true));
+        if (mode === 'point') this.hover.add(this.cageHandlesOf(shown));
         if (!near) return;
         if (mode === 'point') this.hover.add(this.handles(vertPos(near.object.mesh, near.item as number), on ? HANDLE_PX + 8 : HANDLE_PX + 6, on ? HOVER_SELECTED : HOVER, true));
         else {
@@ -6716,6 +8456,7 @@ export class GeometryEditor {
     mesh.userData['handles'] = { px, points: Float32Array.from(points) };
     this.clouds.add(mesh);
     this.sizeHandles(mesh);
+    mesh.userData['sizedFor'] = this.handleSizeKey();          // sized now: the next frame leaves it unless the camera moves
     return mesh;
   }
 
@@ -6724,25 +8465,45 @@ export class GeometryEditor {
     const { px, points } = mesh.userData['handles'] as { px: number; points: Float32Array };
     const cam = this.deps.camera();
     const h = Math.max(1, this.deps.input.clientHeight);
-    const at = new Vector3(), s = new Vector3(), m = new Matrix4(), q = new Quaternion();
     const camPos = new Vector3().setFromMatrixPosition(cam.matrixWorld);
+    // Each handle's matrix written straight (a handle never turns: the scale on the diagonal, the point as the move) --
+    // `compose` of an unturned quaternion, without its calls (performance, 2026-12-05: 4,000 brush dots a pointer move).
+    const arr = mesh.instanceMatrix.array as Float32Array;
+    const persp = cam instanceof PerspectiveCamera ? (2 * Math.tan((cam.fov * Math.PI) / 360)) / h : null;
+    const flat = cam instanceof OrthographicCamera ? (cam.top - cam.bottom) / cam.zoom / h : 0.01;
     for (let i = 0; i < mesh.count; i++) {
-      at.set(points[i * 3]!, points[i * 3 + 1]!, points[i * 3 + 2]!);
-      let perPx: number;
-      if (cam instanceof PerspectiveCamera) perPx = (2 * at.distanceTo(camPos) * Math.tan((cam.fov * Math.PI) / 360)) / h;
-      else if (cam instanceof OrthographicCamera) perPx = (cam.top - cam.bottom) / cam.zoom / h;
-      else perPx = 0.01;
-      s.setScalar(perPx * px);
-      mesh.setMatrixAt(i, m.compose(at, q, s));
+      const x = points[i * 3]!, y = points[i * 3 + 1]!, z = points[i * 3 + 2]!;
+      const perPx = persp !== null ? Math.hypot(x - camPos.x, y - camPos.y, z - camPos.z) * persp : flat;
+      const sc = perPx * px, o = i * 16;
+      arr[o] = sc; arr[o + 1] = 0; arr[o + 2] = 0; arr[o + 3] = 0;
+      arr[o + 4] = 0; arr[o + 5] = sc; arr[o + 6] = 0; arr[o + 7] = 0;
+      arr[o + 8] = 0; arr[o + 9] = 0; arr[o + 10] = sc; arr[o + 11] = 0;
+      arr[o + 12] = x; arr[o + 13] = y; arr[o + 14] = z; arr[o + 15] = 1;
     }
     mesh.instanceMatrix.needsUpdate = true;
   }
 
-  /** Every frame: the handles still drawn kept their size on screen as the camera moves. */
+  /**
+   * Every frame: the handles still drawn kept their size on screen as the camera moves -- sized again only when the
+   * camera, its lens or the view's height changed since they were last sized (performance, 2026-12-05: every point of a
+   * large map's handles was re-sized and re-sent each frame, painting at half the frame rate on M72).
+   */
+  /** What a handle's size depends on: the camera's place and turn, its lens, and the view's height. */
+  private handleSizeKey(): number[] {
+    const cam = this.deps.camera();
+    cam.updateMatrixWorld();
+    const lens = cam instanceof PerspectiveCamera ? cam.fov : cam instanceof OrthographicCamera ? (cam.top - cam.bottom) / cam.zoom : 0;
+    return [...cam.matrixWorld.elements, lens, this.deps.input.clientHeight];
+  }
+
   private frameHandles(): void {
+    const key = this.handleSizeKey();
     for (const mesh of this.clouds) {
       if (!mesh.parent) { this.clouds.delete(mesh); continue; }
+      const was = mesh.userData['sizedFor'] as number[] | undefined;
+      if (was && was.length === key.length && was.every((v, i) => v === key[i])) continue;
       this.sizeHandles(mesh);
+      mesh.userData['sizedFor'] = key;
     }
   }
 
@@ -6841,13 +8602,7 @@ export class GeometryEditor {
    * drawn over the geometry (`depth` false) so a hovered or selected line is never lost in it.
    */
   private thickLines(pairs: ArrayLike<number>, color: number, px: number, depth = false, opacity = 1): Object3D {
-    const g = new LineSegmentsGeometry();
-    g.setPositions(Float32Array.from(pairs));
-    const m = new Line2NodeMaterial({ color, linewidth: px, worldUnits: false, transparent: true, opacity, depthTest: depth, depthWrite: false });
-    const l = new LineSegments2(g, m);
-    l.frustumCulled = false;
-    l.renderOrder = 12;
-    return l;
+    return thickLines(pairs, color, px, depth, opacity);
   }
 
   /**
@@ -6856,8 +8611,24 @@ export class GeometryEditor {
    */
   private featureEdges(o: GeoObject, faces: readonly number[]): number[] | null {
     const m = o.mesh;
-    const edges = edgeMap(m, faces);
-    if (edges.size > OUTLINE_EDGES_MAX * 4) return null;
+    // `edgeMap`'s edges, in its order, by number rather than by name, given up on as soon as there are too many to outline
+    // (performance, 2026-12-05: a whole disc world's 21 ms named, to be refused).
+    const nv = m.verts.length / 3;
+    const edges = new Map<number, { a: number; b: number; faces: number[] }>();
+    for (const f of faces) {
+      const cs = m.faces[f]!.corners;
+      for (let i = 0; i < cs.length; i++) {
+        const a = m.cVert[cs[i]!]!, b = m.cVert[cs[(i + 1) % cs.length]!]!;
+        if (a === b) continue;
+        const lo = a < b ? a : b, hi = a < b ? b : a, k = lo * nv + hi;
+        const e = edges.get(k);
+        if (e) e.faces.push(f);
+        else {
+          if (edges.size >= OUTLINE_EDGES_MAX * 4) return null;
+          edges.set(k, { a: lo, b: hi, faces: [f] });
+        }
+      }
+    }
     const out: number[] = [];
     let n = 0;
     for (const e of edges.values()) {
@@ -6899,6 +8670,7 @@ export class GeometryEditor {
     if (this.block && this.block.phase === 'base' && this.block.pointerId === e.pointerId) { this.blockUp(e); return; }
     if (this.handleDrag && this.handleDrag.pointerId === e.pointerId) { this.handleUp(e); return; }
     if (this.stroke && this.stroke.pointerId === e.pointerId) { this.endStroke(); return; }
+    if (this.vstroke && this.vstroke.pointerId === e.pointerId) { this.endVertexStroke(); return; }
     const press = this.press;
     if (press && press.pointerId === e.pointerId && e.button === 0) {
       this.press = null;
@@ -6940,6 +8712,9 @@ export class GeometryEditor {
     // While the camera navigates, its fly keys are its (the shortcut list's Camera commands).
     const plain = chordOf({ code: e.code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false });
     if (this.deps.navigating() && !e.ctrlKey && !e.metaKey && !e.altKey && plain && commandsOn(plain, ['fly']).length) return;
+    // Nor any Ctrl+ or Shift+ command of Geometry mode's while it navigates (the Forge's owner (OT.R112), 2026-12-05: "when I am in
+    // rmb(flying), disable all the ctrl + key and shift + key commands"): undo and redo are the page's (`../keys`).
+    if (this.deps.navigating() && (e.ctrlKey || e.metaKey || e.shiftKey)) return;
     // A running tool's keys first (the shortcut list's Running tools).
     if (this.knifeOn) {
       if (this.is('knife.loop', e)) {
@@ -6973,7 +8748,7 @@ export class GeometryEditor {
     if (this.is('geo.selectAll', e)) { this.selectAll(false); this.stop(e); return; }
     if (this.is('geo.invert', e)) { this.selectAll(true); this.stop(e); return; }
     // The edit tools, in the mode they apply in (the reference editor's keys by default).
-    if (!this.textureOn && !e.repeat) {
+    if (!this.shapeLocked && !e.repeat) {
       const tool = this.toolKey(e);
       if (tool) {
         if (tool === 'ribs') { this.selectRibs(); this.stop(e); return; }
@@ -6986,7 +8761,8 @@ export class GeometryEditor {
     }
     // Delete removes (a hole where faces went), Dissolve merges the faces round it.
     const del = this.is('geo.delete', e), dissolve = this.is('geo.dissolve', e) && this.sel.mode !== 'object';
-    if ((del || dissolve) && this.textureOn) { this.stop(e); return; }   // the Texture layer edits no shape
+    // The Texture and Vertex Paint layers: Delete takes any selection there (2026-12-04), Dissolve nothing.
+    if (dissolve && this.shapeLocked) { this.stop(e); return; }
     if (del) { this.deleteSelection(); this.stop(e); return; }
     if (dissolve) { this.dissolveSelection(); this.stop(e); return; }
     if (this.is('geo.back', e) && !(e.code === 'Escape' && this.deps.doc.pointerLockElement)) {
@@ -7019,7 +8795,7 @@ export class GeometryEditor {
     if (!this.geo || !this.active) return;
     const mode = this.sel.mode;
     if (mode === 'object') {
-      const all = this.geo.objects.filter((o) => !o.hidden).map((o) => o.id);
+      const all = this.geo.objects.filter((o) => !this.isHidden(o)).map((o) => o.id);
       const next = invert ? all.filter((id) => !this.sel.objects.has(id)) : all;
       this.sel = emptySelection('object');
       for (const id of next) this.sel.objects.add(id);

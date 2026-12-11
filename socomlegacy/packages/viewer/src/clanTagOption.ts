@@ -4,10 +4,11 @@ import { pageSettings } from './pageStore';
 /**
  * PSR-5 (product track, **a browser adaptation** with no original; it changes nothing the game does): the clan tag in the
  * in-play name labels -- the info box, the teammates' over-head tags, the reticle's target, the spectator's title, the
- * speaker's line and GAME COMPLETE's MVP caption (the owner's word, 2026-11-23) -- kept or dropped by this browser. The scoreboard's tag column is not a label and is not touched.
+ * speaker's line and GAME COMPLETE's MVP caption (the MVP caption by the controller's product-track ruling, OT.R142) --
+ * kept or dropped by this browser. The scoreboard's tag column is not a label and is not touched.
  */
 export const CLAN_TAGS_ADAPTATION =
-  'R4P.R11 (the owner, 2026-11-23): "clan tags dropped from name labels -- client option, off by default"; a browser adaptation, never parity. The default is r0004\'s "[TAG] name".';
+  'R4P.R11 (the owner\'s "include" for R2-P-INL-CLANTAG on the round-2 decision page, agent/spc-atlas f1252e44d4 scope-decisions.jsonl:181; "client option, off by default" and the MVP caption are the controller\'s product-track rulings, OT.R53, OT.R142, for the owner to confirm); a browser adaptation, never parity. The default is r0004\'s "[TAG] name".';
 
 export const CLAN_TAGS_KEY = 's2u.viewer.clanTagsInLabels';
 export type ClanTagsInLabels = 'shown' | 'hidden';

@@ -220,6 +220,48 @@ describe("the page connected to FrontEndSession (frontEnd.ts's lines)", () => {
     s.host.dispatch(cmd('1.75'));
     expect(s.machine.menu.shell!.inputTimer).toBe(Math.fround(1.75));
   });
+
+  // The wheel as the stick (a browser adaptation, `./menuWheel`; the owner: "3 notches for scroll"): a step is DOWN or
+  // UP through the page's one-read latch, so it lands where a flick lands.
+  it('the wheel: three notches on the canvas move the focus one row, nothing bubbles; Ctrl + wheel is the page\'s', () => {
+    const disc: FrontEndDisc = { dialog: (n) => (n === 'dlgIntroScreen.rdr' ? twoButtons() : null), sets: [], faces: [], captions: null, loader: {}, missing: [] };
+    const s = new FrontEndSession({ disc, loader: false });
+    const page = new MenuPageInput();
+    s.input.source = page;
+    let now = 0;
+    const tick = (n = 1) => { for (let i = 0; i < n; i++) { now += UI_TICK_SECONDS * 1000; s.advance(now); } };
+    s.advance(now);
+    tick(3);
+    expect(s.input.ring()!.focused!.name).toBe('A');
+    const canvas = document.createElement('canvas');
+    document.body.append(canvas);
+    const seen: string[] = [];
+    const viewer = (e: Event) => { seen.push(e.type); };
+    document.addEventListener('wheel', viewer);
+    window.addEventListener('wheel', viewer);
+    const detach = page.attach({ tap: () => null }, canvas, window);
+    const notch = (init: WheelEventInit = {}) => {
+      const e = new WheelEvent('wheel', { deltaY: 100, deltaMode: 0, bubbles: true, cancelable: true, ...init });
+      canvas.dispatchEvent(e);
+      return e;
+    };
+    expect(notch().defaultPrevented).toBe(true);          // accumulated: ours, the page does not scroll
+    expect(notch().defaultPrevented).toBe(true);
+    tick(2);
+    expect(s.input.ring()!.focused!.name).toBe('A');     // two notches: no step
+    expect(notch().defaultPrevented).toBe(true);
+    tick(2);
+    expect(s.input.ring()!.focused!.name).toBe('B');     // the third: one DOWN
+    tick(30);
+    expect(s.input.ring()!.focused!.name).toBe('B');     // read once: no repeat
+    expect(seen).toEqual([]);
+    const zoom = notch({ ctrlKey: true });
+    expect(zoom.defaultPrevented).toBe(false);            // the browser's zoom survives
+    detach();
+    document.removeEventListener('wheel', viewer);
+    window.removeEventListener('wheel', viewer);
+    canvas.remove();
+  });
 });
 
 /**
@@ -463,4 +505,70 @@ it('captures one pointer for slider dragging, cancels on touch cancellation/blur
   send('pointermove', 3); expect(input.pointerMove).not.toHaveBeenCalled();
   detach(); input.pointerDown.mockClear(); send('pointerdown', 4); expect(input.pointerDown).not.toHaveBeenCalled();
   expect(canvas.style.touchAction).not.toBe('none'); canvas.remove(); vi.restoreAllMocks();
+});
+
+// cand2 mend 2 (review p4, finding 2; LISTBOX_ROW_TAP_ADAPTATION, a browser adaptation): only a finished click confirms a
+// pressed list row. The input stands in for ui's MenuInput: a press pending from pointerDown, CROSS queued by pointerUp
+// while one is pending, dropped by pointerCancel.
+describe('a pressed list row is confirmed by pointerup only (cand2 mend 2)', () => {
+  const rigPointer = () => {
+    const canvas = document.createElement('canvas'); document.body.append(canvas);
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 640, height: 448 } as DOMRect);
+    const s = { pending: false, crosses: 0 };
+    const input = {
+      tap: vi.fn(() => null),
+      pointerDown: vi.fn(() => { s.pending = true; return 'L'; }),
+      pointerMove: vi.fn(),
+      pointerUp: vi.fn(() => { if (s.pending) s.crosses++; s.pending = false; }),
+      pointerCancel: vi.fn(() => { s.pending = false; }),
+    };
+    const detach = attachMenuPointer(input, canvas);
+    const send = (type: string, id = 1) => {
+      const event = new MouseEvent(type, { clientX: 100, clientY: 100, button: 0, bubbles: true, cancelable: true });
+      Object.defineProperties(event, { pointerId: { value: id }, pointerType: { value: 'mouse' } });
+      canvas.dispatchEvent(event);
+    };
+    const done = () => { detach(); canvas.remove(); vi.restoreAllMocks(); };
+    return { s, input, send, done };
+  };
+
+  it.each(['pointercancel', 'lostpointercapture'])('press + %s (no pointerup): no CROSS, nothing pending', (type) => {
+    const { s, input, send, done } = rigPointer();
+    send('pointerdown'); expect(s.pending).toBe(true);
+    send(type);
+    expect([s.crosses, s.pending]).toEqual([0, false]);
+    expect(input.pointerUp).not.toHaveBeenCalled();
+    send('pointerup');                                               // the release after the cancel belongs to no press
+    expect(s.crosses).toBe(0);
+    done();
+  });
+
+  it('press + the window\'s blur (Alt+Tab before letting go): no CROSS, nothing pending', () => {
+    const { s, input, send, done } = rigPointer();
+    send('pointerdown');
+    window.dispatchEvent(new Event('blur'));
+    expect([s.crosses, s.pending]).toEqual([0, false]);
+    expect(input.pointerUp).not.toHaveBeenCalled();
+    send('pointerup');
+    expect(s.crosses).toBe(0);
+    done();
+  });
+
+  it('press + pointerup: exactly one CROSS, also when lostpointercapture follows the release', () => {
+    const { s, send, done } = rigPointer();
+    send('pointerdown'); send('pointerup');
+    expect([s.crosses, s.pending]).toEqual([1, false]);
+    send('pointerdown'); send('pointerup'); send('lostpointercapture');
+    expect([s.crosses, s.pending]).toEqual([2, false]);
+    done();
+  });
+
+  it('a press whose release was lost (the same pointer pressing again) and the detach drop it, never confirm it', () => {
+    const { s, input, send, done } = rigPointer();
+    send('pointerdown'); send('pointerdown');
+    expect(s.crosses).toBe(0);
+    expect(input.pointerUp).not.toHaveBeenCalled();
+    done();                                                          // detached with the second press held
+    expect([s.crosses, s.pending]).toEqual([0, false]);
+  });
 });

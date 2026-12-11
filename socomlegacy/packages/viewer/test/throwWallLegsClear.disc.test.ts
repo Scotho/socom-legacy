@@ -33,7 +33,7 @@ type Stance = 'stand' | 'crouch' | 'prone';
 
 /** The M67's range (`ThrowableRecord.maximumRange`): the ray's length past the 600 floor (as `throwAimCapture.disc`). */
 const M67_RANGE = 100000;
-/** The held throw: 43 updates at 60 Hz, about LATER 247's 0.895 (the spec's 600 ms). A test choice. */
+/** The held throw: 43 updates at 60 Hz, about LATER 247's 0.895 (0.872 since LATER 1302's dead frames; still a full throw) (the spec's 600 ms). A test choice. */
 const HOLD_UPDATES = 43;
 /** The page's per-key carry ends within this of the named travel (the scratch's 0.09 u; the spec's FEET_U is 0.5). */
 const CARRY_TOL_U = 0.15;

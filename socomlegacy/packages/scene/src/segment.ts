@@ -45,6 +45,8 @@ export interface SegmentHit {
   normal: [number, number, number];
   poly: WorldPoly;
   owner: CollisionOwner;
+  /** LATER 1712: the polygon's 0-based place in its collision object's `polys` (the collector's order); always set. */
+  index?: number;
 }
 
 type V3 = readonly [number, number, number];
@@ -780,7 +782,7 @@ function segmentHitsWith(
         const t = crossing(poly, n, a, d, frontOnly);
         if (t === null) continue;
         // `n` is non-null here (a null normal crosses nothing); the hit gets its own copy, so no caller writes the cache.
-        out.push({ point: [a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t], t, normal: [n![0], n![1], n![2]], poly, owner: object.owner });
+        out.push({ point: [a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t], t, normal: [n![0], n![1], n![2]], poly, owner: object.owner, index: i });
       }
     }
   }

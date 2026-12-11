@@ -288,6 +288,12 @@ D4:L505378-505405, a firearm state; LATER 1583). ATLAS s13.4.
 - THROW-H15-PC2 leg B: switched at d 45.32 the pitch goes -9.17 -> -2.06 and HOLDS walked in to d 22.55 (launch 16.08);
   switched at d 21.32, -9.17 -> +7.10 (launch 24.37).
 - REPITCH-BACK-PC2 (d 25): -9.17 -> +4.28 / +4.25 -> -8.70 on both trials.
+- FP-NEARPOINT-PC2 (zip sha256 ac7c485a906a29954dc00db680c839950e5f0b8d2a08164a461d741e9f813a91; MP2 face 454, standing,
+  rifle down; relayed as text by seat-shadow 2026-11-28 for LATER 1632): its d is from the HEAD EYE to the wall (feet z
+  733.50, first eye z 736.00, the point at z 740.00: the head eye 2.5 u ahead of the feet). Third -> first -9.17 ->
+  +49.86 at d 4 (59.03 deg) and +27.12 at d 8 (36.29); first -> third back to -5.61 / -7.25 (55.47 / 34.37); laid at once,
+  'one frame, no ramp', NO clamp down to 6.2 u. FP-NEARPOINT-LOOK-PC2 (sha256 2080ab18...) at d 8: entry +27.12, stick to
+  +40.24, switch to third +5.35 (34.89 deg). These are the honest switch sizes the room's computed bound must pass (LATER 1632).
 
 **The port** (`../../packages/viewer/src/headRepitch.ts` `repitchToward`, `walk.ts` `setScoped` / `repitchOnSwitch`,
 `matchFirearm.ts` `walk.aimPointAt`): the transcription above. The vertex is `scopeEye` (third -> first) or
@@ -317,14 +323,128 @@ head write is not read (reading, pending review); PC 4's reticle-size reads on t
 
 ### 9.1 Readings (named in the code)
 
-- `FP_REPITCH_ROOM_LAG_DEPARTURE_PLACEHOLDER` (viewer `src/headRepitch.ts`; `walk.ts` `setScoped`) = 'the re-pitch reaches
+- (retired 2026-11-27 by D23: the switch's word on the wire, `Command.repitch`, laid as given by the look gate) `FP_REPITCH_ROOM_LAG_DEPARTURE_PLACEHOLDER` (viewer `src/headRepitch.ts`; `walk.ts` `setScoped`) = 'the re-pitch reaches
   the body at the look gate's law': a named DEPARTURE (LATER 1582), not a browser adaptation. The original writes the new
   pitch into the controller and the head on the switch's pass; the port's body, page and room alike, takes it through the
   look gate at ~1.87 degrees a tick (a still body's 4 banked ticks on the first), r0004's 7-17 degree re-pitches in ~1-5
   ticks, and the room's cone reads that ramp as a full-stick pitch turn. Settled by a wire word for the switch (the owner's,
   v0.4.33).
 
-**Departure, named:** `FP_REPITCH_ROOM_LAG_DEPARTURE_PLACEHOLDER` (9.1, LATER 1582). **Not built:** LATER 1583 (the other
+**Departure, named, now retired:** `FP_REPITCH_ROOM_LAG_DEPARTURE_PLACEHOLDER` (9.1, LATER 1582; D23 2026-11-27). **Not built:** LATER 1583 (the other
 entries into third person; the stored point's keep = 1, auto-aim and body-hit overrides; mode 1; the item-up branch untested).
 **Reviews:** review 1 (fresh, non-author; pilot/shots/FP-REPITCH-REVIEW.md) and ATLAS's second read of the transcription
 (pilot/shots/FP-REPITCH-2ND-READ.md), both PASS WITH FINDINGS, folded.
+
+## 10. The layer mask: the walker's ground record and the camera's four side probes (LATER 1005)
+
+2026-11-29. Simulation track; **reading, pending review** (transcribed from the r0004 decompilation, the r0001 twins as
+secondary cites; unit-tested on synthetic grids, the fixture maps MP11 and MP2 counted; no capture). The briefs pass's
+cites were re-read blind by a non-author against r0004 (agent-mail `pilot/reads/1005-mask-reread-r0004.md`: claims
+1-6 agreed); this build re-read the camera's order and the camera's initial value at the source.
+
+**The gate and the mask.** The batch walk (`FUN_002eff40`, r0001 `FUN_002d3030`) gates each model on `+0x5c` bit 0 and
+`+0x5d` bit 4 (D4:L195564-195565), then tests the record against `1 << m_region_shift` with `DiIntersect::TestMask`
+(`FUN_002f9610`, D4:L195585-195587; body D4:L200983-200990, r0001 `FUN_002dc620` D:L180468-180475) -- the port's
+`modelGate`. `TestMask` has one call site (D4:L195586) and `FUN_002eff40` is reached only from the batch walk
+`FUN_002f0c00` (D4:L196189-196201): single-record probes (`GetAltitude`, D4:L241142-241165; `GetIntersects`) are not
+masked at all. `DiIntersect::SetMask` (`FUN_002f9650`, D4:L200995-201004; r0001 `FUN_002dc660` D:L180480-180490) writes
+all-ones for 0 and the word or 1 for any other; `IntersectStruct::GetRegion` (`FUN_002f91a0`, D4:L200803-200813; r0001
+`FUN_002dc1b0` D:L180286-180300) returns all-ones with no polygon at `+0xc`, else the polygon's first word -- the
+`CDIPoly` region word, the port's `WorldPoly.region` (scene `sceneGraph.ts`). Port: scene `probe.ts` `regionMask`.
+
+**The walker's record** (viewer `mover.ts`, `floorRegion_` / `pickRegion_` / `layers`). `FUN_005b6620` (r0001
+`func_005B0840` D:L467167-467292) sets `SetMask(rec, GetRegion(seal+0x400))` (D4:L508510-508511). `seal+0x400` is the
+altitude frame's last pick (`FUN_005b6200`, its pick D4:L508276): a non-SEAL pick is copied whole, its polygon at
+D4:L508351 (D4:L508344-508357); a pick on a SEAL's body copies the point only (D4:L508360-508362); a miss with
+`DAT_0040a390` == 0 zeroes the polygon (D4:L508289) and the next record takes every layer. **One frame behind:** the
+batch is run and read (D4:L456459-456462) before `FUN_005b6620` builds the next record (D4:L456517), so every probe of
+a frame takes the region of the pick the previous frame ended on. The port records the frame's pick (`groundEndpoint`,
+the ground frame's hold, `fall`'s frame-end pick) in `pickRegion_` and commits it to `floorRegion_` at the tick that
+ends the game frame, after the tilt's pick (`tick`); every walker probe in `tiltFloorNormal`, `slideOrMove`, `unwedge`,
+`groundFrameMove`, `fall`, `airStep`, `airWalls` and `groundEndpoint` passes `layers()`. `place` and `seed` (a placing,
+no last hit) pass `ALL_LAYERS` explicitly and `reset` clears both fields. The keep branch for a pick on a body has no
+port case (the grid holds no body: `regionCull.ts` `REGION_EYE_BODY_READING`).
+
+**The camera's four side probes** (viewer `cameraRig.ts` `cameraPass`'s `sideLayers`, `canSeeMask`; `playerCamera.ts`).
+`CAppCamera::ClipCameraChord` (`FUN_0029d470`, r0001 `FUN_0029bf70` D:L143507-143543) reads `GetCameraCanSeeRegion`
+once (D4:L151392) and sets it on each side record (D4:L151404, 151412, 151420, 151428); `FUN_00291ea0` returns
+`CCamera+0x2a4 | 1` (D4:L144863-144867). `+0x2a4` is 0 at the camera's construction (`FUN_00295010`, D4:L146627),
+but every PLACING of the body (`FUN_0054b850` / `FUN_0054b9a0`: a spawn, a respawn, a teleport) writes all-ones to it
+(`FUN_00291f90(cam, 0xffffffff)`, D4:L452688 / D4:L452734, gated on an unread predicate D4:L452683) and zeroes the
+SEAL's last hit (D4:L452671 / D4:L452716) -- so a placed camera's side probes see every layer until a floor's word is
+read (`CAMERA_PLACE_REGION_READING`; the fresh Fable review's F1 corrected the first build's 'layer 0 only') -- and it is
+written, nonzero only, by `FUN_00291f90`
+(D4:L144934-144943). The write follows the chord: `FUN_002974b0` runs `FUN_0029d470` (D4:L148126 / D4:L148132), then
+`FUN_0029d190` (D4:L148134; its look-at matrix's translation is the chord's eye, D4:L151020-151022), then the column
+under `TransformToWorld(cam+0xb4)` (`FUN_0032df20` D4:L148138, `FUN_0033b5e0(.., 1)` D4:L148139): with a hit not on a
+SEAL (`FUN_005a07f0`, D4:L148141), `GetRegion(hit)` (D4:L148146-148147), or all-ones when `FUN_002c4c40` answers
+(D4:L148143-148150). `FUN_002984a0` does the same (D4:L148677 / D4:L148683, then D4:L148698); `FUN_00297090`
+(D4:L147914-147926), `FUN_00297a80` (D4:L148497, D4:L148500) and `UpdateCameraRegions` (`FUN_0029ad80`,
+D4:L149802-149813; one caller, D4:L84976, its order against the camera tick not traced) hold the same block. So the
+side probes take the region the previous pass left. The port reads `cameraFloor` (the query `floorPick.ts` transcribes)
+at the pass's eye after each pass and keeps a nonzero word. **The main probe keeps every layer:** its r0004 call is
+`FUN_0033b6b0` (`CWorld::GetIntersects`, D4:L151270; body D4:L241170-241190), which sets no mask and goes through
+`CGrid::GetIntersect` (`FUN_002f1690`), never reaching `TestMask`. The room's reproduced eye (`net/shotCone.ts`) passes
+no camera region and keeps every layer (`SHOT_EYE_LAYERS_READING`, note only).
+
+**Other writers of `+0x2a4`, MODELLED since the fresh Fable review's F1:** `FUN_0054b850` and `FUN_0054b9a0` write
+all-ones through `FUN_00291f90` (D4:L452688, D4:L452734; `CAMERA_PLACE_REGION_READING`, `PlayerCamera.placed`). They also
+write the player-can-see region `+0x2a0` (`FUN_00291f60`, D4:L452687 / D4:L452733), which `SealProcessAltitude` writes
+from the local player's pick (D4:L511676-511679) -- the player's region, not the chord's; whether the port's region
+cull re-opens at a placing is LATER 415's (not this head's).
+
+**Measured on the fixtures** (scene `test/probe.test.ts`, the port's readers on the fixture's data, a 4-u grid over the
+maps' collision footprints, every candidate floor taken as the feet; not the original running): masked by the pick's
+OWN word, the pick never changes -- MP11 233,921 columns / 262,071 picks, 0 differ, 0 lost; MP2 44,152 / 70,053, 0 and
+0. Masked by the pick 4 u west at the same feet (the walker's frame-behind case): MP11 106 picks differ, 1 of them loses its floor; MP2 0 and 0. The census cc3's MP11
+1,531 and MP2 811 floor-and-owner pairs were counted by boxes. MP52 (the capture's stair, g1065_17 under x 2160-2198,
+z 2802-2806) is not a fixture: a dev-disc test (scene `test/probe.test.ts`, `SOCOM_DISC`, skipped without it) reads it
+through the r0004 graph -- one g1065_17 polygon (owner layer 2) over the patch, region word 0x13e (layers 1-5 and 8):
+bit 1 is set, so its mask admits the stair g2490_3 (owner layer 1), as the capture MP52-FLOORPATCH shows the original's
+body taking it; the row's assumed form (1 << 2 | 1) would shut the stair out. The port's readers on the disc's data,
+not the original running.
+
+**Open checks** (no constant stands in for them):
+- The walker's mask commits at the game frame's end by `airClock` in the air and the throttle's frame number on the
+  ground: at a landing or a take-off the mask may be one TICK behind rather than one game frame (the fresh Fable
+  review's F2; not traced against the original's frame).
+- `resume` (walk.ts, the OT.R59 adaptation) places the walker without `restart()`: it now calls `PlayerCamera.placed()`
+  (the region only, all-ones; the Codex delta's F1, which made the delta review's D3 blocking), the camera's own state kept.
+- The other miss branch (`DAT_0040a390` != 0, D4:L508311-508321) leaves the polygon; the port's miss is always the
+  put-back, the first branch. What sets `DAT_0040a390` is not read.
+- The per-cell word `DAT_00452440` gating `TestMask` (D4:L195575-195584, set per grid cell at D4:L196112): with it 0 the
+  record is flagged without the mask being read; the export shows the bit test as always true, probably lossy. Settles
+  it: the disassembly of `FUN_002eff40`'s test.
+- The record's `+0x44` default is all-ones (D4:L201046); `RegIntersectDelayed` (`FUN_0033b3a0`, D4:L240985) overwrites
+  it with its fifth argument, but neither record set here uses it.
+- Bots (`bots/navigation.ts`, `matchBots.ts`) and the nav builders (`aimaps.ts`) keep every layer; their paths may cross
+  a column the walker no longer takes (LATER 1005's row names it for the bots' lane).
+- The room's reproduced eye (viewer `src/net/shotCone.ts` ~:1408) keeps every layer while the page's side casts are
+  masked, so a side-only face can displace the room's eye against the page's; whether that rejects a shot is unverified
+  (`SHOT_EYE_LAYERS_READING`).
+- A walker rebuilt without its saved state (a remote rebuilt over the wire) starts with no last polygon: every layer for
+  its first frame, as a placing. A traversal (a ladder, a climb) leaves the last pick's region in place.
+
+### 10.1 Readings (named in the code)
+
+- `CAMERA_ALL_LAYERS_READING` (viewer `src/playerCamera.ts`) = false: whether the can-see region is written all-ones in
+  place of the floor's word -- `FUN_002c4c40(ftsGetPlayer())` (D4:L173370-173403: null 0; the local player a lazily
+  looked-up named object's short at +4, `FUN_00313f10` D4:L216929-216940; another player bit 0x10000 of a per-player
+  entry; read as "spectating", not settled). Settles it: the string at 0x4212f0 for that object, or a memory trace of
+  `CCamera+0x2a4` on the running original.
+- `CAMERA_PLACE_REGION_READING` (viewer `src/playerCamera.ts`) = 'all layers at a placing': a placing (`PlayerCamera.reset`,
+  the constructor) sets the can-see region to all-ones as `FUN_0054b850` / `FUN_0054b9a0` do (D4:L452688 / D4:L452734).
+  Unread: the predicate gating that write (D4:L452683 / D4:L452729), and WHEN set-position runs -- the export has no
+  direct call site of either function, so "a spawn, a respawn, a teleport" is inferred (if the original also runs it
+  mid-life, a net correction or a snap, its camera re-opens every layer there and the port's does not). The port's
+  placings: `PlayerCamera.reset` via walk.ts `restart()` (a new map, a respawn, walk mode, a positional camera set); a
+  spectator-follow camera starts all-ones too (a port choice, one pass long). Settles it: the predicate's body and the
+  callers (a vtable or a sequence command), or a memory trace of `CCamera+0x2a4` at a spawn.
+- `CAMERA_REGION_ORIGIN_READING` (viewer `src/playerCamera.ts`) = 'passed-eye': the point whose floor gives the can-see
+  region, the camera node's origin -- this pass's eye after the chord (`FUN_0029d190`'s translation, D4:L151020-151022),
+  read after the pass. Unread: that `FUN_0029d190`'s third argument is the `+0xb4` node's own matrix. 'goal-eye' takes
+  the eye handed to the pass. Settles it: tracing that argument, or a memory trace of `+0x2a4`.
+- `SHOT_EYE_LAYERS_READING` (*note only*): the room's reproduced eye (`net/shotCone.ts` `reproducedEye`) carries no
+  camera region, so its side probes take every layer where the page's take the camera's can-see region; a side face on a
+  layer the page's camera does not see can move the reproduced eye where the drawn one is not moved. Settles it: the
+  region carried on the wire, or a measure of how often the two eyes differ.

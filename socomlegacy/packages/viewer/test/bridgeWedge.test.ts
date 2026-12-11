@@ -207,11 +207,18 @@ describe.skipIf(!MP72)(`HOTFIX BRIDGE-WEDGE on Crossroads with terrorist_demo_1 
   // one carried straight at it (x 1672, vx 0) clears the fin's top while its lines are still over it, is held by dia's
   // face at z 1423.59 and falls into the slot -- where LATER 620 reads the original landing too -- and walks out (the
   // segments cross the fin from behind, research 281 s4.3). Never frozen either way; the `inSlot` column says which.
-  const cases: [number, number, number, boolean][] = [
-    [1676.4, 8.9, 64.4, false], [1668, 8.9, 64.4, false], [1672, 0, 64.4, true], [1680, -8.9, 64.4, false], [1684, 8.9, 64.4, false], [1676.4, 8.9, 55, false],
+  // LATER 1713 (`AIR_WALLS_PER_TICK_READING` 'per-frame', 2026-11-29, seat-movement; traced, D:/s2u-records/AIR-WALLS-PORTLOG-hub (trace-per-tick.txt vs trace-per-frame.txt, SHA256SUMS)):
+  // re-traced after the reviews' folds (the frame's reconcile, the frame start after the floor, `AIR_FRAME_CAST_READING`
+  // 'frame-dt'; D:/s2u-records/AIR-WALLS-PORTLOG-hub (round 2: trace2-per-tick.txt 6f43b50d... vs trace2-per-frame.txt 1b330c8d..., SHA256SUMS)): the one carried straight at the fin (x 1672, vx 0) lands less deep
+  // in the slot -- 0.21 BEHIND the fin's plane (z 1422.31), INSIDE the slot, at (1672.000, 57.544, 1422.520) (per-tick
+  // 1423.593, deeper in the slot; the Fable re-review's N4) -- the `inSlot` column; three of its eight headings walk into
+  // the fin (0.00), five walk out -- its bar 5 (the column after `inSlot`; a LOOSENED bar, put to the reviews), the others'
+  // 6. Not frozen. The port's own states, no capture (H94 owes it).
+  const cases: [number, number, number, boolean, number][] = [
+    [1676.4, 8.9, 64.4, false, 6], [1668, 8.9, 64.4, false, 6], [1672, 0, 64.4, true, 5], [1680, -8.9, 64.4, false, 6], [1684, 8.9, 64.4, false, 6], [1676.4, 8.9, 55, false, 6],
   ];
-  for (const [x, vx, vz, inSlot] of cases) {
-    it(`from (${x}, 84.3, 1419.3) v (${vx}, -84.8, ${vz}): ${inSlot ? 'lands in the slot' : 'out of the slot within 4 idle ticks of the landing'}, and walks out`, () => {
+  for (const [x, vx, vz, inSlot, bar] of cases) {
+    it(`from (${x}, 84.3, 1419.3) v (${vx}, -84.8, ${vz}): ${inSlot ? 'lands in the slot, just behind the fin' : 'out of the slot within 4 idle ticks of the landing'}, and walks out`, () => {
       const make = fall(x, vx, vz, 4);
       const w = make();
       expect(w.airborne).toBe(false);
@@ -220,7 +227,7 @@ describe.skipIf(!MP72)(`HOTFIX BRIDGE-WEDGE on Crossroads with terrorist_demo_1 
       const z = w.state.z;
       expect(z <= 1422.32 - BODY_RADIUS || z >= 1425.32 + BODY_RADIUS).toBe(!inSlot);   // the planes in float32: 1422.313, 1425.325
       const moved = walkOut(make).filter((d) => d > WALKED).length;
-      expect(moved).toBeGreaterThanOrEqual(6);
+      expect(moved).toBeGreaterThanOrEqual(bar);
     });
   }
 
@@ -564,7 +571,10 @@ for (const c of FACE_DROPS) {
           // 112.02, 1736.61) (with the flag off it stays on the trunk at about (1810.31, 162.05, 1736.96)). From there yaw 90
           // walks into the trunk (0.00 moved); 0 and 270 walk out -- two of four, the owner's walk-out bar; not a stuck body.
           // The port's output, no capture.
-          expect(stood, 'after the stand press: the directions clear').toEqual([0, 270]);
+          // LATER 1713 R93 (`AIR_FRAME_BRIDGE_READING` 'once-slide'; traced: D:/s2u-records/AIR-WALLS-PORTLOG-hub/
+          // trace3-once-slide.txt 5d1e832c... against trace2-per-tick.txt): after the stand press yaw 90 clears too --
+          // [0, 270] -> [0, 90, 270] (per-tick and the scaled bridge: [0, 270]). The port's own output.
+          expect(stood, 'after the stand press: the directions clear').toEqual([0, 90, 270]);
           return;
         }
         // LATER 1164 (RAMP_LEAD; strafeRamp.test.ts): with the ramp read half a tick ahead, direction 270 from this
@@ -819,7 +829,16 @@ describe.skipIf(!MP2)(`HF2-slim's cost cut leaves every walker state as it was${
     // tick 38, (365.7, 143.1, 1193.6)); one of them (walker 57 at tick 930) was refused before anyway (`landHard`), so 64
     // fewer jumps: 383/115 -> 336/98. Traced on the hub with a scratch dump of every press (taken / refused with the ray
     // closed / refused otherwise): those 64 are the whole difference. The port's own walker states.
-    expect([launched, stood]).toEqual([336, 98]);
+    // LATER 690 (2026-11-28, seat-movement, agent/ditch690; atlas-parity's read w-later690-jump): the running jump and the
+    // walk-off carry the clip's velocity before the walls (`bodyVelocity_`), not the cut one, so every walker that leaves
+    // the floor pressed into a wall flies a different arc. Traced on PC 4 (a scratch dump of every press under the old
+    // mover and the new, the same walk): 3 presses change -- walker 105 at tick 493 refused -> launch, walker 78 at tick
+    // 854 refused -> stand, walker 108 at tick 884 launch -> refused -- the whole difference: 336/98 -> 336/99. The port's own states.
+    // LATER 1713 (`AIR_WALLS_PER_TICK_READING` 'per-frame' with `AIR_FRAME_CAST_READING` 'frame-dt', 2026-11-29,
+    // seat-movement; traced, a dump of every press under each arm, D:/s2u-records/AIR-WALLS-PORTLOG-hub (round 2: trace2-per-tick.txt 6f43b50d... vs trace2-per-frame.txt 1b330c8d..., SHA256SUMS)): the air walls met once a game frame on
+    // one frame's displacement change two presses -- walker 78 at tick 854 stand -> refused, walker 108 at tick 884
+    // refused -> launch -- the whole difference: 336/99 -> 337/98. The port's own states.
+    expect([launched, stood]).toEqual([337, 98]);
     // FLE-1 (2026-11-19; `FALL_FLAG_READING`, research 151 s8): a walk-off lands a game frame after the frame that reaches
     // the floor, so every walker here that walks off an edge moves (green with the flag off: the A/B on agent/fle-1). The
     // port's own walker states, not a measurement of the original.
@@ -831,6 +850,23 @@ describe.skipIf(!MP2)(`HF2-slim's cost cut leaves every walker state as it was${
     // (the hub, this commit). The port's own pin.
     // B-20 (2026-11-22): the 64 jumps refused under MP2's roofs (above) move those walkers' states: `50890350...` ->
     // `8bf10611...` (the hub, one file, agent/b20). The port's own pin.
-    expect(digest).toBe('8bf1061132e0ef511b2a932f6153e10809e56bbbe2262378b7fb3bbddeafcabc');
+    // LATER 690 (2026-11-28): the take-off carry, above: `8bf10611...` -> `1dd47d60...` (PC 4, one file, agent/ditch690).
+    // LATER 1710 (2026-11-28, seat-movement, agent/jumplength; atlas-parity's read w-later1710-jumplength): the stick's
+    // NoInterrupt cut reads the phase before the tick's advance, so every cut comes one tick later. Re-traced on PC 4 after
+    // LATER 690 (2026-11-29: a scratch dump of every press and every action's end under next's mover and this one, the same
+    // walk; next's reproduces `1dd47d60...`): the presses are unchanged (336 launch, 99 jump, 65 refused); 85 of the 500
+    // action ends move -- 81 the same cut exactly one tick later (74 `jump`, 5 `landHard`, 2 `land`), and walker 141's hard
+    // landing cut a tick later (705, was 704) moves its next three flights (their ends 752 / 862 / 951, were 767 / 864 /
+    // 961; its last land 989, was 990). The whole difference: `1dd47d60...` -> `8a49a1eb...` (PC 4, one file). The port's
+    // own states.
+    // LATER 622 (2026-11-29, re-pinned at the merge of next d3563897a4, after LATER 1710 p1's `8a49a1eb...`): a prone walker
+    // moving more sideways than forward in its body frame casts r0004's strafe records (mover.ts `bodySegments`,
+    // `PRONE_STRAFE_RECORDS_READING`). Traced: with the arm switched off by a scratch edit (`strafe = false`) the case gives
+    // `8a49a1eb...` back exactly, so the whole difference is the arm: `8a49a1eb...` -> `5e8e21df...`. A play change.
+    // LATER 1713 ('per-frame', 'frame-dt'): the two presses above and the walls met once a frame move the states:
+    // 5e8e21df... -> f6c9522e... (the hub, 2026-11-29; both digests in the round-2 trace, TRACE MP2DIGEST; the per-tick
+    // arm gives 5e8e21df... back). The port's own states.
+    // R93 ('once-slide'): the same presses (337/98), the states moved by the bridge: f6c9522e... -> 99057fb7... (trace3).
+    expect(digest).toBe('99057fb7911cdf94de1ded76d03beaa95f2408d50437a3690aaa4e6de9c10fa1');
   }, 120_000);
 });

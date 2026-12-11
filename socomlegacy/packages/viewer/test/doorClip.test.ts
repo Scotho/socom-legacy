@@ -728,8 +728,9 @@ describe("LATER 363: the walk's flinch under its door clip is handed back at the
     expect(walk.flinching()).toBe(true);
   });
   // LATER 525 (a) (research 215 section 8.6, "The flinch at the take" and "A1"; PTW.R3 with `room.ts` `takeMount`): the
-  // room may take the body later than the page's M -- a late word (`room.ts` `mountWord`, `r.m = Math.max(m, p.sim.seq + 1)`)
-  // or the bound (`resolveMounts`, `takeMount(p, p.sim.seq + 1, false)`) -- and its take, `FUN_0058c350` ->
+  // room may take the body later than the page's M -- since the controller's R165 (LATER 1886) only after a lost or
+  // dropped M (`room.ts` `run`'s take before the first command it runs above M; was also a late word, by `mountWord`'s
+  // `r.m = Math.max(m, p.sim.seq + 1)`, removed with R165, and the bound, which releases since R143) -- and its take, `FUN_0058c350` ->
   // `FUN_0058a5e0(actor, 0, 1)` (D:L447984), pops the flinch there: its window ends at its take's command (`steer.after` + 1),
   // not at M (LATER 523's cut, `p.flinchUntil = seq`). The page cut at its own M (LATER 524) and kept a flinch pushed at
   // or after M; once the room's take broadcast names the later command (`./turretPage` `retook` -> `WalkMode.mountRekey`),
@@ -737,7 +738,7 @@ describe("LATER 363: the walk's flinch under its door clip is handed back at the
   // cut it), one pushed before M runs on to M' (the room kept it up to there). The room's take is sent after it ran the
   // command before M', which this page sent: the windows ending at M' have run by the re-key.
   type Rekeyed = Untaken & { mountTook: number | null; mountRekey(m: number): { start: number; until: number }[] };
-  it("RED: LATER 525 (a) -- a late word: M 120, the room takes at 125; a flinch pushed at 121 (121-160) ends at the room's take", () => {
+  it("RED: LATER 525 (a) -- a take after M (a lost M; was a late word): M 120, the room takes at 125; a flinch pushed at 121 (121-160) ends at the room's take", () => {
     const { walk, w } = taken(122);
     expect(walk.setFlinchPose(flinch, { start: 121, until: 160 })).toBeNull();           // at or after M: kept (LATER 524)
     expect(walk.flinching()).toBe(true);

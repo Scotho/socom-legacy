@@ -2,8 +2,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildGrid, type CollisionOwner, type GridParams, type WorldPoly } from '@s2u/scene';
-import { TICK, Walker } from '../src/mover';
+import { buildGrid, SEAL_TUNING, type CollisionOwner, type GridParams, type WorldPoly } from '@s2u/scene';
+import { TICK, TURN_IN_PLACE, Walker } from '../src/mover';
 import { MoverSim } from '../src/net/moverSim';
 import { Button, type Command } from '../src/net/protocol';
 import { turnStepSpeed } from '../src/animator';
@@ -225,6 +225,36 @@ describe.skipIf(!HAVE_PACK)(`R4P-301: the standing turn in place slides the feet
       const p = new FootPlant();
       for (let i = 0; i < Math.round(3 / TICK); i++) p.tick({ standingStill: true, turn: 0, raised, player: true, yaw: 0, prevYaw: 0, x: 0, z: 0, dt: TICK });
       expect(p.phase, `raised ${raised}`).toBeCloseTo(0.5, 3);
+    }
+  });
+});
+
+// LATER 1881 (FOOTPLANT-UNGATED-TURN; TURN-CLIP-GATE's Fable review F1): the turn in place's Step is pushed only PAST the
+// turn word's 0.025f gate -- r0001 `FUN_00586570` (gate D:L444863: `FUN_0052eb60(word, 0, DAT_003f3420)`, inclusive,
+// D:L397713-397722) / r0004 `FUN_0058bba0` (`FUN_00531c80(word, 0x64ecb8, DAT_0041eb00)` D4:L485525, predicate
+// D4:L435981-435991): within it the standing idle (`FUN_00586240` / r0004 `FUN_0058b870`) and no StandTurning push
+// (`FUN_00586050` / r0004 `FUN_0058b680`). The animator and the traversal seam gate on it (TURN-CLIP-GATE); the plant did
+// not: any non-zero turn pushed a Step. Clip-free: the Step's push and the idle's clock are the plant's own state.
+describe('LATER 1881: the foot plant pushes its Step only past the 0.025f turn gate', () => {
+  const tick = (p: FootPlant, word: number) =>
+    p.tick({ standingStill: true, turn: word * SEAL_TUNING.turnMaxRate, raised: false, player: true, yaw: 0, prevYaw: 0, x: 0, z: 0, dt: TICK });
+  it("a still body turning within the gate, either way, keeps the idle: no Step, its clock at seal_stand's rate", () => {
+    for (const word of [Math.fround(0.025), -Math.fround(0.025), 0.01, -0.01]) {
+      const p = new FootPlant();
+      tick(p, 0);                                                  // still: the idle from phase 0
+      for (let i = 0; i < 30; i++) expect(tick(p, word), `word ${word}`).toBeNull();
+      expect(p.stepping, `word ${word}`).toBe(false);
+      expect(p.phase).toBeCloseTo(31 * (1 / 6) * TICK, 9);          // the still tick + 30: TURN_STEP_CLIPS_READING.standRate, the idle's
+    }
+  });
+  it('just past the gate, either way, the Step is pushed', () => {
+    const next = Math.fround(0.025) + 2 ** -28;                     // above 0.025f (0x3ccccccd)
+    expect(next).toBeGreaterThan(TURN_IN_PLACE);
+    for (const word of [next, -next]) {
+      const p = new FootPlant();
+      tick(p, 0);
+      tick(p, word);
+      expect(p.stepping, `word ${word}`).toBe(true);
     }
   });
 });

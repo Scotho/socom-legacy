@@ -35,6 +35,8 @@ export interface WalkingObjectivesDeps {
   teamOf(id: number): Team | null;
   /** Current drawn body feet, the own walk or a remote body, never a guessed spawn. */
   bodyAt(id: number): readonly [number, number, number] | null;
+  /** XBOX-HOSTAGES: the hostages' part (`../hostagePage`): its offer the `escortee` input, its fire the press; absent, none. */
+  hostages?: { offer(): { text: string } | null; fire(): boolean };
 }
 
 /** Small render/input adapter over the production objective and traversal rules.
@@ -120,9 +122,12 @@ export function walkingObjectives(d: WalkingObjectivesDeps) {
     door: () => d.world.doors.target() !== null, bombPrompt: () => bomb.prompt(),
     traversal: () => traversal.hudClimb()?.visible === true || traversal.traversal()?.state().kind === 'ladder',
     switch: switchArmed, c4: () => false, turret: () => false,
+    // The picker reads `escortee` (`../actionWiring` `ActionSources`; `pageSources` maps a page's `hostages.offer()` to it).
+    ...(d.hostages ? { escortee: () => d.hostages!.offer() !== null } : {}),
   }));
   const wiring = new ActionWiring({ pick, cancel: () => traversal.cancelAction(), fire: {
     door: () => d.world.doors.action(), switch: () => supported(actions.target()) && actions.action(), c4: () => false, turret: () => false,
+    escortee: () => d.hostages?.fire() ?? false,     // `../matchActions`: the order sent
     bombDrop: () => {
       const client = openClient(); if (client?.role !== 'player') return false;
       client.send({ type: 'bombAction', seq: client.lastSeq(), action: 'drop' }); return true;
@@ -192,14 +197,16 @@ export function walkingObjectives(d: WalkingObjectivesDeps) {
       if (context !== null) for (const selected of selection.list()) {
         const prompt = selected === 'traversal' ? (traversal.traversal()?.state().kind === 'ladder' ? 'ladder_slide' : 'climb')
           : actionPromptOf(selected, { switch: () => shownSwitchSupported ? actions.shownPrompt() : null, turret: () => null });
-        if (prompt) entries.push({ prompt });
+        // `../matchActions`: a hostage's order shows its own caption (FOLLOW! / HOLD POSITION).
+        const caption = selected === 'escortee' ? d.hostages?.offer()?.text : undefined;
+        if (prompt) entries.push(caption === undefined ? { prompt } : { prompt, caption });
       }
       d.hud.setAction(null); // The shared list, including traversal, owns its head.
       d.hud.setClimbPrompt(traversal.hudClimb()); d.hud.setNearbyAction(entries.length ? entries : null);
     },
     endFrame() { wiring.endFrame(); },
     report() { return { bomb: bomb.state(), hold: bomb.holdProgress(), context: pick(), traversal: traversal.stats(), switches: actions.stats(),
-      missingExplosions, unsupported: ['bomb explosion and traversal water particles', 'crane controls, C4, turrets, pickups, hostages and victory actions'] }; },
+      missingExplosions, unsupported: ['bomb explosion and traversal water particles', 'crane controls, C4, turrets, pickups and victory actions'] }; },
     dispose() {
       if (disposed) return;
       cancel('loading'); events.follow(null); offActions(); bomb.dispose(); object.place(null); disposed = true;

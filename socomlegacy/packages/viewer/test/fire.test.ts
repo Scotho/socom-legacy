@@ -3217,3 +3217,46 @@ describe('LATER 1141, the review\'s finding 1: a walled muzzle (LATER 366) takes
     expect(depths[0]).toBeCloseTo(want!, 9);
   });
 });
+
+/**
+ * AIM_BEHIND_SHOOTER_OWNER (simulation track; the owner's departure from the original, 2026-12-07, MISSION OT.R212 (15):
+ * "Take #1035 as my divergence"; research 84 §19a): a body between the third-person camera and the shooter is not the
+ * aim point. The port's eye ray leaves the camera and keeps the nearest body, as research 84 §19 reads the original's
+ * (r0001 `FUN_005aa6e0`), so a teammate standing where the camera sat became the aim point and the round left the muzzle
+ * backwards into him (a recorded public match of the port, 2026-12-06, MP1 round 7: one SEAL's round 37 u back into a
+ * teammate who stood at his camera); whether the original's round leaves toward such a body is unread (§19a). Bodies at
+ * or past the shooter's own axis are aimed at as before -- one pressed against the shooter included -- and first person
+ * is unchanged.
+ */
+describe('a body between the third-person camera and the shooter is not the aim point (AIM_BEHIND_SHOOTER_OWNER)', () => {
+  // The shooter at the origin facing -z; the third-person camera 26 behind and over him; the muzzle 3 right, 6 down,
+  // 8 ahead of his axis; a far wall at z -200.
+  const body = { feet: [0, 0, 0] as V3, yaw: 0, posture: 'stand' as const, moveRoot: null, peek: 0 };
+  const muzzle: V3 = [3, 14, -8];
+  /** Bodies standing at these depths on the camera's line, each query measured from where it starts (as the room's capsules are). */
+  const standing = (zs: number[]) => (from: V3, ray: V3, reach: number): number | null => {
+    let best: number | null = null;
+    for (const z of zs) { const t = (z - from[2]) / ray[2]; if (t > 0 && t <= reach && (best === null || t < best)) best = t; }
+    return best;
+  };
+  const fireWith = (zs: number[], eye: V3 = [0, 20, 26]) => new Fire({
+    grid: () => world([wallAt(-200)]), aim: () => ({ eye, far: [0, 20, -1000] }), muzzle: () => [...muzzle],
+    startBody: () => body, targetDistance: standing(zs),
+  } as FireSource, DEFAULT_RIFLE, undefined, () => 0.5);
+
+  it('a teammate standing at the camera: the round leaves the muzzle forward, to the wall, not back into him', () => {
+    const shot = fireWith([13]).shoot()!;
+    expect(shot.to[2]).toBeLessThan(muzzle[2]);                     // forward of the muzzle, never behind it
+    expect(shot.hit!.point[2]).toBeCloseTo(-200, 6);
+  });
+
+  it('a teammate at the camera and an enemy ahead: the round converges on the enemy', () => {
+    const shot = fireWith([13, -60]).shoot()!;
+    shot.to.forEach((v, i) => expect(v).toBeCloseTo([0, 20, -60][i]!, 6));
+  });
+
+  it('a body pressed against the shooter, ahead of his axis but short of the muzzle, is still the aim point; first person as before', () => {
+    fireWith([-4]).shoot()!.to.forEach((v, i) => expect(v).toBeCloseTo([0, 20, -4][i]!, 6));
+    fireWith([-4], [0, 20, 0]).shoot()!.to.forEach((v, i) => expect(v).toBeCloseTo([0, 20, -4][i]!, 6));
+  });
+});

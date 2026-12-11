@@ -496,6 +496,106 @@ export interface PcsxExtra {
 }
 
 /**
+ * The parity columns (rig A, 2026-12-04; the controller's ruling relayed by seat-shadow: the probe-column rows'
+ * columns as one patch, red first), read only with the Sampler's `parity` option. Displacements inside the player
+ * actor (the body, `CZSealBody`), each cited per build in PARITY_EVIDENCE; null where no source gives the build's
+ * offset (then never read). For each column, the row it is for:
+ * - `aimOriginHeight` +0x14a4 (LATER 1318): the throw aim's origin height, the aimpoint node's place over the actor,
+ *   written through FUN_005e7100's out pointer from FUN_005e6c20 (r0004 D4:L536071; r0001 FUN_005df930 from FUN_005df450
+ *   D:L493888) and read by FUN_005e6690 (D4:L535896-535898; r0001 FUN_005deec0 D:L493713-493715); research 256 s7, 101.
+ * - `pitchVelocity` +0x60 (LATER 1498): the actor's pitch velocity TickAimPitch writes, the bloom's pitch rate.
+ * - `coneWord` +0x5dc (LATER 874): the cone word r0004 0x5c3cb0 writes at 0x5c4094 (research 321); r0001 FUN_005bd100.
+ * - `reticleSize` / `reticleGoal` +0xe2c / +0xe4c (LATER 874, 1498): the kit's reticle size and its goal
+ *   (kit+0x84c / kit+0x86c, the kit at body+0x5e0: 0x5e0 + 0x84c = 0xe2c); CurrentBloom / TargetBloom at
+ *   CZSealBody+0xe2c / +0xe4c in the atlas's r0004 names.
+ * - `frameTime` +0x2e0 (LATER 1322): the body's frame time (r0001 FUN_00576860 runs a timer down by it, D:L436638).
+ * - `carriedY` +0x3c (LATER 1571): the word r0004's jump copies into the carried y (0x583490 stores +0x1358 = +0x3c,
+ *   D4:L481404).
+ * - `footAnchorLeft` / `footAnchorRight` +0xf8c / +0xf9c and `footFlags` +0x1060 (LATER 1724): the foot plant's
+ *   anchors and latch bits 6/7 (r0004 FUN_00553870 D4:L455508-455563; viewer footPlant.ts's header).
+ * - `matePosture` +0x174 (short), `mateStanceRequest` +0x374 (byte), `mateVelocity` +0x2c (LATER 672): the same words
+ *   read off each near character (type 2) of the extra walk -- only with `extra` on, which keeps that list.
+ */
+export interface ParityColumn {
+  readonly aimOriginHeight: number | null;
+  readonly pitchVelocity: number;
+  readonly coneWord: number | null;
+  readonly reticleSize: number;
+  readonly reticleGoal: number;
+  readonly frameTime: number;
+  readonly carriedY: number;
+  readonly footAnchorLeft: number;
+  readonly footAnchorRight: number;
+  readonly footFlags: number;
+  readonly matePosture: number;
+  readonly mateStanceRequest: number;
+  readonly mateVelocity: number;
+}
+
+export const PARITY_ADDRESSES: Readonly<Record<Revision, ParityColumn>> = {
+  r0001: {
+    aimOriginHeight: 0x14a4, pitchVelocity: 0x60, coneWord: 0x5dc, reticleSize: 0xe2c, reticleGoal: 0xe4c,
+    frameTime: 0x2e0, carriedY: 0x3c, footAnchorLeft: 0xf8c, footAnchorRight: 0xf9c, footFlags: 0x1060,
+    matePosture: 0x174, mateStanceRequest: 0x374, mateVelocity: 0x2c,
+  },
+  r0004: {
+    aimOriginHeight: 0x14a4, pitchVelocity: 0x60, coneWord: 0x5dc, reticleSize: 0xe2c, reticleGoal: 0xe4c,
+    frameTime: 0x2e0, carriedY: 0x3c, footAnchorLeft: 0xf8c, footAnchorRight: 0xf9c, footFlags: 0x1060,
+    matePosture: 0x174, mateStanceRequest: 0x374, mateVelocity: 0x2c,
+  },
+};
+
+/** Each parity address's evidence, per build: what probe.json's parity block cites. */
+export const PARITY_EVIDENCE: Readonly<Record<Revision, Readonly<Record<keyof ParityColumn, string>>>> = {
+  r0001: {
+    aimOriginHeight: "decompilation, reading, pending review: FUN_005df450 D:L493888 fills body+0x14a0..+0x14a8 through FUN_005df930's out pointer (the y, +0x14a4, written D:L494100), the aimpoint node over the actor; read FUN_005deec0 D:L493713-493715, FUN_005df3e0 D:L493861-493863 (the r0004 twin's offset)",
+    pitchVelocity: 'decompilation: TickAimPitch FUN_00594600 D:L452781-452956 (docs/atlas/data/r0001/labels/gamez-zseal-seal-control-cpp.jsonl: writes "+0x60 actor pitch velocity")',
+    coneWord: "decompilation, reading, pending review: FUN_005bd100 D:L474247-474271 writes body+0x5dc through the kit's owner (kit+0x830, the body, set by FUN_005be020 D:L474741 from D:L419568); read FUN_00592260 D:L451561, D:L451571 and D:L464229, D:L464240",
+    reticleSize: 'layout: kit+0x84c (m_retsize, its writer r0001 0x5c2670, docs/atlas/data/r0001/data/structs-gamez-zkit-p1.jsonl) with the kit at body+0x5e0, below the +0x1334 word',
+    reticleGoal: 'layout: kit+0x86c (m_retsizegoal, writers r0001 0x5c2670 / 0x5c8190) with the kit at body+0x5e0',
+    frameTime: 'decompilation: FUN_00576860 D:L436638 runs the overlay cross-fade timer down by the frame time (+0x2e0) (docs/atlas/data/r0001/field-readings/CZSealBody.jsonl)',
+    carriedY: 'decompilation: D:L440827, the launch copies +0x3c into the carried y (LATER 1571)',
+    footAnchorLeft: 'decompilation: FUN_0054ea80 D:L416913-416969 (viewer footPlant.ts header)',
+    footAnchorRight: 'decompilation: FUN_0054ea80 D:L416913-416969 (viewer footPlant.ts header)',
+    footFlags: 'decompilation: FUN_0054ea80 D:L416913-416969, bits 6/7 (viewer footPlant.ts header)',
+    matePosture: 'decompilation: D:L413265, (short)piVar4[0x5d] (as GUEST tilt posture)',
+    mateStanceRequest: 'seal_speed_probe.py:40-41 (desktop@be5578311); FUN_00594cf0 D:L453360-453425 (as STANCE_REQUEST_EVIDENCE)',
+    mateVelocity: 'decompilation: FUN_00581c10 D:L442633-442637 (as EXTRA_EVIDENCE velocity)',
+  },
+  r0004: {
+    aimOriginHeight: "decompilation: r0004 FUN_005e6c20 D4:L536071 fills body+0x14a0..+0x14a8 through FUN_005e7100's out pointer (FUN_005e7100 D4:L536222, the y written D4:L536283), the aimpoint node over the actor; read FUN_005e6690 D4:L535896-535898 (research 256 s7, research 101 LANE-KILL B-06; KILL-LATCH-PC2 captured it)",
+    pitchVelocity: 'decompilation: r0004 TickAimPitch 0x00599ff0 D4:L493696-493871 writes "+0x60 actor pitch velocity" (docs/atlas/data/r0004/labels/changed-002.jsonl)',
+    coneWord: 'decompilation: r0004 0x5c3cb0 writes body+0x5dc at 0x5c4094 (research 321, the weapon crosshairs)',
+    reticleSize: 'r0004: CZSealBody+0xe2c "CurrentBloom" (docs/atlas/data/h62/objects.jsonl); kit+0x84c with three r0004 writers 0x5c9b40 / 0x5ca830 / 0x5cf8a0 (research 321), the kit at body+0x5e0',
+    reticleGoal: 'r0004: CZSealBody+0xe4c "TargetBloom" (docs/atlas/data/h62/objects.jsonl); kit+0x86c m_retsizegoal',
+    frameTime: 'decompilation: r0004 FUN_0057bc40 D4:L477296 runs the +0x10d0 timer down by the frame time (+0x2e0), called D4:L457159 as its r0001 twin FUN_00576860 (D:L436638, called D:L418455)',
+    carriedY: 'decompilation: r0004 0x583490 stores +0x1358 = +0x3c at D4:L481404, FUN_0058d710 case 2 D4:L486446 (LATER 1571)',
+    footAnchorLeft: 'decompilation: r0004 FUN_00553870 D4:L455508-455563, the latch D4:L455540-455544 (viewer footPlant.ts header)',
+    footAnchorRight: 'decompilation: r0004 FUN_00553870 D4:L455508-455563, the latch D4:L455551-455555 (viewer footPlant.ts header)',
+    footFlags: 'decompilation: r0004 FUN_00553870 D4:L455508-455563, +0x1060 bits 6/7 (viewer footPlant.ts header)',
+    matePosture: 'r0004: +0x174 as the player tilt posture (TILT_ADDRESSES r0004, twin-checked in FUN_00548090)',
+    mateStanceRequest: 'r0004: +0x374 as STANCE_REQUEST_EVIDENCE.r0004 (30 of 30 twinned sites)',
+    mateVelocity: 'r0004: +0x2c as EXTRA_EVIDENCE.r0004 velocity (twin-checked, every +0x2c site unchanged)',
+  },
+};
+
+/** The parity addresses taken by layout or a single source rather than read for that build. */
+export const PARITY_INFERRED: Readonly<Record<Revision, readonly (keyof ParityColumn)[]>> = {
+  r0001: ['reticleSize', 'reticleGoal'],
+  r0004: ['matePosture', 'mateStanceRequest'],
+};
+
+export const PCSX_PARITY_COLUMNS = [
+  'aimOriginH', 'pitchVel', 'coneWord', 'reticleSize', 'reticleGoal', 'frameTime', 'carriedY',
+  'footLX', 'footLY', 'footLZ', 'footRX', 'footRY', 'footRZ', 'footFlags', 'mates', 'parityTorn',
+] as const;
+
+export type PcsxParity = { readonly [K in Exclude<(typeof PCSX_PARITY_COLUMNS)[number], 'mates'>]: number | null } & {
+  /** Each near character as `0x<object>:<posture>:<stance request>:<vx>/<vy>/<vz>`, joined by `;`; '' without the extra walk. */
+  readonly mates: string;
+};
+
+/**
  * The press probes (6d, before the cancel reruns): the pad object's button bytes from +0 and pressure floats from +0x10,
  * one per button index -- FUN_00594cf0 reads Triangle's digital at pad+7 and its pressure at pad+0x2c (index 7,
  * D:L453334-453340) -- and the Triangle peak it keeps, DAT_0066b410 (D:L453337-453345: firm when the peak is >= 0.3,
@@ -664,6 +764,8 @@ export interface SamplerOptions {
   readonly raise?: boolean;
   /** The records the raise columns walk, 1..RAISE_RECORDS_MAX (default RAISE_RECORDS_MAX; probe.ts --raise-records). */
   readonly raiseRecords?: number;
+  /** The parity columns (PARITY_ADDRESSES), off by default; the teammates' words need `extra` too. */
+  readonly parity?: boolean;
 }
 
 /** The longest list walk: a guard against a broken list, never reached by the game's own (adaptation). */
@@ -683,7 +785,7 @@ export interface PineReads {
 }
 
 /** A row: the probe's fields, then the tilt (EPH-TILT; optional in the type so a row built before it still fits). */
-export interface PcsxSample extends Partial<PcsxTilt>, Partial<PcsxStick>, Partial<PcsxExtra>, Partial<PcsxPadProbe>, Partial<PcsxOrigin>, Partial<PcsxRaise> {
+export interface PcsxSample extends Partial<PcsxTilt>, Partial<PcsxStick>, Partial<PcsxExtra>, Partial<PcsxPadProbe>, Partial<PcsxOrigin>, Partial<PcsxRaise>, Partial<PcsxParity> {
   /** Review F2: 1 when the guest clock moved during the extra reads, 0 when not, null when unread; absent without --extra. */
   readonly extraTorn?: number | null;
   /**
@@ -723,6 +825,11 @@ export class Sampler {
   extraErrors = 0;
   /** Rows whose extra reads straddled a guest frame (`extraTorn`). */
   extraTorn = 0;
+  /** Parity reads refused or failed (each one null). */
+  parityErrors = 0;
+  /** Rows whose parity reads straddled a guest frame (`parityTorn`). */
+  parityTornRows = 0;
+  private readonly parityCol: ParityColumn | null;
   /** What the extra reads cost (review F2): rows read, total and max wall ms -- the row gap they add. */
   readonly extraCost = { rows: 0, totalMs: 0, maxMs: 0 };
 
@@ -877,12 +984,61 @@ export class Sampler {
     this.tiltCol = TILT_ADDRESSES[revision];
     this.stickCol = STICK_ADDRESSES[revision];
     this.extraCol = opts.extra ? EXTRA_ADDRESSES[revision] : null;
+    this.parityCol = opts.parity ? PARITY_ADDRESSES[revision] : null;
     this.originCol = opts.origin ? ORIGIN_ADDRESSES[revision] : null;
     this.raiseCol = opts.raise ? RAISE_ADDRESSES[revision] : null;
     this.raiseRecords = opts.raiseRecords ?? RAISE_RECORDS_MAX;
     if (!Number.isInteger(this.raiseRecords) || this.raiseRecords < 1 || this.raiseRecords > RAISE_RECORDS_MAX) {
       throw new RangeError(`EPH sampler: raiseRecords takes 1..${RAISE_RECORDS_MAX}, not ${this.raiseRecords}`);
     }
+  }
+
+  /**
+   * The parity words for the row, after the extra walk (whose kept list names the teammates), then the clock again:
+   * `parityTorn` 1 when it moved. SafeReads: a failure is null, never the row. Absent without the `parity` option.
+   * Each kept character is re-checked every row, as `near` is: its type byte re-read (2, a character) and its place
+   * within `nearRadius` of the feet, so a freed or moved one between walks is dropped, never reported off a stale pointer.
+   */
+  private async parityOf(actor: number, feet: readonly [number, number, number], c0: number): Promise<Partial<PcsxParity>> {
+    const x = this.parityCol;
+    if (!x) return {};
+    const g = new SafeReads(this.pine);
+    const f = (off: number | null): Promise<number | null> => (off === null ? Promise.resolve(null) : g.float(actor + off));
+    const aimOriginH = await f(x.aimOriginHeight);
+    const pitchVel = await f(x.pitchVelocity);
+    const coneWord = await f(x.coneWord);
+    const reticleSize = await f(x.reticleSize);
+    const reticleGoal = await f(x.reticleGoal);
+    const frameTime = await f(x.frameTime);
+    const carriedY = await f(x.carriedY);
+    const [footLX, footLY, footLZ] = await g.floats(actor + x.footAnchorLeft, 3);
+    const [footRX, footRY, footRZ] = await g.floats(actor + x.footAnchorRight, 3);
+    const footFlags = await g.byte(actor + x.footFlags);
+    const mates: string[] = [];
+    if (this.extraCol) {
+      const radius = this.opts.nearRadius ?? 30;
+      for (const k of this.near) {
+        if ((await g.byte(k.obj + this.extraCol.actorType)) !== 2) continue;
+        const p = await g.floats(k.obj + 0x1c, 3);
+        if (!p.every((v) => v !== null && Number.isFinite(v))) continue;
+        if (Math.hypot(p[0]! - feet[0], p[1]! - feet[1], p[2]! - feet[2]) > radius) continue;
+        const pw = await g.word(k.obj + x.matePosture);
+        const req = await g.byte(k.obj + x.mateStanceRequest);
+        const v = await g.floats(k.obj + x.mateVelocity, 3);
+        const posture = pw === null ? '' : String(((pw & 0xffff) << 16) >> 16);
+        mates.push(`0x${k.obj.toString(16)}:${posture}:${req ?? ''}:${v.map((n) => (n === null ? '' : n.toFixed(2))).join('/')}`);
+      }
+    }
+    const c4 = await g.word(this.col.guestClock);
+    const parityTorn = c4 === null ? null : c4 === c0 ? 0 : 1;
+    if (parityTorn === 1) this.parityTornRows++;
+    this.parityErrors += g.errors;
+    return {
+      aimOriginH, pitchVel, coneWord, reticleSize, reticleGoal, frameTime, carriedY,
+      footLX: footLX ?? null, footLY: footLY ?? null, footLZ: footLZ ?? null,
+      footRX: footRX ?? null, footRY: footRY ?? null, footRZ: footRZ ?? null,
+      footFlags, mates: mates.join(';'), parityTorn,
+    };
   }
 
   /** The extra words for the row (one read at a time, SafeReads: a failure is null, never the row). */
@@ -951,7 +1107,7 @@ export class Sampler {
     // EPH-TILT: after the base row's own clock check, through SafeReads, so no tilt or stick read can cost the row; a
     // third clock read says whether they straddled a frame (`tiltTorn`).
     if (!this.tiltCol && !this.stickCol) {
-      return { ...(await this.extraOf(actor, [x, y, z], c0)), ...(await this.originOf(actor, [x, y, z], c0)), ...(await this.raiseOf(c0)), clockBits: c0, t: f32(c0), x, y, z, rootY, moveScale, stanceRequest, ...noTilt(), stickTurn: null, stickForward: null, stickLateral: null,
+      return { ...(await this.extraOf(actor, [x, y, z], c0)), ...(await this.parityOf(actor, [x, y, z], c0)), ...(await this.originOf(actor, [x, y, z], c0)), ...(await this.raiseOf(c0)), clockBits: c0, t: f32(c0), x, y, z, rootY, moveScale, stanceRequest, ...noTilt(), stickTurn: null, stickForward: null, stickLateral: null,
         padRaw0: null, padRaw1: null, padRaw2: null, padRaw3: null, padMoveA: null, padMoveB: null, padFlag0: null, ctlForward: null, ctlLateral: null, ctlTurn: null, tiltTorn: null };
     }
     const g = new SafeReads(this.pine);
@@ -977,10 +1133,11 @@ export class Sampler {
     if (tiltTorn === 1) this.tiltTorn++;
     this.tiltErrors += g.errors;
     const extra = await this.extraOf(actor, [x, y, z], c0);
+    const parity = await this.parityOf(actor, [x, y, z], c0);
     const origin = await this.originOf(actor, [x, y, z], c0);
     const raise = await this.raiseOf(c0);
     return {
-      ...extra, ...origin, ...raise, clockBits: c0, t: f32(c0), x, y, z, rootY, moveScale, stanceRequest, ...tilt, stickTurn, stickForward, stickLateral,
+      ...extra, ...parity, ...origin, ...raise, clockBits: c0, t: f32(c0), x, y, z, rootY, moveScale, stanceRequest, ...tilt, stickTurn, stickForward, stickLateral,
       padRaw0: b(0), padRaw1: b(1), padRaw2: b(2), padRaw3: b(3), padMoveA, padMoveB,
       padFlag0: flagW === null ? null : flagW & 0xff, ctlForward, ctlLateral, ctlTurn, tiltTorn,
     };

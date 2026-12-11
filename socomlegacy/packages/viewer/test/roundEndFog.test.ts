@@ -37,16 +37,16 @@ const FLOOR: GroundData = packGround(
 const LENS = [0.2, 0.898, 0.2, 0.24] as const;
 const NIGHT = { night: { mission: true, lens: [...LENS] }, camera: null } as unknown as LoadedMap;
 
-/** The firearm on a walking body on a night map; every `refreshFog` lens it asks, in order. */
+/** The firearm on a walking body on a night map; every `refreshFog` lens it asks and each round-end write ('base'), in order. */
 function goggleRig(extra: Partial<MatchFirearmDeps> = {}) {
-  const fogs: (readonly number[] | null)[] = [];
+  const fogs: (readonly number[] | null | 'base')[] = [];
   const scene = new Scene();
   const fly = new FlyCamera(document.createElement('canvas'));
   const walk = new WalkMode(fly);
   const firearm = mountFirearm({
     scene, fly, walk, play: new Play(), remote: new RemotePlayers(scene), hud: new Hud(), loadouts: new PlayerLoadout(),
     view: () => null, map: () => NIGHT, body: () => null, net: () => null, blocked: () => false,
-    refreshFog: (lens) => { fogs.push(lens ? [...lens] : null); }, ...extra,
+    refreshFog: (lens) => { fogs.push(lens ? [...lens] : null); }, fogRoundEnd: () => { fogs.push('base'); }, ...extra,
   });
   firearm.setView(NIGHT);
   walk.setGround(FLOOR, [0, 0, 0]);
@@ -73,12 +73,12 @@ describe('R4P-234: the round\'s end puts the fog\'s own colour back over the gog
     expect(r.fogs.at(-1)).toEqual([...LENS]);
     const before = r.fogs.length;
     r.firearm.roundEndFog();
-    expect(r.fogs.slice(before)).toEqual([null]);
+    expect(r.fogs.slice(before)).toEqual(['base']);
     // ROUND_END_GOGGLES_READING: the goggles are not dropped -- the view stays in the night vision, and the frames after
     // do not put the tint back over the fog (the lens is re-applied only on the next change of the view).
     for (let i = 0; i < 30; i++) r.frame();
     expect(r.firearm.zoom.view()).toBe('nightvision');
-    expect(r.fogs.slice(before)).toEqual([null]);
+    expect(r.fogs.slice(before)).toEqual(['base']);
   });
 
   // The review's F3: the page calls both at a result, the fog's then the view's (`netPage.ts` roundEndEffects, roundEndZoom):
@@ -90,15 +90,18 @@ describe('R4P-234: the round\'s end puts the fog\'s own colour back over the gog
     r.firearm.roundEndFog();
     r.firearm.roundEndView();
     for (let i = 0; i < 30; i++) r.frame();
-    expect(r.fogs.slice(before)).toEqual([null]);
+    expect(r.fogs.slice(before)).toEqual(['base']);
     expect(r.firearm.zoom.view()).toBe('nightvision');
   });
 
-  it('the goggles off: the round\'s end changes nothing (3/3 in the capture)', () => {
+  // MP62-LENS-FOG fold 3 (the design read's W9): the write is UNGATED -- no goggles test, no mp62 test (D4:L159790-159797).
+  // With the goggles off the colour is already the base on most maps, as the capture saw (3/3 unchanged); on mp62 after
+  // command 66's black the base comes back (the design read's O6).
+  it('the goggles off: the round\'s end still writes the base, ungated (the capture saw the colour unchanged, 3/3)', () => {
     const r = goggleRig();
     const before = r.fogs.length;
     r.firearm.roundEndFog();
-    expect(r.fogs.slice(before)).toEqual([]);
+    expect(r.fogs.slice(before)).toEqual(['base']);
     expect(r.firearm.zoom.view()).not.toBe('nightvision');
   });
 

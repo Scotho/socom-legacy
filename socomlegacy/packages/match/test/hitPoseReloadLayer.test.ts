@@ -274,11 +274,11 @@ describe.skipIf(!MP2 || !PACK || !READERC)(`RELOAD-HITPOSE: the room's hit pose 
     return { take: take!, keys, after };
   };
 
-  it("the clips: every reload clip the page's copy plays is among the room's (HIT_POSE_CLIPS; the rifle's in the server skeleton's motion); the reading is 'fire-throw-reload'", () => {
+  it("the clips: every reload clip the page's copy plays is among the room's (HIT_POSE_CLIPS; the rifle's in the server skeleton's motion); the reading is 'fire-throw-reload-flinch' (LATER 1883: the flinch fed since)", () => {
     const held = new Set(seal().motion!.clips.map((m) => m.name));
     for (const name of ALL_RELOAD_CLIPS) expect(hitPose.HIT_POSE_CLIPS, name).toContain(name);
     for (const name of Object.values(RELOAD_CLIPS)) expect(held.has(name), name).toBe(true);
-    expect(hitPose.HIT_POSE_LAYERS_READING).toBe('fire-throw-reload');
+    expect(hitPose.HIT_POSE_LAYERS_READING).toBe('fire-throw-reload-flinch');
   });
 
   it("the cut: the poser's stick cut (`hitPoseReloadCut`) is the page's `reloadCut` on every snapshot", () => {

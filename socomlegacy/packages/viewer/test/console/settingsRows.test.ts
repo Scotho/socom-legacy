@@ -61,19 +61,19 @@ describe('LR-5: System Settings in LR-1\'s row kinds', () => {
   it('the rows are LR-1\'s .cx-r in its row list; no roller is drawn; the tabs, the aside and the h1 stay', async () => {
     boot({ ready: true });
     await flush();
-    open('display');
+    open('video');   // LUI-2: Video (was Display)
     const list = document.querySelector<HTMLElement>('#stage [data-key="options"] [data-scroll]')!;
     expect(list.classList.contains('cx-rlist')).toBe(true);
-    expect(list.dataset['key']).toBe('rows-display');
+    expect(list.dataset['key']).toBe('rows-video');
     expect(document.querySelector('#stage [data-key="options"] .cx-roller')).toBeNull();
     expect(rows().length).toBeGreaterThan(4);
     for (const [i, r] of rows().entries()) {
       expect(r.classList.contains('cx-r'), r.outerHTML).toBe(true);
       expect(r.dataset['i']).toBe(String(i));
-      expect(r.dataset['fk']).toBe(`opt-display-${i}`);
+      expect(r.dataset['fk']).toBe(`opt-video-${i}`);
     }
-    expect(document.querySelectorAll('#stage .cx-tabs .cx-tab').length).toBe(3);   // Game: Display, Audio, Communication
-    expect(document.querySelector('#stage h1.cx-title')!.textContent).toBe('Display');
+    expect(document.querySelectorAll('#stage .cx-tabs .cx-tab').length).toBe(7);   // LUI-2: the rail, no touch
+    expect(document.querySelector('#stage h1.cx-title')!.textContent).toBe('Video');
     expect(document.querySelector('#stage .cx-aside')).not.toBeNull();
     expect(rows()[0]!.classList.contains('is-focused')).toBe(true);
   });
@@ -81,7 +81,7 @@ describe('LR-5: System Settings in LR-1\'s row kinds', () => {
   it('a switch is the toggle: its state read, and its pill steps it to the other value', async () => {
     const { store } = boot({ ready: true });
     await flush();
-    open('display');
+    open('video');
     const bob = row('Head bob');
     expect(bob.classList.contains('cx-r--toggle')).toBe(true);
     expect(bob.getAttribute('role')).toBe('switch');
@@ -98,7 +98,7 @@ describe('LR-5: System Settings in LR-1\'s row kinds', () => {
   it('a value that differs from its default carries the is-changed marker (the Square-resets cue); at its default it does not (review-lr-5 F2)', async () => {
     boot({ ready: true });
     await flush();
-    open('display');
+    open('video');
     expect(row('Head bob').classList.contains('is-changed')).toBe(false);
     click(row('Head bob').querySelector('.cx-r__pill')!);
     expect(row('Head bob').classList.contains('is-changed')).toBe(true);
@@ -160,7 +160,7 @@ describe('LR-5: System Settings in LR-1\'s row kinds', () => {
 
   it('a locked row says its lock where the value was, marked locked, with no step marks', () => {
     boot({ ready: false });
-    open('display');
+    open('video');
     const bob = row('Head bob');
     expect(bob.classList.contains('is-locked')).toBe(true);
     expect(bob.querySelector('.cx-r__choice')!.textContent).toBe('Needs disc');
@@ -175,13 +175,13 @@ describe('LR-5: System Settings in LR-1\'s row kinds', () => {
     expect(map.classList.contains('is-action')).toBe(true);
     // LR-20 (P12): its line says what it opens, not the verb again ("Remap" stays the legend's Cross).
     expect(map.querySelector('.cx-r__hint')!.textContent).toBe('Choose what each button does');
-    open('app');
+    open('system');
     const kept = row('Remove downloaded content');
     expect(kept.classList.contains('is-danger')).toBe(true);
     click(kept);
     expect(ctl.S.overlay).toBe('confirm');
     ctl.press('circle');
-    open('account');
+    open('system');
     const out = row('Sign out');
     expect(out.classList.contains('is-muted')).toBe(true);
     expect(out.classList.contains('is-locked')).toBe(true);

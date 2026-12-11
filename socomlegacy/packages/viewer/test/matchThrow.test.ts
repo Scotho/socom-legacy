@@ -55,7 +55,7 @@ function rig(extra: Partial<MatchThrowDeps> = {}) {
     scene,
     walk: {
       grid: () => null, snapshot: () => null, view: () => ({}) as never, fireAim: () => null, feet: () => null, drawnFeet: () => null,
-      hold: () => {}, mode: () => 'walk', isDead: () => false, fireAllowed: () => true, swapGate: () => true, onActionEnd: () => () => {},
+      hold: () => {}, mode: () => 'walk', isDead: () => false, fireAllowed: () => true, placeRefused: () => null, swapGate: () => true, onActionEnd: () => () => {},
       launcherRaised: () => { calls.push('launcherRaised'); }, launcherLowered: (from: number) => { calls.push(`launcherLowered(${from})`); },
       launcherCleared: () => { calls.push('launcherCleared'); },
       onLauncherStickLower: (f: (from: 0 | 1) => void) => { stick.push(f); return () => {}; },   // PAR-83
@@ -162,7 +162,7 @@ describe('the throwables part (./matchThrow): the grenades, the launcher and the
   it('the throwables\' NetPage hooks: every one PART_DEPS lists, each onto the grenade page', () => {
     const { t } = rig();
     const d = t.netDeps();
-    expect(Object.keys(d).sort()).toEqual([...PART_DEPS.throwables, 'roundEndEffects', 'roundEndZoom', 'handItem', 'removeProjectile'].sort());   // ROUND_END_EFFECTS_READING, ROUND_END_CAMERA_FOV_READING, ROOM-HAND's re-tell, R4P-224's chargeGone: optional, handed with them
+    expect(Object.keys(d).sort()).toEqual([...PART_DEPS.throwables, 'roundEndEffects', 'roundEndZoom', 'handItem', 'removeProjectile', 'correctProjectile'].sort());   // ROUND_END_EFFECTS_READING, ROUND_END_CAMERA_FOV_READING, ROOM-HAND's re-tell, R4P-224's chargeGone: optional, handed with them
     const giveBack = vi.spyOn(t.grenade, 'giveBack'), launch = vi.spyOn(t.grenade, 'launchRemote');
     d.staleThrow?.('M67');
     expect(giveBack).toHaveBeenCalledWith('M67');                                          // LOW-2: the item back
@@ -815,7 +815,7 @@ describe("PAR-85 F1: the slot's last throw on the own page stays on top to its h
     const { t } = rig({
       walk: {
         grid: () => null, gridOfGround: () => null, snapshot, view: () => 'third', fireAim: () => null, feet: () => w.tickFeet(),
-        drawnFeet: () => null, hold: (clip: string) => w.hold(clip as HoldClip), mode: () => 'walk', isDead: () => dead, fireAllowed: () => true, swapGate: () => true,
+        drawnFeet: () => null, hold: (clip: string) => w.hold(clip as HoldClip), mode: () => 'walk', isDead: () => dead, fireAllowed: () => true, placeRefused: () => null, swapGate: () => true,
         onActionEnd: (f: (e: ActionEnd) => void) => w.onActionEnd(f),
         launcherRaised: () => {}, launcherLowered: () => {}, launcherCleared: () => {}, onLauncherStickLower: () => () => {},
       } as never,
@@ -1350,7 +1350,7 @@ describe('NU-8b: the placings and the take-up through mountThrowables, on a real
     const { t } = rig({
       walk: {
         grid: () => null, gridOfGround: () => null, snapshot, view: () => 'third', fireAim: () => null, feet: () => w.tickFeet(),
-        drawnFeet: () => null, hold: (c: string) => w.hold(c as HoldClip), mode: () => 'walk', isDead: () => dead, fireAllowed: () => true, swapGate: () => true,
+        drawnFeet: () => null, hold: (c: string) => w.hold(c as HoldClip), mode: () => 'walk', isDead: () => dead, fireAllowed: () => true, placeRefused: () => null, swapGate: () => true,
         onActionEnd: (f: (e: ActionEnd) => void) => w.onActionEnd(f),
         launcherRaised: () => {}, launcherLowered: () => {}, launcherCleared: () => {}, onLauncherStickLower: () => () => {},
       } as never,

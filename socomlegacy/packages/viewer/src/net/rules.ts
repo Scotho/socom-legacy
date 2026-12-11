@@ -1,5 +1,6 @@
 import type { GameType } from '@s2u/scene';
 import type { Rules, Team } from './protocol';
+import { ownerRespawnMap } from '@s2u/archive/respawnMaps';   // DGR A1 (OT.R137): `playedRules`' own call
 
 /**
  * The match's rules, shared by the server's room and the page (web sprint 3, classic mode; the owner's ruling of
@@ -245,11 +246,20 @@ export const RESPAWN_TYPE0_KEEPS_CHOICE_ADAPTATION = true;
  * constructor and the server's replay header both take it (its review's finding 1), so a recording never claims rules
  * the room did not play; the server keys its rooms by it too (LATER 212), and the page its standing room (LATER 229, `connectHost.ts` `roomKeyOf`).
  */
-export function playedRules(rules: Rules, gameType: number | undefined): Rules {
+export function playedRules(rules: Rules, gameType: number | undefined, stem?: string): Rules {
   const type = gameType ?? 0;
   if (rules !== 'respawn' || type === 5 || (type === 0 && RESPAWN_TYPE0_KEEPS_CHOICE_ADAPTATION)) return rules;
+  if (stem !== undefined && ownerRespawnMap(stem, type)) return rules;   // DESERT_GLORY_RESPAWN_ADAPTATION (OT.R137)
   return 'classic';
 }
+
+/**
+ * DGR A1 / A2 (MISSION OT.R137): `DESERT_GLORY_RESPAWN_ADAPTATION` and its pure rules live in `@s2u/archive/respawnMaps`
+ * -- one definition, a module with no imports, so central's `lobbyData.ts` (which the page's `vite.config.ts` loads, Node
+ * loading its `@s2u/*` files natively) reads it without reaching this file's `@s2u/scene` re-export (the DGR fold,
+ * 2026-12-05). Re-exported here for the room, the server and the page.
+ */
+export { DESERT_GLORY_RESPAWN_ADAPTATION, ownerRespawnMap, ownerRespawnRoom, playedGameType } from '@s2u/archive/respawnMaps';
 
 /** A map's game type off the parsed `missionlist.rdr` (`@s2u/scene` `parseMissionList`), by its archive's stem; 0 off the list. */
 export function gameTypeOf(stem: string, list: ReadonlyMap<string, { type: GameType }>): GameType {

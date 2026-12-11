@@ -1,4 +1,4 @@
-import { MEDIUS_STATUS, USAGE_POLICY_QUERY, USAGE_POLICY_RETRIEVING, type UsagePolicyService } from '@s2u/ui';
+import { localZoneOffset, MEDIUS_STATUS, moderationWords, USAGE_POLICY_QUERY, USAGE_POLICY_RETRIEVING, type UsagePolicyService } from '@s2u/ui';
 import { PERSONA_NAME_MAX, PERSONA_PASSWORD_MAX, type Settings } from '@s2u/card';
 import { AGREEMENT_CONTENT_CHANGE, AGREEMENT_DECLINE_QUESTION, AGREEMENT_TITLE, agreementTextOf, pagePolicyService } from '../../modern/agreement/agreement';
 import { LOGOFF_NO, LOGOFF_QUESTION, LOGOFF_YES } from '../../modern/logoff';
@@ -53,6 +53,12 @@ export interface SessionDeps {
   card?: RememberCard | null;
   /** OT.R61: this server's HOST and PORT (the universe read), or null when it does not read. Asked once, when needed. */
   here?: () => Promise<{ host: string; port: number } | null>;
+  /**
+   * LATER 2057 (b): true when this page's address names a server (`server=`, `../../universeHost` `universeServiceBase`)
+   * that a same-tab leave drops -- the way back (`/online`) asks the page's own origin, so the next load's quick sign-in
+   * may try another persona or none: `restores` answers false and the Leaderboard row opens a new tab. Absent: false.
+   */
+  leavesServer?: () => boolean;
   /** AGREEMENT-ONCE: where this browser keeps the accounts' acceptances (`AGREEMENT_ACCEPTED_KEY`); the page's own by default. */
   agreements?: Settings;
 }
@@ -79,6 +85,28 @@ export function agreementDigest(text: string): string {
 
 /** Fold A: the one line a new record refused says (its reason, in the card checks' words). */
 const notRemembered = (why: string): string => `Not remembered on this card: ${why.charAt(0).toLowerCase()}${why.slice(1)}.`;
+
+/**
+ * R681 (the owner's R678 (d); PRODUCT track, a browser adaptation): the server's privacy notice is policy type 1 of the
+ * same `POST /texts/policy` the agreement reads (type 0; `packages/central/src/serverTexts.ts` serves both). The original
+ * page never asks for it; the agreement's PRIVACY line does, and shows it in the same box. Nothing is accepted by it.
+ */
+export const PRIVACY_POLICY_QUERY = { type: 1 } as const;
+export const PRIVACY_LINE_WORDS = {
+  button: 'Privacy notice',
+  back: 'User agreement',
+  waiting: 'Retrieving the privacy notice...',
+  unavailable: 'The privacy notice could not be read from this server. Try again later.',
+} as const;
+/**
+ * R681's legend words (the same adaptation; the review of c8523cdb99): on the agreement, Triangle reads `open`; over the
+ * privacy notice Cross reads `agreement` and Circle `back` -- both return to the agreement, and nothing there is accepted
+ * or declined (no Choose, no Decline).
+ */
+export const PRIVACY_LEGEND_WORDS = { open: 'Privacy', agreement: 'Agreement', back: 'Back' } as const;
+/** R681 (the review's finding 3): a privacy text that is empty or only whitespace is no text -- the unavailable line. */
+export const privacyTextOrUnavailable = (t: string | null): string =>
+  t !== null && t.trim().length > 0 ? t : PRIVACY_LINE_WORDS.unavailable;
 
 /** OT.R61 (b): the Sign out confirm's third answer. */
 export const FORGET_DEVICE_WORDS = 'Yes, and forget this device';
@@ -174,11 +202,20 @@ export function liveSession(notify: () => void, deps: SessionDeps = {}): LiveSes
   };
   let quickTried = false;
   let quickRunning = false;
+  /** LATER 2057 (Codex's FAIL on (d)): the attempt under way, so a back-forward-cache return can wait for it to end. */
+  let quickAttempt: Promise<unknown> | null = null;
+  /**
+   * The one rule of which persona a load's quick sign-in tries at this server `h` (OT.R61 (a)): the card's first record
+   * for it with SAVE PASSWORD: YES, where this browser remembers (`remembers`) and the session has the quick service.
+   * `quickOnce` tries it; `restores` (LATER 2047's fold, `../state` `pageHold` 'session') asks whether it is the signed-in
+   * persona. Undefined: none tried.
+   */
+  const quickPersona = (h: { host: string; port: number } | null) =>
+    h && remembers() && s.quickSignIn ? card?.personas().find((r) => r.HOST === h.host && r.PORT === h.port && r.SAVEPASSWORD === 1) : undefined;
   /** The quick sign-in's body (`quick`), once its guard has passed. */
   const quickOnce = async (): Promise<QuickSignIn | null> => {
     if (!s.quickSignIn) return null;
-    const h = await here();
-    const p = h ? card?.personas().find((r) => r.HOST === h.host && r.PORT === h.port && r.SAVEPASSWORD === 1) : undefined;
+    const p = quickPersona(await here());
     if (!p) return null;
     const r = await s.quickSignIn(p.NAME);
     if (r.ok) {
@@ -205,7 +242,11 @@ export function liveSession(notify: () => void, deps: SessionDeps = {}): LiveSes
       const ticked = remember && remembers();
       const r = await s.signIn({ name: persona, password, remember: ticked });
       if (!r.ok) return { ok: false, error: r.error.message };
-      const note = card ? await file(persona, ticked, ticked ? password : null) : '';
+      // LATER 2042 (R551 (d)): the sign-in that set a cleared account's password says so in the toast -- the first line of
+      // `@s2u/ui` moderationWords (the classic page's words); the moderation kinds are not shown here.
+      const set = r.messages?.find((m) => m.kind === 'password');
+      const filed = card ? await file(persona, ticked, ticked ? password : null) : '';
+      const note = [set ? moderationWords(set, localZoneOffset).split('\n')[0]! : '', filed].filter((t) => t !== '').join(' ');
       const passed = await passAgreement(s.account()?.name ?? persona);
       const next = s.state() === 'agreement' ? { next: 'agreement' as const } : passed ? { accepted: AGREEMENT_ACCEPTED_WORDS } : {};
       return note ? { ok: true, ...next, note } : { ok: true, ...next };
@@ -219,11 +260,28 @@ export function liveSession(notify: () => void, deps: SessionDeps = {}): LiveSes
     remembers,
     forgets: () => remembers(),
     quickPending: () => quickRunning,
+    // LATER 2047's fold: the next load signs the signed-in persona in again only if its quick sign-in tries it. This
+    // server's address as last read (`hereHeld`: the load's quick sign-in or a sign-in's filing read it); unread, none.
+    restores: () => {
+      if (deps.leavesServer?.() === true) return false;           // LATER 2057 (b): the way back drops `server=`
+      const p = s.state() === 'signed-in' ? quickPersona(hereHeld) : undefined;
+      return p !== undefined && p.NAME === s.account()?.name;
+    },
+    // LATER 2057 (d): a page restored from the back-forward cache is a new load for the quick sign-in's once (its session
+    // closed at `pagehide`); still once per showing, so no retry loop
+    // Codex's FAIL: a Back while the load's attempt is still unanswered waits for it to end (the pagehide closed the
+    // session, so it cannot sign in), then allows one more -- never skipped, never two at once.
+    restored: async () => {
+      if (quickAttempt) await quickAttempt.catch(() => undefined);
+      quickTried = false;
+    },
     async quick(): Promise<QuickSignIn | null> {
       if (quickTried || !remembers() || !s.quickSignIn || s.state() !== 'signed-out') return null;
       quickTried = true;                                             // once a page: no retry loop (step 4)
       quickRunning = true;                                           // LOBBY-LINK-DIRECT: from the call to its answer
-      try { return await quickOnce(); } finally { quickRunning = false; }
+      const attempt = quickOnce();
+      quickAttempt = attempt;
+      try { return await attempt; } finally { quickRunning = false; if (quickAttempt === attempt) quickAttempt = null; }
     },
     agreement: {
       title: AGREEMENT_TITLE,
@@ -233,6 +291,16 @@ export function liveSession(notify: () => void, deps: SessionDeps = {}): LiveSes
       async text(): Promise<string> {
         shown = await policyText();
         return shown ?? USAGE_POLICY_RETRIEVING;                    // never answered: the original's first line stays
+      },
+      privacy: {
+        button: PRIVACY_LINE_WORDS.button,
+        back: PRIVACY_LINE_WORDS.back,
+        waiting: PRIVACY_LINE_WORDS.waiting,
+        legend: PRIVACY_LEGEND_WORDS,
+        async text(): Promise<string> {
+          try { return privacyTextOrUnavailable(agreementTextOf(await policy.policy({ ...PRIVACY_POLICY_QUERY }))); }
+          catch { return PRIVACY_LINE_WORDS.unavailable; }
+        },
       },
       accept(): void {
         const name = s.state() === 'agreement' ? s.account()?.name ?? null : null;

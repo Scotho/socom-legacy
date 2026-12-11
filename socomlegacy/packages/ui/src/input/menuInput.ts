@@ -1,12 +1,15 @@
-import type { DialogDesign, DialogRecord, DialogWidget } from '../dialog';
+import { DIALOG_BUTTONS, DIALOG_BUTTON_STATES, type DialogBinding, type DialogDesign, type DialogRecord, type DialogWidget } from '../dialog';
 import { findNode, type UiNode, type UiScreen } from '../compositor/scene';
-import type { UiCommandHandler, UiCommandHost } from '../uiCommands';
+import { uiCommandFold, type UiCommandHandler, type UiCommandHost } from '../uiCommands';
+import { UI_SET_RT } from '../zanimRuntime';
+import { PAD } from '../widgets/pad';
 import { SlotPopup } from '../popup/slotPopup';
 import type { DialogParts, DialogPartsHost } from '../screens/dialogParts';
 import type { MenuQueue } from '../screens/menuQueue';
 import type { MenuShell } from '../screens/menuShell';
 import { INPUT_STRING } from '../screens/screenCommands';
 import type { Widget } from '../widgets/host';
+import { type ListboxItem, ListboxWidget } from '../widgets/listbox';
 import { RadioStripWidget } from '../widgets/radioStrip';
 import { SliderWidget } from '../widgets/slider';
 import type { WidgetPad } from '../widgets/pad';
@@ -74,8 +77,27 @@ export const MENU_TICK_RATE_READING = 30 as const;
  * is SEAL, not one box on; on the chosen box, nothing; on a disabled strip, lost; on a parked strip (OT.R8) the step
  * alone, nothing chosen, as its pad is refused. The pad's CROSS on a strip still steps
  * one box forward (FUN_00370f60, the original's), and a tap on the strip's own body is step and CROSS as for any control.
+ * **A list's row** (`LISTBOX_ROW_TAP_ADAPTATION`, a browser adaptation): a tap on a drawn row of a list that is not
+ * NOSELECT steps to the list as above, focuses that row, then CROSS -- the row tapped is the row confirmed; inside the
+ * list on no row (its empty space) the step alone, no CROSS (the controller's product ruling: empty space confirms
+ * nothing); on a NOSELECT or a parked list the tap is as for any control. A pointer press on a row confirms at its release.
+ * **A disabled list's row** (the same adaptation; LATER 2217): a list a script keeps disabled until its entry button's
+ * CROSS enables it -- the briefing room's GAMELIST under JOIN GAME and WATCH GAME (`dlgMPBriefingRoom.rdr`:
+ * OnBriefingRoomstart's DisableButton(GAMELIST); OnJoinBtnPress's ActivateButton(GAMELIST), EnableButton(GAMELIST)) --
+ * takes a tap on a drawn row as the pad's two CROSSes: the entry's CROSS (the focused control when its CROSS enables the
+ * list, else the first such control on the ring, stepped to as a tap on it steps), then, once its script has enabled and
+ * focused the list, that row focused and CROSS (`ListFollow`). Its empty space, a list with no rows or one no control
+ * enables: lost, as any disabled control.
  */
 export const MENU_TOUCH_READING = 'step to the control, then CROSS one frame' as const;
+
+/**
+ * LISTBOX_ROW_TAP_ENTRY_FRAMES_ADAPTATION -- a browser adaptation (the pointer; the PS2 had none): how many menu frames a
+ * disabled list's tapped row (`MENU_TOUCH_READING`, "a disabled list's row") waits for its entry's script to enable and
+ * focus the list -- one second at the front end's 30 Hz (`MENU_TICK_RATE_READING`); past it the row is dropped, so a
+ * script that never enables the list leaves no CROSS waiting for a later keyboard focus. Not the original's.
+ */
+export const LISTBOX_ROW_TAP_ENTRY_FRAMES_ADAPTATION = 30 as const;
 
 /** The `SuspendMenuInput` row (`FUN_00277220`, id 187 in PLAT-08's table). */
 export const SUSPEND_MENU_INPUT = 'SuspendMenuInput';
@@ -121,6 +143,10 @@ export class MenuInput {
   /** A tap waiting for the next read (`MENU_TOUCH_READING`): the control's name, or null for CROSS alone. */
   private tapPending: MenuTap | undefined;
   private pointerSlider: { name: string; screen: UiScreen } | null = null;
+  /** `LISTBOX_ROW_TAP_ADAPTATION`: a pointer press on a list's row, confirmed at its release (`pointerUp`). */
+  private listPress: ListPress | null = null;
+  /** `LISTBOX_ROW_TAP_ADAPTATION`, a disabled list: the tapped row waiting for its entry's CROSS to enable the list. */
+  private listFollow: ListFollow | null = null;
   private tapNow: MenuTap | undefined;
 
   constructor(private readonly o: MenuInputOptions) {}
@@ -160,8 +186,11 @@ export class MenuInput {
   read = (): void => {
     this.tapNow = this.tapPending;
     this.tapPending = undefined;
+    // LISTBOX_ROW_TAP_ADAPTATION, a disabled list's row: held from its entry's tap; its own tap once the list is up.
+    if (this.tapNow?.follow) this.listFollow = { ...this.tapNow.follow, parts: this.o.parts.current, frames: LISTBOX_ROW_TAP_ENTRY_FRAMES_ADAPTATION };
+    else if (this.tapNow === undefined && this.listFollow !== null) this.tapNow = this.followed(this.listFollow);
     let snap = this.source.read();
-    if (this.tapNow && this.tapNow.box === undefined && this.tapNow.position === undefined) snap = { ...snap, down: new Set<PadSlotName>([...snap.down, 'CROSS']) };   // a box's click presses nothing
+    if (this.tapNow && this.tapNow.box === undefined && this.tapNow.position === undefined && !this.tapNow.noCross) snap = { ...snap, down: new Set<PadSlotName>([...snap.down, 'CROSS']) };   // a box's click, a list's empty space, a moved list press: nothing
     const g = this.o.machine().menu?.shell ?? null;
     if (g !== null && g !== this.flushedFor) {
       this.flushedFor = g;
@@ -183,6 +212,13 @@ export class MenuInput {
       if (p instanceof SlotPopup && p.popup.answer !== tap.popupSlot) p.popup.step(this.o.parts.popupHost);
     }
     if (tap?.name && !popupShown() && ring.focused?.name !== tap.name) this.activate(tap.name);
+    // LISTBOX_ROW_TAP_ADAPTATION: the list now focused, the tapped row focused before the CROSS below; a parked list's
+    // row is not (OT.R8), as its pad is refused.
+    if (tap?.name && tap.row !== undefined && !popupShown() && ring.focused?.name === tap.name
+      && !this.host?.controlParked({ dialog: shell.currentName, control: tap.name })) {
+      const list = parts.widgets.get(tap.name);
+      if (list instanceof ListboxWidget) list.focusRow(tap.row, parts.widgetHost);
+    }
     // A parked strip's box chooses nothing (OT.R8: drawn and inert, as its pad is refused below).
     if (tap?.name && tap.box !== undefined && !popupShown() && !this.host?.controlParked({ dialog: shell.currentName, control: tap.name })) {
       const strip = parts.widgets.get(tap.name);
@@ -239,7 +275,8 @@ export class MenuInput {
 
   /** A tap at a frame point (640 x 448): `MENU_TOUCH_READING`. Answers the control it stepped to, or null. */
   tap(x: number, y: number): string | null {
-    const skb = this.softKeyboard?.tap(x, y) ?? 'none';                                  // SKB_TOUCH_READING: a keyboard up takes it
+    this.listFollow = null;                                                              // a new tap: a row held for a list's entry, dropped
+    const skb = this.softKeyboard?.tap(x, y) ?? 'none';                                 // SKB_TOUCH_READING: a keyboard up takes it
     if (skb !== 'none') { if (skb === 'key') this.tapPending = { name: null }; return null; }
     const parts = this.o.parts.current, shell = this.o.machine().shell();
     let name: string | null = null, box: number | undefined, position: number | undefined;
@@ -261,18 +298,55 @@ export class MenuInput {
       else name = controlAt(parts.dialog.design.controls, shell.screen, x, y);
     }
     const spec = name !== null && parts ? parts.widgets.specOf(name) : undefined;
-    if (spec !== undefined && !parts!.widgets.enabled(spec)) return null;               // a disabled control: lost
+    if (spec !== undefined && !parts!.widgets.enabled(spec)) {
+      // LISTBOX_ROW_TAP_ADAPTATION: a disabled list's drawn row, its entry's CROSS first; any other disabled control: lost.
+      const entry = name !== null && shell ? this.disabledListTap(parts!, shell, name, x, y) : null;
+      if (entry !== null) this.tapPending = entry;
+      return entry?.name ?? null;
+    }
     if (name === null && this.ring()?.focused?.enabled()) return null;                   // B-21: off every control, lost
-    this.tapPending = { name, box, position };
+    // LISTBOX_ROW_TAP_ADAPTATION: on a list's drawn row, that row; inside the list on no row, the step alone and no CROSS
+    // (the controller's product ruling: empty space confirms nothing); a NOSELECT or a parked list, the tap as it was.
+    const hit = name !== null && box === undefined && position === undefined && parts && shell ? listRowAt(parts, shell.screen, name, x, y) : null;
+    const parked = hit !== null && shell !== null && name !== null && !!this.host?.controlParked({ dialog: shell.currentName, control: name });
+    if (hit && hit.row !== null) this.tapPending = { name, row: hit.row };
+    else if (hit && !parked) this.tapPending = { name, noCross: true };
+    else this.tapPending = { name, box, position };
     return name;
   }
 
-  /** Browser pointer adaptation: capture only the slider that the press hit. */
+  /**
+   * Browser pointer adaptation: capture only the slider that the press hit. A press on a list's row
+   * (`LISTBOX_ROW_TAP_ADAPTATION`) is held until its release (`pointerUp`), so the row pressed is the row confirmed.
+   */
   pointerDown(x: number, y: number): string | null {
-    this.pointerUp();
+    this.pointerSlider = null;
+    this.listPress = null;                                                              // a press whose release was lost: dropped
+    const before = this.tapPending;
     const name = this.tap(x, y);
-    const shell = this.tapPending?.position !== undefined ? this.o.machine().shell() : null;
-    if (name && shell) this.pointerSlider = { name, screen: shell.screen };
+    const mine = this.tapPending !== before ? this.tapPending : undefined;
+    const row = mine?.row, follow = mine?.follow;
+    // The machine is asked only when the press needs its shell (a list's row, a slider), as before the row tap:
+    // a press that hit nothing, or a source connected before any dialog is up, reads no machine.
+    const parts = this.o.parts.current;
+    const wantsShell = (name !== null && (row !== undefined || follow !== undefined) && parts !== null) || this.tapPending?.position !== undefined;
+    const shell = wantsShell ? this.o.machine().shell() : null;
+    // LISTBOX_ROW_TAP_ADAPTATION: a disabled list's row is held to its release as an enabled list's row is -- its entry's
+    // CROSS too, so a press the page cancels presses nothing.
+    if (follow && parts && shell) {
+      this.tapPending = before;
+      this.listPress = { name: follow.list, parts, screen: shell.screen, list: follow.widget, row: follow.row, item: follow.item, top: follow.top, entry: true };
+      return name;
+    }
+    if (name !== null && row !== undefined && parts && shell) {
+      const hit = listRowAt(parts, shell.screen, name, x, y);
+      if (hit && hit.row !== null && hit.row === row) {
+        this.tapPending = before;
+        this.listPress = { name, parts, screen: shell.screen, list: hit.list, row, item: hit.list.items[row]!, top: hit.top };
+        return name;
+      }
+    }
+    if (name && shell && this.tapPending?.position !== undefined) this.pointerSlider = { name, screen: shell.screen };
     return name;
   }
 
@@ -288,7 +362,153 @@ export class MenuInput {
     if (track) this.tapPending = { name: drag.name, position: (x - track.x) / track.width };
   }
 
-  pointerUp(): void { this.pointerSlider = null; }
+  /**
+   * The pointer's release: a slider's drag ends. A list press (`LISTBOX_ROW_TAP_ADAPTATION`) is confirmed here: the row
+   * pressed still drawn where it was -- the tap, that row and CROSS; the rows moved since the press (a scroll, a rebuild)
+   * -- the pressed row focused and nothing confirmed. The dialog changed, the list disabled (but a press on a disabled
+   * list's row, below), a popup shown or the pressed row gone: lost.
+   */
+  pointerUp(): void {
+    this.pointerSlider = null;
+    const press = this.listPress;
+    this.listPress = null;
+    if (!press) return;
+    const parts = this.o.parts.current, shell = this.o.machine().shell();
+    if (parts !== press.parts || !parts || !shell || shell.screen !== press.screen || shell.popups.shown(shell.screen)) return;
+    const spec = parts.widgets.specOf(press.name);
+    if (parts.widgets.get(press.name) !== press.list || spec === undefined) return;
+    const on = parts.widgets.enabled(spec);
+    if (!on && !press.entry) return;
+    const row = press.list.items.indexOf(press.item);
+    const node = findNode(shell.screen.root, press.name);
+    if (row < 0 || !node) return;
+    const moved = row !== press.row || press.list.rowTop(row, placeOf(node).y) !== press.top;
+    if (on) { this.tapPending = moved ? { name: press.name, row, noCross: true } : { name: press.name, row }; return; }
+    // LISTBOX_ROW_TAP_ADAPTATION, a disabled list's row: still where it was pressed, its entry's CROSS now (the entry read
+    // again: the focus may have moved since the press); its rows moved, lost (no entry pressed for a row not aimed at).
+    const entry = moved ? null : this.listEntry(parts, shell, press.name);
+    if (entry !== null) this.tapPending = { name: entry, follow: { list: press.name, widget: press.list, row, item: press.item, top: press.top } };
+  }
+
+  /**
+   * `LISTBOX_ROW_TAP_ADAPTATION`, a disabled list (`MENU_TOUCH_READING`, "a disabled list's row"): the tap a point on a
+   * drawn row of the disabled list `name` makes -- its entry (`listEntry`) stepped to and CROSS, the row held for the
+   * list -- or null: the point on no drawn row (the list's empty space, a list with no rows), the list parked (OT.R8) or
+   * NOSELECT (`listRowAt`), or no control on the ring whose CROSS enables it.
+   */
+  private disabledListTap(parts: DialogParts, shell: MenuShell, name: string, x: number, y: number): MenuTap | null {
+    if (this.host?.controlParked({ dialog: shell.currentName, control: name })) return null;
+    const hit = listRowAt(parts, shell.screen, name, x, y);
+    if (hit === null || hit.row === null) return null;
+    const entry = this.listEntry(parts, shell, name);
+    return entry === null ? null : { name: entry, follow: { list: name, widget: hit.list, row: hit.row, item: hit.list.items[hit.row]!, top: hit.top } };
+  }
+
+  /**
+   * `LISTBOX_ROW_TAP_ADAPTATION`: the ring control whose CROSS the pad would press to enable the disabled list `list` --
+   * the focused control when its CROSS enables it (WATCH GAME focused: watch), else the first such control in ring order
+   * (JOIN GAME before WATCH GAME in `dlgMPBriefingRoom.rdr`'s CONTROLS) -- enabled and not parked; null for none.
+   */
+  private listEntry(parts: DialogParts, shell: MenuShell, list: string): string | null {
+    const ring = this.ring();
+    if (!ring) return null;
+    const usable = (n: string): boolean => {
+      if (n === list || this.host?.controlParked({ dialog: shell.currentName, control: n })) return false;
+      const s = parts.widgets.specOf(n);
+      return s !== undefined && parts.widgets.enabled(s) && crossEnables(parts, n, list);
+    };
+    const focused = ring.focused?.name;
+    if (focused !== undefined && usable(focused)) return focused;
+    return focusRingRecords(parts.dialog.design).find((r) => usable(r.name))?.name ?? null;
+  }
+
+  /**
+   * `LISTBOX_ROW_TAP_ADAPTATION`, a disabled list: the held row's own tap (that row focused, then CROSS) at the first read
+   * where its entry's script has enabled the list and the ring is on it, and the pad's CROSS is free to fall again (not
+   * down from the entry's own CROSS); undefined while it waits. Dropped -- nothing pressed -- when the dialog changed, a
+   * popup shows, the list was rebuilt into another widget, the row's item left the list, or
+   * `LISTBOX_ROW_TAP_ENTRY_FRAMES_ADAPTATION` frames passed.
+   */
+  private followed(f: ListFollow): MenuTap | undefined {
+    const parts = this.o.parts.current, shell = this.o.machine().shell();
+    const drop = (): undefined => { this.listFollow = null; return undefined; };
+    if (!parts || parts !== f.parts || !shell || shell.popups.shown(shell.screen) || f.frames-- <= 0) return drop();
+    const spec = parts.widgets.specOf(f.list);
+    if (parts.widgets.get(f.list) !== f.widget || spec === undefined) return drop();
+    if (!parts.widgets.enabled(spec) || this.ring()?.focused?.name !== f.list) return undefined;
+    const cross = this.pad.state('CROSS');
+    if (cross === PAD.FALLING || cross === PAD.DOWN) return undefined;
+    this.listFollow = null;
+    const row = f.widget.items.indexOf(f.item);
+    return row < 0 ? undefined : { name: f.list, row };
+  }
+
+  /**
+   * The pointer's press cancelled, not released (cand2 mend 2: `pointercancel`, a lost capture, the window's blur): a
+   * slider's drag ends as at `pointerUp`, and a list press (`LISTBOX_ROW_TAP_ADAPTATION`) is dropped -- nothing focused,
+   * no CROSS -- so only a finished click confirms a row.
+   */
+  pointerCancel(): void {
+    this.pointerSlider = null;
+    this.listPress = null;
+  }
+}
+
+/**
+ * `LISTBOX_ROW_TAP_ADAPTATION`: a list press held to its release -- the row and its item, its box's top at the press;
+ * `entry`, a disabled list's row, whose release is its entry's CROSS first.
+ */
+interface ListPress { name: string; parts: DialogParts; screen: UiScreen; list: ListboxWidget; row: number; item: ListboxItem; top: number | null; entry?: boolean }
+
+/** `LISTBOX_ROW_TAP_ADAPTATION`: a disabled list's tapped row -- the list, its widget, the row and its item, its box's top. */
+interface ListRowHeld { list: string; widget: ListboxWidget; row: number; item: ListboxItem; top: number | null }
+
+/** `LISTBOX_ROW_TAP_ADAPTATION`: a held row waiting for its list (`MenuInput.followed`): the dialog and the frames left. */
+interface ListFollow extends ListRowHeld { parts: DialogParts | null; frames: number }
+
+/**
+ * `LISTBOX_ROW_TAP_ADAPTATION`: whether control `name`'s own `BUTTON CROSS` binding (FALLING) starts an animation of the
+ * dialog's scripts that enables the list `list` -- a `ui::UI_COMMAND` (set 1, cmd 1) with no node whose function is
+ * `EnableButton` (`uiCommandFold`) and whose argument is `list`, anywhere in its sequences (an IF's branch included,
+ * as OnJoinBtnPress's is; an animation it CALLs is not followed). The command's fields as the runtime reads them
+ * (`FUN_002745a0` D:L121363-121430; `ZAnimUiCommand`): the node index +4 (u16), the function's name index +6 (u8),
+ * the argument's name index +8 (u16). A read of the dialog's own data, run nowhere.
+ */
+function crossEnables(parts: DialogParts, name: string, list: string): boolean {
+  const r = parts.dialog.design.controls.find((c) => c.name === name);
+  if (!r) return false;
+  const w = r.widget;
+  const bindings: readonly DialogBinding[] = 'button' in w ? w.button.bindings : 'bindings' in w ? w.bindings : [];
+  const enable = uiCommandFold('EnableButton');
+  return bindings.some((b) => {
+    if (b.kind !== 'button' || b.code !== DIALOG_BUTTONS.CROSS || b.state !== DIALOG_BUTTON_STATES.FALLING || b.animation === null) return false;
+    const anim = parts.dialog.scripts?.runtime.find(b.animation)?.anim;
+    if (!anim) return false;
+    return anim.sequences.some((s) => s.commands.some((c) => {
+      if (c.set !== UI_SET_RT || c.cmd !== 1 || c.bytes.length < 10) return false;
+      const node = c.bytes[4]! | (c.bytes[5]! << 8);
+      const fn = anim.names[c.bytes[6]!];
+      const arg = anim.names[c.bytes[8]! | (c.bytes[9]! << 8)];
+      return node === 0 && fn !== undefined && uiCommandFold(fn) === enable && arg === list;
+    }));
+  });
+}
+
+/**
+ * `LISTBOX_ROW_TAP_ADAPTATION`: the drawn row of the list `name` under a frame point (`ListboxWidget.rowAt`, the list at
+ * its node's place as `controlAt` takes it), with its box's top -- `row` null for a point on no row (the list's empty
+ * space); null for a control that is not a list or a NOSELECT list (no highlight drawn, so no row to aim at: the tap as
+ * it was).
+ */
+function listRowAt(parts: DialogParts, screen: UiScreen, name: string, x: number, y: number): { list: ListboxWidget; row: number | null; top: number | null } | null {
+  const list = parts.widgets.get(name);
+  if (!(list instanceof ListboxWidget) || list.noSelect) return null;
+  const node = findNode(screen.root, name);
+  if (!node) return null;
+  const p = placeOf(node);
+  if (!p.shown) return null;
+  const row = list.rowAt(x, y, p.x, p.y);
+  return { list, row, top: row === null ? null : list.rowTop(row, p.y) };
 }
 
 /**
@@ -317,7 +537,16 @@ function placeOf(node: UiNode): { x: number; y: number; sx: number; sy: number; 
  * A tap waiting for its frame: the control's name (null: CROSS alone) and, on a strip's box, that box's index; on a
  * shown popup's button, that button's slot (1 or 2).
  */
-interface MenuTap { name: string | null; box?: number; popupSlot?: 1 | 2; position?: number }
+interface MenuTap {
+  name: string | null; box?: number; popupSlot?: 1 | 2; position?: number;
+  /**
+   * `LISTBOX_ROW_TAP_ADAPTATION`: the list's row to focus before the CROSS; `noCross`, no CROSS after the step (a list's
+   * empty space, or a press whose rows moved: that row focused alone).
+   */
+  row?: number; noCross?: boolean;
+  /** `LISTBOX_ROW_TAP_ADAPTATION`: on a disabled list's row, this tap is its entry's; the row waits for the list. */
+  follow?: ListRowHeld;
+}
 
 /** Browser pointer adaptation: the drawn track and knob, including the node hierarchy's scale. */
 function sliderTrack(r: DialogRecord, screen: UiScreen) {

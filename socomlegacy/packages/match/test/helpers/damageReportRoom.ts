@@ -7,6 +7,7 @@ import type { CombatReport } from '../../../viewer/src/net/protocol';
 import { damagePoints } from '../../../viewer/src/net/damagePoints';
 import { Room, type Conn, type RoomOptions } from '../../src/room';
 import type { RoomRecorder } from '../../src/replay/recorder';
+import { originalSeating } from './originalSeating';
 
 /**
  * WM-DATA task 3 (the damage report, `DAMAGE_REPORT_ADAPTATION`; product track, an adaptation with no original): one
@@ -16,7 +17,8 @@ import type { RoomRecorder } from '../../src/replay/recorder';
  * without the report byte for byte (the round report and, WM-DATA task 3b, the respawn room's life report). The room
  * plays respawn rules (the options' default): the two deaths of 2 and the death of 3 are each followed by a life report.
  *
- * Players 1 (T), 2 (S), 3 (S), 4 (T) -- the join rule -- at fixed spots; friendly fire on, so a teammate's round lands.
+ * Players 1 (T), 2 (S), 3 (S), 4 (T) -- the original's join rule, forced (`originalSeating`; the port's own ties to the
+ * Terrorists, JOIN_TIE_SIDE_ADAPTATION) -- at fixed spots; friendly fire on, so a teammate's round lands.
  * Round 1: 1 hits his teammate 4 once; 1 hits 3 once (3 lives); 1 shoots 2 until he falls (life 1); 2 is respawned
  * where he stood and 1 shoots him until he falls again (life 2); 3 shoots 1 until one hit lands; the clock runs out.
  * Round 2 (a respawn match is one round: the next match's round 1): 1 shoots 3 until he falls; the clock runs out.
@@ -53,7 +55,21 @@ export class Client implements Conn {
     if (typeof frame === 'string') { this.frames.push(frame); this.onText?.(frame); } else this.frames.push(`bin:${Buffer.from(frame).toString('base64')}`);
   }
   close(): void { /* not used */ }
-  events(): ServerEvent[] { return this.frames.filter((f) => !f.startsWith('bin:')).map((f) => JSON.parse(f) as ServerEvent); }
+  /** The text frames' events, each damage report's lines without their `shots` (`withoutShots`): the ledger's figures. */
+  events(): ServerEvent[] { return this.rawEvents().map(withoutShots); }
+  /** The text frames' events as sent, `shots` and all (W11 task 1: `roomDamageShots.test.ts` and the exact-keys checks). */
+  rawEvents(): ServerEvent[] { return this.frames.filter((f) => !f.startsWith('bin:')).map((f) => JSON.parse(f) as ServerEvent); }
+}
+
+/**
+ * W11 task 1: a damage report with its lines' `shots` left out, any other event as it is -- so the WM-DATA tests compare
+ * the ledger's hits and health exactly; the shots themselves are `roomDamageShots.test.ts`'s and the exact-keys checks'.
+ */
+export function withoutShots(ev: ServerEvent): ServerEvent {
+  if ((ev as { type: string }).type !== 'damageReport') return ev;
+  const r = ev as DamageReport;
+  const drop = <T extends { shots?: unknown }>(line: T): Omit<T, 'shots'> => { const { shots: _, ...rest } = line; return rest; };
+  return { ...r, taken: r.taken.map(drop), dealt: r.dealt.map(drop) } as ServerEvent;
 }
 
 export type DamageReport = Extract<ServerEvent, { type: 'damageReport' }>;
@@ -91,9 +107,10 @@ export function seatedRoom(silent: boolean, opts: Partial<RoomOptions> = {}): { 
     r.reportRoundDamage = (): void => { /* silent */ };
     r.reportLifeDamage = (): void => { /* silent (WM-DATA task 3b: the respawn room's life report too) */ };
   }
+  const sides = originalSeating(AT.length);                     // the original's join rule, forced (JOIN_TIE_SIDE_ADAPTATION)
   const cs = AT.map((_, i) => {
     const c = new Client();
-    room.hello(i + 1, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${i + 1}`, map: 'MP99', session: tok(i + 1) }, `10.0.0.${i + 1}`);
+    room.hello(i + 1, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${i + 1}`, map: 'MP99', session: tok(i + 1) }, `10.0.0.${i + 1}`, { side: sides[i] });
     return c;
   });
   const watcher = new Client();

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConsoleController, type Host } from '../../src/console/grammar';
+import { ConsoleController, NEW_TAB_POINTER_WORDS, type Host } from '../../src/console/grammar';
 import { sampleAdapters } from '../../src/console/sampleAdapters';
 import { optionsHtml } from '../../src/console/render/options';
 import { createState, CATS, HOME_CATEGORY, homeItems, loadoutSideItems } from '../../src/console/state';
@@ -64,7 +64,8 @@ describe('home: the crossbar and the action list', () => {
     const t = setup();
     t.S.cat = CATS.findIndex((x) => x.id === 'options');
     t.c.press('down');
-    // Launcher is the second Settings action and opens Controller.
+    t.c.press('down');
+    // LUI-2 (LUI.R7): the Settings column lists the tabs; the sample third, Controller, opens Controller.
     t.c.press('cross');
     expect(t.S.screen).toBe('options');
     expect(t.S.opt).toEqual({ cat: t.A.options.categories().findIndex((x) => x.id === 'controller'), row: 0, zone: 'rows' });
@@ -126,7 +127,7 @@ describe('home: the crossbar and the action list', () => {
     expect(optionsHtml(S, A)).toContain('Display');
     S.screen = 'home';
     // LR-23 (LR.R22), LR-39 (LR.R32): no readout on any Home (was: `readoutHtml`'s "Ready to deploy", "On the server now").
-    expect(homeItems('online', S, A).map((x) => x.title)).toEqual(['Browse rooms', 'Server Information', 'Signed in as SPECTER']);   // LR-37 (6, 7, 9)
+    expect(homeItems('online', S, A).map((x) => x.title)).toEqual(['Browse rooms', 'Leaderboard', 'Server status', 'Signed in as SPECTER']);   // LR-37 (6, 7, 9); LATER 2047; LUI-6
     S.cat = CATS.findIndex((x) => x.id === 'online');  // LR-13: from Play online (Home's Server status comes back to Home)
     c.doAct('server');
     expect(S.screen).toBe('server');
@@ -174,13 +175,17 @@ describe('rooms: the lobby browser', () => {
     expect(S.rooms.selected).toBeNull();
   });
 
-  it('L2 / R2 cycle the filter and put focus on the first row; Circle returns to Play online', () => {
+  it('LUI-9: Triangle opens Search and filter, where L1 / R1 cycle the filter and put focus on the first row; Circle returns to Play online', () => {
     const { S, c } = toRooms();
-    c.press('r2');
+    c.press('triangle');
+    expect(S.overlay).toBe('search');
+    c.press('r1');
     expect([S.rooms.filter, S.rooms.row]).toEqual([1, 0]);
-    c.press('l2');
-    c.press('l2');
+    c.press('l1');
+    c.press('l1');
     expect(S.rooms.filter).toBe(4);                      // wraps to Open slots
+    c.press('circle');                                   // the dialog closed
+    expect(S.overlay).toBeNull();
     c.press('circle');
     expect([S.screen, S.cat]).toEqual(['home', CATS.findIndex((x) => x.id === 'online')]);
   });
@@ -236,8 +241,8 @@ describe('options: tabs, rollers and the aside', () => {
     expect(S.opt.cat).toBe(2);
     c.press('circle');
     const options = CATS.findIndex((x) => x.id === 'options');
-    // The sample's Controller tab (reached by Down) is the Launcher door, the second Settings item.
-    expect([S.screen, S.cat, S.item[options]]).toEqual(['home', options, 1]);
+    // LUI-2 (LUI.R7): back on the Settings item that opens the tab reached by Down, the sample Controller (its third).
+    expect([S.screen, S.cat, S.item[options]]).toEqual(['home', options, 2]);
   });
 
   it('left on an action row goes to the categories; Cross does the action', async () => {
@@ -493,15 +498,14 @@ describe('CX-12: L2 / R2 page a list taller than its pane', () => {
     expect(S.opt).toEqual({ cat: 1, row: 0, zone: 'cats' });
   });
 
-  it('Browse rooms keeps L2 / R2 as its filter roller, even when its table overflows', () => {
+  it('LUI-9: Browse rooms leaves L2 / R2 to the players view (LUI-12): no filter step, no page, even when its table overflows', () => {
     const { S, A, c } = paged(3);
     S.screen = 'rooms';
     S.rooms.row = 2;
     c.press('r2');
-    expect(S.rooms.filter).toBe(1);
-    expect(S.rooms.row).toBe(0);
+    expect([S.rooms.filter, S.rooms.row]).toEqual([0, 2]);
     c.press('l2');
-    expect(S.rooms.filter).toBe(0);
+    expect([S.rooms.filter, S.rooms.row]).toEqual([0, 2]);
     expect(A.rooms.filters().length).toBeGreaterThan(1);
   });
 
@@ -869,4 +873,129 @@ describe('CX-51: a click plays the cue the pad would, once', () => {
     expect(row.values?.length ?? 0).toBeGreaterThan(1);
     return row as typeof row & { values: readonly string[] };
   }
+});
+
+/**
+ * LATER 2047 (the owner, 2026-12-04: "add the leaderboard into the launcher itself as a sublink off the online tab, the
+ * second entry down"; the controller's R550 (i)): a browser adaptation with no original (product track). On the launcher
+ * page the row opens the leaderboard in the SAME tab (`Adapters['server'].openPageHere`, a plain navigation that needs no
+ * user activation, so a pad's Cross does it too, with no toast and no pointer words); over a running game (the overlay) a
+ * same-tab navigation would unload the game, so there it is the new-tab page link (`page:Leaderboard`) and its rule.
+ */
+describe('LATER 2047: Online\'s Leaderboard row', () => {
+  function onLeaderboard(mode: 'page' | 'overlay') {
+    const t = setup();
+    t.S.mode = mode;
+    const here: string[] = [];
+    const tab: string[] = [];
+    t.A.server.openPageHere = (name: string) => { here.push(name); };
+    t.A.server.openPage = (name: string) => { tab.push(name); };
+    const at = CATS.findIndex((x) => x.id === 'online');
+    t.S.cat = at;
+    t.S.item[at] = homeItems('online', t.S, t.A).findIndex((x) => x.act === 'leaderboard');
+    expect(t.S.item[at]).toBe(1);
+    return { ...t, here, tab };
+  }
+
+  it('the page: a pad\'s Cross opens the leaderboard in the same tab -- no toast, no pointer words', () => {
+    const { S, c, here, tab } = onLeaderboard('page');
+    c.padPress('cross');
+    expect(here).toEqual(['Leaderboard']);
+    expect(tab).toEqual([]);
+    expect(S.toast).toBe('');
+    expect(S.legendError).not.toBe(NEW_TAB_POINTER_WORDS);
+  });
+
+  it('the page: a key\'s Cross (Enter) and a click the same', () => {
+    const key = onLeaderboard('page');
+    key.S.input = 'pad';
+    key.c.keyGesture = true;
+    key.c.press('cross');
+    key.c.keyGesture = false;
+    expect([key.here, key.tab, key.S.toast]).toEqual([['Leaderboard'], [], '']);
+    const click = onLeaderboard('page');
+    click.S.input = 'pointer';
+    click.c.pointer('item', { i: '1' });
+    expect([click.here, click.tab, click.S.toast]).toEqual([['Leaderboard'], [], '']);
+  });
+
+  it('the overlay: never the same tab; a pad\'s Cross opens nothing and says how, a pointer opens a new tab', () => {
+    const pad = onLeaderboard('overlay');
+    pad.c.padPress('cross');
+    expect([pad.here, pad.tab]).toEqual([[], []]);
+    expect(pad.S.legendError).toBe(NEW_TAB_POINTER_WORDS);
+    expect(pad.S.toast).toBe('');
+    const ptr = onLeaderboard('overlay');
+    ptr.S.input = 'pointer';
+    ptr.c.press('cross');
+    expect([ptr.here, ptr.tab]).toEqual([[], ['Leaderboard']]);
+  });
+
+  // R554 (the controller: "A PLAYER NEVER LOSES A LOADED DISC TO A GLANCE AT THE LEADERBOARD"): on the launcher page that
+  // holds what a navigation would lose (`../../src/console/state` `pageHold`), the row is the new-tab page link, as over a
+  // game: a pointer or a key opens a new tab, a pad's Cross says how and opens nothing; the same tab never.
+  type Held = (t: ReturnType<typeof onLeaderboard>) => void;
+  const HOLDS: readonly [string, Held][] = [
+    ['an unkept disc', (t) => {
+      (t.A as { data: string }).data = 'live';
+      t.A.disc = { ...t.A.disc, state: () => 'ready', kept: () => null };
+    }],
+    ['a disc being extracted', (t) => {
+      (t.A as { data: string }).data = 'live';
+      t.A.disc = { ...t.A.disc, state: () => 'ready', kept: () => ({ bytes: 1, backend: 'opfs', whole: true }), extracting: () => true };
+    }],
+    ['a picked room', (t) => { t.S.rooms.selected = 'Bravo'; }],
+    ['a waiting invite', (t) => { t.A.invite = { waiting: () => '', attach: () => ({ check() {}, detach() {} }), pending: () => true }; }],
+    ['a disc share under way', (t) => {
+      t.A.discShare = {
+        receiver: () => ({ phase: 'waiting', code: 'ABCDEF' }), request() {}, cancel() {}, sender: () => null, approve() {}, decline() {},
+        openSend() {}, choose: () => false, onChange: () => () => {},
+      };
+    }],
+    ['a MODS import running', (t) => {
+      t.A.mods = { view: () => ({ busy: { words: 'Importing', progress: null } }) } as unknown as NonNullable<typeof t.A.mods>;
+    }],
+    // The Codex review's FAIL at e3b83af242: signed in, and the next load cannot sign the player in again (Remember me
+    // unticked, or a browser that remembers nothing) -- the session is closed at `pagehide`.
+    ['a signed-in session the next load cannot restore', (t) => {
+      t.A.session = { ...t.A.session, signedIn: () => true, restores: () => false };
+    }],
+  ];
+  for (const [what, hold] of HOLDS) {
+    it(`the page holding ${what}: never the same tab; a pad's Cross says how, a key or a pointer opens a new tab`, () => {
+      const pad = onLeaderboard('page');
+      hold(pad);
+      pad.c.padPress('cross');
+      expect([pad.here, pad.tab]).toEqual([[], []]);
+      expect(pad.S.legendError).toBe(NEW_TAB_POINTER_WORDS);
+      const key = onLeaderboard('page');
+      hold(key);
+      key.S.input = 'pad';
+      key.c.keyGesture = true;
+      key.c.press('cross');
+      key.c.keyGesture = false;
+      expect([key.here, key.tab]).toEqual([[], ['Leaderboard']]);
+      const click = onLeaderboard('page');
+      hold(click);
+      click.S.input = 'pointer';
+      click.c.pointer('item', { i: '1' });
+      expect([click.here, click.tab]).toEqual([[], ['Leaderboard']]);
+    });
+  }
+
+  it('the page holding nothing (the sample\'s disc is SAMPLE DATA, ready at every load): the same tab, as before', () => {
+    const t = onLeaderboard('page');
+    expect(t.A.disc.state()).toBe('ready');
+    t.c.padPress('cross');
+    expect([t.here, t.tab]).toEqual([['Leaderboard'], []]);
+  });
+
+  it('signed in as the persona the next load signs in again, or signed out: nothing held, the same tab, as before', () => {
+    for (const [signedIn, restores] of [[true, true], [false, false]] as const) {
+      const t = onLeaderboard('page');
+      t.A.session = { ...t.A.session, signedIn: () => signedIn, restores: () => restores };
+      t.c.padPress('cross');
+      expect([t.here, t.tab], `${signedIn} ${restores}`).toEqual([['Leaderboard'], []]);
+    }
+  });
 });

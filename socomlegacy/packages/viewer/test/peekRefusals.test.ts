@@ -66,6 +66,21 @@ describe('R4P-108: the peek is refused where r0004 refuses it (Q108-PC2)', () =>
 
   // The review's F3 (r0004 0x59c840-0x59c88c): the refusal is strict and crouched only -- so 4.5 itself is taken, and a
   // STANDING peek is taken at any depth (without this pin a later all-stances refusal would pass every case).
+  // LATER 1741 (CROUCH-RUN-RAW-STANCE; atlas-parity's W14 batch 1, the controller 2026-11-28): the side ray's crouched test
+  // reads the STANCE word (r0004 0x59c800), crouched through a crouched full-stick run whose body is drawn standing.
+  it('crouched and running at full stick in water 4.6 deep (the stance word crouched, the posture standing) the peek is refused', () => {
+    const { w, t } = onGround(4.6, 'crouch');
+    const run = { forward: 1, right: 0, boost: false };
+    for (let i = 0; i < 40; i++) w.tick(run);
+    expect(w.stance, 'the stance word').toBe('crouch');
+    expect(w.posture, 'the body in use, a crouch run').toBe('stand');
+    t.lean(1);
+    let n = 0;
+    for (let i = 0; i < 20; i++) { w.tick(run); if (t.peeking() !== 0) n++; }
+    t.lean(0);
+    expect(n).toBe(0);
+  });
+
   it('crouched in water exactly 4.5 deep the peek is taken (strict: refused only deeper)', () => {
     const { w, t } = onGround(4.5, 'crouch');
     expect(t.depth()).toBeCloseTo(4.5, 6);

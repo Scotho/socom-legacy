@@ -17,6 +17,7 @@ import { readGraphicsBackend } from './graphicsBackend';
 import { ambienceGainOf, flooredAmbienceGain, readAmbienceVolume } from './ambienceVolume';
 import { CompletedAudioBuffers } from './completedAudioBuffers';
 import { pageLightweightMatch } from './lightweightMatchOptIn';
+import { ShotBufferPool } from './shotBufferPool';
 
 /**
  * Whether this page takes the lean audio: exactly when its front end mounts the lightweight match -- LW-DEFAULT (LATER
@@ -350,8 +351,19 @@ function sameLoopChannel(a: Float32Array, b: Float32Array): boolean {
   return true;
 }
 
+/**
+ * SHOT_BUFFER_POOL_ADAPTATION: the most idle one-shot storage kept (bytes), and the silence written after a pooled sound
+ * (frames). At 24 MiB a fight whose storage in play swung between 18 and 59 MiB let go on the way down what it made
+ * again on the way up (149 buffers let go in 1,034 plays, about 140 MiB for the collector); at 48, with the finer classes,
+ * 55 in 1,380 (Chrome on a PC, MP2, 16 seats, 2026-11-20).
+ */
+const SHOT_POOL_BYTES = 48 * 1024 * 1024;
+const SHOT_POOL_GUARD = new Float32Array(16);
+
 export class WebAudioOut implements AudioOut {
   private readonly completedBuffers: CompletedAudioBuffers;
+  /** SHOT_BUFFER_POOL_ADAPTATION (`./shotBufferPool`): the one-shots' playback storage kept for the next; null, each play makes its own. */
+  private readonly shotPool: ShotBufferPool<AudioBuffer> | null;
   private readonly directMix: boolean;
   private readonly recycleDirect: boolean;
   private readonly shareLoopSend: boolean;
@@ -423,7 +435,7 @@ export class WebAudioOut implements AudioOut {
    * menus' context (one context, running since the disc page's click: no second gesture) -- with its own master, reverb
    * bus and music slot, so the match's gain, reverb and round music never touch the menus'. Absent, a context of its own.
    */
-  constructor(private readonly shared: WebAudioOut | null = null, options: { releaseLoopSamples?: boolean | (() => boolean); completedBufferBytes?: number; directMix?: boolean; recycleDirect?: boolean; shareLoopSend?: boolean; shareShotSend?: boolean } = {}) {
+  constructor(private readonly shared: WebAudioOut | null = null, options: { releaseLoopSamples?: boolean | (() => boolean); completedBufferBytes?: number; directMix?: boolean; recycleDirect?: boolean; shareLoopSend?: boolean; shareShotSend?: boolean; shotPoolBytes?: number } = {}) {
     // LIGHTWEIGHT-MATCH (a browser memory adaptation, opt-in; `./xboxPrototype/matchLoader`): a page on the Xbox pick that
     // asked for the lightweight match also takes the three storage options the private Xbox builds measured -- one-shots
     // mixed straight into their playback buffer, and identical dry/send storage shared for loops and shots. Each keeps
@@ -436,6 +448,9 @@ export class WebAudioOut implements AudioOut {
     this.shareShotSend = options.shareShotSend ?? lean;
     // Off in normal builds until whole-process memory and rendered output validate the experiment.
     this.completedBuffers = new CompletedAudioBuffers(options.completedBufferBytes ?? 0);
+    // SHOT_BUFFER_POOL_ADAPTATION: with the lightweight match (or asked for by its bytes), the one-shots' storage is reused.
+    const pool = options.shotPoolBytes ?? (lean ? SHOT_POOL_BYTES : 0);
+    this.shotPool = pool > 0 ? new ShotBufferPool<AudioBuffer>(pool) : null;
     const r = options.releaseLoopSamples ?? readGraphicsBackend() === 'xbox';
     if (typeof r === 'function') this.releaseLoopSamplesOf = r; else this.releaseLoopSamplesRead = r;
   }
@@ -571,7 +586,7 @@ export class WebAudioOut implements AudioOut {
     this.stopMusic();
     this.stopTransient();
     for (const stop of this.voices.values()) stop();
-    this.completedBuffers.clear();
+    this.completedBuffers.clear(); this.shotPool?.clear();
     this.liveStreams.clear();
     for (const bus of this.groupBuses.values()) { bus.dry.disconnect(); bus.send.disconnect(); }
     this.groupBuses.clear(); this.groupGains.clear();
@@ -704,7 +719,7 @@ export class WebAudioOut implements AudioOut {
   }
 
   /** Natural completion and explicit stop share one release, including when no ended event can be dispatched. */
-  private startVoice(node: AudioBufferSourceNode, release: () => void, when?: number, completed?: () => void): () => void {
+  private startVoice(node: AudioBufferSourceNode, release: () => void, when?: number, completed?: () => void, seconds?: number): () => void {
     let ended = false;
     const finish = (natural = false): void => {
       if (ended) return;
@@ -723,12 +738,15 @@ export class WebAudioOut implements AudioOut {
     };
     node.onended = () => finish(true);
     this.voices.set(node, stop);
-    try { if (when === undefined) node.start(); else node.start(when); }
+    // `seconds` (SHOT_BUFFER_POOL_ADAPTATION): the part of a pooled buffer that is this sound.
+    try { if (seconds !== undefined) node.start(when ?? 0, 0, seconds); else if (when === undefined) node.start(); else node.start(when); }
     catch (error) { finish(); throw error; }
     return stop;
   }
 
   play(sound: RenderedSound, group = 0, gain?: number): { stop(): void } | void {
+    const pooled = this.pooledShot(sound);
+    if (pooled) return this.playBuffer(pooled, group, false, false, gain, sound.left.length);
     const buffer = this.buffer(sound, true);
     if (!buffer) return;
     return this.playBuffer(buffer, group, true, false, gain);
@@ -777,7 +795,29 @@ export class WebAudioOut implements AudioOut {
     return summary;
   }
 
-  private playBuffer(buffer: AudioBuffer, group: number, recycle: boolean, sharedSend = false, gain?: number): { stop(): void } {
+  /**
+   * SHOT_BUFFER_POOL_ADAPTATION (`./shotBufferPool`): the sound written at the start of a buffer of its size class, an
+   * idle one when there is one. Null: no pool, an empty sound, or channels of unequal lengths (those keep `buffer`'s
+   * zero-filled tails).
+   */
+  private pooledShot(sound: RenderedSound): AudioBuffer | null {
+    const ctx = this.ctx, pool = this.shotPool, frames = sound.left.length;
+    if (!ctx || !pool || frames === 0 || sound.right.length !== frames) return null;
+    const send = sound.sendLeft && sound.sendRight && this.convolver ? 4 : 2;
+    if (send === 4 && (sound.sendLeft!.length !== frames || sound.sendRight!.length !== frames)) return null;
+    const buffer = pool.take(send, frames, sound.sampleRate, size => ctx.createBuffer(send, size, sound.sampleRate));
+    const channels = [sound.left, sound.right, sound.sendLeft, sound.sendRight];
+    // A few frames of silence after the sound: the play's length is given in seconds, and may round a frame past it.
+    const guard = Math.min(SHOT_POOL_GUARD.length, buffer.length - frames);
+    for (let c = 0; c < send; c++) {
+      buffer.copyToChannel(channels[c] as Float32Array<ArrayBuffer>, c);
+      if (guard > 0) buffer.copyToChannel(guard === SHOT_POOL_GUARD.length ? SHOT_POOL_GUARD : SHOT_POOL_GUARD.subarray(0, guard), c, frames);
+    }
+    return buffer;
+  }
+
+  /** `frames`: the buffer is the shot pool's, and the sound is its first `frames` (given back when the voice ends by itself). */
+  private playBuffer(buffer: AudioBuffer, group: number, recycle: boolean, sharedSend = false, gain?: number, frames?: number): { stop(): void } {
     const node = this.ctx!.createBufferSource();
     node.buffer = buffer;
     // LATER 1177(b) (a browser adaptation): the ambience volume's gain, one node between the source and its routing;
@@ -794,7 +834,12 @@ export class WebAudioOut implements AudioOut {
     this.transient.add(node);
     // An explicit stop is never recycled, though its ramp ends it through `ended` as a natural end would.
     let stopped = false;
-    const cut = this.startVoice(node, release, undefined, recycle ? () => { if (!stopped) this.completedBuffers.put(buffer); } : undefined);
+    // The shot pool's storage goes back when the node itself reports its end -- also a voice stopped or stolen (LATER
+    // 1218's budget steals many in a firefight), whose end comes after its ramp. One cut at once (`stopTransient`) reports
+    // no end and gives none back.
+    const cut = frames !== undefined
+      ? this.startVoice(node, release, undefined, () => { this.shotPool?.put(buffer); }, (frames + 0.5) / buffer.sampleRate)
+      : this.startVoice(node, release, undefined, recycle ? () => { if (!stopped) this.completedBuffers.put(buffer); } : undefined);
     // LATER 1218 (VOICE_STOP_RAMP_ADAPTATION, a browser adaptation): a stopped or stolen one-shot ramps to 0 over a few
     // milliseconds rather than cutting (the original zeroes the voice at once, FUN_00017604 D:L13994-13995); its end
     // then releases it as a natural end does.
@@ -1127,6 +1172,9 @@ interface Emitter { sound: string; node: string; position: [number, number, numb
  */
 export const CALLBACK_DELAY_PLACE_READING = 'asked' as const;
 
+/** LATER 2025 (2): one held slot of `GameAudio.sceneSlot` -- its voice, or null while a late start waits (the crane review's F2). */
+interface SceneSlot { handle: LoopHandle | null; name: string; position: Vec3 | null; volume: number }
+
 export class GameAudio {
   private banks: Loaded[] = [];
   private readonly lookup = new Map<string, { loaded: Loaded; index: number }>();
@@ -1236,8 +1284,8 @@ export class GameAudio {
   /** Opt-in browser storage experiment; no retained working PCM after a map teardown. */
   private readonly voiceScratch: VoiceScratch | undefined;
   /**
-   * OFF_THREAD_RENDER_ADAPTATION (`./offThreadRender`; opt-in, the lightweight match's): the one-shots rendered in a
-   * worker and played when their mix comes back. Unset (the default): every play renders at its call, as before.
+   * OFF_THREAD_RENDER_ADAPTATION (`./offThreadRender`; set on every page that mounts the match's sound, SOUND-WORKER):
+   * the one-shots rendered in a worker and played when their mix comes back. Unset: every play renders at its call.
    */
   private offThread: OffThreadRenderer | null = null;
   /** Moves with the banks: a mix asked of the last map's banks is not played. */
@@ -1313,11 +1361,110 @@ export class GameAudio {
     slide.handle.setGains(g * g * master * l, g * g * master * r);
   }
 
-  /** Research 304: level/connection teardown adaptation; never a change to volume or music. */
-  stopTransient(): void {
+  /** LATER 2025 (2): the scene programs' held voices (`sceneSlot`), by the world's slot key. */
+  private readonly sceneSlots = new Map<string, SceneSlot>();
+  /** The held slots' renders made here (a page made `inline`), kept for the map: a new map's `setData` drops them. */
+  private readonly sceneSlotRenders = new Map<string, RenderedSound>();
+
+  /**
+   * LATER 2025 (2) (the crane-sound read s4 item 5; `WorldHooks.soundSlot`): a scene program's held voice, one per slot
+   * (`FUN_0026e7c0` D:L117649-117695: one per animation instance and sound name), as `FUN_002659c0` acts on it -- MP81's
+   * `~CRANE`, three hooks, three independent voices. `start`: the slot's voice (if any) stopped, a new loop played at the
+   * command's volume (the bank's +0x14 play, D:L112458-112462) and held. `place`: the held voice moved
+   * (`FUN_00347420`, CSndInstance::SetPos, D:L244475-244486); nothing when the slot holds none (D:L112366-112367). Each
+   * frame its gains follow from the stored place as the ladder slide's and the emitters' do (`FUN_00346ea0` D:L244311-244385
+   * re-runs `FUN_00342670`'s RANGE gain, squared by 989snd's law, and the azimuth's pan); an unplaced one (`at` null: the
+   * +0x18 play) at its level, centred, as a bed's. `stop`: ended at once (`FUN_00347610` / `FUN_00347810`,
+   * D:L112489-112509; immediate when the voice's handle is ready, deferred to its next tick otherwise -- the r0004 re-read
+   * s3, not modelled; heard through the tone's release as the ladder slide's stop is, the crane review's F3). A map whose banks lack the sound plays none. The page
+   * gates the calls under the round screens as it does `sceneSound` (OBF-31); `stopTransient` stops every slot's voice and
+   * keeps the slot (R645), `dropSceneSlots` deletes them (the level's end).
+   */
+  sceneSlot(key: string, verb: 'start' | 'place' | 'stop', name: string, at: Vec3 | null, volume = 1): void {
+    const held = this.sceneSlots.get(key);
+    if (verb === 'stop') {
+      if (!held) return;
+      this.sceneSlots.delete(key);
+      // The crane review's F3: the stop is 989snd's StopSound (`FUN_00347610` -> `FUN_00340330`, D:L112489-112509), the
+      // same as the ladder slide's (research 186): the voices keyed off and heard through the tone's release, as there.
+      const h = held.handle;
+      if (h?.release) {
+        const { curve, seconds } = this.releaseOf(held.name);
+        h.release(curve, seconds);
+        this.slideTails.push({ handle: h, ends: this.now() + seconds });   // ended as the slide's tails are
+      } else h?.stop();
+      return;
+    }
+    if (verb === 'place') {
+      if (!held || !at) return;
+      held.position = [...at];
+      this.updateSceneSlot(held);                // begins a late start (SCENE_SLOT_LATE_START_ADAPTATION)
+      return;
+    }
+    if (held) { held.handle?.stop(); this.sceneSlots.delete(key); }
+    // Locked, the worker's render not in yet: held without a voice (SCENE_SLOT_LATE_START_ADAPTATION). A map whose banks
+    // lack the sound never sounds one (each frame's try finds no render).
+    const handle = this.sceneSlotsQuiet ? null : this.startLoop(name, this.sceneSlotRenders, volume);   // R620: none under a screen
+    const slot: SceneSlot = { handle, name, position: at ? [...at] as Vec3 : null, volume };
+    this.sceneSlots.set(key, slot);
+    if (handle) this.updateSceneSlot(slot);
+  }
+
+  /** A held slot's gains from the listener (`sceneSlot`): placed, as `updateSlide`'s; unplaced, its level; silent with no listener. */
+  /**
+   * R620: the round screens are up (`./matchSound`, OBF-31) -- the held slots are kept and remembered, none begins a voice
+   * until they are down (the third late start beside the audio's lock and the data's arrival, one rule: `updateSceneSlot`).
+   */
+  setSceneSlotsQuiet(quiet: boolean): void {
+    if (quiet === this.sceneSlotsQuiet) return;
+    this.sceneSlotsQuiet = quiet;
+    if (quiet) for (const slot of this.sceneSlots.values()) { slot.handle?.stop(); slot.handle = null; }
+  }
+  private sceneSlotsQuiet = false;
+
+  private updateSceneSlot(slot: SceneSlot): void {
+    if (this.sceneSlotsQuiet) return;
+    // SCENE_SLOT_LATE_START_ADAPTATION (the crane review's F2; R605): a start that found the audio locked or the worker's
+    // render not in yet is begun at the first frame or re-place that can play -- only while the game STILL holds the
+    // slot (a stop deletes it, so a loop released before then begins nothing); never a one-shot. The browser's unlock
+    // and the worker have no original, whose audio is always ready: this brings the page to the original's state, the
+    // held loop sounding, and changes no rule of when the game starts or stops it.
+    if (!slot.handle) slot.handle = this.startLoop(slot.name, this.sceneSlotRenders, slot.volume);
+    if (!slot.handle) return;
+    const master = this.loopLevel(slot.name);
+    if (!slot.position) { slot.handle.setGains(master, master); return; }
+    if (!this.listener) { slot.handle.setGains(0, 0); return; }
+    const [distance, right, forward] = this.local(slot.position);
+    const g = rangeGain(distance, this.rangeOf(slot.name));
+    const [l, r] = panGains(distance > 1e-6 ? panDegrees(right, forward) : 0);
+    slot.handle.setGains(g * g * master * l, g * g * master * r);
+  }
+
+  /**
+   * R645: the level's end -- every held slot deleted, its voice stopped (another map's data, the teardown, a match left
+   * or abandoned: `RoundAudioHost.reset(true)`). The world's own `stop` deletes one slot (`sceneSlot`).
+   */
+  dropSceneSlots(): void {
+    for (const slot of this.sceneSlots.values()) slot.handle?.stop();
+    this.sceneSlots.clear();
+  }
+
+  /** Research 304: level/connection teardown adaptation; never a change to volume or music.
+   * R645 (seat-door's fifth read; Codex): the held slots are the WORLD's -- this stops their voices and KEEPS the slots,
+   * without a handle, for the next frame to begin while the game still holds them (SCENE_SLOT_LATE_START_ADAPTATION);
+   * only the world's own `stop`, another map's data and the level's end (`dropSceneSlots`) delete one. A mid-round rejoin
+   * (NetPage.retry) and screens first seen after the world's restart (a hidden tab) then lose nothing the world holds.
+   * `keepSlotVoices` (R617 (1), the round's start, `./roundAudioHost`): their voices too stay -- the world restarted its
+   * self-starting programs' slots just before (NetPage resets the world, then starts the round's audio), and the
+   * original's stop-all is the round screens' (ROUND_SCREENS_STOP_ALL_READING), already done by then.
+   */
+  stopTransient(keepSlotVoices = false): void {
     this.transientEpoch++;
     this.slideLoop?.handle.stop();
     this.slideLoop = null;
+    if (!keepSlotVoices) {              // ROUND_SCREENS_STOP_ALL_READING: the stop-all stops every held slot's voice
+      for (const slot of this.sceneSlots.values()) { slot.handle?.stop(); slot.handle = null; }
+    }
     for (const tail of this.slideTails) tail.handle.stop();
     this.slideTails = [];
     this.out.stopTransient?.();
@@ -1357,8 +1504,15 @@ export class GameAudio {
   /** The map's sound data from the worker (`./soundData`); null silences the walk. */
   setData(data: SoundData | null): void {
     this.voiceScratch?.clear();
-    this.stopTransient();
+    // R613 (seat-door's re-review F1; SCENE_SLOT_LATE_START_ADAPTATION): the page builds its world before the map's sound
+    // data lands (main.ts, matchMount.ts), so a self-starting program's slot (MP10 / MP11's choppers) is started first.
+    // Data arriving for the first time, or the same map's again, keeps the slots the game still holds, without a voice,
+    // for the next frame to begin (R605's rule); null (the teardown) and another map's data drop them.
+    const keep = data !== null && (this.data === null || this.data.archive === data.archive);
+    if (!keep) this.dropSceneSlots();
+    this.stopTransient();                         // R645: the kept slots stay, without a voice
     this.slideRenders.clear();
+    this.sceneSlotRenders.clear();
     this.stopAmbience();
     this.data = data;
     // A new map, a new elevation: the register follows at once from where the listener stands.
@@ -1526,6 +1680,7 @@ export class GameAudio {
     this.updateEmitters();
     this.updateBedLevels();
     this.updateSlide();
+    for (const slot of this.sceneSlots.values()) this.updateSceneSlot(slot);   // LATER 2025 (2): the held slots follow
     this.updateOneShots();
     this.playOwedCallbacks();                       // LATER 1209: a callback's sound behind its WAIT
     this.out.refreshStreams?.();
@@ -2200,9 +2355,11 @@ export class GameAudio {
       return true;
     };
     const instance = live ? { volume: vol, start: t, until: t, holder } : null;
-    // OFF_THREAD_RENDER_ADAPTATION (opt-in, the lightweight match's): the place, the volume and the pan are this call's; the
-    // mix is the worker's, played when it comes -- and only then asked of the voice budget.
-    if (gain === 1 && this.offThread) {
+    // OFF_THREAD_RENDER_ADAPTATION (SOUND-WORKER, every class): the place, the volume and the pan are this call's; the
+    // mix is the worker's, played when it comes -- and only then asked of the voice budget. Not an AI voice (SOUND-WORKER
+    // review F1): the one-voice vocal queue holds each voice for the length its play reports at the call
+    // (`./matchSound` `AiVocalQueue`), which a mix still on its way does not have -- a 'voice' play is mixed here, as before.
+    if (gain === 1 && this.offThread && event !== 'voice') {
       const epoch = this.renderEpoch, transient = this.transientEpoch, bank = this.banks.indexOf(found.loaded);
       const entry = { name, event, vol, pan, seconds: 0, voices: 0 };
       if (bank >= 0 && this.offThread.render({ bank, index: found.index, vol, pan, globals, modifier: this.bankModifier(found) }, (sound) => {

@@ -100,9 +100,9 @@ requester (`Room.combat`). Chris's own reason strings were not added beside them
 | `fire-rate`, `reloading-or-empty` | `rate`, `reload or empty` |
 | `muzzle-too-far`, `muzzle-occluded`, `invalid-direction`, `cone:<v>` | `muzzle far`, `muzzle walled`, `dir`, `cone: <v>` |
 | (none in his) | `launcher`, `swapping`, `binoculars` (ours has more gates) |
-| `hand-too-far`, `hand-occluded`, `throw-speed` | `hand far`, `hand walled`, `launch` |
+| `hand-too-far`, `hand-occluded`, `throw-speed` | `hand far`, `hand untied` (the start-tie(HAND-WALLED-KEYS, 2026-11-28: was `hand walled`), `launch` |
 | `not-alive-round-over-or-no-item` | `not alive`, `unknown kind`, `none left` |
-| his claymore refusals (`speed-position-or-facing`, `placement-height`, `ground-or-line-of-sight`, `charge-limit`) | `facing`, `hand far`, `hand walled`, `moving`, `ground`, `charges down`; C4 `no c4 target` |
+| his claymore refusals (`speed-position-or-facing`, `placement-height`, `ground-or-line-of-sight`, `charge-limit`) | `facing`, `charge far`, `charge walled` (HAND-WALLED-KEYS, 2026-11-28: were `hand far`, `hand walled`), `moving`, `ground`, `charges down`; C4 `no c4 target` |
 | his Detonator refusal `not-alive-or-round-over` | `not alive`, `no claymore` (*was* also `rate`, dropped 2026-11-02 by P38-room: the original sets no `FireWait` on the Detonator's fire, research 85 §9.7.1) |
 | `beyond-maximum-range` (a refusal in his) | a **miss**, `beyond range`: the round was spent and the `shot` sent, so it was no refusal |
 | `friendly-fire-disabled` | `friendly fire` (status `rejected`; the target untouched) |

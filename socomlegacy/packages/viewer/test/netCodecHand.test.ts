@@ -27,7 +27,7 @@ const HAND_AT = 12 + 1 + 55;
 
 describe('WM-DATA-17: protocol 17 and the body\'s width', () => {
   it('the version is 17, the first whose bodies carry the hand (HAND_SINCE_PROTOCOL); the view came with 16', () => {
-    expect(PROTOCOL_VERSION).toBe(19);   // LATER 1141 (the round's `at`, research 441)
+    expect(PROTOCOL_VERSION).toBe(21);   // 21 GUARD-ANIM-SET's (PR #1033: traversal code 25, a Terrorist posed on the Guard set; no frame change); 20 LATER 1805's (library instance ids appended; no frame change); LATER 1141 (the round's `at`, research 441)
     expect(HAND_SINCE_PROTOCOL).toBe(17);
     expect(VIEW_SINCE_PROTOCOL).toBe(16);
   });

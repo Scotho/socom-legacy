@@ -176,7 +176,7 @@ describe('both pages mount the one part (OT.R43): the menu match its session\'s,
     // The optional Forge instrument contributes normal lanes before this same options application. Without the
     // loopback-only constructor port, the pad is still exactly padInput(polled); neither branch bypasses the part.
     expect(mount).toMatch(/const normalInput = o\.client\.url === 'loopback:' \? o\.normalInput : undefined;/);
-    expect(mount).toMatch(/const pad = normalInput \? mergeInput\(padInput\(polled\), agent\) : padInput\(polled\);\n\s+if \(gamePad\.crouch\) pad\.crouch = true;\n\s+if \(gamePad\.prone\) pad\.prone = true;[^\n]*\n\s+walk\.setStanceMode\(controllerStanceMode\(\)\);[^\n]*\n\s+playOptions\.apply\(fly, pad\);/);
+    expect(mount).toMatch(/const pad = normalInput \? mergeInput\(padInput\(polled\), agent\) : padInput\(polled\);\n\s+if \(gamePad\.crouch\) pad\.crouch = true;\n\s+if \(gamePad\.prone\) pad\.prone = true;[^\n]*\n\s+walk\.setStanceMode\(controllerStanceMode\(\)\);[^\n]*\n\s+walk\.setAutomaticStepUp\(controllerAutoStepUp\(\)\);[^\n]*\n\s+playOptions\.apply\(fly, pad\);/);   // AUTO-STEP-UP-SETTING: its read beside the stance mode's
     expect(mount.match(/playOptions\.apply\(fly, pad\);/g)).toHaveLength(1);
     expect(mount).not.toMatch(/applyOptions|fly\.originalHeadBob = /);   // one copy: the shared part's
   });
@@ -191,7 +191,7 @@ describe('both pages mount the one part (OT.R43): the menu match its session\'s,
     expect(main).toMatch(/const lanes: LaneParts = \{[^}]*fireModeSetting: playOptions\.fireModeSetting,/);
     // PP-5/PP-6 (OT.R67): the Prone bind in both frames, and the stance mode in the live one, before the options' apply.
     expect(main).toMatch(/const heldInput = padInput\(held\);\n\s+if \(gamePad\.crouch\) heldInput\.crouch = true;\n\s+if \(gamePad\.prone\) heldInput\.prone = true;[^\n]*\n\s+playOptions\.apply\(fly, heldInput\);/);
-    expect(main).toMatch(/const pad = padInput\(polled\);\n\s+if \(gamePad\.crouch\) pad\.crouch = true;[^\n]*\n\s+if \(gamePad\.prone\) pad\.prone = true;[^\n]*\n\s+walk\.setStanceMode\(controllerStanceMode\(\)\);[^\n]*\n\s+playOptions\.apply\(fly, pad\);/);
+    expect(main).toMatch(/const pad = padInput\(polled\);\n\s+if \(gamePad\.crouch\) pad\.crouch = true;[^\n]*\n\s+if \(gamePad\.prone\) pad\.prone = true;[^\n]*\n\s+walk\.setStanceMode\(controllerStanceMode\(\)\);[^\n]*\n\s+walk\.setAutomaticStepUp\(controllerAutoStepUp\(\)\);[^\n]*\n\s+playOptions\.apply\(fly, pad\);/);   // AUTO-STEP-UP-SETTING: its read beside the stance mode's
     expect(main).toContain('cardMessages = pageCardMessages(); cardReads.reread(pageOptions);');   // MLS.R2: applied live Options survives a map change
     expect(src('playerSettings.ts')).toContain('options = live ? playOptionsOf(live.globals, live.uiVars) : read.options();');
     expect(main).not.toMatch(/fly\.originalHeadBob = /);

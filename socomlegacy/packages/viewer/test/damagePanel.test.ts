@@ -13,6 +13,7 @@ import { textWidth } from '../src/hudFont';
 import { MESSAGE_COLOURS } from '../src/matchMessages';
 import type { DamageReport } from '../src/netPage';
 import { cutLine, SCORE_LAYOUT, scoreboardLayout } from '../src/scoreboard';
+import { parseFeatureBinds } from '../src/padExtras';
 
 /**
  * WM-13, the DAMAGE REPORT PANEL (a BROWSER ADAPTATION, product track: the original has no damage report; look 2F, the
@@ -145,9 +146,15 @@ describe('damagePanelView and the hint', () => {
     expect(damageHintText('toReport', 'pad')).toBe(`${String.fromCharCode(PAD_GLYPH.SELECT)} + ${String.fromCharCode(PAD_GLYPH.R1)}  DMG`);
   });
 
-  it('the keyboard hint names Tab and I', () => {
-    expect(damageHintText('toReport', 'keyboard')).toBe('[TAB] + [I]  DMG');
+  it('LATER 2020: the keyboard hint is built from the bound keys -- Tab and D by default', () => {
+    expect(damageHintText('toReport', 'keyboard')).toBe('[TAB] + [D]  DMG');
     expect(damageHintText('toBoard', 'keyboard')).toBe('[TAB]  SCOREBOARD');
+    const d = parseFeatureBinds(null);
+    const b = { ...d, scoreboard: [{ kind: 'key', code: 'KeyB' }, null], damageReport: [null, { kind: 'key', code: 'KeyG' }] } as const;
+    expect(damageHintText('toReport', 'keyboard', undefined, b)).toBe('[B] + [G]  DMG');
+    expect(damageHintText('toBoard', 'keyboard', undefined, b)).toBe('[B]  SCOREBOARD');
+    // the report's key unbound (D yielded or cleared): Tab + I, the inventory's key, which keeps working
+    expect(damageHintText('toReport', 'keyboard', undefined, { ...d, damageReport: [null, null] })).toBe('[TAB] + [I]  DMG');
   });
 });
 
@@ -302,7 +309,7 @@ describe("damagePanelFrame and damagePanelKey: a page's one call", () => {
     expect(out.inventory).toBe(false);
     expect(input.inventory, "the caller's input left whole").toBe(true);
     expect([...down]).toEqual(['Select']);
-    expect(hud.set.at(-1)).toEqual({ report: damagePanelRows(report()), hint: damageHintText('toBoard', 'pad') });
+    expect(hud.set.at(-1)).toEqual({ report: damagePanelRows(report(), 0), hint: damageHintText('toBoard', 'pad') });
   });
 
   it("without SELECT, or in a live round, the input and the buttons are today's and the HUD has no panel", () => {
@@ -318,7 +325,30 @@ describe("damagePanelFrame and damagePanelKey: a page's one call", () => {
   it('SELECT alone in the window: the board, with the hint to the panel', () => {
     const hud = hudSpy();
     damagePanelFrame(hud, page('round'), new Set(), { ...noInput(), scoreboard: true }, false, 'keyboard');
-    expect(hud.set.at(-1)).toEqual({ report: null, hint: '[TAB] + [I]  DMG' });
+    expect(hud.set.at(-1)).toEqual({ report: null, hint: '[TAB] + [D]  DMG' });   // LATER 2020: the bound keys
+  });
+  it('LATER 2020: Tab + D -- the damage report key\'s press with the board held in the window flips to the panel and back; D alone, or in a live round, does nothing', () => {
+    const hud = hudSpy();
+    const frame = (select: boolean, report: boolean, kind: DamageWindowKind | null = 'round') => damagePanelFrame(hud, page(kind), new Set(), noInput(), { select, report }, 'keyboard');
+    frame(false, true);
+    expect(hud.set.at(-1)).toBeNull();                                   // D alone: no board, no panel
+    frame(false, false);
+    frame(true, false);
+    expect(hud.set.at(-1)).toMatchObject({ report: null });              // the board
+    frame(true, true);
+    expect(hud.set.at(-1)).toMatchObject({ hint: '[TAB]  SCOREBOARD' }); // D pressed: the panel
+    expect((hud.set.at(-1) as { report: unknown }).report).not.toBeNull();
+    frame(true, true);
+    expect(hud.set.at(-1)).toMatchObject({ hint: '[TAB]  SCOREBOARD' }); // held: a press once
+    frame(true, false);
+    frame(true, true);
+    expect(hud.set.at(-1)).toMatchObject({ report: null });              // again: back to the board
+    frame(true, false);
+    const live = hudSpy();
+    damagePanelFrame(live, page(null), new Set(), noInput(), { select: true, report: true }, 'keyboard');
+    expect(live.set.at(-1)).toBeNull();                                  // a live round: today's
+    const input = { ...noInput(), inventory: true };
+    expect(damagePanelFrame(hudSpy(), page(null), new Set(), input, { select: true, report: true }, 'keyboard')).toBe(input);
   });
 
   it('a round screen up: nothing', () => {
@@ -350,7 +380,7 @@ describe("DAMAGE_WINDOW_STAGE_ADAPTATION: the capture spec's stand-in window (a 
     expect(set.at(-1)).toEqual({ report: null, hint: damageHintText('toReport', 'pad') });
     expect(damagePanelKey(hud, null, 'KeyI', true, true)).toBe(true);
     damagePanelFrame(hud, null, new Set(), { ...noInput(), scoreboard: true }, false, 'pad');
-    expect(set.at(-1)).toEqual({ report: damagePanelRows(report()), hint: damageHintText('toBoard', 'pad') });
+    expect(set.at(-1)).toEqual({ report: damagePanelRows(report(), 0), hint: damageHintText('toBoard', 'pad') });
     stageDamageWindow(undefined);
     damagePanelKey(hud, null, 'KeyI', false, true);
     damagePanelFrame(hud, null, new Set(), { ...noInput(), scoreboard: true }, false, 'pad');

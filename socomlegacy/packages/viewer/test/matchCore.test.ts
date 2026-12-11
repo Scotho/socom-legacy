@@ -79,14 +79,24 @@ describe('mapFog and liftFog: the map\'s fog, and the fog on the scene and behin
     expect(mapFog(fog, map({ camera } as unknown as Partial<LoadedMap>))).toBe(true);
     expect(fog).toEqual({ ...before, enabled: false, near: 5, far: 50, color: [1, 2, 3], altitude: { top: 9, bottom: 3 } });
   });
-  it('the lens times the colour, times the brighten, capped; the clear colour the default fog\'s while fog is off', () => {
+  it('the colour times the brighten, capped, with no lens (MP62-LENS-FOG fold 3: the store holds any tint); opted in (the match page), the clear the same colour whatever the enable (fold 3b, X-D9; research 456 s6)', () => {
+    // The clear colour is fed from the camera's store with no fog-enable test: RenderWorld (r4 FUN_00357370) sends the same three
+    // words to FOGCOL (D4:L257936-257944) and to FUN_003d28b0 (D4:L257945), which packs them into zvid_clearColor (0x004a7c04,
+    // D4:L330567-330572; set to the clear packet's RGBAQ word, D4:L330883).
     const scene = new Scene(), clears: number[][] = [];
     const fog: FogSettings = { enabled: false, ...fogForExtent(1200), color: [100, 200, 50], altitude: null };
-    liftFog(scene, fog, DEFAULT_LIGHTING, [2, 1, 1, 1], (rgb) => clears.push(rgb));
-    const gain = clears[0]![1]! / ELF_DEFAULT_FOGCOL[1]!;
-    expect(clears[0]).toEqual([Math.min(255, ELF_DEFAULT_FOGCOL[0]! * 2 * gain), ELF_DEFAULT_FOGCOL[1]! * gain, ELF_DEFAULT_FOGCOL[2]! * gain]);
-    liftFog(scene, { ...fog, enabled: true }, DEFAULT_LIGHTING, null, (rgb) => clears.push(rgb));
+    expect(liftFog.length).toBe(4);   // scene, fog, lighting, setClearColor (followsFog optional): no lens parameter
+    liftFog(scene, { ...fog, color: [1, 1, 1] }, DEFAULT_LIGHTING, (rgb) => clears.push(rgb), true);   // the gain, opted in (the fog is off)
+    const gain = clears[0]![0]!;
+    liftFog(scene, fog, DEFAULT_LIGHTING, (rgb) => clears.push(rgb), true);
     expect(clears[1]).toEqual([100 * gain, Math.min(255, 200 * gain), 50 * gain]);
+    expect(clears[1]).not.toEqual([ELF_DEFAULT_FOGCOL[0]! * gain, ELF_DEFAULT_FOGCOL[1]! * gain, ELF_DEFAULT_FOGCOL[2]! * gain]);
+    liftFog(scene, { ...fog, enabled: true }, DEFAULT_LIGHTING, (rgb) => clears.push(rgb));
+    expect(clears[2]).toEqual(clears[1]);
+    // CHANGED at the merge with the clear colour (research 456 s6; the landed ruling R542 (1), LATER 2053): not opted in
+    // (the test room, the Forge) a fog-off clear is grey 100 lifted, not the store's colour.
+    liftFog(scene, fog, DEFAULT_LIGHTING, (rgb) => clears.push(rgb));
+    expect(clears[3]).toEqual([ELF_DEFAULT_FOGCOL[0]! * gain, ELF_DEFAULT_FOGCOL[1]! * gain, ELF_DEFAULT_FOGCOL[2]! * gain]);
   });
 });
 

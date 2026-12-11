@@ -4,12 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CardSlots } from '@s2u/card';
 import type { ValveEntry } from '@s2u/ui';
 import { bootConsole, type ConsolePage } from '../../../src/console/app';
-import { liveOptions, type LiveOptions, AMBIENCE_VOLUME_ROW, CONSOLE_KEYS, DETAIL_DISTANCE_ROW, DEVICE_DETECTED_ROW, DEVICE_MEMORY_ROW, DEVICE_NOT_RIGHT_ROW, CLAN_TAGS_ROW, LIGHTWEIGHT_MATCH_ROW, NAME_TAGS_ROW, JOIN_LEAVE_LINE_ROW, PERF_LINE_COPIED_MS_ADAPTATION, PERF_LINE_ROW, RANGE_READOUT_ROW, RENDER_SCALE_ROW, SHADOWS_ROW, SHOW_FPS_ROW, VIDEO_PICTURE_ROW, VIDEO_PRESET_ROW, VIDEO_RESTORE_ROW, VIDEO_ROW_IDS, VIDEO_SHAPE_ROW } from '../../../src/console/adapters/options';
+import { liveOptions, type LiveOptions, AMBIENCE_VOLUME_ROW, CONSOLE_KEYS, CROSSHAIR_COLOUR_ROW, DETAIL_DISTANCE_ROW, DEVICE_DETECTED_ROW, DEVICE_MEMORY_ROW, DEVICE_NOT_RIGHT_ROW, CLAN_TAGS_ROW, LIGHTWEIGHT_MATCH_ROW, NAME_TAGS_ROW, JOIN_LEAVE_LINE_ROW, PROFANITY_FILTER_ROW, PERF_LINE_COPIED_MS_ADAPTATION, PERF_LINE_ROW, RANGE_READOUT_ROW, RENDER_SCALE_ROW, SHADOWS_ROW, SHOW_FPS_ROW, VIDEO_PICTURE_ROW, VIDEO_PRESET_ROW, VIDEO_RESTORE_ROW, VIDEO_ROW_IDS, VIDEO_SHAPE_ROW } from '../../../src/console/adapters/options';
 import { MODS_LINK_ROW, TEXTURE_PACK_ROW, TEXTURES_SECTION } from '../../../src/console/texturePackSetting';
 import { NAME_TAGS_KEY } from '../../../src/nameTags';
 import { CLAN_TAGS_KEY } from '../../../src/clanTagOption';
 import { AMBIENCE_VOLUME_KEY } from '../../../src/ambienceVolume';
 import { RANGE_READOUT_KEY } from '../../../src/rangeReadout';
+import { PROFANITY_FILTER_KEY, PROFANITY_LIST_ATTRIBUTION } from '../../../src/profanityFilter';
 import { JOIN_LEAVE_LINE_KEY } from '../../../src/joinLeaveLine';
 import { FPS_SHOWN_KEY } from '../../../src/matchFps';
 import { PRESET_VALUES, VIDEO_SCHEMA, videoSettingsKeeperV2, type VideoSettingsV2 } from '../../../src/videoSettings';
@@ -94,7 +95,7 @@ describe('B61 F3, part 2: Options > Mobile shows only where touch exists', () =>
 
   it('no touch (a fine pointer, no touch points; or no matchMedia at all): no Mobile category, no Touch layout row', () => {
     media(false); touchPoints(0);
-    expect(ids()).toEqual(['display', 'app', 'appearance', 'audio', 'controller', 'communication', 'account']);   // LR-5: Appearance
+    expect(ids()).toEqual(['controller', 'video', 'hud', 'audio', 'voice', 'launcher', 'system']);   // LUI-2: the rail
     window.matchMedia = undefined as unknown as typeof window.matchMedia;
     expect(ids()).not.toContain('mobile');
   });
@@ -117,17 +118,18 @@ describe('B61 F3, part 2: Options > Mobile shows only where touch exists', () =>
 describe('the options adapter: the real set', () => {
   it('mobile options alongside the existing categories, without unsupported proposals', () => {
     const { options } = boot();
-    expect(options.categories().map((c) => c.label)).toEqual(['Display', 'App', 'Appearance', 'Audio', 'Controller', 'Mobile', 'Communication', 'Account']);
+    expect(options.categories().map((c) => c.label)).toEqual(['Controller', 'Video', 'HUD', 'Audio', 'Voice & chat', 'Launcher', 'System', 'Mobile']);   // LUI-2: the rail
     expect(options.categories().find((c) => c.id === 'mobile')?.rows).toEqual([
       expect.objectContaining({ id: 'mobile-layout', label: 'Touch layout', action: 'Edit layout' }),
+      expect.objectContaining({ id: 'touch-controls', label: 'Touch controls', values: ['Auto', 'Hidden'], def: 0 }),
     ]);
     const labels = options.categories().flatMap((c) => c.rows.map((r) => r.label));
     for (const gone of ['Internal resolution', 'Aspect ratio', 'Frame rate', 'Picture smoothing', 'Show ping in rooms', 'Connection test', 'Master volume']) {
       expect(labels).not.toContain(gone);
     }
-    expect(options.categories().find((c) => c.id === 'audio')!.rows.map((r) => r.label)).toEqual(['Music volume', 'Sound volume', 'Dialog volume', 'Headset volume', 'Sound mode', 'Ambience volume']);   // LATER 1177(b): the browser's ambience volume last
-    // CX-52's two rows (B114), moved to Appearance by LR-5 with their keys (`../appearance.test.ts`).
-    expect(options.categories().find((c) => c.id === 'appearance')!.rows.map((r) => r.label).slice(-4)).toEqual(['Launcher sounds', 'Launcher sound volume', 'Interface size', 'Scanline overlay']);   // LR-13: the two from App after them
+    // LUI-2: the card's sound rows, the ambience volume (LATER 1177(b)), then the launcher's own sounds (CX-52); Headset volume on Voice and chat.
+    expect(options.categories().find((c) => c.id === 'audio')!.rows.map((r) => r.label)).toEqual(['Music volume', 'Sound volume', 'Dialog volume', 'Sound mode', 'Ambience volume', 'Launcher sounds', 'Launcher sound volume']);
+    expect(options.categories().find((c) => c.id === 'launcher')!.rows.map((r) => r.label).slice(-3)).toEqual(['Interface size', 'Scanline overlay', 'Skip menu']);   // LR-13: the two from App; LUI-2: Skip menu after them
   });
 
   it('a tuner the card lacks shows the code\'s default; a step of 2% writes it to the card', () => {
@@ -148,7 +150,8 @@ describe('the options adapter: the real set', () => {
     open(out.ctl, 'display');
     const headBob = (): [string, string] => rollers().find(([l]) => l === 'Head bob')!;
     expect(headBob()).toEqual(['Head bob', 'Needs disc']);
-    out.ctl.S.opt.row = 1;
+    const headBobRow = (): number => rollers().findIndex(([l]) => l === 'Head bob');   // LATER 1899: Saturation sits after BRIGHTNESS
+    out.ctl.S.opt.row = headBobRow();
     out.ctl.press('right');
     expect(out.store.valve('BOBBING_1ST_PERSON')).toBeUndefined();
     page!.dispose();
@@ -157,7 +160,7 @@ describe('the options adapter: the real set', () => {
     await flush();
     open(inn.ctl, 'display');
     expect(headBob()).toEqual(['Head bob', 'On']);
-    inn.ctl.S.opt.row = 1;
+    inn.ctl.S.opt.row = headBobRow();
     inn.ctl.press('left');
     expect(inn.store.valve('BOBBING_1ST_PERSON')).toBe(0);
     inn.launcher.set('empty');                            // what the card now holds stays editable without the disc
@@ -230,9 +233,9 @@ describe('the options adapter: the real set', () => {
   // `../remap.test.ts`) and the adapter's own action says nothing. Never the setup page (the CX-9b review, medium 1).
   it('the browser\'s: Use microphone in game writes the setup page\'s key; Button mapping is the console\'s own screen', async () => {
     const { ctl, options } = boot();
-    open(ctl, 'communication');
-    expect(rollers().map(([l]) => l)).toEqual(['External whispers', 'Use microphone in game', 'Microphone', 'Streamer mode']);   // STREAMER-P1: the master row last
-    ctl.S.opt.row = 1;
+    open(ctl, 'voice');   // LUI-2: Voice and chat (was Communication)
+    expect(rollers().map(([l]) => l)).toEqual(['Use microphone in game', 'Microphone', 'Headset volume', 'External whispers', 'Profanity filter', 'Streamer mode']);   // PSR-6: the filter after the microphone; STREAMER-P1: the master row last
+    ctl.S.opt.row = 0;
     ctl.press('left');
     expect(localStorage.getItem('s2u.startup.v1.mic.enabled')).toBe('off');
     open(ctl, 'controller');
@@ -246,7 +249,8 @@ describe('the options adapter: the real set', () => {
     ctl.press('cross');
     await flush();
     expect(ctl.S.toast).toBe('');                        // no remap adapter in this boot: the row's action is the adapter's, silent
-    expect(rollers().find(([l]) => l === 'Pad dead zone (this browser)')![1]).toBe('Connect a controller');   // SS-1 D2: named apart from the card's Dead zone
+    // SS-1 D2: named apart from the card's Dead zone; LATER 1962: a row per stick, each locked without a controller
+    for (const label of ['Left stick dead zone (this browser)', 'Right stick dead zone (this browser)']) expect(rollers().find(([l]) => l === label)![1], label).toBe('Connect a controller');
   });
 
   // STM-1 (STM.R1, the owner, 2026-10-30, reversing OBF-11): the Stance mode row is offered again, COMBINED / SEPARATE,
@@ -266,10 +270,12 @@ describe('the options adapter: the real set', () => {
 
   it('Account: Remember me is chosen on the sign-in (OT.R61); Sign out needs a sign-in; (DX-3) Delete the kept disc, nothing kept', () => {
     const { ctl } = boot();
-    open(ctl, 'account');
-    expect(rollers()).toEqual([['Remember me on this browser', 'Chosen on the sign-in'], ['Sign out', 'Sign in to change']]);
+    open(ctl, 'system');   // LUI-2: the account's two rows are System's
+    const account = rollers().filter(([l]) => l === 'Remember me on this browser' || l === 'Sign out');
+    expect(account).toEqual([['Remember me on this browser', 'Chosen on the sign-in'], ['Sign out', 'Sign in to change']]);
+    ctl.S.opt.row = rollers().findIndex(([l]) => l === 'Remember me on this browser');
     ctl.press('right');
-    expect(rollers()[0]![1]).toBe('Chosen on the sign-in');
+    expect(rollers().find(([l]) => l === 'Remember me on this browser')![1]).toBe('Chosen on the sign-in');
   });
 
   it('a card that cannot be read locks the card\'s rows in its words', () => {
@@ -290,19 +296,19 @@ describe('the options adapter: the real set', () => {
  * write. A browser adaptation with no original (OT.R28).
  */
 describe('CX-23: a tuner off the 2 % grid', () => {
-  const HEADSET = 3;                                                    // Audio: Music, Sound, Dialog, Headset, Sound mode
+  const HEADSET = 2;                                                    // LUI-2: Voice and chat -- Use microphone in game, Microphone, Headset
   const headset = (): string => rollers()[HEADSET]![1];
 
   it('the headset\'s 0.75 (the code\'s default) reads 75 %', () => {
     const { ctl, store } = boot();
-    open(ctl, 'audio');
+    open(ctl, 'voice');
     expect(store.tuner('HEADSET_CONTROLLER')).toBeUndefined();
     expect(headset()).toBe('75%');
   });
 
   it('Right writes 0.77 and Left 0.73, as the card stores them; the row reads each', () => {
     const { ctl, store } = boot();
-    open(ctl, 'audio');
+    open(ctl, 'voice');
     ctl.S.opt.row = HEADSET;
     ctl.press('right');
     expect(store.tuner('HEADSET_CONTROLLER')).toBe(Math.fround(0.77));
@@ -345,7 +351,7 @@ describe('CX-23: a tuner off the 2 % grid', () => {
   it('the bounds hold: clamped at 1 and at 0', () => {
     const { ctl, store } = boot();
     store.setTuner('HEADSET_CONTROLLER', Math.fround(0.99));
-    open(ctl, 'audio');
+    open(ctl, 'voice');
     ctl.S.opt.row = HEADSET;
     page!.render();
     expect(headset()).toBe('99%');
@@ -378,7 +384,7 @@ describe('PWA-6: Options > App > Install app opens a dialog; a pad press does no
     setInstallPromptForTest(prompt, true);
     const { ctl, options } = boot({ install: 'chromium' });
     expect(options.categories().flatMap((c) => c.rows).some((r) => r.id === 'install-app')).toBe(true);
-    open(ctl, 'app'); ctl.press('cross');
+    open(ctl, 'system'); ctl.press('cross');
     expect(ctl.S.overlay).toBe('install');
     expect(prompt).not.toHaveBeenCalled();
     const dialog = document.querySelector('[data-key="install"]')!;
@@ -400,11 +406,11 @@ describe('PWA-6: Options > App > Install app opens a dialog; a pad press does no
 describe('Display: Detail distance (PF.R60, a browser adaptation)', () => {
   it('reads 2.0× by default, steps by 0.1 into the one page key, resets to 2.0×, and clamps at 1.0× and 4.0×', () => {
     const { ctl, options } = boot();
-    const row = options.categories().find((c) => c.id === 'display')!.rows.find((r) => r.id === DETAIL_DISTANCE_ROW)!;
+    const row = options.categories().find((c) => c.id === 'video')!.rows.find((r) => r.id === DETAIL_DISTANCE_ROW)!;
     expect(row).toMatchObject({ label: 'Detail distance', def: 10 });
     expect(row.values).toHaveLength(31);
     expect(row.locked).toBeUndefined();
-    open(ctl, 'display');
+    open(ctl, 'video');   // LUI-2: Video (was Display)
     expect(rollers().find(([l]) => l === 'Detail distance')).toEqual(['Detail distance', '2.0×']);
     options.step!(DETAIL_DISTANCE_ROW, 1);
     expect([options.value(DETAIL_DISTANCE_ROW), localStorage.getItem(DETAIL_DISTANCE_KEY)]).toEqual([11, '2.1']);
@@ -422,7 +428,7 @@ describe('Display: Detail distance (PF.R60, a browser adaptation)', () => {
     localStorage.setItem(PICTURE_KEY, 'ps2');
     localStorage.setItem(DETAIL_DISTANCE_KEY, '3');
     const { options } = boot();
-    const row = options.categories().find((c) => c.id === 'display')!.rows.find((r) => r.id === DETAIL_DISTANCE_ROW)!;
+    const row = options.categories().find((c) => c.id === 'video')!.rows.find((r) => r.id === DETAIL_DISTANCE_ROW)!;
     expect(row.locked).toBe('PS2 picture: original');
     options.step!(DETAIL_DISTANCE_ROW, 1);
     expect(localStorage.getItem(DETAIL_DISTANCE_KEY)).toBe('3');
@@ -431,7 +437,7 @@ describe('Display: Detail distance (PF.R60, a browser adaptation)', () => {
 
 
 describe('Display: Graphics (VS-2: the schema\'s renderer row, through the video keeper; VS.R4)', () => {
-  const rowOf = (options: ReturnType<typeof boot>['options']) => options.categories().find(c => c.id === 'display')!.rows.find(r => r.id === 'graphics-backend')!;
+  const rowOf = (options: ReturnType<typeof boot>['options']) => options.categories().find(c => c.id === 'video')!.rows.find(r => r.id === 'graphics-backend')!;
   it('Automatic / WebGL2 / WebGPU, Automatic by default; a choice saves through the keeper, which an observer (a prepared match) hears', () => {
     const { options } = boot();
     const row = rowOf(options);
@@ -462,15 +468,15 @@ describe('Display: Graphics (VS-2: the schema\'s renderer row, through the video
   });
   it('a saved Xbox pick reads Automatic and is never cleared by the row\'s reset; "Not right?" under Detected clears it (VS-7 F5)', async () => {
     const { options } = boot();
-    expect(options.categories().find(c => c.id === 'display')!.rows.map((r) => r.id)).not.toContain(DEVICE_NOT_RIGHT_ROW);
+    expect(options.categories().find(c => c.id === 'system')!.rows.map((r) => r.id)).not.toContain(DEVICE_NOT_RIGHT_ROW);
     localStorage.setItem(GRAPHICS_BACKEND_KEY, 'xbox');
     options.reset('graphics-backend');
     expect(localStorage.getItem(GRAPHICS_BACKEND_KEY)).toBe('xbox');
-    const ids = options.categories().find(c => c.id === 'display')!.rows.map((r) => r.id);
+    const ids = options.categories().find(c => c.id === 'system')!.rows.map((r) => r.id);
     expect(ids.indexOf(DEVICE_NOT_RIGHT_ROW)).toBe(ids.indexOf(DEVICE_DETECTED_ROW) + 1);
     expect(await options.action(DEVICE_NOT_RIGHT_ROW)).toMatch(/Automatic/);
     expect(localStorage.getItem(GRAPHICS_BACKEND_KEY)).toBe('auto');
-    expect(options.categories().find(c => c.id === 'display')!.rows.map((r) => r.id)).not.toContain(DEVICE_NOT_RIGHT_ROW);
+    expect(options.categories().find(c => c.id === 'system')!.rows.map((r) => r.id)).not.toContain(DEVICE_NOT_RIGHT_ROW);
   });
   // WG-7 (W5; WEBGPU-DEFAULT, MEGA.R8): after a WebGPU error demoted Automatic, the WebGL2 value says why (the VS-2 row's
   // own words); a choice made here, even the value held, clears it.
@@ -478,7 +484,7 @@ describe('Display: Graphics (VS-2: the schema\'s renderer row, through the video
     localStorage.setItem(GRAPHICS_BACKEND_KEY, 'webgl2');
     localStorage.setItem(GRAPHICS_DEMOTED_KEY, 'WebGPU device lost at 03:30:43Z');
     const { options } = boot();
-    const row = (): { values?: readonly string[] } => options.categories().find(c => c.id === 'display')!.rows.find(r => r.id === 'graphics-backend')!;
+    const row = (): { values?: readonly string[] } => options.categories().find(c => c.id === 'video')!.rows.find(r => r.id === 'graphics-backend')!;
     expect(row().values).toEqual(['Automatic', 'WebGL2 (set after a WebGPU error)', 'WebGPU']);
     expect(options.value('graphics-backend')).toBe(1);
     options.set('graphics-backend', 1);
@@ -489,7 +495,7 @@ describe('Display: Graphics (VS-2: the schema\'s renderer row, through the video
   // Review F1 (2026-11-09): a named preset or Restore defaults moves the saved Graphics mode off WebGL2 through the
   // keeper; the reason goes with it, so a later WebGL2 pick of the player's own reads plain "WebGL2".
   it('a preset or Restore defaults after a demotion forgets the reason: a later WebGL2 pick reads plain WebGL2 (review F1)', async () => {
-    const row = (o: ReturnType<typeof boot>['options']): { values?: readonly string[] } => o.categories().find(c => c.id === 'display')!.rows.find(r => r.id === 'graphics-backend')!;
+    const row = (o: ReturnType<typeof boot>['options']): { values?: readonly string[] } => o.categories().find(c => c.id === 'video')!.rows.find(r => r.id === 'graphics-backend')!;
     for (const leave of ['preset', 'restore'] as const) {
       localStorage.clear();
       localStorage.setItem(GRAPHICS_BACKEND_KEY, 'webgl2');
@@ -530,7 +536,7 @@ describe('Display: Graphics (VS-2: the schema\'s renderer row, through the video
 // B206 ML-6 (plan 2026-11-06-mods-loader, ML.R11, R12; OT.R110): the HD (GoE SouL) value is removed with the picture and
 // HD-HOLD -- the row offers Modern and PS2, and the HD pack is chosen in Home > Experiments > Mods.
 describe('Display: Sharpness, the picture (OT.R79, a browser adaptation)', () => {
-  const videoRow = (options: ReturnType<typeof boot>['options']) => options.categories().find((c) => c.id === 'display')!.rows.find((r) => r.id === VIDEO_PICTURE_ROW)!;
+  const videoRow = (options: ReturnType<typeof boot>['options']) => options.categories().find((c) => c.id === 'video')!.rows.find((r) => r.id === VIDEO_PICTURE_ROW)!;
   it('offers Modern and PS2 (ML-6: no HD value), Modern by default; the about names no HD picture', () => {
     const { options } = boot();
     const row = videoRow(options);
@@ -560,14 +566,14 @@ describe('Display: Sharpness, the picture (OT.R79, a browser adaptation)', () =>
     expect(options.value(VIDEO_PICTURE_ROW)).toBe(0);
     pagePicture().set('ps2');
     expect(options.value(VIDEO_PICTURE_ROW)).toBe(1);
-    const detail = options.categories().find((c) => c.id === 'display')!.rows.find((r) => r.id === DETAIL_DISTANCE_ROW)!;
+    const detail = options.categories().find((c) => c.id === 'video')!.rows.find((r) => r.id === DETAIL_DISTANCE_ROW)!;
     expect(detail.locked).toBe('PS2 picture: original');
     options.set(VIDEO_PICTURE_ROW, 0);
-    expect(options.categories().find((c) => c.id === 'display')!.rows.find((r) => r.id === DETAIL_DISTANCE_ROW)!.locked).toBeUndefined();
+    expect(options.categories().find((c) => c.id === 'video')!.rows.find((r) => r.id === DETAIL_DISTANCE_ROW)!.locked).toBeUndefined();
   });
   it('review F2: where no match follows the picture (the overlay over the forge, the launch sheet) the row is not offered', async () => {
     const off = liveOptions(() => {}, { signedIn: () => false, pads: () => [], videoPicture: false });
-    expect(off.categories().find((c) => c.id === 'display')!.rows.map((r) => r.id)).not.toContain(VIDEO_PICTURE_ROW);
+    expect(off.categories().find((c) => c.id === 'video')!.rows.map((r) => r.id)).not.toContain(VIDEO_PICTURE_ROW);
     off.dispose();
     const { videoPictureFollows, OVERLAY_PAGE_KINDS } = await import('../../../src/modern/overlay/page');
     expect(OVERLAY_PAGE_KINDS.filter(videoPictureFollows)).toEqual(['console', 'front-end', 'disc', 'viewer']);   // RB-16: the test room follows it too
@@ -592,7 +598,7 @@ describe('Display: Sharpness, the picture (OT.R79, a browser adaptation)', () =>
 // (`../../../src/shape` `pageShape`, the match follows it live); locked at 4:3 under PS2 pixels; the ceiling row's values
 // say the size drawn for the shape and this window.
 describe('Display: Shape (VIDEO-SHAPE, a browser adaptation)', () => {
-  const display = (options: ReturnType<typeof boot>['options']) => options.categories().find((c) => c.id === 'display')!.rows;
+  const display = (options: ReturnType<typeof boot>['options']) => options.categories().find((c) => c.id === 'video')!.rows;
   const shapeRow = (options: ReturnType<typeof boot>['options']) => display(options).find((r) => r.id === VIDEO_SHAPE_ROW)!;
   beforeEach(() => { localStorage.clear(); pageShape().get(); });
   afterEach(() => { vi.restoreAllMocks(); localStorage.clear(); pageShape().get(); });
@@ -642,7 +648,7 @@ describe('Display: Shape (VIDEO-SHAPE, a browser adaptation)', () => {
     expect(options.value(VIDEO_SHAPE_ROW)).toBe(2);
   });
 
-  it('the ceiling row\'s values say the size drawn for the shape and this window ("1440p (1920 x 1440)")', () => {
+  it('the ceiling row\'s values say the size drawn for the shape and this window ("Up to 1440p (drawing 1920 x 1440)", LUI-5)', () => {
     const { options } = boot();
     vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(2560);
     vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(1440);
@@ -650,11 +656,11 @@ describe('Display: Shape (VIDEO-SHAPE, a browser adaptation)', () => {
     Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 1 });
     try {
       const ceiling = () => display(options).find((r) => r.id === 'video-ceiling')!.values;
-      expect(ceiling()).toEqual(['720p (1280 x 720)', '1080p (1920 x 1080)', '1440p (2560 x 1440)', 'Native (2560 x 1440)', 'Device (2560 x 1440)']);
+      expect(ceiling()).toEqual(['Up to 720p (drawing 1280 x 720)', 'Up to 1080p (drawing 1920 x 1080)', 'Up to 1440p (drawing 2560 x 1440)', 'Native (drawing 2560 x 1440)', 'Device (drawing 2560 x 1440)']);
       options.set(VIDEO_SHAPE_ROW, 1);
-      expect(ceiling()).toEqual(['720p (960 x 720)', '1080p (1440 x 1080)', '1440p (1920 x 1440)', 'Native (1920 x 1440)', 'Device (1920 x 1440)']);
+      expect(ceiling()).toEqual(['Up to 720p (drawing 960 x 720)', 'Up to 1080p (drawing 1440 x 1080)', 'Up to 1440p (drawing 1920 x 1440)', 'Native (drawing 1920 x 1440)', 'Device (drawing 1920 x 1440)']);
       options.set(VIDEO_SHAPE_ROW, 2);
-      expect(ceiling()).toEqual(['720p (960 x 720)', '1080p (1440 x 1080)', '1440p (1920 x 1440)', 'Native (1920 x 1440)', 'Device (1920 x 1440)']);
+      expect(ceiling()).toEqual(['Up to 720p (drawing 960 x 720)', 'Up to 1080p (drawing 1440 x 1080)', 'Up to 1440p (drawing 1920 x 1440)', 'Native (drawing 1920 x 1440)', 'Device (drawing 1920 x 1440)']);
     } finally { Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: before }); }
   });
 });
@@ -663,18 +669,21 @@ describe('Display: Shape (VIDEO-SHAPE, a browser adaptation)', () => {
 // rows drawn from `VIDEO_SCHEMA` (`../../../src/videoSettings`) through the page's v2 keeper, under the spec §4.2's groups.
 describe('Display: the video rows from VIDEO_SCHEMA (VS-2, a browser adaptation)', () => {
   afterEach(() => { vi.useRealTimers(); });
-  const display = (options: ReturnType<typeof boot>['options']) => options.categories().find((c) => c.id === 'display')!.rows;
-  const rowOf = (options: ReturnType<typeof boot>['options'], id: string) => display(options).find((r) => r.id === id);
-  const BROWSER = [VIDEO_PRESET_ROW, RENDER_SCALE_ROW, 'video-ceiling', 'video-frame-cap', SHOW_FPS_ROW, SHADOWS_ROW, DETAIL_DISTANCE_ROW, 'video-antialias', 'graphics-backend', VIDEO_PICTURE_ROW, VIDEO_SHAPE_ROW, CLAN_TAGS_ROW, NAME_TAGS_ROW, RANGE_READOUT_ROW, JOIN_LEAVE_LINE_ROW, 'video-colour-filter', VIDEO_RESTORE_ROW, DEVICE_MEMORY_ROW, DEVICE_DETECTED_ROW, PERF_LINE_ROW, TEXTURE_PACK_ROW, MODS_LINK_ROW];   // WM-R20-FOLDS (b): the colour filter under every preset
-  const CUSTOM = [VIDEO_PRESET_ROW, RENDER_SCALE_ROW, 'video-ceiling', 'video-frame-cap', SHOW_FPS_ROW, SHADOWS_ROW, DETAIL_DISTANCE_ROW, 'video-antialias', 'video-filtering', 'graphics-backend', 'video-power', VIDEO_PICTURE_ROW, VIDEO_SHAPE_ROW, CLAN_TAGS_ROW, NAME_TAGS_ROW, RANGE_READOUT_ROW, JOIN_LEAVE_LINE_ROW, 'video-colour-filter', VIDEO_RESTORE_ROW, DEVICE_MEMORY_ROW, DEVICE_DETECTED_ROW, PERF_LINE_ROW, TEXTURE_PACK_ROW, MODS_LINK_ROW];
+  const display = (options: ReturnType<typeof boot>['options']) => options.categories().find((c) => c.id === 'video')!.rows;
+  const rowOf = (options: ReturnType<typeof boot>['options'], id: string) => options.categories().flatMap((c) => c.rows).find((r) => r.id === id);   // LUI-2: the row on its tab
+  // LUI-2 (the Settings rail): the Video tab -- Preset and the resolution rows, Quality, Renderer, Picture (the card's
+  // picture rows among them), the Textures rows, Restore video defaults; the HUD's and System's rows are theirs.
+  const PICTURE = ['BRIGHTNESS', 'map-brightness-list', 'picture-saturation', VIDEO_PICTURE_ROW, VIDEO_SHAPE_ROW, 'video-colour-filter', 'ScreenOriginX', 'ScreenOriginY', 'BOBBING_1ST_PERSON'];
+  const BROWSER = [VIDEO_PRESET_ROW, RENDER_SCALE_ROW, 'video-ceiling', 'dynamic-resolution', 'rendering-at', 'video-frame-cap', SHADOWS_ROW, DETAIL_DISTANCE_ROW, 'video-antialias', 'graphics-backend', ...PICTURE, TEXTURE_PACK_ROW, MODS_LINK_ROW, VIDEO_RESTORE_ROW];
+  const CUSTOM = [VIDEO_PRESET_ROW, RENDER_SCALE_ROW, 'video-ceiling', 'dynamic-resolution', 'rendering-at', 'video-frame-cap', SHADOWS_ROW, DETAIL_DISTANCE_ROW, 'video-antialias', 'video-filtering', 'graphics-backend', 'video-power', ...PICTURE, TEXTURE_PACK_ROW, MODS_LINK_ROW, VIDEO_RESTORE_ROW];
   const tail = (options: ReturnType<typeof boot>['options']) => { const ids = display(options).map((r) => r.id); return ids.slice(ids.indexOf(VIDEO_PRESET_ROW)); };
 
-  it('the rows in the schema\'s order under the groups Quality, Display, Detail, Renderer, Picture, This device; the Custom-only rows under Custom only', () => {
+  it('the Video tab rows in the schema order under the plan headings Quality, Renderer, Picture, Textures (LUI-2); the Custom-only rows under Custom only', () => {
     const { options } = boot();
     expect(tail(options)).toEqual(BROWSER);
     expect(display(options).filter((r) => r.section !== undefined).map((r) => [r.id, r.section])).toEqual([
-      [VIDEO_PRESET_ROW, 'This browser'], [RENDER_SCALE_ROW, 'Display'], [SHADOWS_ROW, 'Detail'], ['graphics-backend', 'Renderer'], [VIDEO_PICTURE_ROW, 'Picture'], [DEVICE_MEMORY_ROW, 'This device'],
-      [TEXTURE_PACK_ROW, TEXTURES_SECTION],   // WM-PACKS-SETTING (a browser adaptation): the Textures rows last
+      [SHADOWS_ROW, 'Quality'], ['graphics-backend', 'Renderer'], ['BRIGHTNESS', 'Picture'],   // LUI-2: the plan headings
+      [TEXTURE_PACK_ROW, TEXTURES_SECTION],   // WM-PACKS-SETTING (a browser adaptation): the Textures rows
     ]);
     videoSettingsKeeperV2().set({ preset: 'custom' });
     expect(tail(options)).toEqual(CUSTOM);
@@ -693,7 +702,7 @@ describe('Display: the video rows from VIDEO_SCHEMA (VS-2, a browser adaptation)
       expect(rowOf(options, FILTER), String(i)).toBeDefined();
       expect([videoSettingsKeeperV2().get().colourFilter, options.value(FILTER)], String(i)).toEqual(['deuteranopia', 2]);
     }
-    expect(rowOf(options, VIDEO_RESTORE_ROW)).toMatchObject({ hint: 'Every row above back to Automatic' });
+    expect(rowOf(options, VIDEO_RESTORE_ROW)).toMatchObject({ hint: 'Preset, resolution, quality and renderer back to Automatic' });   // LUI-2: worded for what it resets
     expect(await options.action(VIDEO_RESTORE_ROW)).toMatch(/Automatic/);
     expect([videoSettingsKeeperV2().get().colourFilter, options.value(FILTER)]).toEqual(['off', 0]);
   });
@@ -723,7 +732,7 @@ describe('Display: the video rows from VIDEO_SCHEMA (VS-2, a browser adaptation)
     vi.useFakeTimers();
     const { ctl, options } = boot();
     expect(rowOf(options, RENDER_SCALE_ROW)).toMatchObject({ label: 'Resolution scale', values: ['50%', '55%', '60%', '65%', '70%', '75%', '80%', '85%', '90%', '95%', '100%'], def: 10 });
-    open(ctl, 'display');
+    open(ctl, 'video');   // LUI-2: Video (was Display)
     expect(document.querySelector(`#stage [data-id="${RENDER_SCALE_ROW}"]`)?.className ?? '').toMatch(/slider/);
     const heard: VideoSettingsV2[] = [];
     const stop = videoSettingsKeeperV2().observe((v) => heard.push(v));
@@ -770,7 +779,7 @@ describe('Display: the video rows from VIDEO_SCHEMA (VS-2, a browser adaptation)
     history.replaceState(null, '', '/');
     const { options } = boot();
     const a = { options } as unknown as Adapters;
-    const ids = (s: ConsoleState) => optCategories(s, a).find((c) => c.id === 'display')!.rows.map((r) => r.id);
+    const ids = (s: ConsoleState) => optCategories(s, a).filter((c) => c.id === 'video' || c.id === 'system').flatMap((c) => c.rows).map((r) => r.id);
     const launcherIds = ids({ mode: 'console' } as unknown as ConsoleState);
     const overlayIds = ids({ mode: 'overlay', page: { roundRunning: () => false, gameHolds: () => false, gamePage: () => true } } as unknown as ConsoleState);
     for (const id of [DEVICE_DETECTED_ROW, DEVICE_NOT_RIGHT_ROW, VIDEO_RESTORE_ROW]) {
@@ -779,7 +788,29 @@ describe('Display: the video rows from VIDEO_SCHEMA (VS-2, a browser adaptation)
     }
     expect(overlayIds).toContain(DEVICE_MEMORY_ROW);
     expect(overlayIds.filter((id) => !launcherIds.includes(id))).toEqual([]);
-    expect(launcherIds.filter((id) => !overlayIds.includes(id))).toEqual([VIDEO_RESTORE_ROW, DEVICE_DETECTED_ROW, DEVICE_NOT_RIGHT_ROW]);
+    // LUI-2: read over Video and System, where these rows now sit, so System's Export / Import settings come in too --
+    // launcher-only by their own design (LATER 1795 review F7, `../settingsTransferPanel.test.ts`), not rows the split moved.
+    expect(launcherIds.filter((id) => !overlayIds.includes(id))).toEqual([VIDEO_RESTORE_ROW, 'settings-export', 'settings-import', DEVICE_DETECTED_ROW, DEVICE_NOT_RIGHT_ROW]);
+  });
+
+  // RENDER-SCALE-CLIMB (the owner, 2026-12-09; a browser adaptation): Dynamic resolution, Off / On (On by default), and
+  // the read-only Rendering at line under it, after Max resolution; both drawn in the launcher and over a match.
+  it('Dynamic resolution: Off / On, On by default, written through the keeper; the Rendering at line says the scale applies in a match outside one', () => {
+    const { options } = boot();
+    const row = rowOf(options, 'dynamic-resolution')!;
+    expect(row).toMatchObject({ label: 'Dynamic resolution', values: ['Off', 'On'], def: 1 });
+    expect(row.about).toMatch(/not part of the game/);
+    expect(options.value('dynamic-resolution')).toBe(1);
+    options.set('dynamic-resolution', 0);
+    expect(videoSettingsKeeperV2().dynamicResolution()).toBe(false);
+    expect(videoSettingsKeeperV2().get().preset).toBe('auto');                     // no preset's: not Custom
+    expect(options.value('dynamic-resolution')).toBe(0);
+    options.set('dynamic-resolution', 1);
+    expect(videoSettingsKeeperV2().dynamicResolution()).toBe(true);
+    const at = rowOf(options, 'rendering-at')!;
+    expect(at.label).toBe('Resolution now');
+    expect(at.info?.value).toBe('The scale applies in a match');
+    expect(at.values).toBeUndefined();                                               // an info line: no values to step (the adapter drops them for an info row)
   });
 
   it('Shadows Off / Low / Medium / High; Performance overlay Off / FPS / full -- the START menu\'s SHOW FPS key; Antialias a toggle, applied at the next match', () => {
@@ -810,7 +841,7 @@ describe('Display: the video rows from VIDEO_SCHEMA (VS-2, a browser adaptation)
     options.set(VIDEO_PRESET_ROW, 3);
     options.set(SHOW_FPS_ROW, 2);
     options.set('video-frame-cap', 2);
-    expect(rowOf(options, VIDEO_RESTORE_ROW)).toMatchObject({ label: 'Restore defaults', action: 'Restore' });
+    expect(rowOf(options, VIDEO_RESTORE_ROW)).toMatchObject({ label: 'Restore video defaults', action: 'Restore' });   // LUI-2: worded for what it resets
     expect(await options.action(VIDEO_RESTORE_ROW)).toMatch(/Automatic/);
     expect(videoSettingsKeeperV2().get()).toMatchObject({ preset: 'auto', overlay: 'off', frameCap: 0 });
   });
@@ -849,7 +880,7 @@ describe('Display: the video rows from VIDEO_SCHEMA (VS-2, a browser adaptation)
 // the original's Off / On (DISPLAY_MP_TEAM_NAMES 0 / 1); the tags' look -- the original's or the port's adapted ones
 // (LATER 671, OT.R101) -- is this browser's `s2u.viewer.nameTags`, Display's "This browser" row Name tags.
 describe('Display: Teammate names Off / On on the card, Name tags Original / Modern in this browser (SS-2)', () => {
-  const rowOf = (options: ReturnType<typeof boot>['options'], id: string) => options.categories().find((c) => c.id === 'display')!.rows.find((r) => r.id === id)!;
+  const rowOf = (options: ReturnType<typeof boot>['options'], id: string) => options.categories().flatMap((c) => c.rows).find((r) => r.id === id)!   /* LUI-2: the row on its tab */;
   it('Teammate names: the original\'s two values only, Off / On', () => {
     const { options } = boot();
     const row = rowOf(options, 'DISPLAY_MP_TEAM_NAMES');
@@ -878,8 +909,8 @@ describe('Display: Teammate names Off / On on the card, Name tags Original / Mod
     expect(row.about).toMatch(/browser/i);
     expect(row.about).toMatch(/scoreboard/i);
     expect(row.note).toMatch(/this browser/i);
-    const ids = options.categories().find((c) => c.id === 'display')!.rows.map((r) => r.id);
-    expect(ids.indexOf(CLAN_TAGS_ROW)).toBe(ids.indexOf(NAME_TAGS_ROW) - 1);
+    const ids = options.categories().find((c) => c.id === 'hud')!.rows.map((r) => r.id);
+    expect(ids.indexOf(CLAN_TAGS_ROW)).toBe(ids.indexOf(NAME_TAGS_ROW) + 1);   // LUI-2: the plan order on HUD, Name tags then Clan tags
     expect(options.value(CLAN_TAGS_ROW)).toBe(0);
     options.set(CLAN_TAGS_ROW, 1);
     expect([options.value(CLAN_TAGS_ROW), localStorage.getItem(CLAN_TAGS_KEY)]).toEqual([1, 'hidden']);
@@ -889,7 +920,8 @@ describe('Display: Teammate names Off / On on the card, Name tags Original / Mod
   it("LATER 1177(b): Ambience volume, 50-100% in tens (the owner's floor), 100% by default (the original mix); the row round-trips the browser key", () => {
     const { options } = boot();
     const row = options.categories().find((c) => c.id === 'audio')!.rows.find((r) => r.id === AMBIENCE_VOLUME_ROW)!;   // Audio's, not Display's
-    expect(row).toMatchObject({ label: 'Ambience volume', section: 'This browser', def: 5 });
+    expect(row).toMatchObject({ label: 'Ambience volume', def: 5 });
+    expect(row.section).toBeUndefined();   // LUI-2: no This browser heading; where it saves is the help panel's
     expect(row.values).toEqual(['50%', '60%', '70%', '80%', '90%', '100%']);
     expect(row.about).toMatch(/browser addition/);
     expect(row.note).toMatch(/this browser/i);
@@ -903,10 +935,46 @@ describe('Display: Teammate names Off / On on the card, Name tags Original / Mod
   });
 });
 
+// PSR-6 (R4P.R11; product track, a browser adaptation): Communication's "This browser" row Profanity filter, Off / Slurs
+// only / All listed words, Slurs only by default (the owner, Craig, 2026-12-02: "Large priority for tonight. The ingame slur
+// filter default on.", then "Slurs only and make this a priority."; reversing 2026-11-23's "Open list, default OFF"); its
+// about says what each value does and carries the word list's credit.
+describe('Communication: Profanity filter Off / Slurs only / All listed words in this browser, Slurs only by default (PSR-6)', () => {
+  it('three values, Slurs only by default, under This browser after Microphone; the about credits the list; the row round-trips the key', () => {
+    const { options } = boot();
+    const rows = options.categories().find((c) => c.id === 'voice')!.rows;   // LUI-2: Voice and chat (was Communication)
+    const row = rows.find((r) => r.id === PROFANITY_FILTER_ROW)!;
+    expect(row).toMatchObject({ label: 'Profanity filter', values: ['Off', 'Slurs only', 'All listed words'], def: 1, note: 'Saved to this browser. Applies now.' });
+    expect(row.locked).toBeUndefined();
+    expect(rows.filter((r) => r.section !== undefined)).toEqual([]);   // LUI-2: no This browser heading
+    expect(rows.map((r) => r.id).indexOf(PROFANITY_FILTER_ROW)).toBe(rows.map((r) => r.id).indexOf('EnableExternalWhispers') + 1);   // LUI-2: after the card rows
+    expect(row.about).toMatch(/browser addition/);
+    expect(row.about).toMatch(/never names/);
+    expect(row.about).toMatch(/Slurs only \(the default\)/);
+    expect(row.about).toMatch(/All listed words/);
+    expect(row.about).toContain(PROFANITY_LIST_ATTRIBUTION);
+    expect(options.value(PROFANITY_FILTER_ROW)).toBe(1);
+    expect(localStorage.getItem(PROFANITY_FILTER_KEY)).toBeNull();   // reading the default writes nothing
+    options.set(PROFANITY_FILTER_ROW, 2);
+    expect([options.value(PROFANITY_FILTER_ROW), localStorage.getItem(PROFANITY_FILTER_KEY)]).toEqual([2, 'on']);
+    options.set(PROFANITY_FILTER_ROW, 0);
+    expect([options.value(PROFANITY_FILTER_ROW), localStorage.getItem(PROFANITY_FILTER_KEY)]).toEqual([0, 'off']);
+    options.reset(PROFANITY_FILTER_ROW);
+    expect([options.value(PROFANITY_FILTER_ROW), localStorage.getItem(PROFANITY_FILTER_KEY)]).toEqual([1, 'slurs']);
+  });
+  it('a browser that stored the old On reads All listed words, one that stored Off reads Off; neither is rewritten', () => {
+    localStorage.setItem(PROFANITY_FILTER_KEY, 'on');
+    const { options } = boot();
+    expect([options.value(PROFANITY_FILTER_ROW), localStorage.getItem(PROFANITY_FILTER_KEY)]).toEqual([2, 'on']);
+    localStorage.setItem(PROFANITY_FILTER_KEY, 'off');
+    expect([options.value(PROFANITY_FILTER_ROW), localStorage.getItem(PROFANITY_FILTER_KEY)]).toEqual([0, 'off']);
+  });
+});
+
 // HUD-ALIVE C (OT.R117; product track, a browser adaptation): Display's "This browser" row Range readout, Off / On, Off by
 // default (the owner, Craig, 2026-11-09) -- the range finder's metres in the info box's spot, in the consoles' count's place.
 describe('Display: Range readout Off / On in this browser, Off by default (HUD-ALIVE C)', () => {
-  const rowOf = (options: ReturnType<typeof boot>['options'], id: string) => options.categories().find((c) => c.id === 'display')!.rows.find((r) => r.id === id)!;
+  const rowOf = (options: ReturnType<typeof boot>['options'], id: string) => options.categories().flatMap((c) => c.rows).find((r) => r.id === id)!   /* LUI-2: the row on its tab */;
   it('Off / On, Off by default; the row round-trips the browser key; it sits after Name tags', () => {
     const { options } = boot();
     const row = rowOf(options, RANGE_READOUT_ROW);
@@ -914,8 +982,8 @@ describe('Display: Range readout Off / On in this browser, Off by default (HUD-A
     expect(row.locked).toBeUndefined();
     expect(row.about).toMatch(/metres/);
     expect(row.note).toMatch(/this browser/i);
-    const ids = options.categories().find((c) => c.id === 'display')!.rows.map((r) => r.id);
-    expect(ids.indexOf(RANGE_READOUT_ROW)).toBe(ids.indexOf(NAME_TAGS_ROW) + 1);
+    const ids = options.categories().find((c) => c.id === 'hud')!.rows.map((r) => r.id);
+    expect(ids.indexOf(RANGE_READOUT_ROW)).toBe(ids.indexOf(CROSSHAIR_COLOUR_ROW) + 1);   // LUI-2: the plan order on HUD
     expect(options.value(RANGE_READOUT_ROW)).toBe(0);
     options.set(RANGE_READOUT_ROW, 1);
     expect([options.value(RANGE_READOUT_ROW), localStorage.getItem(RANGE_READOUT_KEY)]).toEqual([1, 'on']);
@@ -928,7 +996,7 @@ describe('Display: Range readout Off / On in this browser, Off by default (HUD-A
 // ON by default -- the owner's ruling (tracker D7, 2026-11-24 08:13Z: "Yes, on by default"); the original posts no such
 // line (`../../../src/joinLeaveLine`), so Off is the game's own behaviour, one press away.
 describe('Display: Join/leave lines Off / On in this browser, On by default (PRS-888, the owner, D7)', () => {
-  const rowOf = (options: ReturnType<typeof boot>['options'], id: string) => options.categories().find((c) => c.id === 'display')!.rows.find((r) => r.id === id)!;
+  const rowOf = (options: ReturnType<typeof boot>['options'], id: string) => options.categories().flatMap((c) => c.rows).find((r) => r.id === id)!   /* LUI-2: the row on its tab */;
   it('Off / On, On by default; the row round-trips the browser key; it sits after Range readout', () => {
     const { options } = boot();
     const row = rowOf(options, JOIN_LEAVE_LINE_ROW);
@@ -936,7 +1004,7 @@ describe('Display: Join/leave lines Off / On in this browser, On by default (PRS
     expect(row.locked).toBeUndefined();
     expect(row.about).toMatch(/joins|leaves/);
     expect(row.note).toMatch(/this browser/i);
-    const ids = options.categories().find((c) => c.id === 'display')!.rows.map((r) => r.id);
+    const ids = options.categories().find((c) => c.id === 'hud')!.rows.map((r) => r.id);
     expect(ids.indexOf(JOIN_LEAVE_LINE_ROW)).toBe(ids.indexOf(RANGE_READOUT_ROW) + 1);
     expect(options.value(JOIN_LEAVE_LINE_ROW)).toBe(1);
     options.set(JOIN_LEAVE_LINE_ROW, 0);
@@ -955,13 +1023,13 @@ describe('Display: Copy performance line (CPS-5, a browser adaptation)', () => {
     notify,
     options: liveOptions(notify, { signedIn: () => false, pads: () => [], touch: () => false, perfLine: () => LINE, clipboard: () => clipboard }),
   });
-  const row = (options: ReturnType<typeof make>['options']) => options.categories().find((c) => c.id === 'display')!.rows.find((r) => r.id === PERF_LINE_ROW)!;
+  const row = (options: ReturnType<typeof make>['options']) => options.categories().find((c) => c.id === 'system')!.rows.find((r) => r.id === PERF_LINE_ROW)!;
   afterEach(() => { vi.useRealTimers(); });
 
   it('is an action row, last under "This browser" (before the Textures rows of WM-PACKS-SETTING): Copy', () => {
     const { options } = make(null);
-    const ids = options.categories().find((c) => c.id === 'display')!.rows.map((r) => r.id);
-    expect(ids.slice(-3)).toEqual([PERF_LINE_ROW, TEXTURE_PACK_ROW, MODS_LINK_ROW]);
+    const ids = options.categories().find((c) => c.id === 'system')!.rows.map((r) => r.id);
+    expect(ids.slice(-3)).toEqual([DEVICE_MEMORY_ROW, DEVICE_DETECTED_ROW, PERF_LINE_ROW]);   // LUI-2: last under This device, on System
     expect(row(options)).toMatchObject({ label: 'Copy performance line', action: 'Copy' });
     expect(row(options).values).toBeUndefined();
     expect(row(options).about).toMatch(/frame times/);
@@ -1148,8 +1216,8 @@ describe("WM-5a: Home's Video row -- a press saves, a reset clears", () => {
 describe("LW-DEFAULT: Display's Match engine row, the Xbox class's only", () => {
   beforeEach(() => { localStorage.clear(); history.replaceState(null, '', '/'); });
   afterEach(() => { localStorage.clear(); history.replaceState(null, '', '/'); });
-  const ids = (options: ReturnType<typeof boot>['options']) => options.categories().find((c) => c.id === 'display')!.rows.map((r) => r.id);
-  const rowOf = (options: ReturnType<typeof boot>['options']) => options.categories().find((c) => c.id === 'display')!.rows.find((r) => r.id === LIGHTWEIGHT_MATCH_ROW);
+  const ids = (options: ReturnType<typeof boot>['options']) => options.categories().find((c) => c.id === 'video')!.rows.map((r) => r.id);
+  const rowOf = (options: ReturnType<typeof boot>['options']) => options.categories().find((c) => c.id === 'video')!.rows.find((r) => r.id === LIGHTWEIGHT_MATCH_ROW);
   const others = () => Object.keys(localStorage).filter((k) => k !== LIGHTWEIGHT_MATCH_KEY).sort().map((k) => [k, localStorage.getItem(k)]);
 
   it('absent on a non-Xbox class: not drawn, and a set or reset by its id writes nothing', () => {
@@ -1165,7 +1233,7 @@ describe("LW-DEFAULT: Display's Match engine row, the Xbox class's only", () => 
     localStorage.setItem(GRAPHICS_BACKEND_KEY, 'xbox');
     const at = ids(options);
     expect(at.indexOf(VIDEO_SHAPE_ROW)).toBe(at.indexOf(VIDEO_PICTURE_ROW) + 1);           // VIDEO-SHAPE: Shape right after Sharpness
-    expect(at.indexOf(LIGHTWEIGHT_MATCH_ROW)).toBe(at.indexOf(VIDEO_SHAPE_ROW) + 1);
+    expect(at.indexOf(LIGHTWEIGHT_MATCH_ROW)).toBe(at.indexOf('graphics-backend') + 1);   // LUI-2: under Renderer (the plan row-to-tab map)
     expect(rowOf(options)).toMatchObject({ label: 'Match engine', values: ['Lightweight (Xbox)', 'Standard'], def: 1 });
     expect(rowOf(options)!.locked).toBeUndefined();
     expect(rowOf(options)!.note).toBe('Saved to this browser. Applies from the next match.');
@@ -1197,12 +1265,12 @@ describe("LW-DEFAULT: Display's Match engine row, the Xbox class's only", () => 
 });
 
 describe('B-26 T1: the pad dead zone row says it is a drift guard and where stick feel lives', () => {
-  it('the row names the Stick preset under Options > Controller > Layout and aiming, once', async () => {
+  it('the row names the Stick preset under Settings, Controller, Layout and aiming, once (LUI-5)', async () => {
     const { options } = boot();
     const row = options.categories().find((c) => c.id === 'controller')!.rows.find((r) => r.id === 'pad-dead')!;
     expect(row.about).toMatch(/drift guard/i);
     expect(row.about).toMatch(/Stick preset \(Recruit \/ Sailor \/ Seal \/ Custom\)/);
-    expect(row.about).toMatch(/Options > Controller > Layout and aiming/);
+    expect(row.about).toMatch(/Settings › Controller › Layout and aiming/);
     expect(row.about!.match(/Stick preset/g)).toHaveLength(1);
     const { PAD_DEAD_ZONE_ABOUT } = await import('../../../src/console/render/remap');
     expect(PAD_DEAD_ZONE_ABOUT).toMatch(/Stick preset/);   // the remap screen's row reads the same words

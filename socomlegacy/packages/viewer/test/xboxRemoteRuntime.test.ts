@@ -1,8 +1,10 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { Matrix4, PerspectiveCamera } from 'three';
-import { ITEM, type Loadout, type MotionClip } from '@s2u/scene';
+import { ITEM, type Loadout, type MotionClip, type MotionPart } from '@s2u/scene';
 import { BAKED_LOADOUT } from '../src/loadout';
-import { BodyFlag, type BodyState, type ServerEvent } from '../src/net/protocol';
+import { CIV_ANIM_SET, entryOf, GUARD_ANIM_SET, motionOf, SEAL_ANIM_SET, setsOf, standPlay, type AnimSet } from '../src/locomotion';
+import { BodyFlag, type BodyState, type ServerEvent, type Team } from '../src/net/protocol';
+import { Play } from '../src/play';
 import { prototypeRemotes } from '../src/xboxPrototype/remoteRuntime';
 import type { BodyRig, WalkingMap } from '../src/xboxPrototype/runtimeAssets';
 
@@ -47,6 +49,23 @@ it('hides never-spawned ghosts and excludes hostage ids instead of drawing them 
   expect(frame(true)).toEqual([]); expect(remotes.report().unsupportedHostages).toEqual([2]);
   remotes.dispose();
 });
+it('draws a hostage as its own escortee body with nothing in its hands, hides it at opacity 0 and runs the rescued fade down', () => {
+  let kit: Loadout = [...BAKED_LOADOUT];
+  const remotes = prototypeRemotes({ map: { typeModels: { seal: [0], terrorist: [0], escortees: [{ character: 'mp_fem1', model: 1 }] } } as unknown as WalkingMap,
+    models: [body, body], clips: { clips: [clip('seal_stand', 11), clip('seal_fp_stand', 11)], table: null },
+    ownId: () => 1, team: () => null, kit: () => kit, setKit(_id, next) { kit = next; }, grid: () => null, step() {} });
+  const camera = new PerspectiveCamera(), frame = (real = 0.1) => remotes.frame(0.1, [state(true)], camera, [0, 0, 0], real);
+  const state9 = { type: 'hostageState', id: 2, alive: true, ai: 9, leader: 1, rescuer: null, opacity: 1, unit: 33 };
+  remotes.event({ type: 'welcome', hostages: [{ id: 2, character: 'mp_fem1', alive: true, ai: 0x17, opacity: 1 }], turrets: [] } as unknown as ServerEvent);
+  const drawn = frame()[0]!;
+  expect(drawn.modelIndex).toBe(1); expect(drawn.visible).toBe(true); expect(drawn.held).toEqual([]);
+  expect(remotes.report().unsupportedHostages).toEqual([]); expect(kit).toEqual([...BAKED_LOADOUT]);   // no kit reconciled from its snapshot
+  remotes.event({ ...state9, opacity: 0 } as unknown as ServerEvent); expect(frame()[0]!.visible).toBe(false);
+  remotes.event(state9 as unknown as ServerEvent); expect(frame()[0]!.visible).toBe(true);
+  remotes.event({ ...state9, ai: 0x11, rescuer: 1 } as unknown as ServerEvent);                         // rescued: 0.75 a second
+  expect(frame(1)[0]!.visible).toBe(true); expect(frame(0.5)[0]!.visible).toBe(false);
+  remotes.dispose();
+});
 it('reconciles a snapshot firearm pickup without writing a raised launcher into the firearm slot', () => {
   const { remotes, frame, kit } = rig();
   frame(true, 1, ITEM.M16_203); expect(kit()[0]).toBe(ITEM.M16_203);
@@ -84,4 +103,100 @@ it('keeps carrier gear arriving before a peer pose and across body rebuilds, the
   remotes.event({ type: 'left', id: 2 });
   expect(frame(true, 3)[0]!.gear?.get('Satchel')).toBe(false);
   remotes.dispose();
+});
+
+/*
+ * GUARD-ANIM-SET (LATER 1024; simulation track, reading, pending review): the lightweight match page's remotes play
+ * their side's anim set, as the full page's (`../src/remotePlayers.ts` `add`: `play.setAnimSet(animSetOf(team))`, a seat
+ * of no side yet the SEAL's) -- a Terrorist's walk, jog, crouch idle and dive on the disc's Guard set. Before this,
+ * `make` set only a hostage's set and every player stayed on Play's default, the Seal set, while the room poses a
+ * Terrorist's hits on the Guard set. The observable is the set the drawn body's `Play` holds (its last `setAnimSet`),
+ * and through it the clip `./guardAnimSet.test.ts` reads at a stick of 0.376 (a Terrorist jogs where a SEAL walks,
+ * L1024-PC2). No game data.
+ */
+
+/** The anim set the drawn body's `Play` holds: the last `setAnimSet` on the Play last given a body; null, Play's default (the Seal set). */
+function heldSets() {
+  const bodies = vi.spyOn(Play.prototype, 'setBody'), sets = vi.spyOn(Play.prototype, 'setAnimSet');
+  const bodied = () => bodies.mock.contexts.filter((_, i) => bodies.mock.calls[i]![0] !== null);
+  return {
+    held(): AnimSet | null {
+      const play = bodied().at(-1);
+      let held: AnimSet | null = null;
+      for (let i = 0; i < sets.mock.calls.length; i++) if (sets.mock.contexts[i] === play) held = sets.mock.calls[i]![0];
+      return held;
+    },
+    /** How many Plays were given a body: a remote made (or re-made) counts one. */
+    made: () => bodied().length,
+    restore() { bodies.mockRestore(); sets.mockRestore(); },
+  };
+}
+/** A remote seat (id 2) whose side the test sets, on `models` (one rig: both sides draw the same model). */
+function sided(team: Team | null, models: BodyRig[] = [body], map = {} as WalkingMap) {
+  let side = team, kit: Loadout = [...BAKED_LOADOUT];
+  const remotes = prototypeRemotes({ map, models, clips: { clips: [clip('seal_stand', 11), clip('seal_fp_stand', 11)], table: null },
+    ownId: () => 1, team: () => side, kit: () => kit, setKit(_id, next) { kit = next; }, grid: () => null, step() {} });
+  const camera = new PerspectiveCamera();
+  return { remotes, side(next: Team | null) { side = next; }, frame: () => remotes.frame(0.1, [state(true)], camera, [0, 0, 0]) };
+}
+/** `./guardAnimSet.test.ts`'s walk/jog split: the heaviest forward clip a set plays at `stick`. */
+function topAt(set: AnimSet, stick: number): string {
+  const travelling = (name: string): MotionClip => {
+    const t: number[] = [];
+    for (let i = 0; i <= 30; i++) { const k = i === 30 ? 0 : i; t.push(0, 10, -k); }
+    const root: MotionPart = { index: 0, name: 'skel_root', flags: 0x1c, translations: Float32Array.from(t), rotations: Float32Array.of(0, 0, 0, 1) };
+    return { name, version: 5, duration: 1, frameCount: 30, rate: 30, unknown10: -1, unknown14: 1, parts: [root] };
+  };
+  const motion = (name: string) => { const e = entryOf(name, null); return e ? motionOf(travelling(name), e) : undefined; };
+  return standPlay(stick, 0, setsOf(set.sets, motion)).reduce((a, b) => (b.weight > a.weight ? b : a)).motion.name;
+}
+it('GUARD-ANIM-SET: a lightweight Terrorist remote plays the Guard set (jogs at a stick of 0.376), a SEAL remote and a seat of no side the Seal set', () => {
+  const sets = heldSets();
+  try {
+    const guard = sided('terrorist'); guard.frame();
+    expect(sets.held(), 'a Terrorist: the Guard set').toBe(GUARD_ANIM_SET);
+    expect(topAt(sets.held() ?? SEAL_ANIM_SET, 0.376), 'a Terrorist jogs at 0.376').toBe('seal_jog');
+    guard.remotes.dispose();
+    for (const team of ['seal', null] as const) {
+      const seal = sided(team); seal.frame();
+      expect(sets.held() ?? SEAL_ANIM_SET, `${team}: the Seal set`).toBe(SEAL_ANIM_SET);
+      expect(topAt(sets.held() ?? SEAL_ANIM_SET, 0.376), `${team} walks at 0.376`).toBe('seal_walk_alert');
+      seal.remotes.dispose();
+    }
+    const typed = sided('terrorist', [body, body]);   // the Terrorist's own rig (model 1), as a map with both sides' bodies
+    expect(typed.frame()[0]!.modelIndex).toBe(1);
+    expect(sets.held(), "a Terrorist on its side's rig: the Guard set").toBe(GUARD_ANIM_SET);
+    typed.remotes.dispose();
+  } finally { sets.restore(); }
+});
+it("GUARD-ANIM-SET: a side change that keeps the remote's model (one rig for both sides) keeps the remote, and the set follows the side", () => {
+  const sets = heldSets();
+  try {
+    const seat = sided(null); seat.frame();
+    const made = sets.made();
+    expect(sets.held() ?? SEAL_ANIM_SET, 'no side yet: the Seal set').toBe(SEAL_ANIM_SET);
+    seat.side('terrorist'); seat.frame();
+    expect(sets.made(), 'the same remote (its model unchanged)').toBe(made);
+    expect(sets.held(), 'the side known, a Terrorist: the Guard set').toBe(GUARD_ANIM_SET);
+    seat.side('seal'); seat.frame();
+    expect(sets.made()).toBe(made);
+    expect(sets.held() ?? SEAL_ANIM_SET, 'switched to SEAL: the Seal set').toBe(SEAL_ANIM_SET);
+    seat.side('terrorist'); seat.frame();
+    expect(sets.held(), 'switched back: the Guard set').toBe(GUARD_ANIM_SET);
+    seat.remotes.dispose();
+  } finally { sets.restore(); }
+});
+it('GUARD-ANIM-SET: a hostage still plays the civilian (No_weapon) set, whatever side its id reads', () => {
+  const sets = heldSets();
+  try {
+    let kit: Loadout = [...BAKED_LOADOUT];
+    const remotes = prototypeRemotes({ map: { typeModels: { seal: [0], terrorist: [0], escortees: [{ character: 'mp_fem1', model: 1 }] } } as unknown as WalkingMap,
+      models: [body, body], clips: { clips: [clip('seal_stand', 11), clip('seal_fp_stand', 11)], table: null },
+      ownId: () => 1, team: () => 'terrorist', kit: () => kit, setKit(_id, next) { kit = next; }, grid: () => null, step() {} });
+    remotes.event({ type: 'welcome', hostages: [{ id: 2, character: 'mp_fem1', alive: true, ai: 0x17, opacity: 1 }], turrets: [] } as unknown as ServerEvent);
+    const camera = new PerspectiveCamera();
+    for (let i = 0; i < 3; i++) expect(remotes.frame(0.1, [state(true)], camera, [0, 0, 0])[0]!.modelIndex).toBe(1);
+    expect(sets.held()).toBe(CIV_ANIM_SET);
+    remotes.dispose();
+  } finally { sets.restore(); }
 });

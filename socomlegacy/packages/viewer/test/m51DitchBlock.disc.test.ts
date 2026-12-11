@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FsAssetSource } from '@s2u/archive/node';
-import { groundPolygons, Walker } from '../src/mover';
+import { GameFrameAccumulator } from '@s2u/scene';
+import { groundPolygons, TICK, Walker } from '../src/mover';
 import { Traversal } from '../src/traversal';
 import { loadSimMap } from '../src/simMap';
 
@@ -131,36 +132,76 @@ describe.skipIf(!HAVE_M51)(`M51's ditch holds a body pushed into its far side${H
       expect(out, `yaw ${yaw}`).toBe(true);
     }
   }, 120_000);
-  // GAP (LATER 690): the capture's jump lands back in the ditch -- case 1 rises +13.17 (+13.12 on t3) at 0.37-0.40 s
-  // and lands 0.63 s after the press at (984.03, -145.62, 830.15), settling at (979.69, -148.38, 830.15); it never
-  // reaches the rim. The port, pressed at the capture's time (92 ticks of the push, 1.53 s; the capture's press came
-  // 46 frames after the stick), carries 65 -x over `worldmodel/log1` and lands at x 932: on the 25 of 70 ticks whose
-  // move met no segment the carry is the uncut 65 (`+0x1350 = +0x38`, D:L440823-440825, the port's cut velocity), where
-  // the original stalls with the contact set every frame; the ticks whose move was cut land at x 984.2-985.1, as the
-  // capture. Two causes (DITCH-ESCAPE-READ, 2026-11-04): the 60 Hz wall step (H404) -- a 1.083 move never crosses the
-  // band where one or two lines reach the log, so the depth push sends it back up the bank every other tick, where the
-  // original's 30 Hz frame steps into the three-hit jam -- and the take-off carry: the port's is zeroed on a jam where
-  // the original keeps +0x38 (from +0x64, its writer unread). The fix is the follow-up branch for the next release: the
-  // walls stepped at 30 Hz per the owner's H404 (b) ruling, plus the carry.
-  // LATER 1194B (the fresh review's finding 3, 2026-11-21): the diagnosis above predates the walls met once a frame; at
-  // this head the cut speed is under 0.01 on every one of the 70 ticks at the step (the push above), so "the 25 of 70
-  // ticks whose move met no segment" no longer holds. The GAP still fails; its cause is to be re-read at this head (LATER 690).
-  it.fails('GAP (LATER 690): from the capture start, the running jump lands back in the ditch, apex 13.17 +- 0.5', async () => {
-    const map = await loadSimMap(new FsAssetSource(DISC), 'RUN/M51.ZDB');
-    const w = new Walker(map.grid);
-    w.driver = new Traversal(map.grid, groundPolygons(map.ground));
-    expect(w.place(990, -140, 841.5)).toBe(true);
-    w.state.yaw = 180;
+  // LATER 690 (reading, pending review -- atlas-parity's read, non-author Opus, w-later690-jump/reading.md sha256
+  // 8fdc3ddd6084a001061197844e32277a670f07e23cc173170a1c6fd986d22ea3, its section 7): the take-off carries the UNCUT clip
+  // velocity -- `+0x38..+0x40` into `+0x1354..+0x135c` (D4:L481403-481405), `+0x38` from `+0x64` = the clip's velocity
+  // `+0x2c` in the world at the resolution's tail (D4:L454198-454200); the wall cut and the jam touch only the displacement
+  // `+0xf44`. The first air solve removes the carry's into-face part the same frame (D4:L453823-453828), leaving
+  // (-4.3026, 0, -16.1603), the frame's move into the face stopped; the pop of ~4.32 along the face's levelled normal
+  // (0.96634, 0, -0.25728) comes the frame after. ac's ditch capture (ditch-c1-t1, sha256 ddf465e1...; t3 6ff01fee...): the
+  // press at (982.40, -150.84, 841.50); the 2nd frame after it at (986.41, -152.18, 839.74); the apex +13.17 (+13.12).
+  // From the capture's own set-up (`push`: from (990, -140, 841.5), frames from 2, stalled at z 841.50 as the capture; the
+  // old GAP's 92 ticks counted from the placing stalled at 840.35, the instrument fault LATER 681 had), the port at this
+  // fix (PC 4, 2026-11-28): the carry after air frame 1 (-4.303, -16.160); the pop 4.42 along n, on air frame 1; the apex
+  // +13.377; the landing (983.863, -145.527, 829.590) against the capture's (984.03, -145.62, 830.15).
+  const jumpFromStall = async () => {
+    const { walker: w } = await push();
     const right = { forward: 0, right: 1, boost: false };
-    for (let i = 0; i < 92; i++) w.tick(right);
-    const y0 = w.state.y;
+    const p0 = [w.state.x, w.state.y, w.state.z] as const;
     expect(w.jump() && w.airborne).toBe(true);
-    let apex = -Infinity;
-    for (let i = 0; i < 120 && w.airborne; i++) { w.tick(right); apex = Math.max(apex, w.state.y); }
-    expect(w.airborne).toBe(false);
-    expect(apex - y0).toBeCloseTo(13.17, 0);
+    const frames: { x: number; y: number; z: number; carry: [number, number] }[] = [];
+    let apex = w.state.y;
+    const clock = new GameFrameAccumulator();                    // LATER 1713: the Walker's air clock, reset at the take-off
+    for (let i = 0; i < 120 && w.airborne; i++) {
+      w.tick(right);
+      apex = Math.max(apex, w.state.y);
+      // LATER 1713: the air frames sampled where the Walker's air clock ends them (a game frame is 525/15734 s, a hair over
+      // two 60 Hz ticks, so the flight's first frame spans THREE ticks -- the clock reset at the take-off, `airClock`), not
+      // every second tick: with the walls met once a game frame the take-off frame's hold and cut land on tick 3, the
+      // pop on frame 2's end, tick 5 (the port trace of 2026-11-29, the LATER 1713 row).
+      if (clock.advance(TICK) > 0) frames.push({ x: w.state.x, y: w.state.y, z: w.state.z, carry: [w.carriedAir.x, w.carriedAir.z] });
+    }
+    // The levelled normal (0.96634, 0, -0.25728) is the read's, FITTED from the capture's step (the review's F6), not read
+    // off log1's face.
+    const along = (f: { x: number; z: number }) => (f.x - p0[0]) * 0.96634 + (f.z - p0[2]) * -0.25728;
+    return { w, p0, frames, apex: apex - p0[1], along };
+  };
+
+  it("LATER 690: the running jump from the stall carries the clip's velocity, cut to the face's tangent on air frame 1, pops out along the normal and lands back in the ditch", async () => {
+    const { w, p0, frames, along } = await jumpFromStall();
+    expect(Math.abs(p0[2] - DITCH_STALL_Z), "pressed at the capture's stall").toBeLessThanOrEqual(0.1);
+    const [cx, cz] = frames[0]!.carry;
+    expect(Math.abs(cx - -4.3026), `air 1: the carry, x ${cx.toFixed(4)}`).toBeLessThanOrEqual(0.05);
+    expect(Math.abs(cz - -16.1603), `air 1: the carry, z ${cz.toFixed(4)}`).toBeLessThanOrEqual(0.05);
+    // The capture's net pop by air 2 (4.32): 2|d| - 1 of the one record that hits on air frame 2, the mirrored side line
+    // (atlas-parity's follow-up read w-later690-followup/reading.md sha256 42b5c4db...: D4:L453784-453788 + D4:L453847-453849).
+    expect(Math.abs(along(frames[1]!) - 4.32), `by air 2: out along the normal, ${along(frames[1]!).toFixed(3)}`).toBeLessThanOrEqual(0.3);
+    expect(w.airborne).toBe(false);                              // the old GAP's landing criterion: back in the ditch
     expect(w.state.x).toBeGreaterThan(979);
     expect(w.state.x).toBeLessThan(986);
     expect(w.state.y).toBeLessThan(-143);
+    // LATER 690's re-check F2: the landing's z pinned -- the port's own, the capture's 830.15 (ditch-c1-t1) beside it: the
+    // carry slides the flight along -z in both. LATER 1713 re-pinned it 829.590 -> 830.057 (the hub, 2026-11-29): with the
+    // walls met once a game frame the pop comes a frame later, from the held take-off point, 0.09 from the capture's (was 0.56).
+    // Round 2 (the review folds, 'frame-dt'): 830.058 (D:/s2u-records/AIR-WALLS-PORTLOG-hub trace2-per-frame.txt (1b330c8d...), TRACE M51), the pin holds.
+    expect(w.state.z, 'the landing z, the port').toBeCloseTo(830.057, 1);
+  }, 120_000);
+
+  // GAP (LATER 690's remainder; the AIR-WALLS-PER-FRAME step): the capture holds air frame 1's x/z and pops on air frame 2
+  // (ditch-c1-t1: the press row and the next at x 982.404, the 2nd at 986.406); the port pops on air frame 1. The cause
+  // (atlas-parity's follow-up read w-later690-followup/reading.md sha256 42b5c4db...): the take-off frame's move, built from the uncut carry, is put back by the three-hit jam
+  // (D4:L453837-453846); the port meets the air walls each 60 Hz tick, so the cut carry pops it on air tick 2, inside
+  // game frame 1. Split in two (the review's F6).
+  it('LATER 1713 (was GAP, LATER 690): from the stall, air frame 1 holds x/z (the capture: the pop on air frame 2)', async () => {
+    const { p0, frames } = await jumpFromStall();
+    expect(Math.hypot(frames[0]!.x - p0[0], frames[0]!.z - p0[2]), 'air 1: x/z held').toBeLessThan(0.05);
+  }, 120_000);
+
+  // GAP (LATER 690's remainder; the AIR-WALLS-PER-FRAME step): the port's apex +13.377 against the capture's +13.17
+  // (+13.12 on t3), within the 690 read's 0.1 (its section 7). The cause (atlas-parity's follow-up read w-later690-followup/reading.md sha256 42b5c4db...): the arc's start, the
+  // impulse frame's lift column (D4:L497338-497347) 0.28 u further up the bank in the port; the rise itself matches.
+  it("LATER 1713 (was GAP, LATER 690): from the stall, the apex is the capture's 13.17 +- 0.1", async () => {
+    const { apex } = await jumpFromStall();
+    expect(Math.abs(apex - 13.17), `the apex ${apex.toFixed(3)}`).toBeLessThanOrEqual(0.1);
   }, 120_000);
 });

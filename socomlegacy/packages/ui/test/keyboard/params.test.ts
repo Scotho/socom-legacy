@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  SKB_EMPTY_KEY, SKB_FN, SKB_FN_NAMES, SKB_KEY_TYPE, decodeTextInput, findSoftKeyboard, readSoftKeyboards, skbCell,
+  SKB_EMPTY_KEY, SKB_FN, SKB_FN_NAMES, SKB_KEY_TYPE, NAME_KEYBOARD_NAMES, NAME_KEYBOARD_WIDTH, decodeTextInput, findSoftKeyboard, readSoftKeyboard, readSoftKeyboards, skbCell,
   SKB_CELL_TOKEN_READING, SKB_PIECE_ATLAS_READING,
 } from '../../src/keyboard';
 import { textInputBlock, uiParams } from './fixtures';
@@ -99,5 +99,22 @@ describe("GetTextInput's block (FUN_00395f40, FUN_00397640 D:L289863-289923)", (
       maxBytes: 63, maxChars: 63, maxBytes2: 31, maxChars2: 14, noDQuote: true, allowEmpty: true }), (i) => (i === 5 ? long : name(i)));
     expect(r).toMatchObject({ msgPlayerTitle: 'MsgTitle', action2Title: 'Action2 title too long!', uiVar2: 'MsgPlayer_Recipient',
       maxBytes2: 31, maxChars2: 14, noDQuote: true, allowEmpty: true });
+  });
+});
+
+describe("the name keyboards' width (LATER 1790: r0004 ParseLook FUN_003b6840 D4:L313619-313637; reading, pending review)", () => {
+  const look = (name: string) => readSoftKeyboard(['Name', [name], 'Grid', [['A']], 'UserStringWidth', ['190']]);
+
+  it('exactly MPPLAYERNAME and MPPLAYERNAME2 are 310 wide where the file says 190', () => {
+    expect(NAME_KEYBOARD_WIDTH).toBe(310);
+    expect(NAME_KEYBOARD_NAMES).toEqual(['MPPLAYERNAME', 'MPPLAYERNAME2']);
+    expect(look('MPPLAYERNAME').userStringWidth).toBe(310);
+    expect(look('MPPLAYERNAME2').userStringWidth).toBe(310);
+  });
+
+  it('a case-sensitive strcmp: near misses keep the 190 of the file', () => {
+    for (const n of ['mpplayername', 'MpPlayerName', 'MPPLAYERNAME3', 'MPPLAYERNAM', 'XMPPLAYERNAME', 'MPPLAYERNAME2 ', 'CREATEPLAYERNAME', '']) {
+      expect(look(n).userStringWidth, n).toBe(190);
+    }
   });
 });

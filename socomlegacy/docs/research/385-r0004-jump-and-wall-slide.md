@@ -115,7 +115,7 @@ H155, LATER 299) stays an **inference**; the quirk is the owner's.
   `FUN_005b2620`) and counted down while the request waits (r4 0x5b7838-0x5b7844, the twin of `FUN_005b1570`; at 0 the
   request is cleared and net message 4 sent, 0x5b7848-0x5b785c). The port has no pending climb request (its movers start
   the climb at once on the page and in the room), so the refusal has no state to read. **Not built here:** R4B-14 (G5,
-  the ClimbAsk timeout) owns `+0x1334`, and the jump is one of its four readers.
+  the ClimbAsk timeout) owns `+0x1334`, and the jump is one of its four readers. *Reviewed at r0004 (W5 B3 2026-11-28; reading (reviewed at r0004, W5 B3 2026-11-28); P3-P7 all hold, and P5's "pending climb" wording stands):* r0004 counts `+0x1334` down in `FUN_005b76d0` (base `body+0x1328`, called from PreTick, D4:L457236; the decrement at D4:L509088-509089; the lapse sends net message 4, D4:L509090-509097); it is zeroed at the grant's mount (D4:L509047-509054); `FUN_005b7640` clears it (four callers); in effect it is online-only.
 - **P6** (r4 0x583608-0x58361c -> 0x5ad5b0 = `FUN_005a78d0`, D:L462447-462466: `Climb crate` 0x2a, `Climb medium`,
   `Stand -> Hang` 0x21, `Climb over`, `Step up`, `Stand -> Ladder` 0x2c): refused with any on top. The port's traversal
   holds the mover through each (`Traversal.busy`, `MoverSim.jump`, `WalkMode.jump`), so `Walker.jump` is never asked

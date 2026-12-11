@@ -43,7 +43,7 @@
    1, held (D:L463174-463181; the port's `SWAP_HELD_EDGE_READING`).
 8. **The clear.** `FUN_0021aaa0` (D:L72000-72036), the menu's close, sets the controller's mode byte back to 0 and, for
    the local pad (`DAT_0044f108`, and only while the controller's `+0x114` is 0), writes state 0 into slots 9, 7 and 6
-   -- X, Circle, Triangle -- with `FUN_002da160` (D:L72015-72017). `FUN_002da160` (D:L179191-179197) writes the state
+   -- X, Circle, Triangle -- with `FUN_002da160` (D:L72015-72017; **reading (reviewed at r0004, W5 B2 2026-11-28)**: `FUN_0021aaa0` at r0004, slots 9 / 7 / 6 at D4:L78072-78074; the third button is Triangle, as `inventoryMenu.ts:88` says). `FUN_002da160` (D:L179191-179197) writes the state
    byte and the slot's tap marker (-3.0).
 9. **So** a button still down at the write is first-down (1) at the sampler's next read, then held (2): under
    `Goldeneye` with X held, `Fire` reads not-held for at least one controller update, the edge goes 1 -> 3, and at

@@ -2,6 +2,7 @@ import { FORGE_MAP_SCRIPT_PATH, forgeObjectPath } from './forgeObjects';
 import { Matrix4, Vector3 } from 'three';
 import { movedWalk, type CollisionOwner, type EffectCondition, type EffectOp, type EffectProgram, type Footprint, type WorldPoly } from '@s2u/scene';
 import type { PieceTrigger, ScriptLogic, ScriptStep, ScriptSteps, ScriptTarget } from '@s2u/creator-contracts';
+import { ownersAtRest } from '../doors';
 import type { GateLeverSpec, GateSpec } from '../gates';
 import type { LoadedMap } from '../loadMap';
 import type { MapAction } from '../mapActions';
@@ -198,6 +199,27 @@ export function withPieceInstances(map: LoadedMap, owners: readonly string[]): L
     instanceByPath.set(path, id);
   }
   return { ...map, meta: { ...map.meta, instances, instanceByPath } };
+}
+
+/**
+ * `map` with the layout's pieces whose node is off at the load (`Piece.active` false; the Forge's owner (crispy, OT.R112), 2026-11-24: the
+ * Outliner's eye) inactive from the round's start: each a placed node (`withPieceInstances`) made inactive at
+ * initialisation (`MapInitial.deactivate`), so the world state (`../worldState` `applyInitial`) opens it off -- neither
+ * drawn nor in the hull's gate -- and the round's reset puts it off again, while a script's show still reaches it.
+ * The engine has it as the node's flag word bit 0 clear at the load (research 318 section 1.3); the port's world state
+ * takes its opening from `MapMeta.initial` (research 318 D4: the drawing never reads the disc's bit), so the bit is
+ * carried as an opening deactivation. A map with no metadata (a blank floor's) is given an empty one first.
+ */
+export function withInactivePieces(map: LoadedMap, pieces: readonly { active?: false }[], ownerOf: (index: number) => string): LoadedMap {
+  const off = pieces.flatMap((p, i) => (p.active === false ? [ownerOf(i)] : []));
+  if (!off.length) return map;
+  const metaOf = map.meta ?? { stem: map.archive, actions: [], instances: [], instanceByPath: new Map<string, number>(), initial: [], diagnostics: [] };
+  const placed = withPieceInstances({ ...map, meta: metaOf }, off);
+  const meta = placed.meta!;
+  const already = new Set(meta.initial.filter((e) => e.deactivate).map((e) => e.path));
+  const initial: MapInitial[] = [...meta.initial, ...off.filter((path) => !already.has(path))
+    .map((path) => ({ path, deactivate: true, saveActive: false, saveTransform: false, saveParent: false }))];
+  return { ...placed, meta: { ...meta, initial } };
 }
 
 /**
@@ -794,7 +816,10 @@ function placedAccessPass(map: LoadedMap, placed: readonly AccessMarker[] | unde
         return [{ action: index, node: name, path: rootPath, valve: pick(renames.valves, l.valve), program: renamedProgram(l.program, renames) }];
       });
       placedGates.push({ name, t, renames, spec: gates.length });
-      gates.push({ ...g, index: gates.length, path: rename(g.path), parent, owners: leafIdx, sweep, levers });
+      // LATER 2001's fresh review: the copy's own rest -- its renamed leaf owners at their placed points, as packed into the
+      // hull below (`packGround` keeps the order) -- never the template's disc `rest` (`../doors` `restInHull`).
+      const rest = ownersAtRest(owners, polys, leafIdx);
+      gates.push({ ...g, index: gates.length, path: rename(g.path), parent, owners: leafIdx, sweep, levers, rest });
     }
   }
   // The switches: each a copy of its look (`SwitchLook`: a gate's lever panel, Sujo's radio, or the lever's plate alone)

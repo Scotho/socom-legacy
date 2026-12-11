@@ -1,4 +1,8 @@
-import { MOTION, NODE_CALLER, NODE_ROOT, type CollisionOwner, type EffectCondition, type EffectOp, type EffectProgram, type Grid, type ParticleSource } from '@s2u/scene';
+import { heldSlotNames, SOUND_PLACES } from './heldSlots';
+import {
+  MOTION, NODE_CALLER, NODE_ROOT, siBeginState, siScriptTick, SOUND_NEW_PLAY, SOUND_STOP, SOUND_STOP_ON_EXIT, type CollisionOwner, type EffectCondition, type EffectOp, type EffectProgram, type Grid,
+  type ObjectMotion, type ParticleSource, type SiPose, type SiQuat, type SiScript, type SiSubRun,
+} from '@s2u/scene';
 import { groundPolygons, type GroundData } from './mover';
 import { AUTOSTART_INITIAL_READING, under, type MapMeta } from './mapMeta';
 import type { EnvWire } from './net/protocol';
@@ -7,8 +11,10 @@ import { valveApply, valveTest } from './doors';
 import { apply4 } from './doorMath';
 import { placeRefs, SceneHealth, SKIP_EFFECTS_VALVE, type SceneMeta, type SceneProgram, type SceneRunContext } from './sceneHealth';
 import { NodeFrame, profileStrokeTick, runsProfileStroke, runsScroll, scrollTick, type Vec3 } from './sceneScroll';
-import { CAMERA_EFFECTS_NODE, CameraEffects, publishCameraEffects } from './cameraEffects';
-import { isGateLeverProgram, leverHold } from './gates';
+import { CAMERA_EFFECTS_NODE, CameraEffects, eulerQuat, normalize as normalizeQuat, publishCameraEffects, quatMul } from './cameraEffects';
+import { fromToHold, isGateLeverProgram, leverHold } from './gates';
+import { CRANE_SWING_NODE_READING } from './cranes';
+import { mul16, siPoseDelta } from './siScriptPose';
 
 /**
  * The world's mutable state (MAP-02; socomlegacy/docs/research/209-the-mutable-world.md s8-s10): one per room and one per
@@ -33,7 +39,8 @@ import { isGateLeverProgram, leverHold } from './gates';
  *
  * **Port rules** (no original; research 209 s9): the revision (`Grid.revision`, one more at every change) is what
  * the readers that cache the grid compare against; an instance's id is its `flattenScene` index (ruling PF.R15,
- * `MapMeta.instances`); a node's own flag is kept by its path, so the few paths that repeat (research 209 s5) switch
+ * `MapMeta.instances`), a library model's node's past `MapMeta.libraryFrom` (LATER 1805: the joined graph's parts
+ * appended, so a program, the reset and the wire reach them by path as an own node); a node's own flag is kept by its path, so the few paths that repeat (research 209 s5) switch
  * together.
  */
 
@@ -54,6 +61,12 @@ export interface WorldHooks {
    * when it names none), `at` where it plays (`SCENE_SOUND_PLACE_READING`; null: without a place).
    */
   sound?(name: string, path: string | null, volume: number, at: [number, number, number] | null): void;
+  /**
+   * LATER 2025 (2): a program's held voice, one per run and sound name (`FUN_0026e7c0`'s slot; `heldSlotNames`): `start` a
+   * new play at `at` (null: unplaced) at the command's volume, the slot's voice before it stopped first by a `stop`;
+   * `place` the voice moved to `at`; `stop` it ended at once. `key` names the slot (the run and the name).
+   */
+  soundSlot?(key: string, verb: 'start' | 'place' | 'stop', name: string, at: [number, number, number] | null, volume: number): void;
   /** A program's `PARTICLE_SOURCE`, at its root. */
   particles?(source: ParticleSource, path: string | null): void;
   /**
@@ -188,17 +201,19 @@ export const SCENE_SOUND_CAMERA_NODE_PLACEHOLDER = 'unplaced' as const;
 
 /**
  * SCENE_SOUND_MOVING_NODE_PLACEHOLDER: a placed `SOUND` (flag 2) at a node a scene program moves -- a gate's
- * `gate_moveN` (`~FENCE_GATE`, `.WOOD_DR_SLD_*` on MP11 and MP62; `./gates`), a crane's hook (`~CRANE` on MP81;
- * `./cranes`) -- plays at the node's REST origin plus its offset (`SCENE_SOUND_PLACE_READING`): only a door's move
- * reaches the world (`nodeMoved`). `FUN_00310980` reads the node's matrix as it stands (D:L112446-112450), so the
- * original's sound follows the moving gate or hook; until `agent/fh-seagulls` the port's followed the node's polygons as
- * the hull moved them (`placeOf`). [placeholder: the gates' and cranes' translation handed to `nodeMoved` (LATER 895);
- * a capture of an MP81 crane swing or an MP11 gate's slide, the sound's pan across the travel, settles it.]
+ * `gate_moveN` (`~FENCE_GATE`, `.WOOD_DR_SLD_*` on MP11 and MP62; `./gates`) -- plays at the node's REST origin plus its
+ * offset (`SCENE_SOUND_PLACE_READING`): only a door's move and (LATER 2025 (2), `./cranePage`) a crane hook's reach the
+ * world (`nodeMoved`). `FUN_00310980` reads the node's matrix as it stands (D:L112446-112450), so the original's sound
+ * follows the moving gate; until `agent/fh-seagulls` the port's followed the node's polygons as the hull moved them
+ * (`placeOf`). [placeholder: the gates' translation handed to `nodeMoved` (LATER 895's gate half); a capture of an MP11
+ * gate's slide, the sound's pan across the travel, settles it. MP81's hook was narrowed out 2026-12-04.]
  */
 export const SCENE_SOUND_MOVING_NODE_PLACEHOLDER = 'restOrigin' as const;
 
 /** `SOUND`'s flag 2: the command names its node at +0x10 (`FUN_002659c0` D:L112446). */
 const SOUND_NODE = 0x2;
+// LATER 2025 (2): the held-slot rule is `./heldSlots`' (the worker's loop list reads it too, the crane review's F1).
+export { heldSlotNames } from './heldSlots';
 
 /**
  * DEBRIS_NODE_READING (XR-04, ruling PF.R29; research 213 s2.1, s2.3, s4): a node whose zAnim reference saves its parent
@@ -242,7 +257,8 @@ export const SHOT_GEOMETRY_LIVE_READING = 'present' as const;
  * WORLD_RESET_SAVED_READING: the round's reset restores the active state of the nodes a reference saved (bit 28,
  * `MapInitial.saveActive`) and only those; a node no reference saves keeps the state the round left it in
  * [reading: `FUN_0026b430` D:L115690-115721 restores per saved reference; that no other path of `FUN_002ac0e0`
- * (D:L151976-151991) restores a node is not traced. Research 209 s10].
+ * (D:L151976-151991) restores a node is not traced. Research 209 s10]. Since LATER 1805 it governs a library model's
+ * nodes too (`MapMeta.libraryFrom`: M71's lamps, the tanks' parts; research 436 s4).
  */
 export const WORLD_RESET_SAVED_READING = true;
 
@@ -258,16 +274,79 @@ export const WORLD_RESET_SAVED_READING = true;
 export const ROOM_SKIP_EFFECTS_READING = true;
 
 /**
- * SI_SCRIPT_MOTION_PLACEHOLDER (LATER 409, research 237 §0.2 and §6): `OBJECT_MOTION_SI_SCRIPT` (command 26) moves
- * nothing and ends in the tick it begins -- its begin and tick are not read, only its record size and start/end times
- * (`FUN_0025f1b0` D:L108613-108635, `FUN_0025f3c0` D:L108678-108718; research 319 §4.2 U1 names it undecoded), and
- * MP6's six `f18_*.zan` `Script_Data` are 0 bytes. So Desert Glory's `f181` / `f182` turn the jet on and off in one
- * tick. Settled by reading command 26's begin and tick at the source -- `FUN_0025bc20`'s 26th registration
- * (D:L106890) pairs address `0x25f140` (inside `FUN_0025f050`'s range; not a decompiled function of its own) with `FUN_0025f050` (`FUN_0025f1b0`'s only caller, D:L108557), by analogy with the
- * 25th (D:L106889, opacity's begin and tick); that the 26th is command 26 is an inference (the name string at 0x3ece80
- * unread) -- and where the `.zan` bytes live if not in `Script_Data`.
+ * CHOPPER_JOIN_STEP_ADAPTATION (seat-maps, the MAPS brief's item 4; the owner's "Yes, with late join", 2026-11-29): a
+ * browser and network adaptation of the welcome, not an original behaviour. A page joining after SEALcheck's chopper call
+ * runs `chopper_rescueN` and steps that run alone forward by the seconds since the call (`runDisplay`'s `elapsedS`; 0, the
+ * default and every other caller, changes nothing), in `CHOPPER_JOIN_STEP_S` frames. Not advanced to the join's time, by
+ * name: `chopper_blades` (CHOPPER_JOIN_BLADES_PLACEHOLDER: started by the parent at its first step, its rotor spin and
+ * sound loops run from the join) and `chop_hover`'s 4 s wobble (CHOPPER_JOIN_HOVER_PHASE_PLACEHOLDER: called at the stepped
+ * flight's end, its phase from there, not from the call's clock).
  */
-export const SI_SCRIPT_MOTION_PLACEHOLDER = 'returns at once' as const;
+export const CHOPPER_JOIN_STEP_ADAPTATION = 'the run alone stepped on by the seconds since the call' as const;
+/** The step's frame, s (the flight's pose is closed form, so the frame only paces the steps). */
+export const CHOPPER_JOIN_STEP_S = 1 / 30;
+/** CHOPPER_JOIN_BLADES_PLACEHOLDER: a joiner's `chopper_blades` is not advanced to the join's time (its spin and loops start there). */
+export const CHOPPER_JOIN_BLADES_PLACEHOLDER = 'blades from the join' as const;
+/** CHOPPER_JOIN_HOVER_PHASE_PLACEHOLDER: a joiner's `chop_hover` wobble phase runs from the stepped flight's end, not the call's clock. */
+export const CHOPPER_JOIN_HOVER_PHASE_PLACEHOLDER = 'hover phase from the stepped end' as const;
+
+/**
+ * SI_SCRIPT_MOTION_PLACEHOLDER (CMD26-MOTION, 2026-11-28; was 'returns at once', LATER 409; research 237 §0.2 and §6,
+ * research 319 §4.2 U1): `OBJECT_MOTION_SI_SCRIPT` (command 26) runs. The world's host begins it with each sub-record at
+ * its script's start (`@s2u/scene` `CMD26_BEGIN_BODY_READING`) and ticks it on the command's own clock -- zero at the
+ * begin, advanced by the time each tick consumes (`CZAnimMain::CmdTick`, r0004 `FUN_0026b2b0` D4:L121723-121737 by the
+ * decode) -- through `siScriptTick` (`FUN_0025f050` / `FUN_0025f1b0` / `FUN_0025f3c0`, D:L108529-108801; r0004
+ * `FUN_0025fbc0` / `FUN_0025fd20` / `FUN_0025ff30`, D4:L114958-115230), each sub-record's node given its own translation
+ * and rotation (`nodePose`; the drawing its move from the rest, `WorldHooks.translate`, `./siScriptPose`), the sequence
+ * held until every script has run out. The registration is read: r0004 `FUN_0025c260`'s 26th (D4:L113225, the name
+ * 0x418070 `OBJECT_MOTION_SI_SCRIPT`), r0001 `FUN_0025bc20`'s (D:L106890). Source: the decode `CMD26-chopper-decode.md`
+ * (sha256 413c1547..., atlas-parity; reading, pending review), the r0001 lines re-read here.
+ * Desert Glory: MP6's six `f18_*.zan` `Script_Data` are 0 bytes and no other file on the disc holds their frames (the
+ * names appear once, in `MZANIM.ZAR`'s name table), so by the tick's own size test (`FUN_0025f1b0` D:L108613) command 26
+ * ends in the tick it begins in the original too: `f181` / `f182` turn the jet on and off in one tick and no jet is drawn
+ * while `.JET_FLYBY` plays [reading: not watched; a capture of Desert Glory's sky through a `.JET_FLYBY` settles it, and
+ * the begin's body, read from both ELFs, loads nothing (`CMD26_BEGIN_BODY_READING`)]. Where command 26 runs on the disc's
+ * multiplayer maps: MP52 / MP53 / MP82's chopper flies its `chop_path*` from the data (`chopper_rescueN`); MP62's and
+ * MP82's `f18_plane` flies `f18_airstrike_*` (22.67 s / 13.33 s; the radio's action); MP73's `chopper1` flies
+ * `airstrike`'s `follow_path1` / `2` (25.5 s) when `airstrike_1` / `_2` have set `setairstrike`; MP10's `chop_hover` and
+ * MP11's `mp11copter` (autostarts) fly only `rot` (on the own-graph meta nothing moves; on the page's joined graph `rot`
+ * turns, point 3 below); MP6's six are empty (above).
+ * What this name still holds open: (1) END_WHILE's re-entry of the command -- the hover (`chop_hover`, WHILE forever /
+ * command 26 / END_WHILE) begins command 26 again on each pass here, which the decode reads from SeqTick's restart path
+ * (D4:L121402-121403) and not from END_WHILE's own tick. Points (2) and (3) are closed (reading, pending review): (2) the
+ * rotor blades -- `chopper_blades`' spin is an `OBJECT_MOTION` (command 21), run since R364 by `OBJECT_MOTION_SPIN_READING`;
+ * (3) since R365 step 0, the chopper's body node `rot` -- inside the pavehawk library model, it resolves on the page's
+ * JOINED graph (LATER 1805) and is framed (LATER 1903), so its sub-record poses it and its turn reaches the drawing (the
+ * decode gives 32-64 deg of pitch and bank along the paths and the hover's 1.2 deg wobble; the composition is held by
+ * `test/chopperBodyCompose.test.ts`, the disc's angles by no test yet). The trap that resolution met -- `moveNode`
+ * (`./world`) SETS a delta on every placement under a path, so a rest-relative `rot` pinned the body at its rest while
+ * chopper1 flew away -- is cured by the composed pose (`poseDelta`, R365 step 0, `test/chopperBodyRidesDisc.test.ts`);
+ * `siScriptMotionDisc.test.ts`' 'unresolved' pin reads the OWN-graph meta. The bank against a capture is still owed. Who runs it
+ * online is `CMD26_NET_RUN_PLACEHOLDER`; the begin's body and the product's w are `@s2u/scene`'s `CMD26_BEGIN_BODY_READING`
+ * and `CMD26_QUAT_W_READING` (readings since the review's settlement).
+ */
+export const SI_SCRIPT_MOTION_PLACEHOLDER = 'runsTheScript' as const;
+
+/**
+ * CMD26_NET_RUN_PLACEHOLDER (CMD26-MOTION; research 237 s6): who runs command 26 online. The room's world runs no disc
+ * autostart (`runAutostartPrograms` unset; match `test/roomAutostart.test.ts`: none of MP6's), so Desert Glory's
+ * `mp6_parent` -- its random flyover picks and its 50 +- 30 s wait -- runs on each page from its own draws
+ * (`autostartRandom`), as every autostart has since AS-1; the room tells no flyover and the wire carries no node's pose
+ * (no wire change). MP52 / MP53's `chopper_rescueN` is called by `objectives`' SEALcheck, which the room runs (its world is
+ * silent and draws nothing). The original: each console runs its own sets (`FUN_0026c600`), whether a client's
+ * `objectives` reaches SEALcheck itself or receives the CALL is not read (the decode's own online placeholder, its cell
+ * K3). The airstrikes (MP62 / MP82's `f18_plane`, MP73's `chopper1`) are the radio's actions: the room runs the use on
+ * its silent world (`Room.useAction`: the flight on the room's world, which draws nothing and sends no pose) and each page
+ * plays the room's `action` event as a presentation run (`./actionPage`, PF.R26), so each page flies its own from the
+ * event. MP62's and MP82's jet flies there; MP73's chopper does NOT: `airstrike`'s `control` flies `follow_path1` / `2`
+ * only on the valve `setairstrike` 1 / 2, which `airstrike_1` / `_2` set before their CALL, and a presentation run sets
+ * no valve -- on the page MP73's airstrike chopper never moves (pinned by `siScriptMotionDisc.test.ts`; a reading of the
+ * disc's records, not a decision: how a presentation run might honour a program's own valve is the owner's, PF.R26).
+ * [placeholder: a capture of host and client on MP6 and MP52 -- whether both draw the same flyover pick and the same
+ * chopper track at the same time -- settles it, and one of a client on MP73 after another's radio call; a room-driven
+ * pose would be a wire change, named to the owner first.]
+ */
+export const CMD26_NET_RUN_PLACEHOLDER = 'eachPageItsOwn' as const;
 
 /**
  * SCENE_NODE_MOTION_PLACEHOLDER (V13-3c; research 386 §3.3, §3.5, §8; H99, PF.R29): a death's `OBJECT_MOTION` on a
@@ -276,7 +355,8 @@ export const SI_SCRIPT_MOTION_PLACEHOLDER = 'returns at once' as const;
  * (the world's drawing has no per-node transform). Where the program that moves it never turns that node off itself, a
  * page's run -- a death off the wire (PF.R26), or the page's own in offline play -- draws in the flight's stead the node fading from 1 to 0 over
  * the motion's own `lifetime` and gone from the drawing at its end -- a motion with a launch only (`FLIGHT_FLAGS`; a spin
- * or a turn in place, MP6's truck, draws nothing: the review's F1) -- the page's drawing only: the world's flags, the
+ * with no launch is `OBJECT_MOTION_SPIN_READING`'s since R364; the 8 flights that also carry 0x100 fade, their spin not
+ * drawn; the flight's own parity gaps are LATER 1952) -- the page's drawing only: the world's flags, the
  * room's and the wire's, are untouched, and the round's reset draws it back at opacity 1. Where the program turns it off
  * (Blizzard's `toilet_flypart1`, MP6's `crate_part_fly`: their own wait, fade and off) the motion draws nothing, as
  * before. The room's run, a display run (an autostart's spin, `spinner_ant_start`) and a joiner's silent state draw
@@ -314,8 +394,10 @@ export const BOAT_ROCK_PLACEHOLDER = 'still' as const;
  * `LoadedMesh.scrollPath`, `WorldView.setNodeUvOffset`): Fish Hook's six washes and its water, on MP71 and M71. Still
  * not drawn: (1) the projected form (flag 8, `FUN_00260b40` D:L109576-109631) -- MP52's `reflect_test`, whose mover is
  * its `camera`; (2) the scroll table's two other walks (flags 2 and 4, `FUN_003bfee0`'s `FUN_003bae40` / `FUN_003bada0`,
- * unread); (3) a scrolled node drawn as a prop rather than a world chunk -- M71's and M72's `tank_wheels` treads (which
- * nothing moves in the port), the common `bullet_advance` belt (no viewer source runs it); (4) a world chunk's detail and
+ * unread); (3) a scrolled node drawn as a prop rather than a world chunk: the common `bullet_advance` belt (no viewer
+ * source runs it); M71's and M72's `tank_wheels` treads are wired since LATER 1903 (their prop draws take the node's
+ * offset, research 436 s4), but the offset stays zero: the tread is its own mover and the travel below is the mover's own
+ * translation in a static frame, so `tank1`'s motion gives none; (4) a world chunk's detail and
  * environment passes, which keep the unscrolled coordinates where the original's re-run the scrolled vertices; (5) the
  * coordinate's 16-bit wrap on the vertex (the offset is kept whole; the shore's stays within a repeat). Settled by a
  * read of the walks and the projected form, and a capture of the shore (H226).
@@ -399,6 +481,102 @@ export const INVALIDATE_ANIMATION_READING = { refusesLaterStarts: true, untilSet
  * D:L110463, research 89 §2). A motion without one (a spin, `ANGULAR` 0x100; a roll) turns its node where it stands.
  */
 const FLIGHT_FLAGS = MOTION.FIXED_LAUNCH | MOTION.RANDOM_LAUNCH | MOTION.CALLER_VELOCITY;
+
+/**
+ * OBJECT-MOTION SPIN (R364, the owner's "Full rotors and object motion commands", 2026-12-01; reading, pending review:
+ * pilot/reads/object-motion-read.md and its fresh Fable re-read): zAnim command 21 with flag 0x100 (`MOTION.ANGULAR`) and
+ * no launch (`FLIGHT_FLAGS` clear) turns its node in the node's OWN frame on every tick -- r0004 `FUN_00261ee0`
+ * D4:L116798-116812: d = wWork x step; q = normalize(q_node (x) (qY(d.y) (x) qX(d.x) (x) qZ(d.z))) (`FUN_00324700` called
+ * (d.y, d.x, d.z), `FUN_00324460`: `./cameraEffects` `eulerQuat`, `quatMul`, `normalize`), the node's 3x3 rewritten from q
+ * (a scale it held is dropped, `FUN_00324510`), its translation kept; then wWork += accel x step. The begin
+ * (`FUN_00263200` D4:L117431-117435) seeds wWork with the command's w, per run. Flag 0x1: done at the lifetime, the last
+ * step cut to it and the rest of the tick handed on (D4:L116403-116410), the rotation kept; without it the command is
+ * never done (D4:L116411-116413): its sequence holds. A node not placed: done at once (D4:L116400-116402). Every map's
+ * spins (the census, `test/objectMotionCensus.test.ts`: 489 with no launch on 33 maps -- the Pave Hawk's and the other
+ * helicopters' rotors, alarm spinners, tree branches, tank parts, orbits) run through this one path. `camera_effects` is
+ * the camera's (`./cameraEffects`, `jiggles`), never a drawn node's; MP81's cranes' `swingplate` is `./cranes`' own swing.
+ */
+export const OBJECT_MOTION_SPIN_READING = 'nodeOwnFrameEachTick' as const;
+
+/**
+ * SPIN_STEP_PLACEHOLDER (R364; step 1's fresh review, F1): the spin's turn is explicit Euler -- each step turns by the old
+ * w, then w += accel x step (D4:L116808-116811) -- so a spin with an angular acceleration (336 of the census's launch-free spins) lands
+ * where its STEPS put it: the original steps on the game's frame, the port on the page's frame (the room's 1/60, a joiner's
+ * catch-up `CHOPPER_JOIN_STEP_S`). A 0x101 leg's kept rotation differs by about accel x T x (dt_port - dt_game) / 2, and a
+ * node's legs add theirs (84 multi-leg groups). The constant-w spins (the rotors, the fans, the radars) are exact at any
+ * step. [placeholder: the world's programs stepped on the game's frame (LATER 1888's return of the game-frame step); a
+ * capture of a swaying tree or a spinning-up prop settles the size.]
+ */
+export const SPIN_STEP_PLACEHOLDER = 'pageFrameSteps' as const;
+
+/**
+ * SPIN_SILENT_RUN_PLACEHOLDER (R364): a silent run -- the room's world (`ROOM_SKIP_EFFECTS_READING`), a joiner's replay --
+ * holds a spin's sequence for its time as the game does but turns no node: the room's collision stays at the rest
+ * (whether the original's collider turns with a spun node -- DF-6 for flights -- is not read for a spin), and the page's
+ * drawing is the page's own runs'. [placeholder: a read of whether a spun node's polygons ride its rotation in the
+ * room (the collider's own matrix, research 281 s4.3), and a capture of a joiner arriving mid-spin.]
+ */
+export const SPIN_SILENT_RUN_PLACEHOLDER = 'holdsTurnsNothing' as const;
+
+/**
+ * SPIN_UNFRAMED_NODE_PLACEHOLDER (R364; corrected by step 1's fresh review, F2): a spin on a node the map's meta holds no
+ * frame for (`MapMeta.motion.frames` names a program's references by name) holds its sequence but draws no turn: the turn
+ * needs the node's own rest to turn about. The census: 36 spins on a ROOT with no name of its own -- `orbit_rig`,
+ * `obj_item_spin`, `otc_placeobj` on the twelve campaign maps M51-M83 (the root is the run's, handed by the host); no
+ * caller (-6) spin. [placeholder: the run's root frame from the run that starts it.]
+ */
+export const SPIN_UNFRAMED_NODE_PLACEHOLDER = 'holdsDrawsNoTurn' as const;
+
+/**
+ * WORLD_GEOMETRY_SPIN_PLACEHOLDER (R370; narrowed by step 1b, LATER 1954): what of a spun node with no drawn part of its
+ * own still does not turn on screen. Since step 1b a spun node's world chunks are kept apart and movable (`./loadMap`
+ * `movePath` over `MapMeta.motion.spun`, as LATER 951's camera-held skies'), so a merged spinner with world chunks turns:
+ * MP73's radar `rad_top` and its falling tower `twr/towerparts/t1..t4`, the MP2 / MP81 / M81 fan blades, M83's
+ * `radar_spin` -- each one's movable meshes pinned by `test/spinWorldGeometryDisc.test.ts` (box sw1b4-16634a6a7), the
+ * radar's turn asserted; the draws the split costs: MP81 +1, M81 +2 (`lodDrawsDisc` SPIN_SPLIT), every other map's count
+ * unmoved (box sw1b3-c25eaf529).
+ * Still not drawn turning: the bases' `fire_effects` (MP1, MP7, MP9, MP12, MP61, MP62, MP72, MP83: empties with no
+ * geometry -- nothing to draw), MP73's airstrike gazelle `tail_rotor` (no drawn geometry under it: 0 movable meshes) and
+ * M62's AH-6 rotors (held out of the draw, `LIBRARY_JOIN_HELD_OUT_PLACEHOLDER`). MP2's
+ * `fanblade1` is not this placeholder's: its program `fanblade1_start` plays its sound and then PAUSE_ANIMATION with no
+ * name -- which pauses the running animation itself (r0004 `FUN_0025df40` D4:L113834ff: byte +4 = 0 ->
+ * `FUN_00271af0(DAT_004415a8, 0)`, the current animation; twin of r0001 `FUN_0025d3d0` D:L107411-107412 ->
+ * `FUN_00270be0(DAT_00414be8, 0)`, which sets the animation's byte +2 (D:L119048) when its state +3 is 2/3/4 or a sequence
+ * is live (D:L119008-119048); the tick skips a paused animation whole and leaves its sequence loop once +2 is set, r0001
+ * D:L118624-118641) -- so its spin sequence never turns in the original either (reading, pending review; a resume, r0001
+ * `FUN_002709b0` and its callers, is unread), as the port draws it.
+ * [placeholder: a capture of MP2's fan pair (one still, one turning, by this reading) settles the pause.]
+ */
+export const WORLD_GEOMETRY_SPIN_PLACEHOLDER = 'turnsInStateNotDrawn' as const;
+
+/**
+ * SPIN_LIGHT_AT_REST_PLACEHOLDER (step 1b's Codex review, finding 2): a spun world chunk (step 1b) or prop turns by its
+ * matrix alone; vertex colours the page baked from its normals at load (`./world` lighting) are not re-baked as it turns,
+ * so a lit spinner keeps the shading of its rest orientation. Whether the original's lighting of a spinning node follows
+ * its turn, and whether the census's spinners carry dynamic lighting at all, is unread. [placeholder: a read of the
+ * original's per-node lighting under a node matrix change, and a capture of MP73's radar or a fan in daylight.]
+ */
+export const SPIN_LIGHT_AT_REST_PLACEHOLDER = 'shadingAtRest' as const;
+
+/** `FUN_003255b0` (D4:L227787-227805): the quaternion [x, y, z, w] of a node's 3x3 (three's `elements` layout). */
+export function quatOfMatrix(m: readonly number[]): SiQuat {
+  const t = m[10]! + m[0]! + m[5]!;
+  if (t > 0) {
+    const r = Math.sqrt(t + 1), f = 0.5 / r;
+    return [f * (m[6]! - m[9]!), f * (m[8]! - m[2]!), f * (m[1]! - m[4]!), r * 0.5];
+  }
+  const next = [1, 2, 0];
+  let i = m[0]! < m[5]! ? 1 : 0;
+  if (m[i * 5]! < m[10]!) i = 2;
+  const j = next[i]!, k = next[j]!;
+  const r = Math.sqrt(m[i * 5]! + 1 - m[j * 5]! - m[k * 5]!), f = 0.5 / r;
+  const q: SiQuat = [0, 0, 0, 0];
+  q[i] = r * 0.5;
+  q[j] = f * (m[j * 4 + i]! + m[i * 4 + j]!);
+  q[k] = f * (m[k * 4 + i]! + m[i * 4 + k]!);
+  q[3] = f * (m[j * 4 + k]! - m[k * 4 + j]!);
+  return q;
+}
 
 /**
  * PB-9b: a scene program's context in the world (`SceneRunContext`), with `display` -- a run for the page's drawing alone
@@ -515,6 +693,12 @@ export class WorldState {
    * a transform (research 387 §12.7).
    */
   private readonly translations = new Map<string, Vec3>();
+  /** CMD26-MOTION (`SI_SCRIPT_MOTION_PLACEHOLDER`): each node's own rotation as a command 26 last wrote it, by path. */
+  private readonly rotations = new Map<string, SiQuat>();
+  /** CMD26-MOTION: the nodes a command 26 has posed (their translation in `translations`, their rotation in `rotations`). */
+  private readonly posed = new Set<string>();
+  /** CMD26-MOTION: each scene program's set's SoftImage scripts (`SceneProgram.scripts`), built at the first command 26. */
+  private scriptsBy: WeakMap<EffectProgram, readonly (SiScript | null)[]> | null = null;
   /** LATER 951 (`CAMERA_NODE_READING`): the camera's world place as the page last set it (`setCamera`), or null (none). */
   private camera: Vec3 | null = null;
   /**
@@ -567,6 +751,15 @@ export class WorldState {
     this.debris = new Set(meta.initial.filter((e) => e.saveParent).map((e) => e.path));
   }
 
+  private resets_ = 0;
+  /**
+   * LATER 1784: how many times `reset` has run -- so a page that flew a display (`./netPage`'s chopper) tells a world reset
+   * under it (a replay seek, `./replay/replayClient` `seek`) from one kept. An instrument: no behaviour of its own.
+   */
+  get resets(): number {
+    return this.resets_;
+  }
+
   /** `Grid.revision`: what the cached readers compare against. */
   get revision(): number {
     return this.grid.revision;
@@ -608,7 +801,7 @@ export class WorldState {
     if (this.runAutostartPrograms || this.runForgeScripts) this.startAutostarts();
   }
 
-  /** Saves the active state of every node a reference saves (bit 28; `FUN_0026b5e0`). */
+  /** Saves the active state of every node a reference saves (bit 28; `FUN_0026b5e0`) -- a library part's too (LATER 1805). */
   save(): void {
     this.saved = new Map(this.meta.initial.filter((e) => e.saveActive).map((e) => [e.path, this.own.get(e.path) ?? true]));
   }
@@ -622,13 +815,21 @@ export class WorldState {
    * a node no reference saves (MP73's `radio_call`, `chopper1`) is set as the restarted animation sets it.
    */
   reset(): void {
+    this.resets_++;                          // LATER 1784: counted (`resets`)
     // PB-9b: the running animations stopped first, as `FUN_002232a0` stops the sets (`FUN_0026c2e0`, D:L75851-75866)
     // before the saved references come back -- each stop runs its cleanup (`EffectRun.stop`): a base's pulse turns its
     // outline off.
     for (const r of [...this.runs]) r.run.stop();
+    // R617 (2), WORLD_RESET_DROPS_SLOTS_ADAPTATION: the voices the stopped runs released (no 0x200) are dropped before the
+    // sets start again. The page's join runs the world twice (the welcome's, then the round's reset) where the original
+    // opens the level once; and from a round's screens on, the original's stop-all has dropped them already. Without
+    // this the restarted program's voice doubles the released one (MP10 / MP11 / MP73's choppers).
+    for (const [key, name] of this.released) for (const h of [...this.hooks]) h.soundSlot?.(key, 'stop', name, null, 1);
+    this.released.clear();
     this.deferredStarts = [];
     this.displayed.clear();
     this.unfly();
+    this.unpose();
     const was = new Map(this.own);
     const changed: string[] = [];
     for (const [path, on] of this.saved) {
@@ -922,12 +1123,20 @@ export class WorldState {
    * calls the `pulse_seal` its set lacks; read as nothing drawn -- the false return here -- `FUN_0025d5c0`'s miss path
    * (D:L107485ff) not read.
    */
-  runDisplay(name: string): boolean {
+  runDisplay(name: string, elapsedS = 0, game?: ReadonlyMap<string, number>): boolean {
     const lib = this.program(name);
     if (!lib || this.running(name)) return false;
     const nodes = placeRefs(this.meta, lib.program.nodes, lib.search, lib.program.root, null, lib.parents);
     // DF-6 review F2: an animation invalidated this round starts nothing (INVALIDATE_ANIMATION_READING): false.
-    return this.runProgram(lib.program, { root: nodes[lib.program.root] ?? null, nodes, caller: null, valve: null, silent: false, display: true }) !== null;
+    // R77 (MAPSCHOPPER F1): `game` -- the room's round valves for this run alone (`SceneRunContext.game`): MP53's
+    // `chopper_rescueN` branches on `mp_round_count` (r0004 `FUN_002a8e80` D4:L157921-157925, the game's zero-based count of
+    // rounds played, written for every map), which a disc world's store never takes (`setKeptValve`). Absent: as before.
+    const run = this.runProgram(lib.program, { root: nodes[lib.program.root] ?? null, nodes, caller: null, valve: null, silent: false, display: true, ...(game ? { game } : {}) });
+    // CHOPPER_JOIN_STEP_ADAPTATION (seat-maps, item 4; `elapsedS` 0 -- every caller before it -- changes nothing): that run
+    // alone stepped on by `elapsedS` in CHOPPER_JOIN_STEP_S frames, so a late joiner's chopper samples its flight at the
+    // call's time (command 26's pose is closed form) and, past its end, has called `chop_hover`.
+    for (let t = 0; run && t < elapsedS && !run.finished; t += CHOPPER_JOIN_STEP_S) run.update(Math.min(CHOPPER_JOIN_STEP_S, elapsedS - t));
+    return run !== null;
   }
 
   /**
@@ -1132,6 +1341,8 @@ export class WorldState {
    */
   private readonly sceneHost: EffectHost = {
     random: (run) => ((run.context as WorldRunContext).autostart ? this.autostartRandom() : 0.5),
+    // LATER 2025 (2): the animation's end stops its stop-on-exit slots (`FUN_0026fd20`; `endSlots`).
+    ended: (run) => this.endSlots(run),
     test: (c: EffectCondition, run: EffectRun): boolean => {
       if (c.kind !== 'valve') return false;
       const ctx = run.context as SceneRunContext, name = c.context ? ctx.valve : c.valve;
@@ -1190,9 +1401,11 @@ export class WorldState {
           // as the effect runner's ambient runs leave theirs (`./effects`); played here too, it sounded once, unplaced, at
           // the match's start (MP71's dogs, chimes and waves). The skip mirrors `zanimEmitters`: a program that starts with
           // its set (`AUTOSTART_INITIAL_READING`), however its run is reached -- its own, or another autostart's call. The
-          // world no longer suppresses the `~` of a called program that is not one (MP81's `sound_hook_N`): no emitter holds
-          // it. Whether the crane's `~CRANE` is played at all stays `CRANE_SOUND_PLACEHOLDER`'s question (`./cranes`).
+          // world does not suppress the `~` of a called program that is not one (MP81's `sound_hook_N`): no emitter holds it.
           if (ctx.autostart && AUTOSTART_INITIAL_READING.startsWithSet(run.program.flags) && op.sound.startsWith('~')) return;
+          // LATER 2025 (2): a `~` loop the program also re-places or stops holds a slot (`soundSlot`, `heldSlotNames`);
+          // every other SOUND keeps the one-shot path below (MP71's gulls, the doors' and gates' sounds).
+          if (op.flags !== undefined && heldSlotNames(run.program).has(op.sound)) { this.slotSound(op, run, at, ctx.root); return; }
           if (op.newPlay === false) return;
           {
             // Flag 2 names the node (a hand-built op, with no flags, names it when it names one).
@@ -1243,11 +1456,14 @@ export class WorldState {
         case 'translate': this.translateTick(op, run.program, at); return;
         // LATER 1381 (`./gates` `leverHold`): a lever gate's program holds on its presser's command and its handle's timed
         // turn here as in the room's run, so the page's leaf sound comes with the room's slide; a node not placed is done
-        // at once (D:L108905-108918). Every other program's from-to and `ai::ANIMATE` are as before.
+        // at once (D:L108905-108918). LATER 1382 (`./gates` `fromToHold`): every from-to of such a program on a placed node
+        // holds for its seconds -- the handle's turn as before, and now the leaf's slide too (`FUN_0025f9b0` asks no
+        // channel, D:L108910-108918, D:L109030), so the program's own stop of its loop (MP11's `~FENCE_GATE`, 0x102) comes
+        // at the slide's end; the slide still moves nothing here. Every other program's from-to and `ai::ANIMATE` are as before.
         case 'aiAnimate': return isGateLeverProgram(run.program) ? leverHold(op, () => false) : undefined;
         case 'fromTo': {
           const p = at(op.node);
-          if (p !== null && !runsProfileStroke(op) && isGateLeverProgram(run.program)) return leverHold(op, () => true);
+          if (p !== null && !runsProfileStroke(op) && isGateLeverProgram(run.program)) return fromToHold(op, () => true);
           if (p === null || !runsProfileStroke(op)) return;
           const rest = this.frameOf(p).rest;
           return profileStrokeTick(op, {
@@ -1257,15 +1473,20 @@ export class WorldState {
         }
         // SCENE_NODE_MOTION_PLACEHOLDER (V13-3c): a page's presentation run of a death draws, in the flight's stead, the
         // node fading over the motion's lifetime and gone at its end -- unless its program turns that node off itself.
-        // The command still ends at once, as every motion did before: what follows it in the sequence is not held.
+        // A flight still ends at once (what follows it is not held); a spin with no launch holds (`spinBegin`, R364).
         case 'motion': {
           if (this.jiggles(run.program, op.motion.node, ctx)) return this.cameraEffects.motion(op);
+          // OBJECT_MOTION_SPIN_READING (R364): a spin with no launch turns its node on the command's own clock, in every
+          // run that draws (a display run's chopper included); a silent run holds it and turns nothing.
+          if ((op.motion.flags & MOTION.ANGULAR) !== 0 && (op.motion.flags & FLIGHT_FLAGS) === 0 && op.motion.angular) {
+            return this.spinBegin(op.motion, run.program, ctx, at);
+          }
           // The review's F2: a page's own death (offline play, `SceneHealth.apply` on a world whose `skipEffects` is
           // false) fades too; the room's runs are silent (`ROOM_SKIP_EFFECTS_READING`) and draw nothing.
           if (ctx.display || ctx.silent) return;
           const m = op.motion, p = at(m.node);
           // The review's F1: a flight only -- a launch (`effectMotion.ts`'s tick moves the node only under these flags);
-          // a spin or a turn in place (MP6's `truck_rotate_parts`, the bases' `fire_effects`) stays drawn.
+          // a spin with no launch went to `spinBegin` above (R364).
           if ((m.flags & FLIGHT_FLAGS) === 0) return;
           if (p === null || !(m.lifetime > 0) || this.flown.has(p) || this.fading.some((f) => f.path === p)) return;
           if (run.program.sequences.some((s) => s.ops.some((o) => o.op === 'active' && !o.on && o.node === m.node))) return;
@@ -1290,8 +1511,10 @@ export class WorldState {
             for (const h of [...this.hooks]) h.scroll?.(node, o[0] / 4096, o[1] / 4096);
           });
         }
-        // SI_SCRIPT_MOTION_PLACEHOLDER (AS-1): `OBJECT_MOTION_SI_SCRIPT` (command 26) falls here too -- no motion, done
-        // in the tick it begins (its begin and tick unread).
+        // CMD26-MOTION (SI_SCRIPT_MOTION_PLACEHOLDER): `OBJECT_MOTION_SI_SCRIPT` flies each sub-record's node on the
+        // command's clock until every script has run out; a node not placed or a script not read is done at once
+        // (`FUN_0025f1b0` D:L108595-108611) -- an empty one too (MP6's jets, D:L108613).
+        case 'siScript': return this.siScriptBegin(op, run, at);
         default: return;
       }
     },
@@ -1330,6 +1553,148 @@ export class WorldState {
     const from = frame.place(frame.rest), to = frame.place(t);
     const delta = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, to[0] - from[0], to[1] - from[1], to[2] - from[2], 1];
     for (const h of [...this.hooks]) h.translate?.(target, delta);
+  }
+
+  /**
+   * CMD26-MOTION (`SI_SCRIPT_MOTION_PLACEHOLDER`): `OBJECT_MOTION_SI_SCRIPT`'s begin -- each sub-record's node placed as the
+   * run placed it (`FUN_0026f4e0` with no lookup, D:L108596: the run's slots; 0 none), its script the program's set's by
+   * index (`FUN_0026c820` D:L108606), its state from the start (`CMD26_BEGIN_BODY_READING`) -- and its tick on the
+   * command's own clock (zero here, advanced by what each tick consumes): false while any script runs, else the time left
+   * over, which the sequence's next command takes in the same tick.
+   */
+  private siScriptBegin(op: Extract<EffectOp, { op: 'siScript' }>, run: EffectRun, at: (node: number) => string | null): (dt: number) => false | number {
+    const scripts = this.scriptsOf(run.program);
+    const runs: SiSubRun[] = op.subs.map((sub) => {
+      const path = sub.node === 0 ? null : at(sub.node);
+      return {
+        sub, script: scripts?.[sub.script] ?? null, resolved: path !== null, state: siBeginState(),
+        write: (pose: SiPose) => { if (path !== null) this.setPose(path, pose); },
+      };
+    });
+    let clock = 0;
+    return (dt) => {
+      const r = siScriptTick(runs, clock, dt);
+      clock += dt - r.left;
+      return r.done ? r.left : false;
+    };
+  }
+
+  /** CMD26-MOTION: the scripts of the program's set, or null (a program built by hand, a set with none). */
+  private scriptsOf(program: EffectProgram): readonly (SiScript | null)[] | null {
+    if (!this.scriptsBy) {
+      this.scriptsBy = new WeakMap();
+      for (const p of this.scene.programs) if (p.scripts) this.scriptsBy.set(p.program, p.scripts);
+    }
+    return this.scriptsBy.get(program) ?? this.program(program.name)?.scripts ?? null;
+  }
+
+  /**
+   * CMD26-MOTION: a command 26's write of the node's own translation (`FUN_003157d0`) and rotation (`FUN_00315790`), kept
+   * (`nodePose`), and the drawing told its move from the rest (`WorldHooks.translate`, `./siScriptPose` `siPoseDelta`).
+   */
+  private setPose(path: string, pose: SiPose): void {
+    if (pose.translation) this.translations.set(path, [pose.translation[0], pose.translation[1], pose.translation[2]]);
+    if (pose.rotation) this.rotations.set(path, [pose.rotation[0], pose.rotation[1], pose.rotation[2], pose.rotation[3]]);
+    this.posed.add(path);
+    this.emitPose(path);
+  }
+
+  /**
+   * R364 (`OBJECT_MOTION_SPIN_READING`): command 21's spin -- the begin seeds wWork (D4:L117431-117435); each tick turns the
+   * node by wWork x step in its own frame, then wWork += accel x step; flag 0x1 ends it at the lifetime with the rest of
+   * the tick handed on, else it never ends. Undefined (done at once): `camera_effects` outside `jiggles`, or no node.
+   */
+  private spinBegin(m: ObjectMotion, program: EffectProgram, ctx: WorldRunContext, at: (node: number) => string | null): ((dt: number) => false | number) | undefined {
+    // `camera_effects` is the camera's (`./cameraEffects`); a crane's `swingplate` is `./cranes`' (its swing, modelled there
+    // from `swing_hook_N`, research 176 s9.2): neither is turned twice -- and their commands still end at once, as before
+    // R364 (MP81's six 0x101 swing legs, MP6's two `artil_camshake` legs, every silent run's `camera_effects`): their
+    // sequences are not held for the lifetime (step 1's fresh review, F3; the cranes' own timing is `./cranes`').
+    const name = program.nodes[m.node]?.toLowerCase();
+    if (name === CAMERA_EFFECTS_NODE || name === CRANE_SWING_NODE_READING) return undefined;
+    const p = at(m.node);
+    if (p === null || !m.angular) return undefined;
+    const w: Vec3 = [m.angular.w[0], m.angular.w[1], m.angular.w[2]];
+    const accel = m.angular.accel;
+    const lifetime = (m.flags & MOTION.LIFETIME) !== 0 ? m.lifetime : null;
+    const draws = !ctx.silent && (this.meta.motion?.frames.has(p) ?? false);   // SPIN_SILENT_RUN / SPIN_UNFRAMED_NODE
+    let consumed = 0;
+    return (dt) => {
+      let step = dt, left: false | number = false;
+      if (lifetime !== null && lifetime < dt + consumed) { step = Math.max(0, lifetime - consumed); left = dt - step; }
+      consumed += step;
+      if (draws) {                                               // a zero step still rewrites the 3x3 (D4:L116798-116807)
+        const q0 = this.rotations.get(p) ?? quatOfMatrix(this.frameOf(p).own);
+        const q = normalizeQuat(quatMul(q0, eulerQuat(w[0] * step, w[1] * step, w[2] * step)));
+        this.setPose(p, { rotation: [q[0], q[1], q[2], q[3]] });
+      }
+      w[0] += accel[0] * step; w[1] += accel[1] * step; w[2] += accel[2] * step;
+      return left;
+    };
+  }
+
+  /**
+   * CHOPPER-BODY-RIDES (R365 step 0; the trap `SI_SCRIPT_MOTION_PLACEHOLDER` named: `moveNode` SETS a delta on every
+   * placement under a path): a posed node's drawn move is its nearest posed ancestor's drawn move times its own move from
+   * its rest (`siPoseDelta`), so the pavehawk's `rot` posed by chopper_rescueN on the joined graph (LATER 1805; framed by
+   * LATER 1903) -- or any posed node under a posed node -- rides its parent instead of standing at its rest. The node is
+   * told, then every posed node beneath it again (an ancestor's move overwrote theirs). A node moved WITHOUT a pose (a
+   * camera-held sky, a door, a gate, a crane) above or below a posed one still overwrites rather than composes: LATER 1953.
+   */
+  private poseDelta(path: string): number[] {
+    const frame = this.frameOf(path);
+    const own = siPoseDelta(frame.own, frame.world, this.translations.get(path) ?? frame.rest, this.rotations.get(path) ?? null);
+    const parent = this.posedAncestor(path);
+    return parent === null ? own : mul16(this.poseDelta(parent), own);
+  }
+
+  private posedAncestor(path: string): string | null {
+    let best: string | null = null;
+    for (const q of this.posed) if (q !== path && under(path, q) && (best === null || q.length > best.length)) best = q;
+    return best;
+  }
+
+  private emitPose(path: string, delta: readonly number[] = this.poseDelta(path)): void {
+    for (const h of [...this.hooks]) h.translate?.(path, delta as number[]);
+    const below = [...this.posed].filter((q) => q !== path && under(q, path)).sort((a, b) => a.length - b.length);
+    for (const q of below) { const d = this.poseDelta(q); for (const h of [...this.hooks]) h.translate?.(q, d); }
+  }
+
+
+  /**
+   * CMD26-MOTION: the node's own translation and rotation as a command 26 last wrote them (null where it wrote none of
+   * that), or null for a node no command 26 has posed.
+   */
+  nodePose(path: string): { translation: Vec3 | null; rotation: SiQuat | null } | null {
+    if (!this.posed.has(path)) return null;
+    const t = this.translations.get(path), q = this.rotations.get(path);
+    return { translation: t ? [...t] : null, rotation: q ? [...q] : null };
+  }
+
+  /**
+   * CMD26-MOTION: the round's reset of the posed nodes -- each saved part back at its rest, the translation under bit 26
+   * (`MapInitial.saveTranslation`) and the rotation under bit 27 (`saveRotation`), each by its own flag
+   * (`FUN_0026b430` D:L115708-115721 restores what `FUN_0026b5e0` D:L115740-115807 saved: MP52 / MP53's `chopper1`,
+   * through `chopper_blades`, its translation only), the drawing told; a part no reference saves keeps its pose, as the
+   * shore's translations do (`translations`' doc). An initial built by hand without the two bits: `saveTransform` both.
+   */
+  private unpose(): void {
+    const bits = new Map(this.meta.initial.filter((e) => e.saveTransform).map((e) => [e.path, {
+      translation: e.saveTranslation ?? e.saveTransform, rotation: e.saveRotation ?? e.saveTransform,
+    }]));
+    for (const path of [...this.posed]) {
+      const save = bits.get(path);
+      if (!save || (!save.translation && !save.rotation)) continue;
+      const t = save.translation && this.translations.delete(path), q = save.rotation && this.rotations.delete(path);
+      const moved = t || q;
+      if (!moved) continue;                                          // nothing it saves was posed: the pose stands
+      if (!this.translations.has(path) && !this.rotations.has(path)) {
+        this.posed.delete(path);
+        const parent = this.posedAncestor(path);                       // at its rest under its parent's move
+        this.emitPose(path, parent === null ? IDENTITY16 : this.poseDelta(parent));
+        continue;
+      }
+      this.emitPose(path);
+    }
   }
 
   /**
@@ -1376,7 +1741,67 @@ export class WorldState {
 
   /** A valve as a program reads it: `skip_effects` is 1 in a joiner's replay (`SceneRunContext.silent`). */
   private valveIn(ctx: SceneRunContext, name: string): number {
+    const game = ctx.game?.get(name) ?? ctx.game?.get(name.toLowerCase());   // R77: a display run's handed round valves
+    if (game !== undefined) return game;
     return ctx.silent && name.toLowerCase() === SKIP_EFFECTS_VALVE ? 1 : this.valve(name);
+  }
+
+  /** LATER 2025 (2): each run's sound slots (`FUN_0026e7c0`), by name: its key, whether it holds a voice, its 0x200 mark. */
+  private readonly slots = new WeakMap<EffectRun, Map<string, { key: string; voice: boolean; stopOnExit: boolean }>>();
+  /** R617 (2): the voices an ended run released to play out (no 0x200), by key and name -- dropped at the reset. */
+  private readonly released = new Map<string, string>();
+  private slotSerial = 0;
+
+  /**
+   * LATER 2025 (2) (the crane-sound read s2, s4 item 2): a held slot's `SOUND`, as `FUN_002659c0` D:L112317-112511 (r0004
+   * `FUN_00266530` D4:L118755-118949, the same text) acts on its name slot. 0x200 marks the slot (D:L112360-112362). 0x80
+   * stops and releases the voice the slot holds (D:L112451-112455) and, without a priority-slot flag, plays a new one at the
+   * place (D:L112458-112462; the place as a one-shot's, `soundPlace`; none: the unplaced +0x18 play, D:L112463-112475).
+   * Without 0x80 the command re-places the voice -- only while the slot holds one, and only when a place resolves
+   * (D:L112365-112409, `FUN_00347420`). 0x100 then stops it at once (D:L112489-112509: the slot's fade +4 is not above 0
+   * -- a fade offset at +0x12 is not decoded; MP81's are 0). The volume, pan and pitch flags (0x10 / 0x20 / 0x40) on a
+   * playing voice are not applied (no held-slot program on the disc this was read for carries them).
+   * HELD_SLOT_ONE_SHOT_ADAPTATION (a wiring adaptation, no original): a hook that lends no `soundSlot` hears a slot's start
+   * as the one-shot `sound` it heard before the slot (and no place or stop), so a page whose audio has no held slot wired
+   * plays what it played before -- MP11's gates' `~FENCE_GATE`, the copters' and choppers' `~CHOP_*` (MP10, MP11, MP52,
+   * MP53, MP73), MP81's `~CRANE` once -- the programs that hold a slot on the MP maps (the disc through the readers).
+   */
+  private slotSound(op: Extract<EffectOp, { op: 'sound' }>, run: EffectRun, at: (node: number) => string | null, root: string | null): void {
+    const flags = op.flags ?? 0;
+    let byName = this.slots.get(run);
+    if (!byName) this.slots.set(run, byName = new Map());
+    let slot = byName.get(op.sound);
+    if (!slot) byName.set(op.sound, slot = { key: `${++this.slotSerial}:${op.sound}`, voice: false, stopOnExit: false });
+    if ((flags & SOUND_STOP_ON_EXIT) !== 0) slot.stopOnExit = true;
+    const tell = (verb: 'start' | 'place' | 'stop', where: [number, number, number] | null): void => {
+      for (const h of [...this.hooks]) {
+        if (h.soundSlot) h.soundSlot(slot!.key, verb, op.sound, where, op.volume);
+        else if (verb === 'start') h.sound?.(op.sound, at(op.node) ?? root, op.volume, where);   // HELD_SLOT_ONE_SHOT_ADAPTATION
+      }
+    };
+    const node = (flags & SOUND_NODE) !== 0 ? at(op.node) : null;
+    const placed = (flags & SOUND_PLACES) !== 0 ? this.soundPlace(op, node, (flags & SOUND_NODE) !== 0 ? run.program.nodes[op.node] : undefined) : null;
+    if ((flags & 0x80) !== 0) {
+      if (slot.voice) { slot.voice = false; tell('stop', null); }
+      if (SOUND_NEW_PLAY(flags)) { slot.voice = true; tell('start', placed); }
+    } else if (slot.voice && placed !== null) tell('place', placed);
+    if ((flags & SOUND_STOP) !== 0 && slot.voice) { slot.voice = false; tell('stop', null); }
+  }
+
+  /**
+   * LATER 2025 (2): the animation's end (`EffectHost.ended`): `FUN_0026fd20` D:L118430-118478 (r0004 `FUN_00270c20`
+   * D4:L125047-125095) stops each slot whose +2 a 0x200 set; a slot without it is let go to play on (its voice stays the
+   * audio's until the map's teardown, `GameAudio.stopTransient`).
+   */
+  private endSlots(run: EffectRun): void {
+    const byName = this.slots.get(run);
+    if (!byName) return;
+    this.slots.delete(run);
+    for (const [name, slot] of byName) {
+      if (!slot.voice) continue;
+      if (!slot.stopOnExit) { this.released.set(slot.key, name); continue; }   // released to play out (census part 2)
+      for (const h of [...this.hooks]) h.soundSlot?.(slot.key, 'stop', name, null, 1);
+    }
   }
 
   /**

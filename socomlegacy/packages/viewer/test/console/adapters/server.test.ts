@@ -38,11 +38,12 @@ function boot(routes: Parameters<typeof fakeFetch>[0], o: { signedIn?: boolean; 
   const notify = (): void => { page?.render(); };
   const rooms = liveRooms(document, notify, { source: fetchLobbySource(BASE, f.fetch), session, launcher: fakeLauncher(), selection: createSelection() });
   const open = vi.fn();
-  const server = liveServer(notify, { rooms, session, universe: o.universe ?? UNIVERSE, announcement: ANNOUNCEMENT, open, base: '/', lobby: fetchLobbySource(BASE, f.fetch) });
+  const assign = vi.fn();
+  const server = liveServer(notify, { rooms, session, universe: o.universe ?? UNIVERSE, announcement: ANNOUNCEMENT, open, assign, base: '/', lobby: fetchLobbySource(BASE, f.fetch) });
   const sample = sampleAdapters();
   const A: Adapters = { ...sample, data: 'live', states: undefined, rooms, server, session: { ...sample.session, signedIn: () => session.state() === 'signed-in' } };
   page = bootConsole(document, window, A, { keymap: true });
-  return { ctl: page.ctl, open, session, f };
+  return { ctl: page.ctl, open, assign, session, f };
 }
 /**
  * Home's players and rooms. LR-23 (LR.R22: "The entire right side overlay for the selected category - gone"): Home's
@@ -68,10 +69,12 @@ const items = (): { title: string; sub: string; state: string }[] => [...documen
 }));
 /** The Server screen opened from Play online (LR-13: Home's Server status opens it too, and Circle goes back to Home then). */
 const openServer = (ctl: ConsolePage['ctl']): void => { ctl.S.cat = CATS.findIndex((c) => c.id === 'online'); ctl.doAct('server'); ctl.render(); };
-/** LR-3: Server information's rows (LR-1's info rows): [label, value, tone]. */
-const infos = (): [string, string, string][] => [...document.querySelectorAll('#stage .cx-r--info')].map((r) => [
-  r.querySelector('.cx-r__label')!.textContent!, r.querySelector('.cx-r__value')?.textContent ?? '', ['good', 'warn', 'bad'].find((t) => r.classList.contains('is-' + t)) ?? '']);
-const info = (label: string): [string, string, string] | undefined => infos().find((x) => x[0] === label);
+/** LUI-6: the card's facts by their field (the state its hero, the universe, the figures): [label, value, tone]. Was LR-3's info rows. */
+const FIELDS: Record<string, string> = { Status: 'state', Universe: 'universe', Users: 'users', Players: 'players', Rooms: 'rooms' };
+const info = (label: string): [string, string, string] | undefined => {
+  const e = document.querySelector<HTMLElement>(`#stage [data-key="server-card"] [data-field="${FIELDS[label] ?? ''}"]`);
+  return e ? [label, e.querySelector('[data-v]')?.textContent ?? '', e.dataset['tone'] ?? ''] : undefined;
+};
 
 describe('the server adapter', () => {
   it('before an answer: Checking, and no figure the server has not reported', () => {
@@ -92,13 +95,25 @@ describe('the server adapter', () => {
     await flush();
     expect(figs()).toEqual(['15', '2']);
     openServer(ctl);
-    // LR-3: the status, the players and the rooms are Server information's own rows; the universe's name and users too.
-    expect(infos().slice(0, 5)).toEqual([['Status', 'Online', 'good'], ['Universe', 'Legacy Test', ''], ['Users', '12/256', ''], ['Players', '15', ''], ['Rooms', '2', '']]);
+    // LUI-6: the state, the universe and the figures are the card's (was LR-3's info rows).
+    expect(['Status', 'Universe', 'Users', 'Players', 'Rooms'].map(info)).toEqual([['Status', 'Online', 'good'], ['Universe', 'Legacy Test', ''], ['Users', '12/256', ''], ['Players', '15', ''], ['Rooms', '2', '']]);
     expect(document.querySelector('#stage')!.textContent).not.toContain('Roadmap');
     ctl.press('circle');
     expect(ctl.S.screen).toBe('home');
     expect(items()[0]!.sub).toBe('2 rooms open · 15 players online');
-    expect(items()[1]!.title).toBe('Server Information');            // LR-37 (7): Online's second row (was its last)
+    expect(items()[2]!.title).toBe('Server status');                 // LUI-6; LR-37 (7); LATER 2047: Online's third row, below Leaderboard
+  });
+
+  // LATER 2047 (R550 (i)): the same-tab open -- the leaderboard from Online's second row on the launcher page -- is a plain
+  // navigation to the site's page (no new tab, no `noopener`), under the site's base, as `openPage` names it.
+  it('openPageHere navigates this tab to the site\'s page; openPage still opens a new tab', () => {
+    const { ctl, open, assign } = boot({ '/rooms': { body: PUBLIC_ROOMS } });
+    ctl.A.server.openPageHere!('Leaderboard');
+    expect(assign.mock.calls).toEqual([['/leaderboard']]);
+    expect(open).not.toHaveBeenCalled();
+    ctl.A.server.openPage('Forge');
+    expect(open.mock.calls).toEqual([['/forge', '_blank', 'noopener']]);
+    expect(assign).toHaveBeenCalledTimes(1);
   });
 
   it('until the universe answers, Home\'s players are the rooms\' own sum, as before', async () => {
@@ -215,7 +230,7 @@ describe('the server adapter', () => {
     await flush();
     ctl.press('r1');
     const titles = items().map((i) => i.title);
-    expect(titles).toContain('Server Information');                    // LR-37 (6): no Server news row; the dialog stays its act's
+    expect(titles).toContain('Server status');                         // LUI-6; LR-37 (6): no Server news row; the dialog stays its act's
     for (const gone of ['News', 'Roadmap', 'Journey', 'Archive', 'Server news']) expect(titles).not.toContain(gone);
     ctl.doAct('news'); ctl.render();
     expect(document.querySelector('[data-fk="nw-page"]')).toBeNull();

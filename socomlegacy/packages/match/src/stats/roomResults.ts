@@ -11,6 +11,7 @@
  * Sources: the retail decompilation `socom2_game.elf.decomp.c` (`D:L<n>`, `FUN_<addr>`), cited, never pasted.
  */
 import type { MatchBlock, Side } from './accountStats';
+import type { PageKind } from '../../../viewer/src/net/protocol';
 import type { RatingSeat, RoundResult } from './rating';
 
 /**
@@ -222,6 +223,13 @@ export interface SeatSignals {
    */
   build?: string;
   builtAt?: string;
+  /**
+   * LATER 2031 (an instrument with no original, the product track): the seat's page kind, its hello's `page`
+   * (`Room.clientPageOf`): 'lite' when the page CHOSE the lightweight match at the hello -- it still says 'lite' if the Lite
+   * chunk then failed to load and the page fell back to the standard engine -- else 'standard'. Absent from an older
+   * page, the room's own bots and the Forge's NPCs, or an unbuilt page, and from a host of an older build. Read by nothing judged or flagged.
+   */
+  page?: PageKind;
   /**
    * NCW-17 (the claim-versus-picture instrument, `docs/plans/2026-11-05-netcode-wave.md` section 7; no original, nothing
    * judged reads it): of the rounds `rewind` counts, those whose page sent a valid displayed tick (`fire`'s `shownTick`,

@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
+import { ALONE } from './vitest.alone.config';
 // Node by default: most of the viewer's tests touch no DOM, and a jsdom set-up per file was most of the suite's time
 // (TA-SPEED, 2026-10-02). A file that needs a window or a document says so on its first line:
 // `// @vitest-environment jsdom`. Under node some sources take their no-DOM branch (src/traversalPage.ts dispatches
@@ -17,5 +18,6 @@ function gitCommit(): string {
 
 export default defineConfig({
   define: { __VIEWER_COMMIT__: JSON.stringify(gitCommit()) },
-  test: { include: ['test/**/*.test.ts'], environment: 'node' },
+  // R591 (1): the wall-clock files run alone, after the rest, in vitest.alone.config.ts's project.
+  test: { include: ['test/**/*.test.ts'], exclude: [...configDefaults.exclude, ...ALONE], environment: 'node' },
 });

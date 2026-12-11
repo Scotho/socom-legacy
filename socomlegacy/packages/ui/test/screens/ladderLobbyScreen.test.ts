@@ -410,6 +410,20 @@ describe('GetPlayerInfo and PLAYER INFO (FUN_00279b50 -> FUN_002efe50, the page 
     expect(clan.r.rows(PLAYER_INFO_VAR1).slice(13)).toEqual([arr(str('NOT CURRENTLY LOGGED IN\n'), str(' '))]);
   });
 
+  it('the GAME row draws the game\'s name up to its "$~" (GAME_NAME_DRAWN_CUT_READING), not the room after it, from every origin', async () => {
+    const game: LadderOnlineState = { connectStatus: 3, lobbyWorldId: 1, gameWorldId: 9, lobbyName: 'Alpha', gameName: 'Night Raid$~US CENTRAL 1' };
+    const roomState = (name: string): LadderOnlineState | null => (name === 'p16' ? game : null);
+    const clanState = (name: string): ClanRosterPresence | null => (name === 'p16' ? { online: game, ladderPosition: 7 } : null);
+    for (const [origin, o] of [[PLAYER_INFO_ORIGIN.briefing, { roomState }], [PLAYER_INFO_ORIGIN.clan, { clanState }]] as const) {
+      const { r } = await opened(OFFLINE, { origin, text: '1016', ...o });
+      await flush();
+      expect(r.rows(PLAYER_INFO_VAR1).at(-1)).toEqual(arr(str('GAME:'), str('Night Raid')));
+    }
+    const ladder = await opened(game);
+    await flush();
+    expect(ladder.r.rows(PLAYER_INFO_VAR1).at(-1)).toEqual(arr(str('GAME:'), str('Night Raid')));
+  });
+
   it('PLAYER-INFO-CLAN: the CLAN origin\'s presence lines and position from the clan\'s roster (FUN_002e9460 on 0x44f740 by the reply\'s name, D:L191827): its online state whole (D:L191830-191854) and its +0x1d0 in place of the record\'s +0x08 (D:L191855); a name not on it, NOT CURRENTLY LOGGED IN and +0x08', async () => {
     const seen: string[] = [];
     const game: LadderOnlineState = { connectStatus: 3, lobbyWorldId: 1, gameWorldId: 9, lobbyName: 'Alpha', gameName: 'Night Raid' };

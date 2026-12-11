@@ -142,6 +142,7 @@ export async function gameLobbyRig(o: GameLobbyRigOptions = {}) {
         lobbyUp: () => m.lobby.up, lobbyState: () => m.lobby.state(),
         service: { createGame: (req) => { creates.push(req); return o.createGame?.(req) ?? Promise.resolve({ status: 0, mediusWorldId: 9 }); } },
         created: (g) => commands.created(g),
+        ownerDefaults: () => m.ctx.machine().createGameDefaults === 'applied',   // OT.R230's tie, as the page's session mounts it
       });
     },
   });

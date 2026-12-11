@@ -5,7 +5,7 @@ import { rememberCommand } from './firearmWire';
  * This owns only the existing throw packet and bounded refund journal. The
  * caller still owns command order, throw timing, and authoritative kit resets.
  */
-export type ThrowWireClient = Pick<NetClient, 'state' | 'lastSeq' | 'send'>;
+export type ThrowWireClient = Pick<NetClient, 'state' | 'lastSeq' | 'send'> & Partial<Pick<NetClient, 'viewTick' | 'shownTick'>>;
 export interface ThrowWireDeps {
   client(): ThrowWireClient;
   staleThrow?(kind: string, slot?: number, shot?: number): void;
@@ -42,7 +42,19 @@ export class ThrowWire {
       ...(c4?.surface && p && c4.eye ? { eye: [c4.eye[0]!, c4.eye[1]!, c4.eye[2]!] as [number, number, number] } : {}),
       ...(start !== undefined ? { start } : {}),
       ...(at !== undefined ? { slot: at } : {}),
+      ...(start !== undefined && !c4 ? this.seenTicks() : {}),   // a hand throw alone names its release request
     });
+  }
+
+  /**
+   * LATER 2000: where this page draws the others now, one clock read for both ticks (as `firearmWire`'s
+   * `roundTicks`: two reads could put `shownTick` above `viewTick`, which the room ignores).
+   */
+  private seenTicks(): { viewTick?: number; shownTick?: number } {
+    const client = this.client, now = performance.now(), viewTick = client.viewTick?.(now);
+    if (viewTick === undefined) return {};
+    const shownTick = client.shownTick?.(now) ?? null;
+    return { viewTick, ...(shownTick !== null ? { shownTick } : {}) };
   }
 
   /**

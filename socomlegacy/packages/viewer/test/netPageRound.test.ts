@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Hud } from '../src/hud';
+import { Hud, spectatorHudView } from '../src/hud';
 import { ABANDON_LINE_READING, GAME_ENDED_DIALOG_READING, killLine, LEAD_ONCE_READING, NetPage, WAITING_LINE_READING, type NetPageDeps } from '../src/netPage';
 import { countdownLine, eliminationLines } from '../src/net/rules';
 import { RoundAudioHost } from '../src/roundAudioHost';
@@ -805,6 +805,24 @@ describe('the hostages\' lines and cues (HX-5; research 239 s6)', () => {
     for (const id of [240, 241, 242]) server({ type: 'hostageState', id, alive: true, ai: 0x17, leader: null, rescuer: null, opacity: 1, unit: 17 });
     expect(kinds()).toHaveLength(4);
     expect(net.hostageMarks(undefined).filter((m) => m.bitmap === 'ret_extraction.tif')).toEqual([]);
+  });
+
+  it("a spectator following a hostage reads the record's name (Hostage, Hostage2, Hostage3), not the seat fallback Player240 (research 282 s2: the info box draws the viewed actor's +0x14; research 321 s4.1.1: a hostage's +0x14 is its record's display, its name on every MP map)", () => {
+    const { net, server } = hostagePage(false);
+    expect([240, 241, 242].map((id) => net.nameOf(id))).toEqual(['Hostage', 'Hostage2', 'Hostage3']);
+    // The spectator's follow view over the page's names: the label the HUD draws (`spectatorHudView`, PAR-48).
+    const follow = (target: number) => spectatorHudView({
+      client: { role: 'spectator', bodies: () => [], healthOf: () => null },
+      spectator: { mode: 'follow', target, scenic: 0, watching: null, benched: false },
+      rows: net.rows, nameOf: (id) => net.nameOf(id), isBot: (id) => net.isBot(id),
+    }, { mode: () => 'fly', isDead: () => false });
+    expect(follow(240)?.followed?.name).toBe('Hostage');
+    expect(follow(242)?.followed?.name).toBe('Hostage3');
+    // A state after the welcome keeps the name (it carries none of its own); a dead hostage keeps it too.
+    server({ type: 'hostageState', id: 241, alive: true, ai: 9, leader: 2, rescuer: null, opacity: 1, unit: 2 + 0x20 });
+    server({ type: 'kill', killer: 3, victim: 241, weapon: 'AK-47', how: 'weapon', clip: null, cause: 5, voiced: true, victimKind: 'hostage' });
+    expect(net.nameOf(241)).toBe('Hostage2');
+    expect(net.nameOf(2)).toBe('Seal2');                                     // a seat keeps its own name
   });
 });
 

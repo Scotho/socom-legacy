@@ -40,6 +40,11 @@ export interface NotifyOptions {
   source?: string;
   /** A progress line (a load's percentage): the line only, never the history or the live region. */
   progress?: boolean;
+  /**
+   * LATER 1978 (R449): the load a progress line belongs to (an archive's stem). When that load settles (`settled`) the
+   * line gives way to the lasting word it covered -- a progress line never outlives its load.
+   */
+  load?: string;
 }
 
 export interface NotifyEntry {
@@ -71,6 +76,11 @@ export interface Notifier {
   notify(message: string, options?: NotifyOptions): NotifyHandle;
   /** The page's old `say`: the line, an error when `bad`. */
   say(line: string, bad?: boolean): void;
+  /**
+   * LATER 1978 (R449): load `load` settled (its map came back, or it failed). If its progress line still holds the line,
+   * the lasting word it covered comes back (with its kind), or the line clears when there was none.
+   */
+  settled(load: string): void;
   /** The page's old `pop`: a passing toast. */
   toast(line: string): void;
   /** An action refused: said, and kept in the line until replaced. Never pulses (FCW-S1-HAPTICS names no refusal pulse). */
@@ -142,6 +152,9 @@ export function createNotifier(options: NotifierOptions): Notifier {
   const pulseListeners = new Set<(kind: ForgePulseKind) => void>();
   let ids = 0;
   let lineId = 0;
+  /** LATER 1978: the line's lasting word (the last non-progress notice on it), and the load whose progress holds it now. */
+  let lasting: { id: number; text: string; kind: NotifyKind } | null = null;
+  let lineLoad: string | null = null;
   let toastId = 0;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let logOpen = false;
@@ -248,7 +261,11 @@ export function createNotifier(options: NotifierOptions): Notifier {
     const cause = o.error === undefined ? '' : causeOf(o.error);
     const text = cause && !message.includes(cause) ? `${message}: ${cause}` : message;
     const id = ++ids;
-    if (kind !== 'toast') setLine(id, text, kind);
+    if (kind !== 'toast') {
+      setLine(id, text, kind);
+      lineLoad = o.progress ? o.load ?? null : null;            // LATER 1978: whose progress holds the line, if any
+      if (!o.progress) lasting = { id, text, kind };
+    }
     if (kind === 'toast' || kind === 'refusal' || o.undo) showToast(id, text, kind, o.undo);
     if (text && !o.progress) {
       entries.push({ id, at: now(), kind, text, source: o.source ?? 'page' });
@@ -261,6 +278,7 @@ export function createNotifier(options: NotifierOptions): Notifier {
       id,
       dismiss: () => {
         if (lineId === id) { status.textContent = ''; status.classList.remove('is-bad'); delete status.dataset['kind']; lineId = 0; }
+        if (lasting?.id === id) lasting = null;               // LATER 1978: a dismissed word is not brought back
         if (toastId === id) hideToast();
       },
     };
@@ -269,6 +287,13 @@ export function createNotifier(options: NotifierOptions): Notifier {
   return {
     notify,
     say: (line, bad = false) => { notify(line, { kind: bad ? 'error' : 'status' }); },
+    settled: (load) => {
+      if (lineLoad !== load) return;
+      lineLoad = null;
+      if (lasting) setLine(lasting.id, lasting.text, lasting.kind);
+      else { status.textContent = ''; status.classList.remove('is-bad'); delete status.dataset['kind']; lineId = 0; }
+      options.onChange?.();
+    },
     toast: (line) => { notify(line, { kind: 'toast' }); },
     refused: (message) => { notify(message, { kind: 'refusal' }); },
     accepted: (message) => {

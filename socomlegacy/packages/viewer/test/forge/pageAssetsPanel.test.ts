@@ -80,7 +80,9 @@ describe('R4: the shared local packs, dot\'s Assets panel and the pulse on the m
       localPacks: made,
       panels: [(page) => import('../../src/agent/install').then((m) => { handed = page.packs; return m.forgeAgentPanel({ packs: page.packs }); })],
     });
-    await vi.waitFor(() => expect(document.querySelector('[data-forge-panel="agent"]')).not.toBeNull());
+    // The agent dock comes by a dynamic import: under a loaded run it can take past vitest's default 1 s wait (red in
+    // three scoped runs with public PR #6's larger page, green alone): the wait is bounded at 10 s.
+    await vi.waitFor(() => expect(document.querySelector('[data-forge-panel="agent"]')).not.toBeNull(), { timeout: 10_000 });
     expect(made).toHaveBeenCalledOnce();                              // one for the page's lifetime
     expect(handed).toBe(packs);
     // dot's Assets panel. FUI-22 (D5, FUI.R21): its grid of the palette's names is gone (the page's one list is the left

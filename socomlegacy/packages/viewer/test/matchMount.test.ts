@@ -29,6 +29,7 @@ import { RocketLauncher } from '../src/rocket';
 import { INVENTORY_IDLE_CLOSE, InventoryMenu } from '../src/inventoryMenu';
 import type { WorldPoly } from '@s2u/scene';
 import { deferredMatch, LobbyMatch, MATCH_END_RETURN_READING, type LobbyMatchReturn, type MatchHandle } from '../src/lobbyMatch';
+import { mapInPlay, setMapInPlay } from '../src/mapBrightness';
 import { MATCH_MOUNT_PARTS_PLACEHOLDER, MATCH_WINDOW_HOOK, matchLighting, matchLoader, mountMatch, prepareMount, type MatchAssets, type MatchMountOptions, type MatchWorker, type MatchRenderer, type MatchWindow, type MatchWindowHook } from '../src/matchMount';
 import { FRONT_END_CAPABILITIES, type MatchCapabilities } from '../src/matchCore';
 import { DEFAULT_LIGHTING } from '../src/lighting';
@@ -65,7 +66,7 @@ import { pageRendererProbe } from '../src/deviceClass';
 import { beaconPerfPending, resetPageClientErrorBeaconForTest, type PerfReport } from '../src/clientErrorBeacon';
 import { resetPageFrameSamplerForTest } from '../src/frameSampler';
 import { GRAPHICS_BACKEND_KEY } from '../src/graphicsBackend';
-import { renderCapFor, VIDEO_SETTINGS_DEFAULTS, videoSettingsKeeper, videoSettingsKeeperV2, type FrameCap } from '../src/videoSettings';
+import { renderCapFor, VIDEO_SETTINGS_DEFAULTS, VIDEO_SETTINGS_KEY, videoSettingsKeeper, videoSettingsKeeperV2, type FrameCap } from '../src/videoSettings';
 import { worldAnisotropyOn } from '../src/experimentalWorldSampling';
 import { CharacterShadow } from '../src/charShadow';
 import { wantsTouchControls } from '../src/touch';
@@ -77,6 +78,9 @@ import { TURRET_HOLD_CLIP, TURRET_MOUNT_CLIPS } from '../src/net/emplacement';
 import type { TraversalPose } from '../src/animator';
 import type { TurretPlacement } from '@s2u/scene';
 import { NAME_TAGS_KEY } from '../src/nameTags';
+import { saveSaturation } from '../src/pictureSaturation';   // LATER 1899
+import { MATCH_EXPERIMENTAL_OFF, PS2_GRAPHICS_PROFILE_ADAPTATION } from '../src/picture';
+import type { ExperimentalSettings } from '../src/experimentalGraphics';
 
 /**
  * ONL-18c (web research 166 §8): the match's world in the front end's page. `mountMatch` builds the match from
@@ -146,7 +150,7 @@ function fakeWindow() {
   const step = (n = 1, ms = 16): void => {
     for (let i = 0; i < n; i++) { const due = [...frames.values()]; frames.clear(); now += ms; for (const f of due) f(now); }
   };
-  return { win, frames, live, step, key };
+  return { win, frames, live, heard, step, key };
 }
 
 /** The renderer: draws counted; the HUD's pass a buffer of a fixed size. */
@@ -595,6 +599,49 @@ describe('mountMatch: the match built from parameters, with no /testroom markup 
   });
 });
 
+describe("LATER 1666 BRIGHTNESS-PER-MAP (a browser adaptation): the map in play is the attached match's, never a prepared one's", () => {
+  // The Opus review's F1: `place` also runs at the lobby's prepare (`./lobbyPrepare`), before the attach -- the map's
+  // value must not reach the lobby's menus nor its row show there. Unit-test evidence only.
+  it("a prepared but unattached mount leaves mapInPlay() null; attached, the map's archive; torn down, null again", async () => {
+    setMapInPlay(null);
+    const r = fakeRenderer();
+    const w = fakeWindow();
+    const p = prepareMount(document.body, { assets: Promise.resolve({ map: synthetic(), clips: null }), win: w.win, renderer: () => Promise.resolve(r.r as unknown as MatchRenderer) });
+    await flush(); await flush();
+    w.step(3);
+    expect(mapInPlay()).toBeNull();                                                     // RED before: 'MP2' at the prepare
+    const x = handOff('seal');
+    const m = p.attach(document.body, { client: x.h.client, events: [welcome], handOff: x.h, holds: () => {}, win: w.win } as never);
+    expect(mapInPlay()).toBe('MP2');
+    m.close();
+    expect(mapInPlay()).toBeNull();
+  });
+
+  it('attached before its assets came: the map in play once they are placed', async () => {
+    setMapInPlay(null);
+    const r = fakeRenderer();
+    const w = fakeWindow();
+    const x = handOff('seal');
+    const p = prepareMount(document.body, { assets: Promise.resolve({ map: synthetic(), clips: null }), win: w.win, renderer: () => Promise.resolve(r.r as unknown as MatchRenderer) });
+    const m = p.attach(document.body, { client: x.h.client, events: [welcome], handOff: x.h, holds: () => {}, win: w.win } as never);
+    expect(mapInPlay()).toBeNull();
+    await flush(); await flush();
+    expect(mapInPlay()).toBe('MP2');
+    m.close();
+    expect(mapInPlay()).toBeNull();
+  });
+
+  it('a prepared mount dropped unattached leaves the map in play null', async () => {
+    setMapInPlay(null);
+    const r = fakeRenderer();
+    const w = fakeWindow();
+    const p = prepareMount(document.body, { assets: Promise.resolve({ map: synthetic(), clips: null }), win: w.win, renderer: () => Promise.resolve(r.r as unknown as MatchRenderer) });
+    await flush(); await flush();
+    p.drop();
+    expect(mapInPlay()).toBeNull();
+  });
+});
+
 /**
  * KEYBOARD-WHISPER (OT.R48; web research 266 §3.9): the online round's USB-keyboard text line in the front end's match
  * (`./roundTextLine`), drawn on the match's HUD and whispered through the lobby's path its option gives (the front end's
@@ -636,7 +683,7 @@ describe('KEYBOARD-WHISPER: the online round text line in the front end match', 
     expect(sent).toHaveLength(1);
   });
   // RC-2 (V21.R15a; `ROUND_CHAT_SEND_ADAPTATION`, a browser adaptation beside OT.R48): a non-whisper line goes on the game
-  // socket as the page's `chat` request -- plain as `{ type: 'chat', text }`, `/team <text>` with `team: true`; a `/w` line
+  // socket as the page's `chat` request -- plain as `{ type: 'chat', text }`, `/<text>` (or `/team <text>`) with `team: true`; a `/w` line
   // stays the lobby's whisper and never reaches the game socket.
   it('RC-2: a plain line and a `/team` line go on the game socket as `chat`; a `/w` line does not', async () => {
     const x = handOff();
@@ -647,10 +694,11 @@ describe('KEYBOARD-WHISPER: the online round text line in the front end match', 
     typeKeys(t.w, ['Backquote', 'KeyG', 'KeyO', 'Enter']);
     typeKeys(t.w, ['Backquote', 'Slash', 'KeyT', 'KeyE', 'KeyA', 'KeyM', 'Space', 'KeyH', 'KeyI', 'Enter']);
     typeKeys(t.w, ['Backquote', 'Slash', 'KeyW', 'Space', 'KeyL', 'KeyI', 'KeyM', 'KeyA', 'Space', 'KeyY', 'KeyO', 'Enter']);
+    typeKeys(t.w, ['Backquote', 'Slash', 'KeyU', 'KeyP', 'Enter']);         // TEAM-SLASH (the owner, 2026-11-27): `/up` a team line
     t.w.step(1);
     const chats = (x.socks.at(-1) as unknown as { sent: unknown[] }).sent
       .filter((d): d is string => typeof d === 'string').map((d) => JSON.parse(d) as { type: string }).filter((e) => e.type === 'chat');
-    expect(chats).toEqual([{ type: 'chat', text: 'go' }, { type: 'chat', text: 'hi', team: true }]);
+    expect(chats).toEqual([{ type: 'chat', text: 'go' }, { type: 'chat', text: 'hi', team: true }, { type: 'chat', text: 'up', team: true }]);
     expect(sent).toEqual([['yo', 'lima']]);
     m.release();
   });
@@ -660,13 +708,25 @@ describe('KEYBOARD-WHISPER: the online round text line in the front end match', 
     const x = handOff();
     const t = options(x, { textLine: { online: () => true, whisper: () => undefined } });
     const m = mountMatch(document.body, t.o);
-    await flush();
-    typeKeys(t.w, ['Enter', 'KeyG', 'KeyO', 'Enter']);
-    t.w.step(1);
-    const chats = (x.socks.at(-1) as unknown as { sent: unknown[] }).sent
-      .filter((d): d is string => typeof d === 'string').map((d) => JSON.parse(d) as { type: string }).filter((e) => e.type === 'chat');
-    expect(chats).toEqual([{ type: 'chat', text: 'go' }]);
-    m.release();
+    try {                                                                 // released even on a failure: a live mount hears the next cases settings
+      await flush();
+      t.w.key('Enter');
+      t.w.step(1);
+      // CHAT-OPEN-VISIBLE (OT.R192, a browser adaptation): the open empty line is on the HUD model before any letter is
+      // typed. A closed empty line with both alphas at 0 is null there, so a non-null empty line is the open flag reaching
+      // the HUD. Its box alpha is not asserted here: the mount steps the HUD inside Hud.render on performance.now, not on
+      // this rig clock, so these synchronous frames advance its fade by no real time (roundTextLine.test.ts holds the fade).
+      const open = (t.o.win as unknown as Record<string, MatchWindowHook | undefined>)[MATCH_WINDOW_HOOK]!.hud().model.textLine;
+      expect(open ?? null).not.toBeNull();
+      expect(open?.text).toBe('');
+      typeKeys(t.w, ['KeyG', 'KeyO', 'Enter']);
+      t.w.step(1);
+      const chats = (x.socks.at(-1) as unknown as { sent: unknown[] }).sent
+        .filter((d): d is string => typeof d === 'string').map((d) => JSON.parse(d) as { type: string }).filter((e) => e.type === 'chat');
+      expect(chats).toEqual([{ type: 'chat', text: 'go' }]);
+    } finally {
+      m.release();
+    }
   });
   it('not online (ComeFromLan set), or no line given: nothing typed', async () => {
     for (const extra of [{ textLine: { online: () => false, whisper: () => { throw new Error('sent'); } } }, {}] as Partial<MatchMountOptions>[]) {
@@ -908,7 +968,7 @@ describe('sprint 30 wave 4: the parts the front end switch has off carry their h
     expect(FRONT_END_CAPABILITIES.worldDrops).toBe(true);                               // PAR-4 (H120)
     expect(src('matchMount.ts')).not.toMatch(/tagOwnProjectile|detonateProjectile/);
     for (const f of ['main.ts', 'matchMount.ts']) {
-      expect(src(f), f).toMatch(/new WorldDrops\(dropModels\(scene, \(\) => loadouts\.tables\(\), \(m\) => view\?\.held\(m\)\?\.clone\(\) \?\? null, \(\) => pickupKitOf\(loadouts\.loadout\(\), loadouts\.tables\(\), \(s\) => firearm\.heldRounds\(\)\[s\]\?\.rounds \?\? 0, ((?:throws\.)?grenade)\.stats\(\)\.leftByItem, \1\.stats\(\)\.equipmentSlots\), \(item\) => \{ const h = heldOfItem\(item\); if \(h\) play\.dropHeld\(h\); \}\)\);/);   // MLS-EQ: the same thrower's aggregate and exact slot rings in both mounts; OBF-15: the own death's drop off the own body
+      expect(src(f), f).toMatch(/new WorldDrops\(dropModels\(scene, \(\) => loadouts\.tables\(\), \(m\) => dropCopy\(view\?\.held\(m\) \?\? null\), \(\) => pickupKitOf\(loadouts\.loadout\(\), loadouts\.tables\(\), \(s\) => firearm\.heldRounds\(\)\[s\]\?\.rounds \?\? 0, ((?:throws\.)?grenade)\.stats\(\)\.leftByItem, \1\.stats\(\)\.equipmentSlots\), \(item\) => \{ const h = heldOfItem\(item\); if \(h\) play\.dropHeld\(h\); \}\)\);/);   // MLS-EQ: the same thrower's aggregate and exact slot rings in both mounts; OBF-15: the own death's drop off the own body
       expect(src(f), f).toMatch(/^\s+drops,\s/m);
       expect(src(f), f).toMatch(/drops: \{ ahead: \(\) => drops\.promptAt\(walk\.feet\(\), walk\.snapshot\(\)\?\.yaw \?\? 0\), candidates: /);   // PAR-34 group 7: the count beside it
       // OT.R59: a resume's pouch (`k`) too; the pour's amounts (`a`, the `kit` event's `added`, PICKUP_POUR_READING) since
@@ -1078,8 +1138,15 @@ describe('sprint 29 wave 4: the front end match mirrors main.ts\'s view and spec
   }
   it("LATER 671 (the v0.4.11 review's F3; SS-2): the test room's tags take the browser's name-tag look as matchMount.ts does", () => {
     for (const f of ['main.ts', 'matchMount.ts']) {
-      expect(src(f), f).toMatch(/hud\.setTeamTags\(page \? teamTags\(\{ \.\.\.teamTagInput\([^\n]*\), original: hud\.teammateNamesOriginal\(\) \}\) : null\);/);
+      // the test room alone may put the private build's replay extra's say first, on a recording (`main.ts` `replayExtraView`:
+      // undefined where it is not the extra's to say, null for none -- the owner's 2026-12-08 rule, Names OFF hides them)
+      expect(src(f), f).toMatch(f === 'main.ts'
+        ? /hud\.setTeamTags\(page \? extraView !== undefined \? extraView : teamTags\(\{ \.\.\.teamTagInput\([^\n]*\), original: hud\.teammateNamesOriginal\(\) \}\) : null\);/
+        : /hud\.setTeamTags\(page \? teamTags\(\{ \.\.\.teamTagInput\([^\n]*\), original: hud\.teammateNamesOriginal\(\) \}\) : null\);/);
       expect(src(f), f).toMatch(/hud\.setTeammateNames\(teamNames !== 0, readNameTags\(\) === 'original'\);/);   // SS-2: the card 0 / 1 on or off, the browser key the look
+      // the owner, 2026-12-08 ("no replay setting should bleed outside replays"): TEAMMATE NAMES is set from the card alone --
+      // never switched on for the replay's Names tags (the reticle reads the same valve, `HudState.teammateNamesOn`)
+      expect(src(f).match(/hud\.setTeammateNames\(/g), f).toHaveLength(1);
       expect(src(f), f).not.toMatch(/TEAMMATE_NAMES_ORIGINAL_VALUE/);
     }
   });
@@ -1815,8 +1882,10 @@ describe('OT.R29 (controller only): a release build hands no key to the match\'s
     const reload = vi.spyOn(Fire.prototype, 'reload'), pull = vi.spyOn(Fire.prototype, 'pull');
     const a = await armed();
     a.t.w.step(2);
-    expect(a.t.w.live.has('keydown')).toBe(false);
-    expect(a.t.w.live.has('keyup')).toBe(false);
+    // LATER 2020 (OT.R192's page binds, a browser adaptation): the scoreboard's bound hold (`./scoreboardKeys`) is the
+    // match's one key listener in a release -- a HUD view, no lane; every key below still reaches none.
+    expect(a.t.w.heard.get('keydown')?.size ?? 0).toBe(1);
+    expect(a.t.w.heard.get('keyup')?.size ?? 0).toBe(1);
     const before = a.x.socks[0]!.sent.length;
     for (const code of ['KeyR', 'KeyW', 'Space', 'KeyI', 'Digit3', 'KeyB', 'Tab', 'ArrowUp', 'KeyC']) { a.t.w.key(code); a.t.w.step(2); }
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR', bubbles: true }));
@@ -2615,7 +2684,7 @@ describe("ACT-3: the hold on Cross (XR-06's lifecycle on the menu-launched match
     // /testroom's padFrame past its hold: the watch, the pad, the trigger, the inventory, the menu's cancel, the lanes, the end.
     const mainPad = bodyOf(main, /function padFrame\(dt: number\): void \{/, /\n\}\n/);
     order(mainPad.slice(mainPad.indexOf('return;')), [
-      /pads\.poll\(navigator\);/, /gamePad\.poll\(navigator\);/,
+      /pads\.poll\(navigator\);/, /gamePad\.poll\(gamePadSource\);/,   // LUI-15: the replay world's gated source (`navigator` outside it)
       /nativeSettings\.frame\(performance\.now\(\), down, polled, touch\.pad\);/, /const start = startMenu\.pad\(down, input, dt\);/,
       /const menu = start\.owns \|\| editorOwns \|\| chat\.owns \|\| playOn && \(armory\.isOpen\(\) \? armory\.pad\(edges\) : exchangePart\.pad\(edges\)\);/,
       /input = exchangeInput\.frame\(input, menu\);/, /if \(playOn && !menu && input\.fire !== padMerged\.fire\) trigger\(input\.fire\);/,
@@ -2631,7 +2700,7 @@ describe("ACT-3: the hold on Cross (XR-06's lifecycle on the menu-launched match
     order(mountPad, [
       /if \(held && acts\.wiring\.lifecycle\.down\(\)\) acts\.cancel\('loading'\);/, /pads\.poll\(nav\);/, /gamePad\.poll\(nav\);/,
       // WM-13: the damage panel's gate on the merged lanes, before WEAPON EXCHANGE's edges and the START menu (`./damagePanel`).
-      /const padIn = damagePanelFrame\(hud, net, down, mergeInput\(touch\.input, pad\), scoreboardKeys\.held\(\), promptDeviceOf\(pads\.count\(\), 'pad'\)\);/,
+      /const padIn = damagePanelFrame\(hud, net, down, mergeInput\(touch\.input, pad\), scoreboardKeys\.hold\(\), promptDeviceOf\(pads\.count\(\), 'pad'\)\);/,
       /o\.settings\?\.frame\(now, down, polled, touch\.pad\);/, /const start = startMenu\.pad\(down, padIn, dt\);/,
       /const menu = start\.owns \|\| chat\.owns \|\| \(armory\.isOpen\(\) \? armory\.pad\(edges\) : exchange\.pad\(edges\)\);/,
       /const input = exchange\.input\.frame\(chat\.input, menu\);/, /firearm\.triggerLane\(padMerged, input\);/,
@@ -3884,6 +3953,26 @@ describe('OT.R79: the front end\'s match draws VIDEO MODE\'s picture', () => {
     localStorage.clear();
   });
 
+  // LATER 1899 PICTURE-SATURATION-SETTING (a browser adaptation): the launcher's Saturation, live; at 1.00 the off settings.
+  it('LATER 1899: Saturation reaches the renderer -- the off settings at 1.00 -- and follows a change live, under either picture, until the close', async () => {
+    localStorage.clear();
+    const got: ExperimentalSettings[] = [];
+    const base = fakeRenderer().r;
+    const { m, pic } = await mounted('modern', () => Promise.resolve({ ...base, setPresentation: () => {}, setExperimental: (e: ExperimentalSettings) => { got.push(e); } }));
+    expect(got.at(-1)).toBe(MATCH_EXPERIMENTAL_OFF);
+    saveSaturation(1.2);
+    expect(got.at(-1)).toMatchObject({ enabled: true, grade: true, exposure: 0, contrast: 1, saturation: 1.2 });
+    pic!.set('ps2');
+    expect(got.at(-1)).toMatchObject({ enabled: true, saturation: 1.2 });
+    saveSaturation(1);
+    expect(got.at(-1)).toBe(MATCH_EXPERIMENTAL_OFF);
+    m.close();
+    const n = got.length;
+    saveSaturation(1.4);
+    expect(got).toHaveLength(n);                                           // heard no more
+    localStorage.clear();
+  });
+
   // B206 ML-6 removed the HD (experimental) picture from `VideoPicture`; a value stored before it is still never Modern here.
   it("VS-6 review F3: Anisotropic only under the Modern picture -- a stored HD (experimental) picture never turns it on", async () => {
     localStorage.clear();
@@ -4587,5 +4676,114 @@ describe('LATER 1321: a resize between frames is drawn over on the very next fra
     expect(afterResize.length, 'resizes fired').toBe(24);
     expect(segments.filter((f) => f.length === 0).length, 'the cap still skips frames with no resize').toBeGreaterThan(0);
     expect(afterResize.filter((f) => !f.includes('draw')), 'a resize left on a frame that drew nothing').toEqual([]);
+  });
+});
+
+/**
+ * LATER 1956 SHADOWS-SETTING-PLAYER-ONLY (R375; a browser setting, a browser adaptation, no original): the Shadows row
+ * and every preset that sets it change ONLY the player's own render-map shadow (`./charShadow`); the world's drop
+ * shadows (every `shadow*.tif` draw, `./world` `WorldView.setShadows`) are always drawn, in every mode and device class.
+ * An old saved v1 `shadows: false` is not rewritten in storage -- only how it is applied changed.
+ */
+describe("LATER 1956: the Shadows setting changes only the player's own shadow, never the world's drop shadows", () => {
+  afterEach(() => { vi.restoreAllMocks(); localStorage.clear(); });
+  /** `synthetic()` with one world draw whose texture is a drop shadow (`shadow.tif`; `./world` `SHADOW_TEXTURE`). */
+  const shadowed = (): LoadedMap => {
+    const s = synthetic();
+    const flags = { bilinear: true, transparent: true, graded: false, opaque: false, gs: null };
+    return {
+      ...s, world: [...s.world, part('shadow.tif')],
+      textures: { ...s.textures, 'shadow.tif': { data: new Uint8ClampedArray(16).fill(128), width: 2, height: 2 } },
+      textureFlags: { ...s.textureFlags, 'shadow.tif': flags },
+    } as unknown as LoadedMap;
+  };
+  const dropShadows = (t: ReturnType<typeof options>): Object3D[] => named(t.r.scene(), 'shadow.tif');
+  async function mounted() {
+    const t = options(handOff(), { assets: Promise.resolve({ map: shadowed(), clips: null }) });
+    const cleared = vi.spyOn(CharacterShadow.prototype, 'clear');
+    const m = mountMatch(document.body, t.o);
+    await flush();
+    t.w.step(3);
+    return { t, m, cleared };
+  }
+  /** The drop-shadow draw is in the drawn scene and shown; the character shadow's frame line skipped (Off). */
+  const dropsDrawnOwnOff = (r: Awaited<ReturnType<typeof mounted>>, why: string): void => {
+    expect(dropShadows(r.t).length, why).toBe(1);
+    expect(dropShadows(r.t).every((o) => o.visible), why).toBe(true);
+    r.cleared.mockClear();
+    r.t.w.step(3);
+    expect(r.cleared, why).not.toHaveBeenCalled();                                    // CPS-4a: the own shadow's frame skipped
+    expect(dropShadows(r.t).every((o) => o.visible), why).toBe(true);
+  };
+
+  it("Shadows on (the default): the drop shadows drawn and the character shadow's frame line run, as before", async () => {
+    localStorage.clear();
+    const r = await mounted();
+    expect(dropShadows(r.t).length).toBe(1);
+    expect(dropShadows(r.t).every((o) => o.visible)).toBe(true);
+    r.cleared.mockClear();
+    r.t.w.step(3);
+    expect(r.cleared.mock.calls.length).toBeGreaterThanOrEqual(3);
+    r.m.close();
+  });
+
+  it('Shadows Off mid-match (the row, the v1 switch): the drop shadows still drawn; only the character shadow goes', async () => {
+    localStorage.clear();
+    const r = await mounted();
+    videoSettingsKeeper().set({ shadows: false });
+    dropsDrawnOwnOff(r, 'v1 shadows false');
+    videoSettingsKeeper().set({ shadows: true });
+    videoSettingsKeeperV2().set({ shadows: 'off' });
+    dropsDrawnOwnOff(r, 'v2 row Off');
+    r.m.close();
+  });
+
+  it('each preset with Shadows Off, chosen mid-match (Performance, Lite, the PS2 profile): the drop shadows still drawn', async () => {
+    localStorage.clear();
+    const r = await mounted();
+    const presets: [string, () => void][] = [
+      ['Performance', () => { videoSettingsKeeperV2().set({ preset: 'performance' }); }],
+      ['Lite', () => { videoSettingsKeeperV2().set({ preset: 'lite' }); }],
+      ['the PS2 profile', () => { videoSettingsKeeperV2().set(PS2_GRAPHICS_PROFILE_ADAPTATION); }],
+    ];
+    for (const [name, choose] of presets) {
+      videoSettingsKeeperV2().set({ preset: 'balanced' });                              // shadows Medium between each
+      r.t.w.step(1);
+      choose();
+      expect(videoSettingsKeeperV2().get().shadows, name).toBe('off');
+      dropsDrawnOwnOff(r, name);
+    }
+    r.m.close();
+  });
+
+  it('a match started under each Shadows-Off setting (Performance, Lite, the PS2 profile, a saved v1 shadows:false): the drop shadows drawn from the start', async () => {
+    const saved: [string, () => void][] = [
+      ['Performance', () => { videoSettingsKeeperV2().set({ preset: 'performance' }); }],
+      ['Lite', () => { videoSettingsKeeperV2().set({ preset: 'lite' }); }],
+      ['the PS2 profile', () => { videoSettingsKeeperV2().set(PS2_GRAPHICS_PROFILE_ADAPTATION); }],
+      ['a saved v1 shadows:false', () => { localStorage.setItem(VIDEO_SETTINGS_KEY, JSON.stringify({ renderScale: 'balanced', shadows: false })); }],
+    ];
+    for (const [name, save] of saved) {
+      localStorage.clear();
+      save();
+      expect(videoSettingsKeeper().get().shadows, name).toBe(false);
+      const r = await mounted();
+      dropsDrawnOwnOff(r, name);
+      r.m.close();
+      document.body.replaceChildren();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('an old saved v1 shadows:false is not rewritten in storage: still stored, still read Off after a match', async () => {
+    localStorage.clear();
+    const raw = JSON.stringify({ renderScale: 'balanced', shadows: false });
+    localStorage.setItem(VIDEO_SETTINGS_KEY, raw);
+    const r = await mounted();
+    dropsDrawnOwnOff(r, 'v1 saved');
+    r.m.close();
+    expect(localStorage.getItem(VIDEO_SETTINGS_KEY)).toBe(raw);
+    expect(videoSettingsKeeper().get().shadows).toBe(false);
+    expect(videoSettingsKeeperV2().get().shadows).toBe('off');
   });
 });

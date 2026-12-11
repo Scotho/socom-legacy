@@ -72,6 +72,21 @@ export function scrubOptionsOf(input: HTMLInputElement): ScrubOptions {
   return { rate: 10 ** -digits, digits };
 }
 
+/**
+ * Where a scrub or a wheel starts on `input`: its value; a blank one (a "mixed" field, its selection's values differing;
+ * the Forge's owner (OT.R112), 2026-12-01: "make the drag mouse work on these mixed gui elements, it should work across all the app") from
+ * its `data-scrub-from` where the panel names one, else from 0 -- held to its min and max. Dragging it sets every
+ * selected thing to the one value dragged to, as typing a value there does. Null where its text is not a number.
+ */
+export function scrubStartOf(input: HTMLInputElement): number | null {
+  const text = input.value.trim();
+  if (text !== '') { const v = Number(text); return Number.isFinite(v) ? v : null; }
+  const from = Number(input.dataset['scrubFrom'] ?? '');
+  const v = input.dataset['scrubFrom'] !== undefined && input.dataset['scrubFrom'] !== '' && Number.isFinite(from) ? from : 0;
+  const min = input.min === '' ? -Infinity : Number(input.min), max = input.max === '' ? Infinity : Number(input.max);
+  return Math.min(max, Math.max(min, v));
+}
+
 /** The input made a scrub with its own options; the returned function takes it back. */
 export function scrubNumber(input: HTMLInputElement, options: ScrubOptions): () => void {
   input.classList.add('fx-scrub');
@@ -119,8 +134,8 @@ export function wheelAllNumbers(root: Document | HTMLElement): () => void {
     if (!(t instanceof HTMLInputElement) || t.type !== 'number' || t.disabled || t.readOnly) return;
     const doc = t.ownerDocument;
     if (doc.activeElement === t) return;                        // being typed in: the browser's own
-    const start = Number(t.value);
-    if (t.value.trim() === '' || !Number.isFinite(start)) return;
+    const start = scrubStartOf(t);
+    if (start === null) return;
     w.preventDefault();
     if (active !== t) { if (active) commit(); active = t; t.addEventListener('pointerleave', commit); }
     travel += w.deltaMode === 1 ? w.deltaY * WHEEL_LINE_PX : w.deltaY;
@@ -166,7 +181,7 @@ function beginScrub(input: HTMLInputElement, e: Event, options: ScrubOptions): v
   // Escape heard on the window, ahead of every document listener (the geometry editor's deselect is one, in capture).
   const keys: Window = doc.defaultView ?? (globalThis as unknown as Window);
   const digits = options.digits ?? 0;
-  let press: { x: number; start: number; dragging: boolean; pointerId: number | undefined } | null = null;
+  let press: { x: number; start: number; blank: boolean; dragging: boolean; pointerId: number | undefined } | null = null;
 
   const bounded = (v: number): number => {
     const min = input.min === '' ? -Infinity : Number(input.min), max = input.max === '' ? Infinity : Number(input.max);
@@ -213,7 +228,9 @@ function beginScrub(input: HTMLInputElement, e: Event, options: ScrubOptions): v
   const onCancel = (): void => {
     const p = press;
     end();
-    if (p?.dragging) show(p.start, true);
+    if (!p?.dragging) return;
+    show(p.start, true);
+    if (p.blank) input.value = '';                              // a mixed field back to mixed
   };
   const onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape' || !press) return;
@@ -228,11 +245,11 @@ function beginScrub(input: HTMLInputElement, e: Event, options: ScrubOptions): v
   // the value -- its `input` and `change` as a typed one's -- never a scrub nor a click to type.
   const box = input.getBoundingClientRect();
   if (box.width > SPIN_BUTTONS_PX * 2 && m.clientX >= box.right - SPIN_BUTTONS_PX) return;
-  const start = Number(input.value);
-  if (input.value.trim() === '' || !Number.isFinite(start)) return;
+  const start = scrubStartOf(input);
+  if (start === null) return;
   m.preventDefault();                                         // no focus, no caret: a press is a scrub until it is a click
   const pointerId = (e as Partial<PointerEvent>).pointerId;
-  press = { x: m.clientX, start, dragging: false, pointerId };
+  press = { x: m.clientX, start, blank: input.value.trim() === '', dragging: false, pointerId };
   live.add(doc);
   if (pointerId !== undefined) { try { input.setPointerCapture(pointerId); } catch { /* the document still hears it */ } }
   doc.addEventListener('pointermove', onMove);

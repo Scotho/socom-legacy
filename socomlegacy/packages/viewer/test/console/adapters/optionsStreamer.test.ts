@@ -12,13 +12,15 @@ beforeEach(() => { localStorage.clear(); resetStreamerCache(); });
 afterEach(() => { localStorage.clear(); resetStreamerCache(); });
 
 const make = () => liveOptions(() => {}, { signedIn: () => false, pads: () => [], touch: () => false });
-const comm = (o: ReturnType<typeof make>) => o.categories().find((c) => c.id === 'communication')!.rows;
+const comm = (o: ReturnType<typeof make>) => o.categories().find((c) => c.id === 'voice')!.rows;   // LUI-2: Voice and chat (was Communication)
 
 describe('STREAMER-P1: the Communication rows', () => {
-  it('Off: the master row follows Microphone, Off by default, no sub-row shown; its help says what it hides and its limits', () => {
+  it('Off: the master row follows Microphone and the chat filter (PSR-6), Off by default, no sub-row shown; its help says what it hides and its limits', () => {
     const o = make();
     const ids = comm(o).map((r) => r.id);
-    expect(ids.slice(-3)).toEqual(['mic-on', 'mic-device', STREAMER_MODE_ROW]);
+    // PSR-6 (R415 / R416): the chat filter's row sits just before Streamer mode; LUI-2: the card's Headset volume and
+    // External whispers after Microphone on Voice and chat (settingsRail pins the order).
+    expect(ids).toEqual(['mic-on', 'mic-device', 'HEADSET_CONTROLLER', 'EnableExternalWhispers', 'profanity-filter', STREAMER_MODE_ROW]);
     expect(ids).not.toContain(STREAMER_DETAILS_ROW);
     const row = comm(o).find((r) => r.id === STREAMER_MODE_ROW)!;
     expect(row).toMatchObject({ label: 'Streamer mode', values: ['Off', 'On'], def: 0 });

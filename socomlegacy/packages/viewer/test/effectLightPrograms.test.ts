@@ -182,10 +182,14 @@ describe.skipIf(absent)(`IP4 on MP72's world (the fixture)${absent ? ` (${FIXTUR
     lights.warmMeshes();
     const overlays = overlaysUnder(view.group);
     const counts = new Set(overlays.filter((o) => (o as InstancedMesh).isInstancedMesh).map((o) => (o as InstancedMesh).instanceMatrix.count));
-    // The fixture's world: 843 opaque receivers, 121 of them instanced, of seven instance counts (2, 3, 4, 6, 7, 8, 13).
+    // The fixture's world: 851 opaque receivers (843 before the LIBRARY-MODEL-JOIN's eight of `mp72_sky`, below), 121 of
+    // them instanced, of seven instance counts (2, 3, 4, 6, 7, 8, 13).
     // 846 before LATER 707's draw gate (#703, research 383 section 5): r0004 switches off MP72's one `basket_open_up`
     // (a placement of one visual, three receivers), and a node off draws nothing (`FUN_003389c0` D:L236069).
-    expect(overlays).toHaveLength(1686);
+    // 1702 with the LIBRARY-MODEL-JOIN (LATER 1238, research 436 s4; 1686 before): MP72's `ZM72 : mp72_sky` is drawn now, one
+    // placement of 24 draws, eight opaque receivers x two passes = 16 overlays (the map without `mp72_sky` is 1686 again,
+    // measured at the join's head). The sky is the one library model MP72 adds; its turrets were drawn before.
+    expect(overlays).toHaveLength(1702);
     expect(overlays.filter((o) => (o as InstancedMesh).isInstancedMesh)).toHaveLength(242);
     expect(counts.size).toBe(7);
     const instanced = programs(overlays.filter((o) => (o as InstancedMesh).isInstancedMesh), WGSLNodeBuilder);

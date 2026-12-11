@@ -13,7 +13,7 @@ export class RoundAudioHost {
   readonly round: RoundAudio;
   private cues: RoundCues | null = null;
 
-  constructor(private readonly audio: Pick<GameAudio, 'playMusic' | 'playStream' | 'stopMusic' | 'roundCues'> & Partial<Pick<GameAudio,'stopTransient'>>,
+  constructor(private readonly audio: Pick<GameAudio, 'playMusic' | 'playStream' | 'stopMusic' | 'roundCues'> & Partial<Pick<GameAudio,'stopTransient' | 'dropSceneSlots'>>,
               private readonly clock: () => number = () => performance.now() / 1000) {
     this.round = new RoundAudio({ music: (n) => audio.playMusic(n), voice: (n) => audio.playStream(n), stopMusic: () => audio.stopMusic() });
   }
@@ -30,7 +30,8 @@ export class RoundAudioHost {
    */
   dataChanged(): void { this.sync(); }
   /** `roundStart`: the local seat's side (null for a spectator) and whether the room respawns. */
-  roundStart(team: Team | null, respawn: boolean): void { this.audio.stopTransient?.(); this.sync(); this.round.roundStart(team, respawn, this.clock()); }
+  // R617 (1): the held slots stay (`GameAudio.stopTransient(true)`): the world's reset restarted them just before.
+  roundStart(team: Team | null, respawn: boolean): void { this.audio.stopTransient?.(true); this.sync(); this.round.roundStart(team, respawn, this.clock()); }
   /** `eliminated` (classic): the winner, and the local seat's side (null for a spectator). */
   eliminated(winner: Team, team: Team | null): void { this.sync(); this.round.eliminated(winner, team, this.clock()); }
   /** `timeExpired` (respawn). */
@@ -67,7 +68,11 @@ export class RoundAudioHost {
   /** `roundOver`: the round closed; nothing of its own plays. */
   roundOver(): void { this.sync(); this.round.roundOver(this.clock()); }
   /** A close, an abandoned round. */
-  reset(): void { this.audio.stopTransient?.(); this.round.reset(); }
+  /**
+   * The stop-all (the screens, a seek, a rejoin): the voices stop, the world's held slots stay (R645). `levelEnd` (the
+   * match left, over or abandoned; the mount's teardown): the held slots go too (`GameAudio.dropSceneSlots`).
+   */
+  reset(levelEnd = false): void { if (levelEnd) this.audio.dropSceneSlots?.(); this.audio.stopTransient?.(); this.round.reset(); }
   /** Once a frame: what is due plays. */
   frame(): void { this.sync(); this.round.frame(this.clock()); }
 }

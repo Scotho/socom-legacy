@@ -234,3 +234,98 @@ describe('JOIN-LEAVE-LINE: a browser setting (s2u.viewer.joinLeaveLine), on by d
     }
   });
 });
+
+/**
+ * RECONNECT (Mike's playtest, 2026-11-28: "joined" and "left" lines for a player whose connection dropped and came back
+ * within seconds). A reconnect the room does not resume -- a seat dead or a ghost at its drop, a guest's, or back after
+ * the body's 20 s -- is its takeover: the same player seated afresh under the new connection's id (match `src/room.ts`
+ * `takeOver` -> `Lobby.rekey`), told to the others as `left` of the old id, then `joined` of the new one carrying
+ * `from`, the old id -- the room's own word that it is a takeover (a browser adaptation, additive). The name is no proof
+ * (the review of #967): a takeover may come back under a new name (`Lobby.renameIfFree`), and another player may join
+ * under a freed name on another id inside the hold.
+ */
+describe('JOIN-LEAVE-LINE: a reconnect seated afresh under a new id is no leave and no join', () => {
+  it('the room\'s takeover: `left` of the old id, then `joined` of a new id `from` it, the same name -- nothing, then or later', () => {
+    const { l, posted, run } = lines();
+    l.left(held(2, 'Machete'));
+    l.joined(seat(7, 'Machete', { from: 2 }), ON);             // `Lobby.rekey`: the id the new connection was given
+    run(HOLD * 4);
+    expect(posted).toEqual([]);
+  });
+
+  it('a takeover under a NEW name (`Lobby.renameIfFree`) posts nothing either: the room said `from`', () => {
+    const { l, posted, run } = lines();
+    l.left(held(2, 'Machete'));
+    l.joined(seat(7, 'Sabre', { from: 2 }), ON);
+    run(HOLD * 4);
+    expect(posted).toEqual([]);
+  });
+
+  it('before the match too: the takeover\'s leave is not posted', () => {
+    const { l, posted, run } = lines();
+    l.left(held(2, 'Machete'));
+    l.joined(seat(7, 'Machete', { from: 2 }), WAITING);
+    run(HOLD * 4);
+    expect(posted).toEqual([]);
+  });
+
+  it('a takeover whose leave already posted (or was never held) posts no join', () => {
+    const { l, posted, run } = lines();
+    l.left(held(2, 'Machete'));
+    run(HOLD * 2);
+    l.joined(seat(7, 'Machete', { from: 2 }), ON);
+    l.joined(seat(8, 'Wardog', { from: 3 }), ON);              // no leave held for 3
+    run(HOLD * 4);
+    expect(posted).toEqual(['Machete has left the game.']);
+  });
+
+  it('a takeover closes the held leave of its own `from` only: another held leave still posts', () => {
+    const { l, posted, run } = lines();
+    l.left(held(2, 'Machete')); l.left(held(3, 'Wardog'));
+    l.joined(seat(7, 'Machete', { from: 2 }), ON);
+    run(HOLD * 2);
+    expect(posted).toEqual(['Wardog has left the game.']);
+  });
+
+  it('ANOTHER player under the freed name on another id inside the hold (no `from`): his join at once, the leave after its hold', () => {
+    const { l, posted, run } = lines();
+    l.left(held(2, 'Machete'));
+    l.joined(seat(7, 'Machete'), ON);                          // a fresh join, the name free again
+    expect(posted).toEqual(['Machete has joined the game.']);
+    run(HOLD * 2);
+    expect(posted).toEqual(['Machete has joined the game.', 'Machete has left the game.']);
+  });
+
+  it('an older room (it sends no `from`): a takeover reads as what it was told -- a join, and the leave after its hold', () => {
+    const { l, posted, run } = lines();
+    l.left(held(2, 'Machete'));
+    l.joined(seat(7, 'Machete'), WAITING);                     // before the match: the leave alone
+    run(HOLD * 2);
+    expect(posted).toEqual(['Machete has left the game.']);
+  });
+
+  it('another player under a new id inside the hold: the join at once, the leave once its hold has run', () => {
+    const { l, posted, run } = lines();
+    l.left(held(2, 'Machete'));
+    l.joined(seat(7, 'Vandal'), ON);
+    expect(posted).toEqual(['Vandal has joined the game.']);
+    run(HOLD * 2);
+    expect(posted).toEqual(['Vandal has joined the game.', 'Machete has left the game.']);
+  });
+
+  it('a CPU player under the leaver\'s name on a new id is no reconnect: the leave still posts', () => {
+    const { l, posted, run } = lines();
+    l.left(held(2, 'Machete'));
+    l.joined(seat(7, 'Machete', { bot: true }), ON);
+    run(HOLD * 2);
+    expect(posted).toEqual(['Machete has left the game.']);
+  });
+
+  it('back after the hold (a reload: a real leave, then a fresh join) is still a leave, then a join', () => {
+    const { l, posted, run } = lines();
+    l.left(held(2, 'Machete'));
+    run(HOLD * 2);
+    l.joined(seat(7, 'Machete'), ON);
+    expect(posted).toEqual(['Machete has left the game.', 'Machete has joined the game.']);
+  });
+});

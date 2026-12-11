@@ -22,6 +22,7 @@ import type {Rgba} from '@s2u/gs';
 import type {HdTextureRegistry} from '../hdTexturePack';
 import {pageIndexedDb,pageSettings} from '../pageStore';
 import {MODS_CHANNEL,PACKS_ENABLED_KEY,browserChannel,modsStateStore,type ChannelFactory,type ModsChannel,type PackFlags} from './modsState';
+import {pagePackReport,type PackReport} from './packReport';
 
 export type TextureChoice = {kind:'hd';id:string}|{kind:'texture';map:string;id:string}|null;
 /** The MODS state's texture id read as a choice; anything else is Original. */
@@ -69,17 +70,23 @@ export interface ChoiceKeeperDeps {
   /** The stored choice (the record's `texture`); asked only while the hint is set. */
   read():Promise<string|null>;
   channel?:ChannelFactory;
+  /**
+   * HD-DIAG (the owner, 2026-12-08; a playtest instrument, a browser adaptation): told each answer -- the id, whether the
+   * hint was set, and a read that threw (the choice set to null, as it always was). Absent, nothing is told.
+   */
+  report?:Pick<PackReport,'choiceRead'>;
 }
 export function textureChoiceKeeper(deps:ChoiceKeeperDeps):TextureChoiceKeeper{
   let id:string|null=null,seq=0,open:ModsChannel|null=null;
   const heard=new Set<(id:string|null)=>void>();
   const set=(v:string|null):void=>{if(v===id)return;id=v;for(const f of [...heard]){try{f(v);}catch{/* an observer's fault is its own */}}};
+  const tell=(v:string|null,hint:boolean,failed?:unknown):void=>{try{deps.report?.choiceRead(v,failed===undefined?{hinted:hint}:{hinted:hint,failed});}catch{/* an instrument never stops the keeper */}};
   const refresh=async():Promise<void>=>{
     const n=++seq;
-    if(!hinted(deps.flags)){set(null);return;}
-    let next:string|null=null;
-    try{next=await deps.read();}catch{next=null;}
-    if(n===seq)set(next);
+    if(!hinted(deps.flags)){tell(null,false);set(null);return;}
+    let next:string|null=null,failed:unknown;
+    try{next=await deps.read();}catch(x){next=null;failed=x===undefined?null:x;}
+    if(n===seq){tell(next,true,failed);set(next);}
   };
   try{open=(deps.channel??browserChannel)(MODS_CHANNEL);}catch{open=null;}
   if(open)open.onmessage=()=>{void refresh();};
@@ -105,7 +112,7 @@ export function pageTextureChoice():TextureChoiceKeeper{
     const {idbPackDatabase}=await import('./storage');
     return (await modsStateStore(idbPackDatabase(pageIndexedDb),flags,()=>null).read()).texture;
   };
-  return shared=textureChoiceKeeper({flags,read:stored});
+  return shared=textureChoiceKeeper({flags,read:stored,report:pagePackReport()});   // HD-DIAG: the page report hears each answer
 }
 
 /** What the applier switches: `HdServedPack` (store-only, ML.R4) and `LocalTexturePacks`, or a test's fakes. */

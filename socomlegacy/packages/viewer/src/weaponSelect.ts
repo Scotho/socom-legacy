@@ -46,6 +46,8 @@ export type WeaponSelectPart =
   | 'chatPanel' | 'chatText' | 'chatArrow'
   | 'titlePanel' | 'title' | 'body' | 'bar' | 'row' | 'pickerPanel' | 'pickerHeader' | 'pickerBody' | 'categoryArrow'
   | 'itemArrow' | 'cardHighlight' | 'cardIcon' | 'cardName' | 'prompt'
+  /** QSP.R5 (a browser adaptation, `./weaponExchange`): a row's QUICK 1 / QUICK 2 tag, added after the layout's own parts. */
+  | 'quickTag'
   /** The alive R2 inventory's (`./inventoryMenu`, research 212), drawn by the same thin draw. */
   | 'inventoryPanel' | 'inventoryIcon' | 'inventoryArrow' | 'inventoryBind' | 'inventoryName' | 'inventoryRounds' | 'inventoryMags';
 
@@ -587,7 +589,7 @@ export const EXCHANGE_NARROW_FRAME_ADAPTATION =
 /** WEAPON EXCHANGE's own parts -- the slot list and the picker (`LIST_LAYOUT`, `PICKER_LAYOUT`) -- the adaptation moves. */
 const EXCHANGE_MENU_PARTS: ReadonlySet<WeaponSelectPart> = new Set<WeaponSelectPart>([
   'titlePanel', 'title', 'body', 'bar', 'row', 'pickerPanel', 'pickerHeader', 'pickerBody', 'categoryArrow', 'itemArrow',
-  'cardHighlight', 'cardIcon', 'cardName',
+  'cardHighlight', 'cardIcon', 'cardName', 'quickTag',
 ]);
 /** Whether a frame is narrower than the 640-unit layout at its own scale, height / 448 (exact for whole sizes). */
 export function exchangeFrameNarrow(frame: { width: number; height: number }): boolean {

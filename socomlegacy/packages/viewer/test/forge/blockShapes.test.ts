@@ -52,7 +52,9 @@ describe('block tool shapes', () => {
   it('a cylinder, a spike and a sphere: their faces, and their kinds', () => {
     expect(blockParts('cylinder', FLAT, [0, 0], [2, 2], 3).rings).toHaveLength(16 + 2);
     expect(blockParts('spike', FLAT, [0, 0], [2, 2], 3).rings).toHaveLength(16 + 1);
-    expect(blockParts('sphere', FLAT, [0, 0], [2, 2], 3).rings).toHaveLength(16 * 10);
+    // A cube sphere by default (2026-12-04): six patches, 4 x 4 each; lat-long: 16 round, 10 rings, its band quads split in two.
+    expect(blockParts('sphere', FLAT, [0, 0], [2, 2], 3).rings).toHaveLength(6 * 4 * 4);
+    expect(blockParts('sphere', FLAT, [0, 0], [2, 2], 3, { mapping: 'latlong' }).rings).toHaveLength(16 * 2 + 16 * 8 * 2);
     expect([blockKind('block'), blockKind('quad'), blockKind('cylinder'), blockKind('spike'), blockKind('sphere')]).toEqual(['box', 'plane', 'cylinder', 'mesh', 'sphere']);
   });
 

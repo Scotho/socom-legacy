@@ -66,10 +66,10 @@ test('home Mobile settings and editor fit phone and tablet viewports', async ({ 
     await page.setViewportSize(size);
     await page.goto('/');
     // The rail's Settings, tapped (LR-0: every category its own target; LR-24: no L1/R1 chips on the page's rail), then
-    // Launcher and its Mobile tab (#595's layout A, H363), as `./mobileLayout.spec.ts` reaches it.
+    // its Mobile item (LUI-2: the Settings list names each rail tab), as `./mobileLayout.spec.ts` reaches it.
     await page.getByRole('button', { name: 'Settings', exact: true }).tap();
-    await page.locator('.cx-item').filter({ has: page.locator('.cx-item__title', { hasText: /^Launcher$/ }) }).tap();
-    await page.locator('.cx-tabs').getByRole('button', { name: 'Mobile', exact: true }).tap();
+    await page.locator('.cx-item').filter({ has: page.locator('.cx-item__title', { hasText: /^Mobile$/ }) }).tap();
+    await expect(page.locator('#stage h1.cx-title')).toHaveText('Mobile');
     const row = page.locator('[data-key="options"] [data-act="optrow"]').filter({ hasText: 'Touch layout' });   // LR-5: LR-1's row
     await row.scrollIntoViewIfNeeded();
     const b = (await row.boundingBox())!;

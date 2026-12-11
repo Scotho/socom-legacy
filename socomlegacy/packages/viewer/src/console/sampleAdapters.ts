@@ -87,7 +87,7 @@ export const SAMPLE_OPT_CATS: readonly OptCat[] = [
     { id: 'remember', label: 'Remember me on this browser', values: ['Off', 'On'], def: 0, about: 'Keeps you signed in after you close the browser. Leave it off on a shared computer.', note: 'Off by default.', needsSignIn: true },
     { id: 'signout', label: 'Sign out', action: 'Sign out', about: 'Signs you out of the server on this browser.', note: 'Your memory card is not changed.', needsSignIn: true },
   ] },
-  { id: 'app', label: 'App', icon: 'install', rows: [
+  { id: 'app', label: 'System', icon: 'install', rows: [
     { id: 'install-app', label: 'Install app', action: 'Open', about: 'Add SOCOM II Legacy to this device with its own icon and window.', note: 'The browser offers installation where supported.' },
     { id: 'disc-kept', label: 'Remove downloaded content', action: 'Remove', locked: 'Nothing stored', about: 'Remove disc files kept in this browser.', note: 'Memory cards, profiles and preferences are kept.' },
     { id: 'scan', label: 'Scanline overlay', values: ['Off', 'On'], def: 1, about: 'Faint horizontal lines over the launcher.', note: 'Applies now.' },
@@ -193,6 +193,8 @@ export function sampleAdapters(): Adapters {
       pages: () => [],
       async refresh() { /* sample: nothing to fetch */ },
       openPage() { /* sample: the toast says where it would go */ },
+      // LATER 2047: the sample opens the leaderboard as the page does (its e2e follows it to /leaderboard).
+      openPageHere(name) { globalThis.location?.assign(`${String((import.meta.env as Record<string, unknown> | undefined)?.['BASE_URL'] ?? '/')}${name.toLowerCase()}`); },
     },
     states: {
       rows: () => [['Disc', disc === 'ready' ? 'Ready' : 'Empty'], ['Signed in', signedIn ? 'Yes' : 'No'], ['Controller', pad ? 'Connected' : 'None yet']],

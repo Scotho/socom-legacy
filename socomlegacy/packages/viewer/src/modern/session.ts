@@ -1,6 +1,6 @@
 import {
   BANNED_PERMANENT_ADAPTATION, LOBBY_KEEPALIVE_MS, LOGOUT_TIMEOUT_MS, MEDIUS_STATUS, PLAYER_BANNED_STATUS, banWords, localZoneOffset,
-  type LobbyLoginReply, type LobbyService, type ShownBan, type ZoneOffset,
+  type LobbyLoginReply, type LobbyService, type ModerationMessage, type ShownBan, type ZoneOffset,
 } from '@s2u/ui';
 import { pageAccountService, type AccountRequestOptions } from '../connectHost';
 import { accountNameRefusal, nameCharLabel } from '../accountName';
@@ -104,7 +104,8 @@ export interface SignInError {
 
 export interface SessionAccount { name: string }
 export interface SessionSnapshot { state: SessionState; account: SessionAccount | null; error: SignInError | null }
-export type SignInResult = { ok: true } | { ok: false; error: SignInError };
+/** `messages` (LATER 2042, R551 (d)): what the sign-in's answer told once (`SessionOptions.told`), when any. */
+export type SignInResult = { ok: true; messages?: readonly ModerationMessage[] } | { ok: false; error: SignInError };
 
 export interface SignInRequest { name: string; password: string; remember?: boolean }
 
@@ -202,6 +203,14 @@ const loginError = (status: number, ban: ShownBan | null = null, zone: ZoneOffse
   const w = LOGIN_WORDS[status];
   return w ? { code: w[0], status, message: w[1] } : { code: 'failed', status, message: WORDS.failed };
 };
+
+/**
+ * LATER 2061 (R573 / R586; product track): a refused sign-in's words, for a surface that signs in on its own path --
+ * the Xbox Lite page (`../xboxPrototype/lobbySession`) -- so it says what this panel says (the ban's words with the
+ * ticket line, 'Wrong password', ...) and never the bare status. One place for the words: this panel's own.
+ */
+export const signInRefusalWords = (status: number, ban: ShownBan | null = null, zone: ZoneOffset = localZoneOffset): string =>
+  loginError(status, ban, zone).message;
 const createError = (status: number): SignInError => {
   const w = CREATE_WORDS[status];
   return w ? { code: w[0], status, message: w[1] } : { code: 'create-failed', status, message: WORDS['create-failed'] };
@@ -242,6 +251,17 @@ export interface SessionOptions {
   after?: (ms: number, fn: () => void) => () => void;
   /** MU_BANNED_WORDS_ADAPTATION: the zone a ban's end is said in. Absent: the browser's own (`localZoneOffset`). */
   zoneOffset?: ZoneOffset;
+  /**
+   * LATER 2042 (R551 (d); a browser adaptation): takes what the services' last successful login told once (its `messages`,
+   * `loginMessagesBox`), so the attempt's result carries them. Absent: none.
+   */
+  told?: () => readonly ModerationMessage[];
+}
+
+/** LATER 2042 (R551 (d)): the sign-in's `messages` as the account services tell them (`modMessages`), kept for `told` to take. */
+export function loginMessagesBox(): { told: (list: ModerationMessage[]) => void; take: () => readonly ModerationMessage[] } {
+  let held: readonly ModerationMessage[] = [];
+  return { told: (list) => { held = list; }, take: () => { const t = held; held = []; return t; } };
 }
 
 export function createSession(service: LobbyService, opts: SessionOptions = {}): ModernSession {
@@ -322,6 +342,7 @@ export function createSession(service: LobbyService, opts: SessionOptions = {}):
   /** The login, as the original's state 7 sends it; `gen` the attempt's generation; `via` the service (OT.R61). */
   const login = async (gen: number, name: string, password: string, via: LobbyService = service): Promise<SignInResult> => {
     let reply: LobbyLoginReply;
+    opts.told?.();                                       // R551 (d): nothing an earlier login told is carried into this one
     try {
       reply = await via.login({ name, password });
     } catch {
@@ -338,7 +359,8 @@ export function createSession(service: LobbyService, opts: SessionOptions = {}):
     if (reply.status === MEDIUS_STATUS.Success && reply.ticket) {
       set('agreement', { name }, reply.ticket, null);   // MU-13a: the USER AGREEMENT before SOCOM II ONLINE (R128.1)
       startKeepAlive(gen, reply.ticket);
-      return { ok: true };
+      const told = opts.told?.() ?? [];
+      return told.length > 0 ? { ok: true, messages: told } : { ok: true };
     }
     const e = loginError(reply.status, reply.ban ?? null, zone);
     set('signed-out', null, null, e);
@@ -473,9 +495,10 @@ const REMEMBER_FETCH_MODE = 'include' as const;
 export function pageSession(win: Window = window): ModernSession {
   if (page) return page;
   const dev = (import.meta.env as Record<string, unknown> | undefined)?.['DEV'] === true;   // as `../frontEnd`'s `devBuild`
-  const account = (o: AccountRequestOptions = {}): LobbyService => pageAccountService(win.location.search, win.location, dev, undefined, undefined, undefined, o);
+  const box = loginMessagesBox();   // LATER 2042 (R551 (d)): a sign-in's `messages`, to the attempt's result
+  const account = (o: AccountRequestOptions = {}): LobbyService => pageAccountService(win.location.search, win.location, dev, undefined, undefined, undefined, { ...o, modMessages: box.told });
   // OT.R61: the plain service (the original's), the remember one (a ticked and the quick sign-in) and the forget one.
-  const s = createSession(account(), { services: { remember: account({ credentials: REMEMBER_FETCH_MODE }), forget: account({ forget: true }) } });
+  const s = createSession(account(), { services: { remember: account({ credentials: REMEMBER_FETCH_MODE }), forget: account({ forget: true }) }, told: box.take });
   win.addEventListener('pagehide', () => { s.close(); });
   page = s;
   return s;

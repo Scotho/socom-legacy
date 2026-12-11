@@ -9,6 +9,8 @@ import {
   roundChatIcon, roundChatLine, roundChatNameRgb, roundChatPost, setRoundChatIcons,
 } from '../src/matchMessages';
 import { NetPage, type NetPageDeps } from '../src/netPage';
+import { Settings } from '@s2u/card';
+import { censorIfOn } from '../src/profanityFilter';
 import type { WebSocketLike } from '../src/net/client';
 import type { RoundChatSender, ServerEvent } from '../src/net/protocol';
 import type { RemotePlayers } from '../src/remotePlayers';
@@ -97,8 +99,9 @@ describe('RC-3 routing: a round `chat` (with `round`) goes to the HUD, never the
 
   it('both mounts hand the round line to the HUD through `roundChatPost` (the front end\'s match and /testroom)', () => {
     const src = (f: string): string => readFileSync(resolve(import.meta.dirname, '..', 'src', f), 'utf8');
-    expect(src('matchMount.ts')).toMatch(/roundChat: roundChatPost\(\{ hud, external: \(\) => externalWhispers\(o\.externalWhispers\?\.\(\)\) \}\)/);
-    expect(src('main.ts')).toMatch(/roundChat: roundChatPost\(\{ hud, external: \(\) => externalWhispers\(startMenuOptions\.value\('EnableExternalWhispers'\)\) \}\)/);
+    // PSR-6 (R4P.R11, a browser adaptation): each mount passes the profanity filter and its own seat (never filtered)
+    expect(src('matchMount.ts')).toMatch(/roundChat: roundChatPost\(\{ hud, external: \(\) => externalWhispers\(o\.externalWhispers\?\.\(\)\), censor: censorIfOn, self: \(\) => net\?\.client\.id \?\? null \}\)/);
+    expect(src('main.ts')).toMatch(/roundChat: roundChatPost\(\{ hud, external: \(\) => externalWhispers\(startMenuOptions\.value\('EnableExternalWhispers'\)\), censor: censorIfOn, self: \(\) => net\?\.client\.id \?\? null \}\)/);
   });
 });
 
@@ -113,6 +116,50 @@ describe('RC-3 IN-GAME TEXT MESSAGES : OFF hides the round lines', () => {
     external = true;
     post(chat('Kilo', 'lobby line'));
     expect(posted).toEqual([[roundChatLine({ name: 'Kilo', text: 'go', round: seal(false) })]]);
+  });
+});
+
+describe('PSR-6 the profanity filter on the round line (R4P.R11, a browser adaptation)', () => {
+  const darn = (t: string): string => t.replace(/\bdarn\b/gi, (w) => '*'.repeat(w.length));
+  it('on: another seat\'s text masked, its name never; off (no censor, or one passing the line): the line as sent', () => {
+    const posted: BannerLine[][] = [];
+    let on = true;
+    const post = roundChatPost({
+      hud: { postMessage: (lines) => { posted.push(lines as BannerLine[]); } }, external: () => true,
+      censor: (t) => (on ? darn(t) : t), self: () => 2,
+    });
+    post({ ...chat('Darn', 'darn it', seal(false)), sender: 3 });
+    on = false;
+    post({ ...chat('Darn', 'darn it', seal(false)), sender: 3 });
+    expect(posted).toEqual([
+      [roundChatLine({ name: 'Darn', text: '**** it', round: seal(false) })],
+      [roundChatLine({ name: 'Darn', text: 'darn it', round: seal(false) })],
+    ]);
+    const plain: BannerLine[][] = [];
+    roundChatPost({ hud: { postMessage: (lines) => { plain.push(lines as BannerLine[]); } }, external: () => true })({ ...chat('Kilo', 'darn it', seal(false)), sender: 3 });
+    expect(plain).toEqual([[roundChatLine({ name: 'Kilo', text: 'darn it', round: seal(false) })]]);
+  });
+  it('the page\'s own line (its sender the page\'s seat) is never masked', () => {
+    const posted: BannerLine[][] = [];
+    const post = roundChatPost({ hud: { postMessage: (lines) => { posted.push(lines as BannerLine[]); } }, external: () => true, censor: darn, self: () => 2 });
+    post({ ...chat('Me', 'darn it', seal(false)), sender: 2 });
+    expect(posted).toEqual([[roundChatLine({ name: 'Me', text: 'darn it', round: seal(false) })]]);
+  });
+  it('default on (the owner, 2026-12-02): with NOTHING stored, the mounts\' `censorIfOn` masks another seat\'s slur, never its name or the own line, and writes nothing', () => {
+    const data = new Map<string, string>();
+    const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); }, removeItem: (k: string) => { data.delete(k); } };
+    const settings = new Settings(() => storage as unknown as Storage, { report: () => {} } as never);
+    const posted: BannerLine[][] = [];
+    const post = roundChatPost({ hud: { postMessage: (lines) => { posted.push(lines as BannerLine[]); } }, external: () => true, censor: (t) => censorIfOn(t, settings), self: () => 2 });
+    post({ ...chat('spic', 'spic go home', seal(false)), sender: 3 });
+    post({ ...chat('Kilo', 'oh shit', seal(false)), sender: 3 });
+    post({ ...chat('Me', 'spic', seal(false)), sender: 2 });
+    expect(posted).toEqual([
+      [roundChatLine({ name: 'spic', text: '**** go home', round: seal(false) })],
+      [roundChatLine({ name: 'Kilo', text: 'oh shit', round: seal(false) })],
+      [roundChatLine({ name: 'Me', text: 'spic', round: seal(false) })],
+    ]);
+    expect(data.size).toBe(0);
   });
 });
 

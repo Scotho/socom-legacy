@@ -5,15 +5,17 @@ import { morph } from '../morph';
 import type { MotionDir } from '../motion';
 import { CATS, homeItems, type Adapters, type ConsoleState, type Screen } from '../state';
 import { headerHtml, keepClock } from './header';
-import { fitDropup, homeHtml, keepRailCentred } from './home';
+import { fitDropup, fitHomeList, homeHtml, keepRailCentred } from './home';
 import { legendHtml, legendReady } from './legend';
 import { loadoutHtml, loadoutSidesHtml, loadoutsHtml } from './loadouts';
 import { keepAsideEdges, keepTabInView, optionsHtml } from './options';
 import { remapHtml } from './remap';
+import { pressureSetupScreenHtml } from './pressureSetup';
 import { FIELD_ID, NAME_ID, overlayHtml, PASSWORD_ID, SEARCH_ID, toastHtml } from './overlay';
 import { personaEditHtml, personaHtml, personaNewHtml, recordHtml } from './profile';
 import { customHtml, lobbyGameHtml, lobbyRoomHtml } from './lobbies';
 import { replaysHtml } from './replays';
+import { reportHtml } from './report';                              // LUI-19
 import { roomsHtml } from './rooms';
 import { serverHtml } from './server';
 import { modsHtml } from './mods';
@@ -36,8 +38,28 @@ export function keepInView(box: HTMLElement, el: HTMLElement): void {
   const cs = box.ownerDocument.defaultView?.getComputedStyle(box);
   const padTop = parseFloat(cs?.paddingTop ?? '') || 0;
   const padBottom = parseFloat(cs?.paddingBottom ?? '') || 0;
-  if (r.top - padTop < b.top) box.scrollTop -= b.top - (r.top - padTop);
+  // LUI-6: an element taller than its box keeps its top in view (a long announcement shows its heading, not its end).
+  const tall = r.height + padTop + padBottom > b.height;
+  if (tall || r.top - padTop < b.top) box.scrollTop -= b.top - (r.top - padTop);
   else if (r.bottom + padBottom > b.bottom) box.scrollTop += r.bottom + padBottom - b.bottom;
+}
+
+/**
+ * LUI-14 (the render of 6885ac6167: the Service record's last section, a head and a note with no pad stop, stayed under
+ * the clip): a Browse row's run -- what no pad stop reaches around it (a section head, an empty, loading or error block,
+ * the replays end line), from the stop before it to the stop after it -- is brought into view with it: the leading run,
+ * then the trailing run (it wins where both cannot show), then the row last, so the row always shows. The last row so
+ * takes its list to the end, the first to the top. Notes stay out of the pad order: a stop that does nothing is worse.
+ */
+export function keepRunInView(box: HTMLElement, f: HTMLElement): void {
+  const stop = (e: Element): boolean => e.classList.contains('cx-browse__row') || e.hasAttribute('data-fk');
+  let before: HTMLElement | null = null;
+  for (let e = f.previousElementSibling; e && !stop(e); e = e.previousElementSibling) before = e as HTMLElement;
+  let after: HTMLElement | null = null;
+  for (let e = f.nextElementSibling; e && !stop(e); e = e.nextElementSibling) after = e as HTMLElement;
+  if (before) keepInView(box, before);
+  if (after) keepInView(box, after);
+  keepInView(box, f);
 }
 
 /**
@@ -70,6 +92,98 @@ export function pageRows(doc: Document): number | null {
  * state of the replays list's end line after it (`more`; '' for none).
  */
 const lastInView = new WeakMap<Document, { el: Element; font: string; more: string }>();
+
+/**
+ * LATER 2350 (3) (the Settings rail, OT.R232): the press phase (`data-press-phase`, set by the page for each press, cleared
+ * a beat later) the last draw saw, by document. A draw that sees a new phase is a press's; a draw with no mark, or the
+ * same one, is none. A browser adaptation.
+ */
+const pressSeen = new WeakMap<Document, string>();
+
+/**
+ * LATER 2350's close finding (LUI-6): the press phase whose press was consumed by a pad scroll of a box that holds the
+ * focus with no focus move (Server status's long announcement: Down and R2 scroll its card, `./server` scrollServerCard,
+ * through the host's `scrollCard`). That press is the reading of the box, not a press to bring the focus back into view:
+ * forcing the focused element back would undo the scroll it just made. Taken by the draw that sees the phase.
+ */
+const pressScrolled = new WeakMap<Document, string>();
+
+/** The host's word (`../app`, `scrollCard`): this press scrolled the focused element's own box, its focus unmoved. */
+export function notePressScrolled(doc: Document): void {
+  const phase = doc.documentElement.dataset['pressPhase'];
+  if (phase) pressScrolled.set(doc, phase);
+}
+
+/** Whether this draw is a new press's (`pressSeen`) that scrolled nothing itself (`pressScrolled`), noting the phase. */
+function newPress(doc: Document): boolean {
+  const phase = doc.documentElement.dataset['pressPhase'];
+  if (!phase) { pressSeen.delete(doc); pressScrolled.delete(doc); return false; }   // the mark gone: the next press is new
+  const fresh = pressSeen.get(doc) !== phase;
+  pressSeen.set(doc, phase);
+  if (!fresh) return false;
+  const scrolled = pressScrolled.get(doc) === phase;
+  pressScrolled.delete(doc);                                         // one press's word: a later press of the same phase is new
+  return !scrolled;
+}
+
+/**
+ * LATER 2350's close finding (LUI-6): a focused element taller than its box that still shows in it is being read (by the
+ * pad's scroll of its box, the wheel, a finger): a forced keep -- a press that moved no focus, a re-fit -- leaves the
+ * reader's place; only focus arriving brings it to its top (`keepInView`'s tall case). One wholly out of its box is
+ * brought back as any row is.
+ */
+function beingRead(doc: Document, box: HTMLElement, f: HTMLElement): boolean {
+  const b = box.getBoundingClientRect();
+  const r = f.getBoundingClientRect();
+  const cs = doc.defaultView?.getComputedStyle(box);
+  const pads = (parseFloat(cs?.paddingTop ?? '') || 0) + (parseFloat(cs?.paddingBottom ?? '') || 0);
+  return r.height + pads > b.height && r.bottom > b.top && r.top < b.bottom;
+}
+
+/**
+ * CX-11 and RV-4, shared by the draw and the re-fit (LATER 2350 (1)): the pad's focused row `f` of the scrolling list
+ * `box` kept in view -- the replays list's end line after it first -- when `force` says so (a re-fit, a new press) or
+ * when the row, the scale or the end line's state changed since the last time; otherwise the list keeps the scroll the
+ * wheel gave it. A browser adaptation with no original (OT.R28).
+ */
+function keepRowInView(doc: Document, box: HTMLElement, f: HTMLElement, force: boolean, refit = false): void {
+  const font = doc.documentElement.style.fontSize;
+  // LUI-7: the Replays rows are Browse rows (`./browse`, `cx-browse__row`); their end line follows them as before.
+  const next = f.classList.contains('cx-room') || f.classList.contains('cx-browse__row') ? f.nextElementSibling : null;
+  const end = next?.hasAttribute('data-more') ? next as HTMLElement : null;
+  const more = end?.dataset['more'] ?? '';
+  const last = lastInView.get(doc);
+  const changed = !last || last.el !== f || last.font !== font || last.more !== more;
+  // LATER 2350's close finding: a re-fit (`refit`) keeps a tall element being read where it is, whatever else changed (a
+  // new scale with it); a forced draw (a new press) does too; a move, a new scale or a new end line at a draw is as before.
+  const reading = (refit || (force && !changed)) && beingRead(doc, box, f);
+  if (!reading && (force || changed)) {
+    // LUI-14: a Browse row directly in its box brings its run (section heads, blocks, the end line) into view with it,
+    // on every trigger here (a move, a new press, a re-fit); any other row its end line, then itself, as before.
+    if (f.classList.contains('cx-browse__row') && f.parentElement === box) keepRunInView(box, f);
+    else {
+      if (end) keepInView(box, end);
+      keepInView(box, f);
+    }
+  }
+  lastInView.set(doc, { el: f, font, more });
+}
+
+/**
+ * LATER 2350 (1) (the Settings rail, OT.R232; seat-door's line: the focus memo forgotten after a re-fit): after a re-fit
+ * with no draw (`../app` `refitLists`: a resize, a font load, a stage size change) the pad's focused row of a scrolling
+ * stage list is brought back into view by the draw's own step (`keepRowInView`), where the draw would keep it: pad mode,
+ * above the phone rule, no dialog. A browser adaptation.
+ */
+export function refitInView(doc: Document): void {
+  const root = doc.documentElement;
+  if (root.dataset['input'] !== 'pad') return;
+  if ((doc.defaultView?.innerWidth ?? Number.POSITIVE_INFINITY) <= NARROW_PX) return;
+  if (doc.getElementById('overlay')?.firstElementChild) return;      // a dialog or a layer: its own view, not the stage's
+  const f = doc.querySelector<HTMLElement>('#stage .is-focused');
+  const box = f?.closest<HTMLElement>('[data-scroll]') ?? null;
+  if (f && box) keepRowInView(doc, box, f, true, true);
+}
 
 /**
  * MODAL-CLOSE: by document, while a dialog is shown, the control that held the document's focus when it opened (its
@@ -164,7 +278,8 @@ const SCREEN_DEPTH: Record<Screen, number> = {
   home: 0,
   rooms: 1, options: 1, replays: 1, loadoutSides: 1, persona: 1, record: 1, custom: 1, server: 1, mods: 1,
   remap: 2, loadouts: 2, personaEdit: 2, personaNew: 2, room: 2,
-  loadout: 3, game: 3,
+  loadout: 3, game: 3, pressureSetup: 3,   // DS3-SXS: pushed from Button mapping
+  report: 2,                               // LUI-19: the match report, pushed from Replays
 };
 
 /** The screen each document drew last (RB-4). */
@@ -215,6 +330,7 @@ export function renderFrame(doc: Document, s: ConsoleState, a: Adapters): void {
     const at = doc.activeElement as HTMLElement | null;
     openers.set(doc, at && at !== doc.body && at !== doc.documentElement && !at.closest('#overlay') ? at : null);
   }
+  const pressed = newPress(doc);                                     // LATER 2350 (3): read at every draw, whatever its path
   const closed = !s.overlay && shown ? { opener: openers.get(doc) ?? null } : null;
   if (!s.overlay) openers.delete(doc);
   doc.documentElement.dataset.input = s.input;
@@ -243,6 +359,7 @@ export function renderFrame(doc: Document, s: ConsoleState, a: Adapters): void {
   const dir = screenDir(doc, s.screen);                               // RB-4: the stage's way, for an exit that opts in
   if (stage) morph(stage, s.screen === 'home' ? homeHtml(s, a, narrow, bump, githubRow) : s.screen === 'rooms' ? roomsHtml(s, a) : s.screen === 'replays' ? replaysHtml(s, a)
     : s.screen === 'remap' ? remapHtml(s, a)                                            // CX-14: the button mapping screen
+    : s.screen === 'pressureSetup' ? pressureSetupScreenHtml(s, a)                      // DS3-SXS: pushed from Button mapping
     : s.screen === 'loadoutSides' ? loadoutSidesHtml(s, a)
     : s.screen === 'loadouts' ? loadoutsHtml(s, a) : s.screen === 'loadout' ? loadoutHtml(s, a)   // CX-LOADOUTS
     : s.screen === 'persona' ? personaHtml(s, a) : s.screen === 'personaEdit' ? personaEditHtml(s, a)   // CX-PERSONA
@@ -250,6 +367,7 @@ export function renderFrame(doc: Document, s: ConsoleState, a: Adapters): void {
     : s.screen === 'room' ? lobbyRoomHtml(s, a) : s.screen === 'game' ? lobbyGameHtml(s, a) : s.screen === 'custom' ? customHtml(s, a)   // CX-LOBBIES
     : s.screen === 'server' ? serverHtml(s, a)   // CX-28
     : s.screen === 'mods' ? modsHtml(s, a)       // B206 ML-2
+    : s.screen === 'report' ? reportHtml(s, a)   // LUI-19
     : optionsHtml(s, a), { dir });
   keepTabInView(doc);                                                // LR-18: the current tab in its strip's view, its edges marked
   keepRailCentred(doc);                                              // LR-38: the phone rail's current category to its centre
@@ -261,6 +379,7 @@ export function renderFrame(doc: Document, s: ConsoleState, a: Adapters): void {
     morph(legend, legendHtml(s, a, pageList(s, a) !== null && pageRows(doc) !== null));
   }
   fitDropup(doc);                                                    // LR-18's fold: the theme list kept above the legend
+  fitHomeList(doc);                                                  // LUI-2: a page Home list taller than its room scrolls above the legend
   const overlay = $('overlay');
   // LR-12: the Signed out resting screen (`./signedOut`) in the overlay's place; it takes the focus (its tabindex -1).
   if (overlay) morph(overlay, s.overlay === 'signedout' ? signedOutHtml({ name: s.signedOutAs ?? null }) : overlayHtml(s, a));
@@ -305,16 +424,10 @@ export function renderFrame(doc: Document, s: ConsoleState, a: Adapters): void {
     // RV-4 (the sprint 39 close, round 2): on the replays list's last row its end line (`[data-more]`: More matches,
     // Loading more, a failure) is kept in view first, then the row; a change of the line's state scrolls again, as the
     // down press there moves no focus.
-    const font = doc.documentElement.style.fontSize;
-    const next = f.classList.contains('cx-room') ? f.nextElementSibling : null;
-    const end = next?.hasAttribute('data-more') ? next as HTMLElement : null;
-    const more = end?.dataset['more'] ?? '';
-    const last = lastInView.get(doc);
-    if (!last || last.el !== f || last.font !== font || last.more !== more) {
-      if (end) keepInView(box, end);
-      keepInView(box, f);
-    }
-    lastInView.set(doc, { el: f, font, more });
+    // LATER 2350 (3) (the Settings rail, OT.R232): the wheel moves no focus (a native scroll, as every launcher list's),
+    // and the next pad press brings the focused row back into view -- a press that moves no focus too (an end's bump, a
+    // roller stepped), as one that moves it does. A draw that is no press keeps the wheel's scroll.
+    keepRowInView(doc, box, f, pressed);
     try { f.focus({ preventScroll: true }); } catch { /* a detached node */ }
     return;
   }

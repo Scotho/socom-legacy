@@ -65,7 +65,8 @@ type Mutable<T> = { -readonly [K in keyof T]: T[K] };
  * The translation one event at a time, for a script and for a live pad (./live; the owner's addendum, 2026-10-30).
  * `script` mode is the rule above: a light Triangle's Crouch is held from `leadFrames` before its release. A live pad
  * cannot reach back, so in `live` mode Crouch goes down at the light release and up `leadFrames` later: the page acts
- * `leadFrames` after the original there (a live session's numbers are taken from its replayed live.script).
+ * `leadFrames` after the original there (a live session's numbers are taken from its live.script replayed, which a
+ * session on keys allows; one with an analog stick push, --sticks xinput, is refused at the replay: ./padIni pressureKey).
  */
 export class PageTranslator {
   readonly acts: ActMoment[] = [];

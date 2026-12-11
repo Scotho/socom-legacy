@@ -85,18 +85,41 @@ describe('Forge lighting output adaptation', () => {
     expect(forgeLightingOptions({ timeOfDay: 0 }, base)).toEqual(editor);
     expect(forgeLightingOptions({ timeOfDay: 0 }, null)).toEqual(editor);
   });
-  it('retains the fog lens and scope extension through render-helper updates', () => {
+  it('takes no lens (the camera fog store holds any tint, MP62-LENS-FOG fold 3); a store-based colour is kept as given', () => {
+    const clear = vi.fn();
+    const fog = { enabled: true, near: 200, far: 1000, color: [8, 70, 18] as [number, number, number], altitude: null };
+    expect(liftForgeFog.length).toBe(5);   // scene, fog, lighting, clear, time (keepColour and based optional)
+    liftForgeFog(new Scene(), fog, DEFAULT_LIGHTING, clear, 0);
+    expect(clear).toHaveBeenLastCalledWith([0.012 * 255, 0.019 * 255, 0.035 * 255]);
+    liftForgeFog(new Scene(), fog, DEFAULT_LIGHTING, clear, 0, false, true);   // based: the colour already the time's, through setBase
+    expect(clear).toHaveBeenLastCalledWith([8, 70, 18]);
+    liftForgeFog(new Scene(), { ...fog, enabled: false }, DEFAULT_LIGHTING, clear, 0, false, true);   // fog off with a time of day: the store's colour still (the clear follows the store, D4:L257936-257945; the Forge opts in only here, research 456 s6)
+    expect(clear).toHaveBeenLastCalledWith([8, 70, 18]);
+  });
+  it('the editor\'s two fog-off clears with no time-of-day colour keep grey 100 x gain, as the replaced override (product track; the landed ruling, research 456 s6, LATER 2053)', () => {
+    // CHANGED at the merge with the clear colour (2026-12-04): this branch's fold 3b (Y1) had both clears follow the fog
+    // colour; the landed ruling (R542 (1)) keeps the Forge grey, so both are grey 100 again (`ELF_DEFAULT_FOGCOL`, lifted).
+    const clear = vi.fn(), grey = [100, 100, 100];
+    const off = { enabled: false, near: 200, far: 1000, color: [120, 90, 40] as [number, number, number], altitude: null };
+    liftForgeFog(new Scene(), off, DEFAULT_LIGHTING, clear, null);              // no time of day on a map base: grey, not the map's record / layout colour
+    expect(clear).toHaveBeenLastCalledWith(grey);
+    liftForgeFog(new Scene(), off, DEFAULT_LIGHTING, clear, 0.8, true);         // keepColour: grey, not the layout's own fog colour
+    expect(clear).toHaveBeenLastCalledWith(grey);
+    liftForgeFog(new Scene(), off, DEFAULT_LIGHTING, clear, null, false, true); // a match page's store with no time of day: grey
+    expect(clear).toHaveBeenLastCalledWith(grey);
+  });
+  it('retains the scope extension through render-helper updates', () => {
     const scene = new Scene(), h = createForgeLighting(), clear = vi.fn();
     const fog = { enabled: true, near: 200, far: 1000, color: [120, 100, 80] as [number, number, number], altitude: null };
-    liftForgeFog(scene, fog, DEFAULT_LIGHTING, [0.5, 1, 0.25], clear, 0);
-    expect(clear).toHaveBeenLastCalledWith([0.012 * 255 * 0.5, 0.019 * 255, 0.035 * 255 * 0.25]);
+    liftForgeFog(scene, fog, DEFAULT_LIGHTING, clear, 0);
+    expect(clear).toHaveBeenLastCalledWith([0.012 * 255, 0.019 * 255, 0.035 * 255]);
     extendFog(scene, 500);
     const scale = fogUniforms(scene)!.scale.value;
     h.update([scene], options); h.update([scene], options);
     expect(fogUniforms(scene)!.scale.value).toBe(scale);
     expect(scale).toBeCloseTo(-255 / (1500 - 200));
-    liftForgeFog(scene, { ...fog, enabled: false }, DEFAULT_LIGHTING, [0.5, 1, 0.25], clear, 0);
-    expect(clear).toHaveBeenLastCalledWith([0.012 * 255 * 0.5, 0.019 * 255, 0.035 * 255 * 0.25]);
+    liftForgeFog(scene, { ...fog, enabled: false }, DEFAULT_LIGHTING, clear, 0);
+    expect(clear).toHaveBeenLastCalledWith([0.012 * 255, 0.019 * 255, 0.035 * 255]);
     h.dispose();
   });
 });

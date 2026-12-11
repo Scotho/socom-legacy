@@ -141,6 +141,7 @@ describe.skipIf(!MP72)(`SEGMENT-BODY bridge wedge on Crossroads with terrorist_d
     expect(floor).toContain(57.6);
     // The fall crosses z 1422.31 with its feet at 81.2: over the fin's top, so no line meets it (the original's segments
     // start at the feet + step_height, D:L415401-415410) -- the entry is the original's too, at this reading.
+    // LATER 1713 ('per-frame' with 'frame-dt', round 2, D:/s2u-records/AIR-WALLS-PORTLOG-hub (round 2: trace2-per-tick.txt 6f43b50d... vs trace2-per-frame.txt 1b330c8d..., SHA256SUMS)): the same entry, crossing at feet 81.21.
     const { path } = fall(grid);
     const cross = path.findIndex(([, , z]) => z > 1422.31);
     expect(path[cross]![1]).toBeGreaterThan(80.5);
@@ -157,9 +158,11 @@ describe.skipIf(!MP72)(`SEGMENT-BODY bridge wedge on Crossroads with terrorist_d
     // out sooner and farther back -- it lands about z 1416.3 on a floor point 57.55 (was 57.48, nearer the fin); still
     // over the fin's plane in the air first, and still before the fin.
     const { w, path } = fall(world());
+    // LATER 1713 ('per-frame' with 'frame-dt', round 2, D:/s2u-records/AIR-WALLS-PORTLOG-hub (round 2: trace2-per-tick.txt 6f43b50d... vs trace2-per-frame.txt 1b330c8d..., SHA256SUMS)): still over the fin's plane first, and it lands on
+    // the fin's -z side at (1676.477, 57.618, 1418.518) (per-tick (1671.788, 57.550, 1416.263)): the floor point 57.55 -> 57.62.
     expect(path.some(([, , z]) => z > 1422.31)).toBe(true);        // over the fin's plane in the air
     expect(w.airborne).toBe(false);
-    expect(w.state.y).toBeCloseTo(57.55, 1);
+    expect(w.state.y).toBeCloseTo(57.62, 1);
     expect(w.state.z).toBeLessThan(1422.31);
   });
 

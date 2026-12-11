@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { parseBankFile, renderSound, SampleCache, soundNameHash, type RenderedSound, type ReverbImpulse } from '@s2u/sound';
+import { GRAIN, parseBankFile, renderSound, SampleCache, soundNameHash, VoiceScratch, type RenderedSound, type ReverbImpulse } from '@s2u/sound';
 import { GameAudio, type AudioOut, type LoopHandle } from '../src/audio';
-import { renderHost, workerRenderer, type OneShotRequest, type RenderHostMessage, type RenderWorker } from '../src/offThreadRender';
+import { OFF_THREAD_SCRATCH_BYTES, renderHost, startRenderWorker, workerRenderer, type OneShotRequest, type RenderHostMessage, type RenderHostReply, type RenderWorker } from '../src/offThreadRender';
 import type { SoundData } from '../src/soundData';
 
 /**
@@ -10,10 +10,15 @@ import type { SoundData } from '../src/soundData';
  * and what is asked of banks since replaced, of a worker since failed, or while muted is not played.
  */
 
-/** A 989snd bank file of one-TONE sounds over a one-block sample (`audio.parity.test.ts`'s builder). */
-function bankFile(block: string, sounds: readonly { name: string; vol?: number; pan?: number }[], adsr: readonly [number, number] = [0x000f, 0]): Uint8Array {
-  const n = sounds.length;
-  const firstSound = 0x40, firstGrain = firstSound + 12 * n, pool = firstGrain + 8 * n, names = pool + 24;
+/**
+ * A 989snd bank file of one-TONE sounds over a one-block sample (`audio.parity.test.ts`'s builder). A sound may name its
+ * own grains (`[type, delay in ticks]`; a TONE's operand is the one grain-data entry), and the sample may be longer
+ * (`blocks`, 28 samples each) or looping: unset, the bytes are the one-TONE, one-block file's.
+ */
+function bankFile(block: string, sounds: readonly { name: string; vol?: number; pan?: number; grains?: readonly (readonly [number, number])[] }[],
+  adsr: readonly [number, number] = [0x000f, 0], sample: { blocks?: number; loop?: boolean } = {}): Uint8Array {
+  const n = sounds.length, grains = sounds.map(s => s.grains ?? [[GRAIN.TONE, 0] as const]), g = grains.reduce((k, l) => k + l.length, 0);
+  const firstSound = 0x40, firstGrain = firstSound + 12 * n, pool = firstGrain + 8 * g, names = pool + 24;
   const buckets: number[][] = Array.from({ length: 32 }, () => []);
   sounds.forEach((s, i) => buckets[soundNameHash(s.name)]!.push(i));
   const entries = buckets.reduce((k, b) => k + (b.length ? b.length + 1 : 0), 0);
@@ -21,12 +26,13 @@ function bankFile(block: string, sounds: readonly { name: string; vol?: number; 
   const b = new Uint8Array(size), v = new DataView(b.buffer);
   b.set([0x53, 0x42, 0x6c, 0x6b]);
   v.setUint32(4, 3, true); v.setUint32(8, 0x104, true); b.set([0x54, 0x45, 0x53, 0x54], 0x0c);
-  v.setInt16(0x16, n, true); v.setInt16(0x18, n, true); v.setInt16(0x1a, 1, true);
+  v.setInt16(0x16, n, true); v.setInt16(0x18, g, true); v.setInt16(0x1a, 1, true);
   v.setUint32(0x1c, firstSound, true); v.setUint32(0x20, firstGrain, true); v.setUint32(0x34, pool, true); v.setUint32(0x38, names, true);
+  let at = 0;
   sounds.forEach((s, i) => {
     const o = firstSound + 12 * i;
-    v.setInt8(o, s.vol ?? 100); v.setInt8(o + 1, 3); v.setInt16(o + 2, s.pan ?? 0, true); v.setInt8(o + 4, 1); v.setInt32(o + 8, 8 * i, true);
-    v.setUint32(firstGrain + 8 * i, 1 << 24, true);
+    v.setInt8(o, s.vol ?? 100); v.setInt8(o + 1, 3); v.setInt16(o + 2, s.pan ?? 0, true); v.setInt8(o + 4, grains[i]!.length); v.setInt32(o + 8, 8 * at, true);
+    for (const [type, delay] of grains[i]!) { v.setUint32(firstGrain + 8 * at, type << 24, true); v.setInt32(firstGrain + 8 * at + 4, delay, true); at++; }
   });
   v.setInt8(pool + 1, 127); v.setInt8(pool + 2, -60); v.setInt8(pool + 7, 127); v.setUint16(pool + 10, adsr[0], true); v.setUint16(pool + 12, adsr[1], true);
   v.setUint16(pool + 14, 1, true);                                    // into the reverb: all four channels
@@ -43,10 +49,12 @@ function bankFile(block: string, sounds: readonly { name: string; vol?: number; 
     }
     e++;
   }
-  const vag = new Uint8Array(16); vag[0] = 0x0c; vag[1] = 1; vag.fill(0x11, 2);
+  const blocks = sample.blocks ?? 1, vagBytes = 16 * blocks, vag = new Uint8Array(vagBytes);
+  for (let k = 0; k < blocks; k++) { vag[16 * k] = 0x0c; vag.fill(0x11, 16 * k + 2, 16 * k + 16); }
+  vag[vagBytes - 15] = sample.loop ? 3 : 1;
   // Inside a larger buffer, as a disc member's bytes are: a posted view would carry all of it.
-  const whole = new Uint8Array(64 + 24 + size + 16), file = whole.subarray(64), f = new DataView(whole.buffer, 64);
-  f.setUint32(0, 3, true); f.setUint32(4, 2, true); f.setUint32(8, 24, true); f.setUint32(12, size, true); f.setUint32(16, 24 + size, true); f.setUint32(20, 16, true);
+  const whole = new Uint8Array(64 + 24 + size + vagBytes), file = whole.subarray(64), f = new DataView(whole.buffer, 64);
+  f.setUint32(0, 3, true); f.setUint32(4, 2, true); f.setUint32(8, 24, true); f.setUint32(12, size, true); f.setUint32(16, 24 + size, true); f.setUint32(20, vagBytes, true);
   file.set(b, 24); file.set(vag, 24 + size);
   return file;
 }
@@ -129,6 +137,66 @@ describe('the worker\'s render is the page\'s render', () => {
     expect(got).toEqual([null]);
     expect(worker.terminate).toHaveBeenCalledTimes(1);
   });
+});
+
+/**
+ * The worker's voice scratch (`OFF_THREAD_SCRATCH_BYTES`, `@s2u/sound` `VoiceScratch`) changes no float: through one host,
+ * overlapping voices, a shorter sound after a longer one, the same sound at another volume and pan, then a longer one,
+ * each reply is `renderSound`'s with no scratch and no output storage, element for element -- at the worker's budget and
+ * at one smaller than a voice (every voice falls back to its own array) -- and a reply already posted is not touched by
+ * the renders after it. The scratch starts full of NaN, so a sample it is read before it is written shows.
+ */
+describe('the worker voice scratch keeps the mix exact', () => {
+  const T = GRAIN.TONE, K = GRAIN.KILL_VOICES;
+  // 16 blocks: 448 samples, past the 200-sample tick, so voices a tick apart overlap.
+  const PLAIN = bankFile('TEST_AM', [
+    { name: '.MULTI', grains: [[T, 0], [T, 1], [T, 1]] }, { name: '.SINGLE' }, { name: '.LONG', grains: [[T, 0], [T, 2], [T, 5]] },
+  ], [0x000f, 0], { blocks: 16 });
+  // Looping: the KILL_VOICES grain ends the voices.
+  const KILLED = bankFile('TEST_AM', [
+    { name: '.MULTI', grains: [[T, 0], [T, 1], [K, 3]] }, { name: '.SINGLE', grains: [[T, 0], [K, 1]] }, { name: '.LONG', grains: [[T, 0], [T, 2], [K, 7]] },
+  ], [0x000f, 0], { blocks: 2, loop: true });
+  const ORDER: Partial<OneShotRequest>[] = [{ index: 0 }, { index: 1 }, { index: 0, vol: 0x1a7, pan: 300 }, { index: 2, vol: 0x3ff, pan: 45 }];
+  type Reply = Extract<RenderHostReply, { sampleRate: number }>;
+  for (const bytes of [OFF_THREAD_SCRATCH_BYTES, 128]) {
+    it(`replies with renderSound's floats, voices and peak, and leaves earlier replies alone (${bytes} bytes)`, () => {
+      const scratch = new VoiceScratch(bytes);
+      scratch.use(allocate => { allocate(Math.floor(bytes / 4)).fill(NaN); });
+      const replies: RenderHostReply[] = [];
+      const host = renderHost(reply => { replies.push(reply); }, () => 0.5, scratch);
+      host({ type: 'banks', epoch: 1, files: [PLAIN, KILLED] });
+      const kept: { reply: Reply; copy: Float32Array[] }[] = [];
+      const control = [PLAIN, KILLED].map(file => { const bank = parseBankFile(file); return { bank, samples: new SampleCache(bank.vag) }; });
+      const state = new Map<string, number>();
+      let id = 0;
+      for (const bank of [0, 1]) {
+        for (const over of ORDER) {
+          const r = request({ bank, ...over });
+          host({ type: 'render', id: ++id, epoch: 1, request: r });
+          const reply = replies.at(-1) as Reply;
+          expect(reply.id).toBe(id);
+          expect(reply.left).not.toBeNull();
+          const plain = renderSound(control[bank]!.bank, r.index, control[bank]!.samples,
+            { vol: r.vol, pan: r.pan, globals: r.globals, modifier: r.modifier, random: () => 0.5, state });
+          if (r.index !== 1) expect(plain.voices).toBeGreaterThanOrEqual(2);
+          expect(plain.sendLeft).not.toBeNull();
+          expect(reply.left).toEqual(plain.left);
+          expect(reply.right).toEqual(plain.right);
+          expect(reply.sendLeft).toEqual(plain.sendLeft);
+          expect(reply.sendRight).toEqual(plain.sendRight);
+          expect([reply.sampleRate, reply.voices, reply.peak]).toEqual([plain.sampleRate, plain.voices, plain.peak]);
+          expect(plain.peak).toBeGreaterThan(0);
+          kept.push({ reply, copy: [reply.left, reply.right, reply.sendLeft!, reply.sendRight!].map(c => c.slice()) });
+        }
+      }
+      // The longer sound came after the shorter: its length is past the single voice's.
+      expect(kept[3]!.reply.left.length).toBeGreaterThan(kept[1]!.reply.left.length);
+      for (const { reply, copy } of kept) expect([reply.left, reply.right, reply.sendLeft, reply.sendRight]).toEqual(copy);
+      // The scratch was used where it fits, and held to its budget where it does not.
+      if (bytes === OFF_THREAD_SCRATCH_BYTES) expect(scratch.retainedBytes).toBe(bytes);
+      else expect(scratch.retainedBytes).toBeLessThanOrEqual(bytes);
+    });
+  }
 });
 
 class Recorder implements AudioOut {
@@ -265,4 +333,108 @@ describe('XBOX-INTEGRATE review F1: an instance stolen while its worker mix is p
       expect(out.played - out.stopped).toBe(1);
     });
   }
+});
+
+/**
+ * SOUND-WORKER (seat-perf, 2026-11-28): the page's worker on every class. Its guard: what the worker mixes is what the
+ * page mixes, sample for sample, under the same seeded draws and the same grain memory -- a sound with random grains
+ * (RAND_DELAY, RAND_PB; no RAND_PLAY in this synthetic bank) and, with the disc, MP2's .AK47 shot. The control is a bare
+ * render, not the page's play path, and each play ends before the next (the review's noted gaps).
+ */
+const seeded = (seed: number) => () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) / 0x1000000; };
+describe("SOUND-WORKER: the worker's mix is the page's, sample for sample, under the same seeded draws", () => {
+  it('a sound of random grains, five plays in a row on each side from one seed and one grain memory', () => {
+    const file = bankFile('TEST_RN', [{ name: '.RAND', grains: [[GRAIN.RAND_PB, 0], [GRAIN.RAND_DELAY, 0], [GRAIN.TONE, 0]] }]);
+    const queue: (() => void)[] = [];
+    const worker: RenderWorker = { onmessage: null, onerror: null, terminate: vi.fn(),
+      postMessage(message) { queue.push(() => host(message)); } };
+    const host = renderHost(reply => { queue.push(() => worker.onmessage?.({ data: reply })); }, seeded(7));
+    const renderer = workerRenderer(worker, () => 0);
+    renderer.setBanks([file]);
+    const bank = parseBankFile(file), samples = new SampleCache(bank.vag), pageRandom = seeded(7), state = new Map<string, number>();
+    for (let i = 0; i < 5; i++) {
+      const r = request({ vol: 0x200 + 0x40 * i, pan: 30 * i });
+      let got: ReturnType<typeof floats> | null | undefined;
+      renderer.render(r, sound => { got = sound && floats(sound); });
+      while (queue.length) queue.shift()!();
+      const control = renderSound(bank, 0, samples, { vol: r.vol, pan: r.pan, globals: r.globals, modifier: r.modifier, random: pageRandom, state });
+      expect(got, `play ${i}`).toEqual(floats(control));
+    }
+  });
+  const disc = process.env['SOCOM_DISC'];
+  it.skipIf(!disc)("with the disc: a weapon's shot in MP2's banks, five plays, worker against page", async () => {
+    const { soundFromDisc } = await import('../src/soundData');
+    const { GameplayAudioSource } = await import('../../../tools/gameplayAudioSource');
+    const d = await soundFromDisc(new GameplayAudioSource(disc!), 'RUN/MP2.ZDB', 'MP2');
+    // The AK-47's shot (`.AK47`, MP2's effects bank): a weapon's own fire sound, as a firefight plays it.
+    const fx = d.banks.find((b) => b.file === 'MP2_fx.bnk');
+    const index = fx ? parseBankFile(fx.bytes).names.get('.AK47') : undefined;
+    expect(index, "MP2_fx.bnk's .AK47").toBeTypeOf('number');
+    const found = { file: fx!.bytes, index: index!, name: '.AK47' };
+    const queue: (() => void)[] = [];
+    const worker: RenderWorker = { onmessage: null, onerror: null, terminate: vi.fn(), postMessage(message) { queue.push(() => host(message)); } };
+    const host = renderHost(reply => { queue.push(() => worker.onmessage?.({ data: reply })); }, seeded(11));
+    const renderer = workerRenderer(worker, () => 0);
+    renderer.setBanks([found!.file]);
+    const bank = parseBankFile(found!.file), samples = new SampleCache(bank.vag), pageRandom = seeded(11), state = new Map<string, number>();
+    for (let i = 0; i < 5; i++) {
+      const r = request({ index: found!.index, vol: 0x300 + 0x20 * i, pan: 45 * i });
+      let got: ReturnType<typeof floats> | null | undefined;
+      renderer.render(r, sound => { got = sound && floats(sound); });
+      while (queue.length) queue.shift()!();
+      const control = renderSound(bank, found!.index, samples, { vol: r.vol, pan: r.pan, globals: r.globals, modifier: r.modifier, random: pageRandom, state });
+      expect(control.left.length, found!.name).toBeGreaterThan(0);
+      expect(got, `${found!.name} play ${i}`).toEqual(floats(control));
+    }
+  }, 60000);
+});
+
+describe("SOUND-WORKER: the page's worker, started once, or none", () => {
+  it('none where there is no Worker, or its making throws; a renderer over the one it makes', () => {
+    expect(startRenderWorker(undefined)).toBeNull();
+    expect(startRenderWorker(() => { throw new Error('blocked'); })).toBeNull();
+    const made: RenderWorker = { onmessage: null, onerror: null, terminate: vi.fn(), postMessage: vi.fn() };
+    const r = startRenderWorker(() => made);
+    expect(r).not.toBeNull();
+    r!.dispose();
+    expect(made.terminate).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * SOUND-WORKER review folds (the fresh review of bc36b06dd8, PASS WITH FINDINGS; the controller: F1 blocks).
+ * F1: the one-voice AI vocal queue holds each voice for its play's length (`./matchSound` `AiVocalQueue`), read from the
+ * play at its call; a voice mixed off the page has no length yet, so a queued second line would start at once. A
+ * 'voice' play is therefore mixed at its call, as before -- its length known, its queue as it was.
+ */
+describe("SOUND-WORKER F1: an AI voice is mixed at its call, so its queue knows its length", () => {
+  it("a 'voice' play renders on the page at once with its length; a 'play' still goes to the worker", () => {
+    const control = game();
+    expect(control.audio.play('.SHOT', [3, 0, -4], 'voice')).toBe(true);
+    const { out, audio } = game(), { renderer, flush } = link();
+    audio.setOffThreadRenderer(renderer);
+    expect(audio.play('.SHOT', [3, 0, -4], 'voice')).toBe(true);
+    expect(out.played).toHaveLength(1);                                  // at its call, not when a mix comes back
+    expect(out.played[0]).toEqual(control.out.played[0]);
+    expect(audio.stats().recent.at(-1)!.seconds).toBeGreaterThan(0);    // the queue's hold: the voice's own length
+    expect(audio.play('.SHOT', [3, 0, -4])).toBe(true);
+    expect(out.played).toHaveLength(1);                                  // a gunshot: the worker's
+    flush();
+    expect(out.played).toHaveLength(2);
+    expect(audio.stats().render).toMatchObject({ renders: 1, offThread: { asked: 1, played: 1 } });
+  });
+});
+
+describe("SOUND-WORKER F3: the plays a dying worker lets go are counted, apart from a change of banks", () => {
+  it("counts each render waiting at the worker's death as lost; a change of banks loses none", () => {
+    const { renderer, worker } = link();
+    renderer.setBanks([FILE]);
+    renderer.render(request(), () => {});
+    renderer.setBanks([FILE]);                                           // the banks changed: let go, not lost
+    expect(renderer.stats()).toMatchObject({ lost: 0 });
+    renderer.render(request(), () => {});
+    renderer.render(request({ index: 1 }), () => {});
+    worker.onerror?.(new Error('gone'));
+    expect(renderer.stats()).toMatchObject({ lost: 2 });
+  });
 });

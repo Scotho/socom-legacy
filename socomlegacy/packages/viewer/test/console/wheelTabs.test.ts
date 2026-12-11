@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  isField, scrollsToward, WheelTabs, wheelPixels, wheelTabsOpen, WHEEL_COOLDOWN_MS_ADAPTATION, WHEEL_GESTURE_IDLE_MS_ADAPTATION,
-  WHEEL_LINE_PX_ADAPTATION, WHEEL_NOTCH_PX_ADAPTATION, WHEEL_PAGE_PX_ADAPTATION, type ScrollBox, type WheelAnswer,
+  CROSSBAR_SELECTOR, hasScrollRegion, isField, POPUP_SELECTOR, scrollsToward, WheelRoute, WheelTabs, wheelMainMenu, wheelPixels, wheelPlace,
+  wheelZone, WHEEL_COOLDOWN_MS_ADAPTATION, WHEEL_GESTURE_IDLE_MS_ADAPTATION, WHEEL_LINE_PX_ADAPTATION, WHEEL_NOTCH_PX_ADAPTATION,
+  WHEEL_PAGE_PX_ADAPTATION, type ScrollBox, type ScrollTree, type WheelAnswer,
 } from '../../src/console/wheelTabs';
 
 /**
@@ -158,28 +159,117 @@ describe('LATER 335: a list that can scroll keeps the wheel', () => {
   });
 });
 
-describe("LATER 335: only Home's crossbar, nothing open over it", () => {
-  const S = (more: Partial<{ mode: string; screen: string; overlay: string | null; open: boolean }> = {}): Parameters<typeof wheelTabsOpen>[0] =>
-    ({ mode: more.mode ?? 'page', screen: more.screen ?? 'home', overlay: more.overlay ?? null, src: { open: more.open ?? false } }) as Parameters<typeof wheelTabsOpen>[0];
+describe("the owner's ask of 2026-12-08: only the launcher's main menu takes the wheel (`wheelMainMenu`)", () => {
+  // Was (LATER 335, `wheelTabsOpen`): the same gate with the disc source dropdown shut too. The dropdown is a popup over
+  // the main menu now, under the owner's one exception (a popup WITH a scrollable region), not a gate of its own.
+  const S = (more: Partial<{ mode: string; screen: string; overlay: string | null }> = {}): Parameters<typeof wheelMainMenu>[0] =>
+    ({ mode: more.mode ?? 'page', screen: more.screen ?? 'home', overlay: more.overlay ?? null }) as Parameters<typeof wheelMainMenu>[0];
   const ctl = (capturing = false, report = false) => ({ capturing: () => capturing, A: { report: { isOpen: () => report } } });
 
-  it('Home with nothing open: the wheel moves the tabs', () => {
-    expect(wheelTabsOpen(S(), ctl())).toBe(true);
+  it('Home with nothing open over it: the main menu', () => {
+    expect(wheelMainMenu(S(), ctl())).toBe(true);
   });
 
-  it('Settings, every pushed screen, every dialog or layer, the disc source dropdown, a listen, the Report: never', () => {
+  it('Settings, every pushed screen, every dialog or layer, a listen, the Report: never (the nested screens scroll natively)', () => {
     for (const screen of ['options', 'replays', 'rooms', 'remap', 'loadouts', 'loadout', 'persona', 'personaEdit', 'personaNew', 'record', 'room', 'game', 'custom', 'server']) {
-      expect(wheelTabsOpen(S({ screen }), ctl()), screen).toBe(false);
+      expect(wheelMainMenu(S({ screen }), ctl()), screen).toBe(false);
     }
     for (const overlay of ['signin', 'states', 'confirm', 'launch', 'agreement', 'search', 'news', 'viewer', 'extract', 'field', 'install']) {
-      expect(wheelTabsOpen(S({ overlay }), ctl()), overlay).toBe(false);
+      expect(wheelMainMenu(S({ overlay }), ctl()), overlay).toBe(false);
     }
-    expect(wheelTabsOpen(S({ open: true }), ctl())).toBe(false);
-    expect(wheelTabsOpen(S(), ctl(true))).toBe(false);
-    expect(wheelTabsOpen(S(), ctl(false, true))).toBe(false);
+    expect(wheelMainMenu(S(), ctl(true))).toBe(false);
+    expect(wheelMainMenu(S(), ctl(false, true))).toBe(false);
   });
 
-  it("the console over a game page (the overlay's) is not the launcher's: never", () => {
-    expect(wheelTabsOpen(S({ mode: 'overlay' }), ctl())).toBe(false);
+  it("the console over a game page (the overlay's) is not the launcher's main menu: never (the launched game's menus keep their own wheel)", () => {
+    expect(wheelMainMenu(S({ mode: 'overlay' }), ctl()), 'overlay').toBe(false);
+  });
+});
+
+describe("the owner's ask of 2026-12-08: over the horizontal row the row's items, anywhere else the vertical row's (`wheelZone`)", () => {
+  const at = (more: Partial<Parameters<typeof wheelZone>[0]> = {}): Parameters<typeof wheelZone>[0] =>
+    ({ field: false, crossbar: false, popup: false, popupScrolls: false, ...more });
+
+  it('over the crossbar: the horizontal row', () => {
+    expect(wheelZone(at({ crossbar: true }))).toBe('row');
+  });
+
+  it('anywhere else on the main menu: the vertical row', () => {
+    expect(wheelZone(at())).toBe('column');
+  });
+
+  it('inside a popup that has a scrollable region: native, nothing steps -- over the crossbar too', () => {
+    expect(wheelZone(at({ popup: true, popupScrolls: true }))).toBe('native');
+    expect(wheelZone(at({ popup: true, popupScrolls: true, crossbar: true }))).toBe('native');
+  });
+
+  it("inside a popup with no scrollable region: no exception (the owner's words), the vertical row", () => {
+    expect(wheelZone(at({ popup: true }))).toBe('column');
+  });
+
+  it('a field keeps its wheel wherever it is', () => {
+    expect(wheelZone(at({ field: true }))).toBe('native');
+    expect(wheelZone(at({ field: true, crossbar: true }))).toBe('native');
+  });
+});
+
+describe("the owner's ask of 2026-12-08: the facts read off the wheel's target (`wheelPlace`, `hasScrollRegion`)", () => {
+  /** A target whose `closest` answers the selectors it is inside. */
+  const target = (inside: Record<string, unknown>) => ({ closest: (sel: string) => inside[sel] ?? null });
+  const POP = { popup: true };
+
+  it('the crossbar is hit-tested by its own element (`nav.cx-crossbar`, render/home.ts), a popup by the popup selector', () => {
+    expect(CROSSBAR_SELECTOR).toBe('.cx-crossbar');
+    for (const sel of ['[role="dialog"]', '.cx-launchcheck', '.cx-dropup', '.cx-srcmenu', '#cx-account-actions']) expect(POPUP_SELECTOR, sel).toContain(sel);
+    expect(wheelPlace(target({ [CROSSBAR_SELECTOR]: {} }), () => false)).toEqual({ field: false, crossbar: true, popup: false, popupScrolls: false });
+    expect(wheelPlace(target({}), () => false)).toEqual({ field: false, crossbar: false, popup: false, popupScrolls: false });
+  });
+
+  it('a popup is asked whether it has a scrollable region, and only a popup', () => {
+    const asked: unknown[] = [];
+    const scrolls = (p: unknown): boolean => { asked.push(p); return true; };
+    expect(wheelPlace(target({ [POPUP_SELECTOR]: POP }), scrolls)).toEqual({ field: false, crossbar: false, popup: true, popupScrolls: true });
+    expect(asked).toEqual([POP]);
+    expect(wheelPlace(target({}), scrolls).popupScrolls).toBe(false);
+    expect(asked).toHaveLength(1);
+  });
+
+  it('a target with no `closest` (the document, a text node) is anywhere else', () => {
+    expect(wheelPlace(null, () => true)).toEqual({ field: false, crossbar: false, popup: false, popupScrolls: false });
+    expect(wheelPlace({}, () => true)).toEqual({ field: false, crossbar: false, popup: false, popupScrolls: false });
+  });
+
+  it('a field is read as `isField` reads it', () => {
+    expect(wheelPlace(target({ [`input, textarea, select, [contenteditable]:not([contenteditable="false"])`]: {} }), () => false).field).toBe(true);
+  });
+
+  /** A box: `h` tall showing `ch`, its overflow-y, its children. */
+  const box = (h: number, ch: number, overflowY: string, children: ScrollTree[] = []): ScrollTree & { overflowY: string } =>
+    ({ scrollHeight: h, clientHeight: ch, scrollWidth: 100, clientWidth: 100, overflowY, children });
+  const style = (el: ScrollTree): { overflowX: string; overflowY: string } => ({ overflowX: 'visible', overflowY: (el as ScrollTree & { overflowY: string }).overflowY });
+
+  it('hasScrollRegion: the popup or any box in it that scrolls and overflows, at either end', () => {
+    expect(hasScrollRegion(box(500, 200, 'auto'), style)).toBe(true);
+    expect(hasScrollRegion(box(200, 200, 'visible', [box(40, 40, 'visible'), box(500, 200, 'scroll')]), style)).toBe(true);
+    expect(hasScrollRegion(box(200, 200, 'visible', [box(500, 200, 'hidden')]), style)).toBe(false);   // clipped, not a scroller
+    expect(hasScrollRegion(box(200, 200, 'auto', [box(40, 40, 'visible')]), style)).toBe(false);       // fits: nothing to scroll
+  });
+});
+
+describe("the owner's ask of 2026-12-08: a gesture keeps the zone it began in (`WheelRoute`)", () => {
+  it('the zone at the gesture\'s start holds to its end; a new gesture reads the place again', () => {
+    const r = new WheelRoute();
+    expect(r.route('native', 0)).toBe('native');
+    expect(r.route('column', 40)).toBe('native');                                          // the pointer left the popup mid-spin
+    expect(r.route('column', 80 + WHEEL_GESTURE_IDLE_MS_ADAPTATION + 1)).toBe('column');   // a new gesture
+  });
+
+  it('the idle gap runs from when the last event was handled (a slow page), and reset forgets the gesture', () => {
+    const r = new WheelRoute();
+    r.route('row', 0);
+    r.handled(350);
+    expect(r.route('column', 350 + WHEEL_GESTURE_IDLE_MS_ADAPTATION - 1)).toBe('row');
+    r.reset();
+    expect(r.route('column', 400)).toBe('column');
   });
 });

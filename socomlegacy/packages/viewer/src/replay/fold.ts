@@ -81,6 +81,7 @@ export const EVENT_CLASS: Record<ServerEvent['type'], EventClass> = {
   grenade: 'transient',        // a grenade's arc (W37.R4's example), a Detonator's fire; a charge's placement read (RE-1)
   detonate: 'transient',       // a charge set off: a verb; read for the charge's state (RE-1), never replayed
   chargeGone: 'transient',     // R4P-224: a charge removed with no blast; read for the charges (RE-1), never replayed
+  projectile: 'transient',     // LATER 1965: a hand grenade's owner update; played forward to its copy, never folded
   sceneRound: 'transient',     // research 386 §3.2: a scene FIRE_WEAPON's round's explosion, drawn and heard once
   placed: 'transient',         // to the thrower alone
   flinch: 'transient',         // a clip
@@ -94,6 +95,8 @@ export const EVENT_CLASS: Record<ServerEvent['type'], EventClass> = {
   taunt: 'transient',          // a voice and a line
   communication: 'transient',  // a voice and a line
   escort: 'transient',         // LATER 131: ESCORT's script lines at the room's moments (lines and streams), heard once
+  chopper: 'stateful',         // item 4 / LATER 1784: SEALcheck's chopper call, kept so a seek past it flies it (the folded welcome's `chopper`)
+  timerBar: 'stateful',        // ESCORT-TIMER-BAR: SEALcheck's HUD timer bar, kept so a seek past the gate draws the time left (the welcome's `timerBar`)
   chat: 'transient',           // a line
   system: 'transient',         // SA-43c Part 2: the server's system message, sent to each page, never recorded
   welcome: 'transient',        // to one page; the fold's own carrier
@@ -142,6 +145,10 @@ type SeatToldEvent = Extract<ServerEvent, { type: 'seatTold' }>;
 
 /** What the stateful events leave at a tick. Ticks are the recording's (the room's tick). */
 export interface FoldState {
+  /** LATER 1784: SEALcheck's chopper call this round (the room's `chopper` event), for the folded welcome; null before one. */
+  chopper: { anim: string; at: number } | null;
+  /** ESCORT-TIMER-BAR: SEALcheck's HUD_START_DEFUSE_TIMER this round (the room's `timerBar` event), for the folded welcome; null before it. */
+  timerBar: { seconds: number; countUp: boolean; at: number } | null;
   /** The last `score`: the scoreboard. */
   score: ScoreEvent | null;
   /** The tick the round's clock reads 0 on; null: stopped (between rounds, waiting) or none heard. */
@@ -324,8 +331,9 @@ export const REPLAY_PMN_TRIP_READING = 'recorded snapshots' as const;
  * target's snapshot holds the body in, at the death's age; the page's `deathPose` holds it on its last key. Exact once
  * the room's landing is held (the mover's 0.331 s, `ACTION_SECONDS`) and the death's age is past `deathPose`'s
  * playback (0.4 s, `motion.rdr`): both on the last key. Before that the pose is ahead of the room's by the throw's time
- * in the air -- 0 to about 0.85 s (the knock's rise at most `KNOCK_SPEED_MAX` 100 u/s, gravity 235), about 0.42 s at
- * the `KNOCK_RISE` floor of a close blast (measured: kill tick 242, the landing's first snapshot 268 at 0.017 s) -- so a
+ * in the air -- 0 to about 0.85 s (the knock's rise at most `KNOCK_SPEED_MAX` 100 u/s, gravity 235), about 0.8 s for a
+ * grenade at the feet since LATER 1690's push (`replayBlastFall.test.ts`, GRENADE-BLAST-LADDER-r0004's 0 u rounds) --
+ * so a
  * seek inside the landing of a close lethal blast draws its last key. A body still in the air at the target is told no
  * clip, as before: its own action draws the fall, then its landing as play goes on (a clip told there would hold the
  * fall through the landing, `RemotePlayers.frame`). What would retire this: an additive pose age on `JoinCorpseWire`,
@@ -343,7 +351,7 @@ function heldLanding(b: BodyState | undefined): string | null {
 
 export function emptyFold(): FoldState {
   return {
-    score: null, endsTick: null, roundSeconds: 0, roundLength: 0, round: null, phase: null, decided: null, classic: true, result: null, countdownEnds: null, bomb: null,
+    chopper: null, timerBar: null, score: null, endsTick: null, roundSeconds: 0, roundLength: 0, round: null, phase: null, decided: null, classic: true, result: null, countdownEnds: null, bomb: null,
     turrets: new Map(), corpses: new Map(), kits: new Map(), chars: new Map(), characters: new Map(), bots: new Map(), drops: new Map(),
     dances: new Map(), charges: new Map(), smokes: new Map(), seats: new Set(), spawned: new Set(), known: new Set(), rostered: false, hostages: null,
     figure: PAGE_FIGURE_DEFAULT_S, launchEnds: null, told: null,
@@ -365,7 +373,11 @@ export function foldEvent(s: FoldState, ev: ServerEvent, tick: number, tickHz: n
       if (ev.timeLeft !== null && ev.clockHeld) { s.endsTick = null; s.figure = ev.timeLeft; }
       else if (ev.timeLeft !== null) s.endsTick = tick + ev.timeLeft * tickHz;
       break;
+    case 'chopper': s.chopper = { anim: ev.anim, at: ev.at }; break;   // LATER 1784
+    case 'timerBar': s.timerBar = { seconds: ev.seconds, countUp: ev.countUp, at: ev.at }; break;   // ESCORT-TIMER-BAR
     case 'roundStart':
+      s.chopper = null;                                   // LATER 1784: a call is the round's
+      s.timerBar = null;                                  // ESCORT-TIMER-BAR: the bar is the round's (`HideTimer` at its start)
       s.round = { round: ev.round, rounds: ev.rounds, startTick: tick };
       s.roundSeconds = ev.seconds;
       s.roundLength = ev.seconds;
@@ -620,7 +632,7 @@ export function foldedFigure(s: FoldState, target: number): number | null {
 }
 
 /** The welcome's fields the fold sets, beside the watcher's own (`ReplayClient`'s welcome). */
-export type FoldedWelcome = Pick<Welcome, 'tick' | 'round' | 'rounds' | 'startTick' | 'phase' | 'decided' | 'objective' | 'turrets' | 'countdown' | 'join' | 'hostages'>;
+export type FoldedWelcome = Pick<Welcome, 'tick' | 'round' | 'rounds' | 'startTick' | 'phase' | 'decided' | 'objective' | 'turrets' | 'countdown' | 'join' | 'hostages' | 'chopper' | 'timerBar'>;
 
 /**
  * What the page is told at `target` from the fold: a joiner's welcome fields and the room's `score` after it (the room
@@ -672,6 +684,8 @@ export function foldedJoin(s: FoldState, target: number, tickHz: number, bodies:
     ...(s.bomb ? { objective: { ...s.bomb, pos: [...s.bomb.pos] as [number, number, number] } } : {}),
     ...(occupied.length ? { turrets: occupied.map((t) => ({ ...t })) } : {}),
     ...(countdown !== null ? { countdown } : {}),
+    ...(s.chopper ? { chopper: { ...s.chopper } } : {}),    // LATER 1784: the call, as the room's welcome tells a joiner
+    ...(s.timerBar ? { timerBar: { ...s.timerBar } } : {}),   // ESCORT-TIMER-BAR: the bar, as the room's welcome tells a joiner
   };
   const hostages = foldedHostages(s, target, bodies);
   if (hostages) welcome.hostages = hostages;

@@ -193,8 +193,8 @@ test('walks Frostfire from A\'s spawn to B\'s floor, and the door leaf stops it'
   // B's side, squarely in front of it, straight at it. It stops the feet short of its face -- SEGMENT-BODY (re-judged; was
   // a body's radius, 3.5, the disc's): where the centre line (1.1 x 1.4 r = 5.39, `FUN_0054aa30` D:L415166, D:L415235)
   // first crosses it, plus at most a tick's move -- the band of `walk.test.ts`'s unit twin. The original's square
-  // stand-off is 5.34-5.40 (ac's r0004 capture, 2026-11-04, `climb-angle/RESULTS.md` ca-0-t1/t2); the port's 0.2-0.6
-  // beyond it is LATER 681 (open). Measured: 1123.21 in Node, 1123.95 in the browser (B203 part 10).
+  // stand-off is 5.34-5.40 (ac's r0004 capture, 2026-11-04, `climb-angle/RESULTS.md` ca-0-t1/t2); LATER 681 settled
+  // 2026-11-28 as the old GAP test's instrument (`weaponLine.test.ts`). Measured: 1123.21 in Node, 1123.95 in the browser (B203 part 10).
   expect(await steer(page, 582.5, 1140)).not.toBeNull();
   await page.evaluate(() => window.__viewer.setCamera({ yaw: 0, pitch: 0 }));
   const door = await page.evaluate(() => { window.__viewer.walkFor(3, { forward: 1 }); return window.__viewer.feet(); });
@@ -209,7 +209,7 @@ test('walks Frostfire from A\'s spawn to B\'s floor, and the door leaf stops it'
   // pipeworks` stands a face toward -x at x 678.3, met at the feet + 6.5, and the segments meet it first -- the centre
   // line 5.39 ahead plus at most a tick's move, or the contact branch's look-ahead (`FUN_005483d0` D:L413686-413756) -- so
   // the body stays on the deck. The original's square stand-off is 5.34-5.40 (ac's r0004 capture, `climb-angle/RESULTS.md`
-  // ca-0-t1/t2); the port's beyond it is LATER 681 (open). The page's twin of `walk.test.ts` "the 142 deck east of A's
+  // ca-0-t1/t2); LATER 681 settled 2026-11-28 (the old GAP's instrument). The page's twin of `walk.test.ts` "the 142 deck east of A's
   // spawn: its pipeworks rail stops the walk on the deck", its band and its sources; the fall's own time is tested there on
   // an open edge. Measured: 669.21 in the browser (90 ticks; 9.09 off the face, the look-ahead's side of the band).
   await page.evaluate(([eye]) => window.__viewer.setCamera({ x: 660, y: 142 + eye, z: 725, yaw: 270, pitch: 0 }), [EYE] as const);

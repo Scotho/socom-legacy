@@ -11,7 +11,7 @@ import type { ClientEvent } from '../src/net/protocol';
 import { decodeVoiceUp, type VoiceDown } from '../src/net/voiceWire';
 import { TalkInput, type TalkOptions } from '../src/voice/talkInput';
 import { VOICE_CAPTURE_PROCESSOR, VOICE_FRAME_SAMPLES_READING, type WebCodecs } from '../src/voice/voiceCodec';
-import { mountVoice, nextVoiceSeq, VOICE_TALK_WATCHDOG_ADAPTATION, type MatchVoiceDeps } from '../src/voice/voiceClient';
+import { mountVoice, nextVoiceSeq, VOICE_MIC_HOLD_ADAPTATION, VOICE_TALK_WATCHDOG_ADAPTATION, type MatchVoiceDeps } from '../src/voice/voiceClient';
 import { VOICE_JITTER_MS_PLACEHOLDER, VOICE_PLAYBACK_GAIN_OWNER, VOICE_SEQ_AHEAD_FRAMES_PLACEHOLDER, VoiceJitter } from '../src/voice/voicePlayback';
 import { createHeadsetPage, mountHeadset, VOICE_MIC_NOTICE_PLACEHOLDER } from '../src/voice/headset';
 import type { VoiceSessionDiag } from '../src/voice/voiceDiag';
@@ -115,6 +115,20 @@ const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await n
 const OWN = 3;
 
 interface RigOptions {
+  /** OT.R187: the hear-without-a-microphone switch (`MatchVoiceDeps.hearWithoutHeadset`); absent, the owner's constant. */
+  hearWithoutHeadset?: boolean;
+  /** OT.R188: the microphone track's settings (`getSettings`: its rate and device group); absent, none told. */
+  trackSettings?: () => { sampleRate?: number; groupId?: string };
+  /** OT.R188: the page's devices (`enumerateDevices`); absent, none. */
+  devices?: () => { kind: string; deviceId: string; groupId: string }[];
+  /** OT.R188 (Codex): the devices' answer held until the test lets it go (`enumerate`); absent, at once. */
+  enumerate?: () => Promise<{ kind: string; deviceId: string; groupId: string }[]>;
+  /** R145: the microphone's hold policy (`MatchVoiceDeps.micHold`); absent, the page's default. */
+  micHold?: 'match' | number;
+  /** R145 (Codex F1): the microphone setting read live, for a test that switches it off. */
+  micOn?: () => boolean;
+  /** R148 product review #12: the page's events (`pagehide`); absent, none. */
+  pageEvents?: EventTarget;
   mic?: 'stream' | 'null'; microphoneOn?: boolean;
   /** The microphone permission as `navigator.permissions` answers it at the mount (F5). */
   permission?: PermissionState | null;
@@ -129,13 +143,25 @@ interface RigOptions {
   /** E15: the session's diagnostic sink (`MatchVoiceDeps.diag`); absent, a sink that keeps nothing. */
   diag?: MatchVoiceDeps['diag'];
   /** E15: the microphone's answer waits for `openMic()` (a slow permission prompt or device). */
-  slowMic?: boolean;
+  slowMic?: boolean | (() => boolean);
   /** STREAMER-P1: where the voice is mounted (`MatchVoiceDeps.place`); absent, the client's default. */
   place?: MatchVoiceDeps['place'];
   /** STREAMER-P1: the social set's answer for a speaker (`MatchVoiceDeps.friendOrClan`). */
   friendOrClan?: MatchVoiceDeps['friendOrClan'];
   /** TALK-CUE-PCM: the cue's table; absent, a synthetic one; null, none (the public edition). */
   talkCueTable?: Uint8Array | null;
+  /** VOICE-SOUND-LOSS (2): the output context the client keeps running (`MatchVoiceDeps.outputContext`); absent, none. */
+  output?: EventTarget & { state: string };
+  /** The review's F1: the microphone's answer at each call (a device busy at a reopen); absent, `mic`'s. */
+  micAnswer?: () => 'stream' | 'null';
+  /** The review's F1: the capture will not open while this answers true (`createMediaStreamSource` throws). */
+  failCapture?: () => boolean;
+  /** The review's F1: the permission as asked at each call; absent, `permission`'s. */
+  permissionNow?: () => PermissionState | null;
+  /** The re-review: while this answers true, `permissions.query` never settles. */
+  permissionHang?: () => boolean;
+  /** The review's F2: the posted counters' reporter (`MatchVoiceDeps.report`). */
+  report?: MatchVoiceDeps['report'];
 }
 
 /** TALK-CUE-PCM: a synthetic 2,000-byte table (byte i = i mod 256) -- no byte of the game's table in this file. */
@@ -147,11 +173,17 @@ const NO_OPUS = { AudioEncoder: NoOpus, AudioDecoder: NoOpus, AudioData: class {
 
 function rig(o: RigOptions = {}) {
   const sent: ClientEvent[] = [], frames: Uint8Array[] = [], contexts: FakeContext[] = [], nodes: FakeNode[] = [];
-  const track = { stopped: 0, stop() { track.stopped++; } };
-  const stream = { getTracks: () => [track] } as unknown as MediaStream;
+  const track = { stopped: 0, stop() { track.stopped++; }, getSettings: () => (o.trackSettings ? o.trackSettings() : {}) };
+  const stream = { getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream;
   let micCalls = 0, clockMs = 0;
+  /** VOICE-SOUND-LOSS (1): the client's timers, run by hand (`timers.run`); none fires by itself. */
+  const timers = { pending: [] as { run: () => void; ms: number; id: number }[], next: 1, run(): void { const due = timers.pending.splice(0); for (const t of due) t.run(); } };
+  /** VOICE-SOUND-LOSS (2): the page's `navigator.mediaDevices` (its devicechange) and the output's resumes asked. */
+  const mediaDevices = new EventTarget();
+  const outputResumes: unknown[] = [];
   let resumeCapture = (): void => {};
-  let openMic = (): void => {};
+  /** The slow microphones' answers, oldest first: `openMic()` lets the oldest answer (two opens may be in flight). */
+  const openMics: (() => void)[] = [];
   const vars = new Map<string, { value: unknown }>();
   const { wc, counts } = webCodecs();
   const client = { id: OWN, send: (e: ClientEvent) => { sent.push(e); }, sendVoice: (f: Uint8Array) => { frames.push(f); } };
@@ -162,10 +194,10 @@ function rig(o: RigOptions = {}) {
     talkCueTail: 0x21,                                             // a synthetic tail (non-zero: a reversed cue opens non-silent)
     microphone: async () => {
       micCalls++;
-      if (o.slowMic) await new Promise<void>((r) => { openMic = r; });
-      return o.mic === 'null' ? null : stream;
+      if (typeof o.slowMic === 'function' ? o.slowMic() : o.slowMic) await new Promise<void>((r) => { openMics.push(r); });
+      return (o.micAnswer ? o.micAnswer() : o.mic) === 'null' ? null : stream;
     },
-    microphoneOn: () => o.microphoneOn ?? true,
+    microphoneOn: () => (o.micOn ? o.micOn() : o.microphoneOn ?? true),
     webCodecs: o.noOpus ? NO_OPUS : wc,
     ...(o.headset ? { headset: o.headset } : {}),
     diag: o.diag ?? ((): void => undefined),
@@ -178,10 +210,14 @@ function rig(o: RigOptions = {}) {
         c.resume = () => new Promise<void>((r) => { resumeCapture = () => { c.state = 'running'; r(); }; });
       }
       if (o.refuse8k && options?.sampleRate === 8000) c.createMediaStreamSource = () => { throw new Error('NotSupportedError: the sample rate differs'); };
+      if (o.failCapture) { const real = c.createMediaStreamSource.bind(c); c.createMediaStreamSource = (st: unknown) => { if (o.failCapture!()) throw new Error('NotReadableError'); return real(st); }; }
       contexts.push(c);
       return c as never;
     },
     ...(o.permission !== undefined ? { permission: async () => o.permission ?? null } : {}),
+    ...(o.permissionNow ? { permission: async () => o.permissionNow!() } : {}),
+    ...(o.permissionHang ? { permission: () => (o.permissionHang!() ? new Promise<PermissionState | null>(() => undefined) : Promise.resolve('granted' as PermissionState)) } : {}),
+    ...(o.report ? { report: o.report, countersPanel: () => null } : {}),
     clock: () => clockMs,
     workletNode: (_ctx, name, options) => {
       const n: FakeNode = { name, options, port: { onmessage: null }, connect: () => undefined, disconnect: () => undefined };
@@ -189,6 +225,17 @@ function rig(o: RigOptions = {}) {
       return n as never;
     },
     workletUrl: async () => '/voice-capture.js',
+    timer: {
+      set: (run, ms) => { const id = timers.next++; timers.pending.push({ run, ms, id }); return id; },
+      clear: (id) => { timers.pending = timers.pending.filter((t) => t.id !== id); },
+    },
+    mediaDevices,
+    enumerateDevices: o.enumerate ? (() => o.enumerate!()) as never : async () => (o.devices ? o.devices() : []) as never,
+    ...(o.hearWithoutHeadset !== undefined ? { hearWithoutHeadset: o.hearWithoutHeadset } : {}),
+    outputContext: () => (o.output ?? null) as never,
+    resumeOutput: (c) => { outputResumes.push(c); },
+    ...(o.micHold !== undefined ? { micHold: o.micHold } : {}),
+    pageEvents: o.pageEvents ?? null,
   };
   const voice = mountVoice(deps);
   const talk = new TalkInput({ send: () => {}, custom: () => [], sound: () => {}, unsupported: () => {} });
@@ -216,9 +263,451 @@ function rig(o: RigOptions = {}) {
   const advance = (ms: number): void => { now += ms / 1000; clockMs = now * 1000; };
   return {
     voice, sent, frames, contexts, nodes, track, stream, vars, counts, cues, deps, pad, hold, letGo, capture, playback, block, floor, down, talks, advance,
-    micCalls: () => micCalls, resumeCapture: () => { resumeCapture(); }, openMic: () => { openMic(); },
+    micCalls: () => micCalls, resumeCapture: () => { resumeCapture(); }, openMic: () => { openMics.shift()?.(); },
+    timers, mediaDevices, outputResumes,
   };
 }
+
+describe("R145 VOICE-MIC-HOLD (a browser adaptation; the hold is the owner's taste): the microphone held per a policy", () => {
+  it("RED: 'match' -- no release is ever scheduled after a talk; the next press finds the microphone open; dispose lets it go", async () => {
+    const r = rig({ micHold: 'match' });
+    r.hold(); await settle(); r.letGo();
+    expect(r.timers.pending, 'no release timer').toEqual([]);
+    r.hold(); await settle(); r.letGo();
+    expect(r.micCalls(), 'opened once for the match').toBe(1);
+    expect(r.track.stopped).toBe(0);
+    r.voice.dispose();
+    expect(r.track.stopped, 'let go at the match end').toBe(1);
+  });
+
+  it("Codex cx-r145 F1 RED: under 'match', voice switched off lets the held microphone go at the next frame", async () => {
+    let on = true;
+    const r = rig({ micHold: 'match', micOn: () => on });
+    r.hold(); await settle(); r.letGo();
+    expect(r.track.stopped).toBe(0);
+    on = false;                                        // "Use microphone in game" off
+    r.pad([]);
+    expect(r.track.stopped, 'let go').toBe(1);
+    expect(r.capture(), 'no open capture').toBeUndefined();
+    r.voice.dispose();
+  });
+
+  it("Codex cx-r148 RED: the microphone switched off DURING a talk ends the talk, sends nothing more and lets the microphone go", async () => {
+    let on = true;
+    const r = rig({ micOn: () => on });
+    r.hold(); await settle(); r.floor(OWN);
+    const blockOn = (): void => { r.nodes.at(-1)!.port.onmessage?.({ data: new Float32Array(VOICE_FRAME_SAMPLES_READING).fill(0.25) }); };
+    on = false;                                        // switched off while CIRCLE stays held
+    r.pad(['Circle']);
+    const n = r.frames.length;
+    blockOn(); blockOn(); await settle();
+    expect(r.frames.length, 'nothing sent after the switch').toBe(n);
+    expect(r.talks().at(-1), 'the talk ended').toEqual({ type: 'voiceTalk', on: false });
+    r.pad(['Circle']);
+    expect(r.track.stopped, 'the microphone let go').toBe(1);
+    r.voice.dispose();
+  });
+
+  it("Codex cx-r145 F1 RED: voice switched off while the microphone is still opening lets it go once the open settles", async () => {
+    let on = true;
+    const r = rig({ micHold: 'match', micOn: () => on });
+    r.pad(['Circle']); r.pad(['Circle'], 0.4);         // the press: the open in flight
+    on = false;
+    r.pad([]);
+    await settle();                                    // the open settles
+    r.pad([]);
+    expect(r.track.stopped, 'let go after the open').toBe(1);
+    r.voice.dispose();
+  });
+
+  it('product review #13 RED: a held microphone whose track has ENDED (permission revoked, device unplugged) is let go at the next press and opened again', async () => {
+    const r = rig();
+    r.hold(); await settle(); r.letGo();
+    (r.track as unknown as { readyState: string }).readyState = 'ended';
+    r.hold(); await settle();
+    expect(r.micCalls(), 'opened again, not the dead stream re-used').toBe(2);
+    expect(r.track.stopped, 'the dead hold let go (the re-check N3)').toBeGreaterThanOrEqual(1);
+    r.voice.dispose();
+  });
+
+  it('product review #13 RED: a held capture whose context is no longer running is let go at the next press and opened again', async () => {
+    const r = rig();
+    r.hold(); await settle(); r.letGo();
+    r.capture()!.state = 'suspended';
+    r.hold(); await settle();
+    expect(r.micCalls()).toBe(2);
+    expect(r.track.stopped, 'the old stream stopped before the reopen (N3)').toBeGreaterThanOrEqual(1);
+    r.voice.dispose();
+  });
+
+  it('Codex cx-voice-mic-hold-final F1 RED: a pagehide while the capture opens (its resume pending) stops the acquired track, and the open does not complete', async () => {
+    const pageEvents = new EventTarget();
+    const r = rig({ pageEvents, suspended: true });
+    r.hold(); await settle();                                           // the microphone acquired; the capture waits on resume
+    pageEvents.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true }));
+    expect(r.track.stopped, 'the acquired track stopped at the pagehide').toBe(1);
+    r.resumeCapture(); await settle();
+    expect(r.capture(), 'the stale open builds no capture').toBeUndefined();
+    expect(r.track.stopped).toBe(1);
+    r.voice.dispose();
+  });
+
+  it('Codex final2 RED: a pagehide while the capture context waits on its resume closes that context AT ONCE (resume never answered), and a later press opens afresh', async () => {
+    const pageEvents = new EventTarget();
+    const r = rig({ pageEvents, suspended: true });
+    r.hold(); await settle();                                           // acquired; the 8 kHz context waits on resume
+    pageEvents.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true }));
+    await settle();
+    expect(r.capture(), 'the unfinished context closed without its resume').toBeUndefined();
+    r.letGo(); r.hold(); await settle();                                // the page restored: a new press opens again
+    expect(r.micCalls(), 'not held off by the stale open').toBe(2);
+    r.voice.dispose();
+  });
+
+  it('Codex cx-voice-mic-hold-final F1 RED: a microphone resolving after a pagehide is stopped at once, and nothing opens', async () => {
+    const pageEvents = new EventTarget();
+    const r = rig({ pageEvents, slowMic: true });
+    r.hold(); await settle();                                           // the microphone asked, not answered
+    pageEvents.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true }));
+    r.openMic(); await settle();
+    expect(r.track.stopped).toBe(1);
+    expect(r.capture()).toBeUndefined();
+    r.voice.dispose();
+  });
+
+  it('Codex cx-voice-mic-hold-final F2 RED: the setting switched off under a HELD press is one press: no second count, no no-headset line', async () => {
+    let on = true, said = 0;
+    const r = rig({ micOn: () => on, headset: { noHeadset: () => { said++; } } as never });
+    r.hold(); await settle();
+    on = false;
+    r.hold(); r.hold(); r.hold(); await settle();                       // the same press held on through the switch-off
+    expect(said, 'no unsolicited line').toBe(0);
+    r.letGo(); r.hold(); await settle();                                // a NEW press with the setting off: the line once
+    expect(said).toBe(1);
+    r.voice.dispose();
+  });
+
+  it('product review #12 RED: a pagehide lets a held microphone go (a persisted page keeps nothing open)', async () => {
+    const pageEvents = new EventTarget();
+    const r = rig({ pageEvents });
+    r.hold(); await settle(); r.letGo();
+    pageEvents.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true }));
+    expect(r.track.stopped).toBe(1);
+    expect(r.capture()).toBeUndefined();
+    r.voice.dispose();
+  });
+
+  it('RED: a number -- the release waits that many ms (60 s)', async () => {
+    const r = rig({ micHold: 60_000 });
+    r.hold(); await settle(); r.letGo();
+    expect(r.timers.pending.map((t) => t.ms)).toEqual([60_000]);
+    r.timers.run();
+    expect(r.track.stopped).toBe(1);
+    r.voice.dispose();
+  });
+
+  it("R148 RED: the default hold is the owner's 60 s -- the release 60 000 ms after the talk, and a press inside it re-uses the open stream (no re-open)", async () => {
+    // The owner, 2026-11-30 (the main controller's window, R148): "60 sec hol dyeah'" -- a 60-second microphone hold.
+    expect(VOICE_MIC_HOLD_ADAPTATION, "the value pinned: the owner's 60 s (R148)").toBe(60_000);
+    const r = rig();
+    r.hold(); await settle(); r.letGo();
+    expect(r.timers.pending.map((t) => t.ms)).toEqual([60_000]);
+    r.hold(); await settle();                          // a second press inside the hold
+    expect(r.micCalls(), 'no re-open').toBe(1);
+    expect(r.timers.pending, 'the press cleared the release').toEqual([]);
+    r.letGo();
+    r.timers.run();                                    // 60 s after the last talk: let go
+    expect(r.track.stopped).toBe(1);
+    r.voice.dispose();
+  });
+});
+
+describe('VOICE-SOUND-LOSS (1; LATER 1623): the microphone let go a while after the talk, opened again at the next press', () => {
+  it(`the release stops the tracks and closes the capture ${VOICE_MIC_HOLD_ADAPTATION} ms later, never at once`, async () => {
+    const r = rig();
+    r.hold(); await settle();
+    const cap = r.capture()!;
+    expect(cap).toBeDefined();
+    expect(r.timers.pending, 'no release timer while held').toEqual([]);
+    r.letGo();
+    expect(r.track.stopped, 'not at the release itself').toBe(0);
+    expect(r.timers.pending.map((t) => t.ms)).toEqual([VOICE_MIC_HOLD_ADAPTATION]);
+    r.timers.run();
+    expect(r.track.stopped).toBe(1);
+    expect(cap.closed).toBe(true);
+    expect(r.capture(), 'no open capture after the release').toBeUndefined();
+    r.voice.dispose();
+    expect(r.track.stopped, 'dispose stops no track twice').toBe(1);
+  });
+
+  it('a press inside the wait keeps the microphone open: the timer cleared, the talk asked at once, no second open', async () => {
+    const r = rig();
+    r.hold(); await settle(); r.letGo();
+    expect(r.timers.pending).toHaveLength(1);
+    const before = r.talks().length;
+    r.hold();
+    expect(r.timers.pending, 'the press cleared the release').toEqual([]);
+    expect(r.talks().slice(before), 'the floor asked in the same frame (capture still open)').toEqual([{ type: 'voiceTalk', on: true }]);
+    expect(r.micCalls()).toBe(1);
+    expect(r.track.stopped).toBe(0);
+    r.voice.dispose();
+  });
+
+  // R448 (O2): a reopen asks the floor at the press, in parallel with the open -- once, never again when the capture lands.
+  it('the press after a release opens the microphone again and asks the floor at the press (R448 O2); the talk goes once it runs', async () => {
+    const r = rig();
+    r.hold(); await settle(); r.letGo(); r.timers.run();
+    expect(r.track.stopped).toBe(1);
+    const before = r.talks().length;
+    r.hold();
+    expect(r.talks().slice(before), 'a reopen asks at the press, not after the capture (R448 O2)').toEqual([{ type: 'voiceTalk', on: true }]);
+    await settle();
+    expect(r.micCalls()).toBe(2);
+    expect(r.talks().slice(before), 'asked once: the capture landing does not ask again').toEqual([{ type: 'voiceTalk', on: true }]);
+    expect(r.capture()).toBeDefined();
+    r.floor(OWN);
+    const n = r.frames.length;
+    const blockOn = (): void => { r.nodes.at(-1)!.port.onmessage?.({ data: new Float32Array(VOICE_FRAME_SAMPLES_READING).fill(0.25) }); };
+    r.pad(['Circle']); blockOn(); blockOn();
+    await settle();
+    expect(r.frames.length, 'frames flow on the reopened capture').toBeGreaterThan(n);
+    r.voice.dispose();
+  });
+
+  it('a release while the microphone is still opening lets it go once the open lands, not before', async () => {
+    const r = rig({ slowMic: true });
+    r.hold(); await settle();
+    r.letGo();
+    expect(r.timers.pending, 'nothing to let go yet').toEqual([]);
+    r.openMic(); await settle();
+    expect(r.timers.pending.map((t) => t.ms)).toEqual([VOICE_MIC_HOLD_ADAPTATION]);
+    expect(r.talks(), 'never asked: the talk was over before the capture ran').toEqual([]);
+    r.timers.run();
+    expect(r.track.stopped).toBe(1);
+    r.voice.dispose();
+  });
+
+  it('dispose clears a pending release', async () => {
+    const r = rig();
+    r.hold(); await settle(); r.letGo();
+    r.voice.dispose();
+    expect(r.timers.pending).toEqual([]);
+    expect(r.track.stopped).toBe(1);
+  });
+
+  it("the review's F1: a reopen the device refuses (busy, a profile switch) fails that press only; the next press opens it", async () => {
+    let busy = false;
+    const r = rig({ micAnswer: () => (busy ? 'null' : 'stream') });
+    r.hold(); await settle(); r.letGo(); r.timers.run();
+    busy = true;
+    r.hold(); await settle(); r.letGo();
+    expect(r.micCalls()).toBe(2);
+    expect(r.voice.state().headset, 'a failed reopen is no session-long refusal').toBe(true);
+    busy = false;
+    const before = r.talks().length;
+    r.hold(); await settle();
+    expect(r.micCalls(), 'the next press asks again').toBe(3);
+    expect(r.talks().slice(before)).toEqual([{ type: 'voiceTalk', on: true }]);
+    r.voice.dispose();
+  });
+
+  it("the review's F1: a reopen whose capture will not open fails that press only; the next press opens it", async () => {
+    let fail = false;
+    const r = rig({ failCapture: () => fail });
+    r.hold(); await settle(); r.letGo(); r.timers.run();
+    fail = true;
+    r.hold(); await settle(); r.letGo();
+    expect(r.voice.state().headset).toBe(true);
+    fail = false;
+    const before = r.talks().length;
+    r.hold(); await settle();
+    expect(r.talks().slice(before)).toEqual([{ type: 'voiceTalk', on: true }]);
+    r.voice.dispose();
+  });
+
+  it('VOICE-REFUSAL-LATCH (the controller, 2026-12-03, overturning R148 F1): a reopen refused with the permission now denied fails that press only -- the room still heard, the next press asks again', async () => {
+    // A microphone granted once in the session, then a re-prompt dismissed (Firefox's temporary block, Chrome's
+    // auto-block after dismissals read 'denied'): today's latch made the page deaf for the session (voicediag R446).
+    let state: PermissionState = 'granted', busy = false;
+    const r = rig({ micAnswer: () => (busy ? 'null' : 'stream'), permissionNow: () => state });
+    r.hold(); await settle(); r.letGo(); r.timers.run();
+    busy = true; state = 'denied';
+    r.hold(); await settle(); r.letGo();
+    expect(r.micCalls()).toBe(2);
+    expect(r.voice.state().headset, 'a reopen after a grant never latches the no-headset state').toBe(true);
+    const decoded = r.counts.decoded, heard = r.voice.state().heard;
+    r.down(7, 1); await settle();
+    expect(r.counts.decoded, "the room's frame (four packets) still decoded").toBe(decoded + 4);
+    expect(r.voice.state().heard, "and heard").toBe(heard + 1);
+    busy = false; state = 'granted';
+    const before = r.talks().length;
+    r.hold(); await settle();
+    expect(r.micCalls(), 'the next press asks again').toBe(3);
+    expect(r.talks().slice(before)).toEqual([{ type: 'voiceTalk', on: true }]);
+    r.voice.dispose();
+  });
+
+  it('VOICE-REFUSAL-LATCH: a microphone NEVER granted in the session keeps the no-headset state on a denied permission (unchanged until the owner rules)', async () => {
+    const r = rig({ micAnswer: () => 'null', permissionNow: () => 'denied' });
+    r.hold(); await settle(); r.letGo();
+    expect(r.voice.state().headset).toBe(false);
+    r.voice.dispose();
+  });
+
+  it("the re-review, kept under VOICE-REFUSAL-LATCH: a failed reopen waits on no permission query -- a hung one cannot stall it; that press fails only, the next opens", async () => {
+    let busy = false, hang = false;
+    const r = rig({ micAnswer: () => (busy ? 'null' : 'stream'), permissionHang: () => hang });
+    r.hold(); await settle(); r.letGo(); r.timers.run();
+    busy = true; hang = true;
+    r.hold(); await settle();
+    expect(r.timers.pending, 'no wait raced against a query: the reopen asks none').toEqual([]);
+    r.letGo();
+    expect(r.voice.state().headset, 'a failed reopen is no denial').toBe(true);
+    busy = false;
+    const before = r.talks().length;
+    r.hold(); await settle();
+    expect(r.micCalls(), 'the open is not stuck: the next press asks again').toBe(3);
+    expect(r.talks().slice(before)).toEqual([{ type: 'voiceTalk', on: true }]);
+    r.voice.dispose();
+  });
+
+  it('LATER 1979 O2 (R448): a REOPEN asks for the floor AT THE PRESS, while the microphone opens -- one request, not two', async () => {
+    let slow = false;
+    const r = rig({ slowMic: () => slow });
+    r.hold(); await settle(); r.letGo(); r.timers.run();            // granted once; the hold ends, the microphone let go
+    slow = true;
+    const before = r.talks().length;
+    r.hold(); await settle();                                       // the reopen waits on the device
+    expect(r.micCalls()).toBe(2);
+    expect(r.talks().slice(before), 'the request already sent, the open still in flight').toEqual([{ type: 'voiceTalk', on: true }]);
+    r.openMic(); await settle();
+    expect(r.talks().slice(before), 'the open done: no second request').toEqual([{ type: 'voiceTalk', on: true }]);
+    r.voice.dispose();
+  });
+
+  it('LATER 1979 O2: a grant heard before the reopened capture runs plays its cue only once the capture runs', async () => {
+    let slow = false;
+    const r = rig({ slowMic: () => slow });
+    r.hold(); await settle(); r.letGo(); r.timers.run();
+    slow = true;
+    const cues = r.cues().length;
+    r.hold(); await settle();
+    r.floor(OWN);
+    expect(r.cues().slice(cues), 'granted, but nothing captured yet: silent').toEqual([]);
+    r.openMic(); await settle();
+    expect(r.cues().slice(cues), 'the capture runs: the grant cue').toEqual(['grant']);
+    r.voice.dispose();
+  });
+
+  it('LATER 1979 O2: a REOPEN that fails while talk is held lets the floor go (its off sent), the room still heard', async () => {
+    let slow = false, busy = false;
+    const r = rig({ slowMic: () => slow, micAnswer: () => (busy ? 'null' : 'stream') });
+    r.hold(); await settle(); r.letGo(); r.timers.run();
+    slow = true; busy = true;
+    const before = r.talks().length;
+    r.hold(); await settle();
+    r.openMic(); await settle();                                    // the device answers nothing; talk still held
+    expect(r.talks().slice(before)).toEqual([{ type: 'voiceTalk', on: true }, { type: 'voiceTalk', on: false }]);
+    expect(r.voice.state().headset).toBe(true);
+    r.letGo();
+    expect(r.talks().slice(before), 'no second off at the release').toHaveLength(2);
+    r.voice.dispose();
+  });
+
+  it("LATER 1979 O2 (review F1): an older open settling stale after a pagehide never lets a newer press's floor go", async () => {
+    const pageEvents = new EventTarget();
+    let slow = false;
+    const r = rig({ pageEvents, slowMic: () => slow });
+    r.hold(); await settle(); r.letGo(); r.timers.run();
+    slow = true;
+    r.hold(); await settle();                                       // open A in flight, its early ask sent
+    pageEvents.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true }));
+    r.letGo(); await settle();
+    const before = r.talks().length;
+    r.hold(); await settle();                                       // the page back: open B in flight, its early ask
+    r.openMic(); await settle();                                    // A answers now, stale
+    expect(r.talks().slice(before), "A's settle lets nothing go").toEqual([{ type: 'voiceTalk', on: true }]);
+    r.openMic(); await settle();                                    // B lands
+    expect(r.talks().slice(before), 'one request, no off between').toEqual([{ type: 'voiceTalk', on: true }]);
+    r.voice.dispose();
+  });
+
+  it("LATER 1979 O2: the session's FIRST open still asks for the floor only once the capture runs (a permission prompt may sit for seconds)", async () => {
+    const r = rig({ slowMic: true });
+    r.hold(); await settle();
+    expect(r.talks(), 'nothing asked while the first open waits').toEqual([]);
+    r.openMic(); await settle();
+    expect(r.talks()).toEqual([{ type: 'voiceTalk', on: true }]);
+    r.voice.dispose();
+  });
+
+  it('a failed FIRST open is still the session-long refusal (W20.R15, unchanged)', async () => {
+    const r = rig({ failCapture: () => true });
+    r.hold(); await settle();
+    expect(r.voice.state().headset).toBe(false);
+    r.voice.dispose();
+  });
+
+  it("the review's F2: the posted counters' capture rate is the capture's kept rate between talks, not null", async () => {
+    let read: ((w: number) => { captureRate: number | null }) | null = null;
+    const r = rig({ report: (o) => { read = o.read; return { stop: () => undefined }; } });
+    r.hold(); await settle(); r.letGo(); r.timers.run();
+    expect(r.capture()).toBeUndefined();
+    expect(read).not.toBeNull();
+    expect(read!(1000).captureRate).toBe(8000);
+    r.voice.dispose();
+  });
+});
+
+class OutCtx extends EventTarget { state = 'running'; go(s: string): void { this.state = s; this.dispatchEvent(new Event('statechange')); } }
+
+describe('VOICE-SOUND-LOSS (2): the output context resumed on a device change or a suspension, counted', () => {
+  it('a devicechange with the output suspended asks its resume; a statechange to interrupted asks it too', () => {
+    const out = new OutCtx();
+    const r = rig({ output: out });
+    r.pad([]);
+    out.state = 'suspended';
+    r.mediaDevices.dispatchEvent(new Event('devicechange'));
+    expect(r.outputResumes).toEqual([out]);
+    out.go('interrupted');
+    expect(r.outputResumes).toEqual([out, out]);
+    out.go('running');
+    expect(r.outputResumes).toHaveLength(2);
+    r.voice.dispose();
+    out.go('suspended'); r.mediaDevices.dispatchEvent(new Event('devicechange'));
+    expect(r.outputResumes, 'nothing after dispose').toHaveLength(2);
+  });
+});
+
+describe('VOICE-SOUND-LOSS (3): the voicediag row carries the output, the devices and the microphone', () => {
+  it("the counts, the output's end state, the mic's opens and closes and a suspension after the press", async () => {
+    const diags: VoiceSessionDiag[] = [];
+    const out = new OutCtx();
+    const r = rig({ output: out, diag: (d) => { diags.push(d); } });
+    r.pad([]);
+    r.mediaDevices.dispatchEvent(new Event('devicechange'));
+    r.hold(); await settle();
+    out.go('suspended');                                // the Bluetooth headset's profile switch, say
+    r.letGo(); r.timers.run();                          // one open, one close
+    r.hold(); await settle();                           // opened again
+    r.voice.dispose();                                  // closed again
+    expect(diags).toHaveLength(1);
+    expect(diags[0]).toMatchObject({
+      outEnd: 'suspended', devicechanges: 1, statechanges: 1, resumeAsks: 1, micOpens: 2, micCloses: 2, outSuspendedAfterPress: true,
+      captureRate: 8000,
+    });
+  });
+
+  it('no output, no event: the counts read zero and the end state none; the rate kept after the capture was let go', async () => {
+    const diags: VoiceSessionDiag[] = [];
+    const r = rig({ diag: (d) => { diags.push(d); } });
+    r.hold(); await settle(); r.letGo(); r.timers.run();
+    r.voice.dispose();
+    expect(diags[0]).toMatchObject({
+      outEnd: 'none', devicechanges: 0, statechanges: 0, resumeAsks: 0, micOpens: 1, micCloses: 1, outSuspendedAfterPress: false, captureRate: 8000,
+    });
+  });
+});
 
 describe("E15: the voice session's field diagnostic (voicediag), told once at the session's end", () => {
   it('a press held through a slow microphone reports the wait from the press to the first frame sent', async () => {
@@ -241,6 +730,79 @@ describe("E15: the voice session's field diagnostic (voicediag), told once at th
     expect(d).toMatchObject({ asks: 1, ungranted: 0, headset: 'ok', codec: 'ready' });
   });
 
+  it("LATER 1979 D (R448): a session that only LISTENED tells its row too -- the room's frames, played, the talks, the gaps, the output's rate", async () => {
+    const diags: VoiceSessionDiag[] = [];
+    const r = rig({ diag: (d) => { diags.push(d); } });
+    r.down(7, 1); await settle();
+    r.advance(80); r.down(7, 2); await settle();                    // 80 ms: the first bucket (<= 100 ms)
+    r.advance(250); r.down(7, 3); await settle();                   // 250 ms: the third (<= 400 ms)
+    r.voice.dispose();
+    expect(diags, 'no press, but voice was heard: one row').toHaveLength(1);
+    expect(diags[0]).toMatchObject({ presses: 0, rx: 3, hearDrop: 0, heard: 3, talks: 1, lost: 0, gaps: [1, 0, 1, 0], outRate: 48000 });
+  });
+
+  it('LATER 1979 D: frames a talker skipped are counted lost; a talker silent for over a second starts a new talk', async () => {
+    const diags: VoiceSessionDiag[] = [];
+    const r = rig({ diag: (d) => { diags.push(d); } });
+    r.down(7, 1); await settle();
+    r.advance(80); r.down(7, 2); await settle();
+    r.advance(240); r.down(7, 5); await settle();                   // seq 3 and 4 never came
+    r.advance(2000); r.down(7, 6); await settle();                  // two seconds on: a new talk, no gap counted for it
+    r.voice.dispose();
+    expect(diags[0]).toMatchObject({ rx: 4, lost: 2, talks: 2, gaps: [1, 0, 1, 0] });
+  });
+
+  it('LATER 1979 D (review F3): a reordered (older) frame does not move the run back -- no phantom loss after it', async () => {
+    const diags: VoiceSessionDiag[] = [];
+    const r = rig({ diag: (d) => { diags.push(d); } });
+    r.down(7, 5); await settle();
+    r.advance(80); r.down(7, 7); await settle();                    // 6 not yet come: one counted lost at arrival
+    r.advance(10); r.down(7, 6); await settle();                    // 6 late: the run stays at 7
+    r.advance(70); r.down(7, 8); await settle();                    // a step of one from 7: nothing more lost
+    r.voice.dispose();
+    expect(diags[0]).toMatchObject({ rx: 4, lost: 1, talks: 1 });
+  });
+
+  it('LATER 1979 D (delta review): a new talk always starts the run afresh -- a seq that restarted at 0 still counts its losses', async () => {
+    const diags: VoiceSessionDiag[] = [];
+    const r = rig({ diag: (d) => { diags.push(d); } });
+    r.down(7, 100); await settle();
+    r.advance(2000); r.down(7, 0); await settle();                  // a new talk, its seq restarted (a remount under the same id)
+    r.advance(160); r.down(7, 2); await settle();                   // seq 1 never came
+    r.voice.dispose();
+    expect(diags[0]).toMatchObject({ rx: 3, talks: 2, lost: 1 });
+  });
+
+  it('LATER 1979 D (Codex F3): a frame received but muted still moves the run -- muting a talker is no loss', async () => {
+    const diags: VoiceSessionDiag[] = [];
+    const r = rig({ diag: (d) => { diags.push(d); } });
+    r.down(7, 1); await settle();
+    r.voice.mute(7, true);
+    r.advance(80); r.down(7, 2); await settle();                    // received, muted: not played
+    r.voice.mute(7, false);
+    r.advance(80); r.down(7, 3); await settle();
+    r.voice.dispose();
+    expect(diags[0]).toMatchObject({ rx: 3, lost: 0, talks: 1, gaps: [2, 0, 0, 0] });
+  });
+
+  it("LATER 1979 D: a page with no headset counts the room's frames it dropped (hearDrop) -- the deaf page measured", async () => {
+    const diags: VoiceSessionDiag[] = [];
+    const r = rig({ permission: 'denied', hearWithoutHeadset: false, diag: (d) => { diags.push(d); } });   // OT.R187's switch off
+    await settle();
+    r.down(7, 1); r.down(7, 2); await settle();
+    r.voice.dispose();
+    expect(diags).toHaveLength(1);
+    expect(diags[0]).toMatchObject({ presses: 0, rx: 2, hearDrop: 2, heard: 0, headset: 'refused' });
+  });
+
+  it('LATER 1979 D: a session with no press and no voice heard tells nothing (as before)', async () => {
+    const diags: VoiceSessionDiag[] = [];
+    const r = rig({ diag: (d) => { diags.push(d); } });
+    await settle();
+    r.voice.dispose();
+    expect(diags).toEqual([]);
+  });
+
   it('an ask the floor never granted (another talker held it) counts as ungranted; no frame sent: firstSendMs null', async () => {
     const diags: VoiceSessionDiag[] = [];
     const r = rig({ diag: (d) => { diags.push(d); } });
@@ -252,7 +814,7 @@ describe("E15: the voice session's field diagnostic (voicediag), told once at th
     expect(diags[0]).toMatchObject({ presses: 1, asks: 1, ungranted: 1, sent: 0, firstSendMs: null });
   });
 
-  it('a refused microphone reads headset "refused"; a session with no press tells nothing', async () => {
+  it('a refused microphone reads headset "refused"; a session that only listened tells its row (LATER 1979 D: was nothing)', async () => {
     const a: VoiceSessionDiag[] = [], b: VoiceSessionDiag[] = [];
     const r = rig({ mic: 'null', diag: (d) => { a.push(d); } });
     r.hold(); await settle(); r.letGo(); r.voice.dispose();
@@ -260,7 +822,8 @@ describe("E15: the voice session's field diagnostic (voicediag), told once at th
     expect(a[0]).toMatchObject({ presses: 1, headset: 'refused', asks: 0, sent: 0 });
     const q = rig({ diag: (d) => { b.push(d); } });
     q.floor(7); q.down(7, 0); await settle(); q.voice.dispose();
-    expect(b, 'listening only: nothing to tell').toEqual([]);
+    expect(b, 'listening only: the listener side told (R448)').toHaveLength(1);
+    expect(b[0]).toMatchObject({ presses: 0, rx: 1 });
   });
 
   it('dispose twice tells once', async () => {
@@ -390,7 +953,8 @@ describe('TALK-CUE-PCM: the original\'s talk cue on the headset (OT.R146; the re
 
   it('the microphone switched off mid-talk resets silently, as the device re-open does (FUN_0030fef0 D:L211679-211683): no reversed cue, and no grant cue without a new grant', async () => {
     let on = true;
-    const r = rig(); r.deps.microphoneOn = () => on;
+    // Codex cx-r148-fix: the setting read live from the mount (`micOn`) -- `deps.microphoneOn` swapped after the mount was never read.
+    const r = rig({ micOn: () => on });
     r.hold(); await settle(); r.floor(OWN);
     on = false; r.pad(['Circle']);
     expect(r.cues(), 'switched off: silent').toEqual(['grant']);
@@ -434,7 +998,7 @@ describe('the microphone: at the first talk press only (constraint 6, W20.R15)',
   });
 
   it('2. no headset (a null result: the switch off, or refused): no voiceTalk, no frame, received frames dropped, headset false; nothing retries', async () => {
-    const r = rig({ mic: 'null' });
+    const r = rig({ mic: 'null', hearWithoutHeadset: false });   // OT.R187's switch off: the old drop (its own describe has the hearing page)
     expect(r.voice.state().headset).toBe(true);                         // not known before the first press
     r.hold();
     await settle();
@@ -614,6 +1178,36 @@ describe('dispose (constraint 6: the track stopped when the game session ends)',
     expect(r.frames).toHaveLength(0);
   });
 
+  it('Codex final3 RED: a STALE open whose fallback capture rejects after a fresh open began leaves the fresh one alone (its stream tracked, not refused)', async () => {
+    const pageEvents = new EventTarget();
+    const tracks: { stopped: number; stop(): void }[] = [];
+    const streamOf = (): MediaStream => { const t = { stopped: 0, stop() { t.stopped++; } }; tracks.push(t); return { getTracks: () => [t] } as unknown as MediaStream; };
+    let rejectA: (e: Error) => void = () => {};
+    let made = 0;
+    const voice = mountVoice({
+      net: () => ({ client: { id: OWN, send: () => {}, sendVoice: () => {} } }), tuners: () => ({ headset: 0.75 }),
+      microphone: async () => streamOf(), microphoneOn: () => true, webCodecs: webCodecs().wc, pageEvents,
+      audioContext: (options) => {
+        const c = new FakeContext(options);
+        made++;
+        if (made === 1) c.createMediaStreamSource = () => { throw new Error('NotSupportedError: the 8 kHz ask'); };   // A's 8 kHz fails
+        if (made === 2) (c.audioWorklet as { addModule: (u: string) => Promise<void> }).addModule = () => new Promise<void>((_r, j) => { rejectA = j; });   // A's fallback waits
+        return c as never;
+      },
+      workletNode: (_ctx, name, options) => ({ name, options, port: { onmessage: null }, connect: () => undefined, disconnect: () => undefined }) as never,
+      workletUrl: async () => '/x.js',
+    });
+    voice.pad(true); await settle();                                    // open A: its fallback capture pending
+    pageEvents.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true }));
+    voice.pad(false); voice.pad(true); await settle();                  // the page back: open B, its own stream
+    expect(tracks).toHaveLength(2);
+    expect(voice.state().headset, 'usable before the stale rejection').toBe(true);
+    rejectA(new Error('NotReadableError')); await settle();             // A's stale fallback rejects now
+    expect(voice.state().headset, 'the fresh session not marked refused').toBe(true);
+    voice.dispose();
+    expect(tracks[1]!.stopped, "B's tracks still tracked and stopped at dispose").toBe(1);
+  });
+
   it('8b. a microphone that resolves after dispose is stopped at once, and nothing opens', async () => {
     let resolveMic: (s: MediaStream | null) => void = () => {};
     const track = { stopped: 0, stop() { track.stopped++; } };
@@ -743,7 +1337,7 @@ describe('the review of c9458cc5a (F1, F4, F5, F7)', () => {
   });
 
   it("F5. the microphone permission already denied at the mount is no headset: the room's frames dropped, no microphone asked at a press", async () => {
-    const r = rig({ permission: 'denied' });
+    const r = rig({ permission: 'denied', hearWithoutHeadset: false });   // OT.R187's switch off: the old drop
     await settle();
     expect(r.voice.state().headset).toBe(false);
     r.down(7, 1);
@@ -894,6 +1488,31 @@ describe('STREAMER-P1: Voice from others and My voice', () => {
   const after = (): void => { data.clear(); resetStreamerCache(); g.localStorage = had; };
   void Settings;
 
+  it("R168 pin (state table row 8; the product review's F3): My voice switched Off lets a HELD microphone go at the next frame -- idle, and mid-talk", async () => {
+    before();
+    try {
+      on({ myVoice: 'everywhere' });
+      const r = rig({ place: 'match' });
+      r.hold(); await settle(); r.letGo(); await settle();               // talked once: the microphone held (60 s)
+      expect(r.track.stopped, 'held after the talk').toBe(0);
+      saveStreamerRow('myVoice', 'off');
+      r.letGo(); await settle();                                          // the next frame
+      expect(r.track.stopped, 'idle: let go at the next frame').toBe(1);
+      expect(r.capture()).toBeUndefined();
+      r.voice.dispose();
+      saveStreamerRow('myVoice', 'everywhere');
+      const m = rig({ place: 'match' });
+      m.hold(); await settle();                                           // talking
+      expect(m.voice.state().talking).toBe(true);
+      saveStreamerRow('myVoice', 'off');
+      m.hold(); await settle();                                           // held on: My voice refuses it
+      expect(m.voice.state().talking, 'the talk ended').toBe(false);
+      expect(m.track.stopped, 'mid-talk: the microphone let go the same frame').toBe(1);
+      expect(m.capture()).toBeUndefined();
+      m.voice.dispose();
+    } finally { after(); }
+  });
+
   it('incoming, a lobby mount: a stranger frame is dropped under Matches + friends & clan (counted), played under Everyone', async () => {
     before();
     try {
@@ -1030,5 +1649,179 @@ describe('STREAMER-P1 (IQ-229 F2): the voice state names a refused floor holder 
       expect(r.voice.state().shownHolder).toBeNull();
       r.voice.dispose();
     } finally { data.clear(); resetStreamerCache(); g.localStorage = had; }
+  });
+});
+
+describe('OT.R187: a page whose microphone was never granted still hears the room (the owner: "Yes, let them hear")', () => {
+  it('a refused first open: the room decoded and heard; it still cannot talk -- no voiceTalk, no second ask', async () => {
+    const r = rig({ mic: 'null' });
+    r.hold(); await settle(); r.letGo();
+    expect(r.voice.state().headset).toBe(false);
+    r.down(7, 1); await settle();
+    expect(r.counts.decoded, 'heard').toBeGreaterThan(0);
+    r.hold(); await settle();
+    expect(r.micCalls(), 'the refusal is still the session-long no-headset state for talking (W20.R15)').toBe(1);
+    expect(r.talks()).toEqual([]);
+    expect(r.frames).toEqual([]);
+    r.voice.dispose();
+  });
+
+  it('the permission denied at the mount: the room heard, no microphone asked at a press', async () => {
+    const r = rig({ permission: 'denied' });
+    await settle();
+    r.down(7, 1); await settle();
+    expect(r.counts.decoded).toBeGreaterThan(0);
+    r.hold(); await settle();
+    expect(r.micCalls()).toBe(0);
+    expect(r.sent).toEqual([]);
+    r.voice.dispose();
+  });
+
+  it('My voice off is still voice off (heard nothing), and a browser without Opus still hears nothing', async () => {
+    const off = rig({ microphoneOn: false });
+    off.down(7, 1); await settle();
+    expect(off.counts.decoded).toBe(0);
+    off.voice.dispose();
+    const none = rig({ noOpus: true });
+    none.hold(); await settle(); none.letGo();
+    none.down(7, 1); await settle();
+    expect(none.voice.state().heard).toBe(0);
+    none.voice.dispose();
+  });
+
+  it('the hearing refused page counts what it heard, and drops nothing (hearDrop 0)', async () => {
+    const diags: VoiceSessionDiag[] = [];
+    const r = rig({ permission: 'denied', diag: (d) => { diags.push(d); } });
+    await settle();
+    r.down(7, 1); r.down(7, 2); await settle();
+    r.voice.dispose();
+    expect(diags[0]).toMatchObject({ rx: 2, hearDrop: 0, headset: 'refused' });
+    expect(diags[0]!.heard).toBeGreaterThan(0);
+  });
+
+  it('the switch off (the way back, hearWithoutHeadset false) is the old "no headset, no voice"', async () => {
+    const r = rig({ mic: 'null', hearWithoutHeadset: false });
+    r.hold(); await settle(); r.letGo();
+    r.down(7, 1); await settle();
+    expect(r.counts.decoded).toBe(0);
+    r.voice.dispose();
+  });
+
+  it('the line: a refused capture says the can-hear line; My voice off says the no-headset line', async () => {
+    const said: string[] = [];
+    // the client asks the headset for the microphone (`Headset.microphone`): a mock without one reads as no mic, and says nothing
+    const mic = (ask: () => Promise<MediaStream | null>): Promise<MediaStream | null> => ask();
+    const headset = { microphone: mic, modulate: (x: Float32Array) => x, noHeadset: () => { said.push('noHeadset'); }, noMicHear: () => { said.push('noMicHear'); } } as never;
+    const r = rig({ failCapture: () => true, headset });
+    r.hold(); await settle(); r.letGo();
+    expect(said).toEqual(['noMicHear']);
+    const off: string[] = [];
+    const q = rig({ microphoneOn: false, headset: { microphone: mic, modulate: (x: Float32Array) => x, noHeadset: () => { off.push('noHeadset'); }, noMicHear: () => { off.push('noMicHear'); } } as never });
+    q.hold(); await settle();
+    expect(off).toEqual(['noHeadset']);
+    r.voice.dispose(); q.voice.dispose();
+  });
+});
+
+describe('OT.R188: the microphone held for the match, except a Bluetooth call-profile one (the owner: "Switch now, untested")', () => {
+  const OUT = [{ kind: 'audiooutput', deviceId: 'default', groupId: 'spk' }];
+
+  it('a wideband mic on its own device: held for the match -- no release after the talk; let go at the match end', async () => {
+    const r = rig({ trackSettings: () => ({ sampleRate: 48_000, groupId: 'usb' }), devices: () => OUT });
+    r.hold(); await settle(); r.letGo(); await settle();
+    expect(r.timers.pending, 'no release timer: the match').toEqual([]);
+    r.voice.dispose();
+    expect(r.track.stopped).toBe(1);
+  });
+
+  it('a 16 kHz mic (the call profile): the 60 s hold', async () => {
+    const r = rig({ trackSettings: () => ({ sampleRate: 16_000, groupId: 'bt' }), devices: () => OUT });
+    r.hold(); await settle(); r.letGo(); await settle();
+    expect(r.timers.pending.map((t) => t.ms)).toEqual([VOICE_MIC_HOLD_ADAPTATION]);
+    r.voice.dispose();
+  });
+
+  it("a mic sharing the output's device group: the 60 s hold", async () => {
+    const r = rig({ trackSettings: () => ({ sampleRate: 48_000, groupId: 'spk' }), devices: () => OUT });
+    r.hold(); await settle(); r.letGo(); await settle();
+    expect(r.timers.pending.map((t) => t.ms)).toEqual([VOICE_MIC_HOLD_ADAPTATION]);
+    r.voice.dispose();
+  });
+
+  it('a mic whose rate the browser does not tell: the 60 s hold', async () => {
+    const r = rig({ devices: () => OUT });
+    r.hold(); await settle(); r.letGo(); await settle();
+    expect(r.timers.pending.map((t) => t.ms)).toEqual([VOICE_MIC_HOLD_ADAPTATION]);
+    r.voice.dispose();
+  });
+
+  it('a devicechange that turns the held mic into a call-profile one starts the 60 s release; back again cancels it', async () => {
+    let rate = 48_000;
+    const r = rig({ trackSettings: () => ({ sampleRate: rate, groupId: 'usb' }), devices: () => OUT });
+    r.hold(); await settle(); r.letGo(); await settle();
+    expect(r.timers.pending).toEqual([]);
+    rate = 16_000;
+    r.mediaDevices.dispatchEvent(new Event('devicechange')); await settle();
+    expect(r.timers.pending.map((t) => t.ms)).toEqual([VOICE_MIC_HOLD_ADAPTATION]);
+    rate = 48_000;
+    r.mediaDevices.dispatchEvent(new Event('devicechange')); await settle();
+    expect(r.timers.pending, 'wideband again: the match').toEqual([]);
+    r.voice.dispose();
+  });
+
+  it('a hold given by the page (micHold) wins over the test', async () => {
+    const r = rig({ micHold: 3_000, trackSettings: () => ({ sampleRate: 48_000, groupId: 'usb' }), devices: () => OUT });
+    r.hold(); await settle(); r.letGo(); await settle();
+    expect(r.timers.pending.map((t) => t.ms)).toEqual([3_000]);
+    r.voice.dispose();
+  });
+});
+
+describe('OT.R188, the fresh review F1: a hold read for one mic never carries to the next', () => {
+  it('a wideband mic let go (My voice off), then a call-profile mic pressed and let go while it opens: the 60 s, never the stale match', async () => {
+    let rate = 48_000, on = true, slow = false;
+    const r = rig({ micOn: () => on, slowMic: () => slow, trackSettings: () => ({ sampleRate: rate, groupId: 'usb' }), devices: () => [{ kind: 'audiooutput', deviceId: 'default', groupId: 'spk' }] });
+    r.hold(); await settle(); r.letGo(); await settle();
+    expect(r.timers.pending, 'the wideband mic: the match').toEqual([]);
+    on = false; r.pad([]); await settle();
+    expect(r.track.stopped, 'let go by My voice off').toBe(1);
+    on = true; rate = 16_000; slow = true;                     // a Bluetooth headset now; its open is slow
+    r.hold(); await settle(); r.letGo();                       // the mic asked (slow); let go before the open lands
+    r.openMic(); await settle();
+    expect(r.timers.pending.map((t) => t.ms), 'the call-profile mic: the 60 s').toEqual([VOICE_MIC_HOLD_ADAPTATION]);
+    r.voice.dispose();
+  });
+});
+
+describe("OT.R188, Codex's review of fc0b6a2074: the release re-planned whenever the devices' answer lands", () => {
+  const OUT = [{ kind: 'audiooutput', deviceId: 'default', groupId: 'spk' }];
+  /** The devices' answers, oldest first, each held until `answer()`. */
+  const held = (): { enumerate: () => Promise<typeof OUT>; answer: () => void } => {
+    const waiting: (() => void)[] = [];
+    return { enumerate: () => new Promise((r) => { waiting.push(() => r(OUT)); }), answer: () => { waiting.shift()?.(); } };
+  };
+
+  it('a wideband mic let go before its open lands: the 60 s first (unread), then the match once the devices answer', async () => {
+    const d = held();
+    const r = rig({ slowMic: true, enumerate: d.enumerate, trackSettings: () => ({ sampleRate: 48_000, groupId: 'usb' }) });
+    r.hold(); await settle(); r.letGo();                       // the mic asked (slow); let go before the open lands
+    r.openMic(); await settle();
+    expect(r.timers.pending.map((t) => t.ms), 'unread: the 60 s').toEqual([VOICE_MIC_HOLD_ADAPTATION]);
+    d.answer(); await settle();
+    expect(r.timers.pending, 'read wideband: the release cancelled, the match').toEqual([]);
+    r.voice.dispose();
+  });
+
+  it('the devices answering while the open is still settling still re-plans (never left with no release for a call-profile mic)', async () => {
+    const d = held();
+    let rate = 48_000;
+    const r = rig({ enumerate: d.enumerate, trackSettings: () => ({ sampleRate: rate, groupId: 'usb' }) });
+    r.hold(); await settle(); d.answer(); await settle(); r.letGo(); await settle();
+    expect(r.timers.pending, 'wideband: the match').toEqual([]);
+    rate = 16_000;
+    r.mediaDevices.dispatchEvent(new Event('devicechange'));
+    d.answer(); await settle();
+    expect(r.timers.pending.map((t) => t.ms), 'a call-profile mic now: the 60 s').toEqual([VOICE_MIC_HOLD_ADAPTATION]);
+    r.voice.dispose();
   });
 });

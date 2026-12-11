@@ -275,6 +275,22 @@ describe('CPS H8 step 2: the own shadow skips its box and map on an unchanged po
     expect(t.target).toBeNull();
   });
 
+  it("R610 / R620 (Codex (b)): a held part's band flipping with the pose unchanged renders the map again", async () => {
+    const { HeldBandMesh, setHeldBandEye } = await import('../src/heldBand');
+    const { s, scene, a, t } = staged();
+    const banded = new HeldBandMesh(a.held.geometry, a.held.material);
+    banded.userData.heldBand = { band: { nearFade: [60, 60], farFade: [800, 800] }, at: [0, 0, 0], last: true };
+    a.bones[2]!.remove(a.held); a.bones[2]!.add(banded);
+    scene.updateMatrixWorld(true);
+    setHeldBandEye(scene, { x: 100, y: 12, z: -50 }, 1);           // a few units from the hand: the far copy is out
+    s.frame(t, scene, a.g);
+    s.frame(t, scene, a.g);
+    expect(t.draws).toHaveLength(1);                                // nothing changed: skipped
+    setHeldBandEye(scene, { x: 100, y: 12, z: -160 }, 1);          // ~110 u: the far copy is in, the pose the same
+    s.frame(t, scene, a.g);
+    expect(t.draws).toHaveLength(2);                                // the band's answer is a draw input: drawn again
+  });
+
   it('a bone moved by 1e-9 renders again', () => {
     const { s, scene, a, t } = staged();
     s.frame(t, scene, a.g);

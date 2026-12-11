@@ -227,12 +227,12 @@ export const PAD_LAYOUT: readonly PadRow[] = [
   },
   {
     control: 'Left', action: 'leanLeft', documented: 'socomlegacy/docs/research/86-traversal.md §4.1',
-    note: 'held, the peek left on foot, standing still: FUN_00594cf0 (decomp 453431-453457) reads the d-pad\'s left as '
+    note: 'held, the peek left on foot, moving or not (the press stops the walk), never starting during a reload (r0004 FUN_0059a6e0, L50): FUN_00594cf0 (decomp 453431-453457) reads the d-pad\'s left as '
       + 'the peek, held, not toggled',
   },
   {
     control: 'Right', action: 'leanRight', documented: 'socomlegacy/docs/research/86-traversal.md §4.1',
-    note: 'held, the peek right on foot, standing still (the same read, the d-pad\'s right)',
+    note: 'held, the peek right on foot, moving or not (the same read, the d-pad\'s right)',
   },
   {
     control: 'L2', action: 'swap2', documented: `${GRENADES}; ${CONTROLLER_RDR}`,
@@ -333,9 +333,15 @@ export interface GamepadLike {
   readonly triangleFromProneOnly?: boolean;
   /** PZG: the browser dead zone the sticks were guarded with (`./controllerInput` `calibrateStick`); absent, the default. */
   readonly stickZone?: number;
+  /** LATER 1962: each stick's zone, [left (axes 0/1), right (2/3)]; absent, both are `stickZone`. */
+  readonly stickZones?: readonly [number, number];
   readonly axes: readonly number[];
   readonly buttons: readonly { readonly pressed: boolean; readonly value: number }[];
 }
+
+/** LATER 1962: the pad's two sticks' zones, [left, right]: `stickZones`, else `stickZone` on both, else the default. */
+export const stickZonesOf = (pad: GamepadLike): readonly [number, number] =>
+  pad.stickZones ?? [pad.stickZone ?? PAD_DEAD_ZONE, pad.stickZone ?? PAD_DEAD_ZONE];
 
 /** An axis, centred when the pad does not have it or reports something that is not a number. */
 function axis(pad: GamepadLike, index: number): number {
@@ -445,13 +451,18 @@ export function padMapInput(pad: GamepadLike | null | undefined, map: PadMap): I
   // (`./controllerInput` `calibrateStick`); a pair read whole off one stick is shaped at that zone (the shaped values as
   // before PZG), and a pair of two sticks or of part of one (Config4, Goldeneye; MoveLong cut in aim) at 0 off the default,
   // so no second cut falls on a push the guard passed (the review's F1). At the default, as before PZG.
-  const zone = pad.stickZone ?? PAD_DEAD_ZONE, pitchBits = aim ? r.pitchAim : r.pitch, moveLongOff = r.moveLongOffInAim && aim;
-  const moveZone = zone === PAD_DEAD_ZONE || (r.strafe !== 0 && r.strafe === r.moveLong && !moveLongOff) ? zone : 0;
-  const lookZone = zone === PAD_DEAD_ZONE || (r.rotate !== 0 && r.rotate === pitchBits) ? zone : 0;
+  // LATER 1962: each stick has its own zone. A pair read whole off one stick takes that stick's; a pair of two sticks or of
+  // part of one takes PZG's rule on the zone both sticks share (at equal zones, as before the split), else 0 -- each stick's
+  // guard has already acted, and no second cut falls on a push it passed.
+  const [zl, zr] = stickZonesOf(pad), pitchBits = aim ? r.pitchAim : r.pitch, moveLongOff = r.moveLongOffInAim && aim;
+  const stickZone = (s: StickSlot): number => (s === 2 ? zr : zl);
+  const mixed = zl === zr && zl === PAD_DEAD_ZONE ? zl : 0;
+  const moveZone = r.strafe !== 0 && r.strafe === r.moveLong && !moveLongOff ? stickZone(r.strafe) : mixed;
+  const lookZone = r.rotate !== 0 && r.rotate === pitchBits ? stickZone(r.rotate) : mixed;
   const move = padStick(strafe, moveLongOff ? 0 : vert(r.moveLong), moveZone);
   const look = padStick(horiz(r.rotate), sum(pitchBits), lookZone);
   out.moveX = move.x; out.moveY = move.y; out.lookX = look.x; out.lookY = look.y;
-  if (pad.stickZone !== undefined) { out.moveZone = moveZone; out.lookZone = lookZone; }
+  if (pad.stickZone !== undefined || pad.stickZones !== undefined) { out.moveZone = moveZone; out.lookZone = lookZone; }
   for (const [b, lane] of map.lanes) {
     if (held(b) && !(r.name === COD_MODERN_NAME && pad.triangleFromProneOnly && b === 'Triangle')) out[lane] = true;
   }
@@ -510,10 +521,11 @@ export function padInput(pad: GamepadLike | null | undefined, layout?: readonly 
   for (const row of layout) {
     if (row.action === 'move' || row.action === 'look') {
       const [ax, ay] = PAD_STICK[row.control as PadStick];
-      const v = padStick(axis(pad, ax), axis(pad, ay), pad.stickZone ?? PAD_DEAD_ZONE);
+      const zone = stickZonesOf(pad)[ax < 2 ? 0 : 1];   // LATER 1962: the row's own stick's zone
+      const v = padStick(axis(pad, ax), axis(pad, ay), zone);
       if (row.action === 'move') { out.moveX = v.x; out.moveY = v.y; }
       else { out.lookX = v.x; out.lookY = v.y; }
-      if (pad.stickZone !== undefined) out[row.action === 'move' ? 'moveZone' : 'lookZone'] = pad.stickZone;
+      if (pad.stickZone !== undefined || pad.stickZones !== undefined) out[row.action === 'move' ? 'moveZone' : 'lookZone'] = zone;
     } else if (down(pad.buttons[PAD_BUTTON[row.control as PadButton]])) {
       out[row.action] = true;
     }

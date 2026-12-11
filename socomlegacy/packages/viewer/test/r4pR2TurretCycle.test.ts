@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { buildGrid, type CollisionOwner, type GridParams, type TurretPlacement, type WorldPoly } from '@s2u/scene';
-import { dismountSlot, mountClipOf, mountHandOf, onTurretSet, TURRET_MOUNT_CLIPS } from '../src/net/emplacement';
+import { dismountFirearm, dismountSlot, DISMOUNT_FIREARM_UNDER_ITEM_READING, mountClipOf, mountHandOf, onTurretSet, TURRET_MOUNT_CLIPS } from '../src/net/emplacement';
 import { Walker, type WalkInput } from '../src/mover';
 import { TurretPage } from '../src/turretPage';
 
@@ -59,6 +59,17 @@ describe('R4P-R2: the dismount draws the primary (r0004 0x54a900, D4:L452157-452
     expect(dismountSlot('secondary', true, true)).toBe('secondary');
     expect(dismountSlot('item', false, true)).toBe('secondary');
     expect(dismountSlot('item', false, false)).toBe('saved');
+  });
+
+  // LATER 1678 (triage B3-25; reading, pending review): the chosen slot laid in the hand at the release, both movers alike.
+  it('the firearm laid at the release: an item over the pistol draws the primary (DISMOUNT_FIREARM_UNDER_ITEM_READING primary)', () => {
+    expect(DISMOUNT_FIREARM_UNDER_ITEM_READING).toBe('primary');
+    expect(dismountFirearm('primary', 1)).toBe(0);
+    expect(dismountFirearm('primary', 0)).toBeNull();
+    expect(dismountFirearm('secondary', 1)).toBeNull();
+    expect(dismountFirearm('secondary', 0)).toBe(1);
+    expect(dismountFirearm('saved', 1)).toBeNull();
+    expect(dismountFirearm('saved', 0)).toBeNull();
   });
 });
 

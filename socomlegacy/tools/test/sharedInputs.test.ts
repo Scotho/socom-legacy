@@ -169,7 +169,9 @@ const ROWS: Row[] = [
     page: { file: join(MATCH, 'extraction.ts'), in: 'of', label: 'the authority, built per mode (ESCORT included)', read: (fn) => fn.getText() },
     // R4P-252 retired P5's known (BO-4): the room's round-end rule is handed the game type and takes ESCORT's own arm.
     room: arg(ROOM, 'endRound', 'roundPrimaryObjectives', 0),
-    kind: (t) => (t !== null && /escort|gameType|mode/i.test(t) ? 'the game type' : 'no game type'),
+    // DGR A1 (OT.R137): the room hands `this.playedType` -- the game type it plays (`playedGameType`: the map's own but a
+    // respawn Desert Glory room's 5), read here as the game type.
+    kind: (t) => (t !== null && /escort|gameType|playedType|mode/i.test(t) ? 'the game type' : 'no game type'),
   },
   {
     what: 'the mounted gun\'s cone stance row (TURRET_RETICLE_STANCE_READING)',

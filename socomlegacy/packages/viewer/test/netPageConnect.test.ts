@@ -60,7 +60,9 @@ it('preserves the complete throw packet and once-only refund trace across transp
   const send = vi.spyOn(p.net.client, 'send');
   try {
     const start = runThrowWireTrace(p.net, value => { seq = value; }, value => p.server({ type: 'stale', request: 'throw', seq: value }));
-    expect({ start, messages: send.mock.calls.map(call => call[0]), refunds: refund.mock.calls }).toEqual(THROW_WIRE_TRACE);
+    expect({ start, messages: send.mock.calls.map(call => call[0]), refunds: refund.mock.calls }).toEqual({ ...THROW_WIRE_TRACE,
+      // LATER 2000: the hand throw (its `start` named, no charge) also names the view tick its page drew the others at.
+      messages: THROW_WIRE_TRACE.messages.map((m, i) => (i === 1 ? { ...m, viewTick: 0 } : m)) });
   } finally { p.net.close(); send.mockRestore(); lastSeq.mockRestore(); }
 });
 

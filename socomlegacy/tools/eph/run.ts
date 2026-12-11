@@ -9,7 +9,7 @@ import {
   DEFAULT_CHORD, LivePadSource, SCRIPT_CLOCK_STALL_MS, checkChord, liveScriptText, type Chord, type ChordModifier, type PadSnapshot,
   PAD_LAYOUTS, type PadLayoutName,
 } from './live';
-import { PCSX2_PAUSE_HOTKEY, keyActions, pressureKey, replacePad1, type KeyAction } from './padIni';
+import { AXIS_SCALE, PCSX2_PAUSE_HOTKEY, keyActions, pressureKey, replacePad1, type KeyAction, type NativeSticks } from './padIni';
 import { DEFAULT_LEAD_FRAMES, FRAME_MS, PageTranslator, actMoments, groupWrites, pageEvents, type ActMoment, type PageEvent, type PageWrite } from './pageMap';
 import { EPH_PAD, XBOX_CROUCH, XBOX_PAD, ephPadInitScript, padProfileKey, pageSeedFor, type PadChoice } from './pageSeed';
 import {
@@ -28,7 +28,7 @@ import {
   type ClockReading, type PcsxSample, type PineReads, type Revision,
 } from './sampler';
 import { BUILD_CARDS, DEFAULT_BUILD, cardPlan, parseBuild, replaceMemoryCards, sectionDiff, type Build, type CardSlot } from './build';
-import { BUTTONS, parseScript, type Button, type Input, type ScriptEvent } from './script';
+import { BUTTONS, isStickHalf, parseScript, type Button, type Input, type ScriptEvent } from './script';
 import { runTimeline, type Fired } from './timeline';
 import { WindowHelper, pollWindow, type Rect } from './window';
 
@@ -144,6 +144,18 @@ export interface RunArgs {
   readonly nearRadius: number;
   /** The page's pad: the harness stub (default) or the owner's Xbox pad setup (Crouch L3, Prone Triangle; ./pageSeed). */
   readonly pad: PadChoice;
+  /**
+   * `--sticks` (the owner, 2026-11-28: "i can't turn slowly"): live, PCSX2 reads the pad's sticks itself on XInput pad 0
+   * and the page takes each half's analog value (./padIni NATIVE_STICK_BINDS, ./live analogScale) -- `xinput`, the
+   * default -- or both on or off at half a push, as before (`digital`). A script run keeps its keys either way.
+   */
+  readonly sticks: NativeSticks | 'digital';
+  /**
+   * `--brightness` (the owner, 2026-11-28: "start the brightness of the client at max when doing these tests"): the
+   * page's picture at the original's BRIGHTNESS pass for this slider value (pageBrightnessFactor), 1 (the top) by
+   * default; null (`off`) leaves the page's own.
+   */
+  readonly brightness: number | null;
   /** PK-2: `--control stdio` -- the live session driven by JSON lines on stdin (stdioSession); absent otherwise. */
   readonly control?: 'stdio';
   /** PK-2: `--mark-state <slot>` -- the mark mode (liveMark); absent otherwise. */
@@ -162,7 +174,8 @@ export const HELP = `EPH run -- the emulator parity harness (a validation instru
 
   --script <file>        automated: play the script on both clients, record, write the CSVs, stop everything
   --live                 interactive: both clients at the spot, one physical pad drives both; Ctrl+C or closing
-                         the page ends it; the session is written as live.script (replay it with --script)
+                         the page ends it; the session is written as live.script (a --script replay of it is
+                         refused while it holds an analog stick push, --sticks xinput's; digital's replays)
   --boot-to-mission      cold boot PCSX2 through launch_to_mission, then PINE save_state to --state
   --control stdio        live: a parent drives the session by JSON lines on stdin ({"cmd":"pause"}, {"cmd":"resume"},
                          {"cmd":"record","on":true|false}, {"cmd":"end"}; stdin closed ends it); no video until a
@@ -196,6 +209,17 @@ export const HELP = `EPH run -- the emulator parity harness (a validation instru
   --near-radius <u>      with --extra: the actors within this many world units (default 30)
   --pad <stub|xbox>      the page's pad: the harness stub (default), or the owner's setup -- an Xbox 360 pad's id,
                          its profile Crouch L3 / Prone Triangle, his stored SEPARATE
+  --sticks <xinput|digital>  live: xinput (default) -- PCSX2 reads the pad's sticks itself on XInput user 0 and the
+                         page takes their analog value (x AxisScale ${AXIS_SCALE}), so a slow turn is a slow turn on both;
+                         no stick key is sent, so on a pad that is not XInput user 0 PCSX2's sticks are dead (the
+                         session start warns when the page sees no XInput pad); live.script then holds analog
+                         pressures a --script replay refuses (never rounded);
+                         digital -- each stick half on or off at half a push on both, as before, any pad; its
+                         live.script replays
+  --brightness <0..1|off>  the page's picture at the original's BRIGHTNESS for that slider value (default 1, the top:
+                         x${pageBrightnessFactor(1).toFixed(3)}); off leaves the page's own; PCSX2 keeps its card's;
+                         the rule replaces #view's whole CSS filter for the session (any filter the page itself
+                         lays there is lost until the page reloads)
   --dry-run              print the plan; start nothing
 `;
 
@@ -205,7 +229,7 @@ export function parseRunArgs(argv: readonly string[]): RunArgs {
     bootToMission: false, live: false, chordModifier: DEFAULT_CHORD.modifier as ChordModifier, chordSolo: false, padLayout: 'standard' as PadLayoutName, base: 'http://localhost:5303',
     leadFrames: DEFAULT_LEAD_FRAMES, holdFrames: 6, tailMs: 3000, question: 'run', renderer: null as string | null,
     pageBuild: null as string | null, build: DEFAULT_BUILD as Build, spot: null as PageSpot | null,
-    extra: false, nearRadius: 30, pad: 'stub' as PadChoice,
+    extra: false, nearRadius: 30, pad: 'stub' as PadChoice, sticks: 'xinput' as NativeSticks | 'digital', brightness: 1 as number | null,
   };
   let at: [number, number, number] | null = null;
   let yaw: number | null = null;
@@ -254,6 +278,19 @@ export function parseRunArgs(argv: readonly string[]): RunArgs {
         o.pad = v2; i++; break;
       }
       case '--near-radius': o.nearRadius = int(a, v, 1); i++; break;
+      case '--sticks': {
+        const v2 = str(a, v);
+        if (v2 !== 'xinput' && v2 !== 'digital') throw new RunArgsError(`--sticks takes xinput or digital, not "${v2}"`);
+        o.sticks = v2; i++; break;
+      }
+      case '--brightness': {
+        const v2 = str(a, v);
+        const n = Number(v2);
+        if (v2 === 'off') o.brightness = null;
+        else if (NUM.test(v2) && n >= 0 && n <= 1) o.brightness = n;
+        else throw new RunArgsError(`--brightness takes a slider value 0..1 or off, not "${v2}"`);
+        i++; break;
+      }
       case '--question': o.question = str(a, v); i++; break;
       case '--renderer': o.renderer = str(a, v); i++; break;
       case '--page-build': o.pageBuild = str(a, v); i++; break;
@@ -301,6 +338,57 @@ export function parseRunArgs(argv: readonly string[]): RunArgs {
   if (!o.live && !o.script) throw new RunArgsError(`a run needs --script <file> or --live\n${HELP}`);
   if (!o.map) throw new RunArgsError('a run needs --map <archive>');
   return result();
+}
+
+/**
+ * The original's BRIGHTNESS pass as a factor on the picture, restated from the viewer's `brightness.ts` (OPT-11, research
+ * 358; tools/eph imports no workspace package): FUN_003afbe0's alpha A = trunc(f32 204.8 x |b - 0.5|), the picture
+ * x (1 + A/128) brightened above 0.5, x (1 - A/128) darkened below (a darkening A of 0 is none), none at 0.5. The
+ * slider's top gives A 102: x1.796875. A harness affordance (the owner, 2026-11-28), no game value of its own.
+ */
+export function pageBrightnessFactor(b: number): number {
+  const v = Math.fround(b), half = Math.fround(0.5);
+  if (v === half) return 1;
+  const d = Math.fround(v - half);
+  const alpha = Math.trunc(Math.fround(Math.fround(204.8) * Math.abs(d)));
+  if (d < 0) return alpha === 0 ? 1 : 1 - alpha / 128;
+  return 1 + alpha / 128;
+}
+
+/**
+ * The page-side expression that lays the factor on the test room's picture (`#view`, the viewer's `frameCanvas` screen,
+ * main.ts) as a style rule with `!important` (`<style id="eph-brightness">`), true when laid: the test room calls
+ * `setBrightness` every frame (main.ts's frame loop), which at the page's default takes any inline `filter` off the
+ * canvas -- an inline factor (the first cut, 2026-11-28) lasted one frame, the owner: "the brightness didn't seem to
+ * work". A rule the page's inline writes cannot beat -- at a factor of 1 too, `brightness(1)`: an emptied rule would let
+ * the test room's own Options brightness show while the record says factor 1 (the ephlive Codex review, P2). Only
+ * `--brightness off` leaves the page's picture alone, and it never calls this.
+ */
+export function pageBrightnessExpression(b: number): string {
+  const k = pageBrightnessFactor(b);
+  const rule = `#view { filter: brightness(${k}) !important; }`;
+  return `(() => { if (!document.getElementById('view')) return false; `
+    + `let st = document.getElementById('eph-brightness'); `
+    + `if (!st) { st = document.createElement('style'); st.id = 'eph-brightness'; document.head.appendChild(st); } `
+    + `st.textContent = ${JSON.stringify(rule)}; return true; })()`;
+}
+
+/** The ids of the page's real pads (./pageSeed `__ephRealPads`), for stickModeNotice. */
+export const PAD_IDS_EXPRESSION = '(() => window.__ephRealPads().map((q) => String(q.id)))()';
+
+/**
+ * What a live session's --sticks assumes, said at its start (the ephlive review F1): `xinput` binds PCSX2's sticks to
+ * XInput user 0 and sends no stick key, so on another pad PCSX2's sticks are dead while the page moves. The page cannot
+ * tell which XInput user a pad is: an XInput pad seen (Chromium's id says "XInput") names the assumption; none seen
+ * (none pressed yet, or a pad that is not XInput) is a warning naming `--sticks digital`. Null for digital.
+ */
+export function stickModeNotice(sticks: NativeSticks | 'digital', padIds: readonly string[] | null): string | null {
+  if (sticks === 'digital') return null;
+  const ids = padIds ?? [];
+  if (ids.some((id) => /xinput/i.test(id))) {
+    return `EPH run: --sticks xinput: PCSX2 reads the sticks of XInput user 0 itself and no stick key is sent; the page sees ${ids.join('; ')} -- if that pad is not XInput user 0, PCSX2's sticks are dead: restart with --sticks digital`;
+  }
+  return `EPH run: WARNING: --sticks xinput but the page sees no XInput pad (${ids.length ? ids.join('; ') : 'none, or none pressed yet'}): PCSX2's sticks are bound to XInput user 0 and no stick key is sent, so unless the pad is XInput user 0 PCSX2's sticks are dead while the page's move -- restart with --sticks digital`;
 }
 
 /**
@@ -385,7 +473,7 @@ export function hostPlan(args: RunArgs, ctx: PlanContext): HostPlan {
   const layout = runLayout(runDir, pcRoot, ctx.now);
   const copy = copyPlan(layout, ctx.exists);
   const iniBefore = ctx.readText(copy.copy ? `${layout.pcsx2Source}/inis/PCSX2.ini` : layout.ini);
-  const iniAfter = replaceMemoryCards(replacePad1(iniBefore), args.build);
+  const iniAfter = replaceMemoryCards(replacePad1(iniBefore, undefined, args.live && args.sticks !== 'digital' ? args.sticks : undefined), args.build);
   return {
     layout, copy, iso, iniBefore, iniAfter, iniDiff: [...pad1Diff(iniBefore, iniAfter), ...sectionDiff(iniBefore, iniAfter, '[MemoryCards]')],
     renderer: args.renderer ?? rendererOf(iniBefore), build: args.build,
@@ -1312,6 +1400,8 @@ interface RunState {
   video: string;
   /** The video fix: the windows found over the capture region before it started (null: never checked). */
   videoOverlap: string[] | null;
+  /** --brightness laid on the page (null: not tried yet, or --brightness off). */
+  brightnessLaid: boolean | null;
   /** The PCSX2 window's handle, once found. */
   pcsx2Hwnd: number | null;
   /** Both sides' stances just before the script (./ready), or null when the run ended before it read them. */
@@ -1348,6 +1438,10 @@ function writeOutputs(p: RunPlan, st: RunState, outcome: string, deps: LiveDeps,
   const question = `${p.args.question}-question.csv`;
   deps.writeFile(`${out}/record.json`, JSON.stringify({
     ...record, mode: p.mode, outcome, url: p.url,
+    // The ephlive review F3: the stick path PCSX2 ran (a script plays keys whatever --sticks says) and the page brightness.
+    sticks: p.mode === 'live' ? p.args.sticks : 'digital',
+    brightness: p.args.brightness === null ? null
+      : { slider: p.args.brightness, factor: pageBrightnessFactor(p.args.brightness), laid: st.brightnessLaid === true },
     // LATER 1165 (c): what page.csv's x/y/z hold -- 'tick' (each row's tick's own walker state), 'blended' (the feet between
     // two ticks at the read; every run before it, where the field is absent), 'mixed' -- and the per-tick series' make.
     pageFeet: pageFeetOf(st.pageRows),
@@ -1466,7 +1560,7 @@ export async function liveRun(p: RunPlan, deps: LiveDeps = hostDeps(), controls?
   const st: RunState = {
     prepared: false, pcsx2Version: null, pcsxRows: [], pageRows: [], captions: [], pcsx2Fired: [], pageFired: [],
     sampler: null, recorder: null, detection: null, guest0: null, tick0: null, live: null, video: 'not started', videoOverlap: null, pcsx2Hwnd: null,
-    startStances: null,
+    startStances: null, brightnessLaid: null,
   };
   let sampling = true;
   const loops: Promise<unknown>[] = [];
@@ -1595,6 +1689,12 @@ export async function liveRun(p: RunPlan, deps: LiveDeps = hostDeps(), controls?
 
     // The video fix: both windows topmost, the region checked before the capture (PAGE_WINDOW_TITLE).
     await raceAbort(page.evaluate(`document.title = ${JSON.stringify(PAGE_WINDOW_TITLE)}`), signal).catch(() => undefined);
+    // --brightness (the owner, 2026-11-28): the page's picture at the original's pass for the slider value.
+    if (p.args.brightness !== null) {
+      const laid = await raceAbort(page.evaluate(pageBrightnessExpression(p.args.brightness)), signal).catch(() => false);
+      st.brightnessLaid = laid === true;
+      deps.log(laid ? `page brightness x${pageBrightnessFactor(p.args.brightness)} (slider ${p.args.brightness})` : 'EPH run: the page has no #view: brightness not laid');
+    }
     const pageHwnd = await deps.findWindow(PAGE_WINDOW_TITLE, 0, signal);
     await deps.topmostWindow(st.pcsx2Hwnd!, signal);
     await deps.topmostWindow(pageHwnd, signal);
@@ -1741,9 +1841,13 @@ export async function liveRun(p: RunPlan, deps: LiveDeps = hostDeps(), controls?
       const keys = new KeyTranslator();
       const pageTr = new PageTranslator({ leadFrames: p.args.leadFrames }, 'live');
       const readPad = async (): Promise<PadSnapshot | null> => (await page.evaluate('(() => { const q = window.__ephRealPads()[0]; return q ? { buttons: Array.from(q.buttons, (b) => ({ pressed: b.pressed, value: b.value })), axes: Array.from(q.axes) } : null; })()').catch(() => null)) as PadSnapshot | null;
+      const nativeSticks = p.args.sticks !== 'digital';
+      const stickNotice = stickModeNotice(p.args.sticks, nativeSticks ? await raceAbort(page.evaluate(PAD_IDS_EXPRESSION), signal).then((v) => (Array.isArray(v) ? v.map(String) : null), () => null) : null);
+      if (stickNotice) deps.log(stickNotice);
       const live = new LivePadSource({
         chord: p.chord,
         layout: PAD_LAYOUTS[p.args.padLayout],
+        ...(nativeSticks ? { analogScale: AXIS_SCALE } : {}),
         // A pause (PK-2): one released pad, so every held input goes up through the same path on both clients and in
         // live.script; then nothing while paused. Without controls this is the plain read.
         read: async () => {
@@ -1843,8 +1947,8 @@ export async function liveRun(p: RunPlan, deps: LiveDeps = hostDeps(), controls?
         emit();
       }
       await live.run(async (e) => {
-        caption(e);
-        for (const k of keys.push(e)) sendKey(k);
+        // --sticks xinput: PCSX2 reads the sticks itself ([Pad1] on XInput pad 0); only the page takes a stick half here.
+        if (!(nativeSticks && isStickHalf(e.input))) { caption(e); for (const k of keys.push(e)) sendKey(k); }
         // The change's page events now as one write; a live light Triangle's later Crouch release on its own timer.
         const now: PageEvent[] = [];
         for (const pe of pageTr.push(e)) {

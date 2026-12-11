@@ -60,7 +60,7 @@ describe('WM-5a: choosing a picture keeps every video-settings row', () => {
     expect(rows()).toEqual(before);
     expect(readVideoSettingsV2((key) => localStorage.getItem(key))).toEqual(before.v);
     for (const [key, value] of kept) expect(localStorage.getItem(key), key).toBe(value);
-    const display = o.categories().find((c) => c.id === 'display')!.rows;
+    const display = o.categories().find((c) => c.id === 'video')!.rows;
     expect(display.find((r) => r.id === VIDEO_ROW_IDS.renderScalePct)?.locked).toBe('PS2 pixels: 640 x 448');   // the picture locks the scale; its value is kept
     o.set(VIDEO_PICTURE_ROW, 0);
     expect(localStorage.getItem(PICTURE_KEY)).toBe('modern');

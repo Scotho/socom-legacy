@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { freshHealth, MP_HEALTH, PART } from '../src/net/damage';
+import { freshHealth, HOSTAGE_PART_MAX, MP_HEALTH, overall, PART } from '../src/net/damage';
 import {
   healthTold, PART_HEALTH_INTERVAL_TICKS_READING, partHealthBytes, partHealthOf, partHealthWire, TEAM_HEALTH_RECIPIENTS_ADAPTATION, TICK_HZ,
   type ServerEvent,
@@ -12,6 +12,23 @@ import {
  * or the body at 0: `FUN_005a54d0` D:L461376-461380).
  */
 describe('a seat\'s part health on the wire (NU-3c)', () => {
+  // HOSTAGE-VIP-HEALTH-BAR (LATER 1622; research 321 s7.11): the reader sets each part to the body's OWN maximum x byte
+  // (`FUN_005a5790` D:L461441-461464, `+0x1014..`) and totals over the same maxima (`FUN_005a56d0` D:L461416-461437):
+  // an escortee's bytes read over its maxima, a seat's over `MP_HEALTH` (the default).
+  it("reads an escortee's bytes over the escortee's own maxima, a seat's over MP_HEALTH", () => {
+    expect(HOSTAGE_PART_MAX).toEqual([8, 10, 10, 40, 15, 15]);
+    const bytes = [255, 255, 0, 128, 255, 255];
+    const s = Math.fround(0.003921569), part = (m: number, b: number): number => Math.fround(m * Math.fround(b * s));
+    const hp = HOSTAGE_PART_MAX.map((m, i) => part(m, bytes[i]!));
+    const want = (3 * hp[0]! + hp[1]! + hp[2]! + hp[3]! + hp[4]! + hp[5]!) / (3 * 8 + 10 + 10 + 40 + 15 + 15);
+    expect(partHealthOf(bytes, HOSTAGE_PART_MAX)).toBe(want);
+    expect(partHealthOf(bytes, HOSTAGE_PART_MAX)).not.toBe(partHealthOf(bytes));
+    expect(partHealthOf(bytes, MP_HEALTH)).toBe(partHealthOf(bytes));
+    const seat = freshHealth(); seat.hp[PART.LARM] = 0; seat.hp[PART.BODY] = Math.fround(MP_HEALTH[PART.BODY]! * Math.fround(128 * s));
+    expect(partHealthOf(bytes)).toBeCloseTo(overall(seat), 6);
+    expect(partHealthOf([0, 255, 255, 255, 255, 255], HOSTAGE_PART_MAX)).toBe(0);   // the head at 0: dead (FUN_005a54d0)
+  });
+
   it('writes each part as ceilf(clamp(hp / max, 0, 1) x 255), in PART order', () => {
     expect(partHealthBytes(freshHealth())).toEqual([255, 255, 255, 255, 255, 255]);
     const h = freshHealth();

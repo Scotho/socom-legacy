@@ -32,8 +32,8 @@ test('offline: the page plays its own match, and a grenade at the feet hurts the
   expect((await page.evaluate(() => window.__viewer.hud())).model.health).toBe(1);
 
   // A short toss: it lands at the SEAL's feet, and the room's blast reaches the thrower (FUN_005ac070 asks no thrower).
-  // Four 60 Hz ticks' hold (power .185): the weakest lob the release request takes (PAR-20 D10, research 256 s1).
-  await page.evaluate(() => window.__viewer.throwGrenade(4 / 60, true));
+  // Four game frames' hold, 0.134 s (power .19; LATER 1302: was four 60 Hz ticks, .185, before the two dead frames): the weakest lob the release request takes (PAR-20 D10, research 256 s1).
+  await page.evaluate(() => window.__viewer.throwGrenade(0.134, true));   // LATER 1302: four game frames (0.19), was 4/60 (now under the dead frames)
   await expect.poll(async () => (await page.evaluate(() => window.__viewer.hud())).model.health, { timeout: 8_000 }).toBeLessThan(1);
   expect(problems).toEqual([]);
 });

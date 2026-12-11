@@ -73,7 +73,7 @@
 2. Found (D:L477478-477489): the clip pushed (D:L477479; a refused push returns 0 before anything moves,
    D:L477480-477482), then `m_currentmag` = the one found (D:L477483), then the `+0x98` sound (D:L477484-477488).
    The ordinary reload.
-3. Not found, online (D:L477490-477511). Since the scan found rounds and the walk found none, **the only magazine with
+3. Not found, online (D:L477490-477511; **reading (reviewed at r0004, W5 B5 2026-11-28)**: both refill branches hold at r0004 in `FUN_005c9f60`, D4:L519495-519514 and D4:L519522-519545; the respawn byte moved `+0xdc` -> `+0xe0` and the game type `+0x111` -> `+0x115`, in both the writer `FUN_002a8d10`, D4:L157705-157707, and this reader; the rule is unchanged). Since the scan found rounds and the walk found none, **the only magazine with
    rounds is the one in the weapon** -- part-spent, or full. The test (D:L477491-477497): the slot's record's class
    (`FUN_003d1e10`, D:L477492) is 4; or its id passes `FUN_003d1d10` (D:L477494), is not 0x8e (D:L477495), is not
    0x8f (D:L477496), and the game's `+0xdc` is set (D:L477497). Passing: `Ammo_Capacity` (D:L477498) written into the
@@ -195,6 +195,8 @@ D:L476579-476589 -- 0xff, 0xfe, 0xc3, 0xc2, 0x91, 0x8d, 0x92, 0x0b, 0xc1, 0xbe -
   the branch shut while it runs. *Corrected 2026-10-20 (LATER 179; reading, pending review). Was:* "Online, a refill
   weapon reaches this door only when its automatic reload did not land (refused at `FUN_005c2a90`'s gates: in the air,
   mid-swap, in the flinch); the automatic reload (§2.4) is the usual door."
+
+- **Reviewed at r0004 (W5 B6 2026-11-28): reading (reviewed at r0004, W5 B6 2026-11-28); one addition, and one thing settled.** The online refill door still runs `Reload` at once (no `ReloadDelay`, no press, the count not raised). But r0004's Kit Tick puts a gate in front of both dry paths: the alive bit `+0xe1` bit 0x10 and the controller's `IsPlayer`, vtable `+0x2c` (D4:L518375-518382; LATER 1723's gate) -- so the door also needs a living, player-controlled body; the port's result is unchanged for its living local SEAL. "No round that frame" is settled at the source for the trigger-up door only (D4:L518138-518174); `NET_REFILL_DRY_PULL_READING`'s second half stays open for the unpressed door.
 
 **Was** (until PAR-93; kept): "When the fire is asked (`FUN_005c1970`, D:L476566) and cannot be given (`FUN_005c0ae0`
 0, D:L476569), with an item in the hand whose magazine is empty ... and which is a firearm ...: *offline*: while the dry
@@ -368,6 +370,8 @@ pending review**. Source inspection of the retail decompilation (`D:L<n>`, `FUN_
 the room with unit tests (§10.4); nothing measured on the original running -- ONL-32's capture of a sixth use refused
 online is the proven level (§10.5). Written here rather than in a note of its own: the find is §4.3's, and the read is
 one function and its count.
+
+**Reviewed at r0004 (W5 B6 2026-11-28): reading (reviewed at r0004, W5 B6 2026-11-28).** The refusal holds at r0004 line for line with r0001's: `WillFireWeapon` `FUN_005c77f0` refuses a local SEAL's grenade, explosive, launcher or rocket use online while `GetNumExplosives` `FUN_003eda90` counts more than five; the count is -1 (never a refusal) while the pool's high mark is -1; C4 still bypasses the check (r0001 D:L492918 -> r0004 D4:L517689-517697). The r0001 cites below are kept.
 
 ### 10.1 The refusal (`FUN_005c0ae0` D:L476470-476491)
 

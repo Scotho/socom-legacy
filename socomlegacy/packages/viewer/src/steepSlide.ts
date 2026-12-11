@@ -19,6 +19,21 @@ export const SLIDE_SPAN_MIN = 4;
 export const SLIDE_DISC_SURFACE_KIND = 4;
 
 /**
+ * R994 (2026-12-06; LATER 2191): survivors of public PR #6's refused slide-kind chain, kept only for the Forge's own
+ * surface words (`./forge/geometry/collision` `Surface`'s fifth word, bits 5-7, stored XOR 4; read and written by
+ * `./forge/geometry/hullGeometry` ~:321/:333, `./forge/geometry/collision` ~:65 and `./forge/geometry/editor` ~:2714).
+ * A browser adaptation of the Forge's own word. No game-side code calls them: the scene reader does not decode the
+ * disc's bits 28-30, `../mover` `packGround` packs no kind into the ground's flags and `groundPolygons` reads none, and
+ * the walker passes `SLIDE_DISC_SURFACE_KIND`.
+ */
+export const SLIDE_FLAGS_SHIFT = 5;
+export const SLIDE_FLAGS_MASK = 7 << SLIDE_FLAGS_SHIFT;
+/** A flags word's slide kind (0-7). */
+export const slideKindOfFlags = (flags: number): number => ((flags >>> SLIDE_FLAGS_SHIFT) & 7) ^ SLIDE_DISC_SURFACE_KIND;
+/** A slide kind's bits in a flags word. */
+export const slideFlagsOf = (kind: number): number => (((kind & 7) ^ SLIDE_DISC_SURFACE_KIND) << SLIDE_FLAGS_SHIFT) >>> 0;
+
+/**
  * [reading] How `FUN_0054f330` reads the polygon's top − bottom. Research 201 §3 leaves `FUN_002dbfb0`'s two
  * points as the remaining interpretive step, and reads them as top and bottom the way `climb.ts` `columnTop` does.
  * `'column'` (this value): the highest and lowest edge point whose xz-projection contains the feet, or null when

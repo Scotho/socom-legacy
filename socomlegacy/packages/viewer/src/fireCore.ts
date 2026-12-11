@@ -140,15 +140,21 @@ export const NET_REFILL_DRY_PULL_READING = 'at once, no round in the same frame'
 export const DRY_CLICK_FRAME_READING = 'each kit step';
 
 /**
- * RELOAD_PRESS_FRAME_READING (LATER 330; research 84 s11): the game frame a reload's press arms the kit's timer `+0x820`
- * in, against the kit's frame that runs it down. R arms it in `FUN_00594cf0` (D:L453460-453463 -> `FUN_005c32b0`), whose
- * caller is not read; the actor's frame `FUN_005506a0` runs a virtual update (`piVar6[0x30]` vtable `+0x3c`, D:L417905)
- * before the kit's frame (`FUN_005c0fd0`, D:L417907). `'next'` (the port's): the press's own frame keeps its fire tick and
- * the timer's first run-down is the next game frame's, as a bolt's or a pump's lock set inside the fire tick
- * (`FUN_005be9a0` -> `FUN_005c5340` -> `FUN_005c32b0`) runs from the frame after its round. `'same'`: the press runs
- * before the kit's frame, so the timer runs down in the press's own frame, which has no fire tick -- the reload a game
- * frame sooner. Settled by resolving that vtable slot (whether it reaches `FUN_00594cf0`) or by a capture of a reload's
- * press and its `reloadStart` frame against the frame clock.
+ * RELOAD_PRESS_FRAME_READING (LATER 330, LATER 1743; research 84 s11; a reading, not proven -- no capture): which kit step
+ * a reload's press first runs the kit's timer `+0x820` down in. The original (r0004): `CSealCtrl::PreTick` arms `+0x820`
+ * on the frame that first reads R (`FUN_005ca780` D4:L494403-494406, pass 1.0 at D4:L55738), with no run-down there;
+ * `CZKit::Tick` (pass 6.0 at D4:L55745, via PrePostTick D4:L456598) then runs it down in that same frame, begins the
+ * reload strictly below 0 and skips the fire tick (D4:L518305-518325). So the frame that first reads R is the delay's
+ * FIRST run-down, with no fire tick, and the frame before it keeps its fire tick.
+ *
+ * The page takes R between kit steps (`matchMount.ts` -> `matchLanes.ts` `fire.reload()`, before `fire.update`), so the
+ * first kit step that can read it is the NEXT one, as a trigger pull's first read is (`dryBranch.test.ts`). `'next'`
+ * runs the first run-down at that step and skips its fire tick: the original's order frame for frame (run-downs at a
+ * 0.01 / 0.5 / 1.0 s delay: r0004 1 / 15 / 30, `'next'` 1 / 15 / 30). `'next'` names the port's step after the press;
+ * it is NOT a frame later than the original. `'same'` would run a frame down at the press itself, before any read could
+ * see R, and drop that step's own run-down: every reload a frame SHORT (0 / 14 / 29) -- tried and backed out for LATER
+ * 1743 (22 pins went red). LATER 1743's review (a fresh Fable, 2026-11-28) settled it at reading; pinned by
+ * `reloadPressFrame.test.ts`. Not read: the pad poll against pass 1.0 (it shifts every button alike, not the count).
  */
 export const RELOAD_PRESS_FRAME_READING = 'next' as 'next' | 'same';
 
@@ -328,6 +334,13 @@ export interface FireSource {
    * speed (`./reloadClip`), or the record's `ReloadTime` when still; null without the clips.
    */
   reloadSeconds?(family?: ReloadItem, reloadTime?: number): number | null;
+  /**
+   * L50 fold (the fable review's F1; `./reloadClip` `isReloadingClip`): whether IsReloading (r0004 0x5ad790, r0001
+   * `FUN_005a7ab0` D:L462512-462565) counts the clip `family` pushes now for the stance and the speed (`Play.reloadCounted`:
+   * the shotgun's moving reload and pump read no) -- asked as the clip is pushed (`beginReload`, `beginAfterShot`), for
+   * `Fire.isReloading`. Absent: counted.
+   */
+  reloadCounted?(family: ReloadItem): boolean;
   /**
    * B-18 F1 (research 150 s5, "B-18"): true while a `dive_to_prone` is the body's top, under which `FUN_005b4340(actor, 3)`
    * refuses (D:L469334-469335) and the after-shot pushes no clip (`beginAfterShot`). Absent: never.
@@ -636,6 +649,16 @@ export function ammoText(m: MagazineState): string {
  * time from each round's moment, which did not see the naming (`PRESS_TICK_FLOOR_ADAPTATION`).
  */
 export const ROOM_GATE_MIRROR_ADAPTATION = 'online, no round the room rate gate refuses at the command the page names it at' as const;
+/**
+ * AIM_BEHIND_SHOOTER_OWNER (the owner's departure from the original, 2026-12-07, in the main controller's seat: MISSION
+ * OT.R212 (15), R1120; research 84 §19a). His choice, verbatim: "Take #1035 as my divergence". NOT a reading of the
+ * original: in third person a body between the camera and the shooter -- a teammate standing where the camera sits -- is
+ * not the aim point (`Fire.behindShooter`), so the round is not sent from the muzzle back toward him. The original is not
+ * shown to pass such a body: its eye keeps the nearest body from the camera (r0001 `FUN_005aa6e0`, §19), and whether its
+ * round then leaves toward one at the camera is unread and uncaptured (§19a). A body in front of the shooter, which the
+ * original aims at and hits (captured, OT.R212 (15)), is aimed at as before.
+ */
+export const AIM_BEHIND_SHOOTER_OWNER = 'OT.R212 (15): third person, a body between the camera and the shooter is not the aim point' as const;
 
 /** LOW-2 round 3 (research 223 s6): the ring operations `Fire` keeps for a `stale` answer (about 4 s of a held trigger). */
 const MAGAZINE_JOURNAL = 256;
@@ -688,6 +711,9 @@ export class FireCore {
 
   /** M4: the after-shot clip playing (a reload action: `FUN_005a7ab0` holds the fire), seconds left. */
   private afterShotLeft = 0;
+
+  /** L50 fold (F1): whether IsReloading counts the reload or after-shot clip under way (`FireSource.reloadCounted`). */
+  private clipCounted = true;
 
   /** M4: the carrier's round mode (`setRound`), or null for its own rounds. */
   private roundMode_: FireRound | null = null;
@@ -822,7 +848,7 @@ export class FireCore {
       to = [...path.end];                                 // the body's point when the round was spent there
     } else {
       const far = at(stop ?? reach);
-      const h = segmentHit(grid, from, far, roundAdmits);   // LATER 413: the round's query class
+      const h = segmentHits(grid, from, far, roundAdmits, undefined, true)[0] ?? null;   // LATER 413: the round's query class; one-sided (LATER 1636)
       if (h) {
         const d = h.normal[0]! * dir[0] + h.normal[1]! * dir[1] + h.normal[2]! * dir[2];
         const normal: Vec3 = d > 0 ? [-h.normal[0]!, -h.normal[1]!, -h.normal[2]!] : [h.normal[0]!, h.normal[1]!, h.normal[2]!];
@@ -895,7 +921,7 @@ export class FireCore {
     const d = unit([dir[0]!, dir[1]!, dir[2]!]), reach = this.rifle.maximumRange * UNITS_PER_METRE;
     const a: Vec3 = [from[0]!, from[1]!, from[2]!];
     const pen = this.penetrationOf;
-    return segmentHits(grid, a, [a[0] + d[0] * reach, a[1] + d[1] * reach, a[2] + d[2] * reach], roundAdmits)   // LATER 413
+    return segmentHits(grid, a, [a[0] + d[0] * reach, a[1] + d[1] * reach, a[2] + d[2] * reach], roundAdmits, undefined, true)   // LATER 413; one-sided (LATER 1636)
       .map((h) => ({ distance: h.t * reach, penetration: pen ? pen(h.poly.material) : 0, material: h.poly.material }));
   }
 
@@ -1559,9 +1585,32 @@ export class FireCore {
    * either kind (D:L464164-464170); a wall in front of the body wins.
    */
   private bodyAim(eye: Vec3, ray: Vec3, reach: number, world: number): Vec3 | null {
-    const t = this.source.targetDistance?.(eye, ray, reach) ?? null;
+    // AIM_BEHIND_SHOOTER_OWNER: the query starts abreast of the shooter, so a body between the camera and him is passed.
+    const skip = this.behindShooter(eye, ray, reach);
+    const from: Vec3 = skip > 0 ? [eye[0] + ray[0] * skip, eye[1] + ray[1] * skip, eye[2] + ray[2] * skip] : eye;
+    const found = this.source.targetDistance?.(from, ray, reach - skip) ?? null;
+    const t = found === null ? null : found + skip;
     if (t === null || !Number.isFinite(t) || !(t > 0) || !(t < world)) return null;
     return [eye[0] + ray[0] * t, eye[1] + ray[1] * t, eye[2] + ray[2] * t];
+  }
+
+  /**
+   * AIM_BEHIND_SHOOTER_OWNER (the owner's departure, MISSION OT.R212 (15), 2026-12-07; research 84 §19a): how far
+   * along the eye's unit `ray` it runs before it is abreast of the shooter's own axis (`FireSource.startBody`'s feet,
+   * measured across the ground) -- 0 where the eye is at or past it (first person, the scope), the look is straight up or
+   * down, or there is no body. The port's eye leaves the third-person camera and keeps the nearest body, as §19 reads the
+   * original's (r0001 `FUN_005aa6e0`): in a recorded match of the port (2026-12-06) a teammate standing where the camera
+   * sat became the aim point and the round left the muzzle backwards into him. Whether the original's round leaves toward
+   * such a body is unread (§19a). A body ahead of the axis -- one pressed against the shooter, short of the muzzle,
+   * included -- is aimed at as before.
+   */
+  private behindShooter(eye: Vec3, ray: Vec3, reach: number): number {
+    const feet = this.source.startBody?.()?.feet ?? null;
+    if (!feet) return 0;
+    const flat = ray[0] * ray[0] + ray[2] * ray[2];
+    if (!(flat > 1e-6)) return 0;
+    const t = ((feet[0] - eye[0]) * ray[0] + (feet[2] - eye[2]) * ray[2]) / flat;
+    return t > 0 && t < reach ? t : 0;
   }
 
   /**
@@ -1612,7 +1661,8 @@ export class FireCore {
     this.reloadPending = this.reloadDelay();
     this.pressOf = { weapon: this.rifle.name, ring: this.mags, delay: this.reloadPending };   // A1 fold 3: the room's `pressLock`
     this.emit({ type: 'reloadPress', weapon: this.weapon(), seconds: this.reloadPending });
-    // LATER 330: the press's own frame runs the timer down first, with no fire tick, under the other reading.
+    // LATER 330 / 1743: UNREACHABLE at the shipped 'next', and one frame SHORT if reached (it runs a frame down at the
+    // press, before any read of R): kept only as the rejected reading's shape; see RELOAD_PRESS_FRAME_READING.
     if (RELOAD_PRESS_FRAME_READING === 'same') { this.frameTimed = true; this.kitTimerStep(0); }
   }
 
@@ -1634,6 +1684,19 @@ export class FireCore {
     const delay = this.pressUntil !== null && cmd !== undefined ? cmd < this.pressUntil
       : CLIMB_LOCK_RELOAD_DELAY_READING === 'counted' && this.reloadPending >= 0;
     return delay || this.reloadLeft > 0 || this.afterShotPending >= 0 || this.afterShotLeft > 0;
+  }
+
+  /**
+   * L50 (`./traversal` `LEAN_RELOAD_GATE_READING`; the fable review's F1, reading, pending review): IsReloading (r0004
+   * 0x5ad790, r0001 `FUN_005a7ab0` D:L462512-462565), the lean's gate -- narrower than `reloadLocked`: the kit's timer
+   * (`FUN_005c2400`, `kit+0x820 > 0`, D:L477156-477159: the reload's delay -- online by the press's window on the command
+   * `cmd`, offline by its time, with no `CLIMB_LOCK_RELOAD_DELAY_READING` condition -- or a bolt's or a pump's lock), else
+   * a reload or after-shot clip under way that IsReloading counts (`clipCounted`: not the shotgun's moving reload or pump,
+   * D:L462548-462553).
+   */
+  isReloading(cmd?: number): boolean {
+    const delay = this.pressUntil !== null && cmd !== undefined ? cmd < this.pressUntil : this.reloadPending >= 0;
+    return delay || this.afterShotPending >= 0 || ((this.reloadLeft > 0 || this.afterShotLeft > 0) && this.clipCounted);
   }
 
   /**
@@ -1695,6 +1758,7 @@ export class FireCore {
     const family = this.family(false);
     const clip = this.source.reloadSeconds?.(family, this.roundMode_ ? 0 : this.rifle.reloadTime ?? 0) ?? null;
     this.reloadLeft = clip !== null && clip > 0 ? clip : RELOAD_SECONDS_PLACEHOLDER;
+    this.clipCounted = this.source.reloadCounted?.(family) ?? true;   // L50 fold F1: IsReloading's clips
     this.emit({ type: 'reloadStart', weapon: this.weapon(), seconds: this.reloadLeft, family, reload: id });
   }
 
@@ -1714,6 +1778,7 @@ export class FireCore {
     const dive = this.roundMode_ === null && this.source.diving?.() === true;
     const clip = dive ? null : this.source.reloadSeconds?.(family, this.roundMode_ ? 0 : this.rifle.reloadTime ?? 0) ?? null;
     this.afterShotLeft = clip !== null && clip > 0 ? clip : 0;
+    this.clipCounted = dive || (this.source.reloadCounted?.(family) ?? true);   // L50 fold F1: IsReloading's clips
     this.emit({ type: 'afterShot', weapon: this.weapon(), sound: this.rifle.afterShotSound ?? null, family, seconds: this.afterShotLeft });
   }
 
@@ -2098,7 +2163,7 @@ export class FireCore {
       through.push(...path.through.filter((s) => s.tag !== BODY_STOP));
       if (!hit) end = path.end;                           // a body it was spent at, or the air
     } else {
-      const h = segmentHit(grid, from, end, roundAdmits);   // LATER 413: the round's query class
+      const h = segmentHits(grid, from, end, roundAdmits, undefined, true)[0] ?? null;   // LATER 413: the round's query class; one-sided (LATER 1636)
       if (h) { hit = face(h, span); this.place(hit, dir); }
     }
     const shot: Shot = { from, to: hit ? [...hit.point] : end, hit, ...(through.length ? { through } : {}) };

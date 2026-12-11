@@ -60,11 +60,22 @@ describe.skipIf(!MP72 || !READERC || !ZWEAPON)(`the emplacement's rules (MAP-10b
     expect(two.facing).toBeCloseTo(90.92, 1);
     expect(canMount(two, [x2 + 10, y2, z2], two.facing + 30, false)).toBe(true);
     expect(canMount(two, [x2 + 10, y2, z2], 0, false)).toBe(false);
-    // The vertical bound (`DAT_003e0828`, D:L300487-300489) is unread: no test of its own -- a mount from 15 u above
-    // and 15 behind passes on the distance alone. The approach's side test (`DAT_003e0830`, D:L300505-300512) is unread too.
-    expect(TURRET_VERTICAL_READING).toBeNull();
-    expect(TURRET_APPROACH_READING).toBeNull();
+    // The bounds fold (2026-11-28; the ATLAS read `w-turret-bounds`, reading, pending review; r0004 CTurret::Virtual5C
+    // 0x003cb220 D4:L325918-325950): the vertical bound `DAT_003e0828` (D:L300487-300489; r0004 `DAT_0040ba50`) = 225,
+    // squared and two-sided, equality kept -- 15 above and 15 behind passes, 15.01 above refused (still in reach, 21.2).
+    expect(TURRET_VERTICAL_READING).toBe(225);
     expect(canMount(one, behind(15, 15), 0, false)).toBe(true);
+    expect(canMount(one, behind(15, 15.01), 0, false)).toBe(false);
+    expect(canMount(one, behind(10, -15.01), 0, false)).toBe(false);
+    // The approach (`DAT_003e0830` = 35 deg, D:L300505-300512; r0004 `DAT_0040ba58`): the feet within 35 deg of the root's
+    // +z -- the gun's rear -- the read's MP72 case: 5 behind mounts, 5 in front and 5 beside refused; at the root refused.
+    expect(TURRET_APPROACH_READING).toBe(35);
+    expect(canMount(one, behind(5), 0, false)).toBe(true);
+    expect(canMount(one, behind(-5), 0, false), 'in front').toBe(false);
+    expect(canMount(one, [x + 5, y, z], 0, false), 'beside').toBe(false);
+    expect(canMount(one, [x, y - 10, z], 0, false), 'beneath: a zero-length offset').toBe(false);
+    // Turret 2 by its own +z (facing 90.92: behind it is +x): from -x, in front of it, refused.
+    expect(canMount(two, [x2 - 10, y2, z2], two.facing, false), 'turret 2 from in front').toBe(false);
   });
 
   it("the aim is clamped to the placement's own limits: Crossroads turret 1 -10..110 / -45..35, never a symmetric guess", () => {

@@ -62,8 +62,12 @@ export type PositionForm = 'bias' | 'scale';
  * and none as `'bias'` (the turret libraries' 343 nodes, among them the 147 parts the viewer places); the world, each map's own
  * library and the other shared ones (`PAVE`, `BCAR`, ...) fit `'bias'` and never `'scale'` alone. `EFFE` is mixed
  * and is fitted per node by `@s2u/scene` `effectModels`; nothing the map's decoder draws comes out of it.
+ * The campaign's two more (measured 2026-11-29 over all 34 maps, the same fit, on the library-model-join's head):
+ * `T72Y` (the T-72 tanks, M71 and M72: 35 of 35 chunks on 31 visual nodes `'scale'`, none `'bias'`) and `TCAM` (M63's security cameras:
+ * 3 of 3); read `'bias'` each part spanned the int16 range, +-2048 u. `AH6`, `KA50`, `OBJT` and every campaign map's
+ * own and vehicle libraries fit `'bias'` and never `'scale'` alone.
  */
-export const SCALE_FORM_ARCHIVES: readonly string[] = ['WEAP', 'FLIB', 'TURR', 'TLMG', 'TLRM', 'T30M', 'TRMG', 'TLLM'];
+export const SCALE_FORM_ARCHIVES: readonly string[] = ['WEAP', 'FLIB', 'TURR', 'TLMG', 'TLRM', 'T30M', 'TRMG', 'TLLM', 'T72Y', 'TCAM'];
 
 /**
  * The form an archive's chains are drawn in, by the archive's member name (`TURR_MDL.ZED`, or the ZDB's own

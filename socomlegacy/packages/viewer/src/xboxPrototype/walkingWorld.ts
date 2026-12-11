@@ -44,7 +44,7 @@ export function walkingWorld(d: WalkingWorldDeps) {
     press: () => actionPressure?.() ?? pressure.value(), sound: (name, at, volume) => { d.sound()?.audio.play(name, at, 'play', volume); },
     move: (path, delta) => { state.move(path, delta); world?.nodeMoved(path, delta); },
   });
-  doors.setMap(d.map.doors, d.map.ground);
+  doors.setMap(d.map.doors, d.map.ground, undefined, d.map.meta?.actions);
   const gates = new GatePage({
     net: () => { const client = d.client(); return client?.state === 'open' ? client : null; },
     // MatchMount moves only the render node here. WorldState's gate/crane sound

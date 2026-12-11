@@ -1,11 +1,15 @@
-import { mapDisplayName } from '@s2u/archive/mapNames';
+import { mapVariantLabel } from '@s2u/archive/mapNames';
 import { NARROW_PX } from '../../console/fit';
 import { ico as cxIco, P as CX_MARKS, type IconName as CxIconName } from '../../console/icons';
+import { hasReplayStart, replayStartTick, type ReplayStart } from '../../replay/linkTime';
 import { loadKindOf, REPLAY_NEWER_VERSION, type ReplayLoadKind } from '../../replay/refusalKind';
+import { replayShareLink } from '../../replay/shareLink';
 import type { IconName } from '../icons';
 import { durationText, type ReplayEntry, type ReplayListFailure, type ReplayResult } from './data';
+import { nextExtraState, REPLAY_EXTRA, type ReplayExtra } from './extra';
 import { mountReplayHud, type ReplayHud } from './hud';
 import { mountKeysList, type KeysList } from './keysList';
+import { mountRoundCard, type RoundCard } from './roundCard';
 import type { ReplayStage, ReplayStageContext, ReplayStageHandle, SpectatorPress } from './stage';
 import { HELD_STATUS, mountTransport, type Transport, type TransportClient } from './transport';
 import {
@@ -118,6 +122,9 @@ export const ROSTER_ABSENT_ADAPTATION = 'Not in the match at this point.';
  * landscape)`), beside the console's phone width (`../../console/fit` `NARROW_PX`). A browser adaptation's measure.
  */
 export const PHONE_SHORT_PX = 550;
+
+/** REPLAY-SHARE (a browser adaptation): how long "Link copied" stays beside Share. */
+const SHARE_STATUS_MS = 4000;
 
 /**
  * RV2-08: whether a `w` x `h` viewport takes the viewer's phone layout -- the console's phone rule (`w <= NARROW_PX`) or
@@ -319,6 +326,21 @@ export interface ReplayViewerOptions {
    * "Replays" (the launcher's Watch). A browser adaptation.
    */
   backLabel?: string;
+  /**
+   * REPLAY-LINK-TIME (`../../replay/linkTime`, REPLAY_LINK_TIME_ADAPTATION; a browser adaptation): a link's start --
+   * `tick=`, the client's tick, or `t=`, seconds of the match clock from the span's start (the clock `./transport`
+   * `clockText` prints, at the recording's own `tickHz`). The viewer seeks there once, on the first frame the recording
+   * is open and the engine's hold is off (the transport's own seeks are refused under the hold, RV2.R2); the client's
+   * seek clamps it to the recording, as every seek of the viewer's is. Absent or empty, no seek.
+   */
+  start?: ReplayStart;
+  /**
+   * REPLAY-SHARE (`../../replay/shareLink` `REPLAY_SHARE_LINK_ADAPTATION`; a browser adaptation): the head's Share button
+   * and its Include time toggle -- the page's origin and the site's base the copied address is built on, and how it is
+   * copied. Absent, the window's origin, Vite's `BASE_URL` and the browser's clipboard; false, no Share. An entry whose id
+   * the replay page would refuse draws no Share either way.
+   */
+  share?: { origin?: string; base?: string; copy?: (text: string) => Promise<void> } | false;
 }
 
 export interface ReplayViewer {
@@ -359,6 +381,18 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
   const { el, ico, lockBlock: lockBlockOf } = makers(doc);
   const lockBlock = (): HTMLElement => lockBlockOf(o.discReading?.() ?? false);
   const keys = o.keys ?? true;
+  /**
+   * REPLAY-SHARE (`ReplayViewerOptions.share`): where the copied address is built and how it is copied, null for no Share;
+   * whether Include time is pressed (kept across the head's redraws), and the last copy's line and its clearing timer.
+   */
+  const share = o.share === false ? null : {
+    origin: o.share?.origin ?? win.location.origin,
+    base: o.share?.base ?? (import.meta.env.BASE_URL as string | undefined) ?? '/',
+    copy: o.share?.copy ?? ((text: string): Promise<void> => (win.navigator.clipboard
+      ? win.navigator.clipboard.writeText(text) : Promise.reject(new Error('no clipboard')))),
+  };
+  let shareTime = false;
+  let shareClear: ReturnType<typeof setTimeout> | null = null;
 
   /**
    * RVK-B (the module's doc): the keys held on the world's camera (by code: the letters, and the Shift arrows' look), the
@@ -383,7 +417,13 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
 
   let handle: ReplayStageHandle | null = null;
   let transport: Transport | null = null;
+  /**
+   * The private build's replay extra's control on the bar (`./extra`), while the bar is drawn and the stage offers it: the
+   * radio group (`group`, its segments by state) and the narrow cycle button (`cycle`, its badge) -- the sheet draws one.
+   */
+  let extraControl: { group: HTMLElement; segments: Map<string, HTMLButtonElement>; cycle: HTMLButtonElement; badge: HTMLElement } | null = null;
   let hud: ReplayHud | null = null;                        // RB-34
+  let roundCard: RoundCard | null = null;                  // LUI-18: the round summary card over the world
   let error: string | null = null;
   let locked = false;
   /** The viewer drawn, and what it was drawn for: a redraw for the same state keeps it (its focus, its keys, its bar). */
@@ -418,6 +458,8 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     transport = null;
     hud?.dispose();
     hud = null;
+    roundCard?.dispose();                                    // LUI-18
+    roundCard = null;
     off?.();
     off = null;
     handle?.dispose();
@@ -429,8 +471,10 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
   function loop(): void {
     if (disposed || !handle) return;
     handle.client.advance();
+    seekToStart();                                         // REPLAY-LINK-TIME: the link's start, once
     transport?.render();
     hud?.render();
+    roundCard?.render();                                   // LUI-18: shown from a round end to the next start
     handFocus();
     drawRoster();
     syncCameras();
@@ -438,10 +482,24 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     syncSteer();                                           // RVK-B: the held keys on the camera the strip shows now
     syncSurface();
     syncKeysButton();                                      // RVK polish: the Keys button where a keyboard may be
+    syncExtra();                                           // the private build's replay extra's control (`./extra`), as the stage holds it
     drawLamp();
     drawPartial();
     applyLayout();
     frame(() => { loop(); });
+  }
+
+  /**
+   * REPLAY-LINK-TIME (`ReplayViewerOptions.start`): the link's start, sought once -- on the first frame the client is open
+   * and not held -- then forgotten; the seek is the client's own, so the transport's toast says where it landed.
+   */
+  let startPending: ReplayStart | null = hasReplayStart(o.start) ? o.start! : null;
+  function seekToStart(): void {
+    const c = handle?.client;
+    if (startPending === null || !c || c.state !== 'open' || heldOf(c)) return;
+    const tick = replayStartTick(startPending, c.span(), c.segment?.header.tickHz ?? 1);
+    startPending = null;
+    if (tick !== null) c.seek(tick);
   }
 
   /**
@@ -654,6 +712,98 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     syncSteer();
   }
 
+  /** Whether the stage offers the private build's replay extra's state (`./extra`) and this tree holds the extra. */
+  const extraOffered = (): boolean => {
+    const s = handle?.spectator;
+    return REPLAY_EXTRA !== null && s?.extra !== undefined && s.setExtra !== undefined;
+  };
+
+  /** The private build's replay extra's state (`./extra`) set -- by a segment, the cycle button or its key -- then drawn. */
+  function chooseExtra(state: string): void {
+    const modes = handle?.spectator;
+    if (!extraOffered() || !modes?.setExtra) return;
+    modes.setExtra(state);
+    syncExtra();
+  }
+
+  /** The next state in the extra's cycle (`./extra` `nextExtraState`): the cycle button's press and its key's. */
+  function cycleExtra(): void {
+    const now = handle?.spectator?.extra?.();
+    if (REPLAY_EXTRA && now !== undefined) chooseExtra(nextExtraState(REPLAY_EXTRA, now));
+  }
+
+  /**
+   * The extra's control follows the stage's state, at a choice and each frame: the checked segment (`aria-checked`; every
+   * segment stays a Tab stop, the arrows staying the viewer's), the cycle button's tone, badge and name -- which the bar's
+   * sheet colours (`.cx-replay-seg`).
+   */
+  function syncExtra(): void {
+    if (!extraControl || !REPLAY_EXTRA) return;
+    const now = handle?.spectator?.extra?.() ?? '';
+    const state = REPLAY_EXTRA.states.find((s) => s.id === now) ?? REPLAY_EXTRA.states[0];
+    for (const [id, b] of extraControl.segments) {
+      const on = String(id === state?.id);
+      if (b.getAttribute('aria-checked') !== on) b.setAttribute('aria-checked', on);
+    }
+    const { cycle, badge } = extraControl;
+    const label = state ? `${REPLAY_EXTRA.label}: ${state.text}` : REPLAY_EXTRA.label;
+    if (cycle.getAttribute('aria-label') !== label) cycle.setAttribute('aria-label', label);
+    if (state && cycle.dataset['tone'] !== state.tone) cycle.dataset['tone'] = state.tone;
+    const letter = state?.badge ?? '';
+    if (badge.textContent !== letter) badge.textContent = letter;
+    if (badge.hidden !== (letter === '')) badge.hidden = letter === '';
+  }
+
+  /** The extra's icon (`ReplayExtra.icon`, the console's 24-unit outline), hidden from the reader. */
+  function extraIcon(x: ReplayExtra, cls: string): Element {
+    const t = doc.createElement('template');
+    t.innerHTML = `<svg class="cx-ico ${cls}" viewBox="0 0 24 24" aria-hidden="true">${x.icon}</svg>`;
+    return t.content.firstElementChild!;
+  }
+
+  /**
+   * The extra's control on the bar (`./transport` `tools`; a browser adaptation): A, a radio group -- the extra's icon,
+   * then one segment a state, its text, its tone -- and B, one cycling button with the icon and the state's one-letter
+   * badge, which the sheet draws in the group's place at the console's phone rule. Their key from the one table
+   * (`./viewerKeys` `rowOf`) in their title where keys reach the viewer. A mouse press leaves the focus where it was.
+   */
+  function extraTools(x: ReplayExtra): HTMLElement[] {
+    const row = rowOf({ kind: 'extra' });
+    const title = keys && row ? `${x.label} (${row.caps.join(' or ')})` : x.label;
+    const group = el('div', 'cx-replay-seg');
+    group.dataset['extra'] = '';
+    group.setAttribute('role', 'radiogroup');
+    group.setAttribute('aria-label', x.label);
+    if (keys && row) group.setAttribute('aria-keyshortcuts', row.shortcut);
+    group.title = title;
+    group.append(extraIcon(x, 'cx-replay-seg__icon'));
+    const segments = new Map<string, HTMLButtonElement>();
+    for (const s of x.states) {
+      const b = el('button', 'cx-replay-seg__opt', s.text);
+      b.type = 'button';
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', 'false');
+      b.dataset['extraState'] = s.id;
+      b.dataset['tone'] = s.tone;
+      b.addEventListener('mousedown', (e) => { e.preventDefault(); });
+      b.addEventListener('click', () => { chooseExtra(s.id); });
+      segments.set(s.id, b);
+      group.append(b);
+    }
+    const cycle = el('button', 'cx-replay-btn cx-replay-seg__cycle');
+    cycle.type = 'button';
+    cycle.dataset['extraCycle'] = '';
+    if (keys && row) cycle.setAttribute('aria-keyshortcuts', row.shortcut);
+    cycle.title = title;
+    const badge = el('span', 'cx-replay-seg__badge');
+    badge.setAttribute('aria-hidden', 'true');
+    cycle.append(extraIcon(x, 'cx-replay-seg__cycle-icon'), badge);
+    cycle.addEventListener('mousedown', (e) => { e.preventDefault(); });
+    cycle.addEventListener('click', () => { cycleExtra(); });
+    extraControl = { group, segments, cycle, badge };
+    return [group, cycle];
+  }
+
   /** RVK-B: the world surface not drawn on a coarse primary pointer (touch as before); drawn again when it is fine. */
   function syncSurface(): void {
     if (!surface) return;
@@ -747,6 +897,9 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     } else if (act.kind === 'press') {
       e.preventDefault();                                    // taken now; acted on at its release (the spectator's rule)
       if (modes.press && !e.repeat) pressDown.set(code, act.press);
+    } else if (act.kind === 'extra' && extraOffered()) {    // the extra's key (`./extra`): no state offered, no key taken
+      e.preventDefault();
+      if (!e.repeat) cycleExtra();                           // the next state, round to the first -- the OS repeat no press
     }
   }
 
@@ -914,6 +1067,63 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     }
   }
 
+  /** REPLAY-SHARE: seconds of the match clock where the viewer stands (`./transport` `clockText`'s), null while not open. */
+  const clockSeconds = (): number | null => {
+    const c = handle?.client;
+    if (!c || c.state !== 'open') return null;
+    const hz = c.segment?.header.tickHz ?? 1;
+    return Math.max(0, (c.serverTick() - c.span().start) / (hz > 0 ? hz : 1));
+  };
+
+  /**
+   * REPLAY-SHARE (`../../replay/shareLink` `REPLAY_SHARE_LINK_ADAPTATION`): Share copies the replay page's address -- the
+   * match with it when the entry names one -- and with Include time pressed, `t=` the match clock now; the line beside it
+   * says it was copied (the time is the link's, not repeated there), or, when the browser refuses the copy, holds the address selected to copy by hand. Both controls
+   * are buttons, so the console's D-pad walks them and Cross presses them (`../../console/adapters/replays` `WALKED`).
+   * Null: no Share (`ReplayViewerOptions.share` false, or an id the replay page would refuse).
+   */
+  const shareView = (): HTMLElement | null => {
+    if (!share || replayShareLink({ origin: share.origin, base: share.base, id: entry.id }) === null) return null;
+    const box = el('div', 'cx-replay__share');
+    box.dataset['shareBox'] = '';
+    const copyBtn = el('button', 'cx-replay__share-btn');
+    copyBtn.type = 'button';
+    copyBtn.dataset['share'] = '';
+    copyBtn.title = 'Copy a link to this replay';
+    copyBtn.append(ico('external'), el('span', 'cx-label', 'Share'));
+    const timeBtn = el('button', 'cx-replay__share-time', 'Include time');
+    timeBtn.type = 'button';
+    timeBtn.dataset['shareTime'] = '';
+    timeBtn.setAttribute('aria-pressed', String(shareTime));
+    timeBtn.title = 'Open the link at the time the replay is at now';
+    timeBtn.addEventListener('click', () => { shareTime = !shareTime; timeBtn.setAttribute('aria-pressed', String(shareTime)); });
+    const status = el('span', 'cx-replay__share-status');
+    status.dataset['shareStatus'] = '';
+    status.setAttribute('role', 'status');
+    copyBtn.addEventListener('click', () => {
+      const seconds = shareTime ? clockSeconds() : null;
+      const link = replayShareLink({ origin: share.origin, base: share.base, id: entry.id, matchId: entry.matchId ?? null, seconds });
+      if (link === null) return;
+      if (shareClear !== null) { clearTimeout(shareClear); shareClear = null; }
+      share.copy(link).then(() => {
+        status.replaceChildren('Link copied');
+        shareClear = setTimeout(() => { shareClear = null; status.replaceChildren(); }, SHARE_STATUS_MS);
+      }, () => {
+        // the browser refused the clipboard (no permission, not a secure page): the address to copy by hand
+        const field = el('input', 'cx-replay__share-field');
+        field.type = 'text';
+        field.readOnly = true;
+        field.value = link;
+        field.setAttribute('aria-label', 'Replay link');
+        status.replaceChildren(field);
+        field.focus({ preventScroll: true });
+        field.select();
+      });
+    });
+    box.append(copyBtn, timeBtn, status);
+    return box;
+  };
+
   /**
    * RV2-04: the screen head, the console's (`../../console/render/head.ts`' drawing): the crumb -- Back to Replays, the
    * viewer's one return control (LR.R19), then the page's name. RB-32 (the export's `D:248-274`): the map as the title,
@@ -945,7 +1155,7 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     crumb.append(backBtn, here);
     const line = el('div', 'cx-replay__titleline');
     const title = el('h2', 'cx-title');
-    const map = el('span', 'cx-replay__map', mapDisplayName(entry.map));   // MN-1 (OT.R113): the map's name, never its stem
+    const map = el('span', 'cx-replay__map', mapVariantLabel(entry.map, entry.variant));   // MN-1 (OT.R113): the map's name, never its stem; REPLAY-MAP-VARIANT: Day named
     map.dataset['field'] = 'map';
     title.append(map);
     line.append(title);
@@ -969,6 +1179,8 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
       part('rules', entry.rules), ' rules · ', part('players', `${n} ${n === 1 ? 'player' : 'players'}`));
     text.append(crumb, line, facts);
     head.append(text);
+    const shareBox = shareView();
+    if (shareBox) head.append(shareBox);                     // REPLAY-SHARE: Share and Include time, before the keys
     if (keys && keysList) head.append(keysList.el);         // RVK-B: the keys list, at the head's end
     if (entry.result) {
       // RB-32: the result's label over the big score (`D:265-273`), the whole said once by `resultWords`
@@ -1209,6 +1421,10 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
       ...(handle.spectator ? { spectator: handle.spectator } : {}),
       onToggle: () => { transport?.act('toggle'); },
     });
+    // LUI-18: the round summary card over the world and its HUD (`./roundCard`); its buttons are the viewer's, the pad's
+    // walk reaches them; no Match report until LUI-19 passes one
+    roundCard?.dispose();
+    roundCard = mountRoundCard(world, handle.client, { persona: () => (o.context.ticket() !== null ? o.context.name : null) });
     world.append(lamp);
     drawLamp();
     if (handle.spectator) world.append(cameraNote);          // PV-RVK: a refused camera's key says why
@@ -1233,14 +1449,23 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
     cameraShown = '';
     transport?.dispose();
     // Its keys and focus are the viewer's box's, as before (`host` = the box); its element sits in the mount point.
+    // the private build's replay extra's control (`./extra`) at the bar's end, when the stage offers its state
+    extraControl = null;
+    const tools = REPLAY_EXTRA && extraOffered() ? extraTools(REPLAY_EXTRA) : null;
     transport = mountTransport(wrap, handle.client, {
       reason: () => refusal, frame, circleBack: true, keys, onSeekNote: (at) => { hud?.note(at); },
+      // LUI-10: the persona the HUD reads, so the band marks the watcher kills and deaths (RB-33), not every mark faint
+      persona: () => (o.context.ticket() !== null ? o.context.name : null),
+      // LUI-17 (RB.R9): the seat the world follows, for the pad's L3 (the followed player's next kill)
+      followed: () => handle?.spectator?.followed?.() ?? null,
+      ...(tools ? { tools } : {}),
     });
     bar.append(transport.el);
     transport.render();
     hud.render();
     drawRoster();
     syncCameras();
+    syncExtra();
     return wrap;
   };
 
@@ -1304,6 +1529,7 @@ export function mountReplayViewer(host: HTMLElement, entry: ReplayEntry, o: Repl
       if (disposed) return;
       disposed = true;
       sayNote(null);                                         // PV-RVK F2: nothing said past the viewer
+      if (shareClear !== null) { clearTimeout(shareClear); shareClear = null; }   // REPLAY-SHARE: no line cleared past it
       closeStage();
       win.removeEventListener('blur', onWinBlur);            // RVK-B
       doc.removeEventListener('visibilitychange', onVisibility);

@@ -159,6 +159,30 @@ export const LISTBOX_REBUILD_CONTENT_PASS_READING = 'each content\'s +0x30 from 
  */
 export const LISTBOX_GET_CONTENTS_READING = 'each item serialised: a column item a sub-list, a text cell an int, a real or its string; an image cell nothing' as const;
 
+/**
+ * LISTBOX_ROW_TAP_ADAPTATION -- a browser adaptation for a pointer (a mouse or a touch); the PS2 had none, so nothing of
+ * the original stands behind it and the pad's and the keys' paths do not use it. A tap on a list (`MenuInput.tap`) finds
+ * the drawn row under the point (`rowAt`: the box the draw's highlight takes on that row, `FUN_00373850` D:L269968-269991,
+ * inside the list's image) and focuses that row (`focusRow`) before the pad's own CROSS, so the row clicked is the row
+ * confirmed -- before it the whole list image was one box and the CROSS fell on the row already focused (clicking a server
+ * in SELECT UNIVERSE joined the focused one).
+ *
+ * `focusRow` jumps straight to the row and fires only the landing row's events -- its FOCUS_ANIM, one SELECTION, the
+ * list's ONFOCUS bindings, as one step of `FUN_00374010` / `FUN_003742f0` (D:L270113-270306) fires them -- and none of
+ * the rows between: a pointer names one row, and stepping one row per tick would run every passed row's focus scripts
+ * (an info panel filled and refilled, a SELECTION cue per row) for rows the player never chose, and would take a tick
+ * per row before the CROSS. A list that drives a side panel from ONFOCUS sees one focus change, to the row clicked, as
+ * a pad player who stopped on that row would leave it.
+ *
+ * A disabled list (LATER 2217; `MenuInput`, `MENU_TOUCH_READING`'s "a disabled list's row"): the briefing room's GAMELIST
+ * is drawn disabled under JOIN GAME until that button's CROSS enables it, so a click on a game row fell on a disabled
+ * control and was lost, where a server's or a room's was taken. A tap on a drawn row of a disabled list whose entry
+ * control's CROSS script enables it is that entry's CROSS, then -- once the list is enabled and focused -- the row
+ * focused and CROSS as above: the pad's own two CROSSes, so every guard of the join (a full or a locked game, the rank,
+ * the password) is the scripts' as for Enter. The same gesture as a server or a room row: one click selects and confirms.
+ */
+export const LISTBOX_ROW_TAP_ADAPTATION = 'a tap on a drawn row focuses that row (its own focus events only), then the pad\'s CROSS' as const;
+
 const ON_ACTIVATE = DIALOG_EVENTS.ONACTIVATE!;
 const ON_SCROLL = DIALOG_EVENTS.ONSCROLL!;
 const ON_SCROLL_END = DIALOG_EVENTS.ONSCROLL_END!;
@@ -463,6 +487,63 @@ export class ListboxWidget implements Widget {
     this.focus += dir;
     this.focusOffset += dir * this.spec.spacing;
     const it = this.items[this.focus]!;
+    if (it.focus.animation !== null) host.animation(it.focus.animation, it.focus.argument);
+    host.sound('SELECTION');
+    for (const b of this.eventBindings(ON_FOCUS)) this.startByRule(host, b, it);
+    return true;
+  }
+
+  /**
+   * `LISTBOX_ROW_TAP_ADAPTATION`: the top of row `index`'s box with the list placed at frame y `y` -- the highlight's own
+   * sum (`draw`, D:L269968-269991) with the row's offset in the window (`index` x SPACING plus the drawn scroll) for the
+   * focus's, so on the focus row at rest it is the placed highlight's y; the rows before it add their rows past the first.
+   * While the view scrolls it follows the rows as drawn (the scroll), where the highlight jumps with the focus. Null for
+   * no such row.
+   */
+  rowTop(index: number, y: number): number | null {
+    if (!Number.isInteger(index) || index < 0 || index >= this.count) return null;
+    const s = this.spec, sp = s.spacing;
+    let extra = 0;
+    for (let i = 0; i < index; i++) extra += sp * (listboxItemRows(this.items[i]!) - 1);
+    const offset = fadd(f32(index * sp), this.scroll);
+    return toInt(fsub(fadd(fadd(offset, s.highlightOffset), fadd(y, s.topMargin)), fmul(sp, 0.75))) + extra;
+  }
+
+  /**
+   * `LISTBOX_ROW_TAP_ADAPTATION`: the row whose box (`rowTop`, the row's rows x SPACING tall, the list's width from int(x))
+   * holds the frame point (`px`, `py`), the list placed at (`x`, `y`), the point inside the list's image (the box a tap on
+   * the list already takes, `controlAt`); null off every row. A row the draw skips is no row: its pen out of the draw's
+   * window (`draw`'s test, D:L270031-270032 -- a row scrolled out above it), whose box a large TOP_MARGIN can still leave
+   * inside the image.
+   */
+  rowAt(px: number, py: number, x: number, y: number): number | null {
+    if (this.count === 0) return null;
+    const x0 = toInt(x);
+    if (!(px >= x0 && px < x0 + this.image.w && py >= y && py < y + this.image.h)) return null;
+    const sp = this.spec.spacing, penTop = toInt(fadd(y, this.spec.topMargin)), penLast = toInt(sp + fadd(y, this.image.h) + 10);
+    let rows = 0;
+    for (let i = 0; i < this.count; i++) {
+      const n = listboxItemRows(this.items[i]!);
+      const pen = toInt(fadd(fadd(rows, penTop), this.scroll));      // the draw's row pen, as `draw` makes it
+      rows += sp * n;
+      if (!(penTop - sp + 1 <= pen && pen <= penLast)) continue;     // not drawn
+      const top = this.rowTop(i, y);
+      if (top !== null && py >= top && py < top + sp * n) return i;
+    }
+    return null;
+  }
+
+  /**
+   * `LISTBOX_ROW_TAP_ADAPTATION`: the focus straight to row `index` -- the offset in the window from the top row (the tick
+   * scrolls to it, as after `SetFocusIndex`), then the landing row's events alone, as one pad step fires them (`move`):
+   * its FOCUS_ANIM, SELECTION, the list's ONFOCUS bindings by the argument rule. The rows between fire nothing (the
+   * constant's doc says why). False, and nothing, for the row already focused or no such row.
+   */
+  focusRow(index: number, host: WidgetHost): boolean {
+    if (!Number.isInteger(index) || index < 0 || index >= this.count || index === this.focus) return false;
+    this.focus = index;
+    this.focusOffset = (index - this.top) * this.spec.spacing;
+    const it = this.items[index]!;
     if (it.focus.animation !== null) host.animation(it.focus.animation, it.focus.argument);
     host.sound('SELECTION');
     for (const b of this.eventBindings(ON_FOCUS)) this.startByRule(host, b, it);

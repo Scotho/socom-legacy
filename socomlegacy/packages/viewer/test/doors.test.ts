@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import { simMapFromBytes } from '../src/simMap';
 import { DoorSet, pickDoor, type DoorSpec } from '../src/doors';
-import { groundGrid, Walker, TICK, BODY_RADIUS, type WalkInput } from '../src/mover';
+import { segmentHits } from '@s2u/scene';
+import { groundGrid, isCameraClassSurface, Walker, TICK, BODY_RADIUS, type WalkInput } from '../src/mover';
 
 /**
  * The doors (socomlegacy/docs/research/92-doors.md): the owner's play test of 2026-09-29 -- "opening doors: I can see the
@@ -174,9 +175,18 @@ describe.skipIf(!MP2)(`Frostfire's doors${MP2 ? '' : ` (${FIXTURES_ABSENT})`}`, 
     expect(pickDoor(doors, grid, [582.5, 157.4, 1135], [582.5, 157.4, 2135], [582.5, 142, 1135])).toBeNull();
     // Looking at it from past its range (60 units back): nothing.
     expect(pickDoor(doors, grid, [582.5, 157.4, 1178], [582.5, 157.4, 178], [582.5, 142, 1178])).toBeNull();
-    // hud.spec.ts's stand before wdoor_2: 20 short of its node, looking along +z.
+    // Before wdoor_2: 20 short of its node, looking along +z, 1 u onto the leaf (x 896.5: the slab's face alone at 20).
     const w2 = doors.specs.findIndex((d) => d.node === 'wdoor_2');
-    expect(pickDoor(doors, grid, [897.5, 115.4, 975], [897.5, 115.4, 1975], [897.5, 100, 975])).toBe(w2);
+    expect(pickDoor(doors, grid, [896.5, 115.4, 975], [896.5, 115.4, 1975], [896.5, 100, 975])).toBe(w2);
+    // hud.spec.ts's own stand, x 897.5, is the exact edge the slab's face shares with `warehouse/wintdi`'s: two kept front
+    // faces of two models at one distance. `FUN_005aa6e0` keeps the earlier of a tie in `FUN_002d2890`'s list
+    // (D:L464165-464166), whose node order (`FUN_002d4780`'s walk) is unread -- LIST-ORDER DEPENDENT, so no winner is
+    // pinned here; PC 1's r0004 capture flips door and wall at this spot with the camera's jiggle (hud.spec.ts, LATER
+    // 1246). Pinned: the tie itself (research 92 section 4).
+    const edge = segmentHits(grid, [897.5, 115.4, 975], [897.5, 115.4, 1975], isCameraClassSurface)
+      .filter((h) => h.t * 1000 <= 20.5 && (h.poly.cameratype & 3) !== 1);
+    expect(edge.map((h) => h.owner.path).sort()).toEqual(['worldmodel/warehouse/wintdi', 'worldmodel/wdoor_2/door1=door1/door_slab']);
+    expect(edge[0]!.t).toBe(edge[1]!.t);
     // Open, the doorway is empty: looking through it picks nothing; looking at the swung leaf picks it (e2e's pose).
     const opened = new DoorSet(doors.specs, map!.ground);
     opened.use(i);

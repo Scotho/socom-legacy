@@ -7,7 +7,7 @@ import {
   Button, encodeCommands, EYE_HEIGHT, groundGrid, packGround, PROTOCOL_VERSION, TICK_HZ, type ClientEvent, type Command, type MapMeta,
   type ServerEvent, type SimKits, type SimMap,
 } from '../../viewer/src/sim';
-import { JOIN_STATE_VERSION, type JoinWire } from '../../viewer/src/net/protocol';
+import { JOIN_STATE_VERSION, type JoinWire, type Team } from '../../viewer/src/net/protocol';
 import { DEPARTED_OWNER_FF_READING, Room, type Conn } from '../src/room';
 import { JOIN_ORPHAN_OWNER, PROJECTILE_ID_READING, SMOKE_PHASE_ON_WIRE_READING } from '../src/joinState';
 
@@ -101,9 +101,10 @@ function setup(opts: Partial<ConstructorParameters<typeof Room>[2]> = {}) {
   let now = 0, seed = 1;
   const random = (): number => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const room = new Room(world(), null, { now: () => now, random, launchCountdownS: 0, ...opts }, null, kits());
-  const join = (id: number, watch = false): Client => {
+  // `side`: a forced side, only where given (the original's seating under JOIN_TIE_SIDE_ADAPTATION).
+  const join = (id: number, watch = false, side?: Team): Client => {
     const c = new Client();
-    room.hello(id, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${id}`, map: 'MP99', ...(watch ? { watch: true } : {}) }, `10.0.0.${id}`);
+    room.hello(id, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${id}`, map: 'MP99', ...(watch ? { watch: true } : {}) }, `10.0.0.${id}`, side ? { side } : {});
     return c;
   };
   const step = (n = 1): void => { for (let i = 0; i < n; i++) { now += 1000 / TICK_HZ; room.step(); } };
@@ -177,7 +178,7 @@ describe('PF-28: the join envelope, one versioned member of the welcome (ruling 
     const told = s.a.of('grenade');
     expect(told.map((g) => g.kind)).toEqual(['Claymore', 'C4']);
     s.run(0.5);                                                   // C4's Timer1 (6 s) running
-    const joiner = s.join(3);                                     // a player: the Terrorists' (the join rule), a claymore in his kit
+    const joiner = s.join(3);                                     // a player at 1/1: the Terrorists' (placeJoiner's tie), a claymore in his kit
     void joiner;
     const w = s.envelope();
     const byKind = new Map(w.projectiles.map((p) => [p.kind, p]));
@@ -263,7 +264,9 @@ describe('PF-28: the join envelope, one versioned member of the welcome (ruling 
     c.drop(1, 'M67');
     c.run(4);
     expect(c.room.player(1)!.alive).toBe(false);
-    const ghost = c.join(3);
+    // A SEAL, as the original's tie seats him (forced: the port's tie goes to the Terrorists, JOIN_TIE_SIDE_ADAPTATION) --
+    // round 2's "the SEALs leave" below is 2 and 3.
+    const ghost = c.join(3, false, 'seal');
     expect(ghost.of('welcome')[0]!.ghost).toBe(true);
     const w = c.envelope();
     expect(w.corpses.map((k) => k.id)).toEqual([1]);

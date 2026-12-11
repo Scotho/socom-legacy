@@ -38,9 +38,11 @@ import { washFog } from './trueColourScale';
  * Three's own range fog is a *smoothstep* between near and far, which is not the GS's linear ramp, so
  * the fog is a node of its own on `scene.fogNode`: the ramp above, in view depth, with the band.
  *
- * `FOGCOL` is not written by any EE instruction: it sits in a static 16-qword GS-state packet at
- * guest `0x003E0880` (value word at `0x003E08B0`) that the flip DMAs every frame, and the level
- * loader patches that qword per map. The ELF default in the slot is `0x00646464`.
+ * `FOGCOL` (GS register `0x3d`) is sent each frame by `CPipe::RenderWorld` (r4 `FUN_00357370`): the camera's
+ * stored colour `+0xd0..+0xd8` x 255 through `FUN_003d3210(0x3d, ...)` (D4:L257936-257944; its packet
+ * D4:L330845-330861), and the same words to the frame's clear colour (D4:L257945; `../matchCore` `liftFog`).
+ * A static 16-qword GS-state packet at guest `0x003E0880` also holds a FOGCOL slot (value word at
+ * `0x003E08B0`), whose ELF default is `0x00646464` (`ELF_DEFAULT_FOGCOL`: the page's colour before any load).
  *
  * **Departures from the hardware.** `far == near` divides by zero on the hardware path too, and the
  * game's own note records the NaN; a zero or inverted span is refused here rather than propagated.

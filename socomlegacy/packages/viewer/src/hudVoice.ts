@@ -142,6 +142,19 @@ export function channelIcon(channel: number | null): string | null {
   return base === null ? null : VOICE_CHANNEL_ICONS[base] ?? null;
 }
 
+/**
+ * REPLAY-VOICE-ICON (**a browser adaptation**, the replay viewer only; the replay viewer has no original): the channel
+ * the replay viewer's voice element shows the ICON of. A recording holds no voice -- `voiceFloor` is a transient event
+ * (`./replay/fold`), so the room's channel word (`./voice/voiceClient`'s `voiceFloor` handling) never arrives and the
+ * channel stays null, `channelIcon(null)` none, the icon hidden between the two alive counts. 0 is the base TEAM channel
+ * a living player's page shows (`@s2u/match` `voiceFloor.ts` `VOICE_CHANNEL_MAP_READING`, "0 TEAM", research 170 C1;
+ * `channelOf` keeps base 0 for a living SEAL, and a Terrorist's 4 reads as base 0 here, `voiceBase`): `channelIcon(0)` is
+ * `action_tune_team.tif`. The owner's words of 2026-12-06, verbatim: "the replay screen is missing the icon that shows
+ * bottom right abov ehealth bar with the dead and alive count. make sure that shows." It changes nothing a live match
+ * draws: only the replay hands it (`VoiceHudSources.replayChannel`), and only the view's icon reads it.
+ */
+export const REPLAY_VOICE_CHANNEL_ADAPTATION = 0;
+
 /** The number's text (`FUN_00238ac0` D:L85707-85715): `"%d"` (S:0x3e6750) in 0..99, else `"?"` (S:0x3e6758). */
 export function voiceCountText(n: number): string {
   return n < 0 || n > 99 ? '?' : String(n);
@@ -366,6 +379,8 @@ export interface VoiceHudSources {
   /** A member's body (x, y, z), or null; and the page's own. */
   at(id: number): readonly number[] | null;
   own: readonly number[] | null;
+  /** The replay viewer's stand-in channel for the ICON only (`REPLAY_VOICE_CHANNEL_ADAPTATION`); absent on every live page. */
+  replayChannel?: number;
 }
 
 /**
@@ -384,6 +399,9 @@ export function voiceHudFrame(el: HudVoiceElement, now: number, s: VoiceHudSourc
     clanOf: (id) => s.clanOf?.(id) || (s.rows.find((r) => r.id === id)?.clan ?? ''),   // AD-13: the told tag, then the row's
     playing: s.voice.playing ?? null, suspended: s.voice.suspended === true,
   });
+  // REPLAY-VOICE-ICON (`REPLAY_VOICE_CHANNEL_ADAPTATION`, a browser adaptation): the replay's stand-in sets the icon alone,
+  // after the tick -- the tick, the member count, the line and the talk icon all read the real channel, and nothing is kept.
+  if (view.icon === null && s.voice.channel === null && s.replayChannel !== undefined) view.icon = channelIcon(s.replayChannel);
   view.count = voiceCountText(alive.seal);
   view.right = voiceCountText(alive.terrorist);
   // VOICE-LATE (B): the mark at the talker heard (`heardTalker`), the floor's holder while none plays.

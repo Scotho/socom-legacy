@@ -425,6 +425,14 @@ const SATCHEL = 'Satchel';
 /** The effect the detonation plays at the bomb (`FUN_002c1c30` D:L163920). */
 export const BLAST_EFFECT = 'base_explosion1';
 
+/**
+ * FUSE-MONOTONE (a browser adaptation, the port's own display rule; `BombPage.defuseTimer`): the largest backward step
+ * of the page's fuse ESTIMATE, in seconds, held rather than drawn. 0.1 s: above the measured flick (0.001-0.004 s on a
+ * local link) and snapshot jitter (tens of ms; the unit test's 0-60 ms late snapshots), above one room tick (1/60 s), and
+ * below a real correction after a room stall (hundreds of ms or seconds), which is shown at once. Not a game value.
+ */
+export const FUSE_HOLD_MAX_S_ADAPTATION = 0.1;
+
 /** Where the room's events come from (`NetClient.on`). */
 export interface BombEvents { on(listener: (ev: ServerEvent) => void): () => void }
 
@@ -456,6 +464,24 @@ export class BombPage {
   private plantClip: number | null = null;
   /** PLANT-AIM: the pick last named to the room (`aimed`) and the room tick it was named on; null for none. */
   private aimSent: { path: string; point: readonly number[]; tick: number } | null = null;
+  /**
+   * FUSE-MONOTONE -- a browser adaptation, the port's own display rule: the plant (its `detonateTick`) whose fuse
+   * `defuseTimer` last handed out, or null, and the estimate behind the figure it handed out (`fuseShown`, seconds,
+   * UNCLAMPED: below 0 once the estimate passes the fuse tick; the step back is measured on it, and only the figure
+   * handed out is clamped to 0, so an early 0 is never latched by a correction it would have hidden). The page shows an
+   * ESTIMATE of the room's exact fuse (the room detonates at its own tick, `match/src/bomb.ts`): the room's tick as the
+   * page reckons it from the newest snapshot (`NetClient.serverTick`), re-estimated at each arrival, so a late snapshot
+   * steps it back a few ms and the floored fuse read 27, 26, 27, 26 for a frame each (measured on a local link: 26.9994
+   * then 27.0029). This only stops that estimate's SMALL backward steps from being drawn: under one plant a fresh figure
+   * above the one handed out by at most `FUSE_HOLD_MAX_S_ADAPTATION` is held at it; one above by more is a real
+   * correction (a room stall the estimate ran ahead of, an early 0) and is shown at once, as before this rule, and counted
+   * on from. Reset by a new plant (another `detonateTick`), the bomb leaving the planted state (defused, detonated, the
+   * round's reset: `event`, `defuseTimer`) and every welcome (a join, a reconnect, a replay's seek or step back,
+   * `ReplayClient.seekTo`: the replay's clock may move back, so its figure rises with it). Nothing on the wire, the room
+   * or the round clock changes; `serverTick` is untouched.
+   */
+  private fuseAt: number | null = null;
+  private fuseShown = 0;
 
   constructor(events: BombEvents, private readonly deps: BombPageDeps, private readonly view: BombPageView = {}) {
     this.off = events.on((ev) => this.event(ev));
@@ -543,11 +569,20 @@ export class BombPage {
     return null;
   }
 
-  /** Seconds left on the fuse ("MP DEFUSE BOMB"), from the room's `detonateTick` against its tick now; null unless planted. */
+  /**
+   * Seconds left on the fuse ("MP DEFUSE BOMB"), from the room's `detonateTick` against its tick now; null unless planted.
+   * FUSE-MONOTONE: a small backward step of the estimate under the same plant held at the figure last handed out
+   * (`fuseAt`, `fuseShown`, `FUSE_HOLD_MAX_S_ADAPTATION`).
+   */
   defuseTimer(): number | null {
     const b = this.bomb;
-    if (!b || b.state !== BOMB_STATE.planted || b.detonateTick === null) return null;
-    return Math.max(0, (b.detonateTick - this.deps.serverTick()) / TICK_HZ);
+    if (!b || b.state !== BOMB_STATE.planted || b.detonateTick === null) { this.fuseAt = null; return null; }
+    // unclamped (it may be negative: the estimate past the fuse tick), so the step back is measured on the estimate itself
+    const fresh = (b.detonateTick - this.deps.serverTick()) / TICK_HZ;
+    const hold = this.fuseAt === b.detonateTick && fresh - this.fuseShown <= FUSE_HOLD_MAX_S_ADAPTATION;
+    this.fuseShown = hold ? Math.min(this.fuseShown, fresh) : fresh;
+    this.fuseAt = b.detonateTick;
+    return Math.max(0, this.fuseShown);                     // clamped to 0 only as handed out
   }
 
   /**
@@ -641,7 +676,8 @@ export class BombPage {
     const was = this.bomb;
     if (ev.type === 'welcome') {
       this.bomb = ev.objective ?? null;
-      this.aimSent = null;                                              // PLANT-AIM: a new room holds no pick of this page's
+      this.fuseAt = null;                                               // FUSE-MONOTONE: a join or a replay seek starts afresh
+      this.aimSent = null;                                            // PLANT-AIM: a new room holds no pick of this page's
       // ONL-18b (web research 221; XR-06's join reading retired): the room's own state, the welcome's
       // `phase` -- live in `play` and, since LATER 145 (`DECIDED_HOLD_BOMB_READING`), in a decided hold -- and not decided
       // by the bomb. From a server before `phase`: a round begun (`startTick`), not waiting for its sides nor counting
@@ -657,6 +693,7 @@ export class BombPage {
     } else if (ev.type === 'bomb') {
       const { type: _type, ...wire } = ev;
       this.bomb = wire;
+      if (wire.state !== BOMB_STATE.planted) this.fuseAt = null;        // FUSE-MONOTONE: off the planted state, cleared
       this.view.valve?.('mp_bomb', wire.state);
       this.draw(was, wire);
       this.pulse(was, wire);

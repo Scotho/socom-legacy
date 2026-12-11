@@ -123,14 +123,14 @@ test('pick, extract, reload, start from storage with no chooser, then delete the
   await walkRailTo(page, 'Settings', async (dir) => { await page.keyboard.press(dir < 0 ? 'ArrowLeft' : 'ArrowRight'); });   // LR.R2: Settings is left of Home, found by label
   await expect(page.locator('#stage .cx-cat.is-current .cx-cat__label')).toHaveText('Settings');
   // By the pad's grammar, as the console is driven (at 1280x720 a mouse cannot reach a row the legend lies over): the
-  // focus walked down to App (LR-5: the kept disc's row is Settings > App; the list is System Settings, App, Theme (LR-13),
-  // found by name), then Cross (Enter), then down the App tab's rows to "Remove downloaded content", then Cross.
+  // focus walked down to System (found by name; LUI-2, LUI.R7: the Settings list names each tab), then Cross (Enter) on
+  // it, then down its rows to "Remove downloaded content", then Cross.
   const focused = async (): Promise<string> => ((await page.locator('#stage .cx-item.is-focused .cx-item__title').textContent().catch(() => '')) ?? '').trim();   // the text as written (the CSS upper-cases what it draws)
-  for (let i = 0; i < 10 && (await focused()) !== 'Launcher'; i++) await page.keyboard.press('ArrowDown');
-  expect(await focused()).toBe('Launcher');
+  for (let i = 0; i < 10 && (await focused()) !== 'System'; i++) await page.keyboard.press('ArrowDown');
+  expect(await focused()).toBe('System');
   await page.keyboard.press('Enter');
-  await page.locator('#stage .cx-tab[data-cat="app"]').click();
-  await expect(page.locator('#stage .cx-title')).toHaveText('App');
+  await expect(page.locator('#stage .cx-tab[data-cat="system"]')).toHaveClass(/is-current/);
+  await expect(page.locator('#stage .cx-title')).toHaveText('System');
   const focusedRow = async (): Promise<string> => ((await page.locator('#stage [data-key="options"] .cx-r.is-focused .cx-r__label').first().textContent().catch(() => '')) ?? '').trim();
   for (let i = 0; i < 12 && (await focusedRow()) !== 'Remove downloaded content'; i++) await page.keyboard.press('ArrowDown');
   expect(await focusedRow()).toBe('Remove downloaded content');
@@ -161,25 +161,33 @@ test('the popover with motion and under reduced motion, its frames at 1280x720 a
   await open(page);
   await page.setInputFiles('#disc-page-file', ISO);
   await expect(popover(page)).toHaveClass(/is-copy/, { timeout: 120_000 });
+  // R813 (4) / R826 (2): everything before Circle is quick, because the copy must still be RUNNING when Circle is pressed.
+  // The copy takes 7.7 s on a desktop and 14-20 s on a box. Once done, the popover shows EXTRACTED and closes itself
+  // (EXTRACT_DONE_HOLD_MS_ADAPTATION, discStart.ts), and Circle on a done popover does nothing. The three screenshots
+  // taken here before (SwiftShader: one alone has run to its 15 s timeout) let the copy finish first, so the wait for
+  // is-error found no popover: red 2 of 3 alone at 2238d0f536. The screenshots are now taken of the PAUSED popover.
   // With motion: the disc turns and the file chips stream along the lane while a file is copied (part I).
   expect(await page.locator('#overlay .cx-extract__disc').evaluate((el) => getComputedStyle(el).animationName)).not.toBe('none');
   expect(await page.locator('#overlay .cx-extract__chip').first().evaluate((el) => getComputedStyle(el).display)).toBe('block');
-  await page.screenshot({ path: test.info().outputPath('extract-motion-1280x720.png') });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   // Reduced motion: the disc stands still and the chips are not drawn (`shared/ds/components.css`, part I).
   expect(await page.locator('#overlay .cx-extract__disc').evaluate((el) => getComputedStyle(el).animationName)).toBe('none');
   expect(await page.locator('#overlay .cx-extract__chip').first().evaluate((el) => getComputedStyle(el).display)).toBe('none');
-  await page.screenshot({ path: test.info().outputPath('extract-1280x720.png') });
   await page.setViewportSize({ width: 412, height: 915 });
   await page.waitForTimeout(300);
-  await fits(page);
-  await page.screenshot({ path: test.info().outputPath('extract-412x915.png') });
+  await fits(page);                                                     // the copying popover at a phone's width
+  // Still running (copying or verifying: Circle cancels in both, extract.ts extractPress), or the copy outran these
+  // checks: a clear red here, never the 60 s wait for a popover that is gone.
+  await expect(popover(page), 'the copy is still running when Circle is pressed').toHaveClass(/\bis-(copy|verify)\b/, { timeout: 1_000 });
   // Circle cancels: what is done is kept; Resume and Close are offered, without unlocking disc fallback.
   await page.keyboard.press('Escape');
   await expect(popover(page)).toHaveClass(/is-error/, { timeout: 60_000 });
   await expect(page.locator('#overlay .cx-dialog__title')).toHaveText('EXTRACTION PAUSED');
   await fits(page);
   await page.screenshot({ path: test.info().outputPath('extract-paused-412x915.png') });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: test.info().outputPath('extract-paused-1280x720.png') });
   await page.locator('#overlay [data-act="extract"][data-i="1"]').click();
   await expect(popover(page)).toHaveCount(0);
 });

@@ -40,8 +40,20 @@ describe('variantGameName (DAY-NAME)', () => {
 
   it("the match's and the test room's game lines name the variant; the mode lookup keeps the parent's name", () => {
     const match = readFileSync(resolve(src, 'matchMount.ts'), 'utf8');
-    expect(match).toContain("hud.setGame(variantGameName(m.name, m.archive, o.handOff?.welcome?.variant), o.gameMode ?? rankOf(m.name)?.mode ?? '');");
+    // DGR A2 (OT.R137): the mode word is the room's played type's (`roomModeName`): SUPPRESSION in a respawn Desert Glory room
+    expect(match).toContain("hud.setGame(variantGameName(m.name, m.archive, o.handOff?.welcome?.variant), o.gameMode ?? roomModeName(rankOf(m.name)?.mode ?? '', o.handOff?.welcome?.gameType));");
     const room = readFileSync(resolve(src, 'main.ts'), 'utf8');
+    // D1 (the re-read of 73022173e5): at the map's load `net` is the previous load's client, so the line is the map's own
+    // mode; the welcome's type is drawn at the loading release alone (below)
     expect(room).toContain("hud.setGame(variantGameName(map.name, map.archive, variantOf(map)?.split(' ')[1]), rankOf(map.name)?.mode ?? '');");
+    expect(room).not.toContain("roomModeName(rankOf(map.name)?.mode ?? '', net?.gameType())");
+  });
+
+  it("DGR A2 (OT.R137), the review's F4: a caption drawn before the welcome is drawn again from the welcome's type", () => {
+    const match = readFileSync(resolve(src, 'matchMount.ts'), 'utf8');
+    expect(match).toContain("roomModeName(rankOf(map.name)?.mode ?? '', welcome.gameType)");
+    const room = readFileSync(resolve(src, 'main.ts'), 'utf8');
+    expect(room).toContain("roomModeName(rankOf(loaded.name)?.mode ?? '', net.gameType())");
+    expect(room).toMatch(/import \{[^}]*\broomModeName\b[^}]*\} from '\.\/hudLayout'/);
   });
 });

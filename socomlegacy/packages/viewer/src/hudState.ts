@@ -35,10 +35,10 @@ import {
 } from './botPresentation';
 import {
   TEXT_LINE_LAYOUT, windowLines, MESSAGE_SCALE, capLines, ACTION_COLOURS, ACTION_PULSE_RATE,
-  ACTION_PROMPT_COLOUR, MAP_ACTION_PROMPTS, ACTION_ICON_FADE, actionCaptionOf, HOLD_BAR_FADE, SPAWN_FADE,
+  ACTION_PROMPT_COLOUR, MAP_ACTION_PROMPTS, ACTION_ICON_FADE, actionCaptionOf, HOLD_BAR_FADE, TIMER_BAR_FADE, SPAWN_FADE,
   STANCE_FADE, ROUND_START, DEFAULT_ROUND, roundStartAt, messageAlpha, OBJECTIVE_MARK_PULSE_READING,
   gameCaption, SCOREBOARD_HIDES, ROUND_SCREEN_HIDES, DEFAULT_MODEL, DEAD_HELP_GHOST_CLOCK_READING, helpAlpha,
-  hudLayout, hudPass, boardLayout, SMALL_MESSAGES, SMALL_MESSAGE_WRAP_WIDTH,
+  hudLayout, hudPass, boardLayout, boardFit, SMALL_MESSAGES, SMALL_MESSAGE_WRAP_WIDTH,
 } from './hudLayout';
 import type {
   FireMode, ActionPrompt, ClimbPrompt, HudStance, BannerLine, ActionEntry,
@@ -147,6 +147,8 @@ export abstract class HudState {
   protected lineText = '';
   protected lineBox = 0;
   protected lineInk = 0;
+  /** CHAT-OPEN-VISIBLE (`./roundTextLine` `ROUND_CHAT_BOUND_OPENERS_ADAPTATION`, OT.R192): the page line is open, text or not. */
+  protected lineOpen = false;
   protected starts = 0;
   /**
    * PAR-94c (issue #262): a round has started on this HUD since its map's init (`startRound`, or the test hook's
@@ -160,9 +162,12 @@ export abstract class HudState {
 
   /**
    * KEYBOARD-WHISPER (`./roundTextLine`): the round's text line now (the line's set text, its vtable +0x70); `step` fades
-   * it in while it holds text and out once it is empty (`TEXT_LINE_LAYOUT`).
+   * it in while it holds text and out once it is empty (`TEXT_LINE_LAYOUT`). `open` (CHAT-OPEN-VISIBLE, a browser adaptation
+   * under `ROUND_CHAT_BOUND_OPENERS_ADAPTATION`, OT.R192): the page line is open -- `step` fades the box in while it is open
+   * as well, empty or not, so a line opened empty shows at once; the original line has no open state (its box shows only
+   * while it holds text), and a line that never opens (touch, the Xbox class, absent) is drawn as the original draws it.
    */
-  setTextLine(text: string): void { this.lineText = text; }
+  setTextLine(text: string, open = false): void { this.lineText = text; this.lineOpen = open; }
   /** OT.R82: the page's touch controls over the picture (`./hudMessagePanel` `touchKeepClear`), the message panel kept off them. */
   setKeepClear(clear: readonly KeepClear[]): void { this.model.keepClear = clear; }
   /** KEYBOARD-WHISPER: the text line's text now (the line's own, `./roundTextLine`, reads it here). */
@@ -282,6 +287,7 @@ export abstract class HudState {
    */
   startRound(round: RoundInfo): void {
     this.model.c4FuseBar = null;
+    this.model.timerBar = null;                          // ESCORT-TIMER-BAR: `HideTimer` (0x213610, from `CHUD::ReInit_Init`): gone at once
     this.catchUp();                                      // LATER 1040: the round starts now, not at the last drawn frame
     if (this.roundBegun && round.round <= this.lastRound) { this.sinceOn = 0; this.fadeFrom = 0; }
     this.lastRound = round.round;
@@ -292,6 +298,7 @@ export abstract class HudState {
     // KEYBOARD-WHISPER: `FUN_001fb420` clears the text line (`FUN_002ca0b0(0x437540)` D:L57631: the text set to none,
     // +0xa0 and +0x13c zeroed and the box's alpha set, D:L169276-169286) -- gone at once, no fade out.
     this.lineText = ''; this.lineBox = 0; this.lineInk = 0; this.model.textLine = null;
+    this.lineOpen = false;                               // CHAT-OPEN-VISIBLE: a round start closes the page line too (`RoundTextLine`)
     // NU-9 (c): the round's reset clears the eight tags' texts (`FUN_002271d0` D:L77486-77501) and its start hides the two
     // sprites (`FUN_00227240` D:L77506-77519), back to back online (D:L149757-149758); the next frame's tags come anew.
     this.model.teamTags = null;
@@ -482,6 +489,10 @@ export abstract class HudState {
     this.model.teamTags = view ? {
       points: view.points.map((p) => ({ ...p })), holder: view.holder, self: view.self, ...(view.scale === undefined ? {} : { scale: view.scale }),
       ...(view.atHead ? { atHead: true } : {}),   // NAME-TAGS-AT-HEAD: the Modern look's mark
+      // a browser adaptation's own cap and cover rule (`TeamTagsView.max`, `dimCovered`); the teammates' views carry neither
+      ...(view.max === undefined ? {} : { max: view.max }), ...(view.dimCovered === false ? { dimCovered: false } : {}),
+      // the replay Names tags' own switch (`TeamTagsView.ownSwitch`; the owner, 2026-12-08): shown without TEAMMATE NAMES
+      ...(view.ownSwitch === true ? { ownSwitch: true } : {}),
     } : null;
   }
   /**
@@ -519,6 +530,18 @@ export abstract class HudState {
     if (fill !== null) this.model.holdBar = { fill };
     else if (this.model.holdBar && this.model.holdBar.fade === undefined) {
       this.model.holdBar = { fill: this.model.holdBar.fill, fade: HOLD_BAR_FADE.from };
+    }
+  }
+
+  /**
+   * ESCORT-TIMER-BAR: the HUD's timer bar (`./netPage`, once a frame): the fill's share while its timer runs
+   * (`timerBarFill`), drawn live; null when none, and a bar drawn live starts its fade from the fill's alpha
+   * (`TIMER_BAR_FADE`, run by `step`), as `TimerProgressTick` (0x213680) does once the timer is let go.
+   */
+  setTimerBar(fill: number | null): void {
+    if (fill !== null) this.model.timerBar = { fill };
+    else if (this.model.timerBar && this.model.timerBar.fade === undefined) {
+      this.model.timerBar = { fill: this.model.timerBar.fill, fade: TIMER_BAR_FADE.from };
     }
   }
   setRange(metres: number | null): void { this.model.range = metres; }
@@ -735,7 +758,8 @@ export abstract class HudState {
       if (this.messageLeft <= 0) this.model.message = null;
     }
     // KEYBOARD-WHISPER: the text line's fade (`FUN_002c9e90` D:L169201-169254), on the clamped `dt` as the other animations.
-    const TL = TEXT_LINE_LAYOUT, has = this.lineText.length > 0;
+    // CHAT-OPEN-VISIBLE (OT.R192, a browser adaptation): an open page line counts as one holding text.
+    const TL = TEXT_LINE_LAYOUT, has = this.lineText.length > 0 || this.lineOpen;
     this.lineBox = has ? Math.min(TL.boxAlpha, this.lineBox + dt * TL.boxRate) : Math.max(0, this.lineBox - dt * TL.boxRate);
     this.lineInk = has ? Math.min(TL.inkAlpha, this.lineInk + dt * TL.inkRate) : Math.max(0, this.lineInk - dt * TL.inkRate);
     this.model.textLine = has || this.lineBox > 0 || this.lineInk > 0 ? { text: this.lineText, box: this.lineBox, ink: this.lineInk } : null;
@@ -745,10 +769,26 @@ export abstract class HudState {
       const fade = bar.fade - HOLD_BAR_FADE.perSecond * dt;
       this.model.holdBar = fade < 0 ? null : { fill: bar.fill, fade };
     }
+    // ESCORT-TIMER-BAR: the timer bar's fade (`TIMER_BAR_FADE`): both widgets off once its alpha goes under 0.
+    const timer = this.model.timerBar;
+    if (timer && timer.fade !== undefined) {
+      const fade = timer.fade - TIMER_BAR_FADE.perSecond * dt;
+      this.model.timerBar = fade < 0 ? null : { fill: timer.fill, fade };
+    }
   }
 
   /** The scoreboard's quads and shapes on the last frame's size. */
   protected board(): ReturnType<typeof scoreboardLayout> { return boardLayout(this.frame, this.model, this.sizes(), this.presentation); }
+  /**
+   * DAMAGE_BOARD_HOVER_ADAPTATION (LATER 1914; a browser adaptation, the owner's ask via R239): the last frame's size, the
+   * pointer on it (`setPointer`; null with none) and the board's place on it (`boardFit`, the one `board()` draws at),
+   * copies -- the damage seat's hover (`./damagePanel` `DamagePanelHud.boardPointer`) reads the row under the pointer.
+   */
+  boardPointer(): { frame: { width: number; height: number }; pointer: { x: number; y: number } | null; lift: number; scale: number; widened: boolean } {
+    const p = this.model.pointer;
+    // widened: the band is drawn wider only with the room's rows (the ping hover's place; both reviews' finding)
+    return { frame: { ...this.frame }, pointer: p ? { x: p.x, y: p.y } : null, ...boardFit(this.frame, this.model, this.sizes(), this.presentation), widened: !!this.model.scoreRows.rows };
+  }
 
   /** ONL-18c: the HUD's textures, materials and buffers freed (the front end's match lets its HUD go at the match's end). */
   dispose(): void { this.clear(); }

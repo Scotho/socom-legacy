@@ -221,7 +221,13 @@ commits; walk mode is not this workstream's.
 - **The player's shadow, as the engine draws it** (`e048bc6f`). Only the local player casts one: `FUN_00599f00` (the
   character spawn) sets the node's `+0xa1` bit 5 when the shadows are on and the world has no render map yet, and
   `CWorld::AddChild` (`FUN_0031f240`) gives that child a `CRenderMap` (`FUN_0031a9a0`) -- grenades, claymores and other
-  SEALs never get one. Each frame `FUN_0031a180` puts the map's camera at the actor's bounds centre looking down the
+  SEALs never get one. The spawn also builds the map itself, directly (re-read 2026-12-08, LATER 2271's review): under
+  the same gate (`DAT_003df138` on, the body's controller answering its `+0x2c` slot, the world's `+0x56c` count 0) it
+  sets the bit and calls `FUN_0031fac0` (D:L455857-455864), which allocates the 0x2e0-byte map, constructs it with
+  `FUN_0031a9a0` on the world's next `ShadowX` target and appends it to the world's list at `+0x568`
+  (D:L221007-221014). "The local player" is this note's reading of that controller check: the `+0x2c` slot answers 1
+  for the human controller's table and 0 for the AI's (research 450 §1, the slot table), and the `+0x56c == 0` gate
+  lets the first such body alone take a map -- a reading, not measured running. Each frame `FUN_0031a180` puts the map's camera at the actor's bounds centre looking down the
   root's `ShadowVector`, far 1.5x the largest side, and fits an orthographic frustum to the eight corners with a
   texel's margin -- with `DAT_0045c348` clear a square one, both axes scaled by the largest of the three projected
   extents (D:L217932-217942), and only with it set X and Y apart -- and then not from the projected corners but from

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DIALOG_EVENTS } from '../../src/dialog';
-import { UiVarManager } from '../../src/uiVars';
+import { UiVarManager, type UiVarValue } from '../../src/uiVars';
 import { ValveStore, VALVE_TYPE } from '../../src/valves';
 import { conditionTokens, type ZAnimRtSet, type ZAnimUiCommand } from '../../src/zanimRuntime';
 import {
@@ -52,8 +52,59 @@ describe('missionlist.rdr and the PLAY LIST\'s rows (FUN_002c9540, FUN_00274940)
       { number: 53, name: 'FOXHUNT', type: 3, multiplayer: true },
     ]);
     expect(m.filter((x) => (FIRST_RELEASE_MAPS as readonly number[]).includes(x.number)).map((x) => x.name)).toEqual([
-      'VIGILANCE', 'SHADOW FALLS', 'FISH HOOK', 'CROSSROADS', 'BLIZZARD', 'FROSTFIRE', 'ABANDONED', 'DESERT GLORY', 'NIGHT STALKER',
-      "RAT'S NEST", 'THE RUINS',
+      'VIGILANCE', 'THE MIXER', 'FOXHUNT', 'SHADOW FALLS', 'FISH HOOK', 'CROSSROADS', 'CHAIN REACTION', 'REQUIEM', 'BLIZZARD',
+      'FROSTFIRE', 'ABANDONED', 'DESERT GLORY', 'NIGHT STALKER', "RAT'S NEST", 'DEATH TRAP', 'THE RUINS',
+    ]);
+  });
+
+  // DT (lane DT; the owner's word of 2026-12-09: "Let's bite off death trap and sujo, death trap planned for thursday and sujo
+  // planned for sunday"): DEATH TRAP (MP11) offered, EXTRACTION -- missionlist.rdr's TYPE 4 off the disc (`FUN_002c9540`
+  // D:L168877-168906; research 192 G2: EXT 6, 10, 11, 71), the 21st of its 22 multiplayer records (after BLOOD LAKE, before
+  // THE RUINS; research 164's order), so with RESPAWN on it is left out at the source (`FUN_00274940` D:L121528-121530):
+  // classic only, as FISH HOOK.
+  it.skipIf(!HAVE)('DT: MP11 DEATH TRAP is the 21st multiplayer mission on the disc, TYPE 4 (EXTRACTION), between BLOOD LAKE and THE RUINS', () => {
+    const m = discMissions();
+    expect(m.findIndex((x) => x.number === 11)).toBe(20);
+    expect(m[19]!.number).toBe(10);
+    expect(m[21]!.number).toBe(12);
+    expect(m.find((x) => x.number === 11)).toEqual({ number: 11, name: 'DEATH TRAP', type: 4, multiplayer: true });
+  });
+
+  // R993 (the owner's word of 2026-12-06 in the main controller's seat: "ship it as a possible known issue, ill check later";
+  // it replaces R522 A (1)'s wait on the crane's sound, LATER 2025 (2)): CHAIN REACTION (MP81) offered, SUPPRESSION --
+  // missionlist.rdr's TYPE 5 off the disc (`FUN_002c9540`; research 192: SUPPRESSION 2, 5, 8, 51, 64, 81), the 10th of its
+  // 22 multiplayer records (after SANDSTORM, before GUIDANCE; research 192's missionlist order), so it is listed with RESPAWN
+  // on too, as RAT'S NEST.
+  it.skipIf(!HAVE)('R993: MP81 CHAIN REACTION is the disc\'s 10th multiplayer mission, TYPE 5 (SUPPRESSION), between SANDSTORM and GUIDANCE', () => {
+    const m = discMissions();
+    expect(m.findIndex((x) => x.number === 81)).toBe(9);
+    expect(m[8]!.number).toBe(73);
+    expect(m[10]!.number).toBe(82);
+    expect(m.find((x) => x.number === 81)).toEqual({ number: 81, name: 'CHAIN REACTION', type: 5, multiplayer: true });
+  });
+
+  // OT.R193 (the owner, 2026-12-04, the main controller's R518; R529 / R532: MP83 alone for v0.4.40): REQUIEM (MP83) offered,
+  // DEMOLITION -- missionlist.rdr's TYPE 2 off the disc (`FUN_002c9540` D:L168877-168906), the 12th of its 22 multiplayer
+  // records (after GUIDANCE, before BLIZZARD; research 164 R164.3's order), so with RESPAWN on it is left out at the source
+  // (`FUN_00274940` D:L121528-121530): classic only, as BLIZZARD and THE RUINS.
+  it.skipIf(!HAVE)('OT.R193: MP83 REQUIEM is the disc\'s 12th multiplayer mission, TYPE 2 (DEMOLITION), between GUIDANCE and BLIZZARD', () => {
+    const m = discMissions();
+    expect(m.findIndex((x) => x.number === 83)).toBe(11);
+    expect(m[10]!.number).toBe(82);
+    expect(m[12]!.number).toBe(1);
+    expect(m.find((x) => x.number === 83)).toEqual({ number: 83, name: 'REQUIEM', type: 2, multiplayer: true });
+  });
+
+  // The owner's word of 2026-11-29 (the controller's R41: "yes on mixer and foxhunt tuesday"): THE MIXER (MP52) and FOXHUNT
+  // (MP53) offered, ESCORT both -- missionlist.rdr's TYPE 3 off the disc (`FUN_002c9540` D:L168877-168906), the 2nd and the
+  // 3rd of its 22 multiplayer records (right after VIGILANCE), so with RESPAWN on both are left out at the source
+  // (`FUN_00274940` D:L121528-121530): classic only, as DF-14's EXTRACTION maps.
+  it.skipIf(!HAVE)('R41: MP52 THE MIXER and MP53 FOXHUNT are the disc\'s 2nd and 3rd multiplayer missions, each TYPE 3 (ESCORT)', () => {
+    const m = discMissions();
+    expect(m.findIndex((x) => x.number === 52)).toBe(1);
+    expect(m.findIndex((x) => x.number === 53)).toBe(2);
+    expect(m.filter((x) => x.number === 52 || x.number === 53)).toEqual([
+      { number: 52, name: 'THE MIXER', type: 3, multiplayer: true }, { number: 53, name: 'FOXHUNT', type: 3, multiplayer: true },
     ]);
   });
 
@@ -103,8 +154,8 @@ describe('missionlist.rdr and the PLAY LIST\'s rows (FUN_002c9540, FUN_00274940)
     ]);
   });
 
-  it.skipIf(!HAVE)('V13-2, DF-14 (DF.R2), B5: with RESPAWN on the disc\'s list is SUPPRESSION\'s alone -- VIGILANCE, SHADOW FALLS, FROSTFIRE, ABANDONED; BLIZZARD and THE RUINS (DEMOLITION), DESERT GLORY and FISH HOOK (EXTRACTION) left out at the source, as CROSSROADS and NIGHT STALKER (FUN_00274940 D:L121528-121530)', () => {
-    expect(playListNumbers({ type: 'array', value: availableMissionRows(discMissions(), { respawn: true }) })).toEqual([51, 64, 2, 5, 8]);
+  it.skipIf(!HAVE)('V13-2, DF-14 (DF.R2), B5, R41, OT.R193, R993, DT: with RESPAWN on the disc\'s list is SUPPRESSION\'s alone -- VIGILANCE, SHADOW FALLS, CHAIN REACTION, FROSTFIRE, ABANDONED, RAT\'S NEST; REQUIEM, BLIZZARD and THE RUINS (DEMOLITION), DESERT GLORY, FISH HOOK and DEATH TRAP (EXTRACTION), THE MIXER and FOXHUNT (ESCORT) left out at the source, as CROSSROADS and NIGHT STALKER (FUN_00274940 D:L121528-121530)', () => {
+    expect(playListNumbers({ type: 'array', value: availableMissionRows(discMissions(), { respawn: true }) })).toEqual([51, 64, 81, 2, 5, 8]);
   });
 
   it('a record with no NUMBER or no NAME is not a mission; TYPE outside the five is 0; MULTIPLAYER by its key', () => {
@@ -114,35 +165,37 @@ describe('missionlist.rdr and the PLAY LIST\'s rows (FUN_002c9540, FUN_00274940)
 
   const missions = [
     { number: 51, name: 'VIGILANCE', type: 5, multiplayer: true }, { number: 52, name: 'THE MIXER', type: 3, multiplayer: true },
-    { number: 71, name: 'FISH HOOK', type: 4, multiplayer: true }, { number: 72, name: 'CROSSROADS', type: 2, multiplayer: true }, { number: 1, name: 'BLIZZARD', type: 2, multiplayer: true },
-    { number: 2, name: 'FROSTFIRE', type: 5, multiplayer: true },
+    { number: 71, name: 'FISH HOOK', type: 4, multiplayer: true }, { number: 72, name: 'CROSSROADS', type: 2, multiplayer: true },
+    { number: 81, name: 'CHAIN REACTION', type: 5, multiplayer: true },
+    { number: 82, name: 'GUIDANCE', type: 3, multiplayer: true }, { number: 83, name: 'REQUIEM', type: 2, multiplayer: true },
+    { number: 1, name: 'BLIZZARD', type: 2, multiplayer: true }, { number: 2, name: 'FROSTFIRE', type: 5, multiplayer: true },
     { number: 6, name: 'DESERT GLORY', type: 4, multiplayer: true }, { number: 7, name: 'NIGHT STALKER', type: 2, multiplayer: true },
-    { number: 12, name: 'THE RUINS', type: 2, multiplayer: true },
+    { number: 11, name: 'DEATH TRAP', type: 4, multiplayer: true }, { number: 12, name: 'THE RUINS', type: 2, multiplayer: true },
     { number: 99, name: 'SINGLE', type: 0, multiplayer: false },
   ];
 
-  it('respawn off: only the offered maps, plain [number, name] rows in missionlist.rdr order; no Medley, no Random (OT.R16, OT.R45, OT.R58 amended: the owner\'s eight-map list)', () => {
+  it('respawn off: only the offered maps, plain [number, name] rows in missionlist.rdr order; no Medley, no Random (OT.R16, OT.R45, OT.R58 amended: the owner\'s list; R41: THE MIXER offered, GUIDANCE -- ESCORT too -- not; OT.R193: REQUIEM offered; R993: CHAIN REACTION offered; DT: DEATH TRAP offered)', () => {
     const plain = (n: number, name: string) => ({ type: 'array', value: [{ type: 'int', value: n }, S(name)] });
     expect(availableMissionRows(missions, { respawn: false })).toEqual([
-      plain(51, 'VIGILANCE'), plain(71, 'FISH HOOK'), plain(72, 'CROSSROADS'), plain(1, 'BLIZZARD'), plain(2, 'FROSTFIRE'),
-      plain(6, 'DESERT GLORY'), plain(7, 'NIGHT STALKER'), plain(12, 'THE RUINS'),
+      plain(51, 'VIGILANCE'), plain(52, 'THE MIXER'), plain(71, 'FISH HOOK'), plain(72, 'CROSSROADS'), plain(81, 'CHAIN REACTION'), plain(83, 'REQUIEM'),
+      plain(1, 'BLIZZARD'), plain(2, 'FROSTFIRE'), plain(6, 'DESERT GLORY'), plain(7, 'NIGHT STALKER'), plain(11, 'DEATH TRAP'), plain(12, 'THE RUINS'),
     ]);
   });
 
-  it.skipIf(!HAVE)('the disc\'s list: VIGILANCE, SHADOW FALLS, FISH HOOK, CROSSROADS, BLIZZARD, FROSTFIRE, ABANDONED, DESERT GLORY, NIGHT STALKER, THE RUINS -- the 22 multiplayer missions left out at the source but the ten (OT.R45; V13-2, V13-3, DF-14; B5)', () => {
-    expect(playListNumbers({ type: 'array', value: availableMissionRows(discMissions(), { respawn: false }) })).toEqual([51, 64, 71, 72, 1, 2, 5, 6, 7, 8, 12]);
+  it.skipIf(!HAVE)('the disc\'s list: VIGILANCE, THE MIXER, FOXHUNT, SHADOW FALLS, FISH HOOK, CROSSROADS, CHAIN REACTION, REQUIEM, BLIZZARD, FROSTFIRE, ABANDONED, DESERT GLORY, NIGHT STALKER, RAT\'S NEST, DEATH TRAP, THE RUINS -- the 22 multiplayer missions left out at the source but the sixteen (OT.R45; V13-2, V13-3, DF-14; B5; RN-1; R41; OT.R193; R993; DT)', () => {
+    expect(playListNumbers({ type: 'array', value: availableMissionRows(discMissions(), { respawn: false }) })).toEqual([51, 52, 53, 64, 71, 72, 81, 83, 1, 2, 5, 6, 7, 8, 11, 12]);
   });
 
   it('every map offered (the owner opening the rest): Medley and Random first, then every multiplayer mission, as FUN_00274940 lists them', () => {
-    expect(playListNumbers({ type: 'array', value: availableMissionRows(missions, { respawn: false, offered: () => true }) })).toEqual([254, 255, 51, 52, 71, 72, 1, 2, 6, 7, 12]);
+    expect(playListNumbers({ type: 'array', value: availableMissionRows(missions, { respawn: false, offered: () => true }) })).toEqual([254, 255, 51, 52, 71, 72, 81, 82, 83, 1, 2, 6, 7, 11, 12]);
   });
 
-  it('respawn on: no Medley or Random, SUPPRESSION missions only (the default path keeps RESPAWN unselectable)', () => {
-    expect(playListNumbers({ type: 'array', value: availableMissionRows(missions, { respawn: true }) })).toEqual([51, 2]);
+  it('respawn on: no Medley or Random, SUPPRESSION missions only -- CHAIN REACTION (SUPPRESSION, offered since R993) listed; THE MIXER (ESCORT, offered since R41), REQUIEM (DEMOLITION, offered since OT.R193) and DEATH TRAP (EXTRACTION, offered since DT) left out (the default path keeps RESPAWN unselectable)', () => {
+    expect(playListNumbers({ type: 'array', value: availableMissionRows(missions, { respawn: true }) })).toEqual([51, 81, 2]);
   });
 
   it('a mission whose archive is not present is not listed (FUN_002c94f0)', () => {
-    expect(playListNumbers({ type: 'array', value: availableMissionRows(missions, { respawn: false, present: (n) => n !== 72 }) })).toEqual([51, 71, 1, 2, 6, 7, 12]);
+    expect(playListNumbers({ type: 'array', value: availableMissionRows(missions, { respawn: false, present: (n) => n !== 72 }) })).toEqual([51, 52, 71, 81, 83, 1, 2, 6, 7, 11, 12]);
   });
 });
 
@@ -406,4 +459,80 @@ describe('DAY-4: the variant rows in the PLAY LIST (DAY.R5, DAY.R7)', () => {
     await r.settle(3);
     expect(r.requests.map((q) => q.variants)).toEqual([[1]]);
   }, 30_000);
+});
+
+/**
+ * DGR A2 (MISSION OT.R137, the owner's intentional divergence; his order of 2026-12-05: "i would like the next allowable
+ * respawn map to be day desert glory ... as a selectable respawn map"): with RESPAWN on, CREATE GAME lists DESERT GLORY
+ * (MP6, EXTRACTION) beside the SUPPRESSION maps -- the page hands `respawnAlso` from the one constant
+ * (`@s2u/archive/respawnMaps` `DESERT_GLORY_RESPAWN_ADAPTATION`, `ownerRespawnMap`; viewer `frontEnd.ts`). This package
+ * may not import the viewer, so the hook here is a local stub of the page's: MP6 of TYPE 4 only (the DGR fold, 2026-12-05);
+ * the constant itself is pinned by central's `roomRespawnType.test.ts`. Without the hook the rows are the
+ * original's (`FUN_00274940` D:L121528-121530: SUPPRESSION only). FISH HOOK (MP71, EXTRACTION too) stays out; DESERT
+ * GLORY (NIGHT) stays out with RESPAWN on (OT.R139: parked); `set_respawn_valve`'s prune keeps DESERT GLORY.
+ */
+describe('DGR A2 (OT.R137): DESERT GLORY offered with RESPAWN on, the owner\'s respawn map', () => {
+  const row = (n: number, name: string) => ({ type: 'array' as const, value: [{ type: 'int' as const, value: n }, S(name)] });
+  const missions = [
+    { number: 51, name: 'VIGILANCE', type: 5, multiplayer: true }, { number: 71, name: 'FISH HOOK', type: 4, multiplayer: true },
+    { number: 2, name: 'FROSTFIRE', type: 5, multiplayer: true }, { number: 6, name: 'DESERT GLORY', type: 4, multiplayer: true },
+    { number: 7, name: 'NIGHT STALKER', type: 2, multiplayer: true },
+  ];
+  /** The page's hook, stubbed: `ownerRespawnMap(`MP${n}`, type)` with the constant `{ MP6: true }`. */
+  const respawnAlso = (n: number, type: number): boolean => n === 6 && type === 4;
+  /** A row's name, or null (a row not [number, name]). */
+  const nameOf = (r: UiVarValue): string | null => {
+    if (r.type !== 'array') return null;
+    const name = r.value[1];
+    return name?.type === 'string' ? name.value : null;
+  };
+
+  it('respawn on with the owner\'s hook: VIGILANCE, FROSTFIRE, DESERT GLORY -- FISH HOOK and NIGHT STALKER left out', () => {
+    expect(availableMissionRows(missions, { respawn: true, respawnAlso })).toEqual([row(51, 'VIGILANCE'), row(2, 'FROSTFIRE'), row(6, 'DESERT GLORY')]);
+    expect(availableMissionRows(missions, { respawn: false, respawnAlso }).map((r) => playListNumbers({ type: 'array', value: [r] })[0]))
+      .toEqual([51, 71, 2, 6, 7]);                                   // respawn off: unchanged
+  });
+
+  it('without the hook the rows are the original\'s: SUPPRESSION only (FUN_00274940 D:L121528-121530)', () => {
+    expect(playListNumbers({ type: 'array', value: availableMissionRows(missions, { respawn: true }) })).toEqual([51, 2]);
+  });
+
+  it('DESERT GLORY (NIGHT) is not listed with RESPAWN on even on the all-maps word (OT.R139: parked); the plain row is', () => {
+    expect(availableMissionRows(missions, { respawn: true, respawnAlso, variantOffered: () => true }).map(nameOf))
+      .not.toContain('DESERT GLORY (NIGHT)');
+    expect(playListNumbers({ type: 'array', value: availableMissionRows(missions, { respawn: true, respawnAlso, variantOffered: () => true }) })).toContain(6);
+  });
+
+  it('GetAvailableMPMissions with the valve on lists DESERT GLORY when the page hands the hook; RemoveNonSuppressionMaps keeps it, drops FISH HOOK', () => {
+    const uiVars = new UiVarManager(), valves = new ValveStore();
+    const c = new CreateGameCommands({ uiVars, valves: () => valves, event: () => {}, row: () => {}, missions: () => missions, respawnAlso });
+    valves.set('mp_allow_respawn', 1, VALVE_TYPE.TEMP);
+    c.GetAvailableMPMissions(cmd('GetAvailableMPMissions', 'MISSIONLIST'), null as never, undefined);
+    expect(playListNumbers(uiVars.find('MISSIONLIST')!.value)).toEqual([51, 2, 6]);
+    uiVars.set(uiVars.add('SELECTED', null, 2), { type: 'array', value: [row(6, 'DESERT GLORY'), row(71, 'FISH HOOK'), row(2, 'FROSTFIRE')] });
+    c.RemoveNonSuppressionMaps(cmd('RemoveNonSuppressionMaps', 'SELECTED'), null as never, undefined);
+    expect(playListNumbers(uiVars.find('SELECTED')!.value)).toEqual([6, 2]);
+  });
+
+  it("F5: RemoveNonSuppressionMaps drops a variant row of the owner's respawn map (DESERT GLORY (NIGHT), OT.R139), keeps its plain row", () => {
+    const night = variantName(6, 'night')!;
+    const uiVars = new UiVarManager(), valves = new ValveStore();
+    const c = new CreateGameCommands({ uiVars, valves: () => valves, event: () => {}, row: () => {}, missions: () => missions, respawnAlso });
+    uiVars.set(uiVars.add('SELECTED', null, 2), { type: 'array', value: [row(6, night), row(6, 'DESERT GLORY'), row(2, 'FROSTFIRE')] });
+    c.RemoveNonSuppressionMaps(cmd('RemoveNonSuppressionMaps', 'SELECTED'), null as never, undefined);
+    const kept = uiVars.find('SELECTED')!.value;
+    expect(kept.type === 'array' ? kept.value.map(nameOf) : null).toEqual(['DESERT GLORY', 'FROSTFIRE']);
+  });
+
+  it("F5, without the hook: the prune is the original's, by number and type alone (no MP6 row kept)", () => {
+    const uiVars = new UiVarManager(), valves = new ValveStore();
+    const c = new CreateGameCommands({ uiVars, valves: () => valves, event: () => {}, row: () => {}, missions: () => missions });
+    uiVars.set(uiVars.add('SELECTED', null, 2), { type: 'array', value: [row(6, variantName(6, 'night')!), row(6, 'DESERT GLORY'), row(2, 'FROSTFIRE')] });
+    c.RemoveNonSuppressionMaps(cmd('RemoveNonSuppressionMaps', 'SELECTED'), null as never, undefined);
+    expect(playListNumbers(uiVars.find('SELECTED')!.value)).toEqual([2]);
+  });
+
+  it("with the constant off the page's hook names nothing (stubbed false): the original's rows again", () => {
+    expect(playListNumbers({ type: 'array', value: availableMissionRows(missions, { respawn: true, respawnAlso: () => false }) })).toEqual([51, 2]);
+  });
 });

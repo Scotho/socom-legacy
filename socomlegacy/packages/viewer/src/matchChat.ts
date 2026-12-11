@@ -13,6 +13,7 @@ import { SPECTATORS_ROOT, type ChatEntry } from './tauntMenu';
 import { tauntText } from './tauntSettings';
 import { TAUNT_SLOTS } from './taunts';
 import { botDisplayName, plainBotText } from './botPresentation';
+import { censorIfOn } from './profanityFilter';
 import type { MatchVoice } from './voice/voiceClient';
 
 /**
@@ -63,6 +64,11 @@ export interface MatchChatDeps {
    * mute is its; absent or null, RADIO and TEAMMATES stay parked.
    */
   voice?(): Pick<MatchVoice, 'state' | 'radio' | 'mute' | 'muted'> | null;
+  /**
+   * PSR-6 (R4P.R11, a browser adaptation): the profanity filter on a teammate's custom message (`ev.text`), never its
+   * name or the page's own; absent, this browser's (`./profanityFilter` `censorIfOn`, read at each message).
+   */
+  censor?: (text: string) => string;
 }
 
 /** The browser spec's view of the part. */
@@ -139,6 +145,7 @@ export function mountChat(d: MatchChatDeps): MatchChat {
   let request = 0;
   const heard: HeardCommunication[] = [];
   const voteAll = new VoteAllToggle();
+  const censor = d.censor ?? censorIfOn;   // PSR-6 (R4P.R11, a browser adaptation)
   // OBF-20 (the review's F1): on from the resume's last request (`NetClient.requestFloor`), never under it.
   const send = (choice: CommunicationChoice): void => {
     const c = d.net()?.client;
@@ -171,9 +178,10 @@ export function mountChat(d: MatchChatDeps): MatchChat {
     const i = ev.command === null ? -1 : TACTICAL_COMMANDS.indexOf(ev.command as (typeof TACTICAL_COMMANDS)[number]);
     const vocal = i < 0 ? null : data?.tactical?.[ev.team]?.[ev.char]?.[i] ?? null;
     const name = botDisplayName(ev.name, d.net()?.isBot?.(ev.sender) === true);
-    const text = ev.text !== null ? `${name} : ${plainBotText(ev.text)}` : (vocal ? commandText(vocal.text, name) : null) ?? `${name}: ORIGINAL COMMAND RECORD UNRESOLVED`;
     // The sender's own echo unplaced, another's at its body, as the taunts' (research 301 §4).
     const own = ev.sender === d.net()?.client.id;
+    const said = ev.text === null ? null : own ? plainBotText(ev.text) : censor(plainBotText(ev.text));   // PSR-6: another's text only
+    const text = said !== null ? `${name} : ${said}` : (vocal ? commandText(vocal.text, name) : null) ?? `${name}: ORIGINAL COMMAND RECORD UNRESOLVED`;
     const result = vocal ? d.audio.playStream(vocal.sound, own ? null : ev.at) : ev.command === null ? 'text' : 'unsupported';
     // HUD colour 3 (64,128,64,100): the table at 0x440ca0 read by `FUN_002b7530` (research 302 §3; `commandLine`).
     // STREAMER-P1 (a browser adaptation, `./streamerMode`): another player's typed MESSAGE asks Chat from others at 'match';
@@ -205,7 +213,8 @@ export function mountChat(d: MatchChatDeps): MatchChat {
    * "Player n"; under each, VOTE REMOVE / VOTE RETAIN (`FUN_0022f440` D:L81375-81396, research 179 section 6) and MUTE
    * ON:OFF -- MUTE ON while he is muted, MUTE OFF while not (`FUN_0022f530`), toggled by `FUN_0022f4c0` (D:L81402-81414):
    * the listener's own mute, nothing sent (research 170 §5.3, D:L211411-211415). R4B-08 (r0004): the VOTE row only while
-   * the camera views the own body (`VOTE_ROWS_CAMERA_GATE_READING`, r4 0x2d1710); else PLAYER n holds MUTE alone.
+   * the camera views the own body (`VOTE_ROWS_CAMERA_GATE_READING`, r4 0x2d1710); else PLAYER n holds MUTE alone -- the
+   * original's; by `SPECTATOR_VOTE_ANY_VIEW_OWNER` (OT.R168, the owner's departure) the row stays in every spectate view.
    */
   const teammates = (voice: ReturnType<NonNullable<MatchChatDeps['voice']>>): ChatEntry[] => {
     const net = d.net();
@@ -227,7 +236,8 @@ export function mountChat(d: MatchChatDeps): MatchChat {
   };
   /**
    * SPECTATORS (root 5, SVC-23f): VOTE ALL while the room's score names a spectator; the toggle the page's net client's.
-   * R4B-08 (r0004): none while the camera views a teammate (`VOTE_ROWS_CAMERA_GATE_READING`, r4 0x2d15c0), the root with it.
+   * R4B-08 (r0004): none while the camera views a teammate (`VOTE_ROWS_CAMERA_GATE_READING`, r4 0x2d15c0), the root with it
+   * -- the original's; by `SPECTATOR_VOTE_ANY_VIEW_OWNER` (OT.R168, the owner's departure) it stays in every spectate view.
    */
   const spectators = (): ChatEntry[] => {
     const net = d.net();

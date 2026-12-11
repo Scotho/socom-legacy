@@ -48,7 +48,9 @@ import { roundAdmits } from '../../viewer/src/round';
  * The end points are timing stand-ins (a body's two heights over a point of the floor's level, not its posed bones): this
  * measures the port's cost, nothing of the original. BOTH gates are asserted, each on its own (`expect.soft`): a miss of
  * either FAILS the test, the lane stops and the numbers go to the controller. A dev-disc test: skipped without
- * `SOCOM_DISC` (not a pass); a box's timing is that box's, said with its record.
+ * `SOCOM_DISC` (not a pass); a box's timing is that box's, said with its record. It runs in the match package's '(alone)'
+ * project (`vitest.alone.config.ts`, LATER 567's precedent, R565 (2)), after every other file, so a loaded whole cannot
+ * redden it on load (2026-12-04: 8.82 ms in a loaded MATCH whole, 5.31-5.95 alone).
  */
 
 const DISC = process.env.SOCOM_DISC;

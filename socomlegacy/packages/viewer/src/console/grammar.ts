@@ -1,36 +1,43 @@
 import { selectXboxGraphics } from '../graphicsBackend';
 import { ownNameShown } from '../streamerMode';
 import { cueFor, cueSnap, type CueSnap, type UiCue } from './sounds';
-import { CROUCH_BIND, type BindingEvent, type PadBinding } from '../padBinding';
-import { TOUCHPAD_CROUCH_TOAST, applyPressureDefault } from '../controllerInput';
+import { CROUCH_BIND, DRAFT_PRIMARY_ONLY_WORDS, FEATURE_BIND_BASE, STICK_BIND_BASE, type BindingEvent, type PadBinding } from '../padBinding';
+import { TOUCHPAD_CROUCH_TOAST, applyPressureDefault, boundKeys, takeBindsNotice } from '../controllerInput';
 import { MOBILE_LAYOUT_ROW } from '../mobileLayout';
 import { MODS_LINK_ROW } from './texturePackSetting';
-import { STANCE_MODE_WORDS, controllerStanceMode, defaultController, setControllerStanceMode } from '../startupSettings';
+import { STANCE_MODE_WORDS, controllerStanceMode, defaultController, setControllerStanceMode, STANCE_SPLIT_BOUNDS_ADAPTATION, controllerStanceSplit, resetControllerStanceSplit, setControllerStanceSplit } from '../startupSettings';
 import { extractPress } from './render/extract';
 import { senderButtons } from './render/discShare';
 import { SEND_LINK_COPIED, SEND_TITLE, SENDER_TITLE, SHARE_CODE_BAD, SHARE_TITLE } from '../discShareWords';
 import { hostBusy } from '../discShareView';
-import { DEAD_VALUES, PAD_DEAD_ZONE_LABEL, REMAP_FINISH_TOAST, REMAP_STANCE_ROW, TEACH_BUSY_WORDS, TEACH_FIRST_WORDS, conflictOffer, extraAddedWords, remapActionOfRow, remapActionRow, remapBindOfRow, remapDeadRow, remapExtraAt, remapLock, remapRowAcrossModes, remapRowCount, rowOfPhysical, secondsLeft } from './render/remap';
-import { PAD_EXTRA_ACTIONS } from '../padExtras';
+import { PRESSURE_SETUP_CONNECT_ROW, PRESSURE_SETUP_STEP_IDS, PRESSURE_SETUP_TEST_ROW, STANCE_SPLIT_STOPS, pressureSetupKey, pressureSetupLive, pressureSetupTick, resetPressureSetupReadout } from './render/pressureSetup';
+import { pressurePad } from '../pressurePad';
+import { DEAD_VALUES, PAD_DEAD_ZONE_LABEL, PAD_DEAD_ZONES_RESET_WORDS, REMAP_FINISH_TOAST, REMAP_STANCE_ROW, TEACH_BUSY_WORDS, TEACH_CANCELLED_WORDS, TEACH_FIRST_WORDS, TEACH_SKIPPED_WORDS, UNBIND_HOLD_MS_ADAPTATION, conflictOffer, pressureConnectedToast, remapActionOfRow, remapActionRow, remapDeadSide, remapBindOfRow, remapDeadRow, remapExtraAt, remapExtras, remapFeatureAt, remapLock, remapOwnRows, remapRowAcrossModes, remapRowCount, remapSlotRow, rowOfPhysical, secondsLeft, slotSetWords } from './render/remap';
+import { PAGE_FEATURES } from '../padExtras';
 import {
-  CATS, DISC_SOURCES, HOME_CATEGORY, INSTALL_APP_ROW, KEPT_DISC_ROW, SHARE_SEND_ROW, LOADOUT_SAVE_ROW, OVERLAY_LOCK_WORDS, PERSONA_DELETE_ROW, PERSONA_EDIT_ROWS, PERSONA_GENDER_ROW, PERSONA_NEW_CREATE_ROW,
-  MODS_DROP_ROW, MODS_FIRST_PACK_ROW, MODS_TEXTURE_ROW, modsRowCount, modsTestHdRow, PERSONA_NEW_GENDER_ROW, PERSONA_NEW_ROWS, PERSONA_PHRASE_ROW, PERSONA_TOWN_ROW, REMAP_ROW, canChangeRow, canResetRow, cardNames, deployChecks, discSource, homeItems, isToggleRow, loadoutRows, optRowsNow, THEME_PANEL_ROW, themePicks, loadoutSideItems, serverItems,
+  CATS, DISC_SOURCES, HOME_CATEGORY, INSTALL_APP_ROW, KEPT_DISC_ROW, SHARE_SEND_ROW, XBOX_HOST_DOWNLOAD_ROW, XBOX_HOST_GUIDE_ROW, LOADOUT_SAVE_ROW, OVERLAY_LOCK_WORDS, PERSONA_DELETE_ROW, PERSONA_EDIT_ROWS, PERSONA_GENDER_ROW, PERSONA_NEW_CREATE_ROW,
+  MODS_DROP_ROW, MODS_FIRST_PACK_ROW, MODS_TEXTURE_ROW, modsRowCount, modsTestHdRow, PERSONA_NEW_GENDER_ROW, PERSONA_NEW_ROWS, PERSONA_PHRASE_ROW, PERSONA_TOWN_ROW, REMAP_ROW, canChangeRow, canResetRow, cardNames, deployChecks, discSource, homeItems, isToggleRow, loadoutRows, optRowsNow, PANEL_LINK_ROW, panelOfLinkRow, themePicks, loadoutSideItems, serverItems, serverRowCount,
   optCategories, optTabs, overGame, personaEditLock, replayRows, replayStatus, roomFull, normalize, playNeed, roundRunning, selectedRoom, sessionLock, signInFresh, startReady, visibleRooms, browseRows, BROWSE_KINDS, BROWSE_CLASSIC, BROWSE_CUSTOM, customShown,
   inputReady, launchCheckRows, launchCheckStart, launchCheckTitle, LAUNCH_DEPLOY_ROW, LAUNCH_DISC_ROW, LAUNCH_PAD_ROW, LAUNCH_PADSET_ROW, LAUNCH_SEND_ROW, LAUNCH_SHARE_ROW, LAUNCH_SKIP_ROW,
-  SEND_MENU_ROW, SEND_PAGE, sendAt, sendInMenu, sendState, sendTargets, sourceMenuRows,
+  SEND_MENU_ROW, SEND_PAGE, pageHoldsUnsaved, sendAt, sendInMenu, sendState, sendTargets, sourceMenuRows,
   type Adapters, type Button, type ConsoleState, type FieldTarget, type LoadoutLocked, type LoadoutOutcome, type LoadoutSide, type PersonaOutcome,
-  type QuickSignIn, type ReplaysMore,
+  type QuickSignIn, type ReplaysMore, type ReplayWatch, remapStickAt,   // LUI-20: `viewerPress`'s handle
 } from './state';
 import { SKIP_MENU_ROW, setSkipMenu, skipMenuOn } from './skipMenu';
+import { optCatIndex } from './state';   // LUI-2: a tab id from before the rail opens the tab it moved to
 import { clearInviteTaken } from '../inviteHost';
 import { REPLAY_ROUND_WORDS } from '../modern/replays/view';
+import { hasViewerPad, PAD_L3, PAD_START, startFrame, VIEWER_START_HOLD_MS, type StartHold, type ViewerPadAct } from '../modern/replays/viewerKeys';   // LUI-17
+import type { PadLike } from './input';                             // LUI-17: the pads `viewerFrame` reads
 import { LOADOUT_UNOFFERED_WORDS } from './render/loadouts';
 import { editorRows, fieldMeta, normalizeProfile, personaItems, recordRows } from './render/profile';
-import { customItems, forgetFocus, lobbyGameItems, lobbyRoomItems, normalizeLobbies } from './render/lobbies';
+import { BRIEFING_CROSS_WORDS, briefingCardFlips, briefingCrossWords, customItems, flipBriefingCard, forgetFocus, lobbyGameItems, lobbyRoomItems, normalizeLobbies, roomTabOf, roomTabRows } from './render/lobbies';
 import type { LauncherNav, LauncherSnap } from './history';
 import { settleLoadoutDeepLink } from './routes';
-import { isCommunityAct, openDiscord, openGithub } from './discord';
+import { isCommunityAct, openDiscord, openGithub, openNewTab } from './discord';
 import { copyLauncherAddress, installCopyOffered } from '../pwa/install';
+import { inert } from './state';                                     // LUI-1: `handledKeys` reads a coming or locked row
+import { replayMatchOf, reportRowCount } from './render/report';      // LUI-19: the match report
 
 /**
  * LR-25 (the LR-24 review's F1): a gamepad press is no user gesture, so a browser refuses the disc's chooser then; the line
@@ -45,6 +52,14 @@ const POINTER_CHOOSER_WORDS = 'Choose your disc with the pointer: a browser open
  */
 export const NEW_TAB_POINTER_WORDS = 'Open it with the pointer or a key: a browser opens a new tab only for a click, a tap or a key';
 /**
+ * Lane X2 (a browser adaptation; the controller's ruling, product-track taste): a pad's Cross on System's Xbox host rows.
+ * On an Xbox the pad is the input and the app is installed from a PC, so the line carries the address itself, for a PC,
+ * instead of `NEW_TAB_POINTER_WORDS` (the Discord row keeps those).
+ */
+export function xboxHostPadWords(rowId: string, url: string): string {
+  return `${rowId === XBOX_HOST_DOWNLOAD_ROW ? 'Download' : 'Open'} this on a PC: ${url}`;
+}
+/**
  * RB-45 (b), wave 1's review (product track; a browser adaptation, OT.R28): the Install app dialog where the page can
  * install (Chromium's held prompt) -- `prompt()` runs only from a trusted click (`../pwa/install`), so a pad's Cross there
  * says how on the legend's line. Where it cannot, Cross is the Copy launcher address (`copyLauncherAddress`).
@@ -53,7 +68,7 @@ export const INSTALL_POINTER_WORDS = 'Install with the pointer: a browser instal
 /**
  * DS3-PRESSURE (a) (product track; a browser adaptation, OT.R28 -- nothing of the game): WebHID's `requestDevice` opens its
  * device chooser only for a user activation, and a gamepad press is none -- Chrome refuses it and the row's toast showed
- * the raw error. A pad's Cross on "Connect USB pressure controller" says how on the legend's line, as LR-25's disc chooser
+ * the raw error. A pad's Cross on the Pressure controller setup's Connect step says how on the legend's line, as LR-25's disc chooser
  * (`POINTER_CHOOSER_WORDS`) and RB-5's rows do; a click, a tap and a key connect (`gesture`).
  */
 export const PRESSURE_CONNECT_POINTER_WORDS = 'Choose Connect with the mouse or a key: a browser opens its device chooser only for a click, a tap or a key';
@@ -95,6 +110,11 @@ export interface Host {
   page?(): number | null;
   /** Browser adaptation: scroll the current read-only modal by part of its visible page, bounded to its content. */
   scrollDialog?(direction: -1 | 1): void;
+  /**
+   * LUI-6: scroll the Server status card's body a step (`./render/server` `scrollServerCard`), answering whether it moved --
+   * false at its end -- so a long announcement is read whole by pad. Absent, nothing scrolls and the focus moves.
+   */
+  scrollCard?(direction: -1 | 1): boolean;
 }
 
 /** CX-12: the list L2 / R2 page on a screen -- its focused row, its length, and how the focus moves. */
@@ -132,6 +152,7 @@ export function pageList(S: ConsoleState, A: Adapters): PagedList | null {
       const m = A.remap?.current() ?? null;
       return !m || m.listening() >= 0 ? null : list(S.rm.row, remapRowCount(m), (i) => { S.rm.row = i; });
     }
+    case 'pressureSetup': return list(S.ps.row, PRESSURE_SETUP_STEP_IDS.length, (i) => { S.ps.row = i; });   // DS3-SXS
     case 'loadoutSides': return list(S.lo.row, 2, (i) => { S.lo.row = i; });
     case 'loadouts': return A.loadouts?.list().kind === 'ok' ? list(S.lo.row, loadoutRows(A).length, (i) => { S.lo.row = i; }) : null;
     case 'loadout': return A.loadouts?.editor().kind === 'ok' ? list(S.lo.edit, LOADOUT_SAVE_ROW + 1, (i) => { S.lo.edit = i; }) : null;
@@ -142,12 +163,348 @@ export function pageList(S: ConsoleState, A: Adapters): PagedList | null {
     }
     case 'personaNew': return A.profile ? list(S.pf.nw.row, PERSONA_NEW_ROWS, (i) => { S.pf.nw.row = i; }) : null;
     case 'record': return A.profile ? list(S.pf.rec, recordRows(A).length, (i) => { S.pf.rec = i; }) : null;
-    case 'room': return list(S.lb.row, lobbyRoomItems(A, S.lb.room).length, (i) => { S.lb.row = i; });
+    case 'room': return null;                                         // LUI-12: L2 / R2 switch the card; the list scrolls by focus
     case 'game': return list(S.lb.grow, lobbyGameItems(A, S.lb.game).length, (i) => { S.lb.grow = i; });
     case 'custom': return A.custom ? list(S.lb.crow, customItems(S, A).length, (i) => { S.lb.crow = i; }) : null;
-    case 'server': return list(S.sv.row, serverItems(A).length, (i) => { S.sv.row = i; });            // RB-5
+    // RB-5; LUI-6: the announcement stop, where L2 / R2 page the card itself (`pressServer`)
+    case 'server': return S.sv.row >= serverItems(A).length ? null : list(S.sv.row, serverRowCount(A), (i) => { S.sv.row = i; });
     case 'mods': return list(S.md.row, modsRowCount(A), (i) => { S.md.row = i; });                     // RB-5
     default: return null;                                             // Browse rooms: L2 / R2 its filter roller
+  }
+}
+
+/**
+ * LUI-1 (lane UI, the truthful hint bar; product track, a browser adaptation with no original, OT.R28): what each
+ * screen's press handler does now with each button it takes -- a short word per press (two buttons that do the same
+ * thing carry the same word), read off the handler's own branches and their conditions, each case naming its handler.
+ * The legend names only these buttons, each thing once (`./render/legend` `prompts`). START (`options`) is the
+ * cluster's, never a prompt, and L2 / R2 paging a long list is `pageList`'s, so neither is here. Null where no table is
+ * kept: a dialog (each keeps its prompts beside its own handler), Home with a drop-up or Play's panel open, and the
+ * button mapping screen (its listen and teach states are its own, `pressRemap`).
+ * LUI-17 (RB.R9): the replay viewer over the page keeps one (`viewerHandled`): there START is the viewer's play / pause
+ * (no START cluster is drawn under it), and L3 and SELECT -- buttons the console's walk never reads -- are named too.
+ */
+export type HandledButton = Button | 'l3' | 'select';
+export type HandledKeys = Partial<Record<HandledButton, string>>;
+/** LUI-1: a press that only says why it cannot (a locked or coming row, a refusal): it is not offered on the bar. */
+export const SAYS_WHY_KEY = 'says-why';
+/** LUI-1 (RB-5): a Cross a pad cannot do -- a new tab or a chooser waits for a click, a tap or a key; it says so. */
+export const POINTER_KEY = 'pointer';
+/** LUI-1: the words a pointer-only Cross reads in place of Select or Open. */
+export const POINTER_PROMPT_WORDS = 'Open with the pointer';
+/** LUI-1: a pointer-only Cross's prompt -- its own verb kept, "with the pointer" after it (Select and Open read as one). */
+export const pointerPrompt = (label: string): string => (label === 'Select' || label === 'Open' ? POINTER_PROMPT_WORDS : `${label} with the pointer`);
+
+/** LUI-1: what `doAct(act)` does on a pad's Cross (`doAct`): a new tab waits for the pointer, a coming or locked row says why. */
+function actKey(S: ConsoleState, A: Adapters, act: string): string {
+  const k = act.indexOf(':') < 0 ? act : act.slice(0, act.indexOf(':'));
+  if (k === 'page' || k === 'discord' || k === 'github') return POINTER_KEY;
+  if (k === 'leaderboard' && !(S.mode === 'page' && !pageHoldsUnsaved(S, A) && A.server.openPageHere)) return POINTER_KEY;
+  return inert({ act }) ? SAYS_WHY_KEY : act;
+}
+
+/** LUI-1: a locked loadouts screen's Cross (`loadoutLocked`): sign in, choose the disc (over a game the lock's line), or the line. */
+function lockKey(S: ConsoleState, v: LoadoutLocked): string {
+  if (v.lock === 'sign-in') return 'signin';
+  return v.lock === 'disc' && !overGame(S) ? 'disc' : SAYS_WHY_KEY;
+}
+
+/**
+ * LUI-17 (RB.R9; the launcher submenus plan, "The replay pad map"): the replay viewer's table -- `press`'s viewer overlay
+ * branch and, for START's hold and L3, `viewerFrame`. The D-pad walks the viewer's controls (on the seek bar Left and Right
+ * seek), Cross presses the focused control, Circle closes (an inner layer first). With a recording open (`mapped`):
+ * START play / pause (held: the replay menu), L1 / R1 10 s, L2 / R2 the rounds, L3 the followed player's next kill, SELECT
+ * the world's scoreboard (the world reads it; the bar names it). The menu open: the walk, Cross, and Circle or START close
+ * it. Triangle and Square are the world's own (`VIEWER_PAD_WORLD`), never this handler's.
+ */
+function viewerHandled(A: Adapters): HandledKeys {
+  const w = A.replays.watching?.() ?? null;
+  // LUI-17 mend (the reviewers' fix; the coordinator's ladder): the world focused, the pad is the world's -- its D-pad, Cross,
+  // Triangle, Square and SELECT (`world-...`: the frame reads them, this handler asks nothing of the viewer) -- and Circle
+  // the way back to the controls. Nothing of the pad map: it stands down there (`ReplayWatchPad.pad`).
+  if (hasViewerPad(w) && w.worldFocused()) {
+    return {
+      circle: 'back', cross: 'world-free', left: 'world-player', right: 'world-player', up: 'world-scenic', down: 'world-scenic',
+      triangle: 'world-in-view', square: 'world-up', select: 'world-scoreboard',
+    };
+  }
+  const f = w?.focused() ?? null;
+  const k: HandledKeys = { up: 'move', down: 'move', circle: 'close' };
+  if (f?.kind === 'seek') { k.left = 'seek'; k.right = 'seek'; } else { k.left = 'move'; k.right = 'move'; }
+  if (f?.kind === 'control') k.cross = 'press';
+  if (!hasViewerPad(w) || !w.mapped()) return k;
+  if (w.menuOpen()) { k.circle = 'close-menu'; k.options = 'close-menu'; return k; }
+  k.options = 'play-pause';
+  k.l1 = 'jump'; k.r1 = 'jump';
+  k.l2 = 'round'; k.r2 = 'round';
+  k.l3 = 'next-kill';
+  k.select = 'scoreboard';
+  return k;
+}
+
+/**
+ * LUI-20 (the launcher submenus plan, row LUI-20): the replay viewer's press -- `press`'s viewer overlay branch and its
+ * pad-map half (was `viewerPad`), moved here unchanged as one pure function so that the launcher's console and the public
+ * replay page (`./render/replayPublic.ts`, no console booted) run the one branch. `w` the watch handle; `close` what
+ * Circle does past the handle's inner layers (the console closes the viewer; the public page goes Back); `startDown` the
+ * pad's START held (`viewerFrame`'s, so its release or its hold decides and the poll's OPTIONS press does nothing).
+ * LUI-17 mend: the world focused, only Circle is the viewer's (the way back); the rest is the world's alone. Circle: an
+ * inner layer of the viewer (RVK-B's keys list, `ReplayWatch`'s optional `back`; LUI-17: the replay menu before it; the
+ * mend: the world first) takes it first. Cross only on a focused control (the table's word); the D-pad walks; OPTIONS a
+ * key's or a click's play / pause or the menu's close at once; L1 / R1 and L2 / R2 the 10 s and round steps while the
+ * menu is closed.
+ */
+export function viewerPress(w: ReplayWatch | null | undefined, b: Button, o: { close(): void; startDown: boolean }): void {
+  const world = hasViewerPad(w) && w.worldFocused();
+  if (world && b !== 'circle') return;
+  if (b === 'circle') { if (!(w && 'back' in w && typeof w.back === 'function' && w.back() === true)) o.close(); return; }
+  if (b === 'cross') { if (w?.focused()?.kind === 'control') w.press(b); return; }
+  if (b === 'up' || b === 'down' || b === 'left' || b === 'right') { w?.press(b); return; }
+  if (!hasViewerPad(w)) return;
+  if (b === 'options') {
+    if (o.startDown) return;                                    // the pad's START down: its release or its hold decides
+    w.pad(w.menuOpen() ? 'menu' : 'toggle');
+    return;
+  }
+  const act: ViewerPadAct | null = b === 'l1' ? 'jump-back' : b === 'r1' ? 'jump-forward' : b === 'l2' ? 'round-back' : b === 'r2' ? 'round-forward' : null;
+  if (act && !w.menuOpen()) w.pad(act);
+}
+
+/**
+ * LUI-20 (the reviewers' fix-before-landing (B)): who holds the viewer's pad now -- the world itself (its surface or frame
+ * focused, the mend's stand-down), the replay menu, or the viewer's controls; null with no handle. When it changes under a
+ * held input (Circle handing the world back, START held opening the menu, a click on the world), the pad poll spends every
+ * control held at that moment until it is let go (`./input`, as a stand-down; `./render/replayPublic` the same), so a held
+ * stick never walks or seeks the new owner at once.
+ */
+export function viewerOwner(w: unknown): 'world' | 'menu' | 'controls' | null {
+  if (!hasViewerPad(w)) return null;
+  return w.worldFocused() ? 'world' : w.menuOpen() ? 'menu' : 'controls';
+}
+
+export function handledKeys(S: ConsoleState, A: Adapters): HandledKeys | null {
+  if (S.accountOpen) return { circle: 'close' };                     // `pressNow`: the account menu takes Circle alone
+  if (S.overlay === 'viewer') return viewerHandled(A);               // LUI-17
+  if (S.overlay) return null;
+  const signedIn = A.session.signedIn();
+  const account = signedIn ? 'account' : 'signin';                   // `account`: Profile, or the sign-in
+  const k: HandledKeys = {};
+  const walk = (): void => { k.up = 'move'; k.down = 'move'; };
+  // CX-LOBBIES: Clear target and the lobby's Refresh, as the legend has offered them (a lost session offers no Refresh).
+  const clears = A.rooms.room !== undefined && selectedRoom(S, A) !== null;
+  const refreshable = A.rooms.refreshable?.() ?? true;
+  switch (S.screen) {
+    case 'home': {                                                    // `pressNow`, Home's branch
+      if (S.src.open || S.thm.open || S.chk.open) return null;
+      const cat = CATS[S.cat]!;
+      const items = homeItems(cat.id, S, A);
+      const it = items[S.item[S.cat] ?? 0];
+      walk();
+      k.left = 'category'; k.right = 'category'; k.l1 = 'category'; k.r1 = 'category';
+      if (it) k.cross = actKey(S, A, it.act);
+      if (S.mode === 'overlay') k.circle = 'back-to-game';
+      k.triangle = account;
+      if (it?.source || (it?.act === 'play' && deployChecks(S, A)[0]?.source)) k.square = 'source';
+      else if (cat.id === 'replays' && items[0]) k.square = actKey(S, A, items[0].act);
+      return k;
+    }
+    case 'rooms': {                                                   // `pressNow`, Browse rooms' branch; `roomPick`
+      const c = browseRows(S, A)[S.rooms.row];
+      const r = visibleRooms(S, A)[S.rooms.row];
+      walk();
+      k.left = 'show'; k.right = 'show';
+      if (c?.kind === 'custom') k.cross = overGame(S) ? SAYS_WHY_KEY : 'join';
+      else if (r?.kind && signedIn) k.cross = 'open';
+      else if (r && S.mode !== 'overlay') k.cross = signedIn ? 'pick' : 'signin';
+      k.circle = 'back';
+      if (S.rooms.kind === BROWSE_CUSTOM ? !!A.custom : refreshable) k.square = 'refresh';
+      if (clears) k.l1 = 'clear';
+      // LUI-9: the filter is under Triangle (Search and filter, with or without a name search); L2 / R2 take nothing here.
+      k.triangle = 'search-and-filter';
+      return k;
+    }
+    case 'replays': {                                                 // `pressNow`, the replays' branch
+      walk();
+      if (replayRows(A).length) k.cross = 'watch';
+      else { const st = replayStatus(A); if (st) k.cross = actKey(S, A, st.act); }
+      k.circle = 'back';
+      k.square = 'refresh-replays';
+      k.triangle = replayMatchOf(S, A) !== null ? 'report' : account;   // LUI-19: the stored match's report
+      return k;
+    }
+    case 'report': {                                                  // `pressReport` (LUI-19)
+      walk();
+      k.circle = 'back';
+      k.triangle = account;
+      return k;
+    }
+    case 'server': {                                                  // `pressServer`
+      const it = serverItems(A)[S.sv.row];
+      // LUI-6: on the announcement card (the last stop, no action) Up / Down read it -- they scroll the card, Up leaving at
+      // its top -- and Cross does nothing. L2 / R2 scroll it too, unnamed (Read names the reading), so not in the table.
+      if (it) { walk(); k.cross = actKey(S, A, it.act); }
+      else { k.up = 'read'; k.down = 'read'; }
+      k.circle = 'back';
+      k.square = 'refresh-server';
+      k.triangle = account;
+      return k;
+    }
+    case 'mods': {                                                    // `pressMods`
+      walk();
+      k.circle = 'back';
+      k.triangle = account;
+      const m = A.mods;
+      if (!m) return k;
+      const v = m.view();
+      if (S.md.row === MODS_DROP_ROW) k.cross = POINTER_KEY;
+      else if (S.md.row === MODS_TEXTURE_ROW) { k.left = 'texture'; k.right = 'texture'; k.cross = 'texture'; }
+      else if (S.md.row === modsTestHdRow(v)) { if (m.addTestHdPack) k.cross = 'add-hd'; }
+      else {
+        const row = v.rows[S.md.row - MODS_FIRST_PACK_ROW];
+        if (row) {
+          if (row.on !== null) k.cross = 'switch';
+          k.square = 'remove';
+          if (row.up) k.left = 'order';
+          if (row.down) k.right = 'order';
+        }
+      }
+      return k;
+    }
+    case 'options': {                                                 // `pressNow`: Triangle first, then Settings' branch
+      k.triangle = account;
+      const o = S.opt;
+      const rows = optRowsNow(S, A);
+      if (o.panel) {
+        const row = rows[Math.max(0, Math.min(o.row, rows.length - 1))];
+        const valued = o.panel === 'map-brightness' && !!row?.values;
+        walk();
+        if (row && (row.action || isToggleRow(row))) k.cross = 'action';   // `optAction`
+        k.left = valued ? 'change' : 'back';
+        if (valued) k.right = 'change';
+        if (o.panel === 'map-brightness' && canResetRow(row, signedIn)) k.square = 'reset';
+        k.circle = 'back';
+        return k;
+      }
+      k.l1 = 'tab'; k.r1 = 'tab';
+      walk();
+      if (o.zone === 'cats') { k.right = 'open'; k.cross = 'open'; k.circle = 'back'; return k; }
+      const row = rows[o.row];
+      if (row?.values) { k.left = 'change'; k.right = 'change'; } else k.left = 'tabs';
+      if (row?.action) k.cross = 'action';
+      else if (isToggleRow(row)) k.cross = 'toggle';
+      if (canResetRow(row, signedIn)) k.square = 'reset';
+      k.circle = 'tabs';
+      return k;
+    }
+    case 'pressureSetup': {                                           // `pressSetup`
+      walk();
+      if (S.ps.row === PRESSURE_SETUP_CONNECT_ROW) k.cross = POINTER_KEY;   // `setupConnect`: the chooser waits for a gesture
+      if (S.ps.row === PRESSURE_SETUP_TEST_ROW) { k.left = 'split'; k.right = 'split'; k.square = 'reset-split'; k.cross = 'reset-split'; }
+      k.circle = 'back';
+      return k;
+    }
+    case 'loadoutSides': {                                            // `pressNow`, the sides' branch
+      const it = loadoutSideItems(A)[S.lo.row];
+      walk();
+      if (it) k.cross = actKey(S, A, it.act);
+      k.circle = 'back';
+      k.triangle = account;
+      return k;
+    }
+    case 'loadouts': {                                                // `pressLoadouts`, the list
+      if (!A.loadouts) return null;                                   // every press goes Home
+      const v = A.loadouts.list();
+      const r = loadoutRows(A)[S.lo.row];
+      walk();
+      if (v.kind === 'locked') k.cross = lockKey(S, v);
+      else if (v.kind === 'failed') k.cross = 'retry';
+      else if (r) k.cross = r.state === 'unoffered' ? SAYS_WHY_KEY : 'open';
+      k.circle = 'back';
+      k.triangle = account;
+      return k;
+    }
+    case 'loadout': {                                                 // `pressLoadouts`, the editor
+      if (!A.loadouts) return null;
+      const v = A.loadouts.editor();
+      k.circle = 'back';
+      if (v.kind !== 'ok') { if (v.kind === 'locked') k.cross = lockKey(S, v); return k; }
+      const r = S.lo.edit;
+      walk();
+      if (r < LOADOUT_SAVE_ROW) { k.left = 'change'; k.right = 'change'; }
+      if (r === LOADOUT_SAVE_ROW) k.cross = 'save';
+      if (r >= 1 && r < LOADOUT_SAVE_ROW) k.square = 'save';
+      if (!v.busy) k.triangle = 'defaults';
+      return k;
+    }
+    case 'persona': case 'personaEdit': case 'personaNew': case 'record': {   // `pressProfile`: Triangle first
+      const P = A.profile;
+      if (!P) return null;                                            // every press goes Home
+      k.triangle = account;
+      if (S.screen === 'persona') {
+        const it = personaItems(A)[S.pf.row];
+        walk();
+        k.circle = 'back';
+        if (it?.locked) k.cross = SAYS_WHY_KEY;
+        else if (it?.kind === 'persona' && it.id) k.cross = 'edit';
+        else if (it?.kind === 'new' && it.retry) k.cross = 'retry';
+        else if (it?.kind === 'new' && it.verb) k.cross = 'new';
+        else if (it?.kind === 'match-name') k.cross = 'field';
+        return k;
+      }
+      if (S.screen === 'personaEdit') {
+        const v = S.pf.id === null ? null : P.editor(S.pf.id);
+        k.circle = 'back';
+        if (!v || v.kind !== 'ok') return k;
+        const r = S.pf.edit;
+        walk();
+        if (r === PERSONA_GENDER_ROW) { k.left = v.locked ? SAYS_WHY_KEY : 'gender'; k.right = k.left; }
+        if (v.locked) k.cross = SAYS_WHY_KEY;
+        else if (r === PERSONA_TOWN_ROW) k.cross = 'field';
+        else if (r === PERSONA_GENDER_ROW) k.cross = 'gender';
+        else if (r === PERSONA_DELETE_ROW) k.cross = 'delete';
+        else if (r >= PERSONA_PHRASE_ROW && editorRows(v)[r]?.phrase) k.cross = 'field';
+        return k;
+      }
+      if (S.screen === 'personaNew') {
+        const n = S.pf.nw;
+        walk();
+        k.circle = 'cancel';
+        if (n.row === PERSONA_NEW_GENDER_ROW) { k.left = 'gender'; k.right = 'gender'; k.cross = 'gender'; }
+        else if (n.row === 0 || n.row === 1) k.cross = 'field';
+        else if (n.row === PERSONA_NEW_CREATE_ROW) k.cross = 'create';
+        return k;
+      }
+      const v = P.record();
+      walk();
+      k.circle = 'back';
+      if (v.kind === 'signed-in') k.square = 'retry-record';
+      if (v.kind === 'signed-out') k.cross = 'signin';
+      else if (v.record.kind === 'failed') k.cross = 'retry-record';
+      return k;
+    }
+    case 'room': case 'game': case 'custom': {                        // `pressLobbies`: Triangle first
+      k.triangle = account;
+      walk();
+      if (S.screen === 'custom') {
+        const it = customItems(S, A)[S.lb.crow];
+        k.circle = 'back';
+        if (A.custom) k.square = 'refresh-custom';
+        if (it?.kind === 'match' && it.id !== undefined) k.cross = overGame(S) ? SAYS_WHY_KEY : 'join';
+        return k;
+      }
+      if (refreshable) k.square = 'refresh';
+      k.circle = 'back';
+      if (S.screen === 'room') {
+        // LUI-9: L1 / R1 are the Games and Players tabs (never Clear target here); Cross opens a game and, where its words
+        // say so (`briefingCrossWords`), makes it the launch target.
+        k.l1 = 'tab'; k.r1 = 'tab';
+        const it = lobbyRoomItems(A, S.lb.room)[S.lb.row];
+        if (it?.kind === 'game' && it.id !== undefined) k.cross = briefingCrossWords(S, A, it.id) === BRIEFING_CROSS_WORDS.target ? 'open-and-target' : 'open';
+        if (briefingCardFlips(S, A)) { k.l2 = 'card-view'; k.r2 = 'card-view'; }   // LUI-12: Details or Players, on a game
+      } else if (clears) k.l1 = 'clear';
+      return k;
+    }
+    default: return null;                                             // the button mapping screen: its own states
   }
 }
 
@@ -244,7 +601,9 @@ export class ConsoleController {
     // Browser Back applies the entry. The screen's own close still has to run: the viewer layer, the binding
     // machine, and the extraction popover are not in the snapshot.
     if (S.overlay === 'viewer' && snap.overlay !== 'viewer') this.A.replays.watching?.()?.close();
-    if (S.screen === 'remap' && snap.screen !== 'remap') {
+    // DS3-SXS: the Pressure controller setup keeps Button mapping's machine open under it (Back lands on its row).
+    const mapping = (x: string): boolean => x === 'remap' || x === 'pressureSetup';
+    if (mapping(S.screen) && !mapping(snap.screen)) {
       this.rmOff?.(); this.rmOff = null;
       this.rmTeaching = false;                                         // LATER 380 (#491's re-read, 2)
       this.A.remap?.close();
@@ -741,7 +1100,7 @@ export class ConsoleController {
     });
   }
 
-  /** Runs an item's act (`disc`, `mic`, `resume`, `rooms`, `signin`, `signout`, `cat:<id>`, `opt:<id>`, `page:<name>`, `discord`, `github`, `todo:<what>`, `refresh-*`). */
+  /** Runs an item's act (`disc`, `mic`, `resume`, `rooms`, `signin`, `signout`, `cat:<id>`, `opt:<id>`, `page:<name>`, `leaderboard`, `discord`, `github`, `todo:<what>`, `refresh-*`). */
   doAct(act: string | undefined): void {
     if (!act) return;
     this.S.accountOpen = false;
@@ -770,11 +1129,20 @@ export class ConsoleController {
     else if (k === 'signin') this.openSignIn();
     else if (k === 'signout') { if (!this.signOutLocked()) { S.overlay = 'confirm'; S.confirmRow = 0; S.confirmKind = 'signout'; } }
     else if (k === 'cat') S.cat = Math.max(0, CATS.findIndex((c) => c.id === arg));
-    else if (k === 'opt') { S.screen = 'options'; S.opt = { cat: Math.max(0, optCategories(S, A).findIndex((c) => c.id === arg)), row: 0, zone: 'rows' }; }
+    else if (k === 'opt') { S.screen = 'options'; S.opt = { cat: Math.max(0, optCatIndex(optCategories(S, A), arg)), row: 0, zone: 'rows' }; }
     // RB-5: a new tab only for a user activation; a pad's press says how (`NEW_TAB_POINTER_WORDS`), never a false toast.
     else if (k === 'page') {
       if (!this.gesture()) this.legendError(NEW_TAB_POINTER_WORDS);
       else { A.server.openPage(arg); this.toast(`Opens the ${arg} page in a new tab`); }
+    }
+    // LATER 2047 (R550 (i)): Online's Leaderboard row. On the launcher page, the leaderboard in this tab -- a plain
+    // navigation needs no user activation, so a pad's Cross does it too, with no toast. Over a running game (the overlay) a
+    // same-tab navigation would unload the game: there it is the new-tab page link above, with its rule. R554 (the
+    // controller: "A PLAYER NEVER LOSES A LOADED DISC TO A GLANCE AT THE LEADERBOARD"): the same while the page holds what
+    // a navigation would drop (`./state` `pageHold`: an unkept disc, a picked room, a waiting invite, a share ...).
+    else if (k === 'leaderboard') {
+      if (S.mode === 'page' && !pageHoldsUnsaved(S, A) && A.server.openPageHere) A.server.openPageHere('Leaderboard');
+      else this.doAct('page:Leaderboard');
     }
     // LATER 291: the pad's Cross. A click on the link follows the href and does not come through here. RB-45 (c): a new
     // tab only for a user activation (a key's press); a pad's says how, as `page` above. The GitHub link beside it (the
@@ -1057,7 +1425,7 @@ export class ConsoleController {
       cat = cats.findIndex((c) => c.rows.some((r) => r.id === id));
       if (cat >= 0) { row = cats[cat]!.rows.findIndex((r) => r.id === id); break; }
     }
-    if (cat < 0) cat = Math.max(0, cats.findIndex((c) => c.id === catId));
+    if (cat < 0) cat = Math.max(0, optCatIndex(cats, catId));   // LUI-5: a tab id from before the rail, the tab it moved to
     S.accountOpen = false;
     S.screen = 'options';
     S.opt = { cat, row, zone: 'rows' };
@@ -1090,6 +1458,14 @@ export class ConsoleController {
     else this.applySearch();
   }
 
+  /** LUI-9: the room filter stepped (wrapping) from Search and filter, the focus to the list's first row. */
+  private stepFilter(d: -1 | 1): void {
+    const nf = this.A.rooms.filters().length;
+    if (!nf) return;
+    this.S.rooms.filter = (this.S.rooms.filter + nf + d) % nf;
+    this.S.rooms.row = 0;
+  }
+
   pressSearch(b: Button): void {
     const q = this.S.q;
     if (b === 'circle') this.S.overlay = null;
@@ -1097,6 +1473,7 @@ export class ConsoleController {
     else if (b === 'triangle') this.qType(' ');
     else if (b === 'l2') q.shift = !q.shift;
     else if (b === 'r2') this.applySearch();
+    else if (b === 'l1' || b === 'r1') this.stepFilter(b === 'l1' ? -1 : 1);   // LUI-9: the room filter, under Triangle
     else if (b === 'cross') this.qKey(q.kr, q.kc);
     else oskStep(q, b);                                   // OPTIONS is not read on a text field
     this.render();
@@ -1171,7 +1548,9 @@ export class ConsoleController {
     if (row.id === MOBILE_LAYOUT_ROW) { this.host.editMobileLayout?.(); return; }
     if (row.id === MODS_LINK_ROW) { this.doAct('mods'); this.render(); return; }   // WM-PACKS-SETTING: the launcher's own open of MODS
     // LR-13 (LR.R16 (2)): Appearance's "Theme & background" pushes its panel, on its first pick.
-    if (row.id === THEME_PANEL_ROW && this.A.options.panel?.('theme')) { this.S.opt.panel = 'theme'; this.S.opt.row = 0; this.cue('confirm'); return; }   // LR-37 (2): a push
+    // LATER 1795: System's Export settings and Import settings push theirs alike, each started afresh (`opened`).
+    const push = panelOfLinkRow(row.id);
+    if (push && this.A.options.panel?.(push)) { this.A.options.opened?.(push); this.S.opt.panel = push; this.S.opt.row = 0; this.cue('confirm'); return; }   // LR-37 (2): a push
     // CX-14: the Button mapping row pushes the console's own mapping screen (the options adapter's action otherwise).
     if (row.id === REMAP_ROW && this.A.remap) { this.openRemap(); return; }
     if (row.id === 'signout') { this.S.overlay = 'confirm'; this.S.confirmRow = 0; this.S.confirmKind = 'signout'; return; }
@@ -1181,6 +1560,16 @@ export class ConsoleController {
     if (row.id === INSTALL_APP_ROW) { this.S.overlay = 'install'; return; }
     // DSH-4: "Send game files to another device" opens the sender's dialog in its code entry.
     if (row.id === SHARE_SEND_ROW) { this.openSender(); return; }
+    // Lane X2 (a browser adaptation): System's Xbox host rows open their address in a new tab, as the Discord link (RB-45
+    // (c)): a new tab only for a user activation; a pad's press shows the address for a PC (`xboxHostPadWords`).
+    if ((row.id === XBOX_HOST_GUIDE_ROW || row.id === XBOX_HOST_DOWNLOAD_ROW) && row.opens) {
+      if (!this.gesture()) this.legendError(xboxHostPadWords(row.id, row.opens));
+      else openNewTab(row.opens);
+      return;
+    }
+    // CROSSHAIR-COLOUR: a typed row (the options adapter's `typed`: Display's Custom colour) opens the console's text field on its text.
+    const typed = this.A.options.typed?.text(row.id) ?? null;
+    if (typed !== null) { this.openField({ kind: 'option', row: row.id }, typed); return; }
     this.A.options.action(row.id).then((t) => { if (t) this.toast(t); this.render(); }, () => { this.render(); });
   }
 
@@ -1253,6 +1642,18 @@ export class ConsoleController {
     ag?.text().then((t) => { if (this.S.overlay === 'agreement' || this.S.confirmKind === 'decline') this.S.ag.text = t; this.render(); }, () => { this.render(); });
   }
 
+  /** R681: the agreement's box shows the privacy notice (asked once a dialog), or the agreement again. */
+  togglePrivacy(): void {
+    const S = this.S, pv = this.A.session.agreement?.privacy;
+    if (!pv || S.overlay !== 'agreement') return;
+    if (S.ag.view === 'privacy') { S.ag.view = 'agreement'; S.ag.scroll = 0; return; }
+    S.ag.view = 'privacy'; S.ag.scroll = 0;
+    if (S.ag.privacy === undefined) {
+      S.ag.privacy = pv.waiting;
+      pv.text().then((t) => { this.S.ag.privacy = t; this.render(); }, () => { this.render(); });
+    }
+  }
+
   private askDecline(): void { this.S.overlay = 'confirm'; this.S.confirmRow = 0; this.S.confirmKind = 'decline'; }
 
   /* ---------- CX-15 (RV-12): the replay viewer over the page ---------- */
@@ -1313,6 +1714,50 @@ export class ConsoleController {
     const ready = this.A.disc.state() === 'ready';
     if (!ready && !w.locked()) w.lock();
     else if (ready && w.locked()) this.closeViewer();
+  }
+
+  /*
+   * LUI-17 (RB.R9; the launcher submenus plan, `docs/plans/2026-12-09-launcher-submenus.md`, "The replay pad map"; a
+   * browser adaptation with no original): the pad map on the launcher's Watch. The presses the poll hands `press` (L1 / R1
+   * with the console's own repeat, so a held shoulder pages; L2 / R2; OPTIONS) go to the viewer's handle here; START's
+   * tap and hold, and L3 (no console button), are read off the pad each frame (`viewerFrame`, from `remapFrame`).
+   */
+  /** START down since (its tap or hold undecided, or the hold fired), and L3 down at the last frame. */
+  private vStart: StartHold | null = null;
+  private vL3 = false;
+
+  /** The pads the console reads (its adapter's, else the browser's), for the viewer's frame; none on a failure. */
+  private rawPads(): readonly PadLike[] {
+    try {
+      if (this.A.pad.read) return this.A.pad.read();
+      const nav = globalThis.navigator as (Navigator & { getGamepads?: () => (Gamepad | null)[] }) | undefined;
+      return nav?.getGamepads ? Array.from(nav.getGamepads()).filter((p): p is Gamepad => !!p) : [];
+    } catch { return []; }
+  }
+
+  /**
+   * One frame of the viewer's pad (LUI-17), at the poll before its presses (`remapFrame`): START tapped plays or pauses at
+   * its release (with the menu open, closes it); held `VIEWER_START_HOLD_MS`, opens or closes the replay menu once; L3's
+   * press seeks to the followed player's next kill. Nothing outside the viewer, and its state let go there.
+   */
+  private viewerFrame(now: number): void {
+    if (this.S.overlay !== 'viewer') { this.vStart = null; this.vL3 = false; return; }
+    const pads = this.rawPads();
+    const on = (i: number): boolean => pads.some((p) => {
+      const b = p.buttons[i];
+      return b !== undefined && (typeof b === 'number' ? b > 0.5 : b.pressed || b.value > 0.5);
+    });
+    const s = startFrame(this.vStart, on(PAD_START), now, VIEWER_START_HOLD_MS);
+    this.vStart = s.h;
+    const l3 = on(PAD_L3);
+    const l3Press = l3 && !this.vL3;
+    this.vL3 = l3;
+    const w = this.A.replays.watching?.() ?? null;
+    if (!hasViewerPad(w)) return;
+    if (s.fire === 'menu' || (s.fire === 'toggle' && w.menuOpen())) w.pad('menu');
+    else if (s.fire === 'toggle') w.pad('toggle');
+    if (l3Press && !w.menuOpen()) w.pad('next-kill');
+    if (s.fire !== null || l3Press) this.render();
   }
 
   /** The prototype's states panel (sample adapters only): flip the disc, the sign-in or the pad. */
@@ -1380,6 +1825,8 @@ export class ConsoleController {
   /** Circle on the screen (no listen): the machine closed, Options again on the Button mapping row it was opened from. */
   closeRemap(): void {
     this.rmOff?.(); this.rmOff = null;
+    // The delta review's S1: a Skip's mark is the machine's (`PadBinding.teachDeclined`, recalled from storage or, where
+    // storage refused it, the page load's visit store), so clearing the screen's own mark here loses no Skip on reopening.
     this.rmTeaching = false; this.S.rm.teachDeclined = false;
     this.A.remap?.close();
     this.rmKey = '';
@@ -1395,10 +1842,13 @@ export class ConsoleController {
    */
   padOfOtherLayout(): void {
     const R = this.A.remap;
-    if (!R || this.S.overlay || this.S.screen === 'remap') return;
+    // DS3-SXS (the review's point 5): nor over the Pressure controller setup, which keeps Button mapping's machine open
+    // under it -- the probe would close that machine and pull the player out of the walkthrough.
+    if (!R || this.S.overlay || this.S.screen === 'remap' || this.S.screen === 'pressureSetup') return;
     const probe = R.open();
     probe.frame();
-    const untaught = probe.teachable() && !probe.usable();
+    // LATER 2019: a pad whose pass was skipped is not offered it again (a one-time wizard): its connect is any pad's.
+    const untaught = probe.teachable() && !probe.usable() && !probe.teachDeclined();
     R.close();
     if (!untaught) { this.toast('Controller connected'); this.render(); return; }
     this.openRemap();
@@ -1407,6 +1857,56 @@ export class ConsoleController {
   }
 
   private binding(): PadBinding | null { return this.S.screen === 'remap' ? this.A.remap?.current() ?? null : null; }
+  /** DS3-SXS: what the Pressure controller setup last drew (`remapFrame` redraws it when it changes). */
+  private psKey = '';
+  /** DS3-SXS: the walkthrough opened from its Button mapping row; Button mapping's machine stays open under it. */
+  private openSetup(): void { this.S.screen = 'pressureSetup'; this.S.ps = { row: 0 }; this.psKey = ''; resetPressureSetupReadout(); }   // review F4
+  /**
+   * seat-merge's grant (OT.R177): the split's track dragged or pressed (`./input` `slideTo`, the console's one slider
+   * drag): `frac` across the track picks the stop under the pointer -- the 5% grid within STANCE_SPLIT_BOUNDS_ADAPTATION
+   * (`STANCE_SPLIT_STOPS`), each stop an equal cell, as drawn.
+   */
+  setupSlide(frac: number): boolean {
+    const S = this.S;
+    if (S.screen !== 'pressureSetup' || S.overlay) return false;
+    const at = Math.max(0, Math.min(STANCE_SPLIT_STOPS.length - 1, Math.floor((Number.isFinite(frac) ? frac : 0) * STANCE_SPLIT_STOPS.length)));
+    S.ps.row = PRESSURE_SETUP_TEST_ROW;
+    setControllerStanceSplit(STANCE_SPLIT_STOPS[at]! / 100);
+    this.render();
+    return true;
+  }
+  /** DS3-SXS: Back from the walkthrough -- Button mapping again, on the walkthrough's row (the machine reopened if gone). */
+  private closeSetup(): void {
+    if (!this.A.remap?.current() || !this.rmOff) this.openRemap(); else this.S.screen = 'remap';
+    const m = this.A.remap?.current() ?? null;
+    if (m) this.S.rm.row = remapOwnRows() + remapExtras(m).indexOf('pressureSetup');
+  }
+  /**
+   * DS3-SXS: the walkthrough's Connect -- the same as Button mapping's row (`PadBinding.connectPressure`, which is
+   * `pressurePad.connect()` and the pad's selection; `pressurePad.connect()` alone if the machine is gone). The browser's
+   * chooser needs a user gesture: a pad's press says how instead (DS3-PRESSURE (a)).
+   */
+  private setupConnect(): void {
+    if (!this.gesture()) { this.legendError(PRESSURE_CONNECT_POINTER_WORDS); return; }
+    const m = this.A.remap?.current() ?? null;
+    const go = m ? m.connectPressure() : pressurePad.connect();
+    // LATER 2018: the press asked only while the button order is unknown (no SXS preset, nothing saved), firmly.
+    void go.then((ok) => { if (ok) this.toast(pressureConnectedToast(pressurePad.ordered())); this.render(); })
+      .catch((e: unknown) => { this.toast(e instanceof Error ? e.message : 'Controller connection failed.'); this.render(); });
+  }
+  /** DS3-SXS: the walkthrough's presses -- Up / Down walk the steps, Cross on Connect connects, Circle goes back. */
+  private pressSetup(b: Button): void {
+    const S = this.S;
+    if (b === 'up') S.ps.row = Math.max(0, S.ps.row - 1);
+    else if (b === 'down') S.ps.row = Math.min(PRESSURE_SETUP_STEP_IDS.length - 1, S.ps.row + 1);
+    else if (b === 'cross' && S.ps.row === PRESSURE_SETUP_CONNECT_ROW) this.setupConnect();
+    // OT.R177: on the Test step Left / Right move the crouch / prone split one step; Square resets it to the PS2's.
+    else if ((b === 'left' || b === 'right') && S.ps.row === PRESSURE_SETUP_TEST_ROW) setControllerStanceSplit(controllerStanceSplit() + (b === 'left' ? -1 : 1) * STANCE_SPLIT_BOUNDS_ADAPTATION.step);
+    // Codex F2: Cross too -- Enter / Space on the focused Reset button reach here as Cross (`./input`), and the Reset
+    // button is drawn only on the Test step's detail.
+    else if ((b === 'square' || b === 'cross') && S.ps.row === PRESSURE_SETUP_TEST_ROW) resetControllerStanceSplit();
+    else if (b === 'circle') this.closeSetup();
+  }
   private remapListening(): boolean { return (this.binding()?.listening() ?? -1) >= 0; }
 
   /**
@@ -1422,6 +1922,11 @@ export class ConsoleController {
    * dropdown. Not while the button mapping screen listens for a binding (its own rule: the pad's Circle cancels the
    * listen, `pressRemap`), nor under the overlay's Report (its own Escape, `../modern/report`). A pushed screen is no popup.
    */
+  /** LUI-20 (B): who holds the pad in the replay viewer over the page (`viewerOwner`); null elsewhere. */
+  padOwner(): string | null {
+    return this.S.overlay === 'viewer' ? viewerOwner(this.A.replays.watching?.()) : null;
+  }
+
   popupOpen(): boolean {
     const S = this.S;
     if (this.capturing() || (this.A.report?.isOpen() ?? false)) return false;
@@ -1445,6 +1950,7 @@ export class ConsoleController {
    * the question, the profile).
    */
   remapFrame(now: number): void {
+    this.viewerFrame(now);                                      // LUI-17 (RB.R9): START's tap and hold, L3, on Watch
     const m = this.binding();
     if (m) m.frame(now);
     // PS2P: a pressure pad seen with no Stance mode stored, by whichever reader (this screen's, the console's pad, the
@@ -1453,15 +1959,30 @@ export class ConsoleController {
     // "The mode must never change under the player in a match").
     const said = this.S.mode === 'page' ? applyPressureDefault() : null;
     if (said) { this.toast(said); this.render(); }
+    // BIND-COLUMN: h59U9CLb's extras migrated into the second column -- what could not be carried said once (kept).
+    const notice = takeBindsNotice();
+    if (notice) { this.toast(notice); this.render(); }
+    // DS3-SXS: the walkthrough's live checks and meters, redrawn on the frame what they show changes.
+    if (this.S.screen === 'pressureSetup') {
+      pressureSetupTick(now);                                   // review F4: the readout on the game frame
+      const key = pressureSetupKey(pressureSetupLive(), this.S.ps.row);
+      if (key !== this.psKey) { this.psKey = key; this.render(); }
+      return;
+    }
     if (!m) return;
     // LATER 380: on this screen a pad of another layout not yet taught begins its pass at its first press (it cannot
     // press Start: its buttons mean nothing to the console until it is taught), unless Not now was chosen.
-    if (m.raw && m.teachable() && !m.usable() && !m.teachState() && !this.S.rm.teachDeclined && m.raw.buttons.some((b) => b.pressed || b.value >= 0.5)) m.teach();
+    if (m.raw && m.teachable() && !m.usable() && !m.teachState() && !this.S.rm.teachDeclined && !m.teachDeclined() && m.raw.buttons.some((b) => b.pressed || b.value >= 0.5)) m.teach();
+    this.unbindFrame(m, now);
     const q = m.question();
     const t = m.teachState(now);
+    const hold = this.S.rm.unbindAt === undefined ? -1 : Math.round(((now - this.S.rm.unbindAt) / UNBIND_HOLD_MS_ADAPTATION) * 20);
     const key = [m.raw?.id ?? '', m.standard(), m.usable(), m.listening(), m.released(), secondsLeft(m), q ? q.refused ?? '?' : '', JSON.stringify(m.input.config),
       t ? `${t.step}:${t.waiting}:${Math.round(t.progress * 20)}` : '', m.holding(), Math.round(m.holdProgress(now) * 20), m.down().join(','),
-      m.extraModifier(), JSON.stringify(m.extraList()), m.pressureStatus()].join('|');   // h59U9CLb: the extras' listen and list
+      // BIND-COLUMN: the slot listened for, a combo's first button, both columns' binds and the page features', the unbind hold
+      m.listeningSlot(), m.comboModifier(), JSON.stringify(m.input.binds), JSON.stringify(m.features()), this.S.rm.col ?? 0, hold, m.pressureStatus(),
+      // LATER 2019 half 2: a drafting pad's draft (its rows, the missing line)
+      m.drafting() ? JSON.stringify(m.draft()) : ''].join('|');
     if (key !== this.rmKey) { this.rmKey = key; this.render(); }
   }
 
@@ -1481,9 +2002,12 @@ export class ConsoleController {
       this.rmTeaching = false;
       this.toast('Controller taught. Its buttons now work in the menus and in a match.');
     } else if (e.kind === 'end' && this.rmTeaching) {
-      // LATER 380: the pass's own ends -- Not now, a pad that sent nothing (the way out: the mouse or touch, or later), a pad lost.
+      // LATER 380: the pass's own ends -- Skip (LATER 2019: kept per pad by the machine), a pad that sent nothing (the way
+      // out: the mouse or touch, or later), a pad lost.
       this.rmTeaching = false;
-      if (e.why === 'cancelled') { this.S.rm.teachDeclined = true; this.toast('Not now. Teach it later in Settings · Controller.'); }
+      // The fresh review's SF-4: the screen's own mark too, so Skip sticks for this page load whatever the storage.
+      // The delta review's S3: a re-teach's Skip (the pad still usable) only cancels -- said as such.
+      if (e.why === 'cancelled') { this.S.rm.teachDeclined = true; this.toast(m.usable() ? TEACH_CANCELLED_WORDS : TEACH_SKIPPED_WORDS); }
       else if (e.why === 'timeout') { this.S.rm.teachDeclined = true; this.legendError('Nothing received from this controller. Use the mouse or touch, or teach it later in Settings · Controller.'); }
       else if (e.why === 'disconnected') this.legendError('Controller disconnected. Connect it and try again.');
     } else if (e.kind === 'conflict') {
@@ -1502,9 +2026,13 @@ export class ConsoleController {
       else if (e.why === 'disconnected') this.legendError('Controller disconnected. Connect it and try again.');
     } else if (e.kind === 'restored') {
       this.toast('Default bindings and dead zone restored.');
-    } else if (e.kind === 'extra' && e.change === 'added') {
-      const x = m.lastExtra();
-      if (x) this.toast(extraAddedWords(m, x));        // h59U9CLb: the extra said, as a binding is
+    } else if (e.kind === 'slot') {
+      if (asking) S.overlay = null;
+      this.toast(slotSetWords(m, e.action, e.slot));   // BIND-COLUMN: a slot set or cleared, said as a binding is
+    } else if (e.kind === 'drafted') {
+      // LATER 2019 half 2: a drafting row set or cleared in the draft (the eleven set say `taught` above instead).
+      const w = m.draftWords(e.action);
+      this.toast(w ? `${m.bindName(e.action)} set to ${w}.` : `${m.bindName(e.action)} cleared.`);
     }
   }
 
@@ -1517,29 +2045,63 @@ export class ConsoleController {
     if (!m) return;
     const r = this.S.rm.row;
     const lock = remapLock(m);
-    if (r === remapDeadRow()) return;
+    if (remapDeadSide(r)) return;
     // OBF-10b's review (1): Teach again, a row the pad reaches. OBF-13: Finish closes the screen, with its confirmation
     // (no lock: it closes with no controller too).
     const extra = remapExtraAt(m, r);
     if (extra === 'teach') { this.S.rm.teachDeclined = false; m.teach(); return; }
-    // DS3-PRESSURE (a): a pad's press is no user gesture -- the chooser is not asked for, the legend says how.
-    if (extra === 'pressureConnect' && !this.gesture()) { this.legendError(PRESSURE_CONNECT_POINTER_WORDS); return; }
-    if (extra === 'pressureConnect') { void m.connectPressure().then((ok) => { if (ok) this.toast('USB pressure connected. Press Triangle lightly to check it.'); }).catch((e: unknown) => this.toast(e instanceof Error ? e.message : 'Controller connection failed.')); return; }
+    // DS3-SXS UI: Connect is the setup screen's (`setupConnect`); the Connect row it had here is gone.
+    if (extra === 'pressureSetup') { this.openSetup(); return; }   // DS3-SXS
     if (extra === 'finish') { this.closeRemap(); this.toast(REMAP_FINISH_TOAST); return; }
-    // h59U9CLb (a browser adaptation): Extra binds opens and folds; an Add row listens for its extra; a kept one is removed.
-    if (extra === 'extras') { m.extrasOpen = !m.extrasOpen; return; }
-    if (extra === 'addDouble' || extra === 'addCombo') {
-      if (lock) { this.lockedListen(m, lock.line); return; }
-      const kind = extra === 'addDouble' ? 'double' : 'combo';
-      if (!m.listenExtra(kind, m.addAction[kind])) this.legendError(TEACH_BUSY_WORDS);   // WM-9: said, never dropped
+    // BIND-COLUMN: a page feature's row listens for its chosen slot -- a key needs no pad (no lock), a pad's press one.
+    const feature = remapFeatureAt(m, r);
+    if (feature) {
+      if (!m.listen(FEATURE_BIND_BASE + PAGE_FEATURES.findIndex((f) => f.id === feature), this.S.rm.col ?? 0)) this.legendError(TEACH_BUSY_WORDS);
       return;
     }
-    if (extra?.startsWith('bind:')) { m.removeExtra(Number(extra.slice(5))); this.toast('Extra bind removed.'); return; }
     // PP-5: the Stance mode is the browser's, not the pad's -- no lock.
     if (r === REMAP_STANCE_ROW) { this.stanceModeStep(controllerStanceMode() === 'pop' ? 1 : -1); return; }
     if (lock) { this.lockedListen(m, lock.line); return; }
+    // LATER 2019 half 2: a drafting pad's stick row listens for a stick axis; its rows listen in the primary only.
+    const stick = remapStickAt(m, r);
+    if (stick !== null) { if (!m.listen(STICK_BIND_BASE + stick, 0)) this.legendError(DRAFT_PRIMARY_ONLY_WORDS); return; }
+    const drafting = m.drafting();
     // WM-9: the machine refuses only while the pass runs (the lock above caught the rest); said, never dropped.
-    if (!m.listen(remapBindOfRow(r) ?? remapActionOfRow(r))) this.legendError(TEACH_BUSY_WORDS);
+    // BIND-COLUMN: an action's row listens for its chosen slot (Left / Right); Crouch and Prone have their primary only.
+    const bind = remapBindOfRow(r);
+    if (!m.listen(bind ?? remapActionOfRow(r), bind === undefined && !drafting ? this.S.rm.col ?? 0 : 0)) this.legendError(drafting ? DRAFT_PRIMARY_ONLY_WORDS : TEACH_BUSY_WORDS);
+  }
+
+  /**
+   * BIND-COLUMN (the owner, 2026-11-29: "add a new feature to unbind an item by clicking on the row and unholding escape";
+   * his answer: select or click a slot, then hold Escape about 1 s, a tap still backs out, the pad's back button the same):
+   * Circle's press on a slot row (the pad's, Escape's or Backspace's through the menu keys, a click on the prompt) starts
+   * the hold; each frame, held `UNBIND_HOLD_MS_ADAPTATION` clears the chosen slot (`PadBinding.clearSlot`: a menu button's
+   * primary refused in today's words), let go sooner is Back. The held state is read off the pad's Circle (its binding's
+   * physical button) and the bound-key reader's Escape and Backspace (`../controllerInput` `boundKeys`).
+   */
+  /** N3 (the review fold): the hold that cleared a slot, still held -- its autorepeats start no new hold, its release no Back. */
+  private unbindSpent = false;
+  private circleHeld(m: PadBinding): boolean {
+    return m.down().includes(m.input.config.bindings[1] ?? 1) || boundKeys.isDown('Escape') || boundKeys.isDown('Backspace');
+  }
+  private unbindFrame(m: PadBinding, now: number): void {
+    const S = this.S;
+    if (this.unbindSpent && !this.circleHeld(m)) this.unbindSpent = false;
+    const at = S.rm.unbindAt;
+    if (at === undefined) return;
+    if (m.listening() >= 0 || S.overlay || !remapSlotRow(m, S.rm.row)) { S.rm.unbindAt = undefined; return; }
+    if (!this.circleHeld(m)) { S.rm.unbindAt = undefined; this.closeRemap(); this.render(); return; }
+    if (now - at < UNBIND_HOLD_MS_ADAPTATION) return;
+    S.rm.unbindAt = undefined;
+    const feature = remapFeatureAt(m, S.rm.row);
+    const stick = remapStickAt(m, S.rm.row);           // LATER 2019 half 2: a drafting pad's stick row
+    const action = feature ? FEATURE_BIND_BASE + PAGE_FEATURES.findIndex((f) => f.id === feature) : stick !== null ? STICK_BIND_BASE + stick : remapActionOfRow(S.rm.row);
+    this.unbindSpent = true;
+    const refused = m.clearSlot(action, !feature && m.drafting() ? 0 : S.rm.col ?? 0);
+    if (refused) this.legendError(refused);
+    // Held on past the clear, the Circle is no Back: the hold is over (`unbindAt` cleared); its release does nothing.
+    this.render();
   }
 
   /**
@@ -1583,24 +2145,20 @@ export class ConsoleController {
     this.S.rm.mode = to;
   }
 
-  /** Left / Right on a tuner row: the dead zone by 1 % (0-40 %), the Stance mode, clamped. */
+  /** Left / Right on a tuner row: the dead zone by 1 % (0-40 %), the Stance mode, clamped; on a slot row, the slot. */
   private remapStep(d: number): void {
     if (this.S.rm.row === REMAP_STANCE_ROW) { this.stanceModeStep(d); return; }
     const m = this.binding();
+    if (m && remapFeatureAt(m, this.S.rm.row)) { this.S.rm.col = d < 0 ? 0 : 1; return; }   // a page feature's: never locked
     if (!m || remapLock(m)) return;
     const r = this.S.rm.row;
-    // h59U9CLb: an Add row's action, stepped through the play set in its order, clamped.
-    const extra = remapExtraAt(m, r);
-    if (extra === 'addDouble' || extra === 'addCombo') {
-      const kind = extra === 'addDouble' ? 'double' : 'combo';
-      const at = PAD_EXTRA_ACTIONS.indexOf(m.addAction[kind]);
-      m.addAction[kind] = PAD_EXTRA_ACTIONS[Math.max(0, Math.min(PAD_EXTRA_ACTIONS.length - 1, at + d))]!;
-      return;
-    }
-    if (r === remapDeadRow()) {
-      const at = Math.round(m.deadZone() * 100);
+    // BIND-COLUMN: on a row with two slots Left chooses the primary, Right the second.
+    if (remapSlotRow(m, r)) { this.S.rm.col = d < 0 || m.drafting() ? 0 : 1; return; }   // LATER 2019 half 2: the primary only
+    const side = remapDeadSide(r);   // LATER 1962: each stick's row moves its own value
+    if (side) {
+      const at = Math.round(m.deadZones()[side === 'left' ? 0 : 1] * 100);
       const to = Math.max(0, Math.min(DEAD_VALUES.length - 1, at + d));
-      if (to !== at) m.setDeadZone(to / 100);
+      if (to !== at) m.setDeadZone(side, to / 100);
     }
   }
 
@@ -1614,11 +2172,11 @@ export class ConsoleController {
     const S = this.S;
     const m = this.binding();
     if (!m) { S.screen = 'options'; return; }
-    // LATER 380: the pass's keys as the pad does them (#491's review, 3): Circle skips a step that may be skipped -- the
-    // taught Circle's tap on the pad, or the prompt's click -- and Not now is the panel's own button; before it, Cross
-    // begins it and Circle goes back.
-    if (m.teachState()) { if (b === 'circle') m.skipStep(); return; }
-    if (m.raw && m.teachable() && !m.usable()) { if (b === 'cross') { this.S.rm.teachDeclined = false; m.teach(); } else if (b === 'circle') this.closeRemap(); return; }
+    // LATER 380: the pass's keys as the pad does them (#491's review, 3). LATER 2019: Circle is Skip on any step (the whole
+    // pass left; the taught Circle's tap on the pad, or the prompt's click), Cross is Next on a step that may be skipped;
+    // before it, Cross begins it and Circle goes back -- but a pad whose pass was skipped walks the list (its Teach row).
+    if (m.teachState()) { if (b === 'circle') m.skipPass(); else if (b === 'cross') m.skipStep(); return; }
+    if (m.raw && m.teachable() && !m.usable() && !m.teachDeclined()) { if (b === 'cross') { this.S.rm.teachDeclined = false; m.teach(); } else if (b === 'circle') this.closeRemap(); return; }
     if (m.listening() >= 0) { if (b === 'circle') m.cancel(); return; }
     const lock = remapLock(m);
     if (b === 'up') S.rm.row = Math.max(0, S.rm.row - 1);
@@ -1627,12 +2185,10 @@ export class ConsoleController {
     else if (b === 'left' || b === 'right') this.remapStep(b === 'left' ? -1 : 1);
     else if (b === 'square' && S.rm.row === REMAP_STANCE_ROW) {
       if (controllerStanceMode() !== 'pop') { this.setRemapStance('pop'); this.toast(`Stance mode reset to ${STANCE_MODE_WORDS.pop}`); }
-    } else if (b === 'square' && !lock && remapExtraAt(m, S.rm.row) === 'extras') {
-      if (m.extraList().length > 0) { m.clearExtras(); this.toast('Extra binds cleared.'); }   // h59U9CLb
     } else if (b === 'square' && !lock) {
       const def = defaultController();
       const bind = remapBindOfRow(S.rm.row);                     // STM.R1: SEPARATE's rows only
-      if (S.rm.row === remapDeadRow()) { m.setDeadZone(def.deadZone); this.toast(`${PAD_DEAD_ZONE_LABEL} reset to ${Math.round(def.deadZone * 100)}%`); }
+      if (remapDeadSide(S.rm.row)) { m.resetDeadZones(); this.toast(`${PAD_DEAD_ZONES_RESET_WORDS} ${Math.round(def.deadZone * 100)}%`); }   // LATER 1962: both sticks
       else if (bind !== undefined) {
         if (bind === CROUCH_BIND) m.setCrouch(def.crouch); else m.setProne(def.prone);
         this.toast(`${m.bindName(bind)} unbound`);
@@ -1640,6 +2196,12 @@ export class ConsoleController {
     } else if (b === 'triangle') {
       if (lock) this.legendError(lock.line);
       else { S.overlay = 'confirm'; S.confirmKind = 'restore'; S.confirmRow = 0; }
+    } else if (b === 'circle' && this.unbindSpent) {
+      // N3: a repeat of the Circle (Escape) that just cleared a slot: nothing until it is let go.
+    } else if (b === 'circle' && remapSlotRow(m, S.rm.row) && (!lock || remapFeatureAt(m, S.rm.row)) && this.circleHeld(m)) {
+      // BIND-COLUMN: on a slot row a held Circle (or Escape) is a hold -- held on, it clears the chosen slot; let go sooner,
+      // Back (`unbindFrame`). A press with nothing held (a click on the prompt) is Back at once, as before.
+      S.rm.unbindAt ??= m.now();
     } else if (b === 'circle') this.closeRemap();
   }
 
@@ -1859,6 +2421,13 @@ export class ConsoleController {
       if (!this.A.discShare?.choose(text)) { S.fd.error = SHARE_CODE_BAD; return; }
       S.snd = { row: 0, shut: false };
       S.overlay = 'share';
+      return;
+    }
+    if (t.kind === 'option') {
+      // CROSSHAIR-COLOUR: a typed Settings row; kept, the field closes on its row; refused, it stays and says why.
+      const refused = this.A.options.typed ? this.A.options.typed.set(t.row, text) : null;
+      if (refused) { S.fd.error = refused; return; }
+      S.overlay = null;
       return;
     }
     if (t.kind === 'new-name' || t.kind === 'new-town') {
@@ -2083,12 +2652,13 @@ export class ConsoleController {
   }
 
   /**
-   * The three screens' presses (the retired section's pad, MU2-5, in the console's grammar). A room: Up / Down walk its
-   * games and its players, Cross on a game opens it. A game: Up / Down walk its lines, read only. Circle backs out one
-   * level -- a game opened in a room back to that room, a room or a game back to Browse rooms on its row -- and keeps the
-   * launch target; L1 is Clear target. Square reads the list again. Custom matches: Up / Down walk the lobbies, Cross is JOIN
-   * (the forge at the lobby, a change of page; locked over a game page, its line on the warn line), Circle back to Play
-   * online, Square reads them again. Triangle is the account.
+   * The three screens' presses (the retired section's pad, MU2-5, in the console's grammar). A room (LUI-9, the Browse
+   * template's tabs): L1 / R1 show its Games or its Players tab, on the tab's first row; Up / Down walk the tab shown;
+   * Cross on a game opens it. A game: Up / Down walk its lines, read only. Circle backs out one level -- a game opened in
+   * a room back to that room, a room or a game back to Browse rooms on its row -- and keeps the launch target; L1 is Clear
+   * target on a game (on a room L1 is its tabs; Browse rooms and the game keep Clear target). Square reads the list again.
+   * Custom matches: Up / Down walk the lobbies, Cross is JOIN (the forge at the lobby, a change of page; locked over a game
+   * page, its line on the warn line), Circle back to Play online, Square reads them again. Triangle is the account.
    */
   private pressLobbies(b: Button): void {
     const S = this.S;
@@ -2108,11 +2678,14 @@ export class ConsoleController {
       return;
     }
     if (b === 'square') { this.refreshRooms(); return; }
-    if (b === 'l1') { this.clearTarget(); return; }
+    if (b === 'l1' && S.screen !== 'room') { this.clearTarget(); return; }
     if (S.screen === 'room') {
       const items = lobbyRoomItems(this.A, S.lb.room);
-      if (b === 'up') S.lb.row = Math.max(0, S.lb.row - 1);
-      else if (b === 'down') S.lb.row = Math.max(0, Math.min(items.length - 1, S.lb.row + 1));
+      const [lo, hi] = roomTabRows(this.A, S.lb.room, roomTabOf(this.A, S.lb.room, S.lb.row));   // LUI-9: the tab shown
+      if (b === 'up') S.lb.row = Math.max(lo, S.lb.row - 1);
+      else if (b === 'down') S.lb.row = Math.max(lo, Math.min(hi, S.lb.row + 1));
+      else if (b === 'l1' || b === 'r1') S.lb.row = roomTabRows(this.A, S.lb.room, b === 'l1' ? 0 : 1)[0];
+      else if (b === 'l2' || b === 'r2') { if (briefingCardFlips(S, this.A)) flipBriefingCard(S); }   // LUI-12: the card view
       else if (b === 'circle') this.toRooms(S.lb.room);
       else if (b === 'cross') {
         const it = items[S.lb.row];
@@ -2251,7 +2824,15 @@ export class ConsoleController {
     if (S.overlay === 'agreement') {
       // The original's dlgUsagePolicy: LEFT / RIGHT between ACCEPT and DECLINE, UP / DOWN scroll the text; Circle is
       // Decline (the modern panel's Escape). OPTIONS is not read.
-      if (b === 'left' || b === 'right') S.ag.row = b === 'left' ? 0 : 1;
+      if (b === 'triangle' && A.session.agreement?.privacy) this.togglePrivacy();   // R681: the privacy line
+      else if (S.ag.view === 'privacy') {
+        // R681 (the review of c8523cdb99, findings 1 and 2): over the privacy notice the agreement is not on screen, so
+        // nothing accepts or declines it -- Cross and Circle (Escape) return to the agreement; the D-pad scrolls only.
+        if (b === 'cross' || b === 'circle') this.togglePrivacy();
+        else if (b === 'up') S.ag.scroll = Math.max(0, S.ag.scroll - AGREEMENT_SCROLL_STEP);
+        else if (b === 'down') S.ag.scroll += AGREEMENT_SCROLL_STEP;
+      }
+      else if (b === 'left' || b === 'right') S.ag.row = b === 'left' ? 0 : 1;
       else if (b === 'up') S.ag.scroll = Math.max(0, S.ag.scroll - AGREEMENT_SCROLL_STEP);
       else if (b === 'down') S.ag.scroll += AGREEMENT_SCROLL_STEP;
       else if (b === 'circle' || (b === 'cross' && S.ag.row === 1)) this.askDecline();
@@ -2302,17 +2883,21 @@ export class ConsoleController {
       return;
     }
     if (S.overlay === 'viewer') {
-      // CX-15: the pad goes to the viewer -- the D-pad walks its controls, Cross presses -- and Circle is Close. The
-      // other buttons are not read there (OPTIONS is not START while a replay plays).
+      // CX-15: the pad goes to the viewer -- the D-pad walks its controls, Cross presses -- and Circle is Close. OPTIONS is
+      // not the launcher's START while a replay plays.
       // RVK-B (LATER 966): an inner layer of the viewer (its keys list, `ReplayWatch`'s optional `back`) takes Circle first
-      if (b === 'circle') { const w = A.replays.watching?.(); if (!(w && 'back' in w && typeof w.back === 'function' && w.back() === true)) this.closeViewer(); }
-      else if (b === 'cross' || b === 'up' || b === 'down' || b === 'left' || b === 'right') A.replays.watching?.()?.press(b);
+      // (LUI-17: the replay menu before it). LUI-17 (RB.R9): Cross only on a focused control (the table's word), and the
+      // pad map's presses -- START, L1 / R1, L2 / R2 -- through the handle's pad side.
+      // LUI-20: the branch is `viewerPress` (above `handledKeys`), which the public replay page calls too
+      viewerPress(A.replays.watching?.(), b, { close: () => { this.closeViewer(); }, startDown: this.vStart !== null });
       this.render();
       return;
     }
     // CX-12: L2 / R2 page the screen's list when it is taller than its pane (`pageList`, the host's `page`); where it fits,
     // or where they are the screen's own, the press goes on as before.
     if ((b === 'l2' || b === 'r2') && this.pageBy(b === 'l2' ? -1 : 1)) { this.render(); return; }
+    // DS3-SXS: the Pressure controller setup's own presses (OPTIONS stays START there).
+    if (S.screen === 'pressureSetup' && b !== 'options') { this.pressSetup(b); this.render(); return; }
     // CX-14: the mapping screen's own presses (OPTIONS stays START there, but not while a binding is listened for).
     if (S.screen === 'remap' && (b !== 'options' || this.remapListening())) { this.pressRemap(b); this.render(); return; }
     // CX-LOADOUTS: the loadouts screens' own presses (OPTIONS stays START there).
@@ -2333,6 +2918,9 @@ export class ConsoleController {
     if (S.screen === 'server' && b !== 'options') { this.pressServer(b); this.render(); return; }
     // B206 ML-2: the MODS screen (OPTIONS stays START there).
     if (S.screen === 'mods' && b !== 'options') { this.pressMods(b); this.render(); return; }
+    // LUI-19: the match report (OPTIONS stays START there); on the Replays list Triangle opens it where the match is stored.
+    if (S.screen === 'report' && b !== 'options') { this.pressReport(b); this.render(); return; }
+    if (b === 'triangle' && S.screen === 'replays' && this.openReport()) { this.render(); return; }
     if (b === 'options') { this.start(); return; }
     // DSH-10: the send area's Triangle is its Stop, not the account (RB-27's map).
     if (S.screen === 'home' && S.chk.open && S.chk.send && !S.overlay) { this.pressCheck(b); this.render(); return; }
@@ -2383,7 +2971,6 @@ export class ConsoleController {
       if ((b === 'left' || b === 'right' || b === 'l1' || b === 'r1') && S.cat !== cat0) this.host.announce(CATS[S.cat]!.label);
     } else if (S.screen === 'rooms') {
       const n = browseRows(S, A).length;                               // LR-37 (9): the classic rooms, then the custom matches
-      const nf = A.rooms.filters().length;
       if (b === 'up') S.rooms.row = Math.max(0, S.rooms.row - 1);
       else if (b === 'down') S.rooms.row = Math.max(0, Math.min(n - 1, S.rooms.row + 1));
       else if (b === 'cross') this.roomPick();
@@ -2392,11 +2979,10 @@ export class ConsoleController {
       // toasts: the design export's Toast page, `components/Toast/README.md`, not a file of this repository).
       else if (b === 'square') this.refreshBrowse();                   // LR2 review F2: what the filter shows
       else if (b === 'l1') this.clearTarget();                         // CX-LOBBIES: Clear target (Cross opens the row)
-      else if (b === 'l2' && nf) { S.rooms.filter = (S.rooms.filter + nf - 1) % nf; S.rooms.row = 0; }
-      else if (b === 'r2' && nf) { S.rooms.filter = (S.rooms.filter + 1) % nf; S.rooms.row = 0; }
+      // LUI-9: the filter is in Search and filter (Triangle; L1 / R1 there, `pressSearch`); L2 / R2 are free here (LUI-12).
       // LR-37 (9): Left / Right step the left column's ALL / CLASSIC / CUSTOM (the ends kept), the focus to the list's top.
       else if (b === 'left' || b === 'right') this.roomKind(S.rooms.kind + (b === 'left' ? -1 : 1));
-      else if (b === 'triangle') { if (A.rooms.search) this.openSearch(); else this.account(); }
+      else if (b === 'triangle') this.openSearch();                    // LUI-9: Search and filter, with or without a name search
     } else if (S.screen === 'replays') {
       // The replays list: a pushed Profile screen; its empty/status action keeps sign-in and recovery reachable.
       // RV-4 on the release path (the sprint 39 close review's item 1): the down press on the last row, while the server
@@ -2422,13 +3008,17 @@ export class ConsoleController {
       if (o.panel) {
         // LR-13 (LR.R16 (2)): the pushed "Theme & background" panel -- Up / Down walk it, Cross picks, Circle (or Left) goes
         // back to the tab on its link row; L1 / R1 stay on it (no tabs there).
+        o.row = Math.max(0, Math.min(o.row, rows.length - 1));        // LATER 1795 review F6: a panel that shrank (Import's Apply)
         if (b === 'up') o.row = Math.max(0, o.row - 1);
         else if (b === 'down') o.row = Math.min(rows.length - 1, o.row + 1);
         else if (b === 'cross') this.optAction();
+        else if (o.panel === 'map-brightness' && (b === 'left' || b === 'right') && rows[o.row]?.values) this.optStep(b === 'left' ? -1 : 1);   // LATER 1913: a valued panel row steps
+        else if (o.panel === 'map-brightness' && b === 'square' && canResetRow(rows[o.row], this.A.session.signedIn())) { const r = rows[o.row]!, had = A.options.value(r.id); A.options.reset(r.id); if (A.options.value(r.id) !== had) this.toggled(); this.toast(r.label + ' reset to ' + r.values![r.def ?? 0]); }   // LATER 1913 (the review's F2: as any row's Square)
         else if (b === 'circle' || b === 'left') {
+          const link = PANEL_LINK_ROW[o.panel];                         // LATER 1795: back on the row that pushed it
           delete o.panel;
           o.zone = 'rows';
-          o.row = Math.max(0, (cats[o.cat]?.rows ?? []).findIndex((r) => r.id === THEME_PANEL_ROW));
+          o.row = Math.max(0, (cats[o.cat]?.rows ?? []).findIndex((r) => r.id === link));
           this.cue('back');                                           // LR-37 (2): out of a pushed panel
         }
       }
@@ -2449,16 +3039,11 @@ export class ConsoleController {
         }
         else if (b === 'right' || b === 'cross') { o.zone = 'rows'; o.row = 0; }
         else if (b === 'circle') {
-          // Back on the Settings item that opens this tab, else the family's door (Game or Launcher).
+          // LUI-2 (LUI.R7): back on the Settings column's item that opens this tab (each tab has one), else its first.
           const at = Math.max(0, CATS.findIndex((c) => c.id === 'options'));
           S.screen = 'home'; S.cat = at;
           const cur = cats[o.cat];
-          const items = homeItems('options', S, A);
-          if (cur?.family) {
-            const exact = items.findIndex((x) => x.act === `opt:${cur.id}`);
-            const door = items.findIndex((x) => x.act === (cur.family === 'launcher' ? 'opt:controller' : 'opt:display'));
-            S.item[at] = exact >= 0 ? exact : Math.max(0, door);
-          } else S.item[at] = Math.max(0, items.findIndex((x) => x.act === `opt:${cur?.id ?? ''}` && x.act !== 'opt:display'));
+          S.item[at] = Math.max(0, homeItems('options', S, A).findIndex((x) => x.act === `opt:${cur?.id ?? ''}`));
         }
       } else {
         const row = rows[o.row];
@@ -2484,11 +3069,42 @@ export class ConsoleController {
   private pressServer(b: Button): void {
     const S = this.S;
     const items = serverItems(this.A);
+    // LUI-6: on the announcement card (the last stop) Up / Down and L2 / R2 scroll the card first; at its top Up moves on.
+    if (S.sv.row >= items.length && (b === 'up' || b === 'down' || b === 'l2' || b === 'r2')) {
+      const dir = b === 'up' || b === 'l2' ? -1 : 1;
+      if (!this.host.scrollCard?.(dir) && b === 'up') S.sv.row = Math.max(0, items.length - 1);
+      return;
+    }
     if (b === 'up') S.sv.row = Math.max(0, S.sv.row - 1);
-    else if (b === 'down') S.sv.row = Math.max(0, Math.min(items.length - 1, S.sv.row + 1));
+    else if (b === 'down') S.sv.row = Math.max(0, Math.min(serverRowCount(this.A) - 1, S.sv.row + 1));   // LUI-6: down to the announcement
     else if (b === 'cross') this.doAct(items[S.sv.row]?.act);
     else if (b === 'square') this.doAct('refresh-server');
     else if (b === 'circle') this.closeServer();
+    else if (b === 'triangle') this.account();
+  }
+
+  /**
+   * LUI-19: the focused replay's stored match opened as its report (`./render/report`), on its first player; false where
+   * the replay has none (Triangle is then the account, as before).
+   */
+  private openReport(): boolean {
+    const S = this.S;
+    const id = replayMatchOf(S, this.A);
+    if (id === null || !this.A.matchReport) return false;
+    S.screen = 'report';
+    S.rp = { ...S.rp, match: id, prow: 0 };
+    this.A.matchReport.open(id);
+    return true;
+  }
+
+  /** LUI-19: the match report. Up / Down walk its players, Circle returns to the Replays list on its replay, Triangle the account. */
+  private pressReport(b: Button): void {
+    const S = this.S;
+    const n = reportRowCount(S, this.A);
+    const at = S.rp.prow ?? 0;
+    if (b === 'up') S.rp = { ...S.rp, prow: Math.max(0, at - 1) };
+    else if (b === 'down') S.rp = { ...S.rp, prow: Math.max(0, Math.min(n - 1, at + 1)) };
+    else if (b === 'circle') { S.screen = 'replays'; S.rp = { row: S.rp.row, watching: S.rp.watching }; }
     else if (b === 'triangle') this.account();
   }
 
@@ -2544,15 +3160,16 @@ export class ConsoleController {
     if (i >= 0) S.item[at] = i;
   }
 
-  /** Circle on the Server screen: Play online, on the Server row -- or (LR-13) Home, on Server status, when opened from there. */
+  /**
+   * Circle on the Server status screen: back to the category it was opened from (LUI-6, LUI.R5; the label is `./routes`
+   * `launcherBackLabel`'s), on its Server status row where that category lists one (Online), else where it stood. Was
+   * (LR-13): Home when opened from Home, otherwise always Play online.
+   */
   private closeServer(): void {
     const S = this.S;
-    const from = CATS[S.cat]?.id === 'home' ? 'home' : 'online';
-    const at = Math.max(0, CATS.findIndex((c) => c.id === from));
-    const i = homeItems(from, S, this.A).findIndex((x) => x.act === 'server');
+    const i = homeItems(CATS[S.cat]?.id ?? 'home', S, this.A).findIndex((x) => x.act === 'server');
     S.screen = 'home';
-    S.cat = at;
-    if (i >= 0) S.item[at] = i;
+    if (i >= 0) S.item[S.cat] = i;
   }
 
   /**
@@ -2712,6 +3329,8 @@ export class ConsoleController {
     else if (act === 'filter') { S.rooms.filter = i; S.rooms.row = 0; }
     else if (act === 'roomkind') { if (S.screen !== 'rooms' || S.overlay) return false; this.roomKind(i); }   // LR-37 (9)
     else if (act === 'replay') { S.rp.row = i; this.press('cross'); return false; }
+    else if (act === 'replay-report') { if (S.screen === 'replays' && !S.overlay) { S.rp.row = i; this.press('triangle'); } return false; }   // LUI-19
+    else if (act === 'report-player') { if (S.screen === 'report' && !S.overlay) S.rp = { ...S.rp, prow: i }; }   // LUI-19: focus only
     else if (act === 'replay-status') { if (S.screen === 'replays' && !S.overlay) this.press('cross'); return false; }
     else if (act === 'replays-more') { if (S.screen === 'replays' && !S.overlay) this.replaysMore(); }
     else if (act === 'search') this.openSearch();
@@ -2731,6 +3350,18 @@ export class ConsoleController {
       S.rm.row = i;
       this.remapAct();
     }
+    else if (act === 'remapslot') {
+      // BIND-COLUMN: a slot's click focuses its row and that slot, and listens for it (as Cross on it).
+      if (S.screen !== 'remap' || S.overlay || this.remapListening()) return false;
+      S.rm.row = i; S.rm.col = Number(d.c) === 1 ? 1 : 0;
+      this.remapAct();
+    }
+    // DS3-SXS: a step's click focuses it; the Connect button's is Connect (a click is a user gesture).
+    else if (act === 'pssrow') { if (S.screen !== 'pressureSetup' || S.overlay) return false; S.ps.row = i; }
+    else if (act === 'pssconnect') { if (S.screen !== 'pressureSetup' || S.overlay) return false; S.ps.row = PRESSURE_SETUP_CONNECT_ROW; this.setupConnect(); }
+    // OT.R177: a click on a split stop sets it; Reset to PS2 restores the original's.
+    else if (act === 'pssplit') { if (S.screen !== 'pressureSetup' || S.overlay) return false; S.ps.row = PRESSURE_SETUP_TEST_ROW; setControllerStanceSplit(Number(d.v) / 100); }
+    else if (act === 'pssreset') { if (S.screen !== 'pressureSetup' || S.overlay) return false; S.ps.row = PRESSURE_SETUP_TEST_ROW; resetControllerStanceSplit(); }
     else if (act === 'remapstep') {
       if (S.screen !== 'remap' || S.overlay || this.remapListening()) return false;
       S.rm.row = i; this.remapStep(Number(d.d)); this.render(); return true;
@@ -2745,10 +3376,11 @@ export class ConsoleController {
       if (row < 0) return false;
       S.rm.row = row; this.render(); return true;
     }
-    else if (act === 'teachstart' || act === 'teachskip' || act === 'teachcancel') {
+    else if (act === 'teachstart' || act === 'teachskip' || act === 'teachnext') {
       const m = this.binding();
       if (!m || S.overlay) return false;
-      if (act === 'teachstart') { this.S.rm.teachDeclined = false; m.teach(); } else if (act === 'teachskip') m.skipStep(); else m.cancel();
+      // LATER 2019: Skip leaves the whole pass (the old Not now and Skip are one); Next passes a step that may be skipped.
+      if (act === 'teachstart') { this.S.rm.teachDeclined = false; m.teach(); } else if (act === 'teachskip') m.skipPass(); else m.skipStep();
       this.render(); return true;
     }
     // CX-LOADOUTS (CX.R6: touch and mouse are release inputs too): a list row's click is its Cross; an editor row's click
@@ -2771,8 +3403,12 @@ export class ConsoleController {
     else if (act === 'pfnew') { if (S.screen !== 'personaNew' || S.overlay) return false; S.pf.nw.row = i; this.press('cross'); return false; }
     else if (act === 'pfnewstep') { if (S.screen !== 'personaNew' || S.overlay) return false; S.pf.nw.row = i; this.press(Number(d.d) < 0 ? 'left' : 'right'); return true; }
     else if (act === 'pfrec') { if (S.screen !== 'record' || S.overlay) return false; S.pf.rec = i; }
+    // LUI-14 (finding C, CX.R6): the record card Refresh and a refused block are its Square; the signed-out block its Cross.
+    else if (act === 'pfrefresh') { if (S.screen !== 'record' || S.overlay) return false; this.press('square'); return false; }
+    else if (act === 'pfsignin') { if (S.screen !== 'record' || S.overlay) return false; this.press('cross'); return false; }
     // CX-LOBBIES (CX.R6): a room's or Custom matches' row's click is its Cross; a game's lines are read only (a click focuses).
     else if (act === 'lbrow') { if (S.screen !== 'room' || S.overlay) return false; S.lb.row = i; this.press('cross'); return false; }
+    else if (act === 'lbtab') { if (S.screen !== 'room' || S.overlay) return false; S.lb.row = roomTabRows(this.A, S.lb.room, i)[0]; }   // LUI-9
     else if (act === 'lbgame') { if (S.screen !== 'game' || S.overlay) return false; S.lb.grow = i; }
     else if (act === 'lbcustom') { if (S.screen !== 'custom' || S.overlay) return false; S.lb.crow = i; this.press('cross'); return false; }
     else if (act === 'svrow') { if (S.screen !== 'server' || S.overlay) return false; S.sv.row = i; this.press('cross'); return false; }
@@ -2782,10 +3418,10 @@ export class ConsoleController {
     else if (act === 'mdremove') { if (S.screen !== 'mods' || S.overlay) return false; S.md.row = i; this.press('square'); return false; }
     else if (act === 'fkey') { if (S.overlay !== 'field') return false; S.fd.kr = Number(d.r); S.fd.kc = Number(d.c); this.fKey(S.fd.kr, S.fd.kc); }
     else if (act === 'press') {
-      // LATER 380 (#491's re-read, 1): during the pass Circle is Skip, so the screen's Back and the overlay's close are
-      // Not now there.
+      // LATER 380 (#491's re-read, 1): during the pass the screen's Back and the overlay's close are its Skip (LATER 2019:
+      // the whole pass left, as Circle is).
       const pass = S.screen === 'remap' && d.b === 'circle' ? this.binding() : null;
-      if (pass?.teachState()) { pass.cancel(); this.render(); return false; }
+      if (pass?.teachState()) { pass.skipPass(); this.render(); return false; }
       // Header Back is Circle, except on a Settings tab: Circle there only focuses the tabs, and the button
       // should leave the page in one click.
       if (d.fk === 'back' && S.screen === 'options' && S.opt.zone === 'rows' && !S.opt.panel) S.opt.zone = 'cats';   // LR-13: a panel's Back is its Circle
@@ -2816,12 +3452,13 @@ export class ConsoleController {
       if ((S.screen !== 'home' && S.screen !== 'options') || S.overlay) return false;
       S.src.open = false;
       if (act === 'markpad') this.openSettings('controller');
-      else this.openSettings('communication', ['mic-on', 'voice']);
+      else this.openSettings('voice', ['mic-on', 'voice']);   // LUI-5: Voice & chat (was Communication)
     }
     else if (act === 'srcopt') { if (i === SEND_MENU_ROW && sendInMenu(S, A)) { S.src.row = i; this.openSendArea(true); } else this.pickSource(i); }   // DSH-11: SEND DISC
     else if (act === 'start') { this.start(); return false; }
     else if (act === 'persona') { S.si.persona = Math.max(0, Math.min(this.another(), i)); S.si.zone = 'personas'; S.si.target = S.si.persona >= this.another() && A.data !== 'sample' ? 'name' : 'password'; }
-    else if (act === 'agree') { S.ag.row = i; this.press('cross'); return false; }
+    else if (act === 'agree') { if (S.ag.view === 'privacy') return false; S.ag.row = i; this.press('cross'); return false; }   // R681 review (1): inert over the privacy notice
+    else if (act === 'ag-privacy') { this.togglePrivacy(); this.render(); return false; }   // R681: the privacy line's button
     else if (act === 'remember') { if (S.overlay === 'signin' && !S.si.busy && this.remembers()) { S.si.remember = !S.si.remember; this.toggled(); } }   // OT.R61
     else if (act === 'key') { S.si.zone = 'keys'; S.si.kr = Number(d.r); S.si.kc = Number(d.c); this.siKey(S.si.kr, S.si.kc); if (S.si.busy) return false; }
     else if (act === 'stateflip') { S.states.row = i; this.flipState(i); return false; }
@@ -2843,6 +3480,21 @@ export class ConsoleController {
     this.hoverTo = after;
   }
 
+  /**
+   * The launcher's mouse on every list (a browser adaptation): a click whose release found another row than its press
+   * (`./input`) focuses the pressed row and does no verb. That focus move is a click's, so it plays the move cue a click's
+   * move plays (CX-51, `pointer`: a silent hover's move carried, or the focus moved here), once; no act, no act's cue.
+   */
+  pressedRowFocus(act: string, i: number): void {
+    const S = this.S;
+    S.opt.flip = undefined;                                           // as `pointer`: a flip's mark lasts one draw
+    const before = this.focusKey(false);
+    const hovered = this.hoverFrom !== null && this.hoverFrom !== before && this.hoverTo === before;
+    this.hoverFrom = null;
+    this.hoverNow(act, i);
+    if ((hovered || this.focusKey(false) !== before) && !S.overlay) { this.A.cue?.selection(); this.cued = true; }
+  }
+
   private hoverNow(act: string, i: number): void {
     const S = this.S;
     if (S.accountOpen) return;
@@ -2850,7 +3502,8 @@ export class ConsoleController {
     else if ((act === 'discord' || act === 'github') && S.screen === 'home' && !S.overlay && S.item[S.cat] !== i) { S.item[S.cat] = i; S.src.open = false; this.render(); }
     else if (act === 'room' && S.rooms.row !== i) { S.rooms.row = i; this.render(); }
     else if (act === 'optrow' && (S.opt.row !== i || S.opt.zone !== 'rows')) { S.opt.row = i; S.opt.zone = 'rows'; this.render(); }
-    else if (act === 'remaprow' && S.screen === 'remap' && S.rm.row !== i && !this.remapListening()) { S.rm.row = i; this.render(); }
+    else if ((act === 'remaprow' || act === 'remapslot') && S.screen === 'remap' && S.rm.row !== i && !this.remapListening()) { S.rm.row = i; this.render(); }
+    else if (act === 'pssrow' && S.screen === 'pressureSetup' && S.ps.row !== i) { S.ps.row = i; this.render(); }   // DS3-SXS
     else if (act === 'loside' && S.screen === 'loadoutSides' && S.lo.row !== i) { S.lo.row = i; this.render(); }
     else if (act === 'lorow' && S.screen === 'loadouts' && S.lo.row !== i) { S.lo.row = i; this.render(); }
     else if (act === 'loedit' && S.screen === 'loadout' && S.lo.edit !== i) { S.lo.edit = i; this.render(); }
@@ -2863,6 +3516,7 @@ export class ConsoleController {
     else if (act === 'lbcustom' && S.screen === 'custom' && S.lb.crow !== i) { S.lb.crow = i; this.render(); }
     else if (act === 'svrow' && S.screen === 'server' && S.sv.row !== i) { S.sv.row = i; this.render(); }
     else if (act === 'mdrow' && S.screen === 'mods' && S.md.row !== i) { S.md.row = i; this.render(); }   // B206 ML-2
+    else if (act === 'replay' && S.screen === 'replays' && S.rp.row !== i) { S.rp.row = i; this.render(); }   // the mouse on every list: focus only
   }
 
   /** The current home item (for the legend). */

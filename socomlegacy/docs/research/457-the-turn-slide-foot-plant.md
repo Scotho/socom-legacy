@@ -1,8 +1,8 @@
 # 457. The turn slide: the standing turn in place's foot plant (R4P-301, LATER 1416)
 
 *Simulation track. Written 2026-11-24 by seat-move2 (Claude
-Opus 5.5). Every value here is **reading, pending review** unless it says otherwise; the capture score IQ-178 is owed
-before the merge.*
+Opus 5.5). Every value here is **reading, pending review** unless it says otherwise; the capture score IQ-178 was owed
+before the merge (corrected W5 B8 2026-11-28: stale -- section 5 records `TURNSLIDE-FLAT-PC3` as PASS on flat ground).*
 
 ## 1. What the original does
 
@@ -30,6 +30,7 @@ its four answers (2026-11-24):
   - The RETURNED raise weight (`FUN_00288020`) exactly 0.
 - **The foot.** Inside phase 0.65 +/- 0.2499 (inclusive) the right foot, else the left (0x64e458, 0x64e460). Its point
   is 1.09 along local x (0x41eb10).
+- **Reading (reviewed at r0004, W5 B8 2026-11-28):** holds at r0004. Added: lfoot = `+0x2f0` and rfoot = `+0x2f4` (strings 0x65c530 / 0x65c538, D4:L458400-458403); the plant constants 0.65, 0.2499 and 1.09 read from the image; the raise envelope `+0x1160`: the eased weight `FUN_00287f10` (the overlay) and the LinearWeight `FUN_00288020` (the plant's gate) are zero at the same moments; the disc rates: `seal_step` period 0.65 (BlendTime 0.9), `seal_stand` 6. The clock restart is LATER 1724.
 - **The latches.** A set bit reuses its anchor. Planting one foot clears the other's bit, so every swap latches afresh
   (D4:L455540-455544, D4:L455551-455555). TurnSetup `FUN_005be840` (D4:L512893-512903; r0001 `FUN_005b8270`, D:L471429-471439) clears both bits only at the push
   of a new Step.
@@ -66,6 +67,13 @@ its four answers (2026-11-24):
 Page and room run the same walker code on the same commands (`net/moverSim.ts`), so they plant identically. A replay
 that builds a new mover keeps the plant's state, which is the walker's (`test/turnSlide.test.ts`). The design was
 approved by the main controller and seat-kill (2026-11-24, with conditions), under seat-walls' five conditions.
+
+**LATER 1881 (2026-12-01; reading, pending review):** the plant pushes its Step only PAST the turn word's 0.025f gate
+(`TURN_IN_PLACE`, now defined in `footPlant.ts` and re-exported by `mover.ts`), inclusive, as r0001 `FUN_00586570` (gate
+D:L444863, `FUN_0052eb60` D:L397713-397722) and r0004 `FUN_0058bba0` (D4:L485525, predicate D4:L435981-435991) push
+StandTurning (`FUN_00586050` / `FUN_0058b680`) only past it; within it the standing idle (`FUN_00586240` / `FUN_0058b870`)
+and no slide. It was `turn === 0`: any non-zero turn pushed a Step, where the animator and the traversal seam already held
+the idle (TURN-CLIP-GATE). Pinned in `test/turnSlide.test.ts` 'LATER 1881' (clip-free).
 
 ## 4. Readings (named in the code)
 

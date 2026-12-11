@@ -4,7 +4,7 @@ import { Scene } from 'three';
 import { segmentHit, type CollisionOwner, type Grid, type WorldPoly } from '@s2u/scene';
 import { FlyCamera } from '../src/camera';
 import { localCamera, scopeEye, toWorld, type Vec3 } from '../src/cameraRig';
-import { FP_REPITCH_ROOM_LAG_DEPARTURE_PLACEHOLDER, repitchToward } from '../src/headRepitch';
+import { repitchToward } from '../src/headRepitch';
 import { Hud } from '../src/hud';
 import { PlayerLoadout } from '../src/loadout';
 import { mountFirearm } from '../src/matchFirearm';
@@ -87,10 +87,6 @@ function standBefore(d: number, hook: boolean): { fly: FlyCamera; mode: WalkMode
 }
 
 describe('FP-REPITCH: the page re-pitches the look once on a view switch', () => {
-  it('names the room\'s lag as the departure it is (LATER 1582)', () => {
-    expect(FP_REPITCH_ROOM_LAG_DEPARTURE_PLACEHOLDER).toMatch(/look gate/);
-  });
-
   for (const d of [30, 25, 21]) {
     it(`third -> first facing a wall ${d} ahead: the look becomes the head eye's elevation to third person's T, held; first person's line then meets T`, () => {
       const { fly, mode, grid } = standBefore(d, true);
@@ -104,7 +100,7 @@ describe('FP-REPITCH: the page re-pitches the look once on a view switch', () =>
       mode.setScoped(true);
       expect(fly.pose().pitch).toBeCloseTo(want, 2);
       expect(want - INIT_AIM_PITCH).toBeGreaterThan(5);              // up from -9.17, as r0004's +1.85 / +4.24 / +7.10
-      // held with no look input; the body reaches it at the gate's law (FP_REPITCH_ROOM_LAG_DEPARTURE_PLACEHOLDER)
+      // held with no look input (online the switch's command carries the word: D23, fpRepitchWire.test.ts)
       for (let i = 0; i < 20; i++) mode.frame(TICK);
       expect(fly.pose().pitch).toBeCloseTo(want, 2);
       const after = mode.fireAim()!;
@@ -126,7 +122,7 @@ describe('FP-REPITCH: the page re-pitches the look once on a view switch', () =>
   });
 
   // seat-walls' F1, PINNED (not folded): the third-person view stands on the body's pitch (`PlayerCamera.tick` of the
-  // walker's), which takes the re-pitch through the look gate (FP_REPITCH_ROOM_LAG_DEPARTURE_PLACEHOLDER) -- so on the
+  // walker's), which takes the re-pitch through the look gate (offline here: no net tap, no D23 word) -- so on the
   // switch back the third person's line keeps the old pitch on the switch frame and reaches the new over the gate's ticks;
   // into the head the view reads the camera's pose, so its line is the new pitch on the switch frame itself. Writing the
   // walker's pitch here instead would put the page's mover ahead of the room's (ruling (B)).

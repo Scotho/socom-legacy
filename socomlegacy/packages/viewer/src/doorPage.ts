@@ -1,5 +1,6 @@
-import type { Grid } from '@s2u/scene';
-import { DoorSet, doorPick, pickDoor, useSeconds, type DoorSpec } from './doors';
+import { aiCellOf, type AiLoc, type AiMaps, type Grid } from '@s2u/scene';
+import { DoorSet, doorPick, kickPresserCell, pickDoor, useSeconds, type DoorSpec } from './doors';
+import type { MapAction } from './mapActions';
 import type { GroundData } from './mover';
 import type { ClientEvent, DoorWire } from './net/protocol';
 
@@ -48,15 +49,32 @@ export class DoorPage {
   private set: DoorSet | null = null;
   /** The last action's door and whether it was taken, for the hook. */
   private last: { door: number; taken: boolean; sent: boolean } | null = null;
+  /**
+   * H345 review F3: the map's AI maps (`setMap`) and the page body's +0xe8 kept from them once a frame (`frame`,
+   * `kickPresserCell`, `KICK_PRESSER_CELL_READING`) -- the side the kick's pick reads, as the room's `Player.kickCell`.
+   */
+  private ai: AiMaps | undefined = undefined;
+  private cell: AiLoc | null = null;
   /** HOTFIX DOOR-RESET: the match's round epoch the doors stand in (`frame`), or undefined before a match's first. */
   private epoch: number | undefined = undefined;
   /** HOTFIX DOOR-RESET: the snapshot's door array the reset was made under, not followed (it may be the last round's). */
   private staleWire: readonly DoorWire[] | undefined = undefined;
+  /**
+   * LATER 2002's review, Codex 2: the map's actions (`MapMeta.actions`, `./mapMeta`: every `actions.rdr` record on its
+   * placed node), handed to `pickDoor` -- a looked-through hit on any action's node is the eye query's action record
+   * (`FUN_005aa6e0` D:L464171-464194; r0004 `FUN_005b0370` D4:L505234-505258). Empty when the caller lends none: only
+   * the doors are actions then.
+   */
+  private actions: readonly Pick<MapAction, 'path'>[] = [];
 
   constructor(private readonly deps: DoorPageDeps) {}
 
-  /** A new map: its doors on its hull (the one the walk stands on: `LoadedMap.ground`), shut, drawn where the disc has them. */
-  setMap(doors: readonly DoorSpec[] | undefined, ground: GroundData | undefined): void {
+  /**
+   * A new map: its doors on its hull (the one the walk stands on: `LoadedMap.ground`), shut, drawn where the disc has them;
+   * `actions` the map's (`LoadedMap.meta.actions`) for the door pick (`target`).
+   */
+  setMap(doors: readonly DoorSpec[] | undefined, ground: GroundData | undefined, ai?: AiMaps, actions?: readonly Pick<MapAction, 'path'>[]): void {
+    this.ai = ai; this.cell = null; this.actions = actions ?? [];
     this.set = doors?.length ? new DoorSet(doors, ground ?? null, {
       sound: (name, at, volume) => this.deps.sound(name, at, volume),
       moved: (door, delta) => this.deps.move(door.path, delta),
@@ -80,6 +98,7 @@ export class DoorPage {
   frame(dt: number): void {
     const set = this.set;
     if (!set) return;
+    this.cell = kickPresserCell(this.ai, this.deps.feet(), this.cell);   // H345 F3: the body's +0xe8, once a frame
     const net = this.deps.net();
     if (net) {
       const epoch = net.roundEpoch?.() ?? null;
@@ -94,11 +113,21 @@ export class DoorPage {
     set.step(dt);
   }
 
+  /**
+   * The presser's cell for the kick: the +0xe8 kept (`frame`) where the page was lent the map's AI maps. A BROWSER
+   * ADAPTATION where it was lent none (the forge's and the Xbox prototype's `setMap`): the cell the feet fall in on the
+   * door's marker grid, as before the review's F3 -- a stand-in only; in a match the room's pick settles the swing.
+   */
+  private kickCell(spec: DoorSpec, feet: readonly number[] | null): { x: number; z: number } | null {
+    if (this.ai) return this.cell;
+    return spec.marker && feet ? aiCellOf(spec.marker.grid, feet[0]!, feet[2]!) : null;
+  }
+
   /** The door under the reticle within its reach (`pickDoor`), or null: the HUD's prompt and the action's target. */
   target(): number | null {
     const set = this.set, grid = this.deps.grid(), feet = this.deps.feet(), aim = this.deps.aim();
     if (!set || !grid || !feet || !aim) return null;
-    return pickDoor(set, grid, aim.eye, aim.far, feet);
+    return pickDoor(set, grid, aim.eye, aim.far, feet, this.actions);   // Codex 2: the map's actions, not the doors' alone
   }
 
   /**
@@ -123,13 +152,14 @@ export class DoorPage {
       net.send({ type: 'door', seq: net.lastSeq(), door: i, ...(press !== undefined ? { press } : {}) });
       // P7 (`DOOR_PREDICT_ADAPTATION`): run here at once, as the original's pressing console runs it, with the room's
       // pick from the same press (`doorPick`, as `Room.useDoor` picks it); the room's snapshot settles it (`frame`).
-      const spec = this.set.specs[i];
-      this.set.predict(i, this.deps.feet(), spec ? doorPick(spec, press ?? 0) : 0, net.lastSeq());   // the command the event named
+      // H345: the side by the body's accepted AI cell and the door's valve now, as `Room.useDoor` reads them.
+      const spec = this.set.specs[i], feet = this.deps.feet();
+      this.set.predict(i, feet, spec ? doorPick(spec, press ?? 0, this.kickCell(spec, feet), this.set.state(i).valve) : 0, net.lastSeq());   // the command the event named
       this.last = { door: i, taken: true, sent: true };
       return true;
     }
-    const spec = this.set.specs[i];
-    const taken = this.set.use(i, this.deps.feet(), 'self', spec ? doorPick(spec, this.deps.press?.() ?? 0) : 0);
+    const spec = this.set.specs[i], feet = this.deps.feet();
+    const taken = this.set.use(i, feet, 'self', spec ? doorPick(spec, this.deps.press?.() ?? 0, this.kickCell(spec, feet), this.set.state(i).valve) : 0);
     this.last = { door: i, taken, sent: false };
     return true;                                                   // refused mid-swing, the press is still the door's
   }

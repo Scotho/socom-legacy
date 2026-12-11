@@ -1,7 +1,7 @@
 import type { IconName } from '../icons';
 import type { ReplayEntry } from './data';
 import type { TransportClient } from './transport';
-import type { ReplaySteerHeld } from './worldHost';
+import type { ReplayPadShare, ReplaySteerHeld } from './worldHost';
 
 /**
  * Where the viewer page opens a replay (MU-10; MU.R9): the stage's types. A browser adaptation (MU.R1, REPLAY_ADAPTATION).
@@ -58,6 +58,13 @@ export interface SpectatorControls {
   look?(dx: number, dy: number): void;
   /** RVK-B: the viewer's wheel on the world, in notches (positive away from the user), until the world's next frame. */
   notch?(n: number): void;
+  /**
+   * The private build's replay extra's state (a browser adaptation, `./extra` `ReplayExtraState.id`) as it stands, and its
+   * change (kept in this browser; a state the extra does not have is refused). Absent -- the public edition, or a stage
+   * without it: the bar draws no control for it and its key does nothing.
+   */
+  extra?(): string;
+  setExtra?(state: string): void;
 }
 
 /** RVK-B: the spectator's own controls the viewer presses (`../../spectatorView`'s actions, by their names). */
@@ -73,6 +80,18 @@ export interface ReplayStageContext {
   fetch?: typeof fetch;
   /** SA-9b: whether a grant's loopback door (http://127.0.0.1:5343-5349) is followed: a development build's ?devmode only (`connectHost` `replayDevDoors`). */
   devDoors?: boolean;
+  /**
+   * LUI-15 (RB-21; a browser adaptation): whether this page holds the pad now -- the console walks the viewer's controls
+   * with it -- so the framed world reads none of it (`./worldHost` `ReplayWorldHost.padHeld`). Absent: never held.
+   */
+  padHeld?: () => boolean;
+  /**
+   * LUI-17 (RB.R9; a browser adaptation): while held, what of the pad the world still reads (`./worldHost`
+   * `ReplayWorldHost.padShared`): the buttons and the stick the page's pad map leaves to it; null none. Absent: none.
+   */
+  padShared?: () => ReplayPadShare | null;
+  /** LUI-17 mend: the buttons the world never reads, held or not (`./worldHost` `ReplayWorldHost.padMasked`). Absent: none. */
+  padMasked?: () => readonly number[];
 }
 
 export interface ReplayStageHandle {

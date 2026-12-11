@@ -158,7 +158,11 @@ function differences(got: SegmentHit[], want: SegmentHit[]): string[] {
     }
     if (g.poly !== w.poly) out.push(`#${i} poly`);
     if (g.owner !== w.owner) out.push(`#${i} owner`);
-    if (Object.keys(g).join() !== Object.keys(w).join()) out.push(`#${i} keys ${Object.keys(g).join()}`);
+    // LATER 1712 adds one field the frozen base predates: `index`, the polygon's place in its collider's list (the
+    // look-ahead's first-crossing order). Every other key is the base's, in its order; `index` is checked as set, and a place in its owner's polygons.
+    const keys = Object.keys(g).filter((k) => k !== 'index');
+    if (keys.join() !== Object.keys(w).join()) out.push(`#${i} keys ${Object.keys(g).join()}`);
+    if (!(Number.isInteger(g.index) && g.index! >= 0 && g.index! < g.owner.count)) out.push(`#${i} index ${g.index}`);
   });
   return out;
 }

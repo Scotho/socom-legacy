@@ -2,6 +2,7 @@ import { replayPicks, type Loadout, type Side } from '@s2u/scene';
 import { ExchangeInput } from './exchangeInput';
 import type { GamepadLike, PadButton } from './gamepad';
 import type { HudQuad, HudTri } from './hud';
+import type { InventoryMenu } from './inventoryMenu';
 import type { LoadedMap } from './loadMap';
 import type { PlayerLoadout } from './loadout';
 import type { MatchNetHooks } from './matchNet';
@@ -46,6 +47,13 @@ export interface MatchExchangeDeps {
   win?: { addEventListener(type: string, fn: EventListener): void; removeEventListener(type: string, fn: EventListener): void };
   /** Seconds, the menu's clock (its fades and pulses); absent, `performance.now()`'s (`main.ts:290`). */
   clock?(): number;
+  /**
+   * QSP-3 (`QUICK_SLOTS_PRESET_ADAPTATION`, a browser adaptation, QSP.R1): the player's OWN quick slots (the R2
+   * inventory, `./inventoryMenu`), read at each press and draw -- a getter, as the page may make them after the part;
+   * absent or null, WEAPON EXCHANGE neither sets nor tags them. Where they say the seat has not spawned yet
+   * (`hasSpawned`, a late joiner: R832, QSP-3 F1) there is no body, so the stale cue compares against none.
+   */
+  quick?(): (Pick<InventoryMenu, 'binds' | 'assign'> & Partial<Pick<InventoryMenu, 'hasSpawned'>>) | null;
 }
 
 /** The hook's read (`main.ts`'s `weaponSelect()` less `/testroom`'s touch button). */
@@ -135,6 +143,9 @@ export function mountExchange(d: MatchExchangeDeps): MatchExchange {
       if (!list) { menu.answer(d.loadouts.pending(side) ?? d.loadouts.base(side)); return; }
       d.net()?.requestLoadout(list);
     },
+    // QSP-3: the player's own quick slots, and the body's kit for the tags' stale cue (QSP.R5).
+    quick: () => d.quick?.() ?? null,
+    body: () => (d.quick?.()?.hasSpawned?.() === false ? undefined : d.loadouts.loadout()),   // R832: no body before the first spawn
   });
   // main.ts:301-304: the menu's world -- the map's arsenal and valves, the page's side; none without the kit tables or a match.
   const context = (): MenuContext | null => {

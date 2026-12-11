@@ -1,3 +1,4 @@
+import { ownerRespawnMap } from './net/rules';   // DGR A2 (OT.R137)
 import { gateMatchEntry } from './matchEntryGate';   // LATER 1265 part 2: a page with no WebGL2 asked at its match start
 import { frontEndSocialSet, registerSocialSet } from './socialSet';
 import { pageLightweightMatch } from './lightweightMatchOptIn';
@@ -22,6 +23,7 @@ import {
   mountCreateGame, type MissionRecord, NO_PAD, OnlineFiltersCommands, OptionGlobals, OptionsCommands, initSystemTuners, seedNumMultiMissions, type ValveEntry,
   type RoundQueueLine, lobbyBotsGate, syncLobbyBots, withLobbyBots, withSwapMark, type MenuInputSource, recoverLobbyControls, setComposeScreenProbe,
   GAME_LOBBY, SEAT_QUEUE_LOAD_ANIMATION, SEAT_QUEUE_SYNC_NONE, seatQueueClaim, seatQueueGate, seatQueueView, syncSeatQueue, uiCommandFold, withSeatQueueButton, type SeatQueueSync,
+  localZoneOffset, type ModerationMessage,   // MODERATION-CORE (LATER 1682): a moderation message's zone and shape
 } from '@s2u/ui';
 import { devToolsEnabled } from './devTools';
 import { UI_PERF_WINDOW_HOOK, uiPerfRequest } from './uiPerfRequest';
@@ -33,6 +35,8 @@ import { pagePicture } from './picture';
 import { pageShape } from './shape';
 import { hdTextures } from './hdTexturePack';
 import { collectOnHint, pageHintFlags, pageTextureChoice, parseTextureChoice } from './packs/pagePacks';
+import { menusHdWhy, pagePackReport } from './packs/packReport';   // HD-DIAG (a playtest instrument): the menus' HD in the HD pack report
+import { installPagePackReport } from './packs/packReportPage';
 import { videoSettingsDialogLookup } from './videoSettings';   // CPS-4b: VIDEO OPTIONS' browser rows (the lookup below)
 import type { HdMenus } from './hdMenuTextures';
 import { captionTextOf, chainUiTexturePrefetch, pageCaptions, pageUiTextures, startPageUiTexturePrefetch } from './frontEndAssets';
@@ -61,6 +65,7 @@ import { connectInvite, endHandOff, guardInviteLogin, offerInvite, pageInvite, w
 import { deferredMatch, LobbyMatch, missionMapPath, pageLobbyMatchScreen, writeNetErrno, type LobbyMatchPorts, type LobbyMatchReturn } from './lobbyMatch';
 import { pageServerUpdate } from './serverUpdate';
 import { gamepadCross, operatorToast, saysFor, withSays, type OperatorToast, type SayMemory } from './operatorToast';
+import { modMessageSay, withModMessages } from './modMessages';   // MODERATION-CORE (LATER 1682): a moderation act's message to the toast
 import { armoryFromDisc, type ArmoryData } from './armoryData';
 import { keepMissionRead } from './roundScreens';
 import { LOBBY_DIALOG, LobbyArmory } from './lobbyArmory';
@@ -89,6 +94,7 @@ import type { RasterOptions, UiCanvasTarget, UiTextures } from './uiCompositorVi
 import { releasePageQuadCache } from './uiCompositorView';   // QUAD-CACHE-RELEASE (LATER 859): the menus' cache let go under a match
 import { CpuUiPresenter, isUiPresenter, type UiPresenter } from './uiPresenter';
 import { FrontEndGpu, uiGpuFrontFrameOptions } from './uiGpuFront';
+import { UiGpuSurfaceRetry } from './uiGpuRetry';   // MENUS-SURFACE-RETRY (a browser adaptation): the front surface's one retry
 import { frontGpuAllowed, uiGpuSurfaceLoader, uiGpuSurfaceWiring } from './uiGpuSurfaceMount';
 import { pageUiGpuSwitch, uiGpuDevBuild, type UiGpuSwitch } from './uiGpuSwitch';
 import { seedUiGpuTextureKey } from './uiGpuTextures';
@@ -162,10 +168,14 @@ export function menusHdOn(o: { uiPerfHd: boolean; choice: string | null; gpu: bo
  */
 export function hdMenusApplier<H extends { set(on: boolean, choice: string | null): unknown }>(o: {
   on: () => boolean; running: () => boolean; choice: () => string | null; load: () => Promise<H>;
+  /** HD-DIAG (a playtest instrument, a browser adaptation): told the gate's first answer of each call; absent, nothing. */
+  note?: (on: boolean) => void;
 }): () => void {
   let loading: Promise<H> | null = null;
   return () => {
-    if (!o.on() && !loading) return;
+    const on = o.on();
+    try { o.note?.(on); } catch { /* an instrument never stops the menus' HD */ }
+    if (!on && !loading) return;
     loading ??= o.load();
     void loading.then((h) => h.set(o.running() && o.on(), o.choice())).catch((e) => { console.warn('[hd] menus:', e); });
   };
@@ -523,6 +533,11 @@ export class FrontEndSession<P = BlackPicture> {
       popupObject: () => this.machine.queue.popupObject, face, captions: withNetEndingLine(o.disc.captions), uiVars: this.uiVars,
       // LATER 359b, NET-RES-3 (the second divergence): the match's errno-32 popup ('You') names the ending while one is set.
       nameText: (name) => netEndingPopupText(name, this.machine.shell()?.currentName ?? null),
+      // LATER 1768: the popup's CROSS on an OnNetError popup -- the relaunch after the error, or the menu's 3 s pause.
+      reboot: () => this.machine.rebootAfterError(),
+      suspendMenuInput: (seconds) => this.machine.menu?.shell?.suspendInput(seconds),
+      // LATER 1777: the lobby voice's talk flag, for r0004's popup step over the GAME LOBBY (do_team_button_up).
+      talkFlag: () => this.gameLobby?.voice?.talkFlag() ?? false,
       // research 122 §6: the widgets' and the popup's code cues.
       sound: sounds ? (n) => { if (!voiced()) return; if (n === '.METAL') sounds.popup(); else if (n === 'TELETYPE') sounds.teletype(); else sounds.selection(); } : undefined,
     });
@@ -615,7 +630,8 @@ export class FrontEndSession<P = BlackPicture> {
     let clanInvitesLive: (() => void) | null = null;   // CLAN-INVITES (CLAN_INVITE_LIVE_ADAPTATION): connectClanInvitations' live, bound below
     this.briefing = connectBriefingRoom(this.host, { uiVars: this.uiVars, valves: () => this.opener.valves, lobby: this.connect?.lobby ?? null, rooms: () => this.world.commands.rooms(),   // ONL-12 (research 162 §4)
       inputString: (cmd) => this.machine.shell()?.inputString(cmd.anim) ?? null, event: lobbyEventInto(() => this.machine, this.parts),
-      service: o.briefingRoom && withClanInvitationNotice(withSays(o.briefingRoom, (says, ticket) => { if (ticket !== this.lobby?.ticket()) return; const f = saysFor(says, this.currentGameId()); for (const id of f.withdraw) this.sayToast?.withdraw(id); for (const x of f.show) this.sayToast?.show(x); }),   // OA-3: the poll's `says` to the toast only (OA.R1)
+      service: o.briefingRoom && withClanInvitationNotice(withModMessages(withSays(o.briefingRoom, (says, ticket) => { if (ticket !== this.lobby?.ticket()) return; const f = saysFor(says, this.currentGameId()); for (const id of f.withdraw) this.sayToast?.withdraw(id); for (const x of f.show) this.sayToast?.show(x); }),   // OA-3: the poll's `says` to the toast only (OA.R1)
+        (list, ticket) => { if (ticket !== this.lobby?.ticket()) return; for (const m of list) this.sayToast?.show(modMessageSay(m, localZoneOffset, 'live')); }),   // MODERATION-CORE: the poll's `modMessages` to the same toast, once
         (ticket) => { if (ticket === this.lobby?.ticket()) clanInvitesLive?.(); }),   // CLAN-INVITES: the poll's mark asks the received list again (CLAN_INVITE_LIVE_ADAPTATION)
       ticket: () => this.lobby?.ticket() ?? null, sessionLost: (t) => { this.lobby?.sessionLost(t); }, clanId: () => this.world.commands.clan.clanId,   // CLAN-ID-WIRE: AUTOPLAY's FUN_002e9940 (DAT_0044f59c)
       missions: o.missions, found: (g) => { this.gameLobby.commands.randomGameFound(g); }, now: () => this.frameNow,   // ONL-15 (research 265 §2): the type filter, AUTOPLAY's pick; ONL-23: the chat's poll on the page's clock
@@ -725,6 +741,8 @@ export class FrontEndSession<P = BlackPicture> {
     });
     mountCreateGame(this.host, { uiVars: this.uiVars, valves: () => this.opener.valves, event: (k) => { this.machine.shell()?.event(k); }, missions: o.missions, offered: o.createGameOffer, ...(o.allBotGames ? { allMaps: o.allBotGames } : {}),   // ONL-13 (research 163): its success, the lobby's entry; NB-7: the server's offer
       ...(o.respawnRules !== undefined ? { respawnRules: o.respawnRules } : {}),
+      respawnAlso: (n: number, type: number) => ownerRespawnMap(`MP${n}`, type),   // DGR A2 (OT.R137): DESERT_GLORY_RESPAWN_ADAPTATION's rows
+      ownerDefaults: () => this.machine.createGameDefaults === 'applied',   // OT.R230: friendly fire's default only with the round time's
       roomWorldId: () => this.briefing.commands.roomWorldId(), lobbyUp: () => this.lobby?.up ?? false, lobbyState: () => this.lobby?.state() ?? 0,
       service: o.createGame ? sessionCreateGame(o.createGame, () => this.lobby?.ticket() ?? null, (t) => { this.lobby?.sessionLost(t); }) : undefined,
       created: (g) => this.gameLobby.commands.created(g), clanId: () => this.world.commands.clan.clanId });   // CLAN-ID-WIRE: GF3's clan id (clanField, research 272 §3)
@@ -825,7 +843,7 @@ export class FrontEndSession<P = BlackPicture> {
    */
   private lobbyPrepareFrame(): void {
     // IP3 (5d's ruling (a)): and the seat's side, the game lobby's own client's team (the client the hand-off hands on).
-    this.lobbyPrepare.frame(this.gameLobby.commands.missionName(), this.match.phase === 'loading' || this.match.phase === 'match' || this.returning !== null, this.gameLobby.socket?.link()?.team ?? '');
+    this.lobbyPrepare.frame(this.gameLobby.commands.missionName(), this.match.phase === 'loading' || this.match.phase === 'match' || this.returning !== null, this.gameLobby.socket?.link()?.team ?? '', this.gameLobby.socket?.variant() ?? null);   // LATER 1614: and the game's variant
   }
 
   /**
@@ -865,12 +883,16 @@ export class FrontEndSession<P = BlackPicture> {
     const textures = this.lobbyArmory?.hosting() ? this.lobbyArmory.textures : this.textures;
     // GM-09 (a browser adaptation that changes nothing drawn): the frame goes through a presenter -- the one handed in,
     // or today's software path (`CpuUiPresenter`) onto a 2D canvas target, one per target, kept while the target is.
+    // FRONT-FRAME-REUSE (a browser memory adaptation, as the loading screen's LOAD-FRAME-REUSE): the session's own software
+    // presenter draws every frame into one kept store (the same pixels put) -- not two new frame-sized stores a frame.
     const presenter = isUiPresenter(target) ? target
-      : this.presenter instanceof CpuUiPresenter && this.presenter.target === target ? this.presenter : new CpuUiPresenter(target);
+      : this.presenter instanceof CpuUiPresenter && this.presenter.target === target ? this.presenter : new CpuUiPresenter(target, { reuseFrame: true });
     this.presenter = presenter;
     return { undrawn: presenter.present(this.last, textures, { movie: this.moviePicture, uiSampling, ...hd }, this.perf).undrawn };
   }
 
+  /** FRONT-FRAME-REUSE: the software presenter's kept frame store let go (a match is up; the menus do not draw). */
+  letFrameGo(): void { if (this.presenter instanceof CpuUiPresenter) this.presenter.letGo(); }
   /** GM-09: the presenter the last frame went through (null before the first render). */
   presenter: UiPresenter | null = null;
   /** GM-09: the frame the page last showed (straight RGBA, top row first, at its scale), or null before the first. */
@@ -1067,6 +1089,10 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
   // keeps `front` off; GM-12b makes it beside `#front-end-gpu` (`./uiGpuFront` `FrontEndGpu`, `gpuFront` below).
   let uiGpuFront: { release(): void; returned(): void; dispose(): void } | null = null;
   let gpuFront: FrontEndGpu | null = null;                         // GM-12b: `#front-end-gpu`, its swap and its surface
+  // MENUS-SURFACE-RETRY (`./uiGpuRetry`, a browser adaptation; the owner's word of 2026-12-09): the front surface's one rebuild
+  // after a death by a loss -- armed at the page's showing, the window's focus and a match's return, made once the settle ends.
+  let frontRetry: UiGpuSurfaceRetry | null = null;
+  let frontRetryOff: (() => void) | null = null;                  // its page listeners' removal, at the stop
   let texturePrefetchStop: (() => void) | null = null;            // GM-29: the banks' prefetch (`startPageUiTexturePrefetch`)
   // GM-12a review F5: the session's close lets the GPU surface go as the page's stop does (both come through here).
   const closeSession = (): void => { session_?.close(); uiGpuFront?.dispose(); uiGpuFront = null; };
@@ -1112,6 +1138,7 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
       screenOriginStop?.();                                          // SCREEN POSITION's resize listener off
       for (const off of pictureOff.splice(0)) off();                 // HD-4: this mount's picture observers off
       lobbyCover?.hide(); lobbyCover = null;                         // OT.R121: the cover off with its page
+      frontRetryOff?.(); frontRetryOff = null; frontRetry?.dispose(); // MENUS-SURFACE-RETRY: no retry armed after the stop
       closeSession();                                                // the lobby's keep-alive stopped, its session logged out (review (5)); GM-12a: the GPU surface let go
       matchLoading?.release();                                       // ONL-18c: the match's worker ended
       gpuFront?.remove();                                            // GM-12b: #front-end-gpu off the page
@@ -1188,7 +1215,9 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
     if (frontWithheld) frontGpuDown = true;
     gpuFront = frontWithheld ? null : FrontEndGpu.mount({
       doc, twin: canvas, sw: uiGpu, place: placeFrontEndCanvas, laid: () => screenOrigin.lay(),
-      down: () => { frontGpuDown = true; applyHdMenus(); },                     // the flip's review F2: L4 or L3 lets the menus' HD pack go
+      down: (level, reason) => { frontGpuDown = true; applyHdMenus(); frontRetry?.down(level, reason); },   // the flip's review F2: L4 or L3 lets the menus' HD pack go
+      remade: (c) => { menuInput?.also(c); },                                   // MENUS-SURFACE-RETRY: the taps on the fresh #front-end-gpu too
+      restored: () => { frontRetry?.presented(); },                             // MENUS-SURFACE-RETRY: its first frame on the GPU
       ladder: uiGpu.hostFor('front'),                                           // the flip's re-check 2: the page's software frames counted while down
       load: (c) => import('./uiGpuPresenter').then((m) => new m.UiGpuSurfacePresenter({
         canvas: c, transparent: false, surface: 'front', host: uiGpu.hostFor('front'),   // GM-30 review 1: surfaces.front counts
@@ -1197,12 +1226,31 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
         blend: (scale) => uiGpu.blend('front', scale), allowSoftwareAdapter: uiGpu.readout().url.allowSoftwareAdapter,
         shown: (w) => { gpuFront?.want(w); }, log: (line) => { console.warn(line); },
         hdKeys: () => hdMenus?.keys() ?? null,                                  // GM-14a: HD images keyed by the pack's key, on every build
+        // HD-DIAG (a playtest instrument): a fallback's row also told to the HD pack report; the row then goes to the beacon
+        // exactly as the presenter's own default sends it (`uigpufallback`), so its lifecycle and its report are unchanged.
+        fallback: (row) => { pagePackReport().menusSurface(row); void import('./clientErrorBeacon').then((b) => { b.pageClientErrorBeacon().reportDiag('uigpufallback', row); }).catch(() => undefined); },
       })),
     });
     if (gpuFront) {
       uiGpuFront = gpuFront;
       menuInput?.also(gpuFront.canvas);                                         // PLAT-11 on both canvases: a tap lands on the same frame point
       screenOrigin.lay();
+      // MENUS-SURFACE-RETRY (`./uiGpuRetry`, a browser adaptation): the moments that arm the one retry -- the page shown, the
+      // window focused, a match's return (`returned` below) -- and those that cancel an armed settle: the page hidden, a
+      // match's `leave`. At the fresh surface's first frame on the GPU the switch's kill is lifted, then the down flag
+      // cleared and the menus' HD asked again (`applyHdMenus` reads both).
+      const retry = new UiGpuSurfaceRetry({
+        target: gpuFront, clock: { setTimeout: (fn, ms) => win.setTimeout(fn, ms), clearTimeout: (t) => { win.clearTimeout(t as number); } },
+        hidden: () => doc.hidden, matchUp: () => matchUp,
+        revive: () => { uiGpu.revive('front'); }, up: () => { frontGpuDown = false; applyHdMenus(); },
+        report: (e) => { pagePackReport().menusSurfaceRetry('front', e.what, e.what === 'retry' ? e.cause : e.what === 'restored' ? null : `${e.level} ${e.reason ?? '-'}`); },
+      });
+      const onRetryShown = (): void => { if (doc.hidden) retry.pause(); else retry.pageShown(); };
+      const onRetryFocus = (): void => { retry.focused(); };
+      doc.addEventListener('visibilitychange', onRetryShown);
+      win.addEventListener('focus', onRetryFocus);
+      frontRetry = retry;
+      frontRetryOff = () => { doc.removeEventListener('visibilitychange', onRetryShown); win.removeEventListener('focus', onRetryFocus); };
     }
   }
   // HD-3 (OT.R92; `./hdMenuTextures`, a browser adaptation): with the HD pack chosen the menus sample its images and are
@@ -1214,10 +1262,13 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
   // world prepared before the first choice is known in full), and the menus' HD follows the HD pack chosen in MODS --
   // under MODERN and PS2 alike, the picture no longer its switch.
   collectOnHint(pageHintFlags, hdTextures);
+  installPagePackReport(pageDeviceClass);                                       // HD-DIAG (a playtest instrument): the page's events from its boot
   const packChoice = pageTextureChoice();
   const menusHd = (): boolean => menusHdOn({ uiPerfHd: uiPerf.hd, choice: packChoice.get(), gpu: !frontGpuDown && frontGpuMayDraw(uiGpu, uiGpuDevBuild()) });
   const applyHdMenus = hdMenusApplier({ on: menusHd, running: () => running, choice: () => packChoice.get(),
-    load: () => import('./hdMenuTextures').then((m) => (hdMenus = m.pageHdMenus(m.parseHdMenuScale(search)))) });
+    load: () => import('./hdMenuTextures').then((m) => (hdMenus = m.pageHdMenus(m.parseHdMenuScale(search)))),
+    // HD-DIAG (a playtest instrument): the menus' HD gate's answer, and why it is off, in the HD pack report.
+    note: (on) => { pagePackReport().menusHd(on, on ? null : menusHdWhy({ perf: uiPerf.hd, choiceHd: parseTextureChoice(packChoice.get())?.kind === 'hd', down: frontGpuDown, gpu: frontGpuMayDraw(uiGpu, uiGpuDevBuild()) })); } });
   pictureOff.push(picture.observe(applyHdMenus));
   pictureOff.push(packChoice.observe(applyHdMenus));                            // B206 ML-3: the MODS choice, heard at its notice
   void packChoice.ready.then(applyHdMenus);
@@ -1303,6 +1354,7 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
       release: () => { disc.art?.releaseDecoded?.(); banks.releaseDecoded?.(); },
       start: () => { if (win) texturePrefetchStop = startPageUiTexturePrefetch(win, chainUiTexturePrefetch(disc.art, banks), gpuFront ? seedUiGpuTextureKey : undefined); },
     });
+    let modTold: ((list: ModerationMessage[]) => void) | null = null;   // MODERATION-CORE: bound to the session's toast below
     const s = new FrontEndSession<MovieFrame>({
       disc, startDialog: entry.startDialog, sounds: ui.cues ?? undefined, textures: banks.textures, dayPictures,
       controllerConfigs,                                                                                              // OPT-14: the page's own front end binds the pad's configs
@@ -1313,7 +1365,7 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
       ...(movies ? { source: movies.source } : {}), moviePicture: movieFramePicture,                                   // MOVIE-WIRE: the disc's movies
       universe, universeReply: reply,                                                                                  // ONL-04: the universe list's service and a deep link's reply
       usagePolicy: fetchUsagePolicyService(universeServiceBase(search, win.location)),                                // ONL-08: the agreement's text from the same server
-      account: guardInviteLogin(pageLoginService(search, win.location, devBuild()), invite, (handed) => { handedOff(handed); }),   // ONL-07: the login at the page's own /account/* (N1, OT.R22); never a login while another tab holds the session; SAVE-PASSWORD (OT.R61): a saved password by the remember cookie
+      account: guardInviteLogin(pageLoginService(search, win.location, devBuild(), undefined, undefined, undefined, (list) => { modTold?.(list); }), invite, (handed) => { handedOff(handed); }),   // ONL-07: the login at the page's own /account/* (N1, OT.R22); never a login while another tab holds the session; SAVE-PASSWORD (OT.R61): a saved password by the remember cookie
       announcement: fetchAnnouncementService(universeServiceBase(search, win.location)), clanInvitations: fetchClanInvitationsService(universeServiceBase(search, win.location)),   // ONL-09: SERVER NEWS, the INVITATIONS row
       roomList: offerWithRooms(fetchRoomListService(accountServiceBase(search, win.location, devBuild())), createGameOffer),   // ONL-11: the rooms, the ticket's bearer at the page's own origin; NB-7: the offer's read with them
       ownerFields: fetchOwnerFieldsService(accountServiceBase(search, win.location, devBuild())),                     // OPT-15: ONLINE OPTIONS' description, the same base and bearer
@@ -1350,7 +1402,7 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
         // the game lobby's mission prepared while the player waits there (guarded: off under the Xbox preset, on a small
         // device, at `?lobbyprepare=0`), so the hand-off's load and prepare above find it; let go when the game is left or
         // changes mission. A release meanwhile (`lobbyAsk`) stops a prepare not begun yet; neither port throws or rejects.
-        lobbyPrepare: (mission) => { if (!lobbyPrepareAllowed()) return; const ask = ++lobbyAsk; void matchLoader().then((l) => (ask === lobbyAsk ? l.prepare(mission) : undefined)).catch(() => undefined); },
+        lobbyPrepare: (mission, variant) => { if (!lobbyPrepareAllowed()) return; const ask = ++lobbyAsk; void matchLoader().then((l) => (ask === lobbyAsk ? l.prepare(mission, variant ?? undefined) : undefined)).catch(() => undefined); },   // LATER 1614: a Day game prepares its Day match
         lobbyRelease: () => { ++lobbyAsk; void matchLoading?.held()?.then((l) => { l.dropPrepared(); }, () => undefined); },
         // IP3 (5d's ruling (a)): a SWITCH TEAMS in the game lobby -- the prepared match re-seats (its own seat lines).
         lobbySide: () => { void matchLoading?.held()?.then((l) => { l.reseat(); }, () => undefined); },
@@ -1405,14 +1457,15 @@ export function mountFrontEnd(search: string, source: SourceRequest | null, doc:
         // `./frontEndSleep` (a browser adaptation): the menus' raster skipped while the match is up under every preset
         // (H397 / C14; PR #631 began it under the Xbox preset) and, under the Xbox preset or the Xbox class (VS-10 F1), the
         // movie worker ended when no movie is open.
-        leave: () => { hdMenus?.releaseQuadCache(); releasePageQuadCache(); menuTextures.leave(); matchSound.leave(); canvas.hidden = true; screenOrigin.layLater(); menuHold.leave(); uiGpuFront?.release(); gpuFront?.commit(); matchUp = true; matchGraphics = readGraphicsBackend(); if (movieWorkerSleeps(matchGraphics)) movies?.sleep(); else movies?.sound.keep.clear(); },   // GM-32 review F1: the kept movie sound let go for the match
+        leave: () => { hdMenus?.releaseQuadCache(); releasePageQuadCache(); session_?.letFrameGo(); menuTextures.leave(); matchSound.leave(); canvas.hidden = true; screenOrigin.layLater(); menuHold.leave(); uiGpuFront?.release(); gpuFront?.commit(); matchUp = true; frontRetry?.pause(); matchGraphics = readGraphicsBackend(); if (movieWorkerSleeps(matchGraphics)) movies?.sleep(); else movies?.sound.keep.clear(); },   // GM-32 review F1: the kept movie sound let go for the match
         settled: (r) => { matchSound.settled(r); },
         // PR #631 (`./matchLoaderSlot`): under the Xbox preset the match's worker and decoded mission let go at the return.
-        returned: () => { roundLine = null; if (releasesMatchOnReturn(readGraphicsBackend()) || pageDeviceClass() === 'xbox') matchLoading?.release(); matchSound.returned(); canvas.hidden = false; screenOrigin.layLater(); menuHold.returned(); uiGpuFront?.returned(); matchUp = false; loadingHide.release(); menuTextures.returned(); },
+        returned: () => { roundLine = null; if (releasesMatchOnReturn(readGraphicsBackend()) || pageDeviceClass() === 'xbox') matchLoading?.release(); matchSound.returned(); canvas.hidden = false; screenOrigin.layLater(); menuHold.returned(); uiGpuFront?.returned(); matchUp = false; loadingHide.release(); menuTextures.returned(); frontRetry?.matchReturned(); },
       },
       onLaunch: (l) => console.info('front end: LoadExecPS2', l.elf, l.argv),
       onEvent: (e) => { events.push(e); console.info('front end:', e); },
     });
+    modTold = (list) => { for (const m of list) s.sayToast?.show(modMessageSay(m, localZoneOffset, 'login')); };   // MODERATION-CORE: a sign-in's messages, once
     session_ = s;
     // SOUND MODE (`./audio` `SOUND_MODE_ADAPTATION`): `STEREO_CONTROLLER` as the boot's store left it, then as each later
     // `StoreOptions` does -- the original's `UIStoreOptions` hands it to the sound driver at each store.

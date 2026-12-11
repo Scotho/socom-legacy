@@ -103,7 +103,9 @@ describe('FUI-22: the Forge\'s panels pass on the mounted page', () => {
     // dome's choices are a blank floor's alone (`skyChoices`, page.ts:1369) -- a disc map's Sky list holds only None.
     const api = await mounted();
     const body = (): HTMLElement => document.querySelector<HTMLElement>('.fx-light-rig')!;
-    const top = (): HTMLElement => document.querySelector<HTMLElement>('.fx-light-rig__top')!;
+    // PR #6: the rig's top row (its note, Preset and Reset) is gone; each group's Preset and Reset sit in its heading (the
+    // Forge's owner (crispy, OT.R112), 2026-11-25: "move these light rig buttons into the sub section"): both groups' four.
+    const top = (): { hidden: boolean } => ({ hidden: body().querySelectorAll('summary [data-rig-preset], summary [data-rig-reset]').length !== 4 });
     const skies = (): number => body().querySelector<HTMLSelectElement>('select.fx-light-rig__sky')!.options.length;
     await vi.waitFor(() => expect(body().hidden, 'a disc map is edited too (FC2.R2 (2))').toBe(false));
     expect(top().hidden).toBe(false);
@@ -201,21 +203,23 @@ describe('FUI-22: the Forge\'s panels pass on the mounted page', () => {
     outlinerSection(document, 'map').click();
     expect(outlinerSection(document, 'map').getAttribute('aria-expanded')).toBe('true');
     showTab(document, 'map');
-    // Map (the old World): the settings, the environment (the layout's lighting and the map's own), the rules, the starters.
-    expect(drawnIn('map'), 'view controls are in the viewport dropdown').toEqual(['settings', 'environment', 'rules', 'starters']);
+    // Map (the old World): the settings -- the light rig (the layout's lighting and the map's own) its last sub-sections
+    // (the Forge's owner (crispy, OT.R112), 2026-11-25: no top-level Light rig). PR #6: the rules and the starters moved to
+    // Content (2026-11-25: "can we just move this to the content panel": authoring, not a map setting).
+    expect(drawnIn('map'), 'view controls are in the viewport dropdown').toEqual(['settings']);
     const settings = panel(document, 'settings').querySelector<HTMLElement>('.fx-settings')!;
     expect(settings.querySelector('input[aria-label="Grid step"], input[aria-label="Turn step (°)"], input[aria-label="Snap"]')).toBeNull();
     expect(settings.querySelector('[data-forge-setting="assetTips"]')).toBeNull();
-    const environment = panel(document, 'environment').querySelector<HTMLElement>('.fx-environment')!;
-    expect(environment.querySelector('input[aria-label="Night to day"]')).not.toBeNull();   // Day / night, moved from Settings
-    expect(panel(document, 'settings').querySelector('input[aria-label="Night to day"]')).toBeNull();
+    const environment = panel(document, 'settings').querySelector<HTMLElement>('.fx-environment')!;
+    expect(environment.querySelector('input[aria-label="Night to day"]')).not.toBeNull();   // Day / night, in the light rig's groups
     showTab(document, 'content');
-    expect(drawnIn('content')).toEqual(['creator-assets']);
+    expect(drawnIn('content')).toEqual(['rules', 'starters', 'creator-assets']);   // PR #6: Rules and the starters beside the local files
     showTab(document, 'object');
-    // The menu's Panels row brings the starters' tab (Map) forward, the starters open.
+    // The menu's Panels row brings the starters' tab (Content, PR #6) forward, the starters open.
     openMenu(document);
     menuRow(document, 'panel-starters').click();
-    expect(drawnIn('map')).toEqual(['settings', 'environment', 'rules', 'starters']);
+    expect(drawnIn('content')).toEqual(['rules', 'starters', 'creator-assets']);
+    expect(tabButton(document, 'content').getAttribute('aria-selected'), 'the Content tab forward').toBe('true');
     expect((panel(document, 'starters') as HTMLDetailsElement).open).toBe(true);
     // One section style: every open section's body is the one .fx-section, its padding and gap on the tokens.
     for (const t of ['object', 'map', 'content']) {
@@ -231,13 +235,14 @@ describe('FUI-22: the Forge\'s panels pass on the mounted page', () => {
     for (const old of ['.fx-inspector', '.fx-view', '.fx-settings']) expect(ruleOf(old), `${old}'s own padding gone`).not.toMatch(/padding/);
     expect(ruleOf('.fx-section h3'), 'one sub-heading').toMatch(/text-transform:\s*uppercase/);
     // Every number field of the docked panels is the one stepper control.
-    const numbers = ['outliner', 'inspector', 'settings', 'environment', 'rules', 'starters', 'creator-assets']
+    const numbers = ['outliner', 'inspector', 'settings', 'rules', 'starters', 'creator-assets']
       .flatMap((id) => [...panelMounted(document, id).querySelectorAll<HTMLInputElement>('input[type="number"]')]);
     expect(numbers.length).toBeGreaterThanOrEqual(7);
     // A field named by its title, its data-label, else its aria-label (his reverb fields carry only the last).
     expect(numbers.filter((i) => !i.classList.contains('fx-stepper')).map((i) => i.title || i.dataset['label'] || i.getAttribute('aria-label'))).toEqual([]);
     expect(ruleOf('.fx-stepper')).toMatch(/height:/);
-    // The Inspector's head: sticky, the selection's name and kind; nothing selected said in one line.
+    // The Inspector's head: sticky, the selection's name and kind; nothing selected, nothing shown (the Forge's owner (OT.R112), 2026-12-04:
+    // "if nothing is selected, then showing nothing in the inspector").
     showTab(document, 'object');
     const head = inspectorPanel(document).querySelector<HTMLElement>('.fx-inspect-head')!;
     expect(head).not.toBeNull();
@@ -245,7 +250,7 @@ describe('FUI-22: the Forge\'s panels pass on the mounted page', () => {
     expect(inspectorPanel(document).querySelector('.fx-rotation-fields .fx-field > input[data-label="Yaw"]')).not.toBeNull();
     const field = (label: string): HTMLInputElement => inspectorField(document, label);
     expect(ruleOf('.fx-inspect-head')).toMatch(/position:\s*sticky/);
-    expect(head.querySelector('.fx-inspect-name')!.textContent).toBe('Nothing selected');
+    expect(head.querySelector('.fx-inspect-name')!.textContent).toBe('');
     expect(head.querySelector('.fx-inspect-kind')!.textContent).toBe('');
     expect(await api.execute('piece.place', { asset: 'MP2:crate', at: [0, 0, 0] }, api.read().revision)).toMatchObject({ ok: true });
     await vi.waitFor(() => expect(head.querySelector('.fx-inspect-kind')!.textContent).toBe('Piece'));

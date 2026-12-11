@@ -19,6 +19,17 @@ import type { ConsoleState } from './state';
  *   field (`isField`) is the page's for its whole length -- reaching the list's end mid-gesture does not switch a tab;
  *   and only Home's crossbar with nothing open over it takes the wheel (`wheelTabsOpen`): Settings, every pushed screen
  *   (the replays, the rooms, the profile ...), every dialog or layer (the replay viewer, the disc's popover, a field) never.
+ *
+ * AMENDED by the owner's ask of 2026-12-08 (a browser adaptation, verbatim in part: "scroll should only scroll menu items in
+ * the launched game or on the launchers main menu ... when the mouse is over the horizontal row, it should scroll between
+ * horizontal items. when the mouse is anywhere else (besides within a popup that has a scrollable region), it should
+ * scroll up and down between the menu items in the vertical row"): only the launcher's main menu takes the wheel
+ * (`wheelMainMenu`: Home, no dialog or layer, no listen, the Report shut); a nested screen's wheel is the browser's. On
+ * the main menu the place under the pointer decides (`wheelPlace`, `wheelZone`): over the crossbar's row a tab (this
+ * accumulator, unchanged), anywhere else a step of the vertical list (`../menuWheel` `MenuWheelSteps`, through
+ * `./input`), inside a popup that has a scrollable region (`hasScrollRegion`) or a field nothing -- native. A gesture
+ * keeps the zone it began in (`WheelRoute`). A plain list on Home that could scroll no longer keeps the wheel
+ * (`scrollsToward` is no longer asked there): the owner's one exception is a popup's.
  */
 
 /**
@@ -162,13 +173,124 @@ export function isField(target: unknown): boolean {
 }
 
 /**
- * Whether the launcher's tabs take the wheel now: the launcher's page (not the console over a game page), Home's
- * crossbar, no dialog or layer (`overlay`), the disc source dropdown shut, no binding listened for, the Report shut.
- * Read from the console's own state (`ConsoleState`, the controller's `capturing`), never the DOM.
+ * Whether the launcher's main menu takes the wheel now (the owner's ask of 2026-12-08): the launcher's page (not the
+ * console over a game page, whose game menus keep their own wheel, `../menuWheel`), Home, no dialog or layer (`overlay`),
+ * no binding listened for, the Report shut. Read from the console's own state (`ConsoleState`, the controller's
+ * `capturing`), never the DOM. Was `wheelTabsOpen` (LATER 335), which shut it for the disc source dropdown too: the
+ * dropdown is a popup over the main menu now, under the owner's one exception (a popup WITH a scrollable region).
  */
-export function wheelTabsOpen(
-  S: Pick<ConsoleState, 'mode' | 'screen' | 'overlay'> & { src: Pick<ConsoleState['src'], 'open'> },
+export function wheelMainMenu(
+  S: Pick<ConsoleState, 'mode' | 'screen' | 'overlay'>,
   ctl: { capturing(): boolean; A: { report?: { isOpen(): boolean } } },
 ): boolean {
-  return S.mode === 'page' && S.screen === 'home' && S.overlay === null && !S.src.open && !ctl.capturing() && !(ctl.A.report?.isOpen() ?? false);
+  return S.mode === 'page' && S.screen === 'home' && S.overlay === null && !ctl.capturing() && !(ctl.A.report?.isOpen() ?? false);
+}
+
+/** The crossbar's row as Home draws it (`./render/home` `homeHtml`: `nav.cx-crossbar`, holding `.cx-crossbar__strip`). */
+export const CROSSBAR_SELECTOR = '.cx-crossbar';
+
+/**
+ * LUI-2 (the real render at f31f580234: a notched wheel never scrolled the long Settings column): a page Home list taller
+ * than its room is a scroll box (`./render/home` `fitHomeList` marks it `data-long`); over it the wheel is the browser's
+ * own scroll -- `./input` hands it on unprevented, as a field's or a popup's scrollable region's.
+ */
+export const LONG_LIST_SELECTOR = '.cx-list[data-long]';
+/** Whether the wheel's target sits inside a long page list (`LONG_LIST_SELECTOR`). */
+export function overLongList(target: unknown): boolean {
+  const t = target as { closest?: (sel: string) => unknown } | null;
+  return !!t && typeof t.closest === 'function' && t.closest(LONG_LIST_SELECTOR) !== null;
+}
+
+/**
+ * A popup over the main menu: a dialog (`role="dialog"`, a scrim's), Play's launch check (`.cx-launchcheck`), the Theme
+ * drop-up (`.cx-dropup`), the disc source dropdown (`.cx-srcmenu`), the account menu (`#cx-account-actions`).
+ */
+export const POPUP_SELECTOR = '[role="dialog"], .cx-scrim, .cx-launchcheck, .cx-dropup, .cx-srcmenu, #cx-account-actions';
+
+/** Where a wheel on the main menu goes: the crossbar's row (a tab), the vertical row (Up / Down), or the page (native). */
+export type WheelZone = 'row' | 'column' | 'native';
+
+/** What is under the wheel, as `wheelZone` reads it. */
+export interface WheelPlace {
+  /** In a field (`isField`). */
+  field: boolean;
+  /** Over the crossbar's row (`CROSSBAR_SELECTOR`). */
+  crossbar: boolean;
+  /** Inside a popup (`POPUP_SELECTOR`). */
+  popup: boolean;
+  /** That popup has a scrollable region (`hasScrollRegion`). */
+  popupScrolls: boolean;
+}
+
+/**
+ * The owner's rule of 2026-12-08, pure: a field keeps its wheel; inside a popup that has a scrollable region the wheel is
+ * native and steps nothing (over the crossbar too); a popup with none is no exception; over the crossbar the row's items;
+ * anywhere else the vertical row's.
+ */
+export function wheelZone(p: WheelPlace): WheelZone {
+  if (p.field) return 'native';
+  if (p.popup && p.popupScrolls) return 'native';
+  return p.crossbar && !p.popup ? 'row' : 'column';
+}
+
+/**
+ * The facts `wheelZone` reads off the wheel's target: `closest` asked for a field, the crossbar and a popup; the popup
+ * found asked `scrolls` (the page's `hasScrollRegion`) and nothing else. A target with no `closest` (the document, a text
+ * node) is anywhere else.
+ */
+export function wheelPlace(target: unknown, scrolls: (popup: unknown) => boolean): WheelPlace {
+  const t = target as { closest?: (sel: string) => unknown } | null;
+  if (!t || typeof t.closest !== 'function') return { field: false, crossbar: false, popup: false, popupScrolls: false };
+  const popup = t.closest(POPUP_SELECTOR);
+  return { field: isField(t), crossbar: t.closest(CROSSBAR_SELECTOR) !== null, popup: popup !== null, popupScrolls: popup !== null && scrolls(popup) };
+}
+
+/** What `hasScrollRegion` reads of an element and its children (an `HTMLElement`'s shape). */
+export interface ScrollTree {
+  scrollHeight: number;
+  scrollWidth: number;
+  clientHeight: number;
+  clientWidth: number;
+  children?: ArrayLike<ScrollTree>;
+}
+
+/**
+ * Whether a popup has a scrollable region: it, or a box inside it, scrolls on an axis (its overflow) and its content
+ * overflows it by more than a pixel -- at either end (the owner's words: the popup's region scrolls, the wheel inside it
+ * never steps). `style` is the window's `getComputedStyle` (a test's stand-in).
+ */
+export function hasScrollRegion(el: ScrollTree, style: (el: ScrollTree) => { overflowX: string; overflowY: string }): boolean {
+  if (typeof el.scrollHeight === 'number') {
+    const s = style(el);
+    if (SCROLLS.has(s.overflowY) && el.scrollHeight > el.clientHeight + 1) return true;
+    if (SCROLLS.has(s.overflowX) && el.scrollWidth > el.clientWidth + 1) return true;
+  }
+  const kids = el.children;
+  if (kids) for (let i = 0; i < kids.length; i++) if (hasScrollRegion(kids[i]!, style)) return true;
+  return false;
+}
+
+/**
+ * A gesture keeps the zone it began in: a spin begun in a popup's list stays the list's when the pointer leaves it, one
+ * begun over the crossbar stays the row's over the list. The gesture ends after `WHEEL_GESTURE_IDLE_MS_ADAPTATION` with no
+ * event, counted from when the last was handled (`handled`, as `WheelTabs.handled`).
+ */
+export class WheelRoute {
+  private zone: WheelZone | null = null;
+  private last: number | null = null;
+
+  route(zone: WheelZone, t: number): WheelZone {
+    if (this.zone === null || this.last === null || t - this.last > WHEEL_GESTURE_IDLE_MS_ADAPTATION) this.zone = zone;
+    this.last = t;
+    return this.zone;
+  }
+
+  handled(t: number): void {
+    if (this.last !== null && t > this.last) this.last = t;
+  }
+
+  reset(): void {
+    this.zone = null;
+    this.last = null;
+  }
 }

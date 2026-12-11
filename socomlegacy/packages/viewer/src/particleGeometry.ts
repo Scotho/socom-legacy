@@ -143,7 +143,9 @@ export const WIDE_PRECIP_RATE_CAP_ADAPTATION = 2.5;
 
 /**
  * LATER 1190, a BROWSER ADAPTATION: the projection the original's precipitation is sized for, the 24.5-degree maps'
- * tan(hfov) / tan(vfov) (`accuracy.ts` `MAP_FOV`): the default until the map's own is handed in (`setProjectionAspect`).
+ * tan(hfov) / tan(vfov) at the camera RECORD's 0.6109 by 0.4276 (not `accuracy.ts` `MAP_FOV`, whose hfov is the loader's
+ * 35 deg exact since LATER 1765; the frame's aspect is LATER 1293's): the default until the map's own is handed in
+ * (`setProjectionAspect`).
  */
 export const PRECIP_PROJECTION_ASPECT_DEFAULT_ADAPTATION = Math.tan(0.6109) / Math.tan(0.4276);
 

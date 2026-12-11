@@ -75,7 +75,7 @@ function rig(opts: { data?: SoundData; out?: AudioOut } = {}) {
   const audio = new GameAudio(opts.out ?? silentOut(), () => 0.5, { inline: opts.data !== undefined, now: () => t / 1000 });
   const sound = mountSound({
     audio,
-    walk: { mode: () => 'walk', drawnFeet: () => [1, 2, 3], posture: () => 'stand', grid: () => null },
+    walk: { mode: () => 'walk', drawnFeet: () => [1, 2, 3], posture: () => 'stand', stance: () => 'stand', grid: () => null },
     fly: { groundWish: () => ({ forward: 1, right: 0, boost: false }) },
     loadouts: { type: () => 1 }, side: () => 'seal',
     seat: () => ({ id: 1, role: 'player', team: 'seal' }),

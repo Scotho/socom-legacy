@@ -15,6 +15,9 @@ import { boneTable, keepBounds, LEAN_HIT_POSE_READING, leanHeldKey, posedBoxes, 
 import type { BodyState } from './protocol';
 import { ACTION_FAMILY } from '../mover';
 import { AXIS_DEAD, CIV_ANIM_SET, HOSTAGE_TOP_SPEED_READING, oneShotSeconds, type AnimSet } from '../locomotion';
+import { FLINCH_CLIPS } from './deaths';
+import { stepFlinch } from '../remotePoseRules';
+import type { PlayClips } from '../play';
 
 /**
  * HIT-POSE (owner priority, 2026-11-10; research 217 s3.6; reading, pending review): the room's hit body is the live
@@ -40,7 +43,8 @@ import { AXIS_DEAD, CIV_ANIM_SET, HOSTAGE_TOP_SPEED_READING, oneShotSeconds, typ
  * - `HIT_POSE_RANDOM_READING`: the animator's draws (the crouch's three idles, the head look).
  * - `HIT_POSE_LAYERS_READING`: what the page's `Play` lays over the animator that the room does not feed (since FIRE-LAYER
  *   FL-1 the room feeds the Fire set; since PRONE-THROW-HITBOX the throw layer, the hands' `../throwPose`; since
- *   RELOAD-HITPOSE the reload, started at the room's take; the rest not).
+ *   RELOAD-HITPOSE the reload, started at the room's take; since LATER 1883 HIT-POSE-FLINCH the flinch, started at the
+ *   room's hit tick, `HIT_POSE_FLINCH_DELAY_READING`; the rest not).
  * - `HIT_POSE_MOUNT_READING`: a mounted gunner stays on the idle set, in the room and in the page's aim.
  * - `LEAN_HIT_POSE_READING` 'held' stands: under a peek the lean clip is posed at its held key from the press (the
  *   page draws its rise), as the idle sets' lean was.
@@ -57,10 +61,65 @@ export interface HitMotion { readonly clips: readonly MotionClip[]; readonly tab
  * lays, (PRONE-THROW-HITBOX) the throws', tosses' and placings' clips (`../throwPose` `THROW_CLIPS`), which the
  * poser's `ThrowPose` lays from the hold, and (RELOAD-HITPOSE) every reload and after-shot clip (`../reloadClip`
  * `ALL_RELOAD_CLIPS`, out of the page's `WEAPON_CLIPS`), which the poser's `WeaponPose.reloadLayer` lays from the room's
- * take (`HitPoser.startReload`). The other one-shots the page lays as pose layers (the pistol's Fire versions, the
- * binoculars, the flinches, the deaths) are not among them (`HIT_POSE_LAYERS_READING`).
+ * take (`HitPoser.startReload`), and (LATER 1883 HIT-POSE-FLINCH) the flinches (`./deaths` `FLINCH_CLIPS`, the page's
+ * own set: `../main` and `../matchMount` load them for the copies), which the poser's flinch slot lays whole-body from
+ * the room's hit (`HitPoser.startFlinch`). The other one-shots the page lays as pose layers (the pistol's Fire versions,
+ * the binoculars, the door pushes, the deaths) are not among them (`HIT_POSE_LAYERS_READING`).
  */
-export const HIT_POSE_CLIPS: readonly string[] = [...new Set([...PLAY_CLIPS, ...TRAVERSAL_CLIPS, ...Object.values(FIRE_VERSIONS), ...THROW_CLIPS, ...ALL_RELOAD_CLIPS])];
+export const HIT_POSE_CLIPS: readonly string[] = [...new Set([...PLAY_CLIPS, ...TRAVERSAL_CLIPS, ...Object.values(FIRE_VERSIONS), ...THROW_CLIPS, ...ALL_RELOAD_CLIPS, ...FLINCH_CLIPS])];
+
+/**
+ * LATER 1883 HIT-POSE-FLINCH (reading, pending review; research 217 s6): when the room's poser starts a body's flinch.
+ * 'hit tick': at the room's tick that judged the hit and sent `flinch` (`room.ts` `flinch` -> `HitPoser.startFlinch`),
+ * run on by the poser's own tick from there (the page's `../remotePoseRules` `stepFlinch`, run by the poser's `step`).
+ * The original's (r0004; the pilot's read `pilot/kill/READ-1883-0xf-receive.md`): the shooter's console starts its
+ * copy's flinch when the victim's kind-0xf message arrives (the dispatcher `FUN_0058d710` case 0xf, D4:L486577-486579 ->
+ * `FUN_005a7f00` D4:L500771-500801): the message's own clip, from time zero; the 8-byte message carries no tick
+ * (`FUN_002bd790` D4:L169566-169590), and nothing earlier flinches the copy (`FUN_005ab5f0` D4:L502650-502664, and
+ * UpdateHealth's same gate D4:L502419-502443). So the shooter sees the flinch one round trip after its hit plus the
+ * victim's send-queue flush and its own dispatch wait, both unread (the read's unknowns 3 and 4). The port (fold 1, the
+ * reviews' F2): the room's poser starts the flinch at the hit tick and the shooter's page draws the body -- and, since
+ * fold 1, its flinch clip (`../remotePlayers` FLINCH_LAYER_PLACEHOLDER, ONE-CLOCK) -- on the drawn clock, so the drawn
+ * flinch comes about one round trip plus the interpolation delay after the shot (the delay a BROWSER ADAPTATION: the
+ * page's interpolation has no original), and the pose judged is the poser's at the shooter's drawn tick. Fold 2 (the
+ * design read `pilot/kill/DESIGN-1883-page-clock.md`; the same BROWSER ADAPTATION): the page's phase is DERIVED each
+ * frame from the drawn tick, from an origin half a tick before the event's mark (`../remotePlayers`
+ * FLINCH_DRAWN_ORIGIN_ADAPTATION), never run on by the frame's dt, and each event is released only onto the body of its
+ * life (the spawns heard before it) -- so the drawn clip's start edge is the judged one's and its phase and end within
+ * +/-1.5 ticks of the pose the room judges at the drawn tick (its whole-snapshot staircase), at any frame rate and
+ * through a snapshot gap (`remoteFlinchDrawnClock.test.ts`); the +/-1.5 ticks are the event's missing tick (the hit is
+ * the mark plus 1 or 2) and the staircase, removable only by a tick on the `flinch` event (a wire change, the owner's).
+ * The original's copy plays on through a stall on its own frame time and keeps no life (the design note's review 1a/1b,
+ * reading, pending review: `../remotePlayers` FLINCH_LAYER_PLACEHOLDER cites it), so the page's HOLD in a gap and its
+ * LIFE rule are browser adaptations that DEPART from it, on purpose: the port's judge is the room's rewind at the drawn
+ * tick. The room's poser is unchanged by it (`step` integrates `1 / TICK_HZ` a tick, the derived form at whole ticks). Its
+ * size against the original's is unmeasured: the two-console capture PLAT-36 (the flinch's lag on the shooter's console
+ * after its hit) settles it.
+ * The flinch replaces the whole skeleton (no flinch row of `RUN/READERC.ZAR` `motion.rdr` has BlendOverlay set:
+ * `FUN_0058e160` D4:L486733-486736; pinned in `hitPoseFlinch.test.ts`), and the original's hit test places each bone
+ * box by the node's current matrix (`FUN_002eff40` D4:L195484; the matrices from `FUN_0057d280`, ending in
+ * `FUN_0057cae0` D4:L478125, D4:L477796-477826; r0004 `FUN_00590f60` D4:L488224-488260, r0001 `FUN_0058b960`
+ * D:L447559-447593, called once by the actor's constructor D:L419726, is the one-time box registration, not the per-round
+ * test), so the round meets the bones in the flinch. Unread (Fable F3): `FUN_0057d280`'s branch D4:L478118-478124 --
+ * on the anim set `DAT_00450790` with the top play's `+0x28` bit 4 set (the flinch's start sets it, `FUN_005a7f00`
+ * D4:L500791) it pushes `DAT_0040a030` overlaid at weight 1 -- so 'replaces the whole skeleton' is unread for that set
+ * (FLINCH_LAYER_PLACEHOLDER).
+ * Residuals, each named (research 217 s6): (1) Codex F4 -- a hit judged after the tick's pose is kept (a surviving
+ * direct projectile hit: `room.ts` `flyGrenades` runs after `remember`) starts the poser's flinch one tick on
+ * (`startFlinch`'s `at`), so every keep after it is at a bullet's phase, but the hit tick's own kept pose stays
+ * unflinched: a round judged at that one tick meets the body unflinched (one tick, 1/60 s) -- and on an EVEN (snapshot)
+ * tick that kept pose is the snapshot's, so for one snapshot interval the page draws the flinch (released past the mark
+ * H - 2) while the room judges the body bare (the design note's review A3; beside the +/-1.5-tick band, not in it); (2) Fable F4 -- the flinch's
+ * stick cut is tested per 60 Hz tick in the poser (`HitPoser.step`) and per drawn 30 Hz snapshot on the page
+ * (`RemotePlayers.frame`), so a one-tick stick or turn can cut the poser's clip while the page's plays on (up to the
+ * flinch's own 4.7 u for the rest of the clip); (3) a door's push (`pushMotion` -> `pushOver`): the poser plays no door
+ * clip, so neither the push nor the flinch it covers (on the page, since fold 2, queued with the flinch in the order heard
+ * and on the same drawn clock, the covered flinch frozen at the push's origin); (4) the first tick of a life: the hit lands before the room's
+ * poser is made (`p.poser` null at `room.ts` `flinch`), so that life's poser plays no flinch (the page's copy does);
+ * (5) the mount (fold 1: cleared, `HitPoser.clearFlinch` each mounted tick, as the page's `if (mount)`) and the hostage
+ * (fold 1: started, `room.ts` `hostageFlinch`) are fed.
+ */
+export const HIT_POSE_FLINCH_DELAY_READING = 'hit tick' as const;
 
 /**
  * HIT-POSE: the clock the room's animator runs on [reading]. 'tick': once a room tick (`TICK_HZ`), by `1 / TICK_HZ`,
@@ -84,6 +143,19 @@ export const HIT_POSE_RANDOM_READING = 0;
 
 /**
  * HIT-POSE: what the page's `Play` lays over its copy's animator that the room does not feed [reading].
+ * 'fire-throw-reload-flinch' (LATER 1883 HIT-POSE-FLINCH, 2026-11-29; reading, pending review): the room feeds the
+ * Fire set, the throw layer and the reload (below) and the **flinch** as the page lays it on a remote copy, by the
+ * page's own code -- the room's accepted flinch (`room.ts` `flinch`, the step that sends `flinch` with its clip)
+ * starts the poser's flinch slot with that clip (`HitPoser.startFlinch`: `remotePlayers.ts` `RemotePlayers.flinch`'s
+ * `{ clip, t: 0 }`, the slot under it dropped), and each step runs the page's `../remotePoseRules` `stepFlinch` on the
+ * snapshot before the animator (`remotePlayers.ts` `RemotePlayers.frame`): whole-body through the traversal seam
+ * (`../motionPose` `flinchPose`, FLINCH_LAYER_PLACEHOLDER), dropped at its end, by `FUN_005a2690`'s refusals or by the
+ * victim's stick cut, as the page drops it; a death drops the poser, a spawn makes it anew (the page's `spawned` clears
+ * its slot). Fold 1: a mount clears the slot each mounted tick (`HitPoser.clearFlinch`, as the page clears it on its
+ * turret pose) and a hostage's poser takes its flinch (`room.ts` `hostageFlinch`). What the page's copy is told that the
+ * poser is not (each a residual, research 217 s6, `HIT_POSE_FLINCH_DELAY_READING`): a door's push (`pushMotion` ->
+ * `pushOver`: the poser plays no door clip at all), a hit on a life's first tick (no poser yet). When:
+ * `HIT_POSE_FLINCH_DELAY_READING`. Was 'fire-throw-reload' (RELOAD-HITPOSE to LATER 1883): no flinch.
  * 'fire-throw-reload' (RELOAD-HITPOSE, 2026-11-25; reading, pending review): the room feeds the Fire set and the throw
  * layer (below) and the **reload** as the page lays it on a remote copy, by the page's own code -- the room's take
  * (`room.ts` `reload`, the step that sends `reloadSound` with its posture, `moving`, family and seconds) starts the
@@ -138,8 +210,8 @@ export const HIT_POSE_RANDOM_READING = 0;
  * `weapon` 1) lays nothing, where the page lays `PISTOL_FIRE_VERSIONS` over the pistol's plays (`Animator.setWeapon`),
  * and through a swap clip the room keeps the slot's rifle where the page's copy already holds the pistol
  * (`remotePlayers.ts` `remoteKitOf`), so a pistol's reload plays its own clip over the rifle's set beneath; the bolt's
- * and the pump's after-shot clip (no take is sent, LATER 810); the binoculars, `../binocularPose` (no `network_log` path found for them, research 201); the flinch;
- * the victory dance; the
+ * and the pump's after-shot clip (no take is sent, LATER 810); the binoculars, `../binocularPose` (no `network_log` path found for them, research 201); the flinch
+ * (fed since LATER 1883, above); the victory dance; the
  * launcher set's own rows (`setLauncherSet`); `aimWeight` (the animator's `AIM_WEIGHT_PLACEHOLDER`, where the page passes
  * its raise's weight). Each moves the arms and the spine more than the head; a reload can move the head too.
  * The poser equals the page's copy only at `aimWeight`'s placeholder 1 (a steadily raised body): the page passes the
@@ -150,7 +222,7 @@ export const HIT_POSE_RANDOM_READING = 0;
  * already holds, one at a time, each against its capture. Was 'none' (HIT-POSE to FL-1): no layer at all; 'fire' (FL-1
  * to PRONE-THROW-HITBOX): the Fire set alone; 'fire-throw' (PRONE-THROW-HITBOX to RELOAD-HITPOSE): no reload started.
  */
-export const HIT_POSE_LAYERS_READING: 'none' | 'fire' | 'fire-throw' | 'fire-throw-reload' | 'fed' = 'fire-throw-reload';
+export const HIT_POSE_LAYERS_READING: 'none' | 'fire' | 'fire-throw' | 'fire-throw-reload' | 'fire-throw-reload-flinch' | 'fed' = 'fire-throw-reload-flinch';
 
 /** `play.ts`' `NO_CUT_STICK`: the move axes of a snapshot that carries none. */
 const NO_CUT_STICK = Object.freeze({ forward: 0, right: 0 });
@@ -307,7 +379,7 @@ export class HitPoser {
   /**
    * PRONE-THROW-HITBOX (`HIT_POSE_LAYERS_READING` 'fire-throw'): the copy's hands, as `remotePlayers.ts` makes them for a
    * remote copy (`hands`, laid by `play.addPoseLayer` after the Fire and reload layers); null for a hostage's poser (the
-   * constructor's `anims`: the page's escortee copy plays no hands, `HOSTAGE_HANDS_PLACEHOLDER`).
+   * constructor's `hands`: the page's escortee copy plays no hands, `HOSTAGE_HANDS_PLACEHOLDER`).
    */
   private readonly hands: ThrowPose | null;
   /** FL-1: the rocket launcher in the hand at the last step (`launcherInHand`), or null. */
@@ -315,6 +387,13 @@ export class HitPoser {
   /** FL-1: the snapshot's hold code as `RaiseFeed.input` reads it (`PlaySnapshot.hold`), rewritten each step. */
   private readonly held: { hold: HoldClip | null; holdSerial: number | undefined } = { hold: null, holdSerial: undefined };
   private readonly keys = new Map<string, MotionClip>();
+  /**
+   * LATER 1883 HIT-POSE-FLINCH (`HIT_POSE_LAYERS_READING` 'fire-throw-reload-flinch'): the copy's flinch slot, the fields
+   * `remotePlayers.ts` keeps per body (`flinch`, `under`, `coverLand`) as `../remotePoseRules` `stepFlinch` reads them.
+   */
+  private readonly flinch: { flinch: { clip: string; t: number; pushed?: true } | null; under: { clip: string; t: number } | null; coverLand: number | null } = { flinch: null, under: null, coverLand: null };
+  /** LATER 1883: the poser's clips and `motion.rdr`'s rows as the page's `PlayClips` (`RemotePlayers.setClips`), for `stepFlinch`. */
+  private readonly playClips: PlayClips;
   private readonly wire = wireScratch();
   private readonly ring: Float32Array;
   private readonly stamps: Float64Array;
@@ -333,9 +412,12 @@ export class HitPoser {
 
   /**
    * `ticks`: how many poses `keep` holds (the room's rewind history), the oldest written over. `anims`: the body's anim set
-   * (LATER 831: a hostage's, `CIV_ANIM_SET`, as the page's copy `setAnimSet`s it); absent, the Seal set's.
+   * (LATER 831: a hostage's, `CIV_ANIM_SET`, as the page's copy `setAnimSet`s it; GUARD-ANIM-SET, LATER 1024: a player's
+   * side's, `animSetOf`); absent, the Seal set's. `hands`: whether the copy lays the hands (PRONE-THROW-HITBOX) -- a
+   * player's of either side does (`remotePlayers.ts`' body build), a hostage's does not (`HOSTAGE_HANDS_PLACEHOLDER`);
+   * by default only a poser made with no set (the room's player poser passes `true` with its side's set).
    */
-  constructor(skeleton: Skeleton, motion: HitMotion, ticks = 1, anims?: AnimSet) {
+  constructor(skeleton: Skeleton, motion: HitMotion, ticks = 1, anims?: AnimSet, hands: boolean = anims === undefined) {
     this.skeleton = new Skeleton(skeleton.model, skeleton.modelMatrix, skeleton.parts);
     this.animator = new Animator(this.skeleton, motion.clips, motion.table, { random: () => HIT_POSE_RANDOM_READING, ...(anims ? { anims } : {}) });
     // FL-1: `play.ts` `rebuild`'s layers -- the Fire set and the reload over the clips, the rifle's item
@@ -347,10 +429,12 @@ export class HitPoser {
     // PRONE-THROW-HITBOX: the hands' clip over them (`remotePlayers.ts` `add`: `play.addPoseLayer(r.hands.layer)`), its
     // source the poser's own clips and table, made once (the page's `Play.motionSource` makes the same maps each ask)
     const source = { clips: byName, table: motion.table };
-    // LATER 1024's risk: the hands are gated on `anims` (a hostage's set); a future non-SEAL PLAYER set passed here loses them
-    this.hands = anims ? null : new ThrowPose(() => source);
+    // GUARD-ANIM-SET (LATER 1024): the hands are a player's of either side -- the page builds every remote player's copy with
+    // them whatever its set -- and never a hostage's (HX-2, `HOSTAGE_HANDS_PLACEHOLDER`); asked by `hands`, not read off `anims`
+    this.hands = hands ? new ThrowPose(() => source) : null;
     if (this.hands) this.animator.addPoseLayer(this.hands.layer);
     for (const c of motion.clips) if (LEAN_CLIPS.has(c.name)) this.keys.set(c.name, c);
+    this.playClips = { clips: [...motion.clips], table: motion.table ? [...motion.table.entries()] : null };   // LATER 1883
     const n = Math.max(1, Math.floor(ticks));
     const table = boneTable(this.skeleton.parts);
     this.bones = table.index;
@@ -398,8 +482,14 @@ export class HitPoser {
    * RELOAD-HITPOSE (`HIT_POSE_LAYERS_READING` 'fire-throw-reload'): `WeaponPose.step` takes the page's stick cut
    * (`hitPoseReloadCut`) and the body's `airborne`, as `play.ts` `frame` passes them; a reload started by `startReload`
    * runs on that clock.
+   *
+   * LATER 1883 HIT-POSE-FLINCH (`HIT_POSE_LAYERS_READING` 'fire-throw-reload-flinch'): first of all the flinch, as
+   * `remotePlayers.ts` `RemotePlayers.frame` runs it before the copy's play -- the page's own `stepFlinch` on the
+   * snapshot (a flinch started by `startFlinch` run on by `dt`, its key written as the snapshot's traversal; dropped as
+   * the page drops it).
    */
   step(dt: number, snap: HitPoseSnapshot): void {
+    stepFlinch(this.flinch, snap as HitPoseSnapshot & PlaySnapshot & { alive: boolean }, dt, this.playClips);
     this.held.hold = (snap.hold ?? null) as HoldClip | null;    // the wire's hold code and serial (`./body` `snapshotOf`)
     this.held.holdSerial = snap.holdSerial;
     if (this.hands) {
@@ -425,6 +515,31 @@ export class HitPoser {
   startReload(stance: ReloadStance, seconds: number, family: ReloadItem | null, moving: boolean): void {
     if (!(seconds > 0)) return;
     this.weapon.startReload(stance, seconds, family, moving);
+  }
+
+  /**
+   * LATER 1883 HIT-POSE-FLINCH (`HIT_POSE_FLINCH_DELAY_READING` 'hit tick'): the room's accepted flinch (`room.ts`
+   * `flinch`, with the clip its `flinch` event tells the pages) starts the copy's flinch as the page's does --
+   * `remotePlayers.ts` `RemotePlayers.flinch` on a living body: `{ clip, t: 0 }`, the flinch a door push covered dropped
+   * (LATER 512: `FUN_0058a4d0` pops to the base first). The next `step` runs it. LATER 1883 fold 1 (Codex F4): `at`, the
+   * seconds it starts on -- 0 from a hit inside the step's commands (before `room.ts` `remember` keeps the tick's pose),
+   * one tick (`1 / TICK_HZ`) from a hit after the keep (a surviving direct projectile hit: `flyGrenades` runs after
+   * `remember`), so its next keep is at the phase a bullet's hit in the same tick gives (`HIT_POSE_FLINCH_DELAY_READING`).
+   */
+  startFlinch(clip: string, at = 0): void {
+    this.flinch.flinch = { clip, t: at };
+    this.flinch.under = null;
+  }
+
+  /**
+   * LATER 1883 fold 1 (Fable F7, Codex F2): a mount's take clears the copy's flinch as the page clears it on the turret's
+   * pose (`remotePlayers.ts` `RemotePlayers.frame`'s `if (mount)`: the flinch, the push over it and the landing it
+   * recorded; LATER 512b, `FUN_0058c350`'s pop, D:L447984). `room.ts` `hitPose` calls it each tick the body is mounted.
+   */
+  clearFlinch(): void {
+    this.flinch.flinch = null;
+    this.flinch.under = null;
+    this.flinch.coverLand = null;
   }
 
   /**

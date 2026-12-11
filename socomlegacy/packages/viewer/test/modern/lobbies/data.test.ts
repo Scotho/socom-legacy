@@ -75,6 +75,71 @@ describe('the lobby view from the routes', () => {
   });
 });
 
+/**
+ * LUI-11 (the launcher submenus plan; a labelled adaptation): the members route adds each game seat side and spectator
+ * flag, and a password room count for a caller outside it. Read here; every new field may be absent (an older central).
+ */
+describe('LUI-11: the seats and the withheld count', () => {
+  const answer = {
+    rooms: [
+      { mediusWorldId: 100, name: 'Channel 1', players: [{ name: 'Alpha' }] },
+      { mediusWorldId: 102, name: 'Veterans', private: true, players: [], count: 3 },
+    ],
+    games: [{
+      mediusWorldId: 500, name: 'test$~Channel 1', room: 100,
+      players: [{ name: 'Alpha', side: 'seal' }, { name: XSS_NAME, side: 'terrorist' }, { name: 'Bravo', spectator: true }, { name: 'Delta' }],
+    }],
+  };
+
+  it("a game's seats carry each side and spectator flag; a seat with neither has no side and is no spectator", () => {
+    expect(membersOf(answer).games[0]!.seats).toEqual([
+      { name: 'Alpha', side: 'seal', spectator: false },
+      { name: XSS_NAME, side: 'terrorist', spectator: false },
+      { name: 'Bravo', side: null, spectator: true },
+      { name: 'Delta', side: null, spectator: false },
+    ]);
+    expect(membersOf(answer).games[0]!.players).toEqual(['Alpha', XSS_NAME, 'Bravo', 'Delta']);
+  });
+
+  it('an older central (names only): every seat reads no side and no spectator, nothing refused', () => {
+    const older = membersOf({ rooms: [], games: [{ mediusWorldId: 500, name: 'g', room: 100, players: [{ name: 'Alpha' }] }] });
+    expect(older.games[0]!.seats).toEqual([{ name: 'Alpha', side: null, spectator: false }]);
+  });
+
+  it("LUI-12 (the review F2): a seat with an empty name is dropped, from the names and the seats alike, never counted", () => {
+    const blank = membersOf({ rooms: [{ mediusWorldId: 100, name: 'r', players: [{ name: '' }, { name: 'Alpha' }] }], games: [{ mediusWorldId: 500, name: 'g', room: 100, players: [{ name: '', side: 'seal' }, { name: 'Bravo', side: 'terrorist' }] }] });
+    expect(blank.rooms[0]!.players).toEqual(['Alpha']);
+    expect(blank.games[0]!.players).toEqual(['Bravo']);
+    expect(blank.games[0]!.seats).toEqual([{ name: 'Bravo', side: 'terrorist', spectator: false }]);
+  });
+
+  it('an unknown side word or a spectator not true is dropped, never refused', () => {
+    const odd = membersOf({ rooms: [], games: [{ mediusWorldId: 500, name: 'g', room: 100, players: [{ name: 'Alpha', side: 'blue', spectator: 'yes' }] }] });
+    expect(odd.games[0]!.seats).toEqual([{ name: 'Alpha', side: null, spectator: false }]);
+  });
+
+  it("a password room's count is read when it is a whole number; absent or anything else, there is none", () => {
+    expect(membersOf(answer).rooms.map((r) => r.count)).toEqual([undefined, 3]);
+    for (const count of [-1, 1.5, '3', null]) {
+      const r = membersOf({ rooms: [{ mediusWorldId: 102, name: 'Veterans', private: true, players: [], count }], games: [] }).rooms[0]!;
+      expect(r, JSON.stringify(count)).not.toHaveProperty('count');
+    }
+  });
+
+  it('the view: a game carries its seats, a withheld room its count; an older central leaves both absent', () => {
+    const f = lobbyFixture();
+    const v = lobbyViewOf(channelListOf(f.channels), gameListOf(f.games), membersOf(answer));
+    expect(v.games.find((g) => g.id === 500)!.seats).toEqual(membersOf(answer).games[0]!.seats);
+    expect(v.rooms.find((r) => r.id === 102)).toMatchObject({ private: true, names: [], withheld: 3 });
+    expect(v.rooms.find((r) => r.id === 100)).not.toHaveProperty('withheld');
+    const old = lobbyViewOf(channelListOf(f.channels), gameListOf(f.games), membersOf(f.members));
+    expect(old.rooms.find((r) => r.id === 102)).not.toHaveProperty('withheld');
+    expect(old.games.find((g) => g.id === 500)!.seats!.every((s) => s.side === null && !s.spectator)).toBe(true);
+    // Without the members route there are no seats, as there are no names.
+    expect(lobbyViewOf(channelListOf(f.channels), gameListOf(f.games), null).games.find((g) => g.id === 500)).not.toHaveProperty('seats');
+  });
+});
+
 describe('the lobby source over fetch', () => {
   it('signed in: the two lists posted and the members read, each with the ticket as the bearer', async () => {
     const f = fakeFetch(signedInRoutes());

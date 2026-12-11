@@ -113,7 +113,7 @@ WebHID permission and platform contract: https://developer.chrome.com/docs/capab
 *Changed 2026-11-01 (PS2P):* the per-controller "Triangle pressure" option is removed -- the Button mapping showed it
 for every pad, so on a DualSense (0 / 1 face buttons) every Triangle press went prone. Native pressure no longer runs
 its own stance requests across both modes: COMBINED is the digital mode's (the pop and the timed hold, unchanged), and in
-SEPARATE the pad feeds SEPARATE's own binds (§1, §6). The "Connect USB pressure controller" row stays, offered only
+SEPARATE the pad feeds SEPARATE's own binds (§1, §6). The "Connect USB pressure controller" (since DS3-SXS UI, 2026-11-29, the setup screen's Connect step under the one "Pressure controller" row) row stays, offered only
 where WebHID is (`navigator.hid`: Chromium; not Firefox or Safari) and a 054c:0268 pad is connected. The profile's
 `nativePressure` field is still parsed; with no row setting it, an explicit value stored before overrides detection.
 
@@ -140,7 +140,7 @@ never reaches its prone.
 
 *Changed 2026-11-24 (DS3-PRESSURE (a)-(f); product track, browser adaptations, OT.R28 -- no stance rule changed,
 `StancePress` and `STANCE_FULL_PRESS_READING` untouched):* for a player whose factory DS3 gave no pressure, the Button
-mapping now (a) answers a pad's Cross on "Connect USB pressure controller" with `PRESSURE_CONNECT_POINTER_WORDS` and asks
+mapping now (a) answers a pad's Cross on "Connect USB pressure controller" (since DS3-SXS UI, 2026-11-29, the setup screen's Connect step under the one "Pressure controller" row) with `PRESSURE_CONNECT_POINTER_WORDS` and asks
 no chooser (WebHID's `requestDevice` needs a user activation; as LR-25's disc chooser); (b) reads a report that is not
 report 1 of 48 bytes, or `PRESSURE_UNREADABLE_PRESSES_ADAPTATION` (8) Triangle / R1 presses that settle no button order,
 as the row's 'unreadable' state, naming a driver (DsHidMini, ScpToolkit, Steam Input) as the likely cause; (c) says on
@@ -311,3 +311,59 @@ feeds 1 exactly as before. The source is the key job's non-author re-read at r00
   fall inside the span of the reading's release points (L1: table 91.230, the reading's posed hand 90.541; *was* 91.916
   on the render grid; L4 equals the posed hand within the capture's precision). The page's own launch still samples the
   hand on the render frame (`Play.partPoint`) until LATER 1428's page half: held as an `it.todo`.
+
+## 8. Windows: the stock driver and DsHidMini SXS (DS3-SXS, 2026-11-29)
+
+Product track, a browser adaptation (OT.R28): what the page can read of a wired DualShock 3 on Windows. Nothing of the
+game changes. **Evidence kinds, kept apart:** (a) a physical pad, the owner's DS3 on the hub, with a user-mode probe
+outside the browser (2026-11-28) and a read-only DevTools probe in Chrome on the live page (2026-11-29); (b) unit tests
+over fakes built from those bytes. **Neither is a capture of the original** and neither is a rendered browser run of
+this branch's build. Records: agent-mail `evidence/ds3-dshidmini-2026-11-28/NOTES.md` and `SXS-LIVE-2026-11-29.md`.
+
+**The stock driver refuses the wake (2026-11-28, physical pad + user-mode probe).** On Microsoft's HidUsb the pad
+enumerates as `USB\VID_054C&PID_0268` with a "HID-compliant game controller" child (usage page 1, usage 4; input,
+output and feature reports 49 bytes each). From user mode, GetFeature 0xF2 and 0xF5 and SetFeature 0xF4 (`42 0C 00 00`)
+are refused (err 87); GetFeature 0x01 and the LED output report succeed; no input report arrives. So SDL's USB start
+(`startDualShock3`, section 2) cannot be sent from a page on Windows' stock driver, and the Connect row reads 'silent'
+there: on Windows a silent pad means no DsHidMini. Under DsHidMini's default XInput mode the pad's HID child is
+`045E:02FF` (not the `7331:0002` DsHidMini's docs list), an Xbox id, so the Connect row is hidden;
+`pressureDetect.ts` `pressurePadKind` reads 045e:02ff as XInput.
+
+**DsHidMini 3.28.0 in SXS mode (2026-11-29, physical pad + DevTools probe).** PnP keeps Sony's identity
+(`USB\VID_054C&PID_0268`, "PLAYSTATION(R)3 Controller", Nefarius), and WebHID opens `054C:0268`.
+- `device.collections`: one collection, usage page 1, usage 4, input report 0, feature report 0; no input report 1.
+- Input report 0: 12 bytes, no pressure (e.g. `00 00 00 08 80 7c 7b 85 ...`).
+- `receiveFeatureReport(0)`: 49 bytes. Byte 0 is the report ID (0); bytes 1..48 are the DS3's own USB state at SDL's
+  offsets. Measured, idle then Triangle light (twice) then firm:
+
+```
+idle : 00 3f 00 00 00 00 81 7c 7a 7f 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02 ee 12 00 00 00 00 12 d7 77 00 5c 0c 02 f3 01 91 01 ff 01
+light: 00 3f 00 10 00 00 81 7c 7a 80 00 00 00 00 00 00 00 00 00 00 00 00 27 00 00 00 00 00 00 02 ee 12 00 00 00 00 12 d7 77 00 5a 0b 02 f3 01 91 01 00 02
+light: 00 3f 00 10 00 00 81 7d 7a 7f 00 00 00 00 00 00 00 00 00 00 00 00 2e 00 00 00 00 00 00 02 ee 12 00 00 00 00 12 d7 77 00 56 0c 02 f2 01 92 01 ff 01
+firm : 00 3f 00 10 00 00 81 7d 7b 80 00 00 00 00 00 00 00 00 00 00 00 00 ff 00 00 00 00 00 00 02 ee 12 00 00 00 00 12 d7 77 00 4e 0e 02 eb 01 93 01 07 02
+```
+
+  Byte 3 bit 0x10 is Triangle's digital bit, bytes 6-9 the sticks, **byte 22 Triangle's pressure** (0x27 and 0x2e
+  light, 0xff firm); bytes 41-48 move from line to line (the motion sensors, by their place). So
+  `pressureReport(1, new DataView(buf, off + 1, 48))` reads it unchanged. **Only Triangle was measured**: the other
+  eleven pressures (R1's among them) are assumed at SDL's offsets, unverified.
+
+**What the reader does with it** (`packages/viewer/src/pressurePad.ts`, unit-tested in `test/pressurePadSxs.test.ts`
+over the four lines above): it classifies the device on open by its collections (`pressureHidMode`: `native` has input
+report 1; `sxs` has input report 0 and feature report 0 and no input report 1; `other` is anything else, such as SDF or
+GPJ); only `native` gets the wake sequence. Under `sxs` it reads feature report 0 on each input report and every
+`PRESSURE_SXS_POLL_MS_ADAPTATION` (16 ms, a browser measure), with one read in flight at a time. A 49-byte answer is read
+past its ID and a 48-byte one as it is; any other length is 'unreadable'. The result goes through report 1's path (order
+detection, `pressureReport`, the pressure seen, the 250 ms stale rule). A failed read is counted, never thrown, and
+`PRESSURE_SXS_REFUSED_POLLS_ADAPTATION` (3) failures in a row read 'refused'. A read that does not settle within `PRESSURE_SXS_POLL_TIMEOUT_MS_ADAPTATION` (250 ms, a browser measure) counts as a failure and frees the next; its late answer is dropped. A device of mode `other` reads
+'unreadable', and on Windows the row says it is not in SXS mode and how to set it. The "Pressure controller setup"
+walkthrough (`console/render/pressureSetup.ts`) is the player-facing guide: links to DsHidMini's release and mode guide,
+and a warning when the pad looks like XInput or DS4Windows mode.
+
+**The split, an option (OT.R177 as filed on agent/next by the merge seat, abf307c2af, confirmed by the owner; 2026-11-29; a labelled departure).** On the owner's ruling the light / full split of section 1 is a player setting (`startupSettings.ts` `controllerStanceSplit`, 5%-95% in 5% steps, `STANCE_SPLIT_BOUNDS_ADAPTATION`), read by `StancePress` in place of `STANCE_FULL_PRESS_READING`. The reading itself is unchanged and is the setting's default; the setup screen's Test step shows it as the fixed "PS2: 30%" mark. At the default every decision is the original's (`test/stanceSplit.test.ts`, a frozen copy of the constant's step over 400 synthetic timelines: unit tests only).
+
+**Open:** the per-call latency of `receiveFeatureReport(0)`, and so how fresh a polled frame is (the owner's next pad
+session measures it); the other eleven pressures' offsets under SXS; Bluetooth (BthPS3) under SXS (the same virtual
+device by DsHidMini's docs; not tried); SDF (not tried; LATER 1429 keeps it as the alternative); the native path off
+Windows (Linux, macOS, ChromeOS) with a plain USB pad, untested on hardware since section 2's macOS interface probe;
+a rendered run of this branch's build with the pad (LATER 1117).

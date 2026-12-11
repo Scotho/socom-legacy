@@ -1,10 +1,10 @@
 import {
-  Bone, BufferAttribute, CustomBlending, DoubleSide, FrontSide, Group, Matrix4, Mesh, OneMinusSrcAlphaFactor, Skeleton,
+  Bone, BufferAttribute, CustomBlending, DoubleSide, FrontSide, Group, LinearFilter, Matrix4, Mesh, NearestFilter, OneMinusSrcAlphaFactor, Skeleton,
   SkinnedMesh, SrcAlphaFactor, Uint16BufferAttribute, BufferGeometry, type Blending, type BlendingDstFactor,
   type BlendingSrcFactor, type Texture,
 } from 'three';
 import { MeshBasicNodeMaterial, type Node } from 'three/webgpu';
-import { materialReference, renderGroup, uniform, vec4, vertexColor } from 'three/tsl';
+import { attribute, materialReference, renderGroup, select, texture as textureNode, uniform, uv, vec4, vertexColor } from 'three/tsl';
 import type { BodyStats, FittingMesh, LoadedBody } from './body';
 import { cullByBones } from './bodyCullBound';
 import { brightenOf, type Lighting } from './lighting';
@@ -15,6 +15,7 @@ import type { LoadedMap } from './loadMap';
 import { drawState, materialSpec } from './materialSpec';
 import { blendFactorsFor, makeTexture } from './world';
 import { bodyResourcesFor, type RenderResourceLease } from './bodyResources';
+import { bodyMergeOn, mergeSkins, normalsOf, type MergeSource } from './bodyMerge';
 
 /**
  * The player's body on the page (W2.1): a three `SkinnedMesh` per sub-mesh on one `Skeleton` built from the
@@ -100,7 +101,13 @@ const CULL = true;
  */
 const UNITY = 1;
 
-export function buildBody(body: LoadedBody, map: Pick<LoadedMap, 'textures' | 'textureFlags'>, lighting: Lighting): BodyView {
+/**
+ * R555 (the owner's R508 (2): a rescued hostage is left unmerged, so its fade is exact): `unmerged` builds the body as
+ * the switch-off path does whatever the switch says -- no body merge (H8, whose fade blends in build order). `./remotePlayers` `addEscortee` passes it.
+ */
+export interface BuildBodyOptions { unmerged?: boolean }
+
+export function buildBody(body: LoadedBody, map: Pick<LoadedMap, 'textures' | 'textureFlags'>, lighting: Lighting, options: BuildBodyOptions = {}): BodyView {
   const group = new Group();
   group.name = `body ${body.model}`;
   group.visible = false;                        // off by default in W2.1: the play mode switches it (W2.R1)
@@ -130,12 +137,15 @@ export function buildBody(body: LoadedBody, map: Pick<LoadedMap, 'textures' | 't
     // Then the night vision's command 0x5c while the goggles are on (`./nightVision`): the characters' packets carry it too.
     // A character's draws take the lens's row 2 (`FUN_00313240(model, 2)`, L406210: hot under the thermal scope).
     const litColour = nightLit(vec4(vertexColor().rgb.mul(rig.lit), vertexColor().a), 2);
-    const texel = materialReference('map', 'texture') as unknown as Node<'vec4'>;
-    const modulated = vec4(texel.mul(litColour)).clamp(0, 1);
-    const shaded = vec4(modulated.rgb.mul(brighten), modulated.a);
+    /** The shading on a texel: the material's one map, or CFB H8's selected one (`./bodyMerge`). */
+    const shade = (texel: Node<'vec4'>) => {
+      const modulated = vec4(texel.mul(litColour)).clamp(0, 1);
+      return vec4(modulated.rgb.mul(brighten), modulated.a);
+    };
+    const shaded = shade(materialReference('map', 'texture') as unknown as Node<'vec4'>);
     const plain = vec4(litColour).clamp(0, 1);
     const shadedPlain = vec4(plain.rgb.mul(brighten), plain.a);
-    return {rig, shaded, shadedPlain};
+    return {rig, shaded, shadedPlain, shade};
   };
   const variants = new Map<boolean, ReturnType<typeof makeShading>>();
   const shadingFor = () => {
@@ -148,17 +158,21 @@ export function buildBody(body: LoadedBody, map: Pick<LoadedMap, 'textures' | 't
 
   const textures = new Map<string, Texture>();
   const materials = new Map<string, MeshBasicNodeMaterial>();
+  /** CFB H8: a merged material's selected texel (`./bodyMerge`), for the graph put on it again. */
+  const mergedTexels = new Map<MeshBasicNodeMaterial, Node<'vec4'>>();
   const resources = bodyResourcesFor(map);
   const leases: RenderResourceLease<unknown>[] = [];
   const borrow = <T>(lease: RenderResourceLease<T>): T => { leases.push(lease); return lease.value; };
   const stopExperimentalUpdates = onExperimentalAssetsChange('character', () => {
     shading = shadingFor();
     for (const material of materials.values()) {
-      material.colorNode = material.map ? shading.shaded : shading.shadedPlain;
+      const merged = mergedTexels.get(material);
+      material.colorNode = merged ? shading.shade(merged) : material.map ? shading.shaded : shading.shadedPlain;
       material.needsUpdate = true;
     }
   });
   let disposed = false;
+  const foldedGeometries: BufferGeometry[] = [];
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
@@ -172,6 +186,8 @@ export function buildBody(body: LoadedBody, map: Pick<LoadedMap, 'textures' | 't
     for (const lease of leases) attempt(() => lease.release());
     leases.length = 0;
     materials.clear(); textures.clear(); variants.clear();
+    for (const g of foldedGeometries) attempt(() => g.dispose());
+    foldedGeometries.length = 0;
     attempt(() => skeleton.dispose());
     if (failures.length > 0) throw failures[0];
   };
@@ -214,7 +230,29 @@ export function buildBody(body: LoadedBody, map: Pick<LoadedMap, 'textures' | 't
     // whose geometry every remote body's `cloneHeld` copy shares (`./world` `held`), a grenade on a prop -- is someone
     // else's: disposing it with the body destroyed the shared buffers under every cached remote clone, and under WebGPU
     // the world's submit was rejected every frame from the next draw of one ("[Buffer] used in submit while destroyed").
+    // CFB H8 (`./bodyMerge`, behind its switch, off by default): the textured skinned draws that share every state but
+    // their texture, collected here and built below as one skinned mesh a group of textures.
+    type MergeGroups = Map<string, { like: MeshBasicNodeMaterial; sources: MergeSource[] }>;
+    const mergeGroups: MergeGroups = new Map();
+    const mergeOn = bodyMergeOn() && !options.unmerged;
+    const merges = (source: MergeSource, fog: boolean, cull: boolean, into: MergeGroups = mergeGroups): boolean => {
+      if (!mergeOn) return false;
+      const like = materialFor(source.textureName, fog, cull), t = like.map;
+      if (!t || (t.minFilter !== LinearFilter && t.minFilter !== NearestFilter)) return false;   // a mip chain read: the select would not be exact
+      if (t.minFilter !== t.magFilter) return false;   // seat-surface's review: inside the select the min/mag choice is not reliable, so both alike
+      // The two reviews of cfa2cad81a (Codex P2-1, the fresh review's F2 and F3): a double-sided piece stays its own draw --
+      // its reversed copy under a front-sided draw is exact for the main material but not for the effect-light overlays
+      // and the shadow pass, which reuse the geometry front-sided -- and a transparent piece stays its own draw (three's
+      // back-to-front sort of separate meshes decides its blend order).
+      if (like.side !== FrontSide || like.transparent) return false;
+      const key = [like.transparent, like.depthWrite, like.depthTest, like.alphaTest, like.fog, like.blending, like.blendSrc, like.blendDst,
+        like.blendEquation, like.blendSrcAlpha, like.blendDstAlpha, like.blendEquationAlpha, t.wrapS, t.wrapT, t.minFilter, t.magFilter, t.colorSpace, t.flipY].join('|');
+      const group = into.get(key);
+      if (group) group.sources.push(source); else into.set(key, { like, sources: [source] });
+      return true;
+    };
     for (const sub of body.subMeshes) {
+      if (sub.textureName !== null && merges({ ...sub, textureName: sub.textureName, colors: null }, sub.fog, CULL)) continue;
       const geometry = borrow(resources.geometry.acquire(sub, 'skin', () => {
         const geometry = new BufferGeometry();
         geometry.setAttribute('position', new BufferAttribute(sub.positions, 3));
@@ -237,14 +275,77 @@ export function buildBody(body: LoadedBody, map: Pick<LoadedMap, 'textures' | 't
 
     // The fittings hang off their parts under `offset` (78 §5), so they follow the bone when a motion moves it.
     const gear = new Map<string, Group>();
+    let mergedAt = 0;
+    /** One merged run's geometry and its material: the slot's texel under the body's shading. `skinned`: with the skin lanes. */
+    const mergedDraw = (m: ReturnType<typeof mergeSkins>[number], like: MeshBasicNodeMaterial, skinned: boolean) => {
+      const geometry = new BufferGeometry();
+      geometry.setAttribute('position', new BufferAttribute(m.positions, 3));
+      geometry.setAttribute('normal', new BufferAttribute(m.normals, 3));
+      geometry.setAttribute('uv', new BufferAttribute(m.uvs, 2));
+      geometry.setAttribute('color', new BufferAttribute(m.colors, 4));
+      if (skinned) {
+        geometry.setAttribute('skinIndex', new Uint16BufferAttribute(m.skinIndex, 4));
+        geometry.setAttribute('skinWeight', new BufferAttribute(m.skinWeight, 4));
+      } else geometry.computeBoundingSphere();
+      geometry.setAttribute('texSlot', new BufferAttribute(m.texSlot, 1));
+      geometry.setIndex(new BufferAttribute(m.indices, 1));
+      foldedGeometries.push(geometry);
+      // The slot's texture where the one map was sampled: the last slot unless an earlier one is named.
+      const maps = m.textures.map((name) => textures.get(name)!);
+      const slot = attribute('texSlot', 'float');
+      let texel = textureNode(maps[maps.length - 1]!, uv()) as unknown as Node<'vec4'>;
+      for (let i = maps.length - 2; i >= 0; i--) texel = select(slot.lessThan(i + 0.5), textureNode(maps[i]!, uv()), texel) as unknown as Node<'vec4'>;
+      const material = new MeshBasicNodeMaterial();
+      material.name = `body merged ${mergedAt}`;
+      material.vertexColors = false;
+      material.colorNode = shading.shade(texel);
+      material.transparent = like.transparent;
+      material.depthWrite = like.depthWrite;
+      material.depthTest = like.depthTest;
+      material.blending = like.blending; material.blendSrc = like.blendSrc; material.blendDst = like.blendDst; material.blendEquation = like.blendEquation;
+      material.blendSrcAlpha = like.blendSrcAlpha; material.blendDstAlpha = like.blendDstAlpha; material.blendEquationAlpha = like.blendEquationAlpha;
+      material.alphaTest = like.alphaTest;
+      material.side = FrontSide;
+      material.fog = like.fog;
+      mergedTexels.set(material, texel);
+      materials.set(`merged|${mergedAt++}`, material);
+      return { geometry, material };
+    };
+    for (const { like, sources } of mergeGroups.values()) for (const m of mergeSkins(sources, UNITY)) {
+      const { geometry, material } = mergedDraw(m, like, true);
+      const mesh = new SkinnedMesh(geometry, material);
+      mesh.name = `${body.model} merged ${m.sources} of ${m.textures.length} textures`;
+      group.add(mesh);
+      mesh.bind(skeleton, new Matrix4());
+      cullByBones(mesh);
+    }
     for (const fitting of body.fittings) {
       const holder = new Group();
       holder.name = fitting.name;
       holder.visible = !HIDDEN_AT_SPAWN.has(fitting.name);
       gear.set(fitting.name, holder);
       new Matrix4().fromArray(fitting.offset).decompose(holder.position, holder.quaternion, holder.scale);
+      // CFB H8: a holder never moves on its part, so its matrix is made once.
+      if (mergeOn) { holder.updateMatrix(); holder.matrixAutoUpdate = false; }
       bones[fitting.part]!.add(holder);
+      // CFB H8, the gear kept on its holder (what `setGearVisible` toggles): its textured opaque pieces one mesh a run,
+      // as the body's -- the same lanes in the holder's frame, no skin.
+      const own: MergeGroups = new Map();
+      const slotted = new Set<FittingMesh>();
+      if (mergeOn && fitting.meshes.length > 1) for (const m of fitting.meshes) {
+        if (m.textureName === null || materialFor(m.textureName, m.fog, m.cull).transparent) continue;
+        const source: MergeSource = { textureName: m.textureName, positions: m.positions, normals: normalsOf(m), uvs: m.uvs, colors: m.colors,
+          skinIndex: new Uint16Array(0), skinWeight: new Float32Array(0), indices: m.indices };
+        if (merges(source, m.fog, m.cull, own)) slotted.add(m);
+      }
+      for (const { like, sources } of own.values()) for (const m of mergeSkins(sources, UNITY)) {
+        const { geometry, material } = mergedDraw(m, like, false);
+        const mesh = new Mesh(geometry, material);
+        mesh.name = `${fitting.name} merged ${m.sources} of ${m.textures.length} textures`;
+        holder.add(mesh);
+      }
       for (const m of fitting.meshes) {
+        if (slotted.has(m)) continue;
         const geometry = borrow(resources.geometry.acquire(m, 'fitting', () => fittingGeometry(m, colour(m.positions.length / 3, m.colors))));
         const mesh = new Mesh(geometry,
           materialFor(m.textureName, m.fog, m.cull));

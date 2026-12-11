@@ -1,4 +1,5 @@
 import type { Object3D } from 'three';
+import { unmarkCasters } from './shadowLayer';
 import { EMPTY_ITEM, FULL_SLOT, ITEM, itemClass, slotKindOf, TRACERLESS, type WeaponRecord } from '@s2u/scene';
 
 /**
@@ -111,10 +112,28 @@ export function showScopeNodes(object: Object3D, loadout: readonly number[], wea
  * A copy of a held model for another body, its kit nodes -- the scope swap, the suppressor -- set from that body's own
  * kit (`FUN_005b82e0` and `FUN_005c0250` run per kit):
  * the page's own `view.held(model)` is shared and `showScopeNodes`-ed for the page's kit, which a remote must not take.
+ * Nor its own shadow's layer (LATER 2271): the shared model hangs on the page's body and `./shadowLayer` `markCasters`
+ * puts it on `SHADOW_LAYER`, which three's `clone` copies; research 82 §6 (round 4) has only the local player cast, so
+ * the copy leaves the layer (`unmarkCasters`).
  */
 export function cloneHeld(object: Object3D, loadout: readonly number[] | null, weaponId: number | null): Object3D {
   const copy = object.clone(true);
+  unmarkCasters(copy);
   showScopeNodes(copy, loadout ?? [], weaponId ?? -1);
+  return copy;
+}
+
+/**
+ * A world drop's model (`./drops` `dropModels`' `held`, the one factory `./main` and `./matchMount` hand it): a FRESH copy
+ * of the page's held model (LATER 922: a taken drop's copy is released for good), off the own shadow's layer (LATER
+ * 2271: research 82 §6 (round 4) -- only the local player casts, and a weapon on the ground is no part of it, the page's
+ * own dropped one included). Made here, on the page's side: `./drops` is in the shared sim's headless boundary. Null for
+ * no model.
+ */
+export function dropCopy(held: Object3D | null): Object3D | null {
+  if (!held) return null;
+  const copy = held.clone(true);
+  unmarkCasters(copy);
   return copy;
 }
 
@@ -163,6 +182,33 @@ export function viewLens(zoomState: number, thermal: boolean, night: boolean, sc
   // loaded as `to_thermal_lens_fx` (0x3e28b0, D:L52688), as a scope does with the thermal scope fitted (D:L53137-53158).
   if (zoomState === 2) return scoped ? THERMAL_LENS : null;
   return scoped ? scopeLens(zoomState, thermal, night) : null;
+}
+
+/** The lens animation a view state falls back to when the set lacks its own (r0001 0x3e2898, `DAT_00408ca4`; r0004 0x40dd18). */
+export const NO_LENS_ANIM = 'to_no_lens_fx';
+
+/**
+ * The lens animation a view state starts (MP62-LENS-FOG's carry, research 456 s5; reading, pending review): the zoom
+ * tick's switch on the view state (r0001 `FUN_001f0750` D:L52941-53172; r0004 D4:L57907-58138), each case stopping the
+ * running one and starting ONE animation: the handle is set to `to_no_lens_fx`'s and the state's own put over it when the
+ * set holds it, then that one handle starts -- a pointer fallback, not two starts (D:L52952-52960; D4:L57918-57926;
+ * `Effects.lensAnimation` makes the fallback): 0 `to_third_person_lens_fx` (D:L52954), 1 `to_first_person_lens_fx`
+ * (D:L52981), 2 the thermal (D:L53008), 3 `to_nvg_lens_fx` (D:L53036; D4:L58002), 4 `to_binocs_lens_fx` (D:L53061), 5-12
+ * the scope's (`scopeLens`, D:L53100 / :53123 / :53146), any other `to_no_lens_fx` (D:L53172). The names are the strings
+ * the loads take (r0001 0x3e2888-0x3e2960, D:L52686-52694; r0004 0x40dd08-0x40dde0, D4:L57652-57660), read off both ELF
+ * images. The loads run only when the lens animations are enabled -- r0001 `DAT_003dc360` != 0 (D:L52674-52695), r0004
+ * `DAT_004074e0` (D4:L57640-57661), else every handle is 0 and nothing starts; the ELF byte is 1 in both images (read by
+ * the fresh review of the carry, 2026-12-04), so the port does not model the gate.
+ */
+export function lensAnimationOf(zoomState: number, thermal: boolean, night: boolean): string {
+  switch (zoomState) {
+    case 0: return 'to_third_person_lens_fx';
+    case 1: return 'to_first_person_lens_fx';
+    case 2: return THERMAL_LENS;
+    case 3: return 'to_nvg_lens_fx';
+    case 4: return 'to_binocs_lens_fx';
+    default: return scopeLens(zoomState, thermal, night) ?? NO_LENS_ANIM;
+  }
 }
 
 /**

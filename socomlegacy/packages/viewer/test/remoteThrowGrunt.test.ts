@@ -64,7 +64,7 @@ function page() {
   vi.spyOn(audio, 'onAnimCallback').mockImplementation((name: string, at?: unknown) => { heard.push({ name, at, t }); return null; });
   const sound = mountSound({
     audio, side: () => 'seal', others: () => remote,
-    walk: { mode: () => 'walk' as const, drawnFeet: (): [number, number, number] => [0, 0, 0], posture: () => 'stand' as const, grid: () => null },
+    walk: { mode: () => 'walk' as const, drawnFeet: (): [number, number, number] => [0, 0, 0], posture: () => 'stand' as const, stance: () => 'stand' as const, grid: () => null },
     fly: { groundWish: () => ({ forward: 0, right: 0, boost: false }) },
     loadouts: { type: () => 1 },
   });

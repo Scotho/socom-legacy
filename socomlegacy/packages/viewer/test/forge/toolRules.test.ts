@@ -37,11 +37,13 @@ describe('Combine Faces and Dissolve', () => {
     dissolveFaces(f, liveFaces(f));
     expect(sizes(f)).toBe('4');
   });
-  it('dissolves an edge at any angle, the points left with two edges taken out', () => {
+  it('leaves an edge whose two faces joined would not lie flat (a box\'s), the box unchanged and closed', () => {
+    // PR #6 (the Forge's owner, OT.R112), 2026-12-06: a bent join is refused (ops.ts dissolveIn, `isBent`); was: dissolved at
+    // any angle, '3,3,4,4,4'.
     const m = cube();
     const e = topEdge(m);
-    dissolveEdges(m, [[e.a, e.b]]);
-    expect(sizes(m)).toBe('3,3,4,4,4');
+    expect(dissolveEdges(m, [[e.a, e.b]]).kept).toBe(1);
+    expect(sizes(m)).toBe('4,4,4,4,4,4');
     expect(closed(m)).toBe(true);
   });
 });

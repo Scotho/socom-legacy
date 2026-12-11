@@ -1,4 +1,4 @@
-import { segmentHit, surfaceMaterial, type Grid, type V3, type WorldPoly } from '@s2u/scene';
+import { SEAL_TUNING, segmentHit, surfaceMaterial, type Grid, type V3, type WorldPoly } from '@s2u/scene';
 import { aimHitKept, aimQueryAdmits } from './net/aimQuery';
 
 /**
@@ -14,21 +14,29 @@ import { aimHitKept, aimQueryAdmits } from './net/aimQuery';
  */
 
 /**
- * READING (named; research 256 s7): the stance's aim cone `0x5e6dd0` holds the wanted vector to, degrees. States 0, 1
- * and 6 read one set (inside test 0x44f674/0x44f678/0x44f67c, the clamp's angles 0x44f638/0x44f63c/0x44f640), state 2
- * (prone) the other (0x44f680..0x44f688, 0x44f644..0x44f64c); any other state writes nothing. The six words lie in the
- * image's BSS (past the file's data), so their values cannot be read off the ELF: these are the constructor's defaults
- * (its stores at 0x42da3c-0x42da84: +85 / -85 / 85 standing and crouched, +20 / -20 / 45 prone) as the named stand-in.
- * Whether `dynamics.rdr`'s `max/min_aim_pitch` (60 / -70), `max_aim_yaw` (85) and the prone pair replace them
- * (`SEAL_TUNING.aimPitch`, research 83 s3) is inference, their writer not found. The clamp `0x5b3d60` (r0001
- * `FUN_005ae040`) takes the pitch as acos(h) signed by y and the yaw as acos(c) signed by x and holds each inside its
- * pair; its tail -- how the clamped vector is rebuilt (from the base `+0x1440`) -- is NOT read: the port rebuilds the
- * unit vector from the two held angles. Settles it: the six words read in a running r0004 (PCSX2), and `0x5b3d60`'s tail.
- * None of the capture's rest aims (elevations -2 to +49 deg, yaw under 0.1 deg) reaches either cone.
+ * READING (research 256 s7; LATER 1791, reading, pending review): the stance's aim cone `0x5e6dd0` holds the wanted
+ * vector to, degrees. States 0, 1 and 6 read one set (the inside test 0x44f674/0x44f678/0x44f67c, the clamp's angles
+ * 0x44f638/0x44f63c/0x44f640), state 2 (prone) the other (0x44f680..0x44f688, 0x44f644..0x44f64c); any other state
+ * writes nothing. The six words are CharacterDynamics' (+0x58..+0xac), BSS whose constructor defaults (its stores at
+ * 0x42da3c-0x42da84: +85 / -85 / 85, prone +20 / -20 / 45) `CharacterDynamics::Load` overwrites from `dynamics.rdr`
+ * -- in both builds, which load the same `RUN/READERC.ZAR` copy (atlas-s2d's read, LATER 1485's open questions,
+ * RESULTS.md sha256 ac01af47...). So the cone is the disc's aim limits, `SEAL_TUNING`'s (pinned to the file by scene
+ * `tuning.test.ts`, a dev-disc test: it skips without SOCOM_DISC, so a host without the disc holds these as
+ * transcribed, not as read): `max/min_aim_pitch` 60 / -70 and `max_aim_yaw` 85 standing and crouched (there is no
+ * crouched set); `prone_max/min_aim_pitch` 25 / -20 and `prone_max_aim_yaw` 45. The PRONE pitch pair is stored as
+ * sines, not cosines (`pitchThresholds`, LATER 1791's review F1): a prone aim passes to ~65 up and is never held down. Was (LANE-KILL B-06): the constructor's
+ * defaults as a named stand-in, the writer not found. The clamp `0x5b3d60` (r0001 `FUN_005ae040`) takes the pitch
+ * as acos(h) signed by y and the yaw as acos(c) signed by x and holds each inside its pair; its tail -- how the clamped
+ * vector is rebuilt (from the base `+0x1440`) -- is NOT read: the port rebuilds the unit vector from the two held
+ * angles. None of the capture's rest aims (elevations -2 to +49 deg, yaw under 0.1 deg) reaches either cone.
+ * A READING GAP, named (LATER 1791's prone re-check, non-blocking): the port's outside branch (`coneHold`) holds each
+ * axis on its own, while `FUN_00286e50` (D:L465843) clips the LINE from a reference point (`DAT_003f64c0`, unread) to
+ * the aim. For a prone aim at yaw 60 / pitch 40 the port gives (45, 25); with a (0, 0) reference the original would
+ * give about (37.5, 25). Settles it: `DAT_003f64c0` read, and the clip ported, with its own test.
  */
 export const THROW_AIM_CONE_READING = Object.freeze({
-  stand: Object.freeze({ up: 85, down: 85, yaw: 85 }),
-  prone: Object.freeze({ up: 20, down: 20, yaw: 45 }),
+  stand: Object.freeze({ up: SEAL_TUNING.aimPitch[1], down: -SEAL_TUNING.aimPitch[0], yaw: SEAL_TUNING.aimYaw }),
+  prone: Object.freeze({ up: SEAL_TUNING.proneAimPitch[1], down: -SEAL_TUNING.proneAimPitch[0], yaw: SEAL_TUNING.proneAimYaw }),
 });
 
 /** Where the aim's origin O sits over the feet: `up` world units in y, `ahead` along the body's facing. */
@@ -206,11 +214,42 @@ export function throwAimPoint(grid: Grid | null, ray: ThrowAimRay): V3 {
   return hit ? [hit.point[0], hit.point[1], hit.point[2]] : end;
 }
 
+/**
+ * The pitch thresholds `0x5e6dd0`'s inside test compares the aim's horizontal length `h` with (LATER 1791's review F1;
+ * reading, pending review): `CharacterDynamics::Load` (r0001 `FUN_0059ba80` D:L456717-456743; r0004 the same, `jal
+ * 0x1b3720` at 0x5a1b10 / 0x5a1b1c, `jal 0x1b3548` at 0x5a1b28) stores the standing ones as cosines of the angles but
+ * the PRONE ones (`+0xa0` / `+0xa4`) as SINES, the yaw (`+0xa8`) a cosine in both; the cone (`FUN_005df600`
+ * D:L493961-493983) tests h against them. So a prone aim passes up to acos(sin 25) = 65 degrees and is never held on
+ * the way down (sin -20 < 0 <= h).
+ */
+function pitchThresholds(stance: ThrowAimBody['stance']): { up: number; down: number } {
+  if (stance === 'prone') {
+    const cone = THROW_AIM_CONE_READING.prone;
+    return { up: Math.sin(cone.up * DEG), down: Math.sin(-cone.down * DEG) };
+  }
+  const cone = THROW_AIM_CONE_READING.stand;
+  return { up: Math.cos(cone.up * DEG), down: Math.cos(cone.down * DEG) };
+}
+
+/**
+ * The cone's effective pass-through bounds, degrees of elevation (LATER 1791): the most an aim may rise (`up`) or fall
+ * (`down`) and still be copied verbatim by `coneHold` -- standing and crouched the angles themselves (60 / 70); prone
+ * acos(sin 25) = 65 up and 90 down (never held on pitch). The room's B1 search takes these, so the page's aims and the
+ * room's tried aims cover the same range.
+ */
+export function throwConeLimits(stance: ThrowAimBody['stance']): { up: number; down: number } {
+  if (stance !== 'prone') return { up: THROW_AIM_CONE_READING.stand.up, down: THROW_AIM_CONE_READING.stand.down };
+  const t = pitchThresholds(stance);
+  const bound = (threshold: number): number => (threshold <= 0 ? 90 : Math.acos(Math.min(1, threshold)) / DEG);
+  return { up: bound(t.up), down: bound(t.down) };
+}
+
 /** `0x5e6dd0`'s cone and `0x5b3d60`'s clamp (`THROW_AIM_CONE_READING`) on a unit vector in the body's frame. */
 export function coneHold(w: V3, stance: ThrowAimBody['stance']): V3 {
   const cone = stance === 'prone' ? THROW_AIM_CONE_READING.prone : THROW_AIM_CONE_READING.stand;
   const h = Math.hypot(w[0], w[2]), c = h > 0 ? -w[2] / h : 1;
-  const pitchOk = h >= Math.cos((w[1] >= 0 ? cone.up : cone.down) * DEG);
+  const t = pitchThresholds(stance);
+  const pitchOk = h >= (w[1] >= 0 ? t.up : t.down);                // LATER 1791 F1: prone's thresholds are sines
   if (pitchOk && c >= Math.cos(cone.yaw * DEG)) return w;
   // Outside: the pitch acos(h) signed by y, the yaw acos(c) signed by x, each held inside its pair; the rebuild from the
   // two angles is the port's (the tail of `0x5b3d60` not read).

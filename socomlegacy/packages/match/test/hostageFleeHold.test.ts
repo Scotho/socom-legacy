@@ -18,7 +18,10 @@ import { HOSTAGE_TIMERS_READING, HostageAi, type HostageWorld } from '../src/hos
 const W: HostageWorld = { feet: [0, 0, 0], bodies: [] };
 const framesFor = (s: number): number => Math.ceil(s / GAME_FRAME_DT - 1e-9);
 
-/** A watching hostage (sub 5, crouched), then fleeing with the room's answers scripted frame by frame. */
+/**
+ * A watching hostage (sub 5; standing, its sub-2 crouch refused by the stance gate, research 238 s9), then fleeing with
+ * the room's answers scripted frame by frame.
+ */
 function fleeing(moves: (frame: number) => { moving: boolean; inside: boolean }) {
   let frame = 0;
   const ai = new HostageAi({ id: 240, random: () => 0.5, flee: () => ({ gone: false, ...moves(frame) }) });

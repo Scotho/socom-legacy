@@ -60,7 +60,7 @@ test.describe('the console launcher (sample adapters)', () => {
     await expect(page.locator('html')).toHaveAttribute('data-input', 'pad');
     await expect(page.locator('#stage .is-focused')).toHaveCount(1);
     await page.keyboard.press('ArrowDown');
-    await expect(page.locator('#stage .cx-item.is-focused .cx-item__title')).toHaveText('Server Information');   // LR-37 (7): Browse rooms, Server Information, Sign In
+    await expect(page.locator('#stage .cx-item.is-focused .cx-item__title')).toHaveText('Leaderboard');   // LR-37 (7); LATER 2047: Browse rooms, Leaderboard, Server Information, Sign In
     await walkRailTo(page, 'Home');                                         // L1: back to Home
     await expect(current(page)).toHaveText('Home');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -111,7 +111,7 @@ test.describe('the console launcher (sample adapters)', () => {
     await expect(page.locator('#toast .cx-toast')).toHaveText('Internal resolution reset to 3× · 1080p');
   });
 
-  test('CX-11: at 1600x600 the Options list scrolls inside the stage: the pad keeps the focused row in view, the wheel scrolls it, a re-render keeps it', async ({ page }) => {
+  test('CX-11: at 1600x600 the Options list scrolls inside the stage: the pad keeps the focused row in view, the wheel scrolls it and moves no row, a press brings the focused row back', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 600 });               // the fit rule's floor (0.8): seven rollers overflow
     await open(page, SAMPLE);
     await walkRailTo(page, 'Settings');
@@ -134,12 +134,27 @@ test.describe('the console launcher (sample adapters)', () => {
     expect(await inside()).toBe(true);                                      // the last row brought into view
     expect(await scrollTop()).toBeGreaterThan(0);
     expect(await stageTop()).toBe(top0);                                    // the list scrolled, not the stage
+    // The owner's ask of 2026-12-08 (a browser adaptation; src/console/input.ts, the wheel's block): "scroll should change
+    // back to scrolling the nested menus instead of going between menu options" -- the wheel on Options is the browser's
+    // again and moves no row (test/console/wheelInput.test.ts, "2026-12-08: on a nested launcher screen"). Was (R908 (2)):
+    // the game menus' gate, one -2000 px event ONE row up (data-i 5), the native scroll prevented.
+    const focusedRow = page.locator('#stage [data-act="optrow"].is-focused');
     await rows.hover();                                                     // a mouseover: no pointerdown, the mode stays pad
     await page.mouse.wheel(0, -2000);
     await expect.poll(scrollTop).toBe(0);                                   // the wheel scrolls the list
-    await page.keyboard.press('ArrowLeft');                                 // a re-render with the same row focused
+    await expect(focusedRow, 'the wheel moves no row: still the seventh').toHaveAttribute('data-i', '6');
+    await expect(page.locator('#stage .cx-aside .cx-readout__head')).toHaveText('Backdrop motion');
+    expect(await stageTop()).toBe(top0);
+    // LATER 2350 (3) (the coordinator's ruling, 2026-12-10: a press on a row out of view shows what it acts on): a press
+    // that moves no focus -- Left on the toggle -- brings the focused row back into view, as a move does. Was: the wheel's
+    // scroll kept (scrollTop 0). A draw with no press still keeps the wheeled scroll: the page offers no cheap draw without
+    // a press here, so test/console/railRefit.test.ts holds that half.
+    await page.keyboard.press('ArrowLeft');                                 // the same row focused, its value changed
     await expect(page.locator('#stage [data-act="optrow"].is-focused')).toHaveAttribute('aria-checked', 'false');   // LR-5: the toggle's Off
-    expect(await scrollTop()).toBe(0);                                      // patched in place: the scroll is kept
+    await expect(focusedRow, 'the press moves no row').toHaveAttribute('data-i', '6');
+    await expect.poll(inside).toBe(true);                                   // the focused row inside the list again
+    expect(await scrollTop()).toBeGreaterThan(0);
+    expect(await stageTop()).toBe(top0);                                    // the list scrolled, not the stage
     await page.keyboard.press('ArrowUp');                                   // a move: the focused row kept in view again
     expect(await inside()).toBe(true);
     expect(await stageTop()).toBe(top0);
@@ -352,6 +367,103 @@ test.describe('the console launcher (sample adapters)', () => {
       expect(await fits()).toBe(true);
     });
   }
+});
+
+/**
+ * LATER 2047 (the owner, 2026-12-04: "add the leaderboard into the launcher itself as a sublink off the online tab, the
+ * second entry down"; R550 (i)): a browser adaptation with no original. Online's second row is Leaderboard; at each size
+ * it sits between its neighbours inside the list, its title whole, above the legend, with no sideways scroll; one Down
+ * focuses it; Cross (Enter) opens the leaderboard in this tab. A focused row eases in over ~200 ms (LATER 2043), so every
+ * box is read in ONE evaluate once the stage's animations have ended and two consecutive frames read the same.
+ */
+const ONLINE_TITLES = ['Browse rooms', 'Leaderboard', 'Server status', 'Signed in as SPECTER'] as const;   // LUI-6: was Server Information
+
+interface Box { t: number; r: number; b: number; l: number }
+interface OnlineGeometry {
+  rows: Box[]; list: Box; legendTop: number; title: Box; titleScroll: number; titleClient: number;
+  docScroll: number; innerWidth: number; focused: number; focusedTitles: string[];
+}
+
+/** Every box of Online's list at once, after the animations have ended and two frames in a row read the same. */
+async function onlineGeometry(page: Page): Promise<OnlineGeometry> {
+  return page.evaluate(async () => {
+    const frame = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => r()));
+    const box = (e: Element): { t: number; r: number; b: number; l: number } => { const r = e.getBoundingClientRect(); return { t: r.top, r: r.right, b: r.bottom, l: r.left }; };
+    const read = () => {
+      const list = document.querySelector('#stage .cx-home__body .cx-list')!;
+      const rows = [...list.querySelectorAll(':scope > li')];
+      const title = rows[1]!.querySelector<HTMLElement>('.cx-item__title')!;
+      return {
+        rows: rows.map(box), list: box(list), legendTop: document.querySelector('#legend')!.getBoundingClientRect().top,
+        title: box(title), titleScroll: title.scrollWidth, titleClient: title.clientWidth,
+        docScroll: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
+        focused: document.querySelectorAll('#stage .is-focused').length,
+        focusedTitles: [...document.querySelectorAll('#stage .cx-item.is-focused .cx-item__title')].map((e) => e.textContent ?? ''),
+      };
+    };
+    // An unending animation (a pulse, a spinner) has no end to wait for: only the finite ones are waited on.
+    const easing = (): Animation[] => document.getAnimations().filter((a) => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity);
+    for (let k = 0; k < 120; k++) {
+      await Promise.all(easing().map((a) => a.finished.catch(() => undefined)));
+      await frame();
+      const a = JSON.stringify(read());
+      await frame();
+      const b = read();
+      if (easing().length === 0 && JSON.stringify(b) === a) return b;
+    }
+    throw new Error('Online list never settled');
+  });
+}
+
+const EDGE = 0.5;
+
+test.describe('LATER 2047: the Leaderboard row, Online\'s second (sample adapters)', () => {
+  for (const [w, h] of [[1280, 720], [1920, 1080], [1024, 768], [390, 844], [844, 390]] as const) {
+    test(`at ${w}x${h}: between its neighbours, inside the list, whole, above the legend; one Down focuses it`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await open(page, SAMPLE);
+      await walkRailTo(page, 'Online');
+      await expect(titles(page)).toHaveText([...ONLINE_TITLES]);
+      const g = await onlineGeometry(page);
+      const [r0, r1, r2] = [g.rows[0]!, g.rows[1]!, g.rows[2]!];
+      expect(r1.t, 'row 1 below row 0').toBeGreaterThanOrEqual(r0.b - EDGE);
+      expect(r1.b, 'row 1 above row 2').toBeLessThanOrEqual(r2.t + EDGE);
+      expect(r1.t, 'row 1 inside the list (top)').toBeGreaterThanOrEqual(g.list.t - EDGE);
+      expect(r1.b, 'row 1 inside the list (bottom)').toBeLessThanOrEqual(g.list.b + EDGE);
+      expect(r1.l, 'row 1 inside the list (left)').toBeGreaterThanOrEqual(g.list.l - EDGE);
+      expect(r1.r, 'row 1 inside the list (right)').toBeLessThanOrEqual(g.list.r + EDGE);
+      expect(g.titleScroll, 'the title not clipped').toBeLessThanOrEqual(g.titleClient);
+      expect(g.title.l, 'the title inside the row (left)').toBeGreaterThanOrEqual(r1.l - EDGE);
+      expect(g.title.r, 'the title inside the row (right)').toBeLessThanOrEqual(r1.r + EDGE);
+      expect(g.title.t, 'the title inside the row (top)').toBeGreaterThanOrEqual(r1.t - EDGE);
+      expect(g.title.b, 'the title inside the row (bottom)').toBeLessThanOrEqual(r1.b + EDGE);
+      expect(r1.b, 'row 1 above the legend').toBeLessThanOrEqual(g.legendTop + EDGE);
+      expect(g.docScroll, 'no sideways scroll').toBeLessThanOrEqual(g.innerWidth);
+
+      await page.keyboard.press('ArrowDown');
+      const down = await onlineGeometry(page);
+      expect(down.focusedTitles).toEqual(['Leaderboard']);
+      expect(down.focused, 'exactly one focus').toBe(1);
+
+      for (let k = 2; k < ONLINE_TITLES.length; k++) await page.keyboard.press('ArrowDown');
+      const last = await onlineGeometry(page);
+      expect(last.focusedTitles).toEqual([ONLINE_TITLES.at(-1)]);
+      expect(last.rows.at(-1)!.b, 'the last row above the legend').toBeLessThanOrEqual(last.legendTop + EDGE);
+      expect(last.docScroll, 'no sideways scroll').toBeLessThanOrEqual(last.innerWidth);
+    });
+  }
+
+  test('Cross (Enter) on Leaderboard opens the leaderboard in this tab', async ({ page }) => {
+    await open(page, SAMPLE);
+    await walkRailTo(page, 'Online');
+    await page.keyboard.press('ArrowDown');
+    await expect(page.locator('#stage .cx-item.is-focused .cx-item__title')).toHaveText('Leaderboard');
+    const pages = page.context().pages().length;
+    await page.keyboard.press('Enter');
+    await page.waitForURL((u) => u.pathname === '/leaderboard');
+    await expect(page.locator('.lb.sp[data-page="leaderboard"]')).toHaveCount(1);
+    expect(page.context().pages().length, 'no new tab').toBe(pages);
+  });
 });
 
 test.describe('the console launcher (live adapters, no server)', () => {

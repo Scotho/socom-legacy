@@ -11,6 +11,7 @@ import { TauntEditor } from '../src/tauntEditor';
 import { FlyCamera } from '../src/camera';
 import { WalkMode } from '../src/walk';
 import { ScoreboardKeys } from '../src/scoreboardKeys';
+import { FEATURE_BINDS_KEY, featureBindsRecord, parseFeatureBinds } from '../src/padExtras';
 import { Fire } from '../src/fire';
 import { TraversalPage } from '../src/traversalPage';
 import { TacMap } from '../src/tacMap';
@@ -74,6 +75,12 @@ const NOT_GAME_INPUT: readonly [string, string][] = [
   ['forge/scrub.ts', "keys.addEventListener('keydown', onKey, true);"],
   ['forge/page.ts', "doc.addEventListener('keydown', onKey, true);"],
   ['forge/aiPaint.ts', "doc.addEventListener('keydown', away, true);"],
+  // PR #6 (crispy's import, OT.R112; OT.R68, the Forge's creation UI): the legend bar's device switch -- a key press marks
+  // the keyboard and mouse as the device in use (`usingKeysMouse`: no key read as input, a class and a redraw); and the
+  // editor's Simulate Lobby's ARMORY keys (`forge/playLobby.ts` `onKey`, the page-only lobby before Play: no match runs;
+  // `forge/releaseGate.test.ts` OT_R68 lists it too).
+  ['forge/page.ts', "globalThis.addEventListener?.('keydown', usingKeysMouse, true);"],
+  ['forge/playLobby.ts', "o.doc.addEventListener('keydown', onKey, true);"],
   // The Forge shell's own (FC2 B-5; browser adaptations): Escape closing an open workspace (the dock shell's and the old
   // panel host's, each on the workspace's own root), and the card stack's Escape (its Back) and its Tab focus trap.
   ['forge/shell/dockShell.ts', "workspace?.root.addEventListener('keydown', onWorkspaceKey);"],
@@ -121,7 +128,12 @@ const NOT_GAME_INPUT: readonly [string, string][] = [
   // STREAMER-P1 (OT.R152, a labelled browser adaptation; the controller's ruling, 2026-11-24): Streamer mode's Ctrl+Shift+S
   // toggle, in every build, as the feature ships in a release. Not game input: it reads that chord only and never prevents or
   // stops any other key, so the game's keys (Ctrl's crouch among them) fire as before (`test/streamerMode.test.ts` pins it).
+  // BIND-COLUMN (OT.R169): the same listener reads the page features' binds (Ctrl+Shift+S Streamer mode's default), each a
+  // page feature's toggle, never a game key; it prevents only the key of a bind it acts on.
   ['streamerMode.ts', "target.addEventListener('keydown', e0.onKey, true);"],
+  // BIND-COLUMN's review fold B1 (OT.R169): the page features' other keys on the bubble phase, behind the round's /w line
+  // and the soft keyboard (each stops a key it types on the window's capture), never in a text field; no game key.
+  ['streamerMode.ts', "target.addEventListener('keydown', e0.onFeature);"],
   // LATER 86: the modern tree's focus and accessibility keys, one by one (file :line at 2026-10-17, then the reason). A
   // browser adaptation's own controls; none reaches the game.
   ['modern/overlay/index.ts', "root.addEventListener('keydown', onKey)"],        // :329 the overlay's Tab trap (`trapTab`)
@@ -170,6 +182,30 @@ const OT_R62_ESCAPE: readonly [string, string][] = [
  */
 const LAUNCHER_START: readonly [string, string][] = [
   ['console/input.ts', "on(win, 'keydown', onLauncherStart)"],
+];
+
+/**
+ * OT.R169 (the owner, 2026-11-29, seat redotcom-53: "Allow keyboard binds to all buttons now as well", narrowed by his "I was
+ * hoping to let people be able to bind things like scoreboard to tab or change weapon fire rate to a keybind if they wanted
+ * as convenience, not fully allow this"): the bound-key reader (`controllerInput.ts` `BoundKeyReader`) in every build --
+ * the keys a player bound on Button mapping, read only while a controller is read (a keyboard alone never plays a match),
+ * never a stick or a mouse button, never in a text field; and a slot's key listen there. No default keymap ships: the
+ * development keymap (`KEYBOARD_SITES`) stays under the literal gate. It narrows OT.R29 for binds only.
+ */
+const OT_R169_BOUND_KEYS: readonly [string, string][] = [
+  ['controllerInput.ts', "doc.addEventListener('keydown', this.onDown, true);"],   // OT.R169: a bound key held, or a slot's listen
+  ['controllerInput.ts', "doc.addEventListener('keyup', this.onUp, true);"],       // OT.R169: its release
+];
+
+/**
+ * LATER 2020 (MISSION OT.R192; browser adaptations, OT.R28 / OT.R169; the owner, 2026-12-04: "show scoreboard (defaults to
+ * tab)"): the scoreboard's hold on its page bind (`./padExtras` `scoreboard`, Tab by default), in every build and with no
+ * controller -- it shows the board, a HUD view only, and feeds no input lane; its development keyboard site stays under
+ * the literal gate.
+ */
+const OT_R192_PAGE_BINDS: readonly [string, string][] = [
+  ['scoreboardKeys.ts', "target.addEventListener('keydown', this.onDown as EventListener);"],
+  ['scoreboardKeys.ts', "target.addEventListener('keyup', this.onUp as EventListener);"],
 ];
 
 /**
@@ -263,10 +299,16 @@ const FORGE_PAGE_EXEMPT_LINES: Readonly<Record<string, number>> = {
   // bar's (page.ts:12202): Escape shuts an open File / Edit / Window menu, no other key, on one line.
   // PR #5 (as `forge/releaseGate.test.ts`, 81e22ef980): five -- those three and his workplane pick's and tile drag's
   // Escape, each an Escape-only guard. His Ctrl snap line opens with the same words but is OT.R68's (listed there, so
-  // not counted here).
+  // not counted here). PR #6 took the Select settings popup and its Escape out and added the asset browser's Objects menu's
+  // (page.ts:1460, `ESCAPE_ONLY_HIDE_INLINE`; R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in
+  // the forge"): on the Forge page's document, Escape hides the page's own menu): five still (page.ts:1460, 2889, 12707,
+  // 13196, 17440). LATER 2197: the Objects menu's handler is the two-line form now (`ESCAPE_ONLY` on its next line), on
+  // the page's abort signal, taken off at its teardown.
   "doc.addEventListener('keydown', (e) => {": 5,
   // PR #5: the asset picker's and the asset preview card's, each `onKey` an Escape-only close.
   "doc.addEventListener('keydown', onKey, true);": 2,
+  // PR #6: the legend bar's device switch (`usingKeysMouse`), on one line -- no key read as input, not a document guard.
+  "globalThis.addEventListener?.('keydown', usingKeysMouse, true);": 1,
   "field.addEventListener('keydown', (e) => {": 1,   // the outliner's folder rename: Enter keeps, Escape cancels (a text field's own keys)
 };
 const ESCAPE_ONLY = /^\s*if \((?:e|event)\.key !== 'Escape' \|\| \w+\.hidden\) return;$/;
@@ -287,12 +329,44 @@ const OPEN_MATCH_UNGUARDED: readonly [string, string][] = [
   ['forge/geometry/editor.ts', "doc.addEventListener('keydown', (e) => { if (e.key === 'Shift') this.setShiftHeld(true); if (e.key === 'Control' || e.key === 'Meta') this.setCtrlHeld(true); }, true);"],
   ['forge/geometry/editor.ts', "doc.addEventListener('keyup', (e) => { if (e.key === 'Shift') this.setShiftHeld(false); if (e.key === 'Control' || e.key === 'Meta') this.setCtrlHeld(false); }, true);"],
 ];
+/**
+ * R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): PR #6's editor keys of the
+ * Forge, exempt from OT.R29 ONLY because each is sandboxed in the Forge -- a file under `forge/`, on an element the Forge
+ * makes or on the Forge page's own document (its own route, `pageEntry.ts` `PAGE_LOADERS.forge`), its handler touching the
+ * Forge's own state alone (no walker, no match input, no game action). Each entry is its whole live line (and, where the
+ * handler opens on the next line, that line too): a changed handler, the same line in another folder, or a new unlisted
+ * Forge listener stays red. The case below holds each to one line under `forge/`. Line numbers at 7b94f25bea.
+ */
+const R1003_FORGE_SANDBOXED: readonly (readonly [string, string, string?])[] = [
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): geometry/editor.ts:6363, on Create's shape button the editor makes (`blockToolUi`), Enter / Space open or close its own shape menu.
+  ['forge/geometry/editor.ts', "btn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); if (menu.hidden) open(); else close(); } });"],
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): page.ts:1723-1724, on a popped-out float's window (the dock shell opens it, `forge-window.html`), a key not typed in a field re-sent to the Forge page's own body, and nothing forwarded while a match or Walk runs (`forward`'s first line returns on `FORGE_MATCHING_CLASS` or 'is-playing'; `forge/releaseGate.test.ts`); removed by the disposer on the next line, which the dock shell runs when the float docks, a match draws the viewport alone (each match start refreshes the shell at once), or the shell is disposed (`shell/dockShell.ts` render's popped loop, dispose).
+  ['forge/page.ts', "pd.addEventListener('keydown', forward);"],
+  ['forge/page.ts', "pd.addEventListener('keyup', forward);"],
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): panels/uvEditor.ts:208, on the UV editor's own sash (`forgeEl`), the arrows resize its own column.
+  ['forge/panels/uvEditor.ts', "sash.addEventListener('keydown', (e) => {", "if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;"],
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): panels/uvEditor.ts:531, on the UV editor's own canvas (`fx-uv-canvas`, not the game's), Escape cancels its drag, F frames its view.
+  ['forge/panels/uvEditor.ts', "canvas.addEventListener('keydown', (e) => {", "if (e.key === 'Escape' && drag) { e.preventDefault(); e.stopPropagation(); cancel(); return; }"],
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): scatterBrush.ts:260 and :264, on the Forge page's document (built once in `mountForge`, page.ts:4016), Shift recolours the brush's ring, Escape ends the brush only while `active()` (no match, page.ts:4018); nothing prevented; both on the brush's own signal, aborted at the page's teardown (`ScatterBrush.dispose`, LATER 2197).
+  ['forge/scatterBrush.ts', "doc.addEventListener('keydown', (e) => {", "if (e.key === 'Shift') this.setShift(true);"],
+  ['forge/scatterBrush.ts', "doc.addEventListener('keyup', (e) => { if (e.key === 'Shift') this.setShift(false); }, { capture: true, signal: this.listening.signal });"],
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): toolMenu.ts:60, on the document only while its own tool list is open (removed at its close, :46), Escape-only (`key`) closing that list.
+  ['forge/toolMenu.ts', "doc.addEventListener('keydown', key, true);"],
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): tooltip.ts:133, installed by `mountForge` (page.ts:964) on the Forge page's document, removed by its undo (:140); a key hides the Forge's tooltip, reads no key, prevents nothing.
+  ['forge/tooltip.ts', "doc.addEventListener('keydown', hide, true);"],
+];
 /** PR #5's review: a named popup handler's whole body one Escape-guarded close (`const key = ...`, before its listener). */
-const ESCAPE_ONLY_KEY = /^\s*const key = \(e: KeyboardEvent\): void => \{ if \(e\.key === 'Escape'\) \{ [^{}]* \} \};$/;
+const ESCAPE_ONLY_KEY =/^\s*const key = \(e: KeyboardEvent\): void => \{ if \(e\.key === 'Escape'\) \{ [^{}]* \} \};$/;
 /** PR #5's review: the climb menu's `away` -- its one statement a close on Escape (a key) or a press outside (a pointer). */
 const ESCAPE_ONLY_AWAY = /const away = \(e: Event\): void => \{\n\s*if \(e instanceof KeyboardEvent \? e\.key === 'Escape' : [^\n?]*\) \{\n\s*this\.closeClimbMenu\(\);\n\s*if \(e instanceof KeyboardEvent\) e\.stopPropagation\(\);\n\s*\}\n\s*\};\n/;
 /** FC2-4: the one-line form -- the handler's whole body one Escape-guarded shut of the menu bar's open menus. */
 const ESCAPE_ONLY_INLINE = /=> \{ if \((?:e|event)\.key === 'Escape'\) for \(const m of menus\) if \(m\.d\.open\) shut\(m\); \}\);\s*$/;
+/**
+ * PR #6, R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): page.ts:1460, on the Forge
+ * page's document, the asset browser's Objects menu (`objectKindMenu`, the page's own element): Escape hides it while it is
+ * shown, no other key, nothing prevented -- the one-line form, the hidden element's name the same on both sides.
+ */
+const ESCAPE_ONLY_HIDE_INLINE = /=> \{ if \(e\.key === 'Escape' && !(\w+)\.hidden\) \1\.hidden = true; \}\);\s*$/;
 
 /** Every `.ts` / `.tsx` file under `src/`, every folder, recursively (path relative to `src/`). */
 const everySource = (d = ''): string[] => readdirSync(resolve(SRC, d), { withFileTypes: true })
@@ -314,7 +388,8 @@ describe('every game keyboard listener is a development build\'s only (OT.R29, "
       const lines = readFileSync(resolve(SRC, f), 'utf-8').split('\n');
       lines.forEach((line, i) => {
         if (!keyListener(line)) return;
-        if ([...NOT_GAME_INPUT, ...OT_R62_ESCAPE, ...LAUNCHER_START, ...OT_R68_FORGE, ...OT_R114_TESTROOM, ...RVK_REPLAY_VIEWER, ...OPEN_MATCH_UNGUARDED].some(([file, frag]) => f === file && line.includes(frag))) return;
+        if ([...NOT_GAME_INPUT, ...OT_R62_ESCAPE, ...LAUNCHER_START, ...OT_R169_BOUND_KEYS, ...OT_R192_PAGE_BINDS, ...OT_R68_FORGE, ...OT_R114_TESTROOM, ...RVK_REPLAY_VIEWER, ...OPEN_MATCH_UNGUARDED].some(([file, frag]) => f === file && line.includes(frag))) return;
+        if (R1003_FORGE_SANDBOXED.some(([file, frag]) => file.startsWith('forge/') && f === file && line.includes(frag))) return;
         if (lines.slice(Math.max(0, i - 14), i + 1).some((l) => l.includes('import.meta.env.DEV'))) return;
         bad.push(`${f}:${i + 1}: ${line.trim()}`);
       });
@@ -331,12 +406,31 @@ describe('every game keyboard listener is a development build\'s only (OT.R29, "
         for (const i of at) {
           const onKeyAt = frag.includes('onKey') ? lines.slice(0, i).map((l) => l.includes('const onKey = ')).lastIndexOf(true) : -1;
           expect(ESCAPE_ONLY.test(lines[i + 1]!) || ESCAPE_ONLY_STATE.test(lines[i + 1]!) || ESCAPE_ONLY_INLINE.test(lines[i]!)
+            || ESCAPE_ONLY_HIDE_INLINE.test(lines[i]!)
             || (onKeyAt >= 0 && ESCAPE_ONLY_ONKEY.test(lines[onKeyAt]!)), `forge/page.ts:${i + 1}`).toBe(true);
         }
       }
     }
     // Beside them only the native Settings range's keyup (FDL-1), pinned to its one line by `forge/releaseGate.test.ts`.
     expect(NOT_GAME_INPUT.filter(([f, x]) => f === 'forge/page.ts' && x !== "lightIn.addEventListener('keyup'").map(([, x]) => x).sort()).toEqual(Object.keys(FORGE_PAGE_EXEMPT_LINES).sort());
+  });
+  it("R1003: the Forge's sandboxed editor keys -- each entry under forge/, one live key listener line, its handler's next line as listed; elsewhere the same line stays red", () => {
+    expect(R1003_FORGE_SANDBOXED).toHaveLength(9);
+    for (const [file, frag, next] of R1003_FORGE_SANDBOXED) {
+      expect(file.startsWith('forge/'), file).toBe(true);
+      expect(files, file).toContain(file);
+      const lines = readFileSync(resolve(SRC, file), 'utf-8').split(/\r?\n/);
+      const at = lines.flatMap((l, i) => (l.includes(frag) && keyListener(l) ? [i] : []));
+      expect(at, `${file}: ${frag}`).toHaveLength(1);
+      if (next !== undefined) expect(lines[at[0]! + 1]!.trim(), `${file}:${at[0]! + 2}`).toBe(next);
+      // In R1003's group alone, never also an accessibility key, an OT.R68 editor key or an open finding.
+      for (const group of [NOT_GAME_INPUT, OT_R68_FORGE, OPEN_MATCH_UNGUARDED]) expect(group.some(([f, x]) => f === file && x === frag), `${file}: one group`).toBe(false);
+    }
+    // The category names the Forge's files alone: the same line in a file outside forge/ is not exempted by it.
+    const exempt = (f: string, line: string): boolean => R1003_FORGE_SANDBOXED.some(([file, frag]) => file.startsWith('forge/') && f === file && line.includes(frag));
+    expect(exempt('forge/tooltip.ts', "  doc.addEventListener('keydown', hide, true);")).toBe(true);
+    expect(exempt('tooltip.ts', "  doc.addEventListener('keydown', hide, true);")).toBe(false);
+    expect(exempt('forge/tooltip.ts', "  doc.addEventListener('keydown', onKey, true);")).toBe(false);
   });
   it('CX-28: a helper\'s key listener is a listener -- the console\'s on() form is caught, as addEventListener is', () => {
     for (const l of ["if (opts.keymap) on(win, 'keydown', onKey);", "  on(doc, 'keyup', (ev) => {", "layer.addEventListener('keydown', stopAll, true);", "win.addEventListener?.('keyup', f)"]) expect(keyListener(l), l).toBe(true);
@@ -354,6 +448,31 @@ describe('every game keyboard listener is a development build\'s only (OT.R29, "
       const hits = readFileSync(resolve(SRC, file), 'utf-8').split('\n').filter((l) => l.includes(frag) && keyListener(l));
       expect(hits.length, `${file}: ${frag}`).toBe(1);   // a removed or moved listener takes its entry with it
     }
+  });
+  it('OT.R169: the bound-key reader is exempted by name, every build, on its live lines; every other keyboard site stays gated', () => {
+    expect(OT_R169_BOUND_KEYS.map(([file]) => file)).toEqual(['controllerInput.ts', 'controllerInput.ts']);
+    const src = readFileSync(resolve(SRC, 'controllerInput.ts'), 'utf-8').split('\n');
+    for (const [, frag] of OT_R169_BOUND_KEYS) {
+      expect(NOT_GAME_INPUT.some(([f, g]) => f === 'controllerInput.ts' && g === frag), 'OT.R169\'s group, not the accessibility keys\'').toBe(false);
+      const at = src.flatMap((l, i) => (l.includes(frag) ? [i] : []));
+      expect(at, frag).toHaveLength(1);
+      expect(src.slice(Math.max(0, at[0]! - 14), at[0]! + 1).some((l) => l.includes('import.meta.env.DEV')), 'every build\'s').toBe(false);
+    }
+    // The reader marks no development keyboard site: the dev keymap's sites stay under the gate, none named by it.
+    expect(src.join('\n')).not.toMatch(/keyboardSite\(/);
+    expect(KEYBOARD_SITES as readonly string[]).not.toContain('s2u-bound-keys');
+  });
+  it('LATER 2020: the scoreboard\'s bound hold is exempted by name, every build, on its live lines, and reads the page bind', () => {
+    const src = readFileSync(resolve(SRC, 'scoreboardKeys.ts'), 'utf-8').split('\n');
+    const dev = 'import.meta.en' + 'v.DEV';                          // split: the leak check's key-file name
+    const gate = (l: string): boolean => l.includes(`if (${dev}`) && l.replace(/\/\/.*$/, '').trimEnd().endsWith('{');   // a block the gate opens
+    for (const [, frag] of OT_R192_PAGE_BINDS) {
+      const at = src.flatMap((l, i) => (l.includes(frag) ? [i] : []));
+      expect(at, frag).toHaveLength(1);
+      expect(src.slice(Math.max(0, at[0]! - 3), at[0]! + 1).some(gate), 'not under a gate').toBe(false);
+    }
+    expect(src.join('\n')).toMatch(/featureKeys\(storedFeatureBinds\(\), 'scoreboard'\)/);
+    expect(src.join('\n')).not.toMatch(/e\.code !== 'Tab'/);
   });
   it('MODAL-CLOSE: OT.R62\'s group -- a player\'s Escape closing a popup in every build -- is the console\'s and the touch layout editor\'s, each on its live line', () => {
     expect(OT_R62_ESCAPE.map(([file, frag]) => `${file} ${frag}`)).toEqual([
@@ -586,6 +705,8 @@ describe('a release build reads no key (vi.stubEnv DEV false)', () => {
     const detach = attachRoundTextKeys(window, line, () => online);
     key(window, 'KeyA'); expect(line.text).toBe('');
     online = true;
+    key(window, 'KeyA'); expect(line.text).toBe('');                    // LATER 2020 (OT.R192): a letter opens no closed line
+    key(window, 'Enter');                                                // Open text chat (Enter by default)
     key(window, 'KeyA'); expect(line.text).toBe('a');
     for (const code of ['ArrowUp', 'Tab', 'F1', 'NumpadEnter']) { key(window, code); expect(line.text, code).toBe('a'); }
     detach();
@@ -645,8 +766,9 @@ describe('a release build reads no key (vi.stubEnv DEV false)', () => {
     const spy = vi.spyOn(target, 'addEventListener').mockImplementation(((type: string) => { added.push(type); }) as typeof target.addEventListener);
     const walk = new WalkMode(new FlyCamera(document.createElement('canvas')));
     walk.bindKey(target);
-    new ScoreboardKeys(() => true).bindKey(target);
     expect(added.filter((t) => t.startsWith('key'))).toEqual([]);   // the match's keys: none in a release
+    new ScoreboardKeys(() => true).bindKey(target);
+    expect(added.filter((t) => t.startsWith('key'))).toEqual(['keydown', 'keyup']);   // LATER 2020: the scoreboard's bound hold, every build (OT.R192's page binds)
     spy.mockRestore();
     const keys = new SoftKeyboardKeys(), state = { isOpen: true };
     const detach = keys.attach(window, state, true);
@@ -727,7 +849,7 @@ describe('RB-8: the test room reads its keys in a release build while its predic
     fly.dispose();
   });
 
-  it("the scoreboard's Tab and the tactical map's M with the opt-in in a release, deaf when it is false, none without it", () => {
+  it("the scoreboard's Tab in every build (LATER 2020); the tactical map's M with the opt-in in a release, deaf when it is false, none without it", () => {
     vi.stubEnv('DEV', false);
     let on = true;
     const board = new ScoreboardKeys(() => true);
@@ -737,9 +859,16 @@ describe('RB-8: the test room reads its keys in a release build while its predic
     up(window, 'Tab');
     on = false;
     down(window, 'Tab');
-    expect(board.held()).toBe(false);
+    expect(board.held(), 'LATER 2020: the bound hold, whatever the opt-in').toBe(true);
     up(window, 'Tab');
     board.unbindKey();
+    const bare = new ScoreboardKeys(() => true);
+    bare.bindKey(window);
+    expect(down(window, 'Tab').defaultPrevented, 'LATER 2020: Tab taken from the focus walk, no opt-in needed').toBe(true);
+    expect(bare.held()).toBe(true);
+    up(window, 'Tab');
+    expect(bare.held()).toBe(false);
+    bare.unbindKey();
     on = true;
     const map = new TacMap(() => true);
     map.bindKey(window, () => 0, () => on);
@@ -825,7 +954,7 @@ describe('RB-8: the test room reads its keys in a release build while its predic
   it("the source: each class's gate is the literal fold or its opt-in, and the press asks the opt-in again", () => {
     const src = (f: string): string => readFileSync(resolve(SRC, f), 'utf-8');
     const dev = 'import.meta.en' + 'v.DEV';
-    for (const f of ['fireCore.ts', 'scoreboardKeys.ts', 'tacMap.ts']) {
+    for (const f of ['fireCore.ts', 'tacMap.ts']) {                    // LATER 2020: scoreboardKeys.ts left the list (OT_R192_PAGE_BINDS)
       expect(src(f), f).toContain(`if (${dev} || kbm !== null) {`);
       expect(src(f), f).toContain(`if (!${dev} && !this.kbm?.()) return;`);
     }
@@ -833,5 +962,97 @@ describe('RB-8: the test room reads its keys in a release build while its predic
     expect(src('traversalPage.ts')).toContain(`if (!${dev} && !kbm?.()) return;`);
     expect(src('walk.ts')).toContain(`if (!${dev} && !this.kbm) return;`);
     expect(src('ui.ts').split(`if (!${dev} && !kbm?.()) return;`)).toHaveLength(3);   // the backtick and F
+  });
+});
+
+describe('LATER 2020: the scoreboard holds on its page bind (OT.R192; a browser adaptation), every build', () => {
+  afterEach(() => { vi.unstubAllEnvs(); localStorage.clear(); });
+  const down = (code: string, init: KeyboardEventInit = {}): KeyboardEvent => {
+    const e = new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true, ...init });
+    window.dispatchEvent(e);
+    return e;
+  };
+  const up = (code: string): void => { window.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true })); };
+  it('rebound to B: B holds, Tab does nothing; cleared: no key holds; Ctrl+Tab never; a blur lets go', () => {
+    vi.stubEnv('DEV', false);
+    localStorage.setItem(FEATURE_BINDS_KEY, featureBindsRecord({ ...parseFeatureBinds(null), scoreboard: [{ kind: 'key', code: 'KeyB' }, null] }));
+    const board = new ScoreboardKeys(() => true);
+    board.bindKey(window);
+    expect(down('Tab').defaultPrevented).toBe(false);
+    expect(board.held()).toBe(false);
+    up('Tab');
+    expect(down('KeyB').defaultPrevented).toBe(true);
+    expect(board.held()).toBe(true);
+    window.dispatchEvent(new Event('blur'));
+    expect(board.held()).toBe(false);
+    localStorage.setItem(FEATURE_BINDS_KEY, featureBindsRecord({ ...parseFeatureBinds(null), scoreboard: [null, null] }));
+    down('Tab'); down('KeyB');
+    expect(board.held()).toBe(false);
+    localStorage.clear();
+    expect(down('Tab', { ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(board.held()).toBe(false);
+    expect(down('Tab', { shiftKey: true }).defaultPrevented).toBe(true);   // Shift+Tab held showed the board before, as Tab
+    expect(board.held()).toBe(true);
+    up('Tab');
+    expect(board.held()).toBe(false);
+    board.unbindKey();
+  });
+  it('a key aimed at a text field is the field\'s', () => {
+    const board = new ScoreboardKeys(() => true);
+    board.bindKey(window);
+    const input = document.createElement('input'); document.body.append(input);
+    const e = new KeyboardEvent('keydown', { code: 'Tab', bubbles: true, cancelable: true });
+    input.dispatchEvent(e);
+    expect([e.defaultPrevented, board.held()]).toEqual([false, false]);
+    input.remove();
+    board.unbindKey();
+  });
+});
+
+describe('LATER 2020: the damage report key while the board is held (Tab + D; OT.R192, a browser adaptation)', () => {
+  afterEach(() => { localStorage.clear(); });
+  const down = (code: string): KeyboardEvent => { const e = new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true }); window.dispatchEvent(e); return e; };
+  const up = (code: string): void => { window.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true })); };
+  it('hold(): D counts only pressed while the board is held; let go, or the board let go, ends it; D alone is not taken', () => {
+    const board = new ScoreboardKeys(() => true);
+    board.bindKey(window);
+    expect(down('KeyD').defaultPrevented).toBe(false);                   // D before the board: not the report's
+    down('Tab');
+    expect(board.hold()).toEqual({ select: true, report: false });       // held from before: no press
+    up('KeyD');
+    expect(down('KeyD').defaultPrevented).toBe(true);
+    expect(board.hold()).toEqual({ select: true, report: true });
+    up('KeyD');
+    expect(board.hold()).toEqual({ select: true, report: false });
+    down('KeyD');
+    up('Tab');
+    expect(board.hold()).toEqual({ select: false, report: false });
+    up('KeyD');
+    localStorage.setItem(FEATURE_BINDS_KEY, featureBindsRecord({ ...parseFeatureBinds(null), damageReport: [{ kind: 'key', code: 'KeyG' }, null] }));
+    down('Tab'); down('KeyD');
+    expect(board.hold().report).toBe(false);                            // rebound: D is not it, G is
+    down('KeyG');
+    expect(board.hold().report).toBe(true);
+    window.dispatchEvent(new Event('blur'));
+    expect(board.hold()).toEqual({ select: false, report: false });
+    board.unbindKey();
+  });
+  it('a tap between two frames counts once (box aw2020-ebac26f68, J3 :322: the second Tab + D lost, the report stuck open)', () => {
+    // hold() is read once a frame (`damagePanelFrame`); a press whose keydown and keyup both land before the next read
+    // (Playwright's press, a quick tap at a low frame rate) is one press, as Tab + I's is (`damagePanelKey`, on the event)
+    const board = new ScoreboardKeys(() => true);
+    board.bindKey(window);
+    down('Tab');
+    expect(board.hold()).toEqual({ select: true, report: false });
+    down('KeyD'); up('KeyD');                                            // a whole tap before the frame
+    expect(board.hold()).toEqual({ select: true, report: true });        // the frame sees it once
+    expect(board.hold()).toEqual({ select: true, report: false });       // and no more
+    down('KeyD'); up('KeyD');
+    up('Tab'); down('Tab');                                              // the board let go before the frame: the tap goes with it
+    expect(board.hold()).toEqual({ select: true, report: false });
+    down('KeyD'); up('KeyD');
+    window.dispatchEvent(new Event('blur'));                             // so does a blur
+    expect(board.hold()).toEqual({ select: false, report: false });
+    board.unbindKey();
   });
 });

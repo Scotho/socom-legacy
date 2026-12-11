@@ -23,10 +23,10 @@ describe('LR-32: SYSTEM SETTINGS in the Settings tab', () => {
     page = bootConsole(document, window, sampleAdapters(), { keymap: true });
     const ctl = page.ctl;
     const items = homeItems('options', ctl.S, ctl.A);
-    expect(items[0]).toMatchObject({ title: 'Game', act: 'opt:display' });
+    expect(items[0]).toMatchObject({ title: 'Display', act: 'opt:display' });   // LUI-2 (LUI.R7): the column lists the tabs; the sample first is Display
     ctl.S.cat = SETTINGS;
     ctl.render();
-    expect(document.querySelector('#stage .cx-item')!.textContent).toContain('Game');
+    expect(document.querySelector('#stage .cx-item')!.textContent).toContain('Display');
     ctl.doAct(items[0]!.act);
     ctl.render();
     expect(ctl.S.screen).toBe('options');

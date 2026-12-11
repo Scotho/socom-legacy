@@ -10,7 +10,7 @@ import { walkingObjectives, type WalkingObjectivesDeps } from '../src/xboxProtot
 /** Unit wiring with the real Traversal/Walker. The command tap is the network
  * boundary; this does not claim a browser/server match or inject test-only state
  * into the runtime's public diagnostics. */
-function setup() {
+function setup(hostages?: WalkingObjectivesDeps['hostages']) {
   const ground = packGround({ atomCount: 8192, posts: 16, cellDim: 100, cellsX: 4, cellsZ: 4, originX: -200, originZ: -200 }, [], []);
   const walker = new Walker(groundGrid(ground));
   const listeners = new Set<(event: ServerEvent) => void>(), sent: ClientEvent[] = [];
@@ -38,6 +38,7 @@ function setup() {
       setActionPressure: (read: typeof pressure) => { pressure = read; } },
     hands: { start: vi.fn() }, pistol: () => false, sound: () => null, hud,
     setGearVisible: gear, teamOf: () => 'seal', bodyAt: () => [0, 0, 0], clips: null,
+    ...(hostages ? { hostages } : {}),
   } as unknown as WalkingObjectivesDeps);
   helper.follow();
   walk.setNetTap(() => {});
@@ -125,4 +126,16 @@ it('keeps a short keyboard tap between frames and never turns the dead route key
   key('keydown'); key('keyup'); expect(h.doors.action).toHaveBeenCalledOnce();
   h.dead(true); key('keydown'); h.dead(false); key('keyup'); expect(h.doors.action).toHaveBeenCalledOnce();
   key('keydown'); key('keyup'); expect(h.doors.action).toHaveBeenCalledTimes(2); h.helper.dispose();
+});
+
+it('XBOX-HOSTAGES: a hostage order on offer is the action button\'s escortee context, and a tap sends it once', () => {
+  let offered = false; const fire = vi.fn(() => true);
+  const h = setup({ offer: () => (offered ? { text: 'FOLLOW!' } : null), fire });
+  expect(h.helper.report().context).toBeNull();
+  offered = true;
+  expect(h.helper.report().context).toBe('escortee');   // was: null -- the offer handed over under a name the picker never reads
+  h.helper.input({ ...noInput(), action: true }, 1 / 60); expect(fire).not.toHaveBeenCalled();
+  h.helper.input(noInput(), 1 / 60); expect(fire).toHaveBeenCalledOnce();
+  offered = false; expect(h.helper.report().context).toBeNull();
+  h.helper.dispose();
 });

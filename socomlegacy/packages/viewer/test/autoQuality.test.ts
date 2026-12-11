@@ -4,9 +4,11 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  AUTO_FLOOR_SHARE_ADAPTATION, autoAdaptiveOptions, autoResolved, CLASS_SIDE_TEST_ADAPTATION, CLASS_START_ADAPTATION, FirstMatchProbe, firstMatchProbe,
+  AUTO_FLOOR_SHARE_ADAPTATION, AUTO_PROBE_EXPIRY_MS_ADAPTATION, AUTO_PROBE_GIVE_UP_MS_ADAPTATION, AUTO_PROBE_SUSTAINED_SHARE_ADAPTATION, autoAdaptiveOptions, autoResolved,
+  autoSavedAge, autoSavedHow, CLASS_SIDE_TEST_ADAPTATION, CLASS_START_ADAPTATION, clearAutoResolved, detectedProbeWords, FirstMatchProbe, firstMatchProbe, probeAgeWords, snapshotBelowCap,
   PROBE_FRAME_MAX_MS_ADAPTATION, PROBE_DOWN_MS_ADAPTATION, PROBE_SECONDS_ADAPTATION, PROBE_UP_MS_ADAPTATION, VIDEO_AUTO_KEY,
 } from '../src/autoQuality';
+import { pageVersion } from '../src/console/pageVersion';
 import { detectDeviceClass, pageDeviceClass, resetPageRendererProbeForTest, type DeviceClass } from '../src/deviceClass';
 import { GRAPHICS_BACKEND_KEY } from '../src/graphicsBackend';
 import { ADAPTIVE_V2_ADAPTATION } from '../src/matchViewport';
@@ -237,18 +239,305 @@ describe('VS-10 F2: the probe saves only for frames drawn under Automatic, untou
 
   it('the match\'s frame line feeds the probe nothing once Automatic is left, and the probe re-reads the preset', () => {
     const src = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/matchMount.ts'), 'utf8');   // a path (jsdom's URL is not node's)
-    expect(src).toContain("let autoProbe = firstMatchProbe(videoV2.get().preset, undefined, { still: () => videoV2.get().preset === 'auto' });");
+    // PROBE-EXPIRY: the line gained the governor reader (`scaleBelowCap`); the `still` it passes is unchanged.
+    expect(src).toContain("let autoProbe = firstMatchProbe(videoV2.get().preset, undefined, { still: () => videoV2.get().preset === 'auto', scaleBelowCap: () => snapshotBelowCap(adaptiveRatio.snapshot()) });");
     const line = src.indexOf("if (autoProbe && videoV2.get().preset !== 'auto') { autoProbe.dispose(); autoProbe = null; }");
     expect(line).toBeGreaterThan(-1);
     expect(src.indexOf('autoProbe.frame(frameTime.real() * 1000')).toBeGreaterThan(line);   // the drop comes before the feed
   });
 });
 
+/**
+ * PROBE-EXPIRY (product track, a browser adaptation with no original; the owner, 2026-12-09: "Stop saving a bad first
+ * impression"): a window measured while the dynamic scale trades resolution saves nothing; no clean window within the
+ * bound gives up for the match; a saved result expires after a week or on another release, and an old record at once.
+ */
+describe('PROBE-EXPIRY: no save from a tainted window; a saved result expires', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const T0 = Date.UTC(2026, 11, 9, 12);
+  const REL = '0.4.41';
+  type Named = 'performance' | 'balanced' | 'quality';
+  /** A record in the shape this build saves, made `daysAgo` days before T0 by `release` (undefined: no release key). */
+  const record = (preset: Named, daysAgo: number, release: string | undefined = REL): string =>
+    JSON.stringify({ deviceClass: 'standard', renderer: 'R', preset, savedAt: T0 - daysAgo * DAY, ...(release === undefined ? {} : { release }) });
+  const store = (raw?: string) => { const s = memory(); if (raw !== undefined) s.m.set(VIDEO_AUTO_KEY, raw); return s; };
+  const probe = (s: ReturnType<typeof memory>, o: { below?: () => boolean; now?: () => number; release?: string } = {}) =>
+    firstMatchProbe('auto', 'standard', { read: s.read, write: s.write, renderer: 'R', doc: null, now: o.now ?? (() => T0), release: o.release ?? REL, scaleBelowCap: o.below });
+  const resolvedOn = (s: ReturnType<typeof memory>, now = T0, release = REL): Rows => autoResolved('standard', s.read, 'R', { now, release });
+
+  it('its values: a saved result lives 7 days; the probe gives up after 60 s of drawn match without a clean window', () => {
+    expect(AUTO_PROBE_EXPIRY_MS_ADAPTATION).toBe(7 * DAY);
+    expect(AUTO_PROBE_GIVE_UP_MS_ADAPTATION).toBe(60_000);
+  });
+
+  it('the scale reader: below the cap is a trade; at the cap, before the start or a float sum at the cap is not', () => {
+    expect(snapshotBelowCap({ ratio: 0.95, cap: 1 })).toBe(true);
+    expect(snapshotBelowCap({ ratio: 0.5, cap: 1 })).toBe(true);
+    expect(snapshotBelowCap({ ratio: 1, cap: 1 })).toBe(false);
+    expect(snapshotBelowCap({ ratio: 1 - 1e-12, cap: 1 })).toBe(false);
+    expect(snapshotBelowCap({ ratio: null, cap: 1 })).toBe(false);
+    expect(snapshotBelowCap({ ratio: 1.5, cap: 1 })).toBe(false);                         // a lowered cap the next tick has not met
+  });
+
+  it('a 22 ms median window with the scale below the cap saves nothing', () => {
+    const s = store();
+    const p = probe(s, { below: () => true })!;
+    expect(feed(p, 22, PROBE_SECONDS_ADAPTATION)).toBeNull();
+    expect(s.m.has(VIDEO_AUTO_KEY)).toBe(false);
+    expect(p.done()).toBe(false);
+  });
+
+  it('the same window with the scale at the cap saves the downgrade as today, stamped with its time and release', () => {
+    const s = store();
+    const p = probe(s, { below: () => false })!;
+    expect(feed(p, 22, PROBE_SECONDS_ADAPTATION)).toEqual(PRESET_VALUES.performance);
+    expect(JSON.parse(s.m.get(VIDEO_AUTO_KEY)!)).toEqual({ deviceClass: 'standard', renderer: 'R', preset: 'performance', savedAt: T0, release: REL, how: 'window' });
+    expect(resolvedOn(s)).toEqual(PRESET_VALUES.performance);
+  });
+
+  it('a step down inside the window restarts it: only a clean window after it decides', () => {
+    const s = store();
+    let low = false;
+    const p = probe(s, { below: () => low })!;
+    p.frame(22, true);                                                                    // skipped
+    for (let t = 0; t < 2000; t += 22) expect(p.frame(22, true)).toBeNull();              // 2 s at the cap
+    low = true;
+    for (let i = 0; i < 10; i++) expect(p.frame(22, false)).toBeNull();                   // the governor trades: the window is dropped
+    low = false;
+    for (let t = 0; t < 2800; t += 22) expect(p.frame(22, true)).toBeNull();              // 2.8 s clean: not yet a window
+    let out: Rows | null = null;
+    for (let i = 0; i < 50 && !out; i++) out = p.frame(22, true);
+    expect(out).toEqual(PRESET_VALUES.performance);
+  });
+
+  it('a stall inside the window restarts it as today', () => {
+    const s = store();
+    const p = probe(s, { below: () => false })!;
+    p.frame(22, true);
+    for (let t = 0; t < 2000; t += 22) p.frame(22, true);
+    expect(p.frame(PROBE_FRAME_MAX_MS_ADAPTATION + 50, true)).toBeNull();
+    for (let t = 0; t < 2800; t += 22) expect(p.frame(22, true)).toBeNull();
+    let out: Rows | null = null;
+    for (let i = 0; i < 50 && !out; i++) out = p.frame(22, true);
+    expect(out).toEqual(PRESET_VALUES.performance);
+  });
+
+  // PROBE-EXPIRY sustained rule: a scale below the cap all the bound IS a measurement (the tests below); here it is below
+  // only half of it (one second in two), never long enough at the cap for a window: nothing saved.
+  it('no clean window within the bound and the scale below the cap only half of it: nothing saved, the next match probes again', () => {
+    const s = store();
+    let t = 0;
+    const p = probe(s, { below: () => Math.floor(t / 1000) % 2 === 0 })!;
+    p.frame(22, true);
+    let out: Rows | null = null;
+    for (; t < AUTO_PROBE_GIVE_UP_MS_ADAPTATION + 1000; t += 22) { const r = p.frame(22, true); if (r) out = r; }
+    expect(out).toBeNull();
+    expect(p.abandoned()).toBe(true);
+    expect(p.done()).toBe(false);
+    expect(p.frame(22, true)).toBeNull();
+    expect(s.m.has(VIDEO_AUTO_KEY)).toBe(false);
+    expect(resolvedOn(s)).toEqual(PRESET_VALUES.balanced);                               // the class start, nothing saved
+    const next = probe(s, { below: () => false })!;
+    expect(next).toBeInstanceOf(FirstMatchProbe);
+    expect(feed(next, 22, PROBE_SECONDS_ADAPTATION)).toEqual(PRESET_VALUES.performance);
+  });
+
+  it('stalls every 2 s also run out the bound: nothing saved', () => {
+    const s = store();
+    const p = probe(s, { below: () => false })!;
+    p.frame(22, true);
+    for (let t = 0; t < AUTO_PROBE_GIVE_UP_MS_ADAPTATION + 5000; t += 22) {
+      p.frame(Math.floor(t / 22) % 90 === 89 ? 500 : 22, true);
+    }
+    expect(p.abandoned()).toBe(true);
+    expect(s.m.has(VIDEO_AUTO_KEY)).toBe(false);
+  });
+
+  it('the sustained share: 0.8 of the bound', () => {
+    expect(AUTO_PROBE_SUSTAINED_SHARE_ADAPTATION).toBe(0.8);
+  });
+
+  it('a page whose governor steps down within the first seconds and stays below the cap for the whole bound saves the downgrade with how sustained', () => {
+    for (const [cls, to] of [['standard', 'performance'], ['high', 'balanced']] as const) {
+      const s = store();
+      let t = 0;
+      const p = firstMatchProbe('auto', cls, { read: s.read, write: s.write, renderer: 'R', doc: null, now: () => T0, release: REL, scaleBelowCap: () => t >= 2000 })!;
+      p.frame(30, true);
+      let out: Rows | null = null;
+      for (; t < AUTO_PROBE_GIVE_UP_MS_ADAPTATION + 1000 && !out; t += 30) out = p.frame(30, t < 2000);
+      expect(out, cls).toEqual(PRESET_VALUES[to]);
+      expect(p.done(), cls).toBe(true);
+      expect(p.abandoned(), cls).toBe(false);
+      expect(t, cls).toBeGreaterThanOrEqual(AUTO_PROBE_GIVE_UP_MS_ADAPTATION - 30);   // decided at the bound, not before
+      expect(JSON.parse(s.m.get(VIDEO_AUTO_KEY)!), cls).toEqual({ deviceClass: cls, renderer: 'R', preset: to, savedAt: T0, release: REL, how: 'sustained' });
+      expect(autoResolved(cls, s.read, 'R', { now: T0, release: REL }), cls).toEqual(PRESET_VALUES[to]);
+      expect(autoSavedHow(cls, s.read, 'R', { now: T0, release: REL }), cls).toBe('sustained');
+    }
+  });
+
+  it('a page below the cap only for the first 10 s and at the cap after saves from a clean window, or keeps the start when that window is fast', () => {
+    for (const [ms, want] of [[22, 'performance'], [16.7, 'balanced']] as const) {
+      const s = store();
+      let t = 0;
+      const p = probe(s, { below: () => t < 10_000 })!;
+      p.frame(ms, true);
+      let out: Rows | null = null;
+      for (; t < AUTO_PROBE_GIVE_UP_MS_ADAPTATION && !out; t += ms) out = p.frame(ms, t >= 10_000);
+      expect(out, String(ms)).toEqual(PRESET_VALUES[want]);
+      expect(t, String(ms)).toBeLessThan(14_000);                                         // the clean window after the 10 s
+      expect(JSON.parse(s.m.get(VIDEO_AUTO_KEY)!), String(ms)).toMatchObject({ preset: want, how: 'window' });
+    }
+  });
+
+  it('a bound eaten by stalls saves nothing, even with the scale below the cap', () => {
+    const s = store();
+    const p = probe(s, { below: () => true })!;
+    p.frame(22, true);
+    for (let i = 0; i < 4000 && !p.abandoned(); i++) expect(p.frame(i % 10 === 9 ? 500 : 22, false)).toBeNull();   // 500 ms stalled in each 698
+    expect(p.abandoned()).toBe(true);
+    expect(s.m.has(VIDEO_AUTO_KEY)).toBe(false);
+  });
+
+  it('a bound with a hidden gap saves nothing, even with the scale below the cap', () => {
+    const s = store();
+    let state: DocumentVisibilityState = 'visible';
+    const doc = new EventTarget() as EventTarget & { visibilityState: DocumentVisibilityState };
+    Object.defineProperty(doc, 'visibilityState', { get: () => state });
+    const p = firstMatchProbe('auto', 'standard', { read: s.read, write: s.write, renderer: 'R', doc, now: () => T0, release: REL, scaleBelowCap: () => true })!;
+    p.frame(30, false);
+    for (let t = 0; t < 20_000; t += 30) expect(p.frame(30, false)).toBeNull();
+    state = 'hidden'; doc.dispatchEvent(new Event('visibilitychange'));
+    state = 'visible'; doc.dispatchEvent(new Event('visibilitychange'));
+    for (let t = 0; t < 45_000; t += 30) expect(p.frame(30, false)).toBeNull();
+    expect(p.abandoned()).toBe(true);
+    expect(s.m.has(VIDEO_AUTO_KEY)).toBe(false);
+  });
+
+  it('the how field round-trips; a record without it, or with an unknown one, reads as window', () => {
+    const at = { now: T0, release: REL };
+    const withHow = (how: unknown): string => JSON.stringify({ deviceClass: 'standard', renderer: 'R', preset: 'performance', savedAt: T0 - DAY, release: REL, how });
+    expect(autoSavedHow('standard', store(withHow('sustained')).read, 'R', at)).toBe('sustained');
+    expect(autoSavedHow('standard', store(withHow('window')).read, 'R', at)).toBe('window');
+    expect(autoSavedHow('standard', store(withHow('later')).read, 'R', at)).toBe('window');
+    const old = store(record('performance', 1));
+    expect(autoSavedHow('standard', old.read, 'R', at)).toBe('window');
+    expect(resolvedOn(old)).toEqual(PRESET_VALUES.performance);                         // still read: honoured as before
+    expect(autoSavedHow('standard', store().read, 'R', at)).toBeNull();
+    expect(autoSavedHow('standard', store(record('performance', 8)).read, 'R', at)).toBeNull();   // expired: none
+  });
+
+  it('the Detected line words: the age, and sustained when it applies; nothing with no result', () => {
+    expect(detectedProbeWords(3 * DAY, 'window')).toBe(' (measured 3 days ago)');
+    expect(detectedProbeWords(3 * DAY, 'sustained')).toBe(' (measured 3 days ago) (sustained)');
+    expect(detectedProbeWords(null, null)).toBe('');
+  });
+
+  it('a saved downgrade 8 days old is ignored and re-measured', () => {
+    const s = store(record('performance', 8));
+    expect(resolvedOn(s)).toEqual(PRESET_VALUES.balanced);
+    expect(probe(s)).toBeInstanceOf(FirstMatchProbe);
+    expect(autoSavedAge('standard', s.read, 'R', { now: T0, release: REL })).toBeNull();
+  });
+
+  it('a saved downgrade from another release is ignored and re-measured', () => {
+    const s = store(record('performance', 1, '0.4.40'));
+    expect(resolvedOn(s)).toEqual(PRESET_VALUES.balanced);
+    expect(probe(s)).toBeInstanceOf(FirstMatchProbe);
+  });
+
+  it('a saved downgrade 6 days old on the same release is honoured', () => {
+    const s = store(record('performance', 6));
+    expect(resolvedOn(s)).toEqual(PRESET_VALUES.performance);
+    expect(probe(s)).toBeNull();
+    expect(autoSavedAge('standard', s.read, 'R', { now: T0, release: REL })).toBe(6 * DAY);
+  });
+
+  it('a saved result that kept the start follows the same rule', () => {
+    expect(probe(store(record('balanced', 8)))).toBeInstanceOf(FirstMatchProbe);
+    expect(probe(store(record('balanced', 2)))).toBeNull();
+    expect(probe(store(record('balanced', 2, '0.4.40')))).toBeInstanceOf(FirstMatchProbe);
+  });
+
+  it('an old-shape record (no time, no release) is expired at once, and so is one missing either', () => {
+    for (const raw of [
+      JSON.stringify({ deviceClass: 'standard', renderer: 'R', preset: 'performance' }),
+      JSON.stringify({ deviceClass: 'standard', renderer: 'R', preset: 'performance', savedAt: T0 - DAY }),
+      JSON.stringify({ deviceClass: 'standard', renderer: 'R', preset: 'performance', release: REL }),
+    ]) {
+      const s = store(raw);
+      expect(resolvedOn(s), raw).toEqual(PRESET_VALUES.balanced);
+      expect(probe(s), raw).toBeInstanceOf(FirstMatchProbe);
+      expect(s.m.get(VIDEO_AUTO_KEY), raw).toBe(raw);                                     // read only: nothing in storage changes
+    }
+  });
+
+  it('a backwards clock expires the record: a time saved after now is never honoured', () => {
+    const s = store(record('performance', -1));
+    expect(resolvedOn(s)).toEqual(PRESET_VALUES.balanced);
+    expect(probe(s)).toBeInstanceOf(FirstMatchProbe);
+  });
+
+  it('a missing release string expires the record: on the page or in the record', () => {
+    expect(resolvedOn(store(record('performance', 1)), T0, '')).toEqual(PRESET_VALUES.balanced);
+    expect(resolvedOn(store(record('performance', 1, '')), T0, '')).toEqual(PRESET_VALUES.balanced);
+    expect(resolvedOn(store(record('performance', 1, '')))).toEqual(PRESET_VALUES.balanced);
+    expect(probe(store(record('performance', 1)), { release: '' })).toBeInstanceOf(FirstMatchProbe);
+  });
+
+  it('Restore defaults and a renderer change run the probe again, as before', () => {
+    const s = store(record('performance', 1));
+    expect(probe(s)).toBeNull();
+    expect(firstMatchProbe('auto', 'standard', { read: s.read, write: s.write, renderer: 'another GPU', doc: null, now: () => T0, release: REL })).toBeInstanceOf(FirstMatchProbe);
+    expect(autoResolved('standard', s.read, 'another GPU', { now: T0, release: REL })).toEqual(PRESET_VALUES.balanced);
+    clearAutoResolved(s.write);
+    expect(s.m.get(VIDEO_AUTO_KEY)).toBe('');
+    expect(probe(s)).toBeInstanceOf(FirstMatchProbe);
+  });
+
+  it('the storage shape round-trips; an unknown future shape is ignored without a throw', () => {
+    const s = store();
+    let now = T0;
+    feed(probe(s, { now: () => now })!, 22, PROBE_SECONDS_ADAPTATION);
+    now = T0 + 3 * DAY;
+    expect(resolvedOn(s, now)).toEqual(PRESET_VALUES.performance);
+    expect(autoSavedAge('standard', s.read, 'R', { now, release: REL })).toBe(3 * DAY);
+    for (const raw of [
+      'not json', '42', '[]', 'null', '""',
+      JSON.stringify({ version: 9, entries: [{ preset: 'performance' }] }),
+      JSON.stringify({ deviceClass: 'standard', renderer: 'R', preset: 'ultra', savedAt: T0, release: REL }),
+      JSON.stringify({ deviceClass: 'standard', renderer: 'R', preset: 'performance', savedAt: 'yesterday', release: REL }),
+      JSON.stringify({ deviceClass: 'standard', renderer: 'R', preset: 'performance', savedAt: T0, release: 41 }),
+    ]) {
+      const t = store(raw);
+      expect(() => resolvedOn(t), raw).not.toThrow();
+      expect(resolvedOn(t), raw).toEqual(PRESET_VALUES.balanced);
+      expect(probe(t), raw).toBeInstanceOf(FirstMatchProbe);
+    }
+  });
+
+  it('the age in plain words, for the Detected line and the report', () => {
+    expect(probeAgeWords(0)).toBe('less than a day ago');
+    expect(probeAgeWords(DAY - 1)).toBe('less than a day ago');
+    expect(probeAgeWords(DAY)).toBe('1 day ago');
+    expect(probeAgeWords(3 * DAY + 5)).toBe('3 days ago');
+  });
+
+  it('the match wires the reader from the governor snapshot, and the report reads the record age', () => {
+    const src = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/matchMount.ts'), 'utf8');
+    expect(src).toContain('scaleBelowCap: () => snapshotBelowCap(adaptiveRatio.snapshot())');
+    expect(src).toContain('probeSaved: autoSavedAge() !== null, probeAgeMs: autoSavedAge(), probeHow: autoSavedHow()');
+    expect(src).not.toContain('readPreference(VIDEO_AUTO_KEY)');
+    const options = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/console/adapters/options.ts'), 'utf8');
+    expect(options).toContain('detectedProbeWords(autoSavedAge(), autoSavedHow())');
+  });
+});
+
 describe('VS-7: the keeper\'s Automatic (VS.R7)', () => {
   /** This page's class and renderer string (jsdom: no WebGL context, so no string). */
   const pageClass = (): DeviceClass => pageDeviceClass();
+  // PROBE-EXPIRY: the record in the shape this build saves (its time and this page's release); the old shape is expired.
   const savedProbe = (preset: 'performance' | 'balanced' | 'quality'): void => {
-    localStorage.setItem(VIDEO_AUTO_KEY, JSON.stringify({ deviceClass: pageClass(), renderer: null, preset }));
+    localStorage.setItem(VIDEO_AUTO_KEY, JSON.stringify({ deviceClass: pageClass(), renderer: null, preset, savedAt: Date.now(), release: pageVersion() }));
   };
 
   it('resolved() under Automatic returns the class\'s start, then the probe\'s saved rows', () => {

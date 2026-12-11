@@ -29,23 +29,20 @@ const map: MapArsenal = {
 const kits = { table: { arsenal }, map } as unknown as SimKits;
 
 describe('Map Settings: the match rows', () => {
-  it('RESPAWN and EQlimit are rows of the dock and the START menu, with the game\'s words', () => {
-    expect(MAP_SETTING_ROWS.map((r) => r.id)).toEqual(expect.arrayContaining(['respawn', 'eqLimit']));
+  it('the lobby creator\'s own settings are no rows of the dock or the START menu (the owner, 2026-11-25); their words still format', () => {
+    const lobbys = ['players', 'rounds', 'roundSeconds', 'friendlyFire', 'respawn', 'eqLimit', 'npcBehaviour'];
+    expect(MAP_SETTING_ROWS.map((r) => r.id).filter((id) => lobbys.includes(id))).toEqual([]);
     expect(formatSetting('respawn', { ...DEFAULT_SETTINGS, respawn: true }, 0)).toBe('On');
     expect(['None', 'Pistols only', 'Shotguns only', 'Snipers only', 'No bombs'].map((_, i) => formatSetting('eqLimit', { ...DEFAULT_SETTINGS, eqLimit: i }, 0)))
       .toEqual(['None', 'Pistols only', 'Shotguns only', 'Snipers only', 'No bombs']);
     const dom = buildSettings(document);
-    expect(dom.body.contains(dom.respawnIn) && dom.body.contains(dom.eqSel)).toBe(true);
-    expect([...dom.eqSel.options].map((o) => o.value)).toEqual(['0', '1', '2', '3', '4']);
-    const calls: string[] = [];
+    expect(dom.body.contains(dom.respawnIn) || dom.body.contains(dom.eqSel)).toBe(false);
     const hooks: SettingsMenuHooks = {
       settings: () => DEFAULT_SETTINGS, discFar: () => 0, gameTypeLabel: () => '', cycleGameType: () => {}, resetFog: () => {}, resetLighting: () => {},
-      locked: () => false, step: (k, d) => { calls.push(`${k} ${d}`); },
+      locked: () => false, step: () => {},
     };
-    const items = settingsMenuSection(hooks);
-    items.find((i) => i.id === 'setting-respawn')!.act!();
-    items.find((i) => i.id === 'setting-eqLimit')!.right!();
-    expect(calls).toEqual(['respawn 1', 'eqLimit 1']);
+    const ids = settingsMenuSection(hooks).map((i) => i.id);
+    for (const id of lobbys) expect(ids, id).not.toContain(`setting-${id}`);
   });
 });
 
@@ -60,7 +57,9 @@ describe('Map Settings: Weapons & equipment', () => {
   it('says so on a map with no arsenal, and draws no grid', () => {
     const s = make();
     s.draw({ setting: null, kits: null, locked: false });
-    expect(s.body.textContent).toMatch(/no arsenal/i);
+    // PR #6: one row, Arsenal -- "None on this map" (the Forge's owner (crispy, OT.R112), 2026-11-25: "there should be no mix,
+    // only sub sections as header titles"; the note's words became the row's).
+    expect(s.body.textContent).toMatch(/Arsenal\s*None on this map/);
     expect(s.body.querySelectorAll('input[data-side]').length).toBe(0);
   });
 
@@ -83,14 +82,19 @@ describe('Map Settings: Weapons & equipment', () => {
     const s = make();
     s.draw({ setting: null, kits, locked: false });
     changes.length = 0;
-    const breach = (): HTMLButtonElement => s.body.querySelector<HTMLButtonElement>('[data-preset="breach"]')!;
-    expect([breach().classList.contains('is-on'), breach().getAttribute('aria-pressed')]).toEqual([false, 'false']);
-    breach().click();
+    // PR #6: a preset is a row with its switch (a checkbox named by its aria-label), on while what it does holds (the Forge's
+    // owner (crispy, OT.R112), 2026-11-25: sub-sections and rows only), where it was a lit chip with aria-pressed.
+    const breach = (): HTMLInputElement => s.body.querySelector<HTMLInputElement>('input[type="checkbox"][data-preset="breach"]')!;
+    expect([breach().checked, breach().getAttribute('aria-label')]).toEqual([false, 'C4 in ARMORY']);
+    // The section is not in the document here, where jsdom's click runs no checkbox activation: the switch is flipped as
+    // a click flips it, and its change sent.
+    const flip = (): void => { const box = breach(); box.checked = !box.checked; box.dispatchEvent(new Event('change')); };
+    flip();
     expect(changes.pop()).toEqual({ valves: { Enable_c4: 9 }, kits: { seal: [], terrorist: [] } });
     // Drawn with it on: lit, and a second click undoes it (the map's own).
     s.draw({ setting: { valves: { Enable_c4: 9 }, kits: { seal: [], terrorist: [] } }, kits, locked: false });
-    expect([breach().classList.contains('is-on'), breach().getAttribute('aria-pressed')]).toEqual([true, 'true']);
-    breach().click();
+    expect(breach().checked).toBe(true);
+    flip();
     expect(changes.pop()).toBeNull();
     s.draw({ setting: null, kits, locked: false });
     const slot = s.body.querySelector<HTMLSelectElement>('select[data-kit-side="terrorist"][data-kit-slot="4"]')!;

@@ -1125,7 +1125,7 @@ Parser L322491-322512: `MaxFireMode` (default 0) -> `FUN_003d2a80` enables flags
 Research 84 §7 owns the view states; the per-record values are in C-table below. Scoped records (NumZoomModes >= 2):
 M4A1 2.5, M4A1 SD 3, 552 3, 552SD 3, SA-80 A2 4, Groza 3, Steyr Aug 2.5, SR-25 8, SR-25 SD 8, Dragunov 8 (one
 level each); M40A1 6/12, M82A1A 8/16, M87ELR 8/16 (two). Everything else has one mode (no scope; in the game it zooms
-into the binoculars, state 4, `ret_binocs`). The page scopes only these 13 (`zoom.ts` `zoomsIn` = NumZoomModes >= 2);
+into the binoculars, state 4, `ret_binocs`). The page scopes only these 13 -- corrected W5 B8 2026-11-28: 14, the F2000 (id 63, NumZoomModes 2, ZoomMode1 6) is scoped too, as research 321 s5 says and the port builds; the list above omits it (`zoom.ts` `zoomsIn` = NumZoomModes >= 2);
 every weapon reaches first person (state 1) first, and the unscoped ones go on into the binoculars at 9x (the owner's
 yes of 2026-10-01, research 84 §7's last point; on a night map they stop at the night vision, 0x544810). The fire-mode switch is refused while magnified (`FUN_005c4600` L478570-478575).
 

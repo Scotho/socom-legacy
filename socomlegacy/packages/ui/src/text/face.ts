@@ -212,15 +212,16 @@ function readGlyph(q: RdrLookup, map: Map<number, TextGlyph>, rec: RdrNode): voi
 /**
  * `FUN_0035a3a0` (D:L255682-255798): the glyph a code draws with. The map's own glyph; none for 0x0D (a carriage
  * return draws and advances nothing); a Hangul syllable through the `Korean` table when the face has one (not modelled:
- * the disc's faces have none, so it falls through); otherwise the glyph of the letter `'A' + code % 26`, and when the
- * face lacks that too, the map's first glyph (`UNKNOWN_GLYPH_LAST_RESORT_READING`). `fallback` says which was used.
+ * the disc's faces have none, so it falls through); otherwise -- LATER 1783 (r0004; reading, pending review; atlas-s2d's
+ * L356) -- the face's '?' (D4:L277155), where r0001 took the letter `'A' + code % 26` (D:L255755); and when the face
+ * lacks '?' too, the map's first glyph (`UNKNOWN_GLYPH_LAST_RESORT_READING`). `fallback` says which was used.
  */
-export function lookupGlyph(face: TextFace, code: number): { glyph: TextGlyph | null; fallback: 'none' | 'letter' | 'first' } {
+export function lookupGlyph(face: TextFace, code: number): { glyph: TextGlyph | null; fallback: 'none' | 'question' | 'first' } {
   const own = face.glyphs.get(code & 0xffff);
   if (own) return { glyph: own, fallback: 'none' };
   if ((code & 0xffff) === 0x0d) return { glyph: null, fallback: 'none' };
-  const letter = face.glyphs.get(((code & 0xffff) % 26) + 0x41);
-  if (letter) return { glyph: letter, fallback: 'letter' };
+  const question = face.glyphs.get(0x3f);                        // LATER 1783: r0004's '?' (D4:L277155)
+  if (question) return { glyph: question, fallback: 'question' };
   if (face.glyphs.size === 0) return { glyph: null, fallback: 'none' };
   return { glyph: face.glyphs.get(Math.min(...face.glyphs.keys()))!, fallback: 'first' };
 }

@@ -252,49 +252,99 @@ describe('the effect sequencer', () => {
     expect(run.finished).toBe(true);
   });
 
-  // `FUN_0025e630` (decomp 108131): without flag 1 a WHILE tests its condition (an IF's tokens) each time it is reached;
-  // END_WHILE jumps back to it and yields the tick. A Forge script's "While a flag is ..." is this form.
-  it('a conditional WHILE runs its body while its condition holds, once a tick, then goes on past END_WHILE', () => {
-    let count = 0;
+  // `FUN_0025e630` D:L108131-108146 (r0004 `FUN_0025f1a0` D4:L114560-114575, the same text): without flag 1 a WHILE tests
+  // its condition (an IF's tokens, `FUN_0025e960`) each time it is reached, with no test of the kind of program; on false
+  // the pc goes to its END_WHILE (the u16 at +6) and on. END_WHILE (`FUN_0025e600` D:L108121-108128, r0004 `FUN_0025f170`
+  // D4:L114550-114557) jumps back to it and ends the tick. LATER 1347 / 2025 (2): a disc program's and a Forge script's alike
+  // (was PR #5 B1's Forge-only gate, which took a disc program's as false).
+  it('a conditional WHILE runs its body while its condition holds, once a tick, then goes on past END_WHILE -- disc and Forge alike', () => {
+    for (const name of ['t', 'forge_map_script_run']) {             // a disc program's name, then a Forge program's
+      let count = 0;
+      const log: string[] = [];
+      const h: EffectHost = {
+        begin: (op) => { if (op.op === 'call') log.push(op.anim); if (op.op === 'valve') count += op.operand; },
+        test: (c) => c.kind === 'valve' && count < c.operand,
+        random: () => 0.5,
+      };
+      const cond: EffectCondition = { kind: 'valve', valve: 'count', operation: 4, operand: 3 };
+      const run = new EffectRun({ ...program({ ops: [
+        { op: 'while', forever: false, conditions: [cond] }, mark(1), { op: 'valve', valve: 'count', operation: 0x0c, operand: 1 }, { op: 'endWhile' }, mark(2),
+      ] }), name }, h);
+      for (let i = 0; i < 6; i++) run.update(0.1);
+      expect(log, name).toEqual(['m1', 'm1', 'm1', 'm2']);
+      expect(run.finished, name).toBe(true);
+    }
+  });
+
+  it('a conditional WHILE whose condition fails at once skips its body -- disc and Forge alike', () => {
+    for (const name of ['t', 'forge_object_1_run']) {
+      const h = host();                                 // `test` answers false
+      const run = new EffectRun({ ...program({ ops: [
+        { op: 'while', forever: false, conditions: [{ kind: 'valve', valve: 'x', operation: 2, operand: 1 }] }, mark(1), { op: 'endWhile' }, mark(2),
+      ] }), name }, h);
+      run.update(0);
+      expect(h.log, name).toEqual(['m2']);
+      expect(run.finished, name).toBe(true);
+    }
+  });
+
+  // LATER 1347 / 2025 (2) (the crane-sound read s4 item 1): MP81's `sound_hook_N` loops `while hookN_moving == 1` around its
+  // re-place. A disc program's conditional WHILE enters while the host's test holds, re-tests once a tick, and leaves
+  // past its END_WHILE once it fails. Was B1: taken as false for a disc program, its body skipped (`['m2']` at once).
+  it("a disc program's conditional WHILE (`while hook_moving == 1`) enters while it holds, re-tests once a tick, leaves when it fails", () => {
+    let moving = 1, tests = 0;
     const log: string[] = [];
     const h: EffectHost = {
-      begin: (op) => { if (op.op === 'call') log.push(op.anim); if (op.op === 'valve') count += op.operand; },
-      test: (c) => c.kind === 'valve' && count < c.operand,
+      begin: (op) => { if (op.op === 'call') log.push(op.anim); },
+      test: (c) => { tests++; return c.kind === 'valve' && c.valve === 'hook_moving' && moving === c.operand; },
       random: () => 0.5,
     };
-    const cond: EffectCondition = { kind: 'valve', valve: 'count', operation: 4, operand: 3 };
-    // PR #5 B1 (the owner, 2026-11-21: the loop condition applies to Forge only): run as a Forge layout's own program.
-    const run = new EffectRun({ ...program({ ops: [
-      { op: 'while', forever: false, conditions: [cond] }, mark(1), { op: 'valve', valve: 'count', operation: 0x0c, operand: 1 }, { op: 'endWhile' }, mark(2),
-    ] }), name: 'forge_map_script_run' }, h);
-    for (let i = 0; i < 6; i++) run.update(0.1);
+    const run = new EffectRun(program({ ops: [
+      { op: 'while', forever: false, conditions: [{ kind: 'valve', valve: 'hook_moving', operation: 2, operand: 1 }] }, mark(1), { op: 'endWhile' }, mark(2),
+    ] }), h);                                           // named 't': a disc program's name
+    run.update(0);
+    expect(log).toEqual(['m1']);
+    run.update(0.1);
+    run.update(0.1);
+    expect(log).toEqual(['m1', 'm1', 'm1']);
+    expect(tests).toBe(3);                              // one test a tick
+    moving = 0;
+    run.update(0.1);
     expect(log).toEqual(['m1', 'm1', 'm1', 'm2']);
     expect(run.finished).toBe(true);
   });
 
-  it('a conditional WHILE whose condition fails at once skips its body', () => {
-    const h = host();                                   // `test` answers false
-    const run = new EffectRun({ ...program({ ops: [
-      { op: 'while', forever: false, conditions: [{ kind: 'valve', valve: 'x', operation: 2, operand: 1 }] }, mark(1), { op: 'endWhile' }, mark(2),
-    ] }), name: 'forge_object_1_run' }, h);
+  // The census (pilot/reads/while-census s7): an empty-bodied wait-until parks -- one test a tick, nothing after it run --
+  // and goes on in the tick its condition fails. Was: the mark at once (the WHILE taken as false).
+  it("a disc program's empty-bodied conditional WHILE parks while it holds (a wait-until) and goes on once it fails", () => {
+    let hold = true, tests = 0;
+    const log: string[] = [];
+    const h: EffectHost = { begin: (op) => { if (op.op === 'call') log.push(op.anim); }, test: () => { tests++; return hold; }, random: () => 0.5 };
+    const run = new EffectRun(program({ ops: [
+      { op: 'while', forever: false, conditions: [{ kind: 'valve', valve: 'x', operation: 2, operand: 1 }] }, { op: 'endWhile' }, mark(2),
+    ] }), h);
     run.update(0);
-    expect(h.log).toEqual(['m2']);
+    for (let i = 0; i < 4; i++) run.update(0.1);
+    expect(log).toEqual([]);
+    expect(tests).toBe(5);
+    expect(run.finished).toBe(false);
+    hold = false;
+    run.update(0.1);
+    expect(log).toEqual(['m2']);
     expect(run.finished).toBe(true);
   });
 
-  // PR #5 B1 (seat-forge; the owner, 2026-11-21: "approved on the loop condition applying to forge only"): the decoder
-  // fills a disc program's WHILE conditions too, and no census yet says which retail programs a tested condition would
-  // change, so a DISC program's conditional WHILE keeps the port's earlier reading -- taken as false, its body skipped --
-  // until the retail case is settled on the simulation track (`isForgeScriptProgram`, effectRunner.ts).
-  it("a disc program's conditional WHILE is still taken as false, even where its condition holds (B1)", () => {
-    const log: string[] = [];
-    const h: EffectHost = { begin: (op) => { if (op.op === 'call') log.push(op.anim); }, test: () => true, random: () => 0.5 };
-    const run = new EffectRun(program({ ops: [
-      { op: 'while', forever: false, conditions: [{ kind: 'valve', valve: 'x', operation: 2, operand: 1 }] }, mark(1), { op: 'endWhile' }, mark(2),
-    ] }), h);                                           // named 't': a disc program's name
-    run.update(0);
-    expect(log).toEqual(['m2']);
-    expect(run.finished).toBe(true);
+  // ZANIM_UNREAD_OPERAND_PLACEHOLDER for a WHILE, as the IF tests pin it for an IF: an operand no host answers from a
+  // source (set 0 cmd 72 on a host without `answersIndoors`, the world's display runs) keeps the WHILE false, and its NOT too.
+  it("a disc program's WHILE on an unread operand, or NOT one, stays false on a host that does not answer it", () => {
+    const unread: EffectCondition = { kind: 'other', cmd: 72, set: 0 };
+    for (const conditions of [[unread], [{ kind: 'operator', operator: 1 } as EffectCondition, unread]]) {
+      const log: string[] = [];
+      const h: EffectHost = { begin: (op) => { if (op.op === 'call') log.push(op.anim); }, test: () => true, random: () => 0.5 };
+      const run = new EffectRun(program({ ops: [{ op: 'while', forever: false, conditions }, mark(1), { op: 'endWhile' }, mark(2)] }), h);
+      run.update(0);
+      expect(log).toEqual(['m2']);
+    }
   });
 
   it("the endless WHILE (flag 1) runs for disc and Forge programs alike, as before", () => {
@@ -412,5 +462,16 @@ describe('the effect sequencer', () => {
     run.update(2);
     expect(h.log).toEqual([]);
     expect(run.finished).toBe(true);
+  });
+});
+
+describe("an animation's end stops its held sounds before its cleanup sequence (LATER 2025 (2); Codex's crane review)", () => {
+  it('`ended` runs before the cleanup sequence\'s commands, as FUN_0026ff20 calls FUN_0026fd20 (D:L118572) before FUN_0026d870 (D:L118599)', () => {
+    const p = { ...program({ name: 'main', ops: [mark(1)] }, { name: 'cleanup', ops: [mark(2)] }), cleanup: 1 };
+    const h = host();
+    const run = new EffectRun(p, { ...h, ended: () => { h.log.push('ended'); } });
+    run.update(0);
+    run.stop();
+    expect(h.log.slice(h.log.indexOf('ended'))).toEqual(['ended', 'm2']);
   });
 });

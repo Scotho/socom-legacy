@@ -410,7 +410,7 @@ describe('the mounted Forge: its cards on the stack (FUI-2)', () => {
 
   it('a nested rename reopens Saves at the same scroll, the renamed row in it', async () => {
     await mounted();
-    pressSaves(document);                                         // EDITOR-MAP T4: File > Saves...
+    pressSaves(document);                                         // EDITOR-MAP T4: File > Open... (PR #6: the card that was Saves)
     const list = savesCard()!.querySelector<HTMLElement>('.fx-saves-list')!;
     list.scrollTop = 40;
     const row = savesCard()!.querySelector<HTMLElement>('li[data-save-id="yard"]')!;
@@ -420,7 +420,7 @@ describe('the mounted Forge: its cards on the stack (FUI-2)', () => {
     form.querySelector('input')!.value = 'Renamed';
     form.dispatchEvent(new Event('submit', { cancelable: true }));
     await vi.waitFor(() => expect(savesCard()?.textContent ?? '').toContain('Renamed'));   // R3-B: the write awaited
-    expect(topHeading()).toBe('Saves');
+    expect(topHeading()).toBe('Open');                            // PR #6: File > Open's card, reopened as it was (`savesAsOpen`)
     expect((await storedSaves()).map((s) => s.name).sort()).toEqual(['Dock', 'Renamed']);
     expect(savesCard()!.querySelector<HTMLElement>('.fx-saves-list')!.scrollTop).toBe(40);
     // Esc closes it (the page's keys, OT.R68).

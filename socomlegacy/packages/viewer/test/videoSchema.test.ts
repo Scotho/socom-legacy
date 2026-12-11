@@ -60,6 +60,9 @@ describe('VS-1: the video schema', () => {
     expect(row('ceiling').values!.map((v) => [v.value, v.word])).toEqual([[720, '720p'], [1080, '1080p'], [1440, '1440p'], [0, 'Native'], [-1, 'Device']]);
     expect(row('frameCap').values!.map((v) => [v.value, v.word])).toEqual([[0, 'Off'], [30, '30'], [60, '60'], [120, '120']]);
     expect(row('frameCap').effect).toMatch(/[Vv]sync/);
+    // LATER 1956 (R375): the Shadows row changes only the player's own shadow; the world's drop shadows are always drawn.
+    expect(row('shadows').effect).toMatch(/^Your own character's shadow only\b/);
+    expect(row('shadows').effect).toMatch(/The world's drop shadows are always drawn\./);
     expect(row('overlay').values!.map((v) => v.word)).toEqual(['Off', 'FPS', 'FPS + frame time + ping']);
     expect(row('shadows').values!.map((v) => v.value)).toEqual(['off', 'low', 'medium', 'high']);
     expect(row('renderScalePct').values!.map((v) => v.value)).toEqual([50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100]);
@@ -113,24 +116,29 @@ describe('VS-1: the video schema', () => {
 describe('VS-2: the launcher, the overlay and the native screen draw from VIDEO_SCHEMA', () => {
   beforeEach(() => { localStorage.clear(); });
   afterEach(() => { localStorage.clear(); });
-  const displayRows = (o: ReturnType<typeof liveOptions>) => o.categories().find((c) => c.id === 'display')!.rows;
+  // LUI-2 (the Settings rail): the schema's rows are the Video tab's, but the Performance overlay, which is the HUD tab's.
+  const displayRows = (o: ReturnType<typeof liveOptions>) => o.categories().filter((c) => c.id === 'video' || c.id === 'hud').flatMap((c) => c.rows);
+  const inTabOrder = <R extends { key: string }>(rs: readonly R[]): R[] => [...rs.filter((r) => r.key !== 'overlay'), ...rs.filter((r) => r.key === 'overlay')];
   const schemaIds = (): Set<string> => new Set(VIDEO_SCHEMA.map((r) => VIDEO_ROW_IDS[r.key]));
 
-  it('the launcher\'s Display rows under "This browser" are the schema\'s launcher rows, in its order (Custom: every one; else the Custom-only rows left out)', () => {
+  it("the launcher Video and HUD rows are the schema launcher rows, in its order (Custom: every one; else the Custom-only rows left out)", () => {
     const o = liveOptions(() => {}, { signedIn: () => false, pads: () => [], touch: () => false });
     try {
       const launcher = VIDEO_SCHEMA.filter((r) => r.surfaces.includes('launcher'));
       const drawn = () => displayRows(o).map((r) => r.id).filter((id) => schemaIds().has(id));
-      expect(drawn()).toEqual(launcher.filter((r) => !r.customOnly).map((r) => VIDEO_ROW_IDS[r.key]));
+      expect(drawn()).toEqual(inTabOrder(launcher.filter((r) => !r.customOnly)).map((r) => VIDEO_ROW_IDS[r.key]));
       videoSettingsKeeperV2().set({ preset: 'custom' });
-      expect(drawn()).toEqual(launcher.map((r) => VIDEO_ROW_IDS[r.key]));
+      expect(drawn()).toEqual(inTabOrder(launcher).map((r) => VIDEO_ROW_IDS[r.key]));
       // each row's help is its schema row's effect; a next-match row says when it applies
       for (const r of launcher) {
         const row = displayRows(o).find((x) => x.id === VIDEO_ROW_IDS[r.key])!;
         expect(row.about, String(r.key)).toBe(r.effect);
         expect(row.note.includes(GRAPHICS_BACKEND_APPLY_NOTE), String(r.key)).toBe(r.apply === 'nextMatch');
-        // VIDEO-SHAPE: the ceiling's words carry the size drawn for the shape and this window, e.g. "1440p (1920 x 1440)"
-        if (r.key === 'ceiling') (row.values ?? []).forEach((w, i) => expect(w, String(r.key)).toMatch(new RegExp(`^${r.values![i]!.word} \\(\\d+ x \\d+\\)$`)));
+        // VIDEO-SHAPE: the ceiling's words carry the size drawn for the shape and this window; LUI-5 (`../src/shape`
+        // `ceilingWords`): a height cap reads "Up to 1440p (drawing 1920 x 1440)", Native and Device keep their name,
+        // "Native (drawing 2560 x 1440)"
+        const capWords = (word: string): string => (/^\d+p$/.test(word) ? `Up to ${word}` : word);
+        if (r.key === 'ceiling') (row.values ?? []).forEach((w, i) => expect(w, String(r.key)).toMatch(new RegExp(`^${capWords(r.values![i]!.word)} \\(drawing \\d+ x \\d+\\)$`)));
         else if (r.key !== 'preset') expect(row.values, String(r.key)).toEqual(r.values!.map((v) => v.word));
       }
     } finally { o.dispose(); }
@@ -142,7 +150,7 @@ describe('VS-2: the launcher, the overlay and the native screen draw from VIDEO_
       videoSettingsKeeperV2().set({ preset: 'custom' });
       const a = { options: o } as unknown as Adapters;
       const over = (round: boolean) => ({ mode: 'overlay', page: { roundRunning: () => round, gameHolds: () => false, gamePage: () => true } }) as unknown as ConsoleState;
-      const rowsOver = (round: boolean) => optCategories(over(round), a).find((c) => c.id === 'display')!.rows.filter((r) => schemaIds().has(r.id));
+      const rowsOver = (round: boolean) => optCategories(over(round), a).filter((c) => c.id === 'video' || c.id === 'hud').flatMap((c) => c.rows).filter((r) => schemaIds().has(r.id));
       const locked = (round: boolean) => rowsOver(round).filter((r) => r.locked !== undefined).map((r) => r.id);
       expect(locked(true)).toEqual(VIDEO_SCHEMA.filter((r) => r.apply === 'nextMatch').map((r) => VIDEO_ROW_IDS[r.key]));
       expect(OVERLAY_LOCK_WORDS.nextMatch).toContain(GRAPHICS_BACKEND_APPLY_NOTE);
@@ -285,7 +293,7 @@ describe('WM-5a: the Lite preset', () => {
     const effect = VIDEO_SCHEMA.find((r) => r.key === 'preset')!.effect;
     // Ruling B (the controller, ~05:50Z, until the owner answers): Lite keeps laying PS2 pixels where no Sharpness is saved,
     // and the row says so, in the page's new names, at the moment Lite is chosen.
-    expect(effect).toMatch(/Lite: For consoles and low-power devices: 720p at 75 %, at most 30 frames a second, no shadows, antialias off\. Lite also draws PS2 pixels unless you choose a Sharpness\./);
+    expect(effect).toMatch(/Lite: For consoles and low-power devices: 720p at 75 %, at most 30 frames a second, no character shadow, antialias off\. Lite also draws PS2 pixels unless you choose a Sharpness\./);
     expect(effect).not.toMatch(/Low power/);
   });
 });

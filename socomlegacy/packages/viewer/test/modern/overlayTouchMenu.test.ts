@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { MENU_BELOW_BAR_CLASS, mountOverlay, TOUCH_MENU_BAR_GAP_ADAPTATION, type Overlay } from '../../src/modern/overlay/index';
 import { overlayAdapters } from '../../src/console/adapters';
 import { fakeLauncher, fakeSession } from './lobbies/fixtures';
+import { decodeLayout, MOBILE_LAYOUT_KEY, readMobileLayout, saveMobileLayout } from '../../src/mobileLayout';
 
 /**
  * The touch Menu button against the page's `#site-links` bar (the merge controller's B61 re-read; the forge / front-end
@@ -29,6 +30,7 @@ const rect = (x: number, y: number, w: number, h: number): DOMRect =>
   ({ x, y, left: x, top: y, width: w, height: h, right: x + w, bottom: y + h, toJSON: () => ({}) }) as DOMRect;
 
 beforeEach(() => {
+  localStorage.clear();
   vi.stubGlobal('fetch', offline);
   vi.stubGlobal('AudioContext', vi.fn());
   vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('coarse'), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
@@ -37,7 +39,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
 });
 afterEach(() => {
-  overlay?.dispose(); overlay = null;
+  overlay?.dispose(); overlay = null; localStorage.clear();
   vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.innerHTML = '';
 });
 
@@ -121,11 +123,11 @@ describe('the touch Menu button keeps clear of the page\'s #site-links bar', () 
     expect(document.querySelector('.mu-touch-menu')).toBeNull();
   });
 
-  it('a touch page without the bar adds no resize listener and no observer: the closed overlay stays inert (review F4)', () => {
+  it('a touch page without a bar watches layout resizing without creating a bar observer', () => {
     layout(null, rect(310, 8, 56, 44));
     const on = vi.spyOn(window, 'addEventListener');
     mount();
-    expect(on.mock.calls.filter(([type]) => type === 'resize')).toEqual([]);
+    expect(on.mock.calls.filter(([type]) => type === 'resize')).toHaveLength(1);
     expect(observers).toEqual([]);
   });
 
@@ -289,5 +291,41 @@ describe('the touch Menu button keeps clear of a page\'s marked top bar', () => 
   it('the forge marks its toolbar', () => {
     const page = readFileSync(resolve(fileURLToPath(import.meta.url), '../../../src/forge/page.ts'), 'utf-8');
     expect(page).toMatch(/const top = el\(doc, 'header', 'fx-top'\);\s*\n\s*top\.setAttribute\('data-mu-top-bar', ''\);/);
+  });
+});
+
+describe('saved touch Menu placement', () => {
+  beforeEach(() => {
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800);
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600);
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(800);
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(600);
+    layout(null, rect(310, 8, 56, 44));
+  });
+  it('applies a saved Menu position on mount and follows Save and Reset without remounting', () => {
+    saveMobileLayout(decodeLayout(JSON.stringify({ version: 1, landscape: { 'touch-menu': { x: 0.5, y: 0.25 } } })));
+    const menu = mount();
+    expect(menu.id).toBe('touch-menu');
+    expect(menu.style.left).toBe('372px');
+    expect(menu.style.top).toBe('185px');
+    const next = readMobileLayout();
+    next.landscape['touch-menu'] = { x: 1, y: 1 };
+    saveMobileLayout(next);
+    expect(menu.style.left).toBe('736px');
+    expect(menu.style.top).toBe('548px');
+    saveMobileLayout(decodeLayout(null));
+    expect(menu.style.left).toBe('');
+    expect(menu.style.top).toBe('');
+  });
+  it("reads another frame's save through storage and switches orientations on resize", () => {
+    const menu = mount();
+    localStorage.setItem(MOBILE_LAYOUT_KEY, JSON.stringify({ version: 1, landscape: { 'touch-menu': { x: 0, y: 0 } }, portrait: { 'touch-menu': { x: 1, y: 1 } } }));
+    window.dispatchEvent(new StorageEvent('storage', { key: MOBILE_LAYOUT_KEY }));
+    expect(menu.style.left).toBe('8px');
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(600);
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(800);
+    window.dispatchEvent(new Event('resize'));
+    expect(menu.style.left).toBe('736px');
+    expect(menu.style.top).toBe('548px');
   });
 });

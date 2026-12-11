@@ -2,6 +2,7 @@ import type { ClientEvent, ServerEvent, Team } from './net/protocol';
 import type { Play } from './play';
 import type { VictoryData } from './victoryData';
 import type { WalkMode } from './walk';
+import { reloadMoving } from './reloadClip';
 
 /**
  * Research 303: the VICTORY DANCE -- the contextual action (action 0x15, the mask's 0x200000: `FUN_0021ded0`
@@ -80,7 +81,7 @@ export interface VictoryPageDeps {
   /** The map on screen: its dances (`LoadedMap.victory`, `./victoryData`). */
   map(): { victory?: VictoryData } | null;
   play: Pick<Play, 'startVictory' | 'stopVictory' | 'resetVictory' | 'victoryActive' | 'victoryState'>;
-  walk: Pick<WalkMode, 'syncVictoryMotion' | 'stopVictoryMotionAfter' | 'victoryMotionActive' | 'isDead' | 'mode'>;
+  walk: Pick<WalkMode, 'syncVictoryMotion' | 'stopVictoryMotionAfter' | 'victoryMotionActive' | 'isDead' | 'mode'> & Partial<Pick<WalkMode, 'snapshot' | 'reloadDance'>>;
   /** The trigger let go and a held grenade cancelled (no throw) as the dance takes the body (NoFire). */
   release(): void;
 }
@@ -138,10 +139,18 @@ export class VictoryPage {
    */
   reloaded(): void {
     const c = this.d.client();
-    if (this.pending && c) this.reloads.push(c.lastSeq());
+    // R39: a reload kept while the request is in flight is decided by the replay at its own command (`WalkMode`
+    // `stopDanceAt`); one taken while a run under the dance waits for its tick, in that run (`WalkMode.reloadDance`) --
+    // the page's mover is not yet the dance's in either, so nothing is decided on it now.
+    if (this.pending && c) { this.reloads.push(c.lastSeq()); return; }
+    if (c && this.d.walk.reloadDance?.(c.lastSeq())) return;
+    // LATER 1773 (R28): only a still body's reload pops to the base (`room.ts`: `stopVictory` only if `!reloadMoving(v)`,
+    // CZSealBody::Reload's still test, r0001 `FUN_005a82e0` D:L462925-462926, r0004 `FUN_005ae000` D4:L503998-503999):
+    // a dance whose root moves the body (the rodeo's) plays on under the reload, on the page as on the room.
+    const s = this.d.walk.snapshot?.() ?? null;                  // none (a walk without the mover's snapshot): still
+    if (s && reloadMoving(s.vx, s.vy, s.vz)) return;
     this.d.play.stopVictory();
-    // A run under the dance waiting for its tick lays this stop after the command past the reload's, where the room
-    // decides it; a dance playing stops now, as before.
+    // The dance playing on the page's mover, the body still: it stops now, as before.
     this.d.walk.stopVictoryMotionAfter(c ? c.lastSeq() + 1 : 0);
   }
 

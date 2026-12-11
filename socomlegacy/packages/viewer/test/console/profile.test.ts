@@ -401,17 +401,18 @@ describe('the Service record screen', () => {
     const stage = document.querySelector('#stage')!;
     expect(text('#stage [data-rank]')).toBe('ADMIRAL');
     expect(stage.querySelector<HTMLElement>('[data-rank]')!.dataset['mark']).toBe('medal');
-    // LR-4: a record line is an LR-1 row (its label, then its value or its line), marked `data-record` as the item was.
-    const rows = [...stage.querySelectorAll('.cx-rlist [data-record]')].map((li) => [li.querySelector('.cx-r__label')?.textContent ?? '', li.querySelector('.cx-r__value, .cx-r__hint')?.textContent ?? '']);
+    // LUI-14: the name and the clan on the card; the lines a Browse row each (its name, then its figure or its line).
+    expect(text('#stage .cx-browse__card h2')).toBe('Hawk');
+    const rows = [...stage.querySelectorAll('.cx-browse__list .cx-browse__row')].map((li) => [li.querySelector('.cx-tv-name')?.textContent ?? '', (li.querySelector('.cx-browse__fig .cx-tv-fig') ?? li.querySelector('.cx-tv-sub'))?.textContent ?? '']);
     expect(rows).toEqual([
-      ['Name', 'Hawk'], ['Clan', 'Delta'], ['Friends', '3'], ['Ignored', '1'], ['Ladder', 'Posted'],
-      ['LADDER POSITION:', '12'], ['<b>SCORE:</b>', '<img src=x onerror=1>'], ['MP2', 'SEAL Set · Terrorist Not set'],
+      ['LADDER POSITION:', '12'], ['<b>SCORE:</b>', '<img src=x onerror=1>'], ['Friends', '3'], ['Ignored', '1'], ['Ladder', 'Posted'],
+      ['Frostfire', 'SEAL Set · Terrorist Not set'],
     ]);
-    expect(stage.querySelector('.cx-rlist img:not([data-medal-picture]), .cx-rlist b')).toBeNull();
+    expect(stage.querySelector('.cx-browse img:not([data-medal-picture]), .cx-browse b')).toBeNull();
     expect(cross(b)).toBeUndefined();                               // read only
     expect(prompts(b.ctl.S, b.a).find((x) => x.k === 'square')?.label).toBe('Refresh');
     b.ctl.press('down');
-    expect(focusedTitle()).toBe('Clan');
+    expect(text('#stage .cx-browse__list .is-focused .cx-tv-name')).toBe('<b>SCORE:</b>');
   });
 
   it('a refused read says so and Cross is Try again; signed out, its line and Sign in', async () => {
@@ -420,17 +421,17 @@ describe('the Service record screen', () => {
     await openRow(b, 'Service record');
     await flush();
     b.ctl.render();
-    expect(text('#stage .cx-rlist')).toContain('Server unavailable.');
+    expect(text('#stage .cx-browse')).toContain('Server unavailable.');
     expect(cross(b)).toBe('Try again');
     ok = true;
     b.ctl.press('cross');
     await flush();
     b.ctl.render();
-    expect(text('#stage .cx-rlist')).toContain('Delta');
+    expect(text('#stage .cx-browse')).toContain('Delta');
     expect(document.querySelector('#stage [data-rank]')).toBeNull();      // medal 0: no rank drawn
     b.s.go(null);
     b.ctl.render();
-    expect(text('#stage .cx-rlist')).toContain(PERSONA_WORDS.signedOutRecord);
+    expect(text('#stage .cx-browse')).toContain(PERSONA_WORDS.signedOutRecord);
     expect(cross(b)).toBe('Sign in');
   });
 });
@@ -490,7 +491,7 @@ describe('the locked lines (OT.R60: over every game page the card is the game\'s
       await flush();
       b.ctl.render();
       expect(b.ctl.S.screen).toBe('record');
-      expect(text('#stage .cx-rlist')).toContain('Delta');
+      expect(text('#stage .cx-browse')).toContain('Delta');
     });
   }
 

@@ -1,10 +1,12 @@
 import { onInstallClick } from '../pwa/install';
 import { PAD_REPEAT_ATTR, PAD_REPEAT_EVENT, REPEAT_DELAY, REPEAT_EVERY } from './padRepeat';
+import { NARROW_PX } from './fit';
 import type { ConsoleController } from './grammar';
 import { createMenuRumble, menuVibrationEnabled } from './menuRumble';
 import { FIELD_ID, NAME_ID, PASSWORD_ID, SEARCH_ID } from './render/overlay';
 import { roundRunning, type Button } from './state';
-import { isField, scrollsToward, WheelTabs, wheelTabsOpen, type ScrollBox } from './wheelTabs';
+import { hasScrollRegion, overLongList, WheelRoute, WheelTabs, wheelMainMenu, wheelPlace, wheelZone, type ScrollTree } from './wheelTabs';
+import { MenuWheelSteps, menuWheelOurs } from '../menuWheel';
 
 /**
  * The console launcher's inputs (the S2U Briefing design system's prototype: KEYMAP and its keydown handler, the
@@ -66,6 +68,13 @@ export const DEAD = 0.24;
 export { PAD_REPEAT_ATTR, PAD_REPEAT_EVENT, REPEAT_DELAY, REPEAT_EVERY };
 /** A trigger (or any analogue button) counts as pressed above this. */
 export const TRIGGER_PRESS = 0.6;
+/**
+ * LATER 284 (iii) (a browser adaptation, no original): `<html data-osk-hold>` holds the touch phone's hiding of the
+ * launcher's keyboard (`./console.css`) while the press that turned the mode from pad to pointer has not landed its click;
+ * with no click after the release it lets go after this bound (a tap's click follows its release within a frame or two).
+ */
+export const OSK_HOLD_ATTR = 'data-osk-hold';
+export const OSK_HOLD_MS_ADAPTATION = 600;
 
 /**
  * The held presses that repeat: the directions, and since CX-20 the L1 / R1 shoulders (CX.R12, the owner, 2026-10-12:
@@ -183,6 +192,10 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
     const onMark = b === 'cross' && (e.key === 'Enter' || e.key === ' ' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space')
       ? (e.target as Element | null)?.closest?.('.cx-legend .cx-mark') ?? null : null;
     if (onMark && !(S.src.open && onMark.getAttribute('data-mark') === 'disc')) return;
+    // R681 (the review of c8523cdb99, finding 4): Enter and Space on the focused privacy button are its own activation (its
+    // native click toggles the privacy view), as LR-27's marks -- never Cross on the agreement's row, which is Accept.
+    if (b === 'cross' && (e.key === 'Enter' || e.key === ' ' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space')
+      && (e.target as Element | null)?.closest?.('[data-act="ag-privacy"]')) return;
     e.preventDefault();
     S.input = 'pad';
     if (b === 'options' || map === MENU_KEYMAP) ctl.A.controls?.note?.('keyboard');   // START's press, or a menu key (LR-30): the keyboard seen
@@ -358,12 +371,16 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
     const fitViewport = (): void => {
       root.style.setProperty('--cx-vv-h', `${Math.round(vv.height)}px`);
       root.style.setProperty('--cx-vv-top', `${Math.round(vv.offsetTop)}px`);
+      // LATER 284 (i): and its left and width, so under a zoom (a pinch, or a focus zoom) the scrim stays inside the
+      // visible area sideways too -- it was the layout viewport's width, running off the visible right edge.
+      root.style.setProperty('--cx-vv-left', `${Math.round(vv.offsetLeft)}px`);
+      root.style.setProperty('--cx-vv-w', `${Math.round(vv.width)}px`);
       fieldInView();
     };
     on(vv, 'resize', fitViewport);
     on(vv, 'scroll', fitViewport);
     fitViewport();
-    off.push(() => { root.style.removeProperty('--cx-vv-h'); root.style.removeProperty('--cx-vv-top'); });
+    off.push(() => { for (const k of ['--cx-vv-h', '--cx-vv-top', '--cx-vv-left', '--cx-vv-w']) root.style.removeProperty(k); });
   }
   on(doc, 'focusin', () => { fieldInView(); });
   on(doc, 'focusin', (e) => {
@@ -376,9 +393,77 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
   });
 
   /* ---------- the pointer ---------- */
-  on(doc, 'pointerdown', () => {
-    if (S.input !== 'pointer') { S.input = 'pointer'; doc.documentElement.dataset.input = 'pointer'; }
+  // LATER 284 (iii) (a browser adaptation): on a touch phone the launcher's keyboard is hidden unless a pad is in use
+  // (`./console.css`), so the press that turns the mode from pad to pointer would hide it AT the press -- the dialog
+  // reflowed under the finger and the tap's click, hit-tested at the release, landed on the control above the field box
+  // (box osk284-2940b9060: the persona tile took it, the password never focused). The mode still turns at the press
+  // (LR.R19; LATER 1083 keeps that question for the owner); only the keyboard's hiding is held (`<html data-osk-hold>`)
+  // until that press's click has landed, a cancel ends it, or -- no click coming -- `OSK_HOLD_MS_ADAPTATION` after its
+  // release. Then the field the tap focused is kept in the dialog's view (`fieldInView`).
+  let oskHold: ReturnType<typeof setTimeout> | undefined;
+  const releaseOsk = (): void => {
+    if (oskHold !== undefined) { clearTimeout(oskHold); oskHold = undefined; }
+    if (!root.hasAttribute(OSK_HOLD_ATTR)) return;
+    root.removeAttribute(OSK_HOLD_ATTR);
+    fieldInView();
+  };
+  /**
+   * LUI-16 (the review of 8872231664): the shown hint a pointer pressed while the page was not the pointer's (its mode
+   * kept, above); the click that follows on that hint runs with `keyGesture` set, as a key press does (`onKey`): a click is
+   * a user activation, and the acts that need one (a file chooser, a new tab: grammar.ts `gesture()`) take it. Set only by
+   * a real pointer press here; the pad never dispatches one, and the pad path never reads it. Gone at the next press, at
+   * its click, at a cancel, at dispose, and `OSK_HOLD_MS_ADAPTATION` after its release (a tap click comes a frame or two
+   * after its release, as the on-screen keyboard hold below says; the same bound).
+   */
+  let hintPress: HTMLElement | null = null;
+  let hintPressEnd: ReturnType<typeof setTimeout> | undefined;
+  on(doc, 'pointerup', () => {
+    if (!hintPress) return;
+    if (hintPressEnd !== undefined) clearTimeout(hintPressEnd);
+    hintPressEnd = setTimeout(() => { hintPress = null; hintPressEnd = undefined; }, OSK_HOLD_MS_ADAPTATION);
+  });
+  /** Forgets the pressed hint and its release timer (a new press, a cancel, its click). */
+  const forgetHint = (): void => { if (hintPressEnd !== undefined) clearTimeout(hintPressEnd); hintPressEnd = undefined; hintPress = null; };
+  on(doc, 'pointercancel', forgetHint);
+  off.push(() => { if (hintPressEnd !== undefined) clearTimeout(hintPressEnd); hintPressEnd = undefined; hintPress = null; });
+  // A press while the hold is up (a second tap inside an earlier release's no-click bound) cancels that release's timer
+  // and keeps the hold, so the earlier timer cannot drop it under this press; this press's own click, cancel or
+  // no-click bound ends it (Codex cx-284delta).
+  on(doc, 'pointerdown', (e) => {
+    const turn = S.input !== 'pointer';
+    // LUI-16 (the box render at b030d8f860, 844x390): at the phone rule and the short landscape the hint bar is drawn for
+    // the pad only (../console.css `.cx-prompts`), so turning the page to the pointer at this press hid the hint under it
+    // and its click landed on nothing. A press on a shown hint keeps the mode; its click does what the button does, as
+    // the user gesture it is (`hintPress`, read by the click below).
+    forgetHint();                                            // an earlier release's timer never drops this press
+    hintPress = turn ? actOf(e.target, '.cx-prompts [data-act]') : null;
+    if (hintPress) return;
+    // LUI-20 (the real render of a827fbf1ba): a press on a hint with no act (the viewer world's own, drawn, not clickable)
+    // keeps the mode too -- and sets no `hintPress`: it is no button, so no user gesture
+    if (turn && actOf(e.target, '.cx-prompts .cx-prompt')) return;
+    if (!turn && !root.hasAttribute(OSK_HOLD_ATTR)) return;
+    if (turn) { S.input = 'pointer'; doc.documentElement.dataset.input = 'pointer'; }
+    if (oskHold !== undefined) { clearTimeout(oskHold); oskHold = undefined; }
+    root.setAttribute(OSK_HOLD_ATTR, '');
   }, true);
+  // LUI-20 (the real render of a827fbf1ba): a press on the hint bar off its buttons -- a hint with no act, its gaps --
+  // takes no focus: the browser's default would move it to the page, ending the replay world's focus with a click meant
+  // to do nothing. The act hints (buttons) keep their own press; the text of every hint stays drawn as it was.
+  on(doc, 'mousedown', (e) => { if (actOf(e.target, '.cx-prompts') && !actOf(e.target, '[data-act]')) e.preventDefault(); }, true);
+  on(doc, 'pointerup', () => {
+    if (!root.hasAttribute(OSK_HOLD_ATTR)) return;
+    if (oskHold !== undefined) clearTimeout(oskHold);
+    oskHold = setTimeout(releaseOsk, OSK_HOLD_MS_ADAPTATION);
+  }, true);
+  on(doc, 'pointercancel', releaseOsk, true);
+  // The click's target is fixed before it is dispatched; released after its handlers and its default action (a label's
+  // focus of its field) have run.
+  on(doc, 'click', () => {
+    if (!root.hasAttribute(OSK_HOLD_ATTR)) return;
+    if (oskHold !== undefined) clearTimeout(oskHold);
+    oskHold = setTimeout(releaseOsk, 0);
+  }, true);
+  off.push(() => { if (oskHold !== undefined) clearTimeout(oskHold); oskHold = undefined; root.removeAttribute(OSK_HOLD_ATTR); });
   // LR-38 (5) (the owner, 2026-10-29: "Sliders should work with tap"): a Settings slider's track takes the finger and the
   // mouse alike -- a press on it sets the value at that point, a move of the same pointer while it is down moves it (the
   // track captures the pointer, and `../console.css` gives it `touch-action: none`), the release or a cancel ends it; each
@@ -393,12 +478,13 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
   // makes has had its turn (the next task) -- so a later synthetic or assistive click is not taken for an old press's.
   let pressed = false;
   let pressEnd: ReturnType<typeof setTimeout> | undefined;
-  const SLIDER_TRACK = '[role="slider"][data-act="optrow"] .cx-r__track';
+  // OT.R177 (seat-merge's grant, slideTo's routing only): the Pressure controller setup's crouch / prone split drags too.
+  const SLIDER_TRACK = '[role="slider"][data-act="optrow"] .cx-r__track, .cx-pss__split[role="slider"] .cx-pss__split-track';
   const slideTo = (e: Event, track: HTMLElement): void => {
     const row = track.closest<HTMLElement>('[role="slider"][data-act="optrow"]');
-    if (!row) return;
     const r = track.getBoundingClientRect();
     const x = (e as MouseEvent).clientX;
+    if (!row) { if (track.closest('.cx-pss__split')) ctl.setupSlide(r.width > 0 ? (x - r.left) / r.width : 0); return; }
     ctl.optSlide(Number(row.dataset.i), r.width > 0 ? (x - r.left) / r.width : 0);
   };
   const pointerId = (e: Event): number => (e as PointerEvent).pointerId ?? 1;
@@ -440,7 +526,38 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
     const click = e as MouseEvent;
     onInstallClick({ isTrusted: click.isTrusted, target: click.target instanceof Element ? click.target : null });
   }, true);
+  // The launcher's mouse on every list (the owner's order: "roll in a broader mouse works for all ui through the menus"; a
+  // browser adaptation): the rows a hover focuses, every list's -- Server Information's, Mods', the Pressure controller
+  // setup's steps, Button mapping's slots and the Replays list's beside CX-51's (`hoverNow`, `./grammar`).
+  const HOVER_ROWS = '[data-act="item"],[data-act="discord"],[data-act="github"],[data-act="room"],[data-act="optrow"],[data-act="remaprow"],[data-act="remapslot"],[data-act="pssrow"],[data-act="loside"],[data-act="lorow"],[data-act="loedit"],[data-act="pfrow"],[data-act="pfedit"],[data-act="pfnew"],[data-act="pfrec"],[data-act="lbrow"],[data-act="lbgame"],[data-act="lbcustom"],[data-act="svrow"],[data-act="mdrow"],[data-act="replay"]';
+  // A list's row is its outermost row control: a control that is a row of its own may sit inside one (Button mapping's
+  // slots inside their row, `render/remap.ts`; Mods' switch inside its pack), and a release anywhere inside it is its.
+  const rowOf = (t: EventTarget | null): HTMLElement | null => {
+    let row = actOf(t, HOVER_ROWS);
+    for (let up = row?.parentElement ? actOf(row.parentElement, HOVER_ROWS) : null; up; up = up.parentElement ? actOf(up.parentElement, HOVER_ROWS) : null) row = up;
+    return row;
+  };
+  // The row a primary press began on -- its element, and its act and index for when a draw between press and release
+  // rebuilt the elements -- until its click has had its turn: read and cleared by the click below; a cancel or a release
+  // with no click clears it.
+  let rowPress: { el: HTMLElement; act: string; i: string } | null = null;
+  let rowPressEnd: ReturnType<typeof setTimeout> | undefined;
+  on(doc, 'pointerdown', (e) => {
+    if (rowPressEnd !== undefined) { clearTimeout(rowPressEnd); rowPressEnd = undefined; }
+    const row = ((e as MouseEvent).button ?? 0) === 0 ? rowOf(e.target) : null;
+    rowPress = row ? { el: row, act: row.dataset.act ?? '', i: row.dataset.i ?? '' } : null;
+  });
+  on(doc, 'pointerup', () => {
+    if (!rowPress) return;
+    if (rowPressEnd !== undefined) clearTimeout(rowPressEnd);
+    rowPressEnd = setTimeout(() => { rowPress = null; rowPressEnd = undefined; }, 0);
+  });
+  on(doc, 'pointercancel', () => { rowPress = null; if (rowPressEnd !== undefined) { clearTimeout(rowPressEnd); rowPressEnd = undefined; } });
+  off.push(() => { if (rowPressEnd !== undefined) clearTimeout(rowPressEnd); rowPressEnd = undefined; rowPress = null; });
   on(doc, 'click', (e) => {
+    // LUI-16: the pressed hint is read by this click alone (forgotten here whatever the click does; matched below).
+    const pressed = hintPress;
+    forgetHint();
     // A click on START is the mouse, on every build, the same as a controller for START. Noted before the verb, so that
     // click is the input that lets it through (a re-render here would drop the click). Any other click marks nothing
     // (the merge controller's call on #400, 2026-10-20): an invite address's auto-START waits for a START press.
@@ -451,17 +568,67 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
     // nothing, or on another control, which then does its own work -- closes it, as a menu closes; its icon (which
     // toggles it) and its own options are inside.
     if (S.src.open && !actOf(e.target, '.cx-srcmenu, .cx-srcbtn, .cx-mark[data-mark="disc"]')) ctl.closeSource();   // LR-37 (2): its close cue
+    // The row pressed is the row clicked (the owner's order above): where the draw between the press and its release
+    // moved the rows -- a focus drawn, the input mode turned at the press -- the release can find another row, or none.
+    // The pressed row then takes the focus, with a click's move cue (CX-51; at every width), and nothing is crossed. A
+    // release inside the pressed row's own element is that row's (a slot pressed, its row's label released: the row's
+    // Cross, as before); where the elements were rebuilt, the same act and index are. A click no press of a row began (a
+    // synthetic or assistive one, or a press on another control) is its own target's, as before.
+    const pressedRow = rowPress;
+    rowPress = null;
+    if (pressedRow) {
+      const inside = pressedRow.el.isConnected && e.target instanceof Node && pressedRow.el.contains(e.target);
+      const at = inside ? null : rowOf(e.target);
+      if (!inside && (!at || at.dataset.act !== pressedRow.act || (at.dataset.i ?? '') !== pressedRow.i)) {
+        e.preventDefault();
+        ctl.pressedRowFocus(pressedRow.act, Number(pressedRow.i));
+        if (notedPointer) ctl.render();
+        return;
+      }
+    }
     const el = actOf(e.target, '[data-act]');
     if (el?.dataset.act === 'accountmenu') {
       e.preventDefault(); ctl.toggleAccountMenu(); accountToggle()?.focus({ preventScroll: true }); return;
     }
     if (el?.dataset.act === 'profileitem' && S.accountOpen) closeAccount(true, true);   // LR-37 (2): the item's own act says its cue
     if (!el) { if (notedPointer) ctl.render(); return; }
-    if (ctl.pointer(el.dataset.act ?? '', el.dataset, el.classList.contains('is-action'))) e.stopPropagation();
+    // LUI-16 (the review of 8872231664): the click on the hint a pointer pressed (`hintPress`) is that press's user gesture.
+    const gesture = pressed !== null && el.closest('.cx-prompts') !== null
+      && el.dataset.act === pressed.dataset.act && el.dataset.b === pressed.dataset.b;
+    if (gesture) ctl.keyGesture = true;
+    try {
+      if (ctl.pointer(el.dataset.act ?? '', el.dataset, el.classList.contains('is-action'))) e.stopPropagation();
+    } finally { if (gesture) ctl.keyGesture = false; }
+  });
+  // The owner's ask of 2026-12-08 ("scroll should change back to scrolling the nested menus instead of going between menu
+  // options"; a browser adaptation). THE RULE: a hover moves the focus only when the POINTER ITSELF moved -- its client
+  // position differs from the last position at which a hover was honoured or a move was seen -- never when only the
+  // content under it moved. The wheel's native scroll slides the rows under a resting pointer, and the browser then
+  // updates the hover there: a mouseover (and, in Chromium, possibly a mousemove) at the SAME client position, in a frame
+  // whose order against the scroll event is the browser's (the box's wheelTabs.spec.ts:118 at 3ea12df84b: the focus went
+  // from row 3 to row 5). Was (3ea12df84b): the guard was keyed on a scroll event heard before the mouseover, so a hover
+  // update that came first was honoured. Now no scroll event is read: every event the hover path listens to (`mousemove`
+  // and `mouseover`) is compared by position, so the order does not matter, and a real move of a pixel hovers the row under
+  // it (the move's own target -- a pointer that moves inside the row that slid under it sends no mouseover). Until a
+  // move has been heard (`at` null: a synthetic mouseover, a test's), the hover is CX-51's as it was.
+  let at: { x: number; y: number } | null = null;
+  /** Whether the pointer stands where it last stood (a move seen, or a hover honoured): only the content moved. */
+  const pointerStill = (m: MouseEvent): boolean => at !== null && at.x === m.clientX && at.y === m.clientY;
+  on(doc, 'mousemove', (e) => {
+    const m = e as MouseEvent;
+    if (pointerStill(m)) return;                                       // the content moved under a still pointer
+    at = { x: m.clientX, y: m.clientY };
+    hoverAt(e.target);                                                 // a real move: the row under it, as its mouseover would
   });
   on(doc, 'mouseover', (e) => {
+    const m = e as MouseEvent;
+    if (pointerStill(m)) return;                                       // the content moved under a still pointer
+    if (at !== null) at = { x: m.clientX, y: m.clientY };              // honoured at a new position (moves heard)
+    hoverAt(e.target);
+  });
+  function hoverAt(target: EventTarget | null): void {
     if (S.input !== 'pointer') return;
-    const el = actOf(e.target, '[data-act="item"],[data-act="discord"],[data-act="github"],[data-act="room"],[data-act="optrow"],[data-act="remaprow"],[data-act="loside"],[data-act="lorow"],[data-act="loedit"],[data-act="pfrow"],[data-act="pfedit"],[data-act="pfnew"],[data-act="pfrec"],[data-act="lbrow"],[data-act="lbgame"],[data-act="lbcustom"]');
+    const el = actOf(target, HOVER_ROWS);
     // LR-24 (the box's matrix-4 at 97f5822e3, consoleRows.spec: a visible Home row never took its click): above the phone
     // rule the page's Home list slides by the focused row (LR.R22, the mockup's `itemShift`), so a hover that moved the
     // focus slid the row from under the pointer, the next row took the hover, and the list chased it. The mockup's rows
@@ -472,34 +639,66 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
     // click focuses and opens the row it lands on). LR-39 (LR.R32): the overlay's Home is the page's (`is-page`), so it takes
     // no hover either (it kept CX-51's under LR.R18).
     if (el && (el.dataset.act === 'item' || el.dataset.act === 'discord' || el.dataset.act === 'github') && el.closest('.cx-home.is-page')) return;
+    // LATER 2078 (probe 2 on a box, three runs alike): at the phone rule the stage is one scrolling column and the help
+    // panel under the list takes the focused row's words, so its height follows the focus (126 / 158 / 189 px measured).
+    // A hover that moved the focus changed that height, the scrolled stage re-clamped, the rows moved ~31 px under a
+    // pointer that had not moved, the next row took the hover, and the focus flipped between the two each frame; the
+    // press landed on whichever was there. As LR-24 / LR-28 for the Home list: where the new focus's draw moves the
+    // rows, the hover moves no focus -- at the phone rule no list takes it; a press focuses the row it lands on.
+    if (el && win.innerWidth <= NARROW_PX) return;
     if (el) ctl.hover(el.dataset.act ?? '', Number(el.dataset.i));
-  });
+  }
 
-  /* ---------- LATER 335: the wheel between Home's tabs (every build: the pointer's, not a game control) ---------- */
-  // Craig's ask (2026-10-22), a browser adaptation: one notch is one L1 / R1 press (`./wheelTabs`), entered here as the
-  // keymap enters one, so the grammar's shoulders do the rest -- the wrap, the move cue, the announcement (CX-20, CX.R12);
-  // the input mode stays the pointer's (not `padPress`). Only Home's crossbar with nothing open over it (`wheelTabsOpen`,
-  // the console's own state); a gesture that begins over a list that can still scroll that way, or over a field, is the
-  // page's to its end; a modified wheel (Ctrl's zoom) is never read. Not passive: only a wheel that is ours is prevented.
-  // The wheel is no held press: `REPEATS` never hears it.
+  /* ---------- the wheel: the main menu's two rows (every build: the pointer's, not a game control) ---------- */
+  // The owner's ask of 2026-12-08, a browser adaptation (the original has no mouse; OT.R28): "scroll should change back to
+  // scrolling the nested menus instead of going between menu options. scroll should only scroll menu items in the launched
+  // game or on the launchers main menu ... when the mouse is over the horizontal row, it should scroll between horizontal
+  // items. when the mouse is anywhere else (besides within a popup that has a scrollable region), it should scroll up and
+  // down between the menu items in the vertical row". It REPLACES R908 (2) (the owner's R764: on a settings list the wheel
+  // was the game menus' gate pressed as DOWN / UP, the native scroll prevented) and AMENDS LATER 335 (Craig's ask of
+  // 2026-10-22: a notch anywhere on Home was a tab). The launched game's own menus keep theirs (`../menuWheel`, unchanged).
+  // (a) Off the main menu -- Options and its tabs, Button mapping, every screen opened from Home, every dialog or layer,
+  //     the console over a game page -- nothing here reads the wheel: the browser scrolls what is under the pointer, no
+  //     selection moves, nothing is prevented.
+  // (b) On the main menu (`./wheelTabs` `wheelMainMenu`: Home, nothing open over it) the wheel moves the selection, and
+  // (c) the place under the pointer decides (`wheelPlace` -> `wheelZone`, held for the gesture by `WheelRoute`): over the
+  //     crossbar's row (`.cx-crossbar`) one notch is one L1 / R1 press (`WheelTabs`: one tab a notch, the rest of a spin
+  //     swallowed, a 300 ms cooldown -- LATER 335's pace, unchanged); anywhere else one step of the vertical list, a DOWN /
+  //     UP press at the game menus' pace (`MenuWheelSteps`: three notches a step, at most one an event, a fling dropped --
+  //     the owner's "3 notches for scroll", his one dial for a wheel moving a selection through menu items); inside a
+  //     popup that has a scrollable region (`hasScrollRegion`), or a field, nothing -- native. A popup with no scrollable
+  //     region is no exception (his words). Each press is entered as the keymap enters one, so the grammar does the rest --
+  //     the clamp at the ends (LP.R13, no wrap), the move cue, the announcement (CX-20, CX.R12) -- and the input mode stays
+  //     the pointer's (not `padPress`). A modified wheel (Ctrl's zoom; Meta, Alt, Shift) is never read. Not passive: only a
+  //     wheel that is ours is prevented. The wheel is no held press: `REPEATS` never hears it.
   const wheel = new WheelTabs();
-  const style = (el: ScrollBox): { overflowX: string; overflowY: string } => win.getComputedStyle(el as unknown as Element);
+  const column = new MenuWheelSteps();
+  const route = new WheelRoute();
+  const style = (el: ScrollTree): { overflowX: string; overflowY: string } => win.getComputedStyle(el as unknown as Element);
+  const popupScrolls = (popup: unknown): boolean => hasScrollRegion(popup as ScrollTree, style);
   const onWheel = (ev: Event): void => {
     const e = ev as WheelEvent;
-    if (!wheelTabsOpen(S, ctl)) { wheel.reset(); return; }
-    const r = wheel.step({
-      dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode, t: e.timeStamp,
-      modified: e.ctrlKey || e.metaKey || e.altKey || e.shiftKey,
-      native: (axis, sign) => isField(e.target) || scrollsToward(e.target as unknown as ScrollBox | null, axis, sign, style),
-    });
+    if (!wheelMainMenu(S, ctl)) { wheel.reset(); column.reset(); route.reset(); return; }   // (a): the page's own scroll
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;   // never read, and no gesture of ours touched
+    // LUI-2: over a long page list (`./wheelTabs` `overLongList`) the wheel is the list's own native scroll.
+    const zone = route.route(overLongList(e.target) ? 'native' : wheelZone(wheelPlace(e.target, popupScrolls)), e.timeStamp);
     // The gesture's idle gap runs from when this event is handled, in the events' own clock (a new event's `timeStamp`;
-    // `./wheelTabs` `handled`): on a slow page a spin's next notch is made only after this one is delivered and drawn.
-    // The page's own gesture too (a 'pass' over a list that can scroll; the fresh review's F1), so a slow spin over a list
-    // stays the list's to its end; never a modified wheel's, which `step` does not read.
-    const handled = (): void => { wheel.handled(doc.createEvent('Event').timeStamp); };
-    if (r === 'pass') { if (!(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)) handled(); return; }
+    // `./wheelTabs` `handled`): on a slow page a spin's next notch is made only after this one is delivered and drawn. The
+    // page's own gesture too (a popup's list), so a slow spin over it stays its own to its end (the fresh review's F1).
+    const handled = (): void => { const t = doc.createEvent('Event').timeStamp; route.handled(t); wheel.handled(t); };
+    if (zone === 'native') { handled(); return; }
+    if (zone === 'row') {
+      const r = wheel.step({ dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode, t: e.timeStamp, modified: false, native: () => false });
+      if (r === 'pass') { handled(); return; }                       // a delta of nothing, no gesture of ours
+      e.preventDefault();
+      if (r !== 'swallow') ctl.press(r === 'next' ? 'r1' : 'l1');
+      handled();
+      return;
+    }
+    if (!menuWheelOurs(e)) { handled(); return; }                    // a sideways tilt away from the crossbar: not the column's
     e.preventDefault();
-    if (r !== 'swallow') ctl.press(r === 'next' ? 'r1' : 'l1');
+    const step = column.take(e, Date.now());                          // the wall clock, as the game menus' (`../menuWheel`)
+    if (step !== 0) ctl.press(step > 0 ? 'down' : 'up');
     handled();
   };
   doc.addEventListener('wheel', onWheel, { passive: false });
@@ -527,6 +726,8 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
 
   /* ---------- the gamepad ---------- */
   const held: Held = {};
+  /** LUI-20 (B): who held the replay viewer's pad at the last frame's end (`ConsoleController.padOwner`; null elsewhere). */
+  let owner: string | null = null;
   let settling = opts.settle === true;
   let padsOK = true;
   let raf = 0;
@@ -556,22 +757,33 @@ export function attachInput(doc: Document, win: Window, ctl: ConsoleController, 
       // its first press is the press as before, each repeat one `PAD_REPEAT_EVENT` on that control, not a press
       const repeater = (doc.activeElement as Element | null)?.closest?.(`[${PAD_REPEAT_ATTR}]`) ?? null;
       const crossHeld = held['cross'] !== undefined;
+      // LUI-20 (B, the reviewers' fix-before-landing): the replay viewer's pad changes owner -- the world, the viewer's
+      // controls, the replay menu. Changed since the last frame (START held in `remapFrame` above, a click on the world or
+      // a hint): what was held across the change is spent before this frame reads its repeats, this frame's fresh presses
+      // counting. Changed by a press below (Circle handing the world back): the frame's later presses are dropped and every
+      // control held is spent (below), as a stand-down's. So a stick held through the hand-back never walks or seeks.
+      const ownerNow = (): string | null => ctl.padOwner?.() ?? null;
+      const atStart = ownerNow();
+      if (atStart !== owner) for (const h of Object.values(held)) h.spent = true;
+      let handed = false;
       const presses = padFrame(pads, held, now, sources, repeater ? ['cross'] : undefined);
       // B61 F3: attached again after a page dialog that read the pad itself (the touch layout editor's Circle), the
       // buttons held at the first frame are no press until let go (`settle`), as a stand-down's are.
       if (settling && pads.length > 0) { settling = false; for (const h of Object.values(held)) h.spent = true; }   // WM.R7's overlay open and B61 F3's re-attach: settled at the first frame that reads a pad
       else for (const b of presses) {
-        if (standDown || report || ctl.capturing()) break;       // a press that began a listen ends this frame's
+        if (standDown || report || ctl.capturing() || handed) break;   // a press that began a listen (or handed the pad over) ends this frame's
         rumble.pulse(sources[b]?.index, now);
         if (repeater && b === 'cross' && crossHeld) { repeater.dispatchEvent(new CustomEvent(PAD_REPEAT_EVENT)); continue; }
         ctl.padPress(b);
         if (!attached) return;                                   // a hand-over owns no later press, pulse or frame
+        if (ownerNow() !== atStart) handed = true;               // LUI-20 (B): this press handed the viewer's pad over
         rumble.sync(now);                                        // a menu action may itself turn vibration off
       }
       // A button held through a stand-down frame (a listen, the binding taken, the question asked) gives no repeat
       // until it is let go: the conflicting button held on would otherwise walk the Confirm off Cancel (the batch A
       // review's F2). Only a fresh press counts.
-      if (standDown || ctl.capturing()) for (const h of Object.values(held)) h.spent = true;
+      if (standDown || ctl.capturing() || handed) for (const h of Object.values(held)) h.spent = true;
+      owner = ownerNow();
     }
     raf = frame ? frame.request(poll) : win.requestAnimationFrame(poll);
   };

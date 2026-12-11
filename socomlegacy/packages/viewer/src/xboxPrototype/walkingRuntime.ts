@@ -29,6 +29,8 @@ import { BAKED_LOADOUT, typeLoadout, wireKit } from '../loadout';
 import type { WalkingSound } from './sound';
 import { bodyModel, type PrototypeHud, type SceneFrame } from './sceneFrame';
 import type { WalkingMap, BodyRig } from './runtimeAssets';
+import { boardTap } from './boardTap';
+import { walkingHostages } from './walkingHostages';
 import { walkingHud } from './walkingHud';
 import { aimPoint } from '../playerCamera';
 import { handReticleType } from '../reticle';
@@ -160,6 +162,7 @@ function mountWalking(canvas: HTMLCanvasElement, map: WalkingMap, play: PlayData
   // the canvas. The pad is read whenever the page is visible (`../main` polls every frame, no focus test); the keys and
   // the mouse stay the canvas's own.
   let padReads = false;
+  const board = boardTap();   // XBOX-BOARD-TAP: SELECT tapped or held (`./boardTap`)
   const canvasFocused = () => document.hasFocus() && document.activeElement === canvas;
   const enabled = () => (canvasFocused() || padReads) && !walk.isLocked() && !walk.isDead()
     && (!online || client?.state === 'open') && (!lobby || lobby.report().loaded) && !match?.screenUp() && !match?.ghost();
@@ -188,6 +191,9 @@ function mountWalking(canvas: HTMLCanvasElement, map: WalkingMap, play: PlayData
     // The shoulders take the slots the R2 inventory binds to them (L1, L2); without the menus, the two firearms.
     select(firearm) { if (menus) return menus.shoulder(firearm === 'rifle' ? 'l1' : 'l2'); grenades.putAway(); return combat.select(firearm); },
     stepZoom: how => combat.stepZoom(how), switchFireMode: () => grenades.equipped() ? undefined : combat.switchFireMode(),
+    // COD Modern's reload/use (OT.R210 (2), a browser adaptation): the use alone while the action picker offers one
+    // (`../matchMount`'s `acts.pick() !== null`); read on the paired press only, after this frame's `objectives.input`.
+    useOffered: () => objectives.report().context !== null,
   });
   const unbindCombat = bindPrototypeCombat(canvas, inputCombat, enabled); owned.push(unbindCombat);
   match = walkingMatch({ client: () => client, walk, fly, hud, ownCorpseExpired: () => localPlay.ownCorpseExpired(),
@@ -208,7 +214,10 @@ function mountWalking(canvas: HTMLCanvasElement, map: WalkingMap, play: PlayData
   };
   // observeCommands must wrap setNetTap before NetClient installs the actual
   // sender. Bomb prediction then reads the same filtered ActionHeld commands.
-  const objectives = walkingObjectives({ walk, world, hands: hands.pose, pistol: () => combat.state().weapon === 1,
+  // XBOX-HOSTAGES: the orders and the compass marks (`./walkingHostages`), before the action lane that offers them.
+  const escortees = walkingHostages({ map, walk, client: () => client, targets: remotes.targets });
+  owned.push(() => escortees.dispose());
+  const objectives = walkingObjectives({ walk, world, hostages: escortees.page, hands: hands.pose, pistol: () => combat.state().weapon === 1,
     clips: play, client: () => client, enabled, respawnInputActive: () => match?.respawnInputActive() ?? false,
     sound: () => sound, hud, setGearVisible, teamOf: id => id === client?.id ? client.team : teams.get(id) ?? null,
     bodyAt: id => id === (client?.id ?? 0) ? walk.drawnFeet() : frame.others.find(actor => actor.id === id)?.position ?? null });
@@ -325,6 +334,7 @@ function mountWalking(canvas: HTMLCanvasElement, map: WalkingMap, play: PlayData
       combat.event(event);
       if (event.type === 'kill' && event.victim === client?.id) hands.pose.cut();
       remotes.event(event);
+      escortees.event(event);
       grenades.event(event);
       talk?.event(event);
       if (event.type === 'score') { scoreRows = event.rows; spectatorCount = event.spectators.length; }
@@ -421,7 +431,7 @@ function mountWalking(canvas: HTMLCanvasElement, map: WalkingMap, play: PlayData
       others: frame.others.map(actor => ({ id: actor.id, feet: [...actor.position], neck: remotes.targets.node(actor.id, 'neck'), muzzle: remotes.muzzle(actor.id) })), hud: panel?.report(), reticle: frame.reticle,
       aim: aim ? { eye: [...aim.eye], far: [...aim.far] } : null,
       view: { yaw: fly.pose().yaw, pitch: fly.pose().pitch },
-      combat: { ...combat.report(), enemiesIdentified: perception.count() }, remote: remotes.report(), match: match?.report(),
+      combat: { ...combat.report(), enemiesIdentified: perception.count() }, remote: remotes.report(), escortees: escortees.report(), match: match?.report(),
       hands: hands.pose.stats(), objectives: objectives.report(), effects: effects?.stats() ?? null, grenades: grenades.report(), menus: menus?.report() ?? null, talk: talk?.report() ?? null, cost: { ...cost, laps: { ...cost.laps } },
       world: { ...worldReport, actionOwner: 'objectives',
         unsupported: worldReport.unsupported.filter(item => item !== 'equipment and objective actions') } }; },
@@ -446,6 +456,7 @@ function mountWalking(canvas: HTMLCanvasElement, map: WalkingMap, play: PlayData
       // The START menu, then the R2 inventory, before the game's lanes (`../matchMount`'s order): `input` is what they leave the game.
       const menu = menus ? menus.pad(padButtonsDown(controller), polled, before, dt, real, talk ? (held, lanes) => talk!.pad(held, lanes, active) : undefined) : null;
       const input = menu ? menu.input : polled;
+      board.step(input.scoreboard, beforeGame.scoreboard, now, !!menus?.startMenu.isOpen());
       match?.input(input, !active);
       fly.setStick(input.moveX, input.moveY); fly.setLook(input.lookX, input.lookY);
       // Without the menus (no HUD): R2 steps to the kit's next item a press (`./walkingGrenades` `cycle`).
@@ -477,7 +488,7 @@ function mountWalking(canvas: HTMLCanvasElement, map: WalkingMap, play: PlayData
       triggerOwner.handOver(enabled() && walk.mode() === 'walk' && !walk.isDead());
       combat.fireFrame(dt); lap('fire');
       if (own) {
-        panel?.equipment(grenades.box()); panel?.combat(combat.state()); panel?.frame(own, now, input.scoreboard);
+        panel?.equipment(grenades.box()); panel?.combat(combat.state()); panel?.frame(own, now, board.shown());
         const { record, mode } = combat.selected(), accuracy = combat.accuracy, zoom = combat.zoom;
         const aim = walk.aim(); fly.camera.updateMatrixWorld();
         const projected = aim ? aimPoint(fly.camera, aim) : [0.5, 0.5], shift = fly.screenShift();
@@ -489,11 +500,12 @@ function mountWalking(canvas: HTMLCanvasElement, map: WalkingMap, play: PlayData
         const reticleMode = zoom.binoculars() ? 'binoculars' : zoom.view() === 'scope' ? 'scope' : 'reticle';
         frame.reticle = { ...accuracy.reticle(zoom.state()), set, aim: [projected[0]! - shift[0], projected[1]! - shift[1]],
           mode: reticleMode, night: zoom.view() === 'nightvision', scopeBitmaps: scopeBitmaps(record.id),
-          visible: !!aim && !!panel?.visible() && !input.scoreboard && enabled() && (reticleMode !== 'reticle' || [0, 1, 2].includes(set)) };
+          visible: !!aim && !!panel?.visible() && !board.shown() && enabled() && (reticleMode !== 'reticle' || [0, 1, 2].includes(set)) };
       }
       hud?.setZoom(combat.zoom.hudZoom(), combat.zoom.binoculars()); lap('hud');
       perception.frame(dt); lap('perception');
       match?.frame(dt, now);
+      escortees.frame(); hud?.setHostageMarks(escortees.marks());   // `../matchMount`: the order offered afresh, then EXTRACTION's marks
       objectives.frame(); lap('match');
       { const t0 = performance.now(); grenades.frame(dt, real); cost.grenades += performance.now() - t0; }
       if (talk) { talk.setData(extras.soundData?.() ?? null); talk.frame(now); }
@@ -527,7 +539,9 @@ function mountWalking(canvas: HTMLCanvasElement, map: WalkingMap, play: PlayData
       offEvents?.(); offEvents = null; offHeld?.(); offHeld = null; offActionEnd(); offPlayEvent();
       unbindCombat(); combat.dispose(); match?.dispose(); heldSpawn = null;
       unbindObjectives(); objectives.dispose(); hands.dispose(); world.dispose();
-      talk?.dispose(); menus?.dispose(); grenades.dispose(); effects?.dispose(); frame.particles = undefined; frame.effectMeshes = undefined; frame.objects = undefined;
+      // WEAPON EXCHANGE too (`owned` runs only on a failed mount): its window listener would hold this runtime -- the
+      // map, the HUD, the match's sound data -- past the match, one more finished match held at each map change.
+      talk?.dispose(); exchange?.dispose(); menus?.dispose(); grenades.dispose(); effects?.dispose(); frame.particles = undefined; frame.effectMeshes = undefined; frame.objects = undefined;
       canvas.removeEventListener('keydown', matchKey); canvas.removeEventListener('keyup', matchKey);
       localPlay.setBody(null, null); localPlay.setClips(null);
       window.removeEventListener('pagehide', leave, true); client?.close(); client = null; remotes.dispose(); perception.clear(); kits.clear(); sound = null;

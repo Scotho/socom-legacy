@@ -25,7 +25,10 @@ describe('the Inspector data', () => {
     expect(dom.fields.compareDocumentPosition(dom.data) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     showInspectorData(dom, [['name', 'Safety'], ['kind', '1 (EXTRACT_ZONE)']]);
     expect(dom.data.hidden).toBe(false);
-    expect([...dom.data.querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['name', 'kind']);
+    // PR #6: a key reads as words, the raw key its title (the Forge's owner (crispy, OT.R112), 2026-11-25: "every object's
+    // properties exposed, read as a person reads them"; inspectorPanel `propertyWords`).
+    expect([...dom.data.querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['Name', 'Kind']);
+    expect([...dom.data.querySelectorAll('dt')].map((d) => d.title)).toEqual(['name', 'kind']);
     expect([...dom.data.querySelectorAll('dd')].map((d) => d.textContent)).toEqual(['Safety', '1 (EXTRACT_ZONE)']);
     showInspectorData(dom, []);
     expect(dom.data.hidden).toBe(true);
@@ -40,7 +43,9 @@ describe('the Inspector data', () => {
       { label: 'Team', kind: 'select', value: 'A', options: [['A', 'SEAL'], ['B', 'Terrorist']], set: (v) => set.push(v) },
       { label: 'Locked', kind: 'check', value: false, set: (v) => set.push(v) },
     ]);
-    expect([...dom.data.querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['Name', 'Width', 'Team', 'Locked', 'id']);
+    // PR #6: the object's id first of all, in words (the Forge's owner (crispy, OT.R112), 2026-11-25: "for objects that
+    // have an id, move the id at the top"); the editors still above the other read-only rows.
+    expect([...dom.data.querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['Id', 'Name', 'Width', 'Team', 'Locked']);
     const [name, width, team, locked] = [...dom.data.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')];
     (width as HTMLInputElement).value = '240'; width!.dispatchEvent(new Event('change'));
     name!.value = 'Safety2'; name!.dispatchEvent(new Event('change'));

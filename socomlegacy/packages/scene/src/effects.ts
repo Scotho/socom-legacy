@@ -4,6 +4,7 @@ import type { DecalEntry } from './weapons';
 import type { ZAnimAnimation, ZAnimCommand } from './zanim';
 import { decodeObjectMotion, type ObjectMotion } from './effectMotion';
 import { decodeParticleSource, type ParticleSource } from './effectParticles';
+import { decodeSiScriptCommand, type SiSub } from './siScript';
 
 /**
  * The zAnim effect commands, decoded (socomlegacy/docs/research/89). A zAnim animation of `CZANIM.ZAR` (the `common` set) is
@@ -37,7 +38,7 @@ export const ZANIM_COMMAND_NAMES: readonly string[] = [
 export const ZCMD = {
   QUAD_ALIGN: 1, IF: 2, ELSEIF: 3, ELSE: 4, ENDIF: 5, RANGE_TEST: 9, RANDOM_WEIGHT: 10, FAIL: 11, LOOP: 14, WAIT: 15,
   OBJECT_ACTIVE_STATE: 17, OBJECT_TRANSLATE_STATE: 18, OBJECT_ROTATE_STATE: 19, OBJECT_MOTION: 21,
-  OBJECT_MOTION_FROM_TO: 22, SCROLL_MOTION: 24, OBJECT_OPACITY_FROM_TO: 25, PARTICLE_SOURCE: 27, SOUND: 30, LIGHT: 32, EXPRESSION: 43, CALL_ANIMATION: 45,
+  OBJECT_MOTION_FROM_TO: 22, SCROLL_MOTION: 24, OBJECT_OPACITY_FROM_TO: 25, OBJECT_MOTION_SI_SCRIPT: 26, PARTICLE_SOURCE: 27, SOUND: 30, LIGHT: 32, EXPRESSION: 43, CALL_ANIMATION: 45,
   STOP_SEQUENCE: 51, VALVE: 61, WHILE: 39, END_WHILE: 40, CALL_SEQUENCE: 50, STOP_ANIMATION: 46, PAUSE_ANIMATION: 47,
   INVALIDATE_ANIMATION: 49,
   MESSAGE: 55, DESTRUCTION_SOURCE: 29, FIRE_WEAPON: 57, OBJECT_MAKE_WORLDCHILD: 6, FOR_CHILDREN: 41, END_FOR_CHILDREN: 42,
@@ -47,6 +48,15 @@ export const ZCMD = {
    * past `ZANIM_COMMAND_NAMES`' end, whose list stops at 61.
    */
   EXECUTE_ACTION: 87,
+  /**
+   * `HUD_START_DEFUSE_TIMER` (ESCORT-TIMER-BAR; research 175 §4 item 3): `CMission::Init` registers the HUD's eleven
+   * commands -- `HUD_ON` ... `HUD_TRIGGER_MISSION_CAM`, this, `HUD_STOP_DEFUSE_TIMER`, `HUD_TRIGGER_POPUP`, `NVG_NOISE`,
+   * `START_IMAGE_RECORDER`, `STOP_IMAGE_RECORDER` -- after the player's (72-74) and the wind's, then `EXECUTE_ACTION` (87,
+   * the disc's), so it is set 0 command 81 (the decompilation's tree, `gamez/zfts/fts_mission.cpp` `CMission::Init`). Its
+   * 12 bytes: the COUNT_UP bit at +4, the seconds a float at +8 (`HUDStartDefuseTimerParse` 0x2AE5B0). The escort maps'
+   * SEALcheck runs it at its gate (`@s2u/match` `ESCORT_TIMER_BAR_READING`).
+   */
+  HUD_START_DEFUSE_TIMER: 81,
 } as const;
 
 /**
@@ -275,7 +285,8 @@ export type EffectOp =
    * volume: the f32 at +8 when flag 0x10 (u16 +4) is set, else 1.0 (`FUN_002659c0`, decomp 112363-112416, passed as the
    * play's volume 112460-112461; research 81 §12) -- `@s2u/sound`'s `ZANIM_SOUND_VOLUME`, the same command.
    * `newPlay`: whether it starts a placed voice -- flag 0x80 set and neither 0x400 nor 0x800 (`SOUND_NEW_PLAY`). With
-   * 0x80 clear it only retunes the voice already playing and starts none (112365-112390). With 0x400 / 0x800 it hands
+   * 0x80 clear it only re-places (flags 2 / 4 / 8) or retunes (0x10 / 0x20 / 0x40) the voice already in its name slot and
+   * starts none (112365-112409); `SOUND_STOP` and `SOUND_STOP_ON_EXIT` act on that slot too. With 0x400 / 0x800 it hands
    * the sound to `FUN_00348dc0` at priority 1 / 3 (112480-112486): the game's one-voice priority slot, which plays it
    * unplaced through the bank's +0x1c play (decomp 245406, 245416), a higher priority fading the voice there first
    * (245386-245398), a taken slot keeping it pending (245424-245444); the viewer does not model the slot and its runners drop those (`SOUND_PRIORITY_SLOT_READING`).
@@ -408,6 +419,12 @@ export type EffectOp =
    * (D:L488983-488989): an AI's does, a player's does not.
    */
   | { op: 'aiMove'; mode: number; node: number; dist: number; pos: Vec3; dir: Vec3; blocking: boolean; select: number }
+  /**
+   * CMD26-MOTION (research 237 s6; `./siScript`): `OBJECT_MOTION_SI_SCRIPT` (26; 8 + 60 x count bytes; tick `FUN_0025f050`
+   * D:L108529-108573) -- each sub-record's node flown along its SoftImage script's frames on the command's own clock, the
+   * command done when every script has run out. Was decoded as `other`.
+   */
+  | { op: 'siScript'; subs: SiSub[] }
   | { op: 'other'; cmd: number; name: string };
 
 export interface EffectSequence {
@@ -471,11 +488,27 @@ const SOUND_OFFSET = 0x4;
 export const SOUND_PRIORITY_SLOT_READING = 0x400 | 0x800;
 
 /**
- * Whether a `SOUND` command's flags start a placed voice (`FUN_002659c0`): 0x80 (112365; clear, the command retunes
- * the voice playing, if any, and starts none -- the one source-backed "starts none"), and neither priority-slot flag
+ * Whether a `SOUND` command's flags start a placed voice (`FUN_002659c0`): 0x80 (112365; clear, the command re-places
+ * or retunes the voice playing, if any, and starts none -- the one source-backed "starts none"), and neither priority-slot flag
  * (112460; `SOUND_PRIORITY_SLOT_READING`: the game plays those in its slot, the viewer drops them).
  */
 export const SOUND_NEW_PLAY = (flags: number): boolean => (flags & 0x80) !== 0 && (flags & SOUND_PRIORITY_SLOT_READING) === 0;
+
+/**
+ * `SOUND`'s flag 0x100: the voice in the command's name slot (`FUN_0026e7c0` D:L117649-117695) is stopped, after the
+ * command's own start or re-place -- at once (`FUN_00347610`, `FUN_00347810`) when the slot's fade (+4) is not above 0,
+ * faded over it otherwise, and the slot's voice word zeroed (`FUN_002659c0` D:L112489-112509; r0004 `FUN_00266530`
+ * D4:L118927-118947, the same text). MP81's `sound_hook_N` stops `~CRANE` with it (0x0102; the crane-sound read s2).
+ */
+export const SOUND_STOP = 0x100;
+
+/**
+ * `SOUND`'s flag 0x200: the name slot's +2 set (`FUN_002659c0` D:L112360-112362; r0004 D4:L118798-118800), so the slot's
+ * voice is stopped when its animation ends (`FUN_0026fd20` D:L118430-118478). The menus' reading of the same flag, with
+ * the fade at +4, is `@s2u/ui` `STOP_ON_EXIT_FLAG_READING` (research 122, 186 s3.1); the world's held slots stop at
+ * once, as no scene `SOUND` on the disc this was read for carries a fade offset (+0x12; MP81's are 0).
+ */
+export const SOUND_STOP_ON_EXIT = 0x200;
 
 /**
  * A `VALVE` command's fields (61; registered by `FUN_00354470`, decomp 252347; tick 0x353d00 evaluates
@@ -624,6 +657,7 @@ export function decodeEffectOp(cmd: Pick<ZAnimCommand, 'set' | 'cmd' | 'bytes'>,
     case ZCMD.OBJECT_OPACITY_FROM_TO:
       return { op: 'opacity', node: c.i8(4), from: f32Short(c.f32(8)), to: f32Short(c.f32(0xc)), rate: f32Short(c.f32(0x10)), seconds: f32Short(c.f32(0x14)) };
     case ZCMD.OBJECT_MOTION: return { op: 'motion', motion: decodeObjectMotion(c, names) };
+    case ZCMD.OBJECT_MOTION_SI_SCRIPT: return { op: 'siScript', subs: decodeSiScriptCommand(cmd.bytes) };
     case ZCMD.PARTICLE_SOURCE: return { op: 'particles', source: decodeParticleSource(c, names) };
     case ZCMD.SOUND: {
       const flags = c.u16(4);

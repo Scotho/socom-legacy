@@ -61,9 +61,10 @@ describe('interpretPacket: the position form', () => {
  */
 describe('archivePositionForm: the form a model archive is drawn in', () => {
   it("names 'scale' for WEAP_MDL, FLIB_MDL and every turret library, bare or with the ZDB's path, any case", () => {
-    expect([...SCALE_FORM_ARCHIVES].sort()).toEqual(['FLIB', 'T30M', 'TLLM', 'TLMG', 'TLRM', 'TRMG', 'TURR', 'WEAP']);
+    expect([...SCALE_FORM_ARCHIVES].sort()).toEqual(['FLIB', 'T30M', 'T72Y', 'TCAM', 'TLLM', 'TLMG', 'TLRM', 'TRMG', 'TURR', 'WEAP']);
     for (const member of ['TURR_MDL.ZED', 'WEAP_MDL.ZED', 'FLIB_MDL.ZED', 'TLMG_MDL.ZED', 'TLRM_MDL.ZED', 'T30M_MDL.ZED',
-      'TRMG_MDL.ZED', 'TLLM_MDL.ZED', 'RUN\\COMMON\\TURR_MDL.ZED', 'RUN/MP/MP72/FLIB_MDL.ZED', 'turr_mdl.zed']) {
+      'TRMG_MDL.ZED', 'TLLM_MDL.ZED', 'RUN\\COMMON\\TURR_MDL.ZED', 'RUN/MP/MP72/FLIB_MDL.ZED', 'turr_mdl.zed',
+      'RUN\\COMMON\\T72Y_MDL.ZED', 'RUN\\COMMON\\TCAM_MDL.ZED']) {
       expect(archivePositionForm(member), member).toBe('scale');
     }
   });

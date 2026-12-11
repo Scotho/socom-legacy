@@ -226,6 +226,11 @@ export class TalkInput {
     if (!pad.has(team) && !released) this.pressAt = null;
     // A press made inside the timer is kept from the menu, whose reopen delay would drop it; it is run below.
     const menuPad = this.pressInLock ? new Set([...pad].filter((b) => b !== team)) : pad;
+    // The Fable delta's F1 (seat-build, filed 2026-11-30 ~01:45Z): a press kept through a close (`closeMenu`) and released inside the timer
+    // is spent -- r0004's HandleClosedPad runs only with the timer +0xdb4 out (D4:L90554), its release-opens branch
+    // (D4:L90616) inside that gate, and the next up frame re-arms (D4:L90545-90546) -- so the closed menu's pending press
+    // goes before the menu sees the release. A press made inside the timer keeps its own path (`pressInLock`, below).
+    if (released && now < this.lockUntil && !this.pressInLock && !wasOpen) this.menu.reset();
     this.menu.frame(now, menuPad, o.menuAllowed || o.talkAllowed);
     if (!o.menuAllowed && this.menu.isOpen()) this.menu.reset();   // the talk without the menu: a tap opens nothing
     if (wasOpen && !this.menu.isOpen()) this.lock(now, VOICE_TALK_LOCKOUT_READING.menuClose);
@@ -255,6 +260,58 @@ export class TalkInput {
     }
     if (released) { this.pressInLock = false; this.pressBlocked = false; }
   }
+
+  /**
+   * The command menu's close forced from outside -- the death edge (`FUN_001f7ff0`, r0004 D4:L61775) and the closes the
+   * page forces (`../matchTaunts` `reset`) -- run before the frame's input. r0004's close `FUN_002d1d20`,
+   * with the menu in state 5 (route A talking), clears the talk flag (`FUN_0032bc60` with 0, r0001's `FUN_0030e6e0`)
+   * and zeroes the hold counter `+0xdc8` and the press latch `+0xdcc` (D4:L181759-181763); r0001's `FUN_00235300` makes
+   * no talk-flag call. So the talk ends this frame, the close's 0.3 s timer runs (D:L83944-83946), and TeamCommand is
+   * ignored until let go: it talks again only with the latch `+0xdcc` set, which only a fully-up button sets, and its
+   * release opens no menu (r0004 `FUN_002359a0`; `../matchTaunts` `CLOSE_TALK_REARM_READING`).
+   * Route B is left talking (r0004's close does not touch it), and an idle or open menu gets the close's 0.3 s hold
+   * all the same (`../matchTaunts` `DEATH_CLOSE_IDLE_TIMER_READING`, R4P-318 fold (b)). [reading, spot-checked by
+   * atlas-parity (L138, 2026-11-29), pending review: R4P-318]
+   */
+  closeMenu(now: number, hold = true): void {
+    // R4P-318 fold (b) (atlas-parity's L138 read; reading, pending review): the close's 0.3 s hold runs in every state
+    // but 6 -- an idle or an open menu too, once (the open one closed here, so the frame's own close adds nothing).
+    // `hold: false` (a browser tool's close, `../matchTaunts` `reset`): no hold on an idle or open menu.
+    // Codex cx-318-voice: the close clears the hold counter +0xdc8 and the arm latch +0xdcc ONLY in state 5
+    // (D4:L181759-181763), so a closed menu's pending press -- TeamCommand held, not yet past 0.3 s -- is kept: it talks once
+    // the close's timer is out (HandleClosedPad D4:L90544-90546, D4:L90610-90613). Only an OPEN menu is closed here.
+    if (this.route !== 'teamCommand') {
+      if (this.menu.isOpen()) this.menu.reset();
+      if (hold) { this.lock(now, VOICE_TALK_LOCKOUT_READING.menuClose); this.heldCloses++; }
+      return;
+    }
+    const team = controllerTalkBinding(this.preset).teamCommand;
+    this.route = 'none';
+    this.lock(now, VOICE_TALK_LOCKOUT_READING.menuClose);
+    this.heldCloses++;
+    this.menu.reset();
+    this.ignored.add(team);
+    this.last.delete(team);
+    this.pressAt = null; this.pressInLock = false; this.pressBlocked = false; this.pressTalked = true;
+  }
+
+  /**
+   * R182 (a browser instrument, product track; changes nothing): the seconds left on the shared TeamCommand timer
+   * `+0xdb4` at `now`, 0 once it is out -- what a spec waits out before a tap (the original's forced closes stack it).
+   */
+  holdLeft(now: number): number {
+    return Math.max(0, this.lockUntil - now);
+  }
+
+  /**
+   * R185(a) (Codex cx-r182-delta2; a browser instrument, changes nothing): the forced closes that added the 0.3 s hold
+   * since this input was made -- counted at the close, so a spec bounds a recovery's closes by their NUMBER, which no
+   * elapsed time can hide (a remainder read late can).
+   */
+  forcedHeldCloses(): number {
+    return this.heldCloses;
+  }
+  private heldCloses = 0;
 
   /** `FUN_00236a50` with its third argument 0: set when the timer is out, else added. */
   private lock(now: number, seconds: number): void {

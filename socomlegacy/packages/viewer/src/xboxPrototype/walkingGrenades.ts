@@ -112,7 +112,7 @@ export function walkingGrenades(d: {
   /** The page's own throws; absent (a test of the others' alone), none can be asked. */
   own?: {
     play: Pick<Play, 'partPoint'> & Partial<Pick<Play, 'setItemRaise' | 'setRifleStowed' | 'weaponStats'>>;
-    walk: Pick<WalkMode, 'hold' | 'fireAim' | 'fireAllowed' | 'mode'> & Partial<Pick<WalkMode, 'launcherRaised' | 'launcherLowered' | 'launcherCleared' | 'onLauncherStickLower'>>; pose: ThrowPose;
+    walk: Pick<WalkMode, 'hold' | 'fireAim' | 'fireAllowed' | 'mode'> & Partial<Pick<WalkMode, 'placeRefused' | 'placeCanFireRefused' | 'launcherRaised' | 'launcherLowered' | 'launcherCleared' | 'onLauncherStickLower'>>; pose: ThrowPose;
     /** The firearm in the hand's name (the room hears it at the launcher's lower), the view back to first person, a launch's report. */
     firearmName?(): string; zoomOne?(): void; report?(name: string, at: [number, number, number]): void;
     client(): NetClient | null; loadout(): Loadout; pistol(): boolean; viewState(): number;
@@ -128,7 +128,8 @@ export function walkingGrenades(d: {
   const own = d.own ?? null;
   const core = new PlacedGrenades({ grid: d.grid, hullGrid: d.hull, snapshot: d.snapshot, view: d.view, listenerFeet: d.feet, dead: d.dead, online: () => true,
     ...(own ? { handPoint: (part: 'rhand' | 'lhand', p: V3) => own.play.partPoint(part, p), pistol: own.pistol, viewState: own.viewState,
-      aim: () => own.walk.fireAim(), fireAllowed: () => own.walk.fireAllowed() } : {}) },
+      aim: () => own.walk.fireAim(), fireAllowed: () => own.walk.fireAllowed(), placeRefused: () => own.walk.placeRefused?.() ?? null,
+      placeCanFireRefused: () => own.walk.placeCanFireRefused?.() ?? false } : {}) },
     name => byLower.get(name.toLowerCase()) ?? null);
   if (own) core.hand = own.hand;
   core.setRecords([...(d.table?.throwables?.values() ?? [])]);

@@ -105,6 +105,8 @@ from the escort scripts yet.
 |---|---|---|
 | `FOLLOW_RULES_READING` | reading | Numeric rules in §1–§2, re-read from the named functions and research 199's verified tables; independent source review PASS (HF-FOLLOW and combined review, 2026-10-17). |
 | `FOLLOW_SLOTS_READING` | reading | Formation 1 table in §1; independent source review PASS (HF-FOLLOW and combined review, 2026-10-17). |
+| `FOLLOW_FALLBACK_PULLBACK_READING` | reading, pending review | LATER 957: on the fallback arm (the leader's trail gives no usable cell) r0004 online pulls the target CELL back to the last acceptable cell on CAiMap::WalkLine from the leader's cell toward the goal point (0.2 of a cell a step; IsCommandCellUsable refuses classes 0 / 8 / 9 / 10, and a bit-0x20 cell only where an overlay on the list contains it -- r4 0x5952e0, r0001 `FUN_0058fa70` D:L450237-450275, CAiOverlay::Contains r4 0x515890 (the 957 review's F1: the port's bit 0x20 is also every body's actor stamp, which alone is usable); a first cell refused writes nothing; WalkLine itself adds a marker cell's offset to the start (`FUN_00537400` D:L403095-403105)); the point stands (r4 0x00594dd0 from r4 0x00602f34-0x00602f50; r0001's inline walk `FUN_0058f230` D:L450097-450108). Atlas-parity's read, 2026-11-29; `hostageFollowPullBack.test.ts`; not measured running. |
+| `FOLLOW_PULLBACK_REFUSED_CLASSES` | reading, pending review | LATER 957: the classes the pull-back's walk refuses, 0 / 8 / 9 / 10 (IsCommandCellUsable; the overlay bit 0x20 tested apart). |
 | `HOSTAGE_STEERING_READING` | reading; independently source-reviewed | Normal calm-alert heading cap, forward braking, command slew, lateral perturbation and point passage transcribed in §5; targeted unit tests, no runtime comparison. |
 | `HOSTAGE_AVOIDANCE_READING` | reading, independently source-reviewed | Persistent hull/AI obstacle records and traversable-cell recovery in section6; HF-SPECIAL lifecycle/reentry additions below are independently source-reviewed readings. Unit-transcribed, no original runtime comparison. |
 | `AI_HULL_READING` | reading, independently source-reviewed | Grounded AI centerline reach and retained-normal threshold, section9; synthetic hinge/wall/material tests. |
@@ -680,3 +682,23 @@ words), and the eight emitters -- `doggy_ruff1-3` on `dog1-3` (`~DIST_DOGS`), `c
 (`~WIND_CHIMES`), `ocean_waves1-2` on `ocean1-2` (`~WATER_LAPPING`) -- on placed nodes, every bed and emitter sound in
 `MP71_am.bnk` (`audio.test.ts`). Evidence: unit and dev-disc (the disc as `SOCOM_DISC`; MP71 is not a committed fixture
 until DF-2), no browser run, no capture.
+
+## 15. The leader's cell the follow tick reads (LEADER-CELL, 2026-11-25; reading, pending review)
+
+`FUN_005fb1c0` copies the leader's body +0xe8 to the follow state's +0xc0 (D:L508620; the +0x4e8..+0x4f0 copied just
+above it, D:L508615-508617, is a direction vector from `FUN_005fc970`, not a cell). +0xe8 is the field `FUN_005b7ba0`
+(the body's AI-map update) writes only when the raw cell's soil is navigable (D:L471318; the raw cell goes to +0xe4,
+D:L471283). So a follower reads its leader at his LAST NAVIGABLE cell. The port had located the leader's
+feet raw each tick and ended the tick when that found no cell, so a leader standing on a spot with no cell (off the AI
+map, mid-drop) froze his followers before the follow state machine and its 2.5 s retry (`FOLLOW_RULES_READING.retry`)
+ran. Built in `match/src/hostageFollow.ts` (`leaderLocation`), held by `match/test/hostageLeaderCell.test.ts`. Named
+differences: (a) the original keeps the field on the leader's body, updated every tick; that +0xe8 holds a cell from
+his spawn on is an INFERENCE (no first write found), not a read. The port keeps it per follower, refreshed only on that
+follower's ticks (stale after the leader moved unfollowed); BEFORE a follower's first navigable sighting the port reads
+the leader's RAW cell, a port-only stand-in; and a leader with no cell at all (off the AI map) before that first sighting
+still ends the tick, as before (the fresh delta review of a374410f02, 2026-11-27; LATER 1629 owes the raw-cell case a
+named test); (b) the original rewrites +0xe8 only when x/z changed or the forced bit +0x1061 is set
+(D:L471284-471286, D:L471309), the port on every navigable sighting (differs only for a same-x/z cell on another
+sub-map). The call site of `FUN_005b7ba0` for a player body is not read (no direct caller in the export). Found by the
+FISHHOOK-HOSTAGE-DROP read
+(agent-mail pilot/shots/fishhook-hostage-drop-read.md).

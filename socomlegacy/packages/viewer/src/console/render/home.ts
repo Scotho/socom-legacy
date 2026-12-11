@@ -93,7 +93,7 @@ function launchCheckHtml(s: ConsoleState, a: Adapters): string {
     [-1, { kind: 'header', label: '' }],
     [LAUNCH_DEPLOY_ROW, { kind: 'action', id: 'deploy', label: 'Deploy', hint: need ? DEPLOY_NEED_LINES[need] : room ? `Launch target: room ${room.name}` : 'Ready to deploy', tone: need ? 'muted' : 'primary' }],
     [LAUNCH_SKIP_ROW, { kind: 'toggle', id: 'skipmenu', label: SKIP_MENU_LABEL, hint: SKIP_MENU_HINT, on: skipMenuOn() }],   // SKIP-MENU (LR.R33): the panel's toggle kind, above Controller settings
-    [LAUNCH_PADSET_ROW, { kind: 'link', id: 'padsettings', label: 'Controller settings', hint: 'Settings › Launcher › Controller', icon: 'pad' }],   // LR-38 (4): the mockup's link row carries its destination's mark; LATER 294: its path is Launcher's
+    [LAUNCH_PADSET_ROW, { kind: 'link', id: 'padsettings', label: 'Controller settings', hint: 'Settings › Controller', icon: 'pad' }],   // LR-38 (4): the mockup's link row carries its destination's mark; LUI-5: the rail's Controller tab (was Launcher's, LATER 294)
   ];
   if (share) {
     // DSH-10 (DSH.R17): "Send Game Files", directly above "Request Game Files (XBOX)" -- enabled only on `sendState`
@@ -257,6 +257,40 @@ export function dropupPlacement(rowsAbove: number, options: number): 'is-above' 
  * still lifts (or lowers) at the draw that opens it; the cap bounds the list's border box (`../console.css`), so its
  * padding and border are inside it.
  */
+/**
+ * LUI-2 (the Settings rail; the box specs at 0b9de8241b: the Settings column, the seven rail tabs and then Theme, put its
+ * sixth item under the hint bar at 1280x720, where the page list -- moved by the focus alone, the mockup's
+ * `--cx-list-shift`, with no hover and no scroll -- gave a mouse or a finger no way to reach it): where a page Home list
+ * runs past the room above the legend, it is marked `data-long` and the room set as `--cx-list-room` on the root, and
+ * `../console.css` makes it a scroll box bounded `HOME_LIST_CLEAR` px above the legend, every row shown (the shift off),
+ * the pad's focused row kept in view by `./frame`'s keepInView as the other lists' are. A list that fits keeps the
+ * mockup's shift. Nothing is marked where nothing is laid out (jsdom). A browser adaptation: the launcher's look.
+ */
+export const HOME_LIST_CLEAR = 8;
+export function fitHomeList(doc: Document): void {
+  const root = doc.documentElement;
+  const list = doc.querySelector<HTMLElement>('#stage .cx-home.is-page .cx-home__body > .cx-list');
+  const body = list?.parentElement;
+  const legend = doc.getElementById('legend') ?? doc.querySelector<HTMLElement>('footer.cx-legend');
+  const l = legend?.getBoundingClientRect();
+  const b = body?.getBoundingClientRect();
+  const laid = !!l && !!b && (l.height > 0 || l.top > 0);
+  const room = laid ? Math.floor(l!.top - HOME_LIST_CLEAR - b!.top) : 0;
+  if (!list || !laid || room <= 0 || list.scrollHeight <= room) {
+    if (list?.hasAttribute('data-long')) list.removeAttribute('data-long');
+    if (root.style.getPropertyValue('--cx-list-room')) root.style.removeProperty('--cx-list-room');
+    return;
+  }
+  if (!list.hasAttribute('data-long')) list.setAttribute('data-long', '');
+  // The real render at f31f580234 (1920x1080: the last row seen ran 1px past the box foot): the room is floored to the
+  // last whole row inside it, measured from the list's first row (a whole room where no row ends inside it).
+  const rows = [...list.children] as HTMLElement[];
+  const first = rows[0]?.getBoundingClientRect().top ?? 0;
+  const whole = rows.map((r) => Math.ceil(r.getBoundingClientRect().bottom - first)).filter((h) => h > 0 && h <= room);
+  const fitted = whole.length > 0 ? Math.max(...whole) : room;
+  if (root.style.getPropertyValue('--cx-list-room') !== `${fitted}px`) root.style.setProperty('--cx-list-room', `${fitted}px`);
+}
+
 const dropupSeen = new WeakMap<Document, number>();
 /**
  * LR-20's fold (the box at 406d9e99f: the list's bottom at 612.2 against the legend's top at 608.3, 3.9px into it): the
@@ -267,11 +301,20 @@ const dropupSeen = new WeakMap<Document, number>();
  */
 export const DROPUP_CLEAR = 8;
 const dropupTrim = new WeakMap<Document, number>();
+/** LUI-2: the side the measured room chose last (true: above), while the list stays open. */
+const dropupSide = new WeakMap<Document, boolean>();
 const dropupWatched = new WeakSet<HTMLElement>();
 const dropupEdged = new WeakSet<HTMLElement>();
 /** The line the list must not pass: below, the legend's top less the clearance; above, the header's bottom plus it. */
 function dropupLimit(doc: Document, above: boolean): number {
-  if (above) return (doc.getElementById('header')?.getBoundingClientRect().bottom ?? 0) + DROPUP_CLEAR;
+  // LUI-2 (LR-15: an open list "never climbs over the header or the rail"; the real render at 0b9de8241b, 1280x720: with
+  // Theme under the rail tabs the upward list covered the category icons): above, the line is the lower of the header's
+  // bottom and the category row's (`.cx-crossbar`, drawn on Home), 8px clear.
+  if (above) {
+    const header = doc.getElementById('header')?.getBoundingClientRect().bottom ?? 0;
+    const rail = doc.querySelector<HTMLElement>('#stage .cx-crossbar')?.getBoundingClientRect().bottom ?? 0;
+    return Math.max(header, rail) + DROPUP_CLEAR;
+  }
   const legend = doc.getElementById('legend') ?? doc.querySelector<HTMLElement>('footer.cx-legend');
   const r = legend?.getBoundingClientRect();
   const top = r && (r.height > 0 || r.top > 0) ? r.top : (doc.defaultView?.innerHeight ?? 0);
@@ -287,19 +330,48 @@ function settleDropup(doc: Document, up: HTMLElement): void {
   dropupTrim.set(doc, (dropupTrim.get(doc) ?? 0) + over);
   fitDropup(doc);
 }
-export function fitDropup(doc: Document): void {
+/**
+ * LATER 2350 (the Settings rail, OT.R232): the press phase (`data-press-phase`) the theme list's fit last saw, by document
+ * (fitDropup runs more than once a draw, so the first run of a press's draw takes it). A browser adaptation.
+ */
+const dropupPress = new WeakMap<Document, string>();
+/**
+ * `refit` (LATER 2350 (1)): a re-fit with no draw (`../app` `refitLists`) keeps the open list's focused option in its new
+ * cap's view, by the step a press uses; a draw passes nothing.
+ */
+export function fitDropup(doc: Document, refit = false): void {
   const root = doc.documentElement;
+  // LATER 2350 (3): a new press (its phase not seen by the last fit) brings the focused option back into view even where
+  // it moves no option (an end's bump after a wheel's native scroll); a draw that is no press keeps the wheel's scroll.
+  const phase = root.dataset['pressPhase'];
+  const pressed = !!phase && dropupPress.get(doc) !== phase;
+  if (phase) dropupPress.set(doc, phase); else dropupPress.delete(doc);
   const up = doc.querySelector<HTMLElement>('#stage .cx-dropup');
   const legend = doc.getElementById('legend') ?? doc.querySelector<HTMLElement>('footer.cx-legend');
   if (!up || !legend) {
     if (root.style.getPropertyValue('--cx-dropup-max')) root.style.removeProperty('--cx-dropup-max');
     dropupSeen.delete(doc);
     dropupTrim.delete(doc);
+    dropupSide.delete(doc);
     return;
   }
   const gap = 0.375 * (parseFloat(root.style.fontSize) || 16);
   // The list sits a gap off its row (its margin) and keeps `DROPUP_CLEAR` to the header or the legend.
   const row = (up.closest('.cx-dropup-row') ?? up).getBoundingClientRect();
+  // LUI-2 (the Settings rail put seven tabs above Theme, so the count of rows above no longer says where the room is):
+  // where the row is laid out, the side is the measured room's -- below where the list's natural height fits (LR-15's
+  // choice), else above where it fits there, else the larger room; the count (`dropupPlacement`) only where nothing is
+  // measured. A browser adaptation: the launcher's look.
+  if (row.height > 0 || row.top > 0) {
+    const roomBelow = dropupLimit(doc, false) - (row.bottom + gap);
+    const roomAbove = row.top - gap - dropupLimit(doc, true);
+    const natural = up.scrollHeight + Math.max(0, up.offsetHeight - up.clientHeight);
+    const upward = natural <= roomBelow ? false : natural <= roomAbove ? true : roomAbove > roomBelow;
+    up.classList.toggle('is-above', upward);
+    up.classList.toggle('is-below', !upward);
+    if (dropupSide.has(doc) && dropupSide.get(doc) !== upward) dropupTrim.delete(doc);   // a trim measured on the other side does not carry over
+    dropupSide.set(doc, upward);
+  }
   const above = up.classList.contains('is-above');
   const room = above ? row.top - gap - dropupLimit(doc, true) : dropupLimit(doc, false) - (row.bottom + gap);
   const cap = `${Math.max(0, Math.floor(room) - Math.ceil(dropupTrim.get(doc) ?? 0))}px`;
@@ -310,7 +382,7 @@ export function fitDropup(doc: Document): void {
   markEdges(up);
   const f = up.querySelector<HTMLElement>('.cx-dropup__opt.is-focused');
   const k = f ? Number(f.dataset['i']) : -1;
-  if (f && dropupSeen.get(doc) !== k) {
+  if (f && (refit || pressed || dropupSeen.get(doc) !== k)) {
     const b = up.getBoundingClientRect();
     const r = f.getBoundingClientRect();
     if (r.top < b.top) up.scrollTop -= b.top - r.top;

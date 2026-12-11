@@ -39,14 +39,23 @@ export interface SessionSpec {
   readonly browser: BrowserChoice | null;
   /** VERSION.json's pageSha. */
   readonly pageSha: string;
+  /** EPH's --sticks for a live session (ephlive F1); PACK_STICKS when absent. */
+  readonly sticks?: 'xinput' | 'digital';
 }
+
+/**
+ * The pack's --sticks (ephlive review F1): digital. `xinput` binds PCSX2's sticks to XInput user 0 and stops the stick
+ * keys (tools/eph/run.ts), so on any other pad PCSX2's sticks go dead while the page moves; the pack does not know the
+ * tester's pad is XInput user 0, so it asks for the keys, which drive both clients whatever the pad.
+ */
+export const PACK_STICKS = 'digital' as const;
 
 /** The harness's arguments (after the node and the entry), as run.ts parseRunArgs reads them. */
 export function sessionArgs(s: SessionSpec): string[] {
   const slot = String(STATE_SLOTS[s.build]);
   if (s.kind === 'mark') return ['run', '--mark-state', slot, '--build', s.build, '--control', 'stdio'];
   return ['run', '--live', '--map', PACK_MAP, '--state', slot, '--build', s.build, '--base', s.siteUrl, '--chord', s.chord,
-    ...(s.chordSolo ? ['--chord-solo'] : []), '--pad-layout', s.layout, '--control', 'stdio'];
+    ...(s.chordSolo ? ['--chord-solo'] : []), '--pad-layout', s.layout, '--sticks', s.sticks ?? PACK_STICKS, '--control', 'stdio'];
 }
 
 /** The child's environment: the pack's (design 4, START HERE.cmd), over the GUI's own; PATH with pack/runtime first. */

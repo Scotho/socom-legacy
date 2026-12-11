@@ -1,16 +1,19 @@
-import { pressurePad, PRESSURE_PAD_ID, PRESSURE_PAD_INDEX, type PressureDiagnostics, type PressureLinkStatus } from './pressurePad';
+import { pressurePad, PRESSURE_PAD_ID, PRESSURE_PAD_INDEX, type PressureDiagnostics, type PressureHidMode, type PressureLinkStatus } from './pressurePad';
 import { pressureConnectAbsent, pressureConnectOffered } from './pressureDetect';
-import { ControllerInput, MENU_REQUIRED, buttonDown, padHasTouchpad, resolveConflict } from './controllerInput';
+import { ControllerInput, MENU_REQUIRED, boundKeys, buttonDown, padHasTouchpad, resolveConflict } from './controllerInput';
 import { readOverlayButton } from './modern/overlay/binding';
 import { controllerLabelFamily, isSteamFamily, steamButtonName } from './controllerLabels';
 import type { PadLike, PadSource } from './gamepad';
 import {
-  HOLD_TO_BIND_MS_ADAPTATION, STANDARD_AXIS_COUNT, STANDARD_BUTTON_COUNT, TEACH_STEPS, detectAxis, detectSource, sameSource,
-  settledTrigger, type PadLayout, type RawAxis, type RawSource,
+  HOLD_TO_BIND_MS_ADAPTATION, STANDARD_AXIS_COUNT, STANDARD_BUTTON_COUNT, TEACH_STEPS, detectAxis, detectSource, hatIndex, parseLayout,
+  sameSource, settledTrigger, type PadLayout, type RawAxis, type RawSource, type TeachStep,
 } from './padLayout';
 import { PAD_SELECTION_KEY } from './setupPad';
-import { PAD_BUTTON_NAMES, controllerStanceMode, defaultController, readPreference, savePreference } from './startupSettings';
-import { EMPTY_PAD_EXTRAS, parsePadExtras, type DropReason, type ExtraAction, type ExtraWarning } from './padExtras';
+import { PAD_BUTTON_NAMES, SETUP_KEY, controllerStanceMode, defaultController, padZones, readPreference, resetPadZones, savePreference, setPadZone, type PadStickSide } from './startupSettings';
+import {
+  bindHooks, EMPTY_PAD_BINDS, FEATURE_BINDS_KEY, featureRowRecord, KEY_READ_FEATURES, MODIFIER_CODES, PAGE_FEATURES, padBindsKeyCodes, parseFeatureBinds, sameThumb, sameTrigger,
+  triggerName, type FeatureBinds, type KeyTrigger, type PadButtonTrigger, type PadComboTrigger, type Trigger,
+} from './padExtras';
 
 /**
  * The pad-binding machine, with no DOM (CX-14 of `docs/plans/2026-10-11-console-launcher.md`; CX.R13, OT.R60): the
@@ -38,6 +41,79 @@ import { EMPTY_PAD_EXTRAS, parsePadExtras, type DropReason, type ExtraAction, ty
 export const LISTEN_MS = 12000;
 /** LATER 380: the teach pass ends when the pad has sent nothing this long (the way out; the port's own choice). */
 export const TEACH_IDLE_MS_ADAPTATION = 20000;
+/**
+ * LATER 2019 (R509 part B; product track, a browser adaptation, OT.R28): the teach pass is a one-time wizard -- a pad
+ * whose pass was skipped is kept "declined" under its own key, so the pass is offered once per pad. The key is the pad
+ * profile's identity (`./controllerInput`'s profile key, `s2u.startup.v1.pad.<id JSON>`: id, mapping, button and axis
+ * counts) under a prefix of its own, outside `.pad.` so no reader takes it for a profile; listed in `./pageStore`.
+ */
+export const TEACH_DECLINED_PREFIX = `${SETUP_KEY}.padTeachDeclined.`;
+export const teachDeclinedKey = (pad: Pick<PadLike, 'id' | 'mapping' | 'buttons' | 'axes'>): string =>
+  TEACH_DECLINED_PREFIX + JSON.stringify([pad.id, pad.mapping, pad.buttons.length, pad.axes.length]);
+/**
+ * The fresh review's SF-4 (a browser adaptation): what the pass and the draft keep for this page load where the store
+ * refused the write (blocked site data) -- read back after each write; held here only while the store does not hold it.
+ * The delta review's S1: at module scope, so it lives for the page load, not for one machine -- the console makes a new
+ * PadBinding each time Button mapping opens. Keyed per pad as the store is (`teachDeclinedKey`, `teachDraftKey`).
+ */
+const padVisit = new Map<string, string>();
+/** S1: the page load's visit store emptied (tests; a fresh page starts with none). */
+export function resetPadVisit(): void { padVisit.clear(); }
+
+/**
+ * LATER 2019 half 2 (R509 part B, the owner's "bind rows directly"; the main controller's R523; a browser adaptation,
+ * OT.R28): a declined pad's rows bind its RAW inputs directly, in any order, into a DRAFT -- a `PadLayout` as JSON, under
+ * the pad profile's identity beside the declined record (the same pattern, listed in `./pageStore`). It survives a
+ * reload and becomes the pad's layout only once the menus' eleven (`TEACH_STEPS`' required) are set, saved as the pass's
+ * end saves it (`saveLayout`), the draft then cleared (written empty). Never written into the profile half-made.
+ */
+export const TEACH_DRAFT_PREFIX = `${SETUP_KEY}.padTeachDraft.`;
+export const teachDraftKey = (pad: Pick<PadLike, 'id' | 'mapping' | 'buttons' | 'axes'>): string =>
+  TEACH_DRAFT_PREFIX + JSON.stringify([pad.id, pad.mapping, pad.buttons.length, pad.axes.length]);
+/** LATER 2019 half 2: the stick rows of a drafting pad listen by these ids, one per stick axis (`TEACH_STEPS`' axis steps). */
+export const STICK_BIND_BASE = 100;
+/**
+ * LATER 2019 half 2: the pass's step a drafting row sets -- an action's (0-15) the standard button its default binding
+ * sits on (`defaultController`), a stick row's its axis -- or undefined for any other listen.
+ */
+export function draftStepOf(action: number): TeachStep | undefined {
+  if (action >= STICK_BIND_BASE && action < STICK_BIND_BASE + STANDARD_AXIS_COUNT) return TEACH_STEPS.find((s) => s.kind === 'axis' && s.target === action - STICK_BIND_BASE);
+  if (!Number.isInteger(action) || action < 0 || action >= 16) return undefined;
+  const target = defaultController().bindings[action]!;
+  return TEACH_STEPS.find((s) => s.kind === 'button' && s.target === target);
+}
+/** LATER 2019 half 2: a drafting row's second slot (and Crouch, Prone) waits for the taught pad: said. */
+export const DRAFT_PRIMARY_ONLY_WORDS = 'Set this controller\'s buttons in the Primary column first: the rest opens once the menus\' buttons are set.';
+/**
+ * The fresh review's SF-3 (a browser adaptation): a controller button pressed in the listen of a page feature read by its
+ * own key listener (`./padExtras` `KEY_READ_FEATURES`: the scoreboard's hold, the chat openers, the damage report) -- refused,
+ * said, never stored; those rows take a keyboard key only.
+ */
+export const KEY_READ_PAD_REFUSED_WORDS = 'This one takes a key.';
+/**
+ * Codex's review of aa57ac6f9b, finding 1; the main controller's ruling R538 (1) (a browser adaptation): a slot holding a
+ * controller trigger, given the key a key-read row holds -- a swap would move the controller trigger into that row, which
+ * reads no pad (`./padExtras` `parseFeatureBinds`), so the swap is never offered: refused in these words, naming the row,
+ * the listen kept, both rows as they were.
+ */
+export const keyReadSwapRefusedWords = (row: string): string => `${row} takes a key, so it cannot swap with a controller button.`;
+const HAT_WORDS = ['up', 'up-right', 'right', 'down-right', 'down', 'down-left', 'left', 'up-left'] as const;
+/** LATER 2019 half 2: a raw input's words on a drafting row (the pad's own numbering, from 1). */
+export function rawInputWords(r: RawSource | RawAxis): string {
+  if ('button' in r) return `Button ${r.button + 1}`;
+  if ('invert' in r) return `Axis ${r.axis + 1}${r.invert ? ' (reversed)' : ''}`;
+  if ('hat' in r) return `Hat ${HAT_WORDS[hatIndex(r.to)] ?? ''}`.trim();
+  return `Axis ${r.axis + 1} ${r.to > r.from ? '+' : '-'}`;
+}
+const emptyLayout = (): PadLayout => ({ version: 1, buttons: Array.from({ length: STANDARD_BUTTON_COUNT }, () => null), axes: Array.from({ length: STANDARD_AXIS_COUNT }, () => null) });
+/** A step's entry in a layout (its source, or its stick axis), null while unset. */
+const entryOf = (l: PadLayout, s: TeachStep): RawSource | RawAxis | null => (s.kind === 'button' ? l.buttons[s.target] : l.axes[s.target]) ?? null;
+/** Every step the menus need (`TEACH_STEPS`' required) is set in `l`. */
+const requiredSet = (l: PadLayout): boolean => TEACH_STEPS.every((s) => !s.required || entryOf(l, s) !== null);
+/** Two captures are the same raw input: a stick axis and direction, or a source (`sameSource`). */
+const sameRaw = (a: RawSource | RawAxis, b: RawSource | RawAxis): boolean => ('invert' in a || 'invert' in b)
+  ? 'invert' in a && 'invert' in b && a.axis === b.axis && a.invert === b.invert
+  : sameSource(a as RawSource, b as RawSource);
 
 /** Where the device choice is read and written. */
 export interface PadBindingStore {
@@ -59,8 +135,13 @@ export interface PadBindingOptions {
 
 export type Resolution = 'swap' | 'replace' | 'cancel';
 
-/** The conflict's question: the button pressed for `action` already drives `occupied`; `refused` once a Replace was refused. */
-export interface BindingQuestion { action: number; physical: number; occupied: number; refused: string | null }
+/**
+ * The conflict's question: the button pressed for `action` already drives `occupied`; `refused` once a Replace was refused.
+ * BIND-COLUMN: a trigger another slot holds (a key, a second slot's button or combo, a page feature's) asks it too --
+ * `slot` the listened slot, `occupiedSlot` the other's, `swap` false where the old trigger cannot go there (a pad
+ * button into a primary that holds a key); `physical` is then `TRIGGER_TOKEN` unless the trigger is one pad button.
+ */
+export interface BindingQuestion { action: number; physical: number; occupied: number; refused: string | null; slot?: Slot; occupiedSlot?: Slot; swap?: boolean }
 
 /** Why a listen ended without a binding. `idle`: the host stopped it (a lost window, a new device, Restore, hidden). */
 export type BindingEnd = 'idle' | 'cancelled' | 'timeout' | 'disconnected';
@@ -78,8 +159,10 @@ export type BindingEvent =
   /** LATER 380: the teach pass's step `step` (`TEACH_STEPS`) waits for its input; `taught`: the layout saved. */
   | { kind: 'teach'; step: number }
   | { kind: 'taught' }
-  /** h59U9CLb: an extra bind added (`listenExtra`), one removed, or all cleared. */
-  | { kind: 'extra'; change: 'added' | 'removed' | 'cleared' };
+  /** LATER 2019 half 2: a drafting row set (or cleared) in the draft; the eleven set say `taught` instead. */
+  | { kind: 'drafted'; action: number }
+  /** BIND-COLUMN: a slot set by a listen (a second slot, a key, a page feature's) or cleared (`clearSlot`). */
+  | { kind: 'slot'; action: number; slot: Slot };
 
 /** One logical button (`PAD_BUTTON_NAMES`' order) and the physical button that drives it (-1 unbound). */
 export interface BindingAction { index: number; name: string; physical: number; custom: boolean }
@@ -93,15 +176,17 @@ export interface BindingAction { index: number; name: string; physical: number; 
 export const CROUCH_BIND = 16;
 export const PRONE_BIND = 17;
 /**
- * h59U9CLb (a browser adaptation, off by default): the extra binds' listens, by these ids after the binds -- a double bind
- * (the one button held, as an action's listen) and a combo (the modifier held alone, then the button with it, both held
- * the hold's time). Each saves an extra (`../padExtras`) under the profile's extras key, validated as the match reads it;
- * no button's own action changes (Q2). L1 and R1 together cancel, as every listen.
+ * BIND-COLUMN (product track; a browser adaptation, OT.R28, OT.R169): each row's two slots -- 0 the primary (today's
+ * binding: a pad button, or a key in its place), 1 the second (one more trigger for the same logical button: a pad
+ * button held, a held combo, or a key; h59U9CLb's extra binds' place, `./padExtras` `PadBinds`). The page features'
+ * rows (`./padExtras` `PAGE_FEATURES`) listen by the ids from `FEATURE_BIND_BASE`, both slots alike.
  */
-export const EXTRA_DOUBLE_LISTEN = 18;
-export const EXTRA_COMBO_LISTEN = 19;
-/** h59U9CLb: one extra as the mapping screen lists it (the doubles first, then the combos); `modifier` -1 for a double. */
-export interface ExtraRow { kind: 'double' | 'combo'; modifier: number; button: number; action: ExtraAction; warning?: ExtraWarning }
+export type Slot = 0 | 1;
+export const FEATURE_BIND_BASE = 20;
+/** The conflict question's `physical` for a trigger that is not one pad button (a key, a combo): `label` names it. */
+export const TRIGGER_TOKEN = 1000;
+/** The page feature a listen id is (`FEATURE_BIND_BASE + i`), or undefined. */
+export const featureOfBind = (action: number): (typeof PAGE_FEATURES)[number] | undefined => (action >= FEATURE_BIND_BASE ? PAGE_FEATURES[action - FEATURE_BIND_BASE] : undefined);
 
 const XBOX_NAMES = ['A / Cross', 'B / Circle', 'X / Square', 'Y / Triangle', 'LB', 'RB', 'LT', 'RT', 'View', 'Menu', 'LS', 'RS'];
 /** OBF-10: the standard mapping's centre button (16), the Xbox pad's Guide (`../modern/overlay/binding` names it so). */
@@ -116,6 +201,27 @@ const XBOX_GUIDE = 16;
 const PLAYSTATION_NAMES: Readonly<Record<number, string>> = { 8: 'Share', 9: 'Options', 16: 'PS', 17: 'Touchpad' };
 /** The DualSense pads (and the Edge), whose button 8 is printed Create: by name, or Sony's products 0ce6 and 0df2. */
 const DUALSENSE_ID = /dualsense|0ce6|0df2/i;
+
+/**
+ * LATER 2013 (i) (DS3-SXS-ROWS; product track, a browser adaptation, OT.R28 -- nothing of the game): at a page's load, a
+ * DualShock 3 this origin was already granted is re-opened (`pressurePad.reopen`: `getDevices()`, no chooser, no gesture)
+ * and, once open, made the page's pad as Connect makes it (`PadBinding.connectPressure` -> `select`): its key kept under
+ * `PAD_SELECTION_KEY` in `store`, the one record every page reader reads, and `pad` (a live reader, when one exists) told.
+ * Only where no other pad is chosen: the stored choice absent, '' or 'auto' (Automatic selection -- what `GamePad.poll`
+ * and this machine read an absent or empty one as, `./setupPad` `|| 'auto'`), or already the DS3's own key. A pad the
+ * player chose (Options > Controller) is left alone and the reader only opened (the fresh review's finding 1).
+ * Answers whether it re-opened one; without WebHID or a granted pad it changes nothing and never throws.
+ */
+export async function reopenPressurePad(o: { access?: Parameters<typeof pressurePad.reopen>[0]; store?: PadBindingStore; pad?: { select(key: string): void } } = {}): Promise<boolean> {
+  if (!await pressurePad.reopen(o.access)) return false;   // no access given: the page's own navigator.hid
+  const key = `${PRESSURE_PAD_INDEX}:${PRESSURE_PAD_ID}`;
+  const store = o.store ?? PAGE_BINDING_STORE;
+  const chosen = store.read(PAD_SELECTION_KEY) || 'auto';
+  if (chosen !== 'auto' && chosen !== key) return true;   // another pad chosen: open, never re-selected over it
+  store.save(PAD_SELECTION_KEY, key);
+  o.pad?.select(key);
+  return true;
+}
 
 export class PadBinding {
   readonly input = new ControllerInput();
@@ -138,13 +244,15 @@ export class PadBinding {
   private teachHeld: RawSource | RawAxis | null = null;
   private teachWait = false;
   private teachIdle = 0;
-  /** h59U9CLb: the extra listened for -- its action, and a combo's modifier held so far (-1 none); the last one added. */
-  private extraAction: ExtraAction = 'fire';
-  private extraMod = -1;
-  private extraLast: ExtraRow | null = null;
-  /** h59U9CLb, the mapping screen's own: the Extra binds row opened, and the action each Add row offers now. */
-  extrasOpen = false;
-  readonly addAction: { double: ExtraAction; combo: ExtraAction } = { double: 'fire', combo: 'fire' };
+  /** LATER 2019: a taught Circle ('skip') or Cross ('next') held toward a tap, and since when. */
+  private teachTap: 'skip' | 'next' | null = null;
+  private teachTapSince = 0;
+  /** LATER 2019 half 2: the listen is a drafting row's (the raw capture of the pass, `rawHeld`, into the draft). */
+  private rawListen = false;
+  /** BIND-COLUMN: the slot listened for; a second slot's first button held so far (-1 none); the trigger a question waits on. */
+  private slot: Slot = 0;
+  private slotMod = -1;
+  private pending: Trigger | null = null;
 
   constructor(o: PadBindingOptions = {}) {
     this.pads = o.pads ?? ((globalThis.navigator ?? {}) as PadSource);
@@ -173,21 +281,49 @@ export class PadBinding {
   touchpad(): boolean { return padHasTouchpad(this.input.raw); }
   /** A listen's name: an action's (`PAD_BUTTON_NAMES`), or Crouch and Prone (PP-5). */
   bindName(action: number): string {
-    return action === CROUCH_BIND ? 'Crouch' : action === PRONE_BIND ? 'Prone'
-      : action === EXTRA_DOUBLE_LISTEN ? 'Double bind' : action === EXTRA_COMBO_LISTEN ? 'Combo bind' : PAD_BUTTON_NAMES[action] ?? '';
+    if (action >= STICK_BIND_BASE) return draftStepOf(action)?.name ?? '';
+    return action === CROUCH_BIND ? 'Crouch' : action === PRONE_BIND ? 'Prone' : featureOfBind(action)?.name ?? PAD_BUTTON_NAMES[action] ?? '';
   }
-  /** h59U9CLb: the profile's extra binds, validated as the match reads them: the doubles, then the combos. */
-  extraList(): ExtraRow[] {
-    const x = this.input.extras;
-    return [
-      ...x.doubles.map((d): ExtraRow => ({ kind: 'double', modifier: -1, button: d.button, action: d.action })),
-      ...x.combos.map((c): ExtraRow => ({ kind: 'combo', modifier: c.modifier, button: c.button, action: c.action, ...(c.warning ? { warning: c.warning } : {}) })),
-    ];
+  /** BIND-COLUMN: the slot listened for (0 the primary, 1 the second). */
+  listeningSlot(): Slot { return this.slot; }
+  /** BIND-COLUMN: a second slot's (or a feature's) first button held so far in its listen (-1 none): a combo's modifier. */
+  comboModifier(): number { return this.at >= 0 && (this.slot === 1 || this.at >= FEATURE_BIND_BASE) ? this.slotMod : -1; }
+  /**
+   * BIND-COLUMN: the page features' binds as stored (Streamer mode's Ctrl+Shift+S where none is). SF-2: the damage report's
+   * default D yields to a D in the chosen pad profile's key slots (`padBindsKeyCodes`), so its row reads unbound then.
+   */
+  features(): FeatureBinds {
+    const raw = readPreference(FEATURE_BINDS_KEY);
+    const codes = padBindsKeyCodes(this.input.binds), held = codes.join(' ');
+    if (!this.featuresSeen || this.featuresSeen.raw !== raw || this.featuresSeen.held !== held) this.featuresSeen = { raw, held, binds: parseFeatureBinds(raw, codes) };
+    return this.featuresSeen.binds;
   }
-  /** h59U9CLb: a combo's modifier held so far in its listen (-1 none). */
-  extraModifier(): number { return this.at === EXTRA_COMBO_LISTEN ? this.extraMod : -1; }
-  /** h59U9CLb: the extra the last listen added (the host's words), or null. */
-  lastExtra(): ExtraRow | null { return this.extraLast; }
+  /** The page features' record last parsed, by its text and the profile's key codes (the screen reads it a row at a time). */
+  private featuresSeen: { raw: string | null; held: string; binds: FeatureBinds } | null = null;
+  /**
+   * BIND-COLUMN: what a row's slot holds -- an action's primary (its key, else its pad button), its second, Crouch's or
+   * Prone's one button, a page feature's either slot -- or null.
+   */
+  slotTrigger(action: number, slot: Slot): Trigger | null {
+    const f = featureOfBind(action);
+    if (f) return this.features()[f.id][slot];
+    if (action === CROUCH_BIND || action === PRONE_BIND) { const p = slot === 0 ? this.bindOf(action) : -1; return p >= 0 ? { kind: 'button', button: p } : null; }
+    const b = this.input.binds;
+    if (slot === 1) return b.second[action] ?? null;
+    const key = b.primaryKeys[action];
+    if (key) return key;
+    const p = this.input.config.bindings[action] ?? -1;
+    return p >= 0 ? { kind: 'button', button: p } : null;
+  }
+  /** A trigger's words: a button's name (`label`), "L1 + Square", a key's ("Key F", "Ctrl+Shift+S"). */
+  triggerWords(t: Trigger): string {
+    return t.kind === 'key' ? triggerName(t) : t.kind === 'combo' ? `${this.label(t.modifier)} + ${this.label(t.button)}` : this.label(t.button);
+  }
+  /** A slot's words: its trigger's, or Unbound (a primary) / None (a second). */
+  slotName(action: number, slot: Slot): string {
+    const t = this.slotTrigger(action, slot);
+    return t ? this.triggerWords(t) : slot === 0 ? 'Unbound' : 'None';
+  }
   /** The sixteen logical buttons with their bindings. */
   actions(): BindingAction[] {
     const b = this.input.config.bindings;
@@ -196,6 +332,7 @@ export class PadBinding {
   /** A physical button's name for the chosen pad (an Xbox or a PlayStation pad's own words, OBF-10; `Unbound` for -1). */
   label(physical: number): string {
     if (physical < 0) return 'Unbound';
+    if (physical === TRIGGER_TOKEN) return this.pending ? this.triggerWords(this.pending) : '';
     const id = this.input.raw?.id ?? '';
     const family = controllerLabelFamily(id);
     if (isSteamFamily(family)) return steamButtonName(physical) ?? `Button ${physical + 1}`;
@@ -213,6 +350,8 @@ export class PadBinding {
   pressureStatus(): PressureLinkStatus { return pressurePad.status(); }
   /** DS3-PRESSURE (f): the last report's readout (`pressurePad.diagnostics()`), read-only. */
   pressureDiagnostics(): PressureDiagnostics | null { return pressurePad.diagnostics(); }
+  /** DS3-SXS: the connected WebHID device's mode (`pressurePad.mode()`: native, sxs, other), or null; read-only. */
+  pressureMode(): PressureHidMode | null { return pressurePad.mode(); }
   /** PAD-DS3: the chosen pad gives pressure (a connected DS3 reader, a profile's flag, or a seen light press) -- hints only. */
   pressureCapable(): boolean { return this.input.pressureCapable(); }
   /** PS2P: the WebHID Connect row is offered -- Chromium (WebHID) with a 054c:0268 pad connected (`./pressureDetect`). */
@@ -232,12 +371,15 @@ export class PadBinding {
     const c = this.input.config;
     return controllerStanceMode() === 'separate' && c.prone >= 0 && this.input.pressureCapable() ? c.prone : -1;
   }
-  deadZone(): number { return this.input.config.deadZone; }
+  /** LATER 1962: the two sticks' dead zones, [left, right] (`padZones`). */
+  deadZones(): readonly [number, number] { return padZones(this.input.config); }
   crouch(): number { return this.input.config.crouch; }
   prone(): number { return this.input.config.prone; }
   selection(): string { return this.input.selection; }
   /** The logical button listened for, or -1. */
   listening(): number { return this.at; }
+  /** The machine's clock (the host's frame base): BIND-COLUMN's unbind hold is timed on it. */
+  now(): number { return this.clock(); }
   /** Every button has been released since the listen began (the next single press is taken). */
   released(): boolean { return this.at >= 0 && this.wasReleased; }
   /** The listen's time left in ms (0 when none). */
@@ -272,7 +414,13 @@ export class PadBinding {
   /** Advances a listen by one frame at `now` (after `poll`). */
   step(now: number): void {
     if (this.teachAt >= 0) { this.teachStep(now); return; }
-    if (this.at < 0) return;
+    if (this.rawListen) { this.draftStep(now); return; }
+    if (this.at < 0) { this.settleDraft(); return; }
+    // BIND-COLUMN: a page feature's slot listens for a key with no pad (or none usable); a pad's press needs one.
+    if (featureOfBind(this.at) && (!this.usable() || !this.input.view)) {
+      if (!this.asked && now > this.until) this.finish('timeout');
+      return;
+    }
     if (!this.usable() || !this.input.view) { this.finish('disconnected'); return; }
     if (this.asked) return;
     const pad = this.input.view;
@@ -284,7 +432,7 @@ export class PadBinding {
       this.emit({ kind: 'released', action: this.at });
     }
     if (!this.wasReleased) return;
-    if (this.at === EXTRA_DOUBLE_LISTEN || this.at === EXTRA_COMBO_LISTEN) { this.extraStep(down, now); return; }
+    if (this.slot === 1 || featureOfBind(this.at)) { this.slotStep(down, now); return; }
     // LATER 380 ("hold button style"): the one button held `holdMs` binds; a release, or a second button, starts over.
     if (down.length !== 1) { this.holdPhysical = -1; return; }
     const physical = down[0]!;
@@ -319,35 +467,43 @@ export class PadBinding {
 
   /* ---------- the actions ---------- */
 
-  /** Listens for logical button `action`'s new binding; refused (false) unless the pad reads as the standard layout. */
-  listen(action: number): boolean {
-    if (!this.usable() || this.teachAt >= 0) return false;
-    this.at = action; this.wasReleased = false; this.until = this.clock() + LISTEN_MS; this.asked = null; this.holdPhysical = -1;
+  /**
+   * Listens for logical button `action`'s new binding in `slot` (BIND-COLUMN: 0 the primary, as ever; 1 the second);
+   * refused (false) unless the pad reads as the standard layout -- but a page feature's slot (`FEATURE_BIND_BASE`), which
+   * takes a key with no pad. Crouch and Prone have their primary only. While it listens the keyboard is the slot's too
+   * (`./controllerInput` `boundKeys.capture`; `takeKey`), and no page feature's key bind fires (`bindHooks.listening`).
+   */
+  listen(action: number, slot: Slot = 0): boolean {
+    if (this.teachAt >= 0) return false;
+    // LATER 2019 half 2: a drafting pad's row listens for its raw input (a page feature's slot as ever: a key).
+    if (!featureOfBind(action) && this.drafting()) return this.listenDraft(action, slot);
+    if (!featureOfBind(action) && !this.usable()) return false;
+    if (slot === 1 && (action === CROUCH_BIND || action === PRONE_BIND)) return false;
+    this.at = action; this.slot = slot; this.wasReleased = false; this.until = this.clock() + LISTEN_MS; this.asked = null; this.holdPhysical = -1;
+    this.slotMod = -1; this.pending = null;
+    boundKeys.capture = this.takeKey;
+    bindHooks.listening = true;
     this.emit({ kind: 'listen', action });
     return true;
   }
 
   /**
-   * h59U9CLb: listens for an extra bind adding `action` -- a double bind (`kind` 'double') or a combo ('combo'); refused
-   * (false) as `listen` is, unless the pad reads as the standard layout.
+   * BIND-COLUMN: clears a row's slot (the hold of Escape or Circle on it, `./console/grammar`): a second slot or a page
+   * feature's emptied, a primary left unbound (its key and its pad button), Crouch's or Prone's bind unbound. A menu
+   * button's primary pad button (`MENU_REQUIRED`) is refused, in today's words (answered); null when cleared.
    */
-  listenExtra(kind: 'double' | 'combo', action: ExtraAction): boolean {
-    if (!this.listen(kind === 'double' ? EXTRA_DOUBLE_LISTEN : EXTRA_COMBO_LISTEN)) return false;
-    this.extraAction = action; this.extraMod = -1;
-    return true;
-  }
-  /** h59U9CLb: the extra at `index` of `extraList` removed, under the profile. */
-  removeExtra(index: number): void {
-    const rows = this.extraList();
-    if (!rows[index]) return;
-    this.saveExtraRows(rows.filter((_, i) => i !== index));
-    this.emit({ kind: 'extra', change: 'removed' });
-  }
-  /** h59U9CLb: every extra bind removed, under the profile. */
-  clearExtras(): void {
-    this.finish('idle');
-    this.input.saveExtras(EMPTY_PAD_EXTRAS);
-    this.emit({ kind: 'extra', change: 'cleared' });
+  clearSlot(action: number, slot: Slot): string | null {
+    // LATER 2019 half 2: a drafting row's primary empties its entry in the draft (no button is the menus' yet).
+    if (!featureOfBind(action) && draftStepOf(action) && this.drafting()) {
+      if (slot !== 0) return DRAFT_PRIMARY_ONLY_WORDS;
+      this.setDraft(action, null);
+      return null;
+    }
+    if (action < 16 && slot === 0 && MENU_REQUIRED[action] && !this.input.binds.primaryKeys[action]) return `${MENU_REQUIRED[action]} must stay bound: the menus need it.`;
+    if (action === CROUCH_BIND || action === PRONE_BIND) { if (slot === 0) this.setBind(action, -1); }
+    else this.setSlot(action, slot, null);
+    this.emit({ kind: 'slot', action, slot });
+    return null;
   }
 
   /** The conflict's answer. Cancel ends the listen; a refused Replace keeps the question (Swap or Cancel). */
@@ -355,6 +511,19 @@ export class PadBinding {
     if (r === 'cancel') { this.finish('cancelled'); return; }
     const q = this.asked;
     if (!q) return;
+    if (q.occupiedSlot !== undefined) {
+      // BIND-COLUMN: a trigger another slot holds -- Swap gives that slot this one's old trigger, Replace empties it.
+      const t = this.pending;
+      if (!t) { this.finish('cancelled'); return; }
+      if (r === 'swap' && q.swap === false) {
+        q.refused = `${this.bindName(q.occupied)}'s slot cannot take ${this.slotName(q.action, q.slot ?? 0)}. Replace it, or cancel.`;
+        this.emit({ kind: 'refused', question: q, words: q.refused });
+        return;
+      }
+      this.setSlot(q.occupied, q.occupiedSlot, r === 'swap' ? this.slotTrigger(q.action, q.slot ?? 0) : null);
+      this.commit(t);
+      return;
+    }
     if (q.action === CROUCH_BIND || q.action === PRONE_BIND) {
       // Between the two binds: Swap gives the other this one's button, Replace unbinds it.
       this.setBind(q.occupied, r === 'swap' ? this.bindOf(q.action) : -1, false);
@@ -373,7 +542,10 @@ export class PadBinding {
     this.bind(q.physical);
   }
 
-  /** Cancels (the player's: a Cancel control, Escape, Circle). */
+  /**
+   * Cancels (the player's: a Cancel control, Circle). Escape cancels only through a development build's keymap, which maps
+   * it to Circle (OT.R29); a release build does not read Escape while a slot listens (fix round 3, `takeKey`).
+   */
   cancel(): void { this.finish('cancelled'); }
 
   /** The host stops a listen or the pass (hidden, closed); nothing when neither runs. */
@@ -406,14 +578,21 @@ export class PadBinding {
       this.input.cloneTriangleToProne();
       this.input.bindPressureCrouch();                         // PS2P: as `enterSeparate` (LATER 663)
     }
-    // h59U9CLb: the extra binds cleared with the rest (written only where the profile holds any record of them).
-    if (this.input.hasStoredExtras()) this.input.saveExtras(EMPTY_PAD_EXTRAS);
+    // BIND-COLUMN (h59U9CLb's place): the second slots and the primary keys cleared with the rest (written only where the
+    // profile holds a record), the not-carried extras kept (never dropped). The page features' binds are the page's: kept.
+    if (this.input.hasStoredExtras()) this.input.saveBinds({ ...EMPTY_PAD_BINDS, notCarried: this.input.binds.notCarried });
     this.emit({ kind: 'restored' });
   }
 
-  /** The stick dead zone, 0-0.4 (`parseController`'s range), under the profile. */
-  setDeadZone(v: number): void {
-    this.input.config.deadZone = Math.max(0, Math.min(0.4, v));
+  /** LATER 1962: one stick's dead zone, 0-0.4 (`parseController`'s range), under the profile; `deadZone` left as stored. */
+  setDeadZone(side: PadStickSide, v: number): void {
+    setPadZone(this.input.config, side, v);
+    this.input.save();
+    this.emit({ kind: 'config' });
+  }
+  /** LATER 1962: a dead-zone row's reset: both sticks to the default, under the profile. */
+  resetDeadZones(): void {
+    resetPadZones(this.input.config);
     this.input.save();
     this.emit({ kind: 'config' });
   }
@@ -443,7 +622,7 @@ export class PadBinding {
     this.emit({ kind: 'config' });
   }
 
-  dispose(): void { this.subs.clear(); }
+  dispose(): void { this.releaseKeys(); this.subs.clear(); }
 
   /* ---------- LATER 380: the teach pass ---------- */
 
@@ -457,14 +636,20 @@ export class PadBinding {
     if (!raw || this.standard() || this.at >= 0) return false;
     // At rest every button is up; the axes as they lie now (a hat's rest is outside [-1, 1], a trigger's at one end).
     this.teachRest = { buttons: raw.buttons.map(() => ({ pressed: false, value: 0 })), axes: [...raw.axes] };
-    this.teachLayout = { version: 1, buttons: Array.from({ length: STANDARD_BUTTON_COUNT }, () => null), axes: Array.from({ length: STANDARD_AXIS_COUNT }, () => null) };
+    // LATER 2019 half 2: an untaught pad's draft is where the pass starts -- its rows set are taught, the first step the
+    // first unset one (`nextStep` passes over the rest it set).
+    // The fresh review's SF-1: a pad that has a layout is taught again -- Skip then cancels and keeps that layout (`skipPass`).
+    this.reteach = this.input.layout() !== null;
+    const l = this.teachLayout = this.reteach ? emptyLayout() : this.draft();
+    const first = TEACH_STEPS.findIndex((s) => entryOf(l, s) === null);
+    if (first < 0) { this.saveLayout(l); this.teachLayout = null; this.teachRest = null; this.emit({ kind: 'taught' }); return true; }
     // A button still held from what began the pass is let go first; a pad at rest is listened to at once.
-    this.teachAt = 0; this.teachHeld = null; this.teachWait = raw.buttons.some(buttonDown); this.teachIdle = this.clock();
-    this.emit({ kind: 'teach', step: 0 });
+    this.teachAt = first; this.teachHeld = null; this.teachTap = null; this.teachWait = raw.buttons.some(buttonDown); this.teachIdle = this.clock();
+    this.emit({ kind: 'teach', step: first });
     return true;
   }
 
-  /** Skips the pass's step when it may be skipped (not the menus' buttons, the d-pad or the sticks). */
+  /** Next: passes the pass's step when it may be skipped (not the menus' buttons, the d-pad or the sticks). */
   skipStep(): boolean {
     const s = this.teachAt >= 0 ? TEACH_STEPS[this.teachAt] : undefined;
     if (!s || s.required) return false;
@@ -472,13 +657,195 @@ export class PadBinding {
     return true;
   }
 
+  /**
+   * LATER 2019 (R509 part B; a browser adaptation): Skip, on any step -- the whole pass left. Once every required step is
+   * taught, what is taught is kept (the layout saved, as the pass's end saves it: the pad usable, the rest unbound);
+   * before, nothing is saved and the pad is kept declined (`teachDeclined`), so the pass is not offered again for it.
+   * On a re-teach of a pad that has a layout, Skip only cancels: that layout is kept as it was (SF-1). False when no pass runs.
+   */
+  skipPass(): boolean {
+    if (this.teachAt < 0) return false;
+    // The fresh review's SF-1: on a re-teach (the pad had a layout when the pass began) Skip cancels the pass and keeps the
+    // old layout exactly -- config.layout and the stored profile untouched, no declined record, no draft; only a pass run
+    // to its end replaces it (`nextStep`).
+    if (this.reteach) { this.finish('cancelled'); return true; }
+    const l = this.teachLayout!;
+    if (requiredSet(l)) {
+      this.teachAt = TEACH_STEPS.length - 1;
+      this.nextStep();
+      return true;
+    }
+    const raw = this.input.raw;
+    if (raw) this.keep(teachDeclinedKey(raw), '1');           // SF-4: kept for the visit where storage refuses it
+    // LATER 2019 half 2: what the pass taught is kept as the pad's draft (its rows then show it, and bind the rest).
+    if (raw && TEACH_STEPS.some((s) => entryOf(l, s) !== null)) this.saveDraft(l);
+    this.finish('cancelled');
+    return true;
+  }
+
+  /** LATER 2019: the chosen pad's pass was skipped once (kept per pad profile, `TEACH_DECLINED_PREFIX`). */
+  teachDeclined(): boolean {
+    const raw = this.input.raw;
+    return !!raw && this.recall(teachDeclinedKey(raw)) === '1';
+  }
+
+  /** SF-4 (and the delta review's S1): the page load's store, at module scope (`padVisit`), shared by every machine. */
+  private readonly visit = padVisit;
+  /** SF-4: `value` written under `key`, and kept for the visit when the store does not read it back (never a throw). */
+  private keep(key: string, value: string): void {
+    try { this.store.save(key, value); } catch { /* kept for the visit below */ }
+    let back: string | null = null;
+    try { back = this.store.read(key); } catch { back = null; }
+    if (back === value) this.visit.delete(key); else this.visit.set(key, value);
+  }
+  /** SF-4: the store's value under `key`; where it holds none (or cannot be read), this visit's (never a throw). */
+  private recall(key: string): string | null {
+    let v: string | null = null;
+    try { v = this.store.read(key); } catch { v = null; }
+    return v ?? this.visit.get(key) ?? null;
+  }
+
+  /** SF-1: the pass under way began on a pad that already had a layout (taught, or built in). */
+  private reteach = false;
+
   private nextStep(): void {
-    this.teachAt++; this.teachHeld = null; this.teachWait = true;
+    // LATER 2019 half 2: a step already set (the draft the pass started from) is passed over.
+    const l = this.teachLayout!;
+    do this.teachAt++; while (this.teachAt < TEACH_STEPS.length && entryOf(l, TEACH_STEPS[this.teachAt]!) !== null);
+    this.teachHeld = null; this.teachWait = true; this.teachTap = null;
     if (this.teachAt < TEACH_STEPS.length) { this.emit({ kind: 'teach', step: this.teachAt }); return; }
-    this.input.config = { ...this.input.config, layout: this.teachLayout! };
-    this.input.save();
+    this.saveLayout(l);
     this.teachAt = -1; this.teachLayout = null; this.teachRest = null;
     this.emit({ kind: 'taught' });
+  }
+
+  /**
+   * A layout taught -- the pass's end, or (LATER 2019 half 2) a draft's eleven set: saved under the pad's profile, the one
+   * way either writes it; the pad's draft cleared (written empty, where one was stored).
+   */
+  private saveLayout(layout: PadLayout): void {
+    this.input.config = { ...this.input.config, layout };
+    this.input.save();
+    this.saveDraft(null);
+  }
+
+  /** LATER 380: L2 and R2 taught from a trigger's untouched 0 follow it to its true rest (`settledTrigger`); the ones moved. */
+  private settleTriggers(layout: PadLayout, pad: Pick<PadLike, 'buttons' | 'axes'>): { axis: number; from: number }[] {
+    const out: { axis: number; from: number }[] = [];
+    layout.buttons.forEach((b, i) => {
+      const settled = b && (i === 6 || i === 7) ? settledTrigger(b, pad) : null;
+      if (settled && 'from' in settled) { layout.buttons[i] = settled; out.push(settled); }
+    });
+    return out;
+  }
+
+  /**
+   * LATER 380's capture: the one raw input moved from `rest` -- a source for a button's step, a stick axis for a stick's --
+   * held `holdMs` (null until then, and while none or more than one is moved). The pass and a drafting row read it.
+   */
+  private rawHeld(pad: Pick<PadLike, 'buttons' | 'axes'>, rest: Pick<PadLike, 'buttons' | 'axes'>, kind: TeachStep['kind'], now: number): RawSource | RawAxis | null {
+    const found = kind === 'button' ? detectSource(pad, rest) : detectAxis(pad, rest);
+    if (!found) { this.teachHeld = null; return null; }
+    if (!this.teachHeld || !sameRaw(this.teachHeld, found)) { this.teachHeld = found; this.holdSince = now; }
+    return now - this.holdSince < this.holdMs ? null : found;
+  }
+
+  /* ---------- LATER 2019 half 2: a declined pad's rows bind its raw inputs into a draft ---------- */
+
+  /**
+   * The chosen pad binds its rows into a draft: one of another layout, not taught (no layout of its own or built in),
+   * whose pass was skipped (`teachDeclined`), no pass running.
+   */
+  drafting(): boolean { return this.teachAt < 0 && this.teachable() && !this.input.layout() && this.teachDeclined(); }
+
+  /** The chosen pad's draft as stored (`TEACH_DRAFT_PREFIX`); empty when none, or unreadable (never a throw). */
+  draft(): PadLayout {
+    const raw = this.input.raw;
+    let text: string | null = null;
+    text = raw ? this.recall(teachDraftKey(raw)) : null;     // SF-4: this visit's where the store refused it
+    if (!text) return emptyLayout();
+    try { return parseLayout(JSON.parse(text)) ?? emptyLayout(); } catch { return emptyLayout(); }
+  }
+
+  /** A drafting row's raw input's words (`rawInputWords`), or null while it is unset. */
+  draftWords(action: number): string | null {
+    const s = draftStepOf(action);
+    const r = s ? entryOf(this.draft(), s) : null;
+    return r ? rawInputWords(r) : null;
+  }
+
+  /** The steps the menus need not yet set in the draft, by their names, in the pass's order. */
+  draftMissing(): string[] {
+    const l = this.draft();
+    return TEACH_STEPS.filter((s) => s.required && entryOf(l, s) === null).map((s) => s.name);
+  }
+
+  /** The draft written (null, or nothing set: cleared where one is stored); a storage that refuses keeps this visit's. */
+  private saveDraft(l: PadLayout | null): void {
+    const raw = this.input.raw;
+    if (!raw) return;
+    const key = teachDraftKey(raw);
+    const empty = !l || TEACH_STEPS.every((s) => entryOf(l, s) === null);
+    if (!empty) { this.keep(key, JSON.stringify(l)); return; }  // SF-4: a store that refuses keeps this visit's
+    this.visit.delete(key);
+    try { if (this.store.read(key)) this.store.save(key, ''); } catch { /* Settings still work for this visit. */ }
+  }
+
+  /** A drafting row listened for: its primary only, its raw input captured as the pass captures it (`rawHeld`). */
+  private listenDraft(action: number, slot: Slot): boolean {
+    const raw = this.input.raw;
+    if (slot !== 0 || !draftStepOf(action) || !raw) return false;
+    this.at = action; this.slot = 0; this.wasReleased = false; this.until = this.clock() + LISTEN_MS; this.asked = null; this.holdPhysical = -1;
+    this.slotMod = -1; this.pending = null; this.rawListen = true; this.teachHeld = null;
+    // At rest every button is up; the axes as they lie now (as `teach`).
+    this.teachRest = { buttons: raw.buttons.map(() => ({ pressed: false, value: 0 })), axes: [...raw.axes] };
+    bindHooks.listening = true;                          // no page feature's key fires; the keyboard's Escape cancels
+    this.emit({ kind: 'listen', action });
+    return true;
+  }
+
+  /** One frame of a drafting row's listen: the pad let go, then the one raw input held `holdMs` set in the draft. */
+  private draftStep(now: number): void {
+    const pad = this.input.raw, rest = this.teachRest, s = draftStepOf(this.at);
+    if (!pad || !rest || !s || !this.drafting()) { this.finish('disconnected'); return; }
+    if (now > this.until) { this.finish('timeout'); return; }
+    if (!this.wasReleased) {
+      if (pad.buttons.some(buttonDown) || detectSource(pad, rest) !== null || detectAxis(pad, rest) !== null) return;
+      this.wasReleased = true;
+      this.emit({ kind: 'released', action: this.at });
+      return;
+    }
+    const found = this.rawHeld(pad, rest, s.kind, now);
+    if (found) this.setDraft(this.at, found);
+  }
+
+  /** A drafting pad's L2 / R2 in the draft follow the trigger to its true rest, as the pass's do (`settleTriggers`). */
+  private settleDraft(): void {
+    const pad = this.input.raw;
+    if (!pad || !this.drafting()) return;
+    const l = this.draft();
+    if (this.settleTriggers(l, pad).length) this.saveDraft(l);
+  }
+
+  /**
+   * A drafting row's entry set (or cleared, null): the raw input moved off any other row of its kind (the draft holds it
+   * once), the listen over; the eleven set, the draft is the pad's layout (`saveLayout`, `taught`), else it is kept.
+   */
+  private setDraft(action: number, found: RawSource | RawAxis | null): void {
+    const s = draftStepOf(action);
+    if (!s) return;
+    const l = this.draft();
+    if (found && s.kind === 'button') l.buttons.forEach((b, i) => { if (b && sameSource(b, found as RawSource)) l.buttons[i] = null; });
+    if (found && s.kind === 'axis') l.axes.forEach((a, i) => { if (a && a.axis === (found as RawAxis).axis) l.axes[i] = null; });
+    if (s.kind === 'button') l.buttons[s.target] = found as RawSource | null; else l.axes[s.target] = found as RawAxis | null;
+    if (this.rawListen && this.at === action) {
+      this.at = -1; this.rawListen = false; this.teachRest = null; this.teachHeld = null;
+      this.releaseKeys();
+      this.input.reset();
+    }
+    if (found && requiredSet(l)) { this.saveLayout(l); this.emit({ kind: 'taught' }); return; }
+    this.saveDraft(l);
+    this.emit({ kind: 'drafted', action });
   }
 
   private teachStep(now: number): void {
@@ -489,31 +856,28 @@ export class PadBinding {
     // A trigger taught from its untouched 0 rests at -1 once let go: its source and the pass's rest follow, so the pad
     // reads as let go and the trigger's travel spans its whole pull. L2 and R2 only (standard buttons 6, 7): a d-pad or
     // another button on a plain axis resting at 0 is pressed both ways, and its other direction is no settle (B178).
-    layout.buttons.forEach((b, i) => {
-      const settled = b && (i === 6 || i === 7) ? settledTrigger(b, pad) : null;
-      if (settled && 'from' in settled) {
-        layout.buttons[i] = settled;
-        rest = this.teachRest = { ...rest, axes: rest.axes.map((v, a) => (a === settled.axis ? settled.from : v)) };
-      }
-    });
+    for (const settled of this.settleTriggers(layout, pad)) {
+      rest = this.teachRest = { ...rest, axes: rest.axes.map((v, a) => (a === settled.axis ? settled.from : v)) };
+    }
     const moved = pad.buttons.some(buttonDown) || detectSource(pad, rest) !== null || detectAxis(pad, rest) !== null;
     if (moved) this.teachIdle = now;
     else if (now - this.teachIdle > TEACH_IDLE_MS_ADAPTATION) { this.finish('timeout'); return; }
-    if (this.teachWait) { if (!moved) this.teachWait = false; return; }
-    const found = s.kind === 'button' ? detectSource(pad, rest) : detectAxis(pad, rest);
-    if (!found) {
-      // A tap (let go before the hold) of the button taught as Circle skips a step that may be skipped: the pad itself.
-      const circle = layout.buttons[1];
-      const tap = !s.required && !!circle && !!this.teachHeld && !('invert' in this.teachHeld) && sameSource(this.teachHeld, circle);
-      this.teachHeld = null;
-      if (tap) this.nextStep();
-      return;
+    if (this.teachWait) { this.teachTap = null; if (!moved) this.teachWait = false; return; }
+    // LATER 2019: the pad drives the pass itself -- a tap (let go before the hold) of the button taught as Circle is Skip,
+    // on any step (`skipPass`); of the one taught as Cross, Next on a step that may be skipped. Read on a stick's step too.
+    const press = detectSource(pad, rest), cross = layout.buttons[0], circle = layout.buttons[1];
+    const tapping = !press ? null : circle && sameSource(press, circle) ? 'skip' : cross && sameSource(press, cross) ? 'next' : null;
+    if (tapping) { if (this.teachTap !== tapping) { this.teachTap = tapping; this.teachTapSince = now; } }
+    else {
+      const was = this.teachTap;
+      this.teachTap = null;
+      if (was && !press && now - this.teachTapSince < this.holdMs) {
+        if (was === 'skip') { this.skipPass(); return; }
+        if (!s.required) { this.nextStep(); return; }
+      }
     }
-    const same = (a: RawSource | RawAxis, b: RawSource | RawAxis): boolean => ('invert' in a || 'invert' in b)
-      ? 'invert' in a && 'invert' in b && a.axis === b.axis && a.invert === b.invert
-      : sameSource(a as RawSource, b as RawSource);
-    if (!this.teachHeld || !same(this.teachHeld, found)) { this.teachHeld = found; this.holdSince = now; }
-    if (now - this.holdSince < this.holdMs) return;
+    const found = this.rawHeld(pad, rest, s.kind, now);
+    if (!found) return;
     // Refused when already taught: the same raw input for another button, the same axis for another stick direction.
     const taken = s.kind === 'button'
       ? layout.buttons.findIndex((b) => b !== null && sameSource(b, found as RawSource))
@@ -531,67 +895,145 @@ export class PadBinding {
   }
 
   /**
-   * h59U9CLb: one frame of an extra's listen, the pad let go since it began. A double bind: the one button held the hold's
-   * time. A combo: the first button down alone is the modifier; with it held, one more button held the hold's time is
-   * the combo -- two at once, or the modifier let go, starts over.
+   * BIND-COLUMN: one frame of a second slot's (or a page feature's) listen, the pad let go since it began: the first
+   * button down alone is held toward the slot -- held the hold's time alone, it is the trigger; another pressed with it
+   * and held the hold's time, the two are a combo (the first the modifier). Two at once, or the first let go, starts over.
    */
-  private extraStep(down: number[], now: number): void {
-    let modifier = -1, button: number;
-    if (this.at === EXTRA_DOUBLE_LISTEN) {
-      if (down.length !== 1) { this.holdPhysical = -1; return; }
-      button = down[0]!;
-    } else {
-      if (this.extraMod < 0 || !down.includes(this.extraMod)) { this.extraMod = down.length === 1 ? down[0]! : -1; this.holdPhysical = -1; return; }
-      const others = down.filter((b) => b !== this.extraMod);
-      if (others.length !== 1) { this.holdPhysical = -1; return; }
-      modifier = this.extraMod; button = others[0]!;
-    }
-    if (button !== this.holdPhysical) { this.holdPhysical = button; this.holdSince = now; }
-    if (now - this.holdSince < this.holdMs) return;
-    this.holdPhysical = -1;
-    this.addExtra(modifier, button);
-  }
-
-  /** h59U9CLb: the extra listened for, validated as the match will read it; refused with its reason, the listen kept. */
-  private addExtra(modifier: number, button: number): void {
-    const action = this.extraAction;
-    const entry = modifier < 0 ? { button, action } : { modifier, button, action };
-    const one = parsePadExtras({ version: 1, ...(modifier < 0 ? { doubles: [entry] } : { combos: [entry] }) }, this.input.extrasContext());
-    const dropped = one.dropped[0];
-    if (dropped) {
-      const words = this.extraRefusal(dropped.reason, modifier, button);
-      this.wasReleased = false; this.extraMod = -1;
-      this.emit({ kind: 'refused', question: { action: this.at, physical: button, occupied: -1, refused: words }, words });
+  private slotStep(down: number[], now: number): void {
+    const mod = this.slotMod;
+    if (mod >= 0 && down.includes(mod)) {
+      const others = down.filter((b) => b !== mod);
+      if (others.length > 1) { this.holdPhysical = -1; return; }
+      const target = others.length ? others[0]! : mod;
+      if (target !== this.holdPhysical) { this.holdPhysical = target; this.holdSince = now; }
+      if (now - this.holdSince < this.holdMs) return;
+      this.holdPhysical = -1;
+      this.takePad(others.length ? { kind: 'combo', modifier: mod, button: target } : { kind: 'button', button: mod });
       return;
     }
-    const row: ExtraRow = { kind: modifier < 0 ? 'double' : 'combo', modifier, button, action, ...(one.extras.combos[0]?.warning ? { warning: one.extras.combos[0].warning } : {}) };
-    const rows = this.extraList();
-    const same = rows.some((r) => r.kind === row.kind && r.modifier === modifier && r.button === button && r.action === action);
-    if (!same) this.saveExtraRows([...rows, row]);
-    this.extraLast = row;
-    this.at = -1; this.asked = null; this.extraMod = -1;
-    this.input.reset();
-    this.emit({ kind: 'extra', change: 'added' });
+    this.slotMod = down.length === 1 ? down[0]! : -1;
+    if (this.slotMod < 0) { this.holdPhysical = -1; return; }
+    this.holdPhysical = this.slotMod; this.holdSince = now;
+    if (this.holdMs <= 0) { this.holdPhysical = -1; this.takePad({ kind: 'button', button: this.slotMod }); }
   }
 
-  private extraRefusal(reason: DropReason, modifier: number, button: number): string {
-    if (reason === 'overlay') return `${this.label(modifier >= 0 && modifier === this.input.extrasContext().overlayButton ? modifier : button)} opens the overlay: hold another button.`;
-    if (reason === 'held-bind') return `${this.label(modifier)} is a SEPARATE stance bind: it cannot be a modifier. Hold another.`;
-    return 'That cannot be an extra bind. Hold another button.';
+  /** BIND-COLUMN: a pad trigger for the slot, refused as the match would skip it (h59U9CLb's rules), the listen kept. */
+  private takePad(t: PadButtonTrigger | PadComboTrigger): void {
+    // SF-3: a key-read page feature's slot takes no pad trigger (nothing would read it): refused, the listen kept.
+    const f = featureOfBind(this.at);
+    if (f && KEY_READ_FEATURES.has(f.id)) { this.wasReleased = false; this.slotMod = -1; this.refuse(KEY_READ_PAD_REFUSED_WORDS, t.button); return; }
+    const { overlayButton, heldBinds } = this.input.extrasContext();
+    const words = t.button === overlayButton || (t.kind === 'combo' && t.modifier === overlayButton) ? `${this.label(overlayButton)} opens the overlay: hold another button.`
+      : t.kind === 'combo' && heldBinds.includes(t.modifier) ? `${this.label(t.modifier)} is a SEPARATE stance bind: it cannot be a modifier. Hold another.` : null;
+    if (words) { this.wasReleased = false; this.slotMod = -1; this.refuse(words, t.button); return; }
+    this.offer(t.kind === 'combo' && sameThumb(t.modifier, t.button) ? { ...t, warning: 'same-thumb' } : t);
   }
 
   /**
-   * The shown extras written under the profile. SEP-ROWS's settings-loss fix (the owner, 2026-11-11: "don't lose existing
-   * settings"; the loss came from h59U9CLb, 80e60d8c2f): with them, the stored combos SEPARATE sets aside, each in its
-   * stored place (`ControllerInput.combosToStore`; the review's F1), which the list shown never held -- an add or a remove
-   * no longer erases or reorders them, and COMBINED reads them again. Clear and Restore defaults still write none
-   * (`clearExtras`, `restoreDefaults`).
+   * BIND-COLUMN, OT.R169: a key while a slot listens (`boundKeys.capture`) -- the first pressed takes it (answers true:
+   * taken, the page hears it no further). Escape is never a slot's, and is not read while a slot listens (answers false:
+   * not taken, not prevented, the listen kept -- fix round 3, the controller's ruling, keeping MODAL-CLOSE's pin, OT.R62:
+   * the screen listening for a button is no modal; a listen ends by L1 + R1, a bind or its timeout). A page feature's slot keeps the
+   * key's modifiers and waits past a modifier alone; a game slot keeps the key alone. Enter takes only a second slot; a
+   * menu button's primary (Cross, Circle, START, the d-pad) takes no key; Crouch and Prone take a pad button only.
+   * While the conflict's question is asked the keys are the dialog's (false).
    */
-  private saveExtraRows(rows: readonly ExtraRow[]): void {
-    this.input.saveExtras({
-      doubles: rows.filter((r) => r.kind === 'double').map((r) => ({ button: r.button, action: r.action })),
-      combos: this.input.combosToStore(rows.filter((r) => r.kind === 'combo').map((r) => ({ modifier: r.modifier, button: r.button, action: r.action }))),
-    });
+  private readonly takeKey = (e: KeyboardEvent): boolean => {
+    if (this.at < 0 || this.asked || e.code === 'Escape') return false;
+    if (e.repeat) return true;
+    const feature = !!featureOfBind(this.at);
+    if (this.at === CROUCH_BIND || this.at === PRONE_BIND) { this.refuse(`${this.bindName(this.at)} takes a controller button: hold one.`); return true; }
+    if (!/^[A-Za-z0-9]{1,32}$/.test(e.code)) return true;
+    if (feature && MODIFIER_CODES.includes(e.code)) return true;      // a chord waits for its key
+    if (!feature && this.slot === 0 && (e.code === 'Enter' || e.code === 'NumpadEnter')) { this.refuse('Enter can take only the second slot: press another key.'); return true; }
+    const menu = !feature && this.slot === 0 ? MENU_REQUIRED[this.at] : undefined;
+    if (menu) { this.refuse(`${menu} must stay on a controller button: the menus need it. Put a key in its second slot.`); return true; }
+    const t: KeyTrigger = { kind: 'key', code: e.code };
+    if (feature) { if (e.ctrlKey) t.ctrl = true; if (e.shiftKey) t.shift = true; if (e.altKey) t.alt = true; if (e.metaKey) t.meta = true; }
+    this.offer(t);
+    return true;
+  };
+
+  /** A listen's refusal, said; the listen kept. */
+  private refuse(words: string, physical = -1): void {
+    this.emit({ kind: 'refused', question: { action: this.at, physical, occupied: -1, refused: words }, words });
+  }
+
+  /** BIND-COLUMN: the trigger for the listened slot -- asked about where another slot holds it (`holderOf`), else set. */
+  private offer(t: Trigger): void {
+    const hit = this.holderOf(t);
+    if (!hit) { this.commit(t); return; }
+    const old = this.slotTrigger(this.at, this.slot);
+    // R538 (1): the other slot a key-read row's and the old trigger a pad's -- a swap would drop it there and a Replace unbind
+    // the row: refused, said, the listen kept (both rows bound as they were).
+    const held = featureOfBind(hit.action);
+    if (held && KEY_READ_FEATURES.has(held.id) && old !== null && old.kind !== 'key') { this.refuse(keyReadSwapRefusedWords(held.name)); return; }
+    this.pending = t;
+    const swap = !(hit.slot === 0 && hit.action < 16 && old !== null && old.kind !== 'key');
+    this.asked = { action: this.at, physical: t.kind === 'button' ? t.button : TRIGGER_TOKEN, occupied: hit.action, refused: null, slot: this.slot, occupiedSlot: hit.slot, swap };
+    this.emit({ kind: 'conflict', question: this.asked });
+  }
+
+  /**
+   * BIND-COLUMN: the other slot holding `t`: a key in any key slot (a primary's, a second's, a page feature's); a pad
+   * trigger in another second slot or a page feature's -- never a primary's pad button, which a second slot's button may
+   * share (h59U9CLb's double bind: the button keeps its own action as well).
+   */
+  private holderOf(t: Trigger): { action: number; slot: Slot } | null {
+    const mine = (a: number, s: Slot): boolean => a === this.at && s === this.slot;
+    const b = this.input.binds;
+    for (let i = 0; i < 16; i++) {
+      if (t.kind === 'key' && !mine(i, 0) && sameTrigger(b.primaryKeys[i] ?? null, t)) return { action: i, slot: 0 };
+      if (!mine(i, 1) && sameTrigger(b.second[i] ?? null, t)) return { action: i, slot: 1 };
+    }
+    const f = this.features();
+    for (let k = 0; k < PAGE_FEATURES.length; k++) {
+      for (const s of [0, 1] as const) if (!mine(FEATURE_BIND_BASE + k, s) && sameTrigger(f[PAGE_FEATURES[k]!.id][s], t)) return { action: FEATURE_BIND_BASE + k, slot: s };
+    }
+    return null;
+  }
+
+  /** BIND-COLUMN: `t` set in the listened slot; the listen over, said. */
+  private commit(t: Trigger): void {
+    const action = this.at, slot = this.slot;
+    this.setSlot(action, slot, t);
+    this.at = -1; this.asked = null; this.slotMod = -1; this.pending = null;
+    this.releaseKeys();
+    this.input.reset();
+    this.emit({ kind: 'slot', action, slot });
+  }
+
+  /**
+   * BIND-COLUMN: a slot written -- a page feature's into the page's record (`FEATURE_BINDS_KEY`); an action's second into
+   * the profile's binds; an action's primary as a key (its pad button then -1) or a pad button (its key then none).
+   */
+  private setSlot(action: number, slot: Slot, t: Trigger | null): void {
+    const f = featureOfBind(action);
+    if (f) {
+      // The delta review's S2: this row only; the others as stored, an absent one left absent (`featureRowRecord`), so the
+      // damage report's yielded default -- a view of the profile's keys -- is never written into the record.
+      const all = this.features();
+      const row: [Trigger | null, Trigger | null] = [all[f.id][0], all[f.id][1]];
+      row[slot] = t;
+      savePreference(FEATURE_BINDS_KEY, featureRowRecord(readPreference(FEATURE_BINDS_KEY), f.id, row));
+      return;
+    }
+    const b = this.input.binds;
+    const second = [...b.second], primaryKeys = [...b.primaryKeys];
+    if (slot === 1) second[action] = t;
+    else {
+      primaryKeys[action] = t?.kind === 'key' ? t : null;
+      this.input.config.bindings[action] = t?.kind === 'button' ? t.button : -1;
+      this.input.save();
+      this.emit({ kind: 'config' });
+    }
+    this.input.saveBinds({ second, primaryKeys, notCarried: b.notCarried });
+  }
+
+  /** The keyboard given back to the page once no slot listens. */
+  private releaseKeys(): void {
+    if (boundKeys.capture === this.takeKey) boundKeys.capture = null;
+    bindHooks.listening = false;
   }
 
   private bind(physical: number): void {
@@ -599,15 +1041,20 @@ export class PadBinding {
     if (action === CROUCH_BIND || action === PRONE_BIND) this.setBind(action, physical, false);
     else this.input.config.bindings[action] = physical;
     this.input.save();
+    // BIND-COLUMN: a pad button in a primary that held a key: the key gives way (one trigger a slot).
+    const keys = this.input.binds.primaryKeys;
+    if (action < 16 && keys[action]) this.input.saveBinds({ ...this.input.binds, primaryKeys: keys.map((k, i) => (i === action ? null : k)) });
     this.at = -1; this.asked = null;
+    this.releaseKeys();
     this.input.reset();
     this.emit({ kind: 'bound', action, physical });
   }
 
   private finish(why: BindingEnd): void {
     const action = this.at;
-    this.at = -1; this.asked = null; this.holdPhysical = -1; this.extraMod = -1;
-    this.teachAt = -1; this.teachLayout = null; this.teachRest = null; this.teachHeld = null;
+    this.at = -1; this.asked = null; this.holdPhysical = -1; this.slotMod = -1; this.pending = null;
+    this.releaseKeys();
+    this.teachAt = -1; this.teachLayout = null; this.teachRest = null; this.teachHeld = null; this.teachTap = null; this.rawListen = false;
     this.input.reset();
     this.emit({ kind: 'end', action, why });
   }

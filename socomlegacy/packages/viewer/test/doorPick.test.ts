@@ -2,14 +2,14 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildGrid, type CollisionOwner, type Grid, type GridParams, type WorldPoly } from '@s2u/scene';
-import { DoorSet, pickDoor, PICK_TIE_READING, VALVE_LOCKED, type DoorSpec } from '../src/doors';
+import { DoorSet, pickDoor, VALVE_LOCKED, type DoorSpec } from '../src/doors';
 
 /**
  * `pickDoor` on a synthetic grid (registry `combatfx.doors.pick`; research 92): `FUN_005aa240` (D:L463832) takes the
  * door under the reticle with the SEAL's feet within its `range` on the ground plane (`dx^2 + dz^2 < range^2`) and, when
  * it has one, inside its `elevation` in height; `FUN_002b46f0` offers none while its animation runs or its valve is
  * locked (99). The doors are `test/golden/doors.json`'s Frostfire ones (disc RUN/MP2.ZDB through readDoors); the hull is
- * built here: a leaf owned under `bdoor_4`'s path, at z = 1117 (the node's own z), and, for the tie, a wall of the world.
+ * built here: a leaf owned under `bdoor_4`'s path, at z = 1117 (the node's own z), and, for the records, a wall of the world.
  * A coverage pin of existing behaviour, no game data.
  */
 
@@ -85,11 +85,21 @@ describe('pickDoor on a synthetic hull (combatfx.doors.pick; FUN_005aa240, FUN_0
     expect(pickDoor(locked, grid, EYE, FAR, feetAt(23))).toBeNull();
   });
 
-  it('a world wall nearer the eye within PICK_TIE_READING of the leaf ties to the door; 0.06 nearer, the wall takes the pick', () => {
+  it('a kept world wall any distance nearer the eye than the kept leaf takes the pick (strict <, no tie allowance)', () => {
+    // `FUN_005aa6e0` replaces the ordinary record only with a strictly nearer kept hit (D:L464165-464166; r0004
+    // `FUN_005b0370` D4:L505228-505229): a wall 0.049 or 0.01 u in front of the leaf is the record, and it is no door's.
     const doors = new DoorSet(PIN.MP2, null);
-    expect(PICK_TIE_READING).toBe(0.05);
-    // Just inside the tie (the hull's float32 points round 1117.05 a hair past it, so the wall stands 0.049 ahead).
-    expect(pickDoor(doors, hull(PICK_TIE_READING - 0.001), EYE, FAR, feetAt(23))).toBe(BDOOR);
+    expect(pickDoor(doors, hull(0.049), EYE, FAR, feetAt(23))).toBeNull();
+    expect(pickDoor(doors, hull(0.01), EYE, FAR, feetAt(23))).toBeNull();
     expect(pickDoor(doors, hull(0.06), EYE, FAR, feetAt(23))).toBeNull();
+    // The wall behind the leaf: the leaf is the nearer kept hit, picked.
+    expect(pickDoor(doors, hull(-0.049), EYE, FAR, feetAt(23))).toBe(BDOOR);
+  });
+
+  it("a leaf met only from behind is not in the eye query's list: no door (FUN_002d2890 front faces, D:L174831-174837)", () => {
+    // Fable F2 (cdoor1's back faces): the node's default `+0x80` leaves bit 1 clear (`FUN_00316e30` D:L215827-215828),
+    // so the query's mask is 0x20, front faces only. The leaf faces +z; from its -z side the view meets its back.
+    const doors = new DoorSet(PIN.MP2, null);
+    expect(pickDoor(doors, hull(), [588, 157, LEAF_Z - 32], [588, 157, LEAF_Z - 32 + 128], feetAt(-23))).toBeNull();
   });
 });

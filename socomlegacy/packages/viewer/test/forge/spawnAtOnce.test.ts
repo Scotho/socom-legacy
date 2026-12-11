@@ -2,7 +2,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ForgeAgentApi } from '../../src/forge/agent/api';
 import type { LoadedMap } from '../../src/loadMap';
-import { toolbarButton } from './helpers/editor';
 
 const archiveLoad = vi.hoisted(() => vi.fn<(stem: string) => Promise<LoadedMap>>());
 // Only the GPU and disc I/O are replaced (as `./pageRefusals.test.ts`): the editor, its keys and its toolbar are real.
@@ -50,7 +49,14 @@ describe("PR #5: a toolbar button spawns at once and selects; Escape deselects",
     const api = await mount();
     const before = api.read();
     expect(before.selection, 'nothing selected at the start').toEqual([]);
-    toolbarButton(document, 'Spawn SEAL').click();
+    // PR #6 (the Forge's owner, OT.R112), 2026-12-06: the placing tools sit in a dropdown per section on the row
+    // (page.ts modeMenuSection, ./toolMenu): the Spawn menu opened, then its Spawn SEAL pressed.
+    const spawnMenu = document.querySelector<HTMLButtonElement>('.fx-tools-row [data-command-menu="spawn"]')!;
+    expect(spawnMenu, 'the Spawn section is a menu on the row').not.toBeNull();
+    spawnMenu.click();
+    const spawnList = document.querySelector<HTMLElement>('.fx-tool-menu-list[aria-label="Spawn"]')!;
+    expect(spawnList.hidden, 'its list shows').toBe(false);
+    [...spawnList.querySelectorAll<HTMLButtonElement>('button.fx-tool')].find((b) => b.title.startsWith('Place a team A spawn'))!.click();
     await vi.waitFor(() => expect(api.read().selection).toHaveLength(1));
     const after = api.read();
     expect(after.selection[0], 'the spawn made is the one selected').toMatch(/^spawn/);

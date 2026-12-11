@@ -78,13 +78,15 @@ describe('C4-GLASS: the page and the room judge the same plants by the opaque re
     expect(c4Line(g, HEAD, { path: PANE, point: [PANE_X, 12, 0] }, '', [HEAD]).clear).toBe(false);
   });
 
-  it.each(KEPT)('a %s pane in front: kept by the aim -- the page picks the pane, the room takes the pane and walls off the wall', (name) => {
+  // LATER 2063 (R611; re-pointed): the room's line no longer walls off the wall behind a kept pane (the original plants
+  // through a wall); what keeps an honest plant on the pane is the aim, which picks the pane (`pagePick`). Was: walled.
+  it.each(KEPT)('a %s pane in front: kept by the aim -- the page picks the pane; the room\'s line passes it (LATER 2063)', (name) => {
     const g = paneGrid(byteOf(name));
     const pick = pagePick(g);
     expect(pick?.path).toBe(PANE);
     expect(pick!.point[0]).toBeCloseTo(PANE_X, 3);
     expect(c4Line(g, HEAD, { path: PANE, point: [PANE_X, 12, 0] }, '', [HEAD]).clear).toBe(true);
-    expect(c4Line(g, HEAD, { path: WALL, point: [WALL_X, 12, 0] }, '', [HEAD])).toEqual({ clear: false, why: 'walled' });
+    expect(c4Line(g, HEAD, { path: WALL, point: [WALL_X, 12, 0] }, '', [HEAD]).clear).toBe(true);
   });
 
   it('the byte table matches the disc\'s SOILS as research 440 section 2 reads it', () => {
@@ -241,10 +243,14 @@ describe('C4-GLASS cures A and B: the material rule alone marks a plant through,
   const pick = (g: Grid, head: V3 | null) => (equipment.c4AimPick as unknown as
     (g: Grid, eye: V3, far: V3, dm: string, head: V3 | null) => ReturnType<typeof equipment.c4AimPick>)(g, CAM, FAR, '', head);
 
-  it('A: a ground face (no side bit) the head\'s line crosses at 25 u: walled in the room as today, no target on the page', () => {
+  // LATER 2063 (R611; re-pointed, with the cameratype-2 case below): the head's line passes another node's face (the
+  // original plants through a wall), and the camera's aim skips that face (a ground face with no side bit; a cameratype-2
+  // face), so the barrier is the page's target too (Codex's FAIL at d543b073df: the first re-point said it was not).
+  // Was: walled in the room, no target on the page.
+  it('A: a ground face (no side bit) the head\'s line crosses at 25 u: clear in the room (LATER 2063); the camera aim picks the barrier', () => {
     const g = world(50, 70, byteOf('STONE'), 1);
-    expect(c4Line(g, HEAD_AT, { path: DI, point: P })).toEqual({ clear: false, why: 'walled' });
-    expect(pick(g, HEAD_AT)).toBeNull();
+    expect(c4Line(g, HEAD_AT, { path: DI, point: P })).toEqual({ clear: true, material: 'STONE' });
+    expect(pick(g, HEAD_AT)?.path).toBe(DI);                                          // the camera skips the face in front (Codex)
   });
 
   it('A: an ordinary plant over a ground face (the line clear above it): the line clear, page and room (the reach the hip gate\'s)', () => {
@@ -257,14 +263,14 @@ describe('C4-GLASS cures A and B: the material rule alone marks a plant through,
     expect(equipment.c4TargetOf(health, got, FEET, 18)).toBeNull();                  // 25 u off: past the hip gate
   });
 
-  it('A: a cameratype-2 face the head\'s line crosses: walled in the room as today, no target on the page', () => {
+  it('A: a cameratype-2 face the head\'s line crosses: clear in the room (LATER 2063); the camera aim picks the barrier', () => {
     const p: GridParams = { atomCount: 8192, posts: 16, cellDim: 500, cellsX: 8, cellsZ: 8, originX: -2000, originZ: -2000 };
     const g = buildGrid(p, [], [], [face(DI, 125, 50, 110, byteOf('STONE')), { ...face(FRONT, 115, 50, 70, byteOf('STONE')), cameratype: 2 }], [
       { modelName: 'worldmodel', path: DI, first: 0, count: 1 },
       { modelName: 'worldmodel', path: FRONT, first: 1, count: 1 },
     ]);
-    expect(c4Line(g, HEAD_AT, { path: DI, point: P })).toEqual({ clear: false, why: 'walled' });
-    expect(pick(g, HEAD_AT)).toBeNull();
+    expect(c4Line(g, HEAD_AT, { path: DI, point: P })).toEqual({ clear: true, material: 'STONE' });
+    expect(pick(g, HEAD_AT)?.path).toBe(DI);                                          // the camera skips the face in front (Codex)
   });
 
   it('B: a GLASS pane the head\'s line crosses and the camera\'s clears (y 50..61): clear in the room, the page follows; one gate', () => {

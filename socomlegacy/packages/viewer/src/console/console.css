@@ -16,9 +16,10 @@
   :root[data-console] { font-size: clamp(10px, 0.8333vw, 26px); background: var(--s2u-ground); }
   /* The custom properties the script sets (render/options.ts `--cx-tabs`, render/home.ts `--cx-dropup-max` and LR-23's `--cx-list-shift`,
      LR-38's `--cx-vv-h` and `--cx-vv-top` from input.ts's visualViewport), declared with the defaults their var() fallbacks
-     name (the tokens guard: every var(--...) names a declared property; box run a8579e3ce). The script's inline values
+     name (the tokens guard: every var(--...) names a declared property; box run a8579e3ce); LUI-2's `--cx-list-room`
+     (render/home.ts `fitHomeList`) `none`, so an unset room caps nothing. The script's inline values
      on the root beat these. */
-  :root[data-console] { --cx-tabs: 8; --cx-dropup-max: none; --cx-list-shift: 0; --cx-vv-h: 100dvh; --cx-vv-top: 0px; }
+  :root[data-console] { --cx-tabs: 8; --cx-dropup-max: none; --cx-list-shift: 0; --cx-list-room: none; --cx-vv-h: 100dvh; --cx-vv-top: 0px; --cx-vv-left: 0px; --cx-vv-w: 100%; }
   :root[data-console], :root[data-console] body { height: 100%; }
   /* V20.R15 (the owner, 2026-11-11; a browser adaptation, PR #783): no double-tap zoom on the launcher -- scrolling and
      pinch kept. The overlay's document carries this mark too (`../modern/overlay/index.ts`), so Home and its settings
@@ -285,6 +286,8 @@
   :root[data-console] .cx-dialog__close { flex: none; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 999px; font: 400 calc(2rem * var(--cx-text-scale))/1 var(--s2u-font-label); color: var(--s2u-text-dim); transition: background var(--s2u-dur-fast) var(--s2u-ease), color var(--s2u-dur-fast) var(--s2u-ease); }
   :root[data-console] .cx-dialog__close:hover { background: var(--s2u-tab-lit); color: var(--s2u-text-strong); }
   :root[data-console] .cx-dialog__close:focus-visible { outline: var(--s2u-focus-w) solid var(--s2u-gold); outline-offset: var(--s2u-focus-offset); }
+  /* R681: the agreement's Privacy notice button shows the keyboard's focus as the dialog's other free buttons do (PC 4's look 2). */
+  :root[data-console] .cx-dialog [data-act="ag-privacy"]:focus-visible { outline: var(--s2u-focus-w) solid var(--s2u-gold); outline-offset: var(--s2u-focus-offset); }
 }
 
   /* Browser adaptation: every dialog fits above the live footer, including mobile keyboards and short landscapes.
@@ -301,6 +304,8 @@
   :root[data-console] .cx-field__box > span[aria-hidden] { min-width: 0; overflow-wrap: anywhere; }
   :root[data-console] :is(.cx-osk, .cx-osk__row, .cx-osk__key) { min-width: 0; }
   :root[data-console] .cx-osk__key.is-word { flex-wrap: wrap; overflow-wrap: anywhere; }
+  /* LATER 284 (ii) (a browser adaptation): the compact dialog on a short landscape too, not by width alone -- a phone held
+     sideways is often wider than 760 px (the reporter's ~780-890) and took the desktop sign-in, ~775 px in ~366 px. */
   @media (width <= 760px) {
     :root[data-console] .cx-scrim { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
     :root[data-console] .cx-dialog { gap: 1rem; padding: 1.25rem; }
@@ -309,6 +314,31 @@
     :root[data-console] .cx-osk__row { gap: 0.25rem; }
     :root[data-console] .cx-osk__key { font-size: calc(1.125rem * var(--cx-text-scale)); gap: 0.25rem; min-height: 40px; }
     :root[data-console] .cx-osk__key.is-word { font-size: calc(0.8125rem * var(--cx-text-scale)); letter-spacing: 0.025em; padding: 0.375rem 0.125rem; }
+    :root[data-console] .cx-osk__key .cx-btn { width: 1rem; height: 1rem; flex-shrink: 0; }
+  }
+  /* LATER 284 (iii) (a browser adaptation; the main controller's rule): on a touch PHONE the launcher's own on-screen
+     keyboard is hidden -- the phone raises its own on the real input under each field box -- UNLESS a pad is in use, so
+     a pad player on a phone still has it (the last device on <html data-input>, src/console/render/frame.ts). The phone
+     layouts only -- portrait at or under 760 px and the short landscape, (i)'s and (ii)'s breakpoints: a touch tablet
+     (1024x1366) keeps it (the cx-284 review, finding 3). Two blocks: the unit tests' media reader takes one feature list a
+     block (test/console/launcherPhone284.test.ts). Not while `data-osk-hold` is on <html>: the press that turned the mode
+     from pad to pointer has not landed its click yet, and the dialog must not reflow under it (src/console/input.ts). */
+  @media (pointer: coarse) and (width <= 760px) {
+    :root[data-console]:not([data-input="pad"]):not([data-osk-hold]) .cx-osk { display: none; }
+  }
+  @media (pointer: coarse) and (max-height: 550px) and (orientation: landscape) {
+    :root[data-console]:not([data-input="pad"]):not([data-osk-hold]) .cx-osk { display: none; }
+  }
+  /* LATER 284 (ii): the same compact rules on a short landscape (a separate block: the unit tests' media reader takes one
+     feature list a block, test/console/lr38SignIn.test.ts). Its TYPE -- the title, the keys, the word keys -- is set
+     below the sheet's `(width > 760px)` sizes, which would otherwise win at 844x390 (the cx-284 review, finding 2). */
+  @media (max-height: 550px) and (orientation: landscape) {
+    :root[data-console] .cx-scrim { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+    :root[data-console] .cx-dialog { gap: 1rem; padding: 1.25rem; }
+    :root[data-console] .cx-osk { padding: 0.5rem; gap: 0.375rem; }
+    :root[data-console] .cx-osk__row { gap: 0.25rem; }
+    :root[data-console] .cx-osk__key { gap: 0.25rem; min-height: 40px; }
+    :root[data-console] .cx-osk__key.is-word { letter-spacing: 0.025em; padding: 0.375rem 0.125rem; }
     :root[data-console] .cx-osk__key .cx-btn { width: 1rem; height: 1rem; flex-shrink: 0; }
   }
 /* OVERLAY-CONSOLE, OT.R60 (d) (the owner: the overlay's background in a game "actually is a blurred out version of the
@@ -369,14 +399,18 @@
 :root[data-console] .cx-legend { min-width: 0; }
 :root[data-console] .cx-legend .cx-prompts { flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; overflow: hidden; padding: 4px 1.5rem 4px 0.375rem; margin: -4px 0 -4px -0.375rem; -webkit-mask-image: linear-gradient(to left, transparent, #000 1.5rem); mask-image: linear-gradient(to left, transparent, #000 1.5rem); }
 :root[data-console] .cx-legend .cx-prompts > li { flex-shrink: 0; min-width: 0; }
-:root[data-console] .cx-legend .cx-prompts > li:last-child { flex-shrink: 1; min-width: 0; }
+:root[data-console] .cx-legend .cx-prompts > li:last-child { flex-shrink: 0; min-width: 0; }
+/* HINT-BAR-FIT (the render of the tip at 1280x720: Account and Page cut under the fade beside LAUNCH, "Clear tar..."): a
+   hint is drawn whole or not at all. No prompt gives way, its word is never ellipsized; past the bar's room the page hides
+   the hints whole by rank (`render/legend.ts` `fitLegend`, `PROMPT_RANK`), each list item it drops `hidden`. */
+:root[data-console] .cx-legend .cx-prompts > li[hidden] { display: none; }
 /* LR-19's fold (the box at 8b88093ca: every prompt ellipsized at 1280x720 with the row's room to spare): a prompt keeps
    part G's 0.375rem negative left margin, so its list item (its margin box) is 0.375rem narrower than the prompt, and a
    cap of 100% took that off every word. The cap gives the margin back: a prompt is never narrower than itself, and only
    the list item that shrinks (the last, where the row overflows) narrows its prompt. */
 :root[data-console] .cx-legend .cx-prompt { min-width: 0; max-width: calc(100% + 0.375rem); box-sizing: border-box; }
 :root[data-console] .cx-legend .cx-prompt > :not(.cx-label) { flex: none; }
-:root[data-console] .cx-legend .cx-prompt > .cx-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; text-box: normal; /* LR-22 (R3): the clip for the ellipsis cut below the baseline at the font's line-height 1 ("Deplov", "Categorv"): a full line's box keeps the descenders. LR-40 (1; the close run's F1, "Plav SOCOM II" at every desktop size): the cx layer trims every .cx-label to cap / alphabetic (shared/ds components.css `text-box`), so this box still ended at the baseline whatever its line-height and the clip cut the descenders; `text-box: normal` gives the label its whole line */ }
+:root[data-console] .cx-legend .cx-prompt > .cx-label { min-width: 0; overflow: hidden; text-overflow: clip; white-space: nowrap; line-height: 1.3; text-box: normal; /* HINT-BAR-FIT: never ellipsized (a hint whole or not drawn). LR-22 (R3): the clip for the ellipsis cut below the baseline at the font's line-height 1 ("Deplov", "Categorv"): a full line's box keeps the descenders. LR-40 (1; the close run's F1, "Plav SOCOM II" at every desktop size): the cx layer trims every .cx-label to cap / alphabetic (shared/ds components.css `text-box`), so this box still ended at the baseline whatever its line-height and the clip cut the descenders; `text-box: normal` gives the label its whole line */ }
 :root[data-console] .cx-legend .cx-cluster { flex-shrink: 0; }
 :root[data-console] .cx-legend .cx-chip { min-width: 0; }
 :root[data-console] .cx-legend .cx-chip__text { min-width: 0; }
@@ -580,9 +614,29 @@
    a pointer. A browser adaptation. */
 :root[data-console] .cx-remap__body { gap: 1.5rem; }
 /* The drawing is the screen's hero: its column takes as much room as the rows, its panel lifted off the page. */
-:root[data-console] .cx-remap__side { flex: 1 1 0; max-width: 48rem; min-width: 0; display: flex; flex-direction: column; gap: 1rem; }
+:root[data-console] .cx-remap__side { flex: 1 1 0; max-width: 48rem; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 1rem; }
 :root[data-console] .cx-remap__pad { position: relative; display: flex; flex-direction: column; gap: 0.5rem; padding: 1.25rem 1.5rem; background: var(--s2u-panel); box-shadow: inset 0 0 0 1px var(--s2u-highlight); }
 :root[data-console] .cx-remap .cx-aside { flex: 0 1 auto; align-self: stretch; }
+/* LATER 2026 (a) (a browser adaptation, OT.R28): the side column is the body's height, above the footer legend, and the
+   drawing and the help panel share it. The column held both at their whole size, so a long help text (the Stance mode's
+   at 1280x720) ran under the legend and past the screen. Now the HELP PANEL gives way first (the main controller's pick,
+   R572: the drawing is what the page is for, and keeps one height on every row) -- its shrink weight is far above the
+   drawing's -- scrolling its own text and fading the edge it can still scroll toward (render/options.ts keepAsideEdges
+   marks data-more, as Options' description panel does, LR-22 R2), down to a readable floor: its padding (1.75rem top and
+   bottom), its heading (1.375rem at 1.2), the heading's gap (1.25rem) and four lines of its text (0.9375rem at 1.45), the
+   type parts scaled by --cx-text-scale. Only then does the drawing give way, scaled inside its panel and kept to its
+   shape, down to its own 6rem floor. Measured in a rendered run at 1280x720 (root 12.8 px): the panel's floor 12.40rem =
+   ~159 px, the drawing 239 px on every row. A panel whose whole text is shorter than its floor is drawn at the floor.
+   NOT HELD (LATER 2026's row): the two floors together can exceed a short column (a window under ~558 px tall at 100 %
+   Interface size, taller at 115 % / 130 %), where the panel runs past it; and no pad or keyboard means scrolls the
+   panel (LATER 2059). The phone's column (the body scrolls) and the short landscape (no panel) override it below. */
+:root[data-console] .cx-remap__pad { flex: 0 1 auto; min-height: 6rem; }
+:root[data-console] .cx-remap__pad > .cx-pad { min-height: 0; }
+:root[data-console] .cx-remap .cx-aside { flex: 0 1000 auto; min-height: calc(3.5rem + 1.25rem + (1.375rem * 1.2 + 4 * 0.9375rem * 1.45) * var(--cx-text-scale)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+:root[data-console] .cx-remap .cx-aside::-webkit-scrollbar { display: none; }
+:root[data-console] .cx-remap .cx-aside[data-more="end"] { mask-image: linear-gradient(180deg, #000, #000 85%, transparent); }
+:root[data-console] .cx-remap .cx-aside[data-more="start"] { mask-image: linear-gradient(180deg, transparent, #000 15%, #000); }
+:root[data-console] .cx-remap .cx-aside[data-more="start end"] { mask-image: linear-gradient(180deg, transparent, #000 15%, #000 85%, transparent); }
 :root[data-console] .cx-remap .cx-list, :root[data-console] .cx-remap .cx-teach { flex: 1 1 0; min-width: 0; }
 /* SEP-ROWS (the owner, 2026-11-11: "please open them directly under the special setting switch with a nice slide down or
    up animation"; a browser adaptation): SEPARATE's Crouch and Prone, one group under the Stance mode row, always drawn
@@ -635,6 +689,25 @@
 :root[data-console] .cx-remap__dpad { display: inline-flex; align-items: center; gap: 0.375rem; }
 :root[data-console] .cx-remap__dir, :root[data-console] .cx-remap__word { font: 600 calc(0.875rem * var(--cx-text-scale))/1 var(--s2u-font-label); letter-spacing: 0.1em; text-transform: uppercase; color: var(--s2u-text); }
 :root[data-console] .cx-remap__stick { display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--s2u-text-dim); font: 700 calc(1rem * var(--cx-text-scale))/1 var(--s2u-font-label); color: var(--s2u-text-strong); }
+/* BIND-COLUMN (product track; a browser adaptation, OT.R169): each row's two slots -- the primary and the second -- the
+   columns' heads, the "Page features" group's head, a key's cap, a combo's plus, the slot chosen and the one listened
+   for, and the unbind hold's bar along the slot's foot. The design system's tokens only. */
+:root[data-console] .cx-remap__slots { display: inline-flex; align-items: center; gap: 0.5rem; margin-left: auto; flex: 0 0 auto; }
+/* LATER 2012 (#1023): .cx-item is a grid (`2rem | 1fr | auto`, the launcher's layer below); the slots' wrapper takes the far
+   column the bare .cx-item__state took, so the cells sit right of the name and not in the icon column over it. */
+:root[data-console] .cx-remap__slots { grid-column: 3; grid-row: 1; justify-self: end; }
+:root[data-console] .cx-remap__slot { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem; min-width: 5.5rem; min-height: 2.25rem; padding: 0 0.5rem; box-shadow: inset 0 0 0 1px var(--s2u-highlight); overflow: hidden; }
+:root[data-console] .cx-remap__slot.is-chosen { box-shadow: inset 0 0 0 2px var(--s2u-text-strong); }
+:root[data-console] .cx-remap__slot.is-listening { box-shadow: inset 0 0 0 2px var(--s2u-text-strong); outline: 2px dashed var(--s2u-text-dim); outline-offset: 2px; }
+:root[data-console] .cx-remap__none { font: 600 calc(0.75rem * var(--cx-text-scale))/1 var(--s2u-font-label); letter-spacing: 0.1em; text-transform: uppercase; color: var(--s2u-text-dim); }
+:root[data-console] .cx-remap__key { font: 700 calc(0.8125rem * var(--cx-text-scale))/1 var(--s2u-font-label); color: var(--s2u-text-strong); padding: 0.25rem 0.375rem; box-shadow: inset 0 0 0 1px var(--s2u-text-dim); white-space: nowrap; }
+:root[data-console] .cx-remap__plus { font: 700 calc(0.875rem * var(--cx-text-scale))/1 var(--s2u-font-label); color: var(--s2u-text-dim); }
+:root[data-console] .cx-remap__unbind { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--s2u-text-strong); pointer-events: none; }
+:root[data-console] .cx-remap__cols, :root[data-console] .cx-remap__group { list-style: none; display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0.5rem 0.75rem 0; font: 600 calc(0.75rem * var(--cx-text-scale))/1 var(--s2u-font-label); letter-spacing: 0.1em; text-transform: uppercase; color: var(--s2u-text-dim); }
+:root[data-console] .cx-remap__cols > span { min-width: 5.5rem; text-align: center; }
+:root[data-console] .cx-remap__group { justify-content: flex-start; padding-top: 1rem; }
+/* LATER 2012: the heads inset as the rows are (the design system's .cx-item pads 1.5rem), so each sits over its column. */
+:root[data-console] .cx-remap__cols { padding-inline-end: 1.5rem; }
 :root[data-console] .cx-teach { display: flex; flex-direction: column; gap: 1rem; padding: 1.75rem; background: var(--s2u-panel-veil); box-shadow: inset 0 0 0 1px var(--s2u-panel-edge); align-self: flex-start; }
 :root[data-console] .cx-teach__count { display: flex; align-items: center; gap: 0.5rem; font: 600 calc(1rem * var(--cx-text-scale))/1 var(--s2u-font-label); letter-spacing: 0.12em; text-transform: uppercase; color: var(--s2u-gold); }
 :root[data-console] .cx-teach__count .cx-ico { width: 1.25rem; height: 1.25rem; }
@@ -1293,6 +1366,33 @@
 :root[data-console] .cx-drawer__name { color: var(--s2u-lx-ink-hi); }
 :root[data-console] .cx-empty { background: transparent; border-radius: var(--s2u-radius-lx-row); }
 
+/* LUI-6 (the launcher submenus plan; the real render of 2026-12-09 at 1280x720): the shared empty block's sub-line says
+   what to do ("Press Square to try again.") and is always shown -- the list items' reveal-on-focus close of
+   `.cx-item__sub` (layered, above) reached it too and left it 0 px tall at opacity 0. The Server status card: its hero has
+   no picture, so it is sized by its state word (in the flow, a line-height that holds its capitals) and never shrinks or
+   clips (the drawer's 15rem picture box shrank under a tall body at 720p and cut the word's top); a tall body scrolls in
+   the card. A browser adaptation.
+   The re-render (2026-12-09, 1280x720): the card fits with a one- or two-line announcement, no scroll -- the three figures
+   on one row (two to a row left an empty fourth slot), the universe one tight line, the card's sizes set here
+   (`test/console/serverFit.test.ts` computes the fit at 1280x720 and 1920x1080). The body's scroll is the last resort for
+   a long announcement, and the announcement card is the screen's last pad stop, focused with the ring the rows of this
+   screen draw (no style of its own); while it has the focus Up / Down scroll the card (`../grammar` `pressServer`). The
+   card ends 0.5rem (8 design px) above the legend. */
+:root[data-console] .cx-empty .cx-item__sub { max-height: none; opacity: 1; transform: none; }
+:root[data-console] .cx-screen[data-key="server"] .cx-drawer__map { flex: none; height: auto; overflow: visible; padding: 1.5rem 1.75rem 1rem; place-items: start; }
+:root[data-console] .cx-screen[data-key="server"] .cx-drawer__name { position: relative; left: auto; bottom: auto; font-size: calc(3rem * var(--cx-text-scale)); line-height: 1.15; }
+:root[data-console] .cx-screen[data-key="server"] .cx-drawer__body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 1.25rem 1.75rem; gap: 1rem; }
+:root[data-console] .cx-screen[data-key="server"] .cx-facts { grid-template-columns: auto minmax(0, 1fr); column-gap: 1rem; align-items: baseline; font-size: calc(1.125rem * var(--cx-text-scale)); line-height: 1.3; }
+:root[data-console] .cx-screen[data-key="server"] .cx-facts dd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-console] .cx-screen[data-key="server"] .cx-sides { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; }
+:root[data-console] .cx-screen[data-key="server"] .cx-side { padding: 0.75rem 1rem; gap: 0.25rem; min-width: 0; }
+:root[data-console] .cx-screen[data-key="server"] .cx-side__name { font-size: calc(0.875rem * var(--cx-text-scale)); line-height: 1.2; }
+:root[data-console] .cx-screen[data-key="server"] .cx-side__n { font-size: calc(1.5rem * var(--cx-text-scale)); line-height: 1; }
+:root[data-console] .cx-screen[data-key="server"] .cx-readout { display: flex; flex-direction: column; padding: 1rem 1.25rem; gap: 0.5rem; }
+:root[data-console] .cx-screen[data-key="server"] .cx-readout__head { margin: 0; font-size: calc(1.125rem * var(--cx-text-scale)); line-height: 1.2; }
+:root[data-console] .cx-screen[data-key="server"] .cx-readout__line { margin: 0; font-size: calc(1rem * var(--cx-text-scale)); line-height: 1.45; }
+:root[data-console] .cx-screen[data-key="server"] .cx-drawer { margin-bottom: 0.5rem; }
+
 /* LR-4 (the launcher redesign plan, the row "Profile"; LR.R8): Profile's screens in LR-1's rows (render/profile.ts,
    render/loadouts.ts). A roller is the select row's drawing whose two step marks stay real buttons for the pointer
    (`stepRowHtml`): drawn as the select's marks, with no box of their own; a held row's marks at rest. A muted list row
@@ -1520,6 +1620,13 @@
   :root[data-console] .cx-home.is-page .cx-item.is-focused { padding: 4px 0; }
   :root[data-console] .cx-home.is-page .cx-item.has-tag { grid-template-columns: 66px minmax(0, max-content) minmax(0, 1fr); }
   :root[data-console] .cx-home.is-page .cx-item.is-above { opacity: 0; pointer-events: none; }
+  /* LUI-2 (the Settings rail; the box specs at 0b9de8241b): a list taller than the room above the legend (`data-long`,
+     `--cx-list-room`, measured by render/home.ts `fitHomeList`) is a scroll box ending that room's gap above the legend, as
+     the launcher's other lists are (focus-ring padding -- the ring, its offset and 2px, so it is never clipped: the real
+   render at f31f580234 found 0px to spare -- its negative margin, no scrollbar drawn; the room floored to whole rows):
+     every row shown and reachable by the wheel, a finger or the pad; the mockup's shift is for a list that fits. */
+  :root[data-console] .cx-home.is-page .cx-home__body > .cx-list[data-long] { box-sizing: border-box; transform: none; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; max-height: calc(var(--cx-list-room) + 2 * (var(--s2u-focus-w) + var(--s2u-focus-offset) + 2px)); padding: calc(var(--s2u-focus-w) + var(--s2u-focus-offset) + 2px); margin: calc(-1 * (var(--s2u-focus-w) + var(--s2u-focus-offset) + 2px)); scroll-padding-block: calc(var(--s2u-focus-w) + var(--s2u-focus-offset) + 2px); }
+  :root[data-console] .cx-home.is-page .cx-home__body > .cx-list[data-long] .cx-item.is-above { opacity: 1; pointer-events: auto; }
   :root[data-console] .cx-home.is-page .cx-item__icon { width: 66px; height: 58px; }
   :root[data-console] .cx-home.is-page .cx-item__icon .cx-ico { width: 46px; height: 46px; }
   :root[data-console] .cx-home.is-page .cx-item--play .cx-item__icon .cx-ico { width: 62px; height: 62px; }
@@ -1771,12 +1878,12 @@
    place-items), scrolls inside only when it does not fit, and draws no bar (it scrolls by the finger, the pad's focus
    and the wheel; the focused field is kept in its view, src/console/input.ts). test/console/lr38SignIn.test.ts reads these. */
 @media (max-width: 760px) {
-  :root[data-console] .cx-scrim { top: var(--cx-vv-top, 0px); bottom: auto; height: var(--cx-vv-h, 100dvh); padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); }
+  :root[data-console] .cx-scrim { top: var(--cx-vv-top, 0px); bottom: auto; height: var(--cx-vv-h, 100dvh); left: var(--cx-vv-left, 0px); right: auto; width: var(--cx-vv-w, 100%); padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); }
   :root[data-console] .cx-scrim > .cx-dialog { height: auto; max-height: 100%; scrollbar-width: none; }
   :root[data-console] .cx-scrim > .cx-dialog::-webkit-scrollbar { display: none; }
 }
 @media (max-height: 550px) and (orientation: landscape) {
-  :root[data-console] .cx-scrim { top: var(--cx-vv-top, 0px); bottom: auto; height: var(--cx-vv-h, 100dvh); padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); }
+  :root[data-console] .cx-scrim { top: var(--cx-vv-top, 0px); bottom: auto; height: var(--cx-vv-h, 100dvh); left: var(--cx-vv-left, 0px); right: auto; width: var(--cx-vv-w, 100%); padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); }
   :root[data-console] .cx-scrim > .cx-dialog { height: auto; max-height: 100%; scrollbar-width: none; }
   :root[data-console] .cx-scrim > .cx-dialog::-webkit-scrollbar { display: none; }
 }
@@ -1989,6 +2096,11 @@
 :root[data-console] .cx-field__label { font-size: calc(1rem * var(--cx-text-scale)); }
 :root[data-console] .cx-field__box { font-size: calc(2rem * var(--cx-text-scale)); }
 :root[data-console] .cx-field__box.is-empty { font-size: calc(1.25rem * var(--cx-text-scale)); }
+/* LATER 284 (i) (a browser adaptation, the launcher's layout): a dialog's input -- the visually hidden one under a
+   .cx-field__box included, which inherits the label's 13.9 / 15 px on a phone -- is never under 16 px, so iOS Safari does
+   not zoom the page on focusing it (the zoom put the sign-in off the visible right edge): the console's scaled base size
+   through LR-46's one token, floored at 16 px. */
+:root[data-console] .cx-dialog :is(input, textarea, select) { font-size: max(16px, calc(1rem * var(--cx-text-scale))); }
 :root[data-console] .cx-field__error { font-size: calc(1.0625rem * var(--cx-text-scale)); white-space: pre-line; }   /* OPS-Q1: a ban's reason keeps its line */
 :root[data-console] .cx-dialog__lead { font-size: calc(1.25rem * var(--cx-text-scale)); }
 :root[data-console] .cx-dialog__note { font-size: calc(1rem * var(--cx-text-scale)); }
@@ -2016,6 +2128,14 @@
   :root[data-console] .cx-osk__key.is-word { font-size: calc(1.125rem * var(--cx-text-scale)); }
   :root[data-console] .cx-dialog__title { font-size: calc(3.5rem * var(--cx-text-scale)); }
 }
+/* LATER 284 (ii) (a browser adaptation, the launcher's layout): a short landscape wider than 760 px (844x390, 780x360)
+   takes the phone's dialog type, as its compact block above takes the phone's padding -- here, after the `(width > 760px)`
+   sizes, so the later rule at the same specificity is the phone's (the cx-284 review, finding 2). */
+@media (max-height: 550px) and (orientation: landscape) {
+  :root[data-console] .cx-dialog__title { font-size: calc(2.75rem * var(--cx-text-scale)); }
+  :root[data-console] .cx-osk__key { font-size: calc(1.125rem * var(--cx-text-scale)); }
+  :root[data-console] .cx-osk__key.is-word { font-size: calc(0.8125rem * var(--cx-text-scale)); }
+}
 /* LR-46's fold, with LR-45's N5 (test/console/lr45Close.test.ts re-sums it at the scaled faces): between the phone rule and
    1100px (1024x768, 844x390) the table holds its 35rem and the drawer what is left, so the rows' words times the token no
    longer fit their tracks (the room's name needed 6.86rem of 6.61, the mode 7.35 of 7.27) nor the drawer's side tiles
@@ -2028,3 +2148,270 @@
   :root[data-console] .cx-screen[data-key="rooms"] .cx-screen__body { gap: 0.875rem; }
   :root[data-console] .cx-screen[data-key="rooms"] .cx-kinds { flex: 0 0 6rem; }
 }
+/* DS3-SXS (product track; a browser adaptation, OT.R28 -- nothing of the game): the Pressure controller setup walkthrough
+   (`./render/pressureSetup`): a row per step with its check (done, warning, can't tell), its warning, its links, the
+   Connect action and the Triangle / R1 meters with the light zone and the firm point marked. A new block only (LATER 284
+   holds the compact dialog blocks above). */
+:root[data-console] .cx-pss__step { display: flex; align-items: flex-start; gap: 0.75rem; cursor: default; }
+:root[data-console] .cx-pss__check { flex: none; display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; }
+:root[data-console] .cx-pss__check.is-ok { color: var(--s2u-lx-good); }
+:root[data-console] .cx-pss__check.is-warn { color: var(--s2u-warn); }
+:root[data-console] .cx-pss__check.is-unknown { color: var(--s2u-text-dim); box-shadow: inset 0 0 0 1.5px var(--s2u-text-dim); }
+:root[data-console] .cx-pss__q { font: 600 calc(0.875rem * var(--cx-text-scale)) / 1 var(--s2u-font-label); }
+:root[data-console] .cx-pss__warn { display: block; margin-top: 0.375rem; color: var(--s2u-warn); }
+:root[data-console] .cx-pss__links, :root[data-console] .cx-pss__meters { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin-top: 0.5rem; }
+:root[data-console] .cx-pss__link { display: inline-flex; align-items: center; gap: 0.375rem; color: var(--s2u-lx-accent); text-decoration: underline; }
+:root[data-console] .cx-pss__link:focus-visible { outline: var(--s2u-focus-w) solid var(--s2u-focus); outline-offset: var(--s2u-focus-offset); }
+:root[data-console] .cx-pss__acts { flex: none; margin-left: auto; align-self: center; }
+:root[data-console] .cx-pss__meter { display: grid; grid-template-columns: 4.5rem 1fr 3rem; align-items: center; gap: 0.5rem; min-width: 16rem; flex: 1 1 16rem; }
+:root[data-console] .cx-pss__meter-name, :root[data-console] .cx-pss__meter-value { font-family: var(--s2u-font-mono); color: var(--s2u-text-dim); }
+:root[data-console] .cx-pss__meter-track { position: relative; height: 10px; border-radius: 5px; background: var(--s2u-tab); margin-bottom: 1rem; }
+:root[data-console] .cx-pss__meter-fill { display: block; height: 100%; border-radius: inherit; background: var(--s2u-gold-display); transition: width var(--s2u-dur-fast) var(--s2u-ease); }
+:root[data-console] .cx-pss__mark { position: absolute; top: 12px; transform: translateX(-50%); font-size: calc(0.75rem * var(--cx-text-scale)); color: var(--s2u-text-dim); }
+:root[data-console] .cx-pss__mark.is-firm::before { content: ''; position: absolute; left: 50%; top: -14px; width: 2px; height: 14px; background: var(--s2u-lx-ink-hi); }
+@media (prefers-reduced-motion: reduce) { :root[data-console] .cx-pss__meter-fill { transition: none; } }
+
+/* DS3-SXS UI (product track; a browser adaptation, OT.R28 -- nothing of the game; the owner, 2026-11-29 ~23:00Z: "polish the
+   nested screen ... Make better use of the nested page for instructions"): the Pressure controller setup across the page's
+   whole width -- a step rail (number, title, check) and the focused step's detail beside it; stacked below 760px. The
+   prose wraps: no width, white-space or clipping of its own. A new block only (LATER 284 holds the compact dialogs). */
+:root[data-console] .cx-screen[data-key="pressure-setup"] .cx-pss__body { display: grid; grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr); gap: 1.5rem; align-items: start; width: 100%; min-height: 0; }
+:root[data-console] .cx-pss__rail { list-style: none; margin: 0; padding: calc(var(--s2u-focus-w) + 3px); display: flex; flex-direction: column; gap: 0.375rem; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+:root[data-console] .cx-pss__railitem { display: flex; align-items: center; gap: 0.75rem; padding: 0.625rem 0.75rem; border-radius: var(--s2u-radius-lx-row); cursor: pointer; min-width: 0; }
+:root[data-console] .cx-pss__num { flex: none; width: 1.5rem; font-family: var(--s2u-font-mono); color: var(--s2u-text-dim); text-align: right; }
+:root[data-console] .cx-pss__title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--s2u-lx-ink); }
+:root[data-console] .cx-pss__railitem.is-focused .cx-pss__title { color: var(--s2u-lx-ink-hi); }
+:root[data-console] .cx-pss__detail { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 0.875rem; padding: 1.25rem 1.5rem; border-radius: var(--s2u-radius-lx-row); background: var(--s2u-panel); }
+:root[data-console] .cx-pss__head { display: flex; align-items: center; gap: 0.625rem; margin: 0; font: 600 calc(1.25rem * var(--cx-text-scale)) / 1.3 var(--s2u-font-label); color: var(--s2u-lx-ink-hi); overflow-wrap: anywhere; }
+:root[data-console] .cx-pss__detail p { margin: 0; max-width: 72ch; overflow-wrap: anywhere; line-height: 1.5; }
+:root[data-console] .cx-pss__line { color: var(--s2u-lx-ink); font-size: calc(1.0625rem * var(--cx-text-scale)); }
+:root[data-console] .cx-pss__more, :root[data-console] .cx-pss__note { color: var(--s2u-text-dim); }
+:root[data-console] .cx-pss__detail .cx-pss__warn { display: flex; align-items: flex-start; gap: 0.5rem; margin: 0; padding: 0.75rem 0.875rem; border-radius: var(--s2u-radius-lx-row); background: color-mix(in srgb, var(--s2u-warn) 10%, transparent); color: var(--s2u-warn); }
+:root[data-console] .cx-pss__diag { display: block; padding: 0.5rem 0.75rem; border-radius: var(--s2u-radius-lx-row); background: var(--s2u-ground); font-family: var(--s2u-font-mono); overflow-wrap: anywhere; user-select: text; }
+:root[data-console] .cx-pss__detail .cx-pss__links, :root[data-console] .cx-pss__detail .cx-pss__meters { margin: 0; }
+:root[data-console] .cx-pss__detail .cx-pss__meters { flex-direction: column; gap: 1.25rem; max-width: 48rem; }
+:root[data-console] .cx-pss__detail .cx-pss__meter { min-width: 0; }
+@media (width <= 760px) {
+  :root[data-console] .cx-screen[data-key="pressure-setup"] .cx-pss__body { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  :root[data-console] .cx-pss__rail { flex-direction: row; flex-wrap: wrap; }
+  :root[data-console] .cx-pss__railitem { flex: 1 1 10rem; }
+}
+
+/* OT.R177 (a labelled departure, a browser adaptation): the Test step's crouch / prone split -- 5% stops (a click sets one),
+   the player's line and the fixed "PS2: 30%" reference on the Triangle meter. A new block only. */
+:root[data-console] .cx-pss__split { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; max-width: 48rem; }
+:root[data-console] .cx-pss__split-name { color: var(--s2u-lx-ink); overflow-wrap: anywhere; }
+:root[data-console] .cx-pss__split-track { display: grid; grid-template-columns: repeat(19, minmax(0, 1fr)); gap: 2px; min-width: 0; }
+:root[data-console] .cx-pss__stop { height: 1.25rem; padding: 0; border: 0; border-radius: 2px; background: var(--s2u-tab); cursor: pointer; }
+:root[data-console] .cx-pss__stop.is-on { background: color-mix(in srgb, var(--s2u-gold-display) 55%, transparent); }
+:root[data-console] .cx-pss__stop.is-at { background: var(--s2u-gold-display); }
+:root[data-console] .cx-pss__stop.is-ps2 { box-shadow: inset 0 -3px 0 var(--s2u-lx-ink-hi); }
+:root[data-console] .cx-pss__stop:focus-visible { outline: var(--s2u-focus-w) solid var(--s2u-focus); outline-offset: var(--s2u-focus-offset); }
+:root[data-console] .cx-pss__split-value, :root[data-console] .cx-pss__lastpress { font-family: var(--s2u-font-mono); color: var(--s2u-lx-ink-hi); }
+:root[data-console] .cx-pss__mark.is-ps2 { top: auto; bottom: 12px; color: var(--s2u-lx-ink-hi); }
+:root[data-console] .cx-pss__mark.is-ps2::before { content: ''; position: absolute; left: 50%; bottom: -12px; width: 2px; height: 12px; background: var(--s2u-text-dim); }
+
+/* DS3-SXS UI, the render fold (the controller's Chrome check of 98b82d9419 at 1568x741; a browser adaptation, nothing of
+   the game): the setup body's one row is bounded by the screen, both panes fill it and scroll on their own (never over
+   the footer); the detail's parts keep their own height (the meters had grown to 16rem each); a fixed label column for
+   the meters; meters and slider grow with the pane to 60rem while prose keeps 72ch; the split's words off the track, the
+   PS2 label alone above it. A new block only. */
+:root[data-console] .cx-screen[data-key="pressure-setup"] .cx-pss__body { grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+:root[data-console] .cx-pss__rail { min-height: 0; max-height: 100%; overflow-y: auto; }
+:root[data-console] .cx-pss__detail { min-height: 0; max-height: 100%; overflow-y: auto; justify-content: flex-start; }
+:root[data-console] .cx-pss__detail > * { flex: none; }
+:root[data-console] .cx-pss__detail p { max-width: 72ch; }
+:root[data-console] .cx-pss__detail .cx-pss__meters { display: flex; flex-direction: column; flex-wrap: nowrap; gap: 1rem; width: 100%; max-width: 60rem; }
+:root[data-console] .cx-pss__detail .cx-pss__meter { flex: none; grid-template-columns: 10rem minmax(0, 1fr) 3.5rem; row-gap: 0.375rem; min-width: 0; width: 100%; }
+:root[data-console] .cx-pss__detail .cx-pss__meter-name { grid-column: 1; overflow-wrap: anywhere; }
+:root[data-console] .cx-pss__detail .cx-pss__meter-track { grid-column: 2; margin-bottom: 0; }
+:root[data-console] .cx-pss__detail .cx-pss__meter.has-split .cx-pss__meter-track { margin-top: 1.25rem; }
+:root[data-console] .cx-pss__detail .cx-pss__meter-value { grid-column: 3; text-align: right; }
+:root[data-console] .cx-pss__detail .cx-pss__meter-key { grid-column: 2; color: var(--s2u-text-dim); font-size: calc(0.8125rem * var(--cx-text-scale)); overflow-wrap: anywhere; }
+:root[data-console] .cx-pss__detail .cx-pss__mark.is-light { top: 0; bottom: 0; transform: none; border-radius: inherit; background: color-mix(in srgb, var(--s2u-lx-accent) 22%, transparent); }
+:root[data-console] .cx-pss__detail .cx-pss__mark.is-firm { top: -4px; bottom: -4px; width: 2px; transform: translateX(-1px); background: var(--s2u-lx-ink-hi); }
+:root[data-console] .cx-pss__detail .cx-pss__mark.is-firm::before { content: none; }
+:root[data-console] .cx-pss__detail .cx-pss__mark.is-ps2 { top: auto; bottom: calc(100% + 6px); white-space: nowrap; }
+:root[data-console] .cx-pss__detail .cx-pss__split { width: 100%; max-width: 60rem; grid-template-columns: 10rem minmax(0, 1fr) 3.5rem; }
+/* DS3-SXS UI, the delta review of ac1b19e934 (a browser adaptation): stacked under 760px the body has two rows -- the rail
+   at its own height, the detail in the bounded row, scrolling -- after the bounded rule above, which is for side by side. */
+@media (width <= 760px) {
+  :root[data-console] .cx-screen[data-key="pressure-setup"] .cx-pss__body { grid-template-rows: auto minmax(0, 1fr); }
+}
+
+/* LUI-14 (the launcher submenus plan, "Service record"): the record page (src/console/render/profile.ts `recordHtml`) on
+   the Browse template, and only what it adds; every rule under the record screen. Its card has no picture, so the hero
+   is as tall as the name, not the 16:9 of a picture, and the body keeps the three facts, the rank line and Refresh at
+   1280x720 (test/console/recordBrowseFit.test.ts); the list's section heads, the first one flush. Above the Browse block,
+   whose classes it names only by their element (test/console/browseLook.test.ts). A browser adaptation: the launcher
+   look, nothing of the game. */
+:root[data-console] .cx-screen[data-key="record"] .cx-browse__hero { aspect-ratio: auto; min-height: 7rem; }
+:root[data-console] .cx-screen[data-key="record"] .cx-record__head { margin: 0.875rem 0 0; padding: 0 1.5rem; }
+:root[data-console] .cx-screen[data-key="record"] .cx-record__head:first-child { margin-top: 0; }
+:root[data-console] .cx-screen[data-key="record"] .cx-record__rank { margin: 0; display: flex; align-items: center; gap: 0.5rem; }
+:root[data-console] .cx-screen[data-key="record"] .cx-record__rank .cx-ico { width: auto; height: 1.5rem; }
+/* a board row's three places set closer than the template's figures, so every board name keeps its room at 1280x720 */
+:root[data-console] .cx-screen[data-key="record"] .cx-browse__figs { gap: 1.25rem; }
+/* a note row is a sentence (the friends hint, the no-counted-match line): its words break, never cut with an ellipsis */
+:root[data-console] .cx-screen[data-key="record"] .cx-browse__row.is-muted .cx-browse__text > * { white-space: normal; }
+
+/* LUI-12 (docs/plans/2026-12-09-launcher-submenus.md, "Briefing room"; LUI.R4): the briefing room card's players view,
+   L2 / R2 from Details, in the same card under LUI-9's rules (after the Browse block below) -- the hero gives way first, the
+   action pinned at the foot. It sits above the Browse block, as it names none of that block's classes. The two sides stand in two equal columns, a heading with its count over at most eight names a column (8 v 8
+   whole when nobody is joining; past that the last row says "+N more"; one row fewer while a Joining line is drawn),
+   each name one line cut with an ellipsis; the spectators below the sides, then a seat with no side under Joining, each
+   one line. A game whose seats name no side draws one Players list instead, across both columns (`is-all`, its names in
+   two columns of as many rows): never two empty sides beside a full Joining line. The part gives way before the action (its overflow
+   hidden), never past it. test/console/briefingRoomFit.test.ts holds 8 v 8 with both lines at 1280x720, 1920x1080,
+   2560x1440 and at Interface 115 %. A browser adaptation: the launcher look, nothing of the game. */
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-bplayers { flex: 0 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 0.5rem; }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-bplayers__sides { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 1.25rem; }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-bplayers__side { min-width: 0; }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-bplayers__head { margin: 0; margin-bottom: 0.25rem; font: 400 calc(0.75rem * var(--cx-text-scale))/1.3 var(--s2u-font-mono); letter-spacing: 0.18em; text-transform: uppercase; white-space: nowrap; color: var(--s2u-lx-section); }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-bplayers__n { color: var(--s2u-lx-ink-hi); }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-bplayers__names { margin: 0; padding: 0; list-style: none; }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-bplayers__names li { font: 400 calc(1.0625rem * var(--cx-text-scale))/1.15 var(--s2u-font-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--s2u-lx-ink-hi); }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-bplayers__names li.cx-bplayers__empty, :root[data-console] .cx-screen[data-key="lobby-room"] .cx-bplayers__names li.cx-bplayers__more { color: color-mix(in srgb, var(--s2u-lx-ink) 66%, transparent); }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-bplayers__line { margin: 0; font: 400 calc(1.0625rem * var(--cx-text-scale))/1.15 var(--s2u-font-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--s2u-lx-ink-hi); }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-bplayers__line .cx-bplayers__head { display: inline; margin: 0 0.5rem 0 0; }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-bplayers__side.is-all { grid-column: 1 / -1; }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-bplayers__names.is-two { columns: 2; column-gap: 1.25rem; }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-bplayers__names.is-two li { break-inside: avoid; }
+
+/* ---------- LUI-0 (docs/plans/2026-12-09-launcher-submenus.md, "The design": the Browse template; LUI.R3, the house look,
+   the stats pages' look at the launcher's TV sizes): the parts render/browse.ts draws, for every Browse screen (Replays,
+   the briefing room, the service record and the screens after them). The sizes in design px of the 1920x1080 stage
+   (1rem = 16): a row 84 at least, 96 with a map still of 150x84; the card 640; 22 px body text, every size through
+   LR-46's --cx-text-scale. One gold focus on every list: a 4 px gold bar at the row's left, a lit gold fill and a 1.5 px
+   gold edge (`cx-focus-gold` with `is-focused`; the keyboard's focus the same; no second ring; an outline in forced
+   colours). The type roles (`cx-tv-*`) for any launcher text; the one empty / loading / error block (`cx-state`); the Ours
+   mark (`cx-ours`, LCM.R12). Unlayered, at the sheet's end; every class here is new, so no rule above changes
+   (test/console/browseLook.test.ts holds the sizes and that). A browser adaptation: the launcher's look, nothing of the
+   game. ---------- */
+:root[data-console] {
+  --cx-browse-row-h: 5.25rem;
+  --cx-browse-row-h-still: 6rem;
+  --cx-browse-still-w: 9.375rem;
+  --cx-browse-still-h: 5.25rem;
+  --cx-browse-card-w: 40rem;
+  --cx-focus-bar: 0.25rem;
+  --cx-focus-edge: 0.09375rem;
+  --cx-focus-fill: color-mix(in srgb, var(--s2u-lx-accent) 10%, transparent);
+}
+
+/* The type roles: a name or a body value 22, a line under it 17 dimmed, a figure 22 mono, a caption 12 mono capitals in
+   the section blue, a card's title 34. */
+:root[data-console] .cx-tv-name { font: 400 calc(1.375rem * var(--cx-text-scale))/1.25 var(--s2u-font-body); letter-spacing: 0; color: var(--s2u-lx-ink-hi); }
+:root[data-console] .cx-tv-sub { font: 400 calc(1.0625rem * var(--cx-text-scale))/1.35 var(--s2u-font-body); letter-spacing: 0; color: color-mix(in srgb, var(--s2u-lx-ink) 66%, transparent); }
+:root[data-console] .cx-tv-fig { font: 400 calc(1.375rem * var(--cx-text-scale))/1.2 var(--s2u-font-mono); font-variant-numeric: tabular-nums; letter-spacing: 0; color: var(--s2u-lx-ink-hi); }
+:root[data-console] .cx-tv-cap { font: 400 calc(0.75rem * var(--cx-text-scale))/1.3 var(--s2u-font-mono); letter-spacing: 0.18em; text-transform: uppercase; color: var(--s2u-lx-section); }
+:root[data-console] .cx-tv-hero { margin: 0; font: 400 calc(2.125rem * var(--cx-text-scale))/1.15 var(--s2u-font-body); letter-spacing: 0; text-transform: none; color: var(--s2u-lx-ink-hi); }
+
+/* The one gold focus, for any list's row. */
+:root[data-console] .cx-focus-gold { transition: background 0.14s var(--s2u-ease), box-shadow 0.2s var(--s2u-ease); }
+:root[data-console] .cx-focus-gold:hover { background: color-mix(in srgb, var(--s2u-lx-ink) 4%, transparent); }
+:root[data-console] .cx-focus-gold.is-focused, :root[data-console] .cx-focus-gold:focus-visible { background: var(--cx-focus-fill); box-shadow: inset var(--cx-focus-bar) 0 0 var(--s2u-lx-accent), inset 0 0 0 var(--cx-focus-edge) var(--s2u-lx-accent); outline: none; }
+:root[data-console][data-press="cross"] .cx-focus-gold.is-focused, :root[data-console] .cx-focus-gold:active { background: color-mix(in srgb, var(--s2u-lx-accent) 18%, transparent); }
+@media (forced-colors: active) {
+  :root[data-console] .cx-focus-gold.is-focused, :root[data-console] .cx-focus-gold:focus-visible { outline: 2px solid CanvasText; outline-offset: -2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-console] .cx-focus-gold { transition: none; }
+}
+
+/* The template: the list column and the card side by side; at the phone rule the card under the list. */
+:root[data-console] .cx-browse { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; gap: 2rem; }
+:root[data-console] .cx-browse__main { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 0.75rem; }
+:root[data-console] .cx-browse__list { flex: 0 1 auto; display: flex; flex-direction: column; gap: 0.375rem; }
+:root[data-console] .cx-browse__foot { flex: none; padding-inline: 1.25rem; font: 400 calc(0.8125rem * var(--cx-text-scale))/1.4 var(--s2u-font-mono); letter-spacing: 0.08em; color: color-mix(in srgb, var(--s2u-lx-ink) 62%, transparent); }
+
+/* A row: the still, the name and its line (one line each, ellipsized), the figures at the right. */
+:root[data-console] .cx-browse__row { position: relative; display: flex; align-items: center; gap: 1.25rem; width: 100%; box-sizing: border-box; min-height: var(--cx-browse-row-h); padding: 0.375rem 1.5rem 0.375rem 1.5rem; border-radius: var(--s2u-radius-lx-row); background: transparent; color: var(--s2u-lx-ink); text-align: left; cursor: pointer; }
+:root[data-console] .cx-browse__row.has-still { min-height: var(--cx-browse-row-h-still); padding-left: 0.625rem; }
+:root[data-console] .cx-browse__row.is-muted { cursor: default; color: color-mix(in srgb, var(--s2u-lx-ink) 45%, transparent); }
+:root[data-console] .cx-browse__row.is-muted .cx-tv-name { color: inherit; }
+:root[data-console] .cx-browse__row.is-marked .cx-tv-name::after { content: ''; display: inline-block; width: 0.5rem; height: 0.5rem; margin-left: 0.625rem; vertical-align: middle; border-radius: 50%; background: var(--s2u-lx-accent); }
+:root[data-console] .cx-browse__still { flex: none; position: relative; width: var(--cx-browse-still-w); height: var(--cx-browse-still-h); overflow: hidden; display: flex; align-items: center; justify-content: center; border-radius: var(--s2u-radius-lx-row); background: color-mix(in srgb, var(--s2u-lx-ink) 6%, transparent); }
+:root[data-console] .cx-browse__still > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+:root[data-console] .cx-browse__still.is-guide { box-sizing: border-box; padding: 0.5rem; text-align: center; font: 400 calc(0.75rem * var(--cx-text-scale))/1.3 var(--s2u-font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: color-mix(in srgb, var(--s2u-lx-ink) 50%, transparent); }
+:root[data-console] .cx-browse__text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.25rem; }
+:root[data-console] .cx-browse__text > * { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root[data-console] .cx-browse__figs { flex: none; display: flex; align-items: center; gap: 1.75rem; }
+:root[data-console] .cx-browse__fig { display: flex; flex-direction: column; align-items: flex-end; gap: 0.125rem; text-align: right; white-space: nowrap; }
+:root[data-console] .cx-browse__fig.is-good .cx-tv-fig { color: var(--s2u-lx-good); }
+:root[data-console] .cx-browse__fig.is-bad .cx-tv-fig { color: var(--s2u-lx-bad); }
+:root[data-console] .cx-browse__fig.is-gold .cx-tv-fig { color: var(--s2u-lx-accent-hi); }
+
+/* The card: the launcher's right panel; the still as its hero (16:9) under a shade, the title over it; the facts in two
+   columns; the actions at its foot, the first the primary in the bright gold. */
+:root[data-console] .cx-browse__card { flex: 0 1 var(--cx-browse-card-w); min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-left: 1px solid var(--s2u-lx-edge); background: linear-gradient(90deg, var(--s2u-lx-panel-from), var(--s2u-lx-panel) 30%); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); color: var(--s2u-lx-ink); }
+:root[data-console] .cx-browse__hero { position: relative; flex: none; aspect-ratio: 16 / 9; overflow: hidden; display: flex; align-items: flex-end; background: color-mix(in srgb, var(--s2u-lx-ink) 5%, transparent); }
+:root[data-console] .cx-browse__hero > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+:root[data-console] .cx-browse__guide { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 1rem; text-align: center; font: 400 calc(0.8125rem * var(--cx-text-scale))/1.3 var(--s2u-font-mono); letter-spacing: 0.16em; text-transform: uppercase; color: color-mix(in srgb, var(--s2u-lx-ink) 45%, transparent); }
+:root[data-console] .cx-browse__shade { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 35%, color-mix(in srgb, var(--s2u-lx-sky-bottom) 88%, transparent)); pointer-events: none; }
+:root[data-console] .cx-browse__herotext { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 0.375rem; padding: 1.5rem 2rem; }
+:root[data-console] .cx-browse__body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 1.25rem; padding: 1.5rem 2rem 2rem; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+:root[data-console] .cx-browse__facts { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 1.5rem; row-gap: 0.625rem; align-items: baseline; }
+:root[data-console] .cx-browse__facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+:root[data-console] .cx-browse__note { margin: 0; font: 400 calc(0.9375rem * var(--cx-text-scale))/1.45 var(--s2u-font-body); color: color-mix(in srgb, var(--s2u-lx-ink) 70%, transparent); }
+:root[data-console] .cx-browse__actions { margin-top: auto; display: flex; flex-wrap: wrap; gap: 0.75rem 1.75rem; }
+:root[data-console] .cx-browse__action { display: inline-flex; align-items: center; gap: 0.625rem; font: 500 calc(1.25rem * var(--cx-text-scale))/1.2 var(--s2u-font-body); letter-spacing: 0.06em; text-transform: uppercase; color: var(--s2u-lx-ink); }
+:root[data-console] .cx-browse__action.is-primary { color: var(--s2u-lx-accent-hi); }
+:root[data-console] .cx-browse__action.is-muted { cursor: default; color: color-mix(in srgb, var(--s2u-lx-ink) 40%, transparent); }
+
+/* The tabs L1 / R1 step: the current one bright, underlined in gold. */
+:root[data-console] .cx-browse__tabs { flex: none; display: flex; align-items: center; gap: 0.5rem; }
+:root[data-console] .cx-browse__hint { display: inline-flex; align-items: center; }
+:root[data-console] .cx-browse__tab { position: relative; padding: 0.5rem 1rem; font: 400 calc(1.125rem * var(--cx-text-scale))/1.2 var(--s2u-font-body); color: color-mix(in srgb, var(--s2u-lx-ink) 62%, transparent); transition: color var(--s2u-dur-fast) var(--s2u-ease); }
+:root[data-console] .cx-browse__tab:hover { color: var(--s2u-lx-ink-hi); }
+:root[data-console] .cx-browse__tab.is-current { color: var(--s2u-lx-ink-hi); }
+:root[data-console] .cx-browse__tab.is-current::after { content: ''; position: absolute; left: 1rem; right: 1rem; bottom: 0; height: 2px; background: var(--s2u-lx-accent); }
+
+/* The one empty / loading / error block: its words on the ink at 4%, a bar at its left in its kind. */
+:root[data-console] .cx-state { display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; width: 100%; box-sizing: border-box; padding: 1.75rem 1.5rem 1.75rem 1.75rem; border-radius: var(--s2u-radius-lx-row); background: color-mix(in srgb, var(--s2u-lx-ink) 4%, transparent); box-shadow: inset var(--cx-focus-bar) 0 0 color-mix(in srgb, var(--s2u-lx-ink) 30%, transparent); text-align: left; }
+:root[data-console] .cx-state--loading { box-shadow: inset var(--cx-focus-bar) 0 0 var(--s2u-lx-section); }
+:root[data-console] .cx-state--error { box-shadow: inset var(--cx-focus-bar) 0 0 var(--s2u-lx-bad); }
+:root[data-console] .cx-state__hint { display: inline-flex; align-items: center; gap: 0.5rem; margin-top: 0.25rem; font: 500 calc(1rem * var(--cx-text-scale))/1.2 var(--s2u-font-body); letter-spacing: 0.06em; text-transform: uppercase; color: var(--s2u-lx-ink); }
+:root[data-console] .cx-state__hint .cx-btn { width: 1.5rem; height: 1.5rem; }
+
+/* The Ours mark: a small plain chip beside a figure (the stats pages' "Ours" chip). */
+:root[data-console] .cx-ours { display: inline-block; margin-left: 0.5rem; padding: 0.0625rem 0.4375rem; vertical-align: middle; border: 1px solid color-mix(in srgb, var(--s2u-lx-ink) 30%, transparent); border-radius: 3px; font: 400 calc(0.6875rem * var(--cx-text-scale))/1.3 var(--s2u-font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: color-mix(in srgb, var(--s2u-lx-ink) 72%, transparent); }
+
+@media (max-width: 760px) {
+  :root[data-console] .cx-browse { flex-direction: column; gap: 1.25rem; }
+  :root[data-console] .cx-browse__card { flex: none; border-left: 0; border-top: 1px solid var(--s2u-lx-edge); }
+  :root[data-console] .cx-browse__figs { gap: 1rem; }
+}
+
+/* LUI-9 (docs/plans/2026-12-09-launcher-submenus.md, "Briefing room"; the render fold of c76ee3d318): the briefing
+   room card on LUI-0's Browse template, only what this screen adds to it, every rule under the room screen. A real
+   render clipped the card at every size (its 16:9 hero, 22.5rem of its 40rem, and a fact a row: at 1280x720 only two
+   facts showed, at 2560x1440 the note and the action fell outside). Here, as LUI-7's Replays card: the hero gives way
+   first (a shrink a thousand times the body's), never under the least that holds its kicker and title; the facts stand
+   two pairs a row, a value one line (an ellipsis past its track, the whole word in the game's own screen); the note at
+   most two lines; the action pinned at the card foot, never the part that gives way; past all that (a larger Interface
+   size) the facts scroll inside the body, the action still in view. test/console/briefingRoomFit.test.ts holds the room
+   at 1280x720, 1920x1080 and 2560x1440, and at Interface 115 %. A browser adaptation: the launcher look, nothing of
+   the game. */
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-browse__hero { flex: 0 1000 auto; min-height: 5.625rem; }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-browse__herotext { padding: 0.75rem 2rem; }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-browse__body { gap: 0.75rem; padding: 1rem 2rem 1.25rem; overflow: hidden; }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-browse__facts { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); column-gap: 1.25rem; row-gap: 0.375rem; }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-browse__facts dt { white-space: nowrap; }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-browse__facts dd { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-browse__note { flex: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+:root[data-console] .cx-screen[data-key="lobby-room"] .cx-browse__actions { flex: none; margin-top: auto; }
+
+/* LUI-19 (docs/plans/2026-12-09-launcher-submenus.md, "Match report"; scoped for tonight to its Summary): the Match report
+   screen (src/console/render/report.ts) on LUI-0's Browse template, and only what it adds; every rule under the screen
+   and naming a Browse class, so it stands after LUI-0's block (test/console/browseLook.test.ts); moved here from
+   replay.css, which holds the viewer's rules and the Replays list's only (test/console/replayViewerLx.test.ts).
+   As the Replays card: the hero gives way first, never under the least that holds its kicker (the result) and title (the
+   map); each fact at most two lines (a long room name); past that (a larger Interface size) the body scrolls, as the
+   template's does. A player row's name and one line set closer. test/console/matchReportFit.test.ts holds the room at
+   1280x720, 1920x1080, 2560x1440 and Interface 115 %. A browser adaptation: the launcher's look, nothing of the game. */
+:root[data-console] .cx-screen[data-key="report"] .cx-browse__text { gap: 0.125rem; }
+:root[data-console] .cx-screen[data-key="report"] .cx-browse__hero { flex: 0 1000 auto; min-height: 6.25rem; }
+:root[data-console] .cx-screen[data-key="report"] .cx-browse__herotext { padding: 1rem 2rem; }
+:root[data-console] .cx-screen[data-key="report"] .cx-browse__body { gap: 1rem; padding: 1.25rem 2rem 1.5rem; }
+:root[data-console] .cx-screen[data-key="report"] .cx-browse__facts dd { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }

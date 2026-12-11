@@ -363,7 +363,8 @@ describe("WM-R20-FOLDS fold (d): a video2 carrying from: 'lite' reads every othe
  * `CLASS_START_ADAPTATION` :25-37 (xbox :30, software :31, touch :33, lowMemory :34, standard :35, high :36), over
  * `videoSettings.ts` `COMMON_ROWS` :218-221 and `PRESET_VALUES` :226-230, `deviceClass.ts` `XBOX_GRAPHICS_ADAPTATION`
  * :131 ('webgl2'), `detailDistance.ts` `DETAIL_DISTANCE_MODERN_DEFAULT` :28 (2). v0.4.22's `autoResolved` (:92-95) is
- * this build's word for word: the probe's saved preset on its class and renderer, else the class's start. With no
+ * this build's word for word but for PROBE-EXPIRY's expiry (the saved-preset case below): the probe's saved preset on its
+ * class and renderer, else the class's start. With no
  * picture saved, v0.4.22 drew MODERN on every class (`picture.ts` `parsePicture`, absent -> `VIDEO_PICTURE_DEFAULT`).
  * The intended changes since are NAMED here, not hidden: the Xbox class's frame cap 60 -> 30 and its PS2 picture (WM-5a,
  * audit R2), the touch class's shadows medium -> off (WM-5a, audit R3). Anything else different fails.
@@ -403,11 +404,16 @@ describe("the fixture's class gap: a v0.4.22 Automatic player's rows on each dev
     for (const c of CLASSES) expect([c, CLASS_PICTURE_ADAPTATION[c]]).toEqual([c, c === 'xbox' ? 'ps2' : 'modern']);
   });
 
-  it("a probe's saved preset (standard and high, the classes probed) reads its preset's values, as at v0.4.22", () => {
+  // PROBE-EXPIRY (the owner, 2026-12-09; a named change): a v0.4.22 record (no time, no release) is expired at once, so
+  // its class start is drawn and the next match probes again; the same preset in this build's shape reads its values.
+  it("a probe's saved preset (standard and high, the classes probed): v0.4.22's record now expires; this build's record reads its preset's values", () => {
+    const at = { now: Date.UTC(2026, 11, 9), release: '0.4.41' };
     for (const c of ['standard', 'high'] as const) {
-      const read = (k: string): string | null => (k === 's2u.viewer.videoAuto' ? JSON.stringify({ deviceClass: c, renderer: STANDARD_GPU, preset: 'performance' }) : null);
-      expect(autoResolved(c, read, STANDARD_GPU), c).toEqual(V0422_PRESET.performance);
-      expect(autoResolved(c, read, 'another renderer'), `${c}: another renderer, the start again`).toEqual(V0422_CLASS_START[c]);
+      const old = (k: string): string | null => (k === 's2u.viewer.videoAuto' ? JSON.stringify({ deviceClass: c, renderer: STANDARD_GPU, preset: 'performance' }) : null);
+      expect(autoResolved(c, old, STANDARD_GPU, at), `${c}: the v0.4.22 record, expired`).toEqual(V0422_CLASS_START[c]);
+      const read = (k: string): string | null => (k === 's2u.viewer.videoAuto' ? JSON.stringify({ deviceClass: c, renderer: STANDARD_GPU, preset: 'performance', savedAt: at.now, release: at.release }) : null);
+      expect(autoResolved(c, read, STANDARD_GPU, at), c).toEqual(V0422_PRESET.performance);
+      expect(autoResolved(c, read, 'another renderer', at), `${c}: another renderer, the start again`).toEqual(V0422_CLASS_START[c]);
     }
   });
 

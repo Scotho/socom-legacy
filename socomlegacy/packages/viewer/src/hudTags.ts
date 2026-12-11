@@ -63,11 +63,11 @@ export function teamTagDistanceFactor(distance: number): number {
 /** The original's text scale (`+0x58` 0x3f666666, D:L77539), as `./hud` `TEAM_TAG_LAYOUT.scale`. */
 const ORIGINAL_SCALE = 0.9;
 /** The anchor's rise over the `head` node, world units up (`fStack_1c + 3.0`, D:L77383-77384). */
-const HEAD_RAISE = 3.0;
+export const HEAD_RAISE = 3.0;
 /** None behind the eye: the projected w at or under this (D:L77388). */
-const EYE_W = 0.0001;
+export const EYE_W = 0.0001;
 /** A dead teammate's tag: gone from 5 s (D:L77377), alpha 100 - 20 t before (D:L77430-77433); 100 alive (D:L77427-77429). */
-const FADE = { gone: 5.0, alive: 100, perSecond: 20 } as const;
+export const FADE = { gone: 5.0, alive: 100, perSecond: 20 } as const;
 
 /** One body the frame weighs (the original's actor list's type-2 actors, D:L77357-77365). */
 export interface TeamTagBody {
@@ -109,6 +109,8 @@ export interface TeamTagPoint {
   id: number; text: string; alpha: number; u: number; y: number;
   /** LATER 671: the camera-to-head distance, world units (`TEAMMATE_NAME_DISTANCE_ADAPTATION`'s input); absent on a hand-made point. */
   distance?: number;
+  /** A browser adaptation's own colour for the text, 0..1; absent (as `teamTags` makes every point), the tags' white (`./hud` `MP_TEAM_TAG_COLOUR_READING`). */
+  rgb?: readonly [number, number, number];
 }
 /**
  * What `Hud.setTeamTags` takes (`./hud` `teamTagLayout` lays it out): the points in order, the talker, the page's own id;
@@ -117,8 +119,19 @@ export interface TeamTagPoint {
  * `atHead` (NAME-TAGS-AT-HEAD, `./hud` `TEAMMATE_NAME_AT_HEAD_ADAPTATION`; a browser adaptation): the Modern look's
  * overlap rule -- the points nearest first, none moved, a tag covered by an earlier one dimmed; absent, the original's
  * (`FUN_00227130`).
+ * `max` (a browser adaptation's own cap): the most tags laid; absent (as `teamTags` leaves it), the original's eight
+ * (`./hud` `TEAM_TAG_LAYOUT.max`).
+ * `dimCovered` (a browser adaptation's own): `false` lays an `atHead` view's tags each whole at its head, none dimmed
+ * under another (each its own alpha); absent (as `teamTags` leaves it), the at-head rule dims a covered tag.
+ * `ownSwitch` (a browser adaptation's own, the replay viewer's Names tags, `./modern/replays/extra` `recordingTagsView`):
+ * `true`, the view was shown by its own switch, so its texts are drawn whatever the card's TEAMMATE NAMES says
+ * (`Hud.setTeammateNames`), which is neither read nor written for it -- the owner, 2026-12-08: "no replay setting should
+ * bleed outside replays". Absent (as `teamTags` leaves it), the texts are TEAMMATE NAMES' to show (D:L77292-77301).
  */
-export interface TeamTagsView { points: TeamTagPoint[]; holder: number | null; self: number | null; scale?: number; atHead?: boolean }
+export interface TeamTagsView {
+  points: TeamTagPoint[]; holder: number | null; self: number | null; scale?: number; atHead?: boolean; max?: number; dimCovered?: boolean;
+  ownSwitch?: boolean;
+}
 
 const scratch = new Vector3();
 const eyeAt = new Vector3();
@@ -128,7 +141,7 @@ const eyeAt = new Vector3();
  * frame, `u` across 0..1 and `y` down in the 448 rows (x = X/w + 320 - 2048, y = Y/w + 224 - 2048 on the 640x448 frame,
  * D:L77402-77403; the camera's projection is the page's, so `u` maps to the frame's own width at the layout).
  */
-function project(camera: Camera, x: number, y: number, z: number): { w: number; u: number; y: number; ndc: Vector3 } {
+export function project(camera: Camera, x: number, y: number, z: number): { w: number; u: number; y: number; ndc: Vector3 } {
   const v = scratch.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
   const w = -v.z;
   v.applyMatrix4(camera.projectionMatrix);
@@ -136,7 +149,7 @@ function project(camera: Camera, x: number, y: number, z: number): { w: number; 
 }
 
 /** `MP_TEAM_TAG_CULL_READING`'s frustum half: the head point in front of the eye, within the far plane and the frame. */
-function headInView(camera: Camera, head: readonly number[]): boolean {
+export function headInView(camera: Camera, head: readonly number[]): boolean {
   const p = project(camera, head[0]!, head[1]!, head[2]!);
   const far = (camera as Camera & { far?: number }).far ?? Infinity;
   return p.w > EYE_W && p.w <= far && Math.abs(p.ndc.x) <= 1 && Math.abs(p.ndc.y) <= 1;

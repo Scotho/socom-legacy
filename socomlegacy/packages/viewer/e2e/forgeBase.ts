@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, type Locator, type Page } from '@playwright/test';
 
 /**
@@ -40,7 +41,10 @@ export function menuButton(_page: Page): never {
 }
 
 /** EDITOR-MAP T9: the toolbar's Controls button (`.fx-group--help`, an icon tool named by its aria-label). */
-export const controlsButton = (page: Page): Locator => page.locator('header.fx-top button[aria-label="Controls"]');
+// PR #6 (crispy: "remove these two buttons, put them in the dropdown"): the toolbar has no Controls button; the pointer's way
+// in is the menu bar's View title (View > See Controls, `pressForgeMenu`).
+export const controlsButton = (page: Page): Locator =>
+  page.locator('.fx-top .fx-menubar summary.fx-menubar-title').filter({ hasText: /^\s*View\s*$/ }).first();
 
 /** The Controls card shown (`page.ts` `help`, a `.fx-modal` holding `.fx-card.fx-help`). */
 const helpCard = (page: Page): Locator => page.locator('.fx-modal:not([hidden]) > .fx-card.fx-help');
@@ -58,7 +62,9 @@ export const forgeMenu = (page: Page): Locator => page.locator('.fx-padmenu:not(
  * disabled. One press each, nothing retried: the caller asserts what it did.
  */
 export async function pressForgeMenu(page: Page, press: Press = 'click'): Promise<void> {
-  await controlsButton(page)[press]();
+  // PR #6 (crispy's import, OT.R112): his toolbar has no Controls button now; the Controls card opens from the menu bar's
+  // View > See Controls (as the unit helper `test/forge/helpers/editor.ts` presses it, EDITOR-MAP T5-T10).
+  await pressMenubar(page, 'View', 'See Controls', press);
   const card = helpCard(page);
   await expect(card, "Controls opened its card (EDITOR-MAP T1: the forge menu's pointer way in)").toBeVisible({ timeout: 5_000 });
   await card.locator('footer button[data-help-menu]')[press]();
@@ -105,9 +111,24 @@ export async function closeMenu(page: Page): Promise<void> {
  */
 export async function menubarRow(page: Page, menu: string, label: string, press: Press = 'click'): Promise<Locator> {
   const title = page.locator('header.fx-top .fx-menubar summary.fx-menubar-title').filter({ hasText: new RegExp(`^${menu}$`) });
+  // The menu bar drawn first (a press right after the load waits for it, as a click on the old toolbar button did).
+  await title.first().waitFor({ state: 'attached', timeout: 30_000 }).catch(() => undefined);
+  // LATER 1986 (#1013; Codex's delta of 7d8542f3a4): and its menus ready -- the titles show at the page's first paint, the
+  // menus open once the mount is ready (`menusReady`, the bar marked `data-ready`); an earlier press is held till then, but this
+  // helper gives the list 5 s, so it waits for the mark first.
+  await page.locator('header.fx-top nav.fx-menubar[data-ready="true"]').waitFor({ state: 'attached', timeout: 60_000 }).catch(() => undefined);
   if (!(await title.count())) throw new EditorMapError('T12', `his menu bar has no menu '${menu}'`);
   const list = page.locator(`body > .fx-menubar-list.fx-menubar-floating[aria-label="${menu}"]`);
-  if (!(await list.isVisible())) await title[press]();
+  // The toolbar scrolls sideways and shuts an open menu on its scroll (`../src/forge/page.ts`: `top.addEventListener('scroll',
+  // ...)`): a title pressed while scrolled out of view is scrolled in by the press itself, and that scroll's event, a frame
+  // later, shuts the menu the press opened (forgeRules at 760 px after Play, the row's last control; #986). A WORKAROUND,
+  // not a fix: the product fault stands (LATER 1968 FORGE-TOOLBAR-SCROLL-SHUTS-MENU, #1002; on main too, the Forge's to
+  // fix). The title is brought into view and the scroll let settle first.
+  if (!(await list.isVisible())) {
+    await title.scrollIntoViewIfNeeded();
+    await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+    await title[press]();
+  }
   await expect(list, `the ${menu} menu opened`).toBeVisible({ timeout: 5_000 });
   const exact = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return list.locator('.fx-menubar-row').filter({ has: page.locator('.fx-menubar-label', { hasText: new RegExp(`^${exact}$`) }) });
@@ -125,7 +146,7 @@ export const pressNew = (page: Page, press: Press = 'click'): Promise<void> => p
 export const pressOpen = (page: Page, press: Press = 'click'): Promise<void> => pressMenubar(page, 'File', 'Open…', press);
 
 /** EDITOR-MAP T4, C1: Saves (the old toolbar's `[data-forge="saves"]`): File > Saves..., the same button's listener. */
-export const openSaves = (page: Page, press: Press = 'click'): Promise<void> => pressMenubar(page, 'File', 'Saves…', press);
+export const openSaves = (page: Page, press: Press = 'click'): Promise<void> => pressMenubar(page, 'File', 'Open…', press);
 
 /** EDITOR-MAP T7: Duplicate (the old toolbar's `button[title^="Duplicate"]`): Edit > Duplicate. */
 export const pressDuplicate = (page: Page, press: Press = 'click'): Promise<void> => pressMenubar(page, 'Edit', 'Duplicate', press);
@@ -146,9 +167,25 @@ export const TOOLBAR_CONTROLS = 'a, button, select, input, summary';
  * The fewest controls his toolbar shows (FC2-4; the reachability checks' "the toolbar was found" floor, never a layout
  * rule). The old floor (more than 15) counted New, Open, Saves (T2-T4), Duplicate, Delete (T7), the menu button (T1) and
  * Reset layout (D11), all off his row; the runner's record at b5b37ed00 counted his row's 12 (a lobby's joiner 13, Save
- * map shown: `../src/forge/page.ts` `top.append`), and his File, Edit and Window titles make 15.
+ * map shown: `../src/forge/page.ts` `top.append`), and his File, Edit and Window titles make 15. PR #6 (crispy, OT.R112,
+ * 2026-11-25: "remove these two buttons, put them in the dropdown"): Controls and Docks left the row for View's rows
+ * (See Controls, Toggle Docks), so 13.
  */
-export const TOOLBAR_CONTROLS_FLOOR = 15;
+export const TOOLBAR_CONTROLS_FLOOR = 13;
+
+/**
+ * LATER 2218 (the box run at 61f47e6654: the row 38 px where the specs pinned 46): the toolbar's one-row height, read from
+ * the Forge's own stylesheet -- `body.forge-page`'s `--fx-top-bar`, which `.fx-top`'s `height` reads
+ * (`../src/forge/forge.css`) -- not a number of the specs' own. Public PR #6 set it (f8cca91d5e, Imported-From 60b2751da4;
+ * the Forge's owner (OT.R112), 2026-12-01: "less big and bulky ui (but do this for all the themes)"): 46 px to 38 px.
+ * Exactly one declaration, else this throws.
+ */
+export const TOOLBAR_ROW_PX: number = (() => {
+  const css = readFileSync(new URL('../src/forge/forge.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const found = [...css.matchAll(/--fx-top-bar:\s*(\d+(?:\.\d+)?)px\s*;/g)].map((m) => Number(m[1]));
+  if (found.length !== 1) throw new Error(`forge.css: ${found.length} declarations of --fx-top-bar, not one`);
+  return found[0]!;
+})();
 
 /* ---------------- the docks: his dock shell (EDITOR-MAP D1-D9) ---------------- */
 
@@ -186,7 +223,10 @@ export function rightDock(_page: Page): never {
 /** Each panel's dock tab (its `tab` slugged, else its id; EDITOR-MAP, "The panels and their tabs"). */
 export const PANEL_TAB: Readonly<Record<string, string>> = {
   'asset-browser': 'assets', viewport: 'viewport', outliner: 'object', inspector: 'inspector',
-  settings: 'map', environment: 'map', rules: 'map', starters: 'map', 'creator-assets': 'content', agent: 'agent',
+  // PR #6 (crispy, OT.R112, 2026-11-25): the Light rig is no panel of its own ("move all the items into the map settings
+  // section": `../src/forge/page.ts` `settingsDom.body.append(environmentDom.body)`), and Rules and Starter experiences
+  // moved to Content ("beside Rules and the local files": `panels/rulesPanel.ts`, page.ts `examplesForgePanel`).
+  settings: 'map', rules: 'content', starters: 'content', 'creator-assets': 'content', agent: 'agent',
 };
 
 /**
@@ -245,16 +285,73 @@ export const outlinerFilterKind = (page: Page, label: string): Locator =>
 /** The Outliner's search (`outlinerPanel.ts` `buildOutliner`: the tools' search field, beside the Filter). */
 export const outlinerSearch = (page: Page): Locator => page.locator('.fx-outliner-tools input[type="search"]');
 
-/* ---------------- the placing tools and the base (unchanged by FC2-4) ---------------- */
+/* ---------------- the placing tools (PR #6, LATER 2218) and the base ---------------- */
 
 /**
- * OT.R112: a placing tool by its shown label. The placing tools sit on a row of their own under the toolbar
- * (`../src/forge/page.ts` `toolsRow`, `nav.fx-tools-row`) and wear their names at every width (`../src/forge/forge.css`
- * `.fx-tools-row .fx-tool > span { display: inline; }`), so a tool's accessible name is its label ('Spawn SEAL',
- * 'Spawn Terrorist', 'Bomb', 'Site SEAL', 'Site Terrorist': `modeBtns`), not its title ("Place a team A spawn...").
+ * LATER 2218 (public PR #6, OT.R112; the Forge's owner, 2026-12-03/04; test plumbing only, product track): the placing
+ * tools are no longer buttons on the row under the toolbar. Each section is one dropdown (`../src/forge/page.ts`
+ * `modeMenuSection`, `../src/forge/toolMenu.ts`): its button, `button.fx-tool-menu[data-command-menu="<section>"]`, opens a
+ * list drawn in the page's body (`.fx-tool-popup.fx-tool-menu-list`, `role="menu"`, labelled by the section's word) whose
+ * rows are the tools themselves, each a `menuitem` named by its label ('Spawn SEAL': its billboard badge is
+ * `aria-hidden`), not by its title. The section's button stands in the viewport's floating palette
+ * (`nav.fx-tools-row.fx-tools-palette`, the default: `../src/forge/toolsPanel.ts` `toolsPlace`) or, chosen in Edit >
+ * Preferences, on the row under the toolbar -- the same element either way, so it is found by its section alone. Other's
+ * one tool (NPC) is no list: a button in the same place. Three `nav.fx-tools-row` are on his page (the row, the palette,
+ * the Tool panel's Mode Properties: `../src/forge/toolSettingsDock.ts`), so none is read by that class alone.
+ *
+ * Each tool's section, by its label (`page.ts` `modeBtns`, then the `modeMenuSection` calls); null: no list, its own button.
  */
-export const placingTool = (page: Page, label: string) =>
-  page.locator('nav.fx-tools-row').getByRole('button', { name: label, exact: true });
+export const PLACING_TOOL_SECTION: Readonly<Record<string, string | null>> = {
+  'Spawn SEAL': 'Spawn', 'Spawn Terrorist': 'Spawn', 'Respawn SEAL': 'Spawn', 'Respawn Terrorist': 'Spawn',
+  Door: 'Objects', Ladder: 'Objects', Turret: 'Objects', 'Damage trigger': 'Objects', Switch: 'Objects', Gate: 'Objects',
+  Flare: 'Objects', Emitter: 'Objects',
+  Bomb: 'Objectives', 'Site SEAL': 'Objectives', 'Site Terrorist': 'Objectives', Hostage: 'Objectives', 'Extraction Zone': 'Objectives',
+  Point: 'Info', View: 'Info',
+  NPC: null,
+};
+
+/**
+ * The review's F1 (a2e7efd696): a tool with no list, by the section it stands in (`page.ts` `modeSection`'s
+ * `data-forge-mode-section`; Other holds NPC alone), not by its name -- a collapsed palette (a stored preference) hides the
+ * tool's word (`forge.css`: `.fx-tools-palette.is-collapsed .fx-tool:has(...) > :not(svg, canvas, .fx-billboard-icon)`),
+ * and its accessible name then falls back to its title.
+ */
+const OWN_BUTTON_SECTION: Readonly<Record<string, string>> = { NPC: 'other' };
+
+/** LATER 2218: the row under the toolbar alone (`page.ts` `toolsRow`) -- not the palette nor the Tool panel's Mode row. */
+export const placingRow = (page: Page): Locator => page.locator('nav.fx-tools-row:not(.fx-tools-palette):not(.fx-tool-mode)');
+
+/** LATER 2218: the viewport's floating palette of tools (`page.ts` `toolsPalette`), where the placing sections stand by default. */
+export const toolsPalette = (page: Page): Locator => page.locator('.fx-viewport > nav.fx-tools-row.fx-tools-palette');
+
+/** LATER 2218: a section's dropdown button (`toolMenu.ts`: `data-command-menu` its key, the section's word in lower case). */
+export const placingMenu = (page: Page, section: string): Locator =>
+  page.locator(`button.fx-tool-menu[data-command-menu="${section.toLowerCase()}"]`);
+
+/** LATER 2218: a section's list (`toolMenu.ts`: in the page's body, `aria-label` the section's word), shown while open. */
+export const placingList = (page: Page, section: string): Locator =>
+  page.locator(`body > .fx-tool-menu-list[aria-label="${section}"]`);
+
+/**
+ * LATER 2218: a placing tool pressed as a person does on his page -- its section's button, then the tool in the list it
+ * opens (a press on the button while its list is open would shut it, so the button is pressed only while the list is
+ * shut); NPC, its own button. PR #5: the press spawns the tool's object at the view's centre and selects it (no tool
+ * armed). A label no section holds throws its EDITOR-MAP row.
+ */
+export async function pressPlacingTool(page: Page, label: string, press: Press = 'click'): Promise<void> {
+  if (!(label in PLACING_TOOL_SECTION)) throw new EditorMapError('T10', `no placing tool '${label}' in his sections (page.ts modeMenuSection)`);
+  const section = PLACING_TOOL_SECTION[label];
+  if (section === null || section === undefined) {
+    const own = OWN_BUTTON_SECTION[label];
+    if (!own) throw new EditorMapError('T10', `no section is known for the placing tool '${label}' (page.ts modeSection)`);
+    await page.locator(`nav.fx-tools-row:not(.fx-tool-mode) .fx-mode-section[data-forge-mode-section="${own}"] button.fx-tool`)[press]();
+    return;
+  }
+  const list = placingList(page, section);
+  if (!(await list.isVisible())) await placingMenu(page, section)[press]();
+  await expect(list, `the ${section} list opened`).toBeVisible({ timeout: 5_000 });
+  await list.getByRole('menuitem', { name: label, exact: true })[press]();
+}
 
 /**
  * Waits until the forge has a base open whose name -- the forge menu's New layout row -- matches `name` (any name by

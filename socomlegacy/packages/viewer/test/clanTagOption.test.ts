@@ -29,9 +29,12 @@ function memory(): { settings: Settings; data: Map<string, string> } {
 afterEach(() => { localStorage.clear(); resetClanTagsCache(); });
 
 describe('PSR-5: the option (s2u.viewer.clanTagsInLabels), a browser adaptation', () => {
-  it('names the ruling and the owner\'s words; the key is in the page\'s inventory; Shown / Hidden, Shown by default', () => {
+  it('names the ruling and its record (the owner\'s include; the controller\'s product-track rulings); the key is in the page\'s inventory; Shown / Hidden, Shown by default', () => {
     expect(CLAN_TAGS_ADAPTATION).toContain('R4P.R11');
-    expect(CLAN_TAGS_ADAPTATION).toContain('clan tags dropped from name labels -- client option, off by default');
+    // the controller's 13:30Z record-honesty correction: no verbatim owner words on record; OT.R142 is the record
+    expect(CLAN_TAGS_ADAPTATION).toContain('the owner\'s "include" for R2-P-INL-CLANTAG');
+    expect(CLAN_TAGS_ADAPTATION).toContain('the controller\'s product-track rulings, OT.R53, OT.R142');
+    expect(CLAN_TAGS_ADAPTATION).not.toContain('(the owner, 2026-11-23)');
     expect(CLAN_TAGS_KEY).toBe('s2u.viewer.clanTagsInLabels');
     expect(PAGE_SETTING_KEYS).toContain(CLAN_TAGS_KEY);
     expect(CLAN_TAGS_CHOICES).toEqual(['shown', 'hidden']);

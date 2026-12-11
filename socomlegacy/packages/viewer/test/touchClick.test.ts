@@ -69,6 +69,8 @@ describe('the touch layout editor\'s toolbar: Save at the touch release, and its
     const signIn = vi.fn();
     document.getElementById('account')!.addEventListener('click', signIn);
     touchUp(save);
+    expect(run).not.toHaveBeenCalled(); // let WebKit finish dispatching in the frame before removing it
+    vi.advanceTimersByTime(0);
     expect(run).toHaveBeenCalledTimes(1);
     document.getElementById('account')!.click();                    // the browser's click, now landing on the console
     expect(signIn).not.toHaveBeenCalled();

@@ -2,6 +2,8 @@ import { pressedSince, releasedSince, type Input, type PadFlag } from './gamepad
 import type { ScenicView } from './mapMeta';
 import { BodyFlag, type Role, type Rules, type Team } from './net/protocol';
 import { nextFollow } from './net/rules';
+import { DEATH_CLIP_LONGEST_S_READING, deathClipSeconds } from './motionPose';
+import type { PlayClips } from './play';
 
 /**
  * PF-31 (ruling PF.R51; research 179 §9.6, 91 §12, 232 §5): the spectator's camera and the benched dead player's
@@ -24,6 +26,9 @@ import { nextFollow } from './net/rules';
  *   its own body alive or dead, D:L412605, D:L412658: DEAD-CYCLE, LATER 78), each walk from the camera's bound actor's
  *   slot (D:L412584, D:L412637: LATER 79; `./net/rules` `nextFollow`). The
  *   latch runs only with respawn off, for a ghost, or for a spectator (D:L451681-451682, DEAD_CYCLE_RESPAWN_READING).
+ *   At the page's own death the first step is taken with no press (DEATH_TO_TEAMMATE_ADAPTATION, RULED: OT.R183;
+ *   once the death animation has played out, R316, at most DEATH_TO_TEAMMATE_CEILING_S after it, R317;
+ *   an intentional departure: the original waits for the press, the tested off case).
  * - **The keys** (a development build's, OT.R29: the page's listener is gated, this module adds none): on `keyup`, the
  *   arrows as the d-pad, X (and V, the page's old free-camera key) as X, C (the walk's stance key, Triangle) as
  *   Triangle, and **Space** the next target, kept beside ArrowRight as the PC convenience (the owner's word, PF.R51).
@@ -81,6 +86,13 @@ export interface SpectatorHost {
   views?(): readonly ScenicView[];
   /** An escortee or hostage (`+200 & 0x20000`): never a dead player's to follow (HX-1: the room's hostages, by id). */
   escortee?(id: number): boolean;
+  /**
+   * DEATH_TO_TEAMMATE_ADAPTATION's switch as the page hands it (`NetPageDeps.deathToTeammate`; RULED: OT.R183):
+   * whether the own death goes to a living teammate (`SpectatorView.deathToTeammate`), once the death animation has
+   * played out (R316), at most DEATH_TO_TEAMMATE_CEILING_S after it (R317; the page's due, `deathToTeammateDueS`).
+   * Absent: the constant.
+   */
+  toTeammate?(): boolean;
   /**
    * SPECTATOR-VIEW W6: the projection's magnification (SCENIC_ZOOM: tan(half FOV) / m), told when it changes -- the
    * scenic zoom, its resets to 1. Absent: the page's projection is never scaled.
@@ -202,6 +214,72 @@ export const SPECTATOR_OWN_SLOT_PLACEHOLDER = 'before every player' as const;
  * his own body until he respawns.
  */
 export const DEAD_CYCLE_RESPAWN_READING = 'respawn off, a ghost or a spectator' as const;
+
+/**
+ * DEATH_TO_TEAMMATE_ADAPTATION (an intentional departure from the original; DEATH-TO-TEAMMATE, RULED: OT.R183,
+ * 2026-12-01; the original's path is the tested off case): the page's own death, in a round whose dead cycle runs (classic; DEAD_CYCLE_RESPAWN_READING),
+ * puts the view on the next living teammate once the own death animation has played out (R316), and no later than
+ * DEATH_TO_TEAMMATE_CEILING_S after the death (R317; `deathToTeammateDueS`, the page's due) -- the stop one Right press
+ * reaches from the own body
+ * (`SpectatorView.deathToTeammate`). Players' request, relayed by a developer on 2026-11-30: no time on the own body's
+ * death camera, which followed the killer (`./deathCamera` DEATH_KILLER_FOLLOW_S_ADAPTATION, its own switch), so the
+ * camera no longer turns to and tracks the killer for him; he can still cycle back to his own body and orbit the corpse
+ * by hand (state 7), as in the original. The original waits for the press: the cycle's request bytes (`+0xfcd`,
+ * `+0xfce`) are written only by the pad latch (`FUN_00592560` D:L451683-451694; r0004 `FUN_00597d90`
+ * D4:L492542-492557) and zeroed by the set-up (`FUN_00553ea0` D:L419474-419475; r0004 `FUN_005591c0`
+ * D4:L458265-458266) -- no death, timer or event cycles the view (research 314 §5.6 item 1).
+ * Side effects, named and not changed (research 314 s8): with a teammate living, the own prompt lines are not shown at
+ * the death (until the cycle comes back to the own body); and the move happens under an open menu (WEAPON EXCHANGE,
+ * HUD mode 1), where the original's latch refuses a press (D:L451683; D4:L492546; DEAD_CYCLE_WHILE_MENU_READING).
+ * Unchanged: the cycle itself (its stops and order, the own body among them), a watched teammate's body kept at his
+ * death (LATER 69), WEAPON EXCHANGE over a teammate (OT.R120), respawn rules (the dead watch their own body), a ghost's
+ * own view (no death: GHOST-OWN-PLACE), and the own body when no teammate lives. `false` restores the original. The
+ * page reads it through its host (`SpectatorHost.toTeammate`, `NetPageDeps.deathToTeammate`), so this switch and
+ * DEATH_KILLER_FOLLOW_S_ADAPTATION are each taken alone (H511, answered "both": OT.R183). Only the page calls it: the frozen
+ * Xbox fork (`./xboxPrototype/walkingMatch`) keeps the dead cycle on Right.
+ *
+ * DEATHCAM-LOOK-DOWN (`./deathCamera` DEATH_LOOK_DOWN_ADAPTATION, proposed for the owner's ruling) leaves this switch as
+ * ruled: at the same due the view moves to the teammate and the own body's death camera is made straight down, so the
+ * cycle back lands there (with no teammate living, the own body pans straight down instead).
+ */
+export const DEATH_TO_TEAMMATE_ADAPTATION: boolean = true;
+
+/**
+ * DEATH_TO_TEAMMATE_MAX_MARGIN_S_OWNER: the owner's margin over the longest death clip for DEATH-TO-TEAMMATE's ceiling
+ * (OT.R183; R317, 2026-12-01T04:46:51Z, verbatim: "set a max time of the max duration of the longest death animation
+ * timer +.5s-ish"). His number, a departure's parameter -- not the original's, which never moves the view by itself.
+ */
+export const DEATH_TO_TEAMMATE_MAX_MARGIN_S_OWNER = 0.5;
+
+/**
+ * DEATH-TO-TEAMMATE's ceiling (OT.R183, R317): the latest the own death's move to a living teammate comes, in seconds
+ * after the death -- the longest death clip's one-shot length (DEATH_CLIP_LONGEST_S_READING, read off the disc's clips
+ * and pinned) + DEATH_TO_TEAMMATE_MAX_MARGIN_S_OWNER. It only ever shortens a wait.
+ */
+export const DEATH_TO_TEAMMATE_CEILING_S: number = DEATH_CLIP_LONGEST_S_READING + DEATH_TO_TEAMMATE_MAX_MARGIN_S_OWNER;
+
+/**
+ * DEATH_TO_TEAMMATE_NO_CLIP_HOLD_S_OWNER: how long a death with no clip signal waits before DEATH-TO-TEAMMATE's move,
+ * in seconds after the death (OT.R183). The owner, 2026-12-01T18:17:58Z, in the main controller's seat (R359 (2)),
+ * verbatim: "Short fixed hold (Recommended)" -- the option read: a short fixed hold instead of the 8.2 s ceiling, 2.0 s
+ * unless he named another value; he named none. A parameter of an owner departure, not the original's (which never
+ * moves the view by itself). A death with a clip signal keeps its own end, capped by DEATH_TO_TEAMMATE_CEILING_S.
+ */
+export const DEATH_TO_TEAMMATE_NO_CLIP_HOLD_S_OWNER = 2.0;
+
+/**
+ * When the own death's move to a living teammate is due, in seconds after the death (OT.R183): the end of the death
+ * clip the body plays (R316: `deathClipSeconds`, the end `deathPose` holds on, of that clip's own entry in the loaded
+ * table), and in any case no later than DEATH_TO_TEAMMATE_CEILING_S (R317). A death with no clip, a clip not loaded,
+ * or a clip with no motion-table entry (no table loaded, or one lacking it): DEATH_TO_TEAMMATE_NO_CLIP_HOLD_S_OWNER
+ * (the owner's 2.0 s hold, 2026-12-01T18:17:58Z; was the ceiling). The page moves the view on the first update at or
+ * after it, never before it -- within one display frame of the end; not render-acknowledged (LATER 1940, R322;
+ * `./netPage`).
+ */
+export function deathToTeammateDueS(clip: string | null, clips: PlayClips | null): number {
+  const end = clip === null ? null : deathClipSeconds(clip, clips);
+  return end === null ? DEATH_TO_TEAMMATE_NO_CLIP_HOLD_S_OWNER : Math.min(end, DEATH_TO_TEAMMATE_CEILING_S);
+}
 
 /**
  * JUMP_TO_VISIBLE_READING: `FUN_00294f40` (D:L139348-139446; the band D:L139415-139424) takes, over the
@@ -560,6 +638,8 @@ export class SpectatorView {
   private targetNow: number | null = null;
   private scenicNow: number = SPECTATOR_START_READING.scenic;
   private benchedNow = false;
+  /** The benched player's cycle presses so far (`act`): the page drops a pending DEATH-TO-TEAMMATE move on a press. */
+  private pressesNow = 0;
   private watchingNow: number | null = null;
   private last: Input | null = null;
   private eye: SpectatorEye | null = null;
@@ -706,6 +786,24 @@ export class SpectatorView {
   /** Benched: classic's dead, or a ghost, until the next round (`FUN_005979a0` L454484-454489). */
   bench(): void {
     this.benchedNow = true;
+  }
+
+  /**
+   * DEATH_TO_TEAMMATE_ADAPTATION: the page's own death to a living teammate -- the dead cycle's next stop from the own
+   * body (`cycleTeammate`, Right's), no press. Only where Right would act and from where it would start:
+   * benched with the cycle running (`deadCycleRuns`: never respawn rules), not a spectator's seat, on the own body
+   * (`watching` none). With no living teammate the walk finds none and nothing moves: the own body's view stays. True
+   * when it moved. Called by the page when the own death's move falls due (`./netPage`'s frame, at
+   * `deathToTeammateDueS` after the `kill`; the frozen Xbox fork keeps the dead cycle on Right); a ghost's seat is no
+   * death and keeps its own view. The switch is the host's
+   * (`SpectatorHost.toTeammate`), DEATH_TO_TEAMMATE_ADAPTATION when it says nothing.
+   */
+  deathToTeammate(): boolean {
+    const seat = this.host.seat();
+    if (!(this.host.toTeammate?.() ?? DEATH_TO_TEAMMATE_ADAPTATION) || seat.role === 'spectator' || !this.benchedNow || !deadCycleRuns(seat)) return false;
+    if (this.watchingNow !== null) return false;
+    this.cycleTeammate(true, seat);
+    return this.watchingNow !== null;
   }
 
   /**
@@ -890,8 +988,14 @@ export class SpectatorView {
       return true;
     }
     if (!this.benchedNow || !deadCycleRuns(seat) || (action !== 'next' && action !== 'previous')) return false;
+    this.pressesNow++;
     this.cycleTeammate(action === 'next', seat);
     return true;
+  }
+
+  /** The benched player's cycle presses so far: a pending DEATH-TO-TEAMMATE move is dropped when it changes (`./netPage`). */
+  get presses(): number {
+    return this.pressesNow;
   }
 
   private spectatorAct(action: SpectatorAction): void {

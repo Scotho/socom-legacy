@@ -10,6 +10,7 @@ import {
 } from 'three/tsl';
 import { lightRange, type ZAnimLight } from '@s2u/scene';
 import { MODEL_PACK_DRAW } from './modelPackHook';
+import { heldPartDrawn } from './heldBand';
 import { effectBrighten } from './effectMaterials';
 import type { EffectTexture } from './effectData';
 import {hdTextures} from './hdTexturePack';
@@ -155,7 +156,10 @@ function overlayOf(m: Mesh, material: MeshBasicNodeMaterial, reaches: (o: Mesh, 
   } else overlay = new Mesh(m.geometry, material);
   overlay.userData.effectLightPass = true;
   overlay.frustumCulled = true;
-  overlay.intersectsFrustum = (frustum) => reaches(overlay, frustum);
+  // R610 / R620 (Codex (a)): an overlay of a held weapon's banded part asks the part's own question (`./heldBand`
+  // `heldPartDrawn`), so a muzzle flash never lights the copy its band hides.
+  if (m.userData['heldBand']) overlay.userData.heldBand = m.userData['heldBand'];
+  overlay.intersectsFrustum = (frustum) => heldPartDrawn(overlay) && reaches(overlay, frustum);
   overlay.renderOrder = 10;
   overlay.visible = false;
   return overlay;

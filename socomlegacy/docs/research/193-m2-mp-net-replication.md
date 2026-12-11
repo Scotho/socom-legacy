@@ -759,6 +759,15 @@ named at exactly the last command run alive waits for a command run on the dead 
 test cannot be "a command the room ran while he lived", which covers at most that one round. It has to be one the page
 sent before it could know of the death.
 
+**LATER 1650 (2026-11-29; reading, pending review):** re-read on the r0001 decompilation by seat-kill. `FUN_002bbbd0`
+(defined at D:L160807) passes the victim (the message's second handle) as `FUN_005a1b80`'s `param_3` and `param_5` and
+the attacker (the first) as `param_6`, tested only for non-null at D:L459519; the four `+0xe1` reads in `FUN_005a1b80`
+are all on the victim. The shooter's side sends from `FUN_005a1ff0` (its call of `FUN_002bbda0` at D:L459658). So the
+round a dying shooter fired is aimed by his own console's look at its fire, not the look at his death. The port's room
+judged a traded round on the last alive command's look; it now steps the dead body's look through the seat's own gate
+inside the window and judges each traded round on its own command's gated look (research 223 s4,
+`TRADE_LOOK_STEP_ADAPTATION`; the feet and muzzle the last alive frame's, `TRADE_MUZZLE_LAST_ALIVE_PLACEHOLDER`).
+
 **Taken by NCW-2's B-trade (2026-11-05, reading pending review):** `match/src/room.ts` `fire` -> `tradeFrame` decides a
 dead shooter's round named fewer than `tradeWindowTicks` commands past his last command run alive (the seat's measured
 round trip in ticks, capped at `TRADE_WINDOW_CAP_MS_ADAPTATION` = `MAX_REWIND_MS`; research 223 §4) on that command's

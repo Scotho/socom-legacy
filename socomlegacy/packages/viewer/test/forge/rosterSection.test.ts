@@ -39,14 +39,16 @@ describe('Map Settings: Characters', () => {
     expect([...s.body.querySelectorAll<HTMLSelectElement | HTMLButtonElement>('select, button')].every((e) => e.disabled)).toBe(true);
   });
 
-  it('its note says a lobby made from the layout uses the columns too, not that the lobby keeps the map\'s own (research 425 section 0)', () => {
+  // PR #6: his Characters section is one sub-section of rows with no note (the Forge's owner (crispy, OT.R112), 2026-11-25:
+  // "make sure everything is two columns ... make it consistent"). The case that held the note's words ("its note says a
+  // lobby made from the layout uses the columns too") is retired with the note; what it guarded is kept: nothing in the
+  // section tells the maker a lobby keeps the map's own characters (research 425 section 0: the room lends the roster).
+  it('says nowhere that a lobby keeps the map\'s own characters; no note (research 425 section 0; PR #6 removed the note)', () => {
     const s = buildRosterSection(document);
     s.draw(view());
-    const note = s.body.querySelector('p.fx-setting-note')!.textContent ?? '';
-    expect(note).not.toMatch(/lobby[^.]*keep[^.]*map.s own/i);
-    expect(note).toMatch(/lobby made from (this|the|your) layout/i);
-    expect(note).toMatch(/ARMORY/);
-    expect(note).toMatch(/match/);
+    expect(s.body.querySelector('p.fx-setting-note')).toBeNull();
+    expect(s.body.textContent ?? '').not.toMatch(/lobby[^.]*keep[^.]*map.s own/i);
+    expect([...s.body.querySelectorAll<HTMLElement>('[title]')].map((e) => e.title).join(' | ')).not.toMatch(/lobby[^.]*keep[^.]*map.s own/i);
   });
 
   // jsdom computes no layout: this pins the stylesheet's TEXT, not a rendered layout (the picture is the seat's).

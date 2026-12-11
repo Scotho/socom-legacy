@@ -1,4 +1,4 @@
-import { strongest, type Input } from '../../gamepad';
+import { PAD_PRESS, strongest, type Input, type PadLike, type PadSource } from '../../gamepad';
 import { SCENIC_LOOK, type SpectatorMode } from '../../spectatorView';
 import type { ReplaySteerHeld, ReplayWorldHost } from './worldHost';
 
@@ -92,4 +92,61 @@ export function readReplaySteer(host: Pick<ReplayWorldHost, 'steer'>, input: Inp
     to.spectator.scenicBy(f.lookDx * perPx, -f.lookDy * perPx, f.notches * REPLAY_WHEEL_ZOOM_STICK_SECONDS_ADAPTATION);
   }
   return steerInput(input, f);
+}
+
+/**
+ * LUI-15 (RB-21; the launcher submenus plan, row LUI-15; a browser adaptation with no original -- the game plays no
+ * recording back): the test room's pad source, framed as the replay viewer's world. The frame polls the same pad the
+ * viewer's page does (`../../main.ts` `padFrame`, once a frame, whatever has the parent's focus), and the console walks
+ * the viewer's controls with it -- so one press moved both. While the host says its page holds the pad
+ * (`ReplayWorldHost.padHeld`), each pad is listed as it is (its id, index, mapping, connected: no pad lost, no toast) but
+ * at rest: every button up, every stick centred. Handed back, a button held through stays up until it is let go -- the
+ * flush the loading hold makes (`padFlush`), so a walk's last press is never the world's -- and the sticks are live at
+ * once. A host with no word, or a source without the Gamepad API: the source itself, the frame as before.
+ */
+export function replayPadGate(host: Pick<ReplayWorldHost, 'padHeld' | 'padShared' | 'padMasked'>, source: PadSource): PadSource {
+  if (typeof host.padHeld !== 'function' || typeof source.getGamepads !== 'function') return source;
+  const read = source.getGamepads.bind(source);
+  /** By pad index: the buttons held since the parent held the pad, kept up until each is let go. */
+  const kept = new Map<number, Set<number>>();
+  const down = (b: { readonly pressed: boolean; readonly value: number }): boolean => b.pressed || b.value >= PAD_PRESS;
+  const up = { pressed: false, value: 0 } as const;
+  const none: ReadonlySet<number> = new Set();
+  /** `p` with the buttons `rest` names up and the axes `live` does not name centred. */
+  const rested = (p: PadLike, rest: (i: number) => boolean, live: (j: number) => boolean): PadLike => ({
+    id: p.id, index: p.index, connected: p.connected, mapping: p.mapping,
+    axes: p.axes.map((a, j) => (live(j) ? a : 0)),
+    buttons: p.buttons.map((b, i) => (rest(i) ? up : b)),
+  });
+  return {
+    getGamepads(): ArrayLike<PadLike | null> {
+      const pads = read() ?? [];
+      let held = false;
+      try { held = host.padHeld?.() === true; } catch { held = false; }   // a parent gone: the world keeps its pad
+      // LUI-17 (RB.R9): what of the held pad the world still reads -- the pad map's world buttons and the right stick --
+      // none while the replay menu is open, or from a share that throws
+      let shareB = none, shareA = none;
+      if (held) {
+        try {
+          const s = host.padShared?.() ?? null;
+          if (s) { shareB = new Set(s.buttons); shareA = new Set(s.axes); }
+        } catch { shareB = none; shareA = none; }
+      }
+      // LUI-17 mend: the buttons the world never reads, held or not (Circle, the page's way out); a throw masks nothing
+      let maskB = none;
+      try { maskB = new Set(host.padMasked?.() ?? []); } catch { maskB = none; }
+      const out: (PadLike | null)[] = [];
+      for (let n = 0; n < pads.length; n++) {
+        const p = pads[n] ?? null;
+        if (!p) { out.push(null); continue; }
+        const mine = kept.get(p.index) ?? new Set<number>();
+        // held: a button the page keeps for itself is the page's press until let go; a shared one held through stays so
+        p.buttons.forEach((b, i) => { if ((maskB.has(i) || (held && !shareB.has(i))) && down(b)) mine.add(i); else if (!down(b)) mine.delete(i); });
+        if (mine.size) kept.set(p.index, mine); else kept.delete(p.index);
+        if (held) out.push(rested(p, (i) => !shareB.has(i) || mine.has(i) || maskB.has(i), (j) => shareA.has(j)));
+        else out.push(mine.size ? rested(p, (i) => mine.has(i), () => true) : p);
+      }
+      return out;
+    },
+  };
 }

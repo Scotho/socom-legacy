@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RdrNode } from '@s2u/archive';
 import { buildDialogScreen, UiVarManager, ValveStore, type UiDrawItem, type UiVarValue } from '../../src/index';
-import { LISTBOX_CLIP_DROP, LISTBOX_ROW_ALPHA_START_READING, ListboxWidget, WidgetSet, widgetPad, STICK } from '../../src/widgets/index';
+import { LISTBOX_CLIP_DROP, LISTBOX_ROW_ALPHA_START_READING, LISTBOX_ROW_TAP_ADAPTATION, ListboxWidget, WidgetSet, widgetPad, STICK } from '../../src/widgets/index';
 import { engineCodes } from '../../src/text/codes';
 import { fmul } from '../../src/text/f32';
 import { wrapLines } from '../../src/text/wrapped';
@@ -173,6 +173,91 @@ describe('LISTBOX: the draw (FUN_00373850)', () => {
     const { l, set } = make(), h = new RecordingHost();
     set.nodeCommand(nodeCmd('L', 3), h);
     expect(l.draw(100, 50, 1).some((i) => i.kind === 'sprite' && i.texture === 'hl_n.tif')).toBe(false);
+  });
+});
+
+// LISTBOX_ROW_TAP_ADAPTATION (a browser adaptation for the pointer; the PS2 had none): the drawn row under a frame point
+// is the box the draw's highlight would take on that row -- (x, int(offset + HIGHLIGHT_OFFSET + y + TOP_MARGIN - 0.75
+// SPACING)) plus the rows before it past their first, as tall as the row's rows x SPACING -- inside the list's image.
+describe('LISTBOX: the row under a pointer (LISTBOX_ROW_TAP_ADAPTATION)', () => {
+  it('is a named browser adaptation', () => {
+    expect(typeof LISTBOX_ROW_TAP_ADAPTATION).toBe('string');
+  });
+
+  it('agrees with the placed highlight for the focus row, row after row; its edges; off the list\'s width, none', () => {
+    const { l } = make(), h = new RecordingHost();
+    l.setActive(h);
+    for (let k = 0; k < 4; k++) {
+      l.draw(100, 50, 1);
+      const hl = l.placed.highlight!;
+      expect(l.rowTop(k, 50)).toBe(hl.y);
+      const mid = hl.y + hl.h / 2;
+      expect(l.rowAt(hl.x, mid, 100, 50)).toBe(k);
+      expect(l.rowAt(hl.x + hl.w - 1, mid, 100, 50)).toBe(k);
+      if (hl.y >= 50) expect(l.rowAt(150, hl.y, 100, 50)).toBe(k);  // row 0's box starts above the image (45 < 50)
+      expect(l.rowAt(150, hl.y + hl.h - 1, 100, 50)).toBe(k);
+      expect(l.rowAt(150, hl.y + hl.h, 100, 50)).toBe(k + 1);
+      expect(l.rowAt(hl.x - 1, mid, 100, 50)).toBeNull();
+      expect(l.rowAt(hl.x + hl.w, mid, 100, 50)).toBeNull();
+      l.input(down, h);
+    }
+  });
+
+  it('scrolled: the focus row is still the highlight\'s; a row scrolled above the image and a point past the last row are none', () => {
+    const { l, set } = make(), h = new RecordingHost();
+    l.setActive(h);
+    for (let i = 0; i < 4; i++) l.input(down, h);
+    set.tick(1, h);                                                   // top 1, landed in one tick: max(60, 40) x 1 >= 20
+    expect([l.focus, l.top, l.scroll]).toEqual([4, 1, -20]);
+    l.draw(100, 50, 1);
+    expect(l.placed.highlight).toEqual({ x: 100, y: 105, w: 200, h: 20 });
+    expect(l.rowAt(150, 115, 100, 50)).toBe(4);
+    expect(l.rowAt(150, 104, 100, 50)).toBe(3);
+    expect(l.rowAt(150, 55, 100, 50)).toBe(1);                        // row 1 at the window's top, (45, 65)
+    expect(l.rowAt(150, 130, 100, 50)).toBe(5);                       // the last row, (125, 145)
+    expect(l.rowAt(150, 146, 100, 50)).toBeNull();                    // inside the image, past the last row
+    expect(l.rowAt(150, 49, 100, 50)).toBeNull();                     // above the image: row 0 is scrolled out there
+  });
+
+  it('a row scrolled out above the window is no row, though its box lies inside the image (a large TOP_MARGIN; the draw skips it)', () => {
+    const d = design([rec('L', 'LISTBOX', 100, 50, r(
+      'FILENAME', 'list.tif', 'XSIZE', '200', 'YSIZE', '100', 'SPACING', '20', 'SCALE', '1', 'TOP_MARGIN', '40',
+      'OPTIONS', [0, 1, 2, 3, 4, 5].map((i) => r('CAPTION', [CAPTIONS[i]!])),
+    ))]);
+    const face = textFace();
+    const set = WidgetSet.build(d, buildDialogScreen(d), { face: () => face });
+    const l = set.get('L') as ListboxWidget, h = new RecordingHost();
+    for (let i = 0; i < 4; i++) l.input(down, h);
+    set.tick(1, h);                                                   // 80 > 100 - 40: top 1, landed at -20
+    expect([l.focus, l.top, l.scroll]).toEqual([4, 1, -20]);
+    l.draw(100, 50, 1);
+    // row 0: its pen int(0 + 90 - 20) = 70 is above the draw's first row less a row plus one (90 - 20 + 1 = 71): not drawn.
+    expect(l.placed.cells.some((c) => c.item === 0)).toBe(false);
+    expect(l.placed.cells.some((c) => c.item === 1)).toBe(true);
+    expect(l.rowTop(0, 50)).toBe(55);                                 // int(0 - 20 + 90 - 15): inside the image (50 .. 150)
+    expect(l.rowAt(150, 60, 100, 50)).toBeNull();                     // was row 0
+    expect(l.rowAt(150, 80, 100, 50)).toBe(1);                        // row 1, (75, 95), drawn
+  });
+
+  it('with no items there is no row', () => {
+    const { l, set } = make(), h = new RecordingHost();
+    set.nodeCommand(nodeCmd('L', 11), h);                             // RemoveAllItems
+    expect(l.rowAt(150, 60, 100, 50)).toBeNull();
+    expect(l.rowTop(0, 50)).toBeNull();
+  });
+
+  it('focusRow: the landing row\'s events alone -- its FOCUS_ANIM, one SELECTION, ONFOCUS by the argument rule; the focused row or none, nothing', () => {
+    const { l } = make(), h = new RecordingHost();
+    l.setActive(h); h.take();
+    expect(l.focusRow(3, h)).toBe(true);
+    expect([l.focus, l.focusOffset]).toEqual([3, 60]);
+    expect(h.take()).toEqual(['anim Foc(f3)', 'sound SELECTION', 'anim OnFoc(BA)']);   // rows 1 and 2 fire nothing
+    expect(l.focusRow(3, h)).toBe(false);
+    expect(l.focusRow(6, h)).toBe(false);
+    expect(l.focusRow(-1, h)).toBe(false);
+    expect(h.take()).toEqual([]);
+    expect(l.focusRow(0, h)).toBe(true);
+    expect([l.focus, l.focusOffset]).toEqual([0, 0]);
   });
 });
 
@@ -363,6 +448,21 @@ describe('LISTBOX: a WRAPPED_TEXT column draws a CWrappedText cell (NU-13)', () 
     expect([bar(second).x0, bar(second).y0, bar(second).x1, bar(second).y1]).toEqual([100, 56, 547, 107]);
     expect(l.placed.highlight).toEqual({ x: 100, y: 56, w: 447, h: 51 });
     expect(l.placed.cells.filter((c) => c.item === 1 && c.column === 2).map((c) => c.y)).toEqual([126]);
+  });
+
+  it('LISTBOX_ROW_TAP_ADAPTATION with a multi-row item: the three-row bar is row 0\'s; the next row starts under it; above row 0 and past the last, none', () => {
+    const { l } = build();
+    l.draw(100, 50, 1);
+    l.draw(100, 50, 1);                                               // the wrapped cell's three rows counted
+    expect(l.placed.highlight).toEqual({ x: 100, y: 56, w: 447, h: 51 });
+    expect(l.rowTop(0, 50)).toBe(56);
+    expect(l.rowTop(1, 50)).toBe(107);                                // int(17 - 6 + 75 - 12.75) + 17 x 2
+    expect([l.rowAt(101, 56, 100, 50), l.rowAt(101, 106, 100, 50)]).toEqual([0, 0]);
+    expect([l.rowAt(101, 107, 100, 50), l.rowAt(546, 123, 100, 50)]).toEqual([1, 1]);
+    expect(l.rowAt(101, 124, 100, 50)).toBeNull();                    // past the last row, inside the image (to 320)
+    expect(l.rowAt(101, 55, 100, 50)).toBeNull();                     // inside the image, above row 0's box
+    expect(l.rowAt(99, 60, 100, 50)).toBeNull();
+    expect(l.rowAt(547, 60, 100, 50)).toBeNull();
   });
 
   it('a blank text (" ") makes no line; the captions keep the cell\'s text for GetContents', () => {

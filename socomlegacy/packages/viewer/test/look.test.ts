@@ -12,7 +12,7 @@ import {
 import { WalkMode } from '../src/walk';
 import { vi } from 'vitest';
 import { HELD_RIFLE } from '@s2u/scene';
-import { Accuracy } from '../src/accuracy';
+import { Accuracy, WORLD_HALF_HFOV } from '../src/accuracy';
 import { ShotCone, type AimMover } from '../src/net/shotCone';
 import { pitchStickInView } from '../src/look';
 import { CONE_SCOPE_LEVEL_READING } from '../src/net/shotCone';
@@ -214,11 +214,12 @@ describe('the view bob (BOBBING_FIRSTPERSON), in the views from the eye', () => 
 
   // LATER 621 (research 381 section 2, 2026-11-10): across, the original's projection's tan(hfov) / 320 per PS2 pixel
   // (FUN_00294070 D:L138944-138945, cam+0x290 = 320 / tan(hfov) by FUN_002915f0) over the page's tan(vfov) / 224 per
-  // page pixel -- 1.0756 at the maps' fov (0.6109 0.4276, research 72); was 4/3 x 448 / 640 = 0.933. Down unchanged.
+  // page pixel -- 1.07554 at the world's fov (the loader's 35 deg exact by the record's 0.4276: LATER 1765, research 84 s5;
+  // the record's 0.6109 gave 1.0756); was 4/3 x 448 / 640 = 0.933. Down unchanged.
   it('as a view offset: 6 pixels down on a 448-high frame; across, tan(hfov)/320 over tan(vfov)/224', () => {
     expect(viewOffset(0, 6)).toEqual([-0, -6]);
-    const perX = (Math.tan(0.6109) / 320) / (Math.tan(0.4276) / 224);
-    expect(perX).toBeCloseTo(1.0756, 4);
+    const perX = (Math.tan(WORLD_HALF_HFOV) / 320) / (Math.tan(0.4276) / 224);
+    expect(perX).toBeCloseTo(1.07554, 5);
     expect(viewOffsetPerPixelX()).toBeCloseTo(perX, 12);
     expect(viewOffset(150, 0)[0]).toBeCloseTo(-150 * perX, 9);                 // 161.3 of the frame's 448
     expect(viewOffset(0, 900)).toEqual([-0, -200]);

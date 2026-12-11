@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { sonyNoticePlugin } from './sonyNotice';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { dsAlias, fontsAlias, shipFontLicences } from '../../../shared/vite';
@@ -98,6 +98,18 @@ const publicDir = fileURLToPath(new URL('../../public', import.meta.url));
  */
 const fmvWasm = fileURLToPath(new URL('../fmv/wasm', import.meta.url));
 
+/**
+ * LATER 1615 (a build adaptation; nothing the game does changes): every file under `src/variants/data/` -- the Day
+ * variants' data, the owner's named exception (H490/H491, OT.R155; OT.R158 for MP8 day) -- is emitted as a named asset
+ * file, never inlined. Under Vite's 4 KiB default each small JSON file (key, props-key, provenance, settings, textures)
+ * became a chunk holding a base64 data: URI, which the artifact leak check reads as opaque key material (v0.4.32.2's five
+ * allow rows). The page fetches the same bytes from the file's URL (`src/variants/profiles.ts`' globs still decide which
+ * files a build emits). Any other file: undefined, Vite's own 4 KiB limit (test/variants/variantDataAssets.test.ts).
+ */
+export function variantDataInline(file: string): false | undefined {
+  return relative(here, file).replace(/\\/g, '/').startsWith('src/variants/data/') ? false : undefined;
+}
+
 export default defineConfig(({ command, isPreview }) => {
   const release = gitRevision();
   const commit = gitCommit();
@@ -118,6 +130,7 @@ export default defineConfig(({ command, isPreview }) => {
   server: { port: 5173, strictPort: true, ...withProxy(devLocalProxy(process.env, command, isPreview)) },
   build: {
     outDir: fileURLToPath(new URL('../../dist/viewer', import.meta.url)), emptyOutDir: true, copyPublicDir: false,
+    assetsInlineLimit: variantDataInline,   // LATER 1615: the Day variant data as named files, never inlined base64
     // Vite writes each HTML input at its path under `root`: `index.html` is the site's `/`, `<page>/index.html` its `/<page>/`.
     rollupOptions: { input: {
       // The console launcher (the S2U Briefing design system's "Console launcher"; OT.R28): the base path's page since
@@ -140,7 +153,10 @@ export default defineConfig(({ command, isPreview }) => {
     } },
   },
   worker: { format: 'es' },
-  define: { __VIEWER_REV__: JSON.stringify(release), __VIEWER_COMMIT__: JSON.stringify(commit), __BUILD_STAMP__: JSON.stringify(buildStamp), __BUILT_AT__: JSON.stringify(builtAt), __VIEWER_VERSION__: JSON.stringify(viewerVersion()) },
+  define: { __VIEWER_REV__: JSON.stringify(release), __VIEWER_COMMIT__: JSON.stringify(commit), __BUILD_STAMP__: JSON.stringify(buildStamp), __BUILT_AT__: JSON.stringify(builtAt), __VIEWER_VERSION__: JSON.stringify(viewerVersion()),
+    // Lane X2 (a browser adaptation): the Xbox host app's test download and its guide, set by the owner at build time;
+    // unset, empty, and System's two rows are absent (`src/console/xboxHostLinks.ts`).
+    __XBOX_HOST_DOWNLOAD_URL__: JSON.stringify(process.env.XBOX_HOST_DOWNLOAD_URL ?? ''), __XBOX_HOST_GUIDE_URL__: JSON.stringify(process.env.XBOX_HOST_GUIDE_URL ?? '') },
   resolve: { alias: [dsAlias, fontsAlias] },
   plugins: [pwaPlugin({ release }), shipFontLicences(), fmvPlugin(fmvWasm), lobbyLinkHeadPlugin(), sonyNoticePlugin(join(here, 'src/assets/sony/NOTICE.txt')), {
     name: 'project-page-routes',

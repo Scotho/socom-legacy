@@ -227,6 +227,31 @@ read it further.
   (`DAT_0045a0c1`, `FUN_005979a0` D:L454484; §1.4). The solo room plays the network rules
   (`SOLO_IS_NETWORK_READING`), so with respawn on it would hide at 10 s as a respawn game does. **The room draws
   nothing**: this row is the page's alone (the room's `present`, B1/B2, counts the others' corpses only).
+- **The own body while a teammate is watched** (OWN-CORPSE-WATCH, LATER 1991, PR #998, 2026-12-03; **reading, pending
+  review**). The bullets above cover the death camera only. A classic dead player's teammate view (`netPage.ts`
+  `leaveSelf`, the walk's fly mode; v0.4.35's death-to-teammate switch, #983 / OT.R183, takes it at every death) used
+  to hide the own body: `Play` posed it only from the walk's snapshot, which fly mode does not have. R317.1 says every
+  console draws a classic body whole until the round's reload. Applying that to the dying console's own body *while
+  its view is on a teammate* goes beyond what §1.1-§1.4 checked. It rests on the spectate branch
+  (`FUN_005979a0` D:L454485-454488) starting no fade, and on no hide of the actor being found on that path. No capture
+  shows it. Built: `WalkMode.corpseSnapshot` hands the corpse to `Play.frame` off the view, under the same
+  `ownCorpseS` rule and the ghost rule as on the death camera (viewer `test/ownCorpseWatch.test.ts`).
+  **Its settling off the view** (the fresh review's F1, folded the same day; reading, pending review). The original
+  ticks every actor every frame, whatever the camera watches. The world's tasks (`FUN_001ec480` D:L50922, D:L50925,
+  D:L50929) run `entity_tick` over every object's slot +0x18 (`FUN_0029f430` D:L145101-145104) and `entity_post_tick`
+  over every object's +0x20 and +0x24 (`FUN_0029f1a0` D:L145063-145071). The SEAL's +0x20 (the word at 0x6691c0, research 217) is the body's PrePostTick
+  (`FUN_005506a0`), whose move `FUN_005483d0` runs once the frame's Tick has run (+0xf40, D:L417822-417825). The
+  spectate branch only clears the talk flag (`FUN_0030e6e0`, D:L454486) and asks the voice channel (event 0x22,
+  research 225 §5). It takes no actor off the list. ONE QUALIFICATION (Codex on the carry, 2026-12-03): that a ticked dead body
+  moves rests on its Tick setting +0xf40 -- `FUN_00550ef0` clears it (D:L418070), RETURNS EARLY for posture 8 (D:L418112-418114) and sets it only at
+  D:L418460; which posture a falling corpse holds is NOT read (research 217 s7.9 records the doubt). So this stays a reading, never proven, until
+  that dependency is read or a capture shows the fall. So a body shot in the air (`setDead` drops a move and sets the
+  body airborne) goes on falling and lands while the view is elsewhere. The port's walk used to return early from
+  `frame` off the view, which left that body drawn at its death height until the player cycled back. Now
+  `WalkMode.corpseFrame` runs the walker's own 60 Hz ticks with the stick at rest, as the room's `corpse` does. It
+  builds and sends no command and does not run under the round screens (LATER 580). That the original's Tick sets
+  +0xf40 for a dead body is the port's existing reading of the corpse's fall (`room.ts` `corpse`, `Walker.dead`), not
+  re-read here. Owed: a capture of an airborne classic death followed by a teammate's view.
 
 ## 2. The dropped weapon
 
@@ -367,7 +392,7 @@ outside `room.ts` (§5).
 |---|---|---|---|---|
 | B1 | classic: a body whole on every console all round, gone at the reload (§1.4, §1.5) | hidden 10 s after the death on every page (`remotePlayers.ts:644`); a joiner's older corpse hidden at once (`joinState.ts:81`); the room's victory offer over a corpse ends at 10 s (main:1184) | every classic death, from 10 s to the round's end | page: the hide; room: `present` |
 | B2 | respawn: on the others' consoles whole until the dead player's respawn press (at 10 s or later); a press from 5 s to 10 s sends a partial alpha (§1.3) | hidden at 10 s whether pressed or not | a respawn death whose player presses after 10 s: the body leaves the others' screens at 10 s, not at the press (the press is the room's: main:2411) | page: the hide; room: `present`; the partial alpha owed with `BODY_FADE_PLACEHOLDER` |
-| B3 | respawn: the dying console's own body fades over 10 s; classic: no fade (§1.2, §1.4) | drawn whole in its death clip until the respawn, both rules (§1.8, read 2026-10-14; was: "the own body under the death camera: not read here") | the dead player's own view, in a respawn game, from 10 s to the respawn | page (`play.ts`; built by PAR-91, 2026-10-14: hidden at `BODY_FADE_S` real seconds in a respawn game and the classic waiting room, never in classic, §1.8; was: "not built, §1.8") |
+| B3 | respawn: the dying console's own body fades over 10 s; classic: no fade (§1.2, §1.4) | drawn whole in its death clip until the respawn, both rules (§1.8, read 2026-10-14; was: "the own body under the death camera: not read here") | the dead player's own view, in a respawn game, from 10 s to the respawn | page (`play.ts`; built by PAR-91, 2026-10-14: hidden at `BODY_FADE_S` real seconds in a respawn game and the classic waiting room, never in classic, §1.8; was: "not built, §1.8"). **The teammate view** (OWN-CORPSE-WATCH, PR #998, 2026-12-03; reading, pending review): the own corpse drawn where it lies while a classic dead player watches a teammate, and still settling there (the fresh review's F1: a body shot in the air lands off the view), §1.8 |
 | B4 | a hostage's body: no fade at the death (`FUN_005714b0`, §1.7; `DEAD_IN_FADE_READING`) | hidden at 10 s like a player's (`remotePlayers.ts:644`, `netPage.ts:1295`) | a hostage killed, on every page | page |
 | D1 | drops swept 3 s after the round's end state, as the screen starts (§3.1) | swept at the next round's start (`clearAir`, main:5098); *built by NU-4 D1 (2026-10-14):* swept `ENGINE_READ_S` after the result, room and page | nothing drawn (under the screens); the room's set and a joiner's `join.drops` during the screens | room (and the page's reset with it) |
 | -- | online: no drop lifetime, no count, no fade, an owner's departure keeps them (§2.2-§2.3) | the same | -- | -- (re-file `DROP_LIFETIME_PLACEHOLDER`, §6) |

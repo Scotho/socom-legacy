@@ -647,14 +647,20 @@ function entry(ox: number, oy: number, oz: number, dx: number, dy: number, dz: n
   const x0 = b[0]!, y0 = b[1]!, z0 = b[2]!, x1 = b[3]!, y1 = b[4]!, z1 = b[5]!;
   if (x0 === x1 && y0 === y1 && z0 === z1) return -1;
   let t: number, u: number, v: number;
-  if (oy > y1 && dy < 0) { t = (y1 - oy) / dy; u = ox + dx * t; v = oz + dz * t; if (t <= reach && u >= x0 && u <= x1 && v >= z0 && v <= z1) return t; }
-  if (oz > z1 && dz < 0) { t = (z1 - oz) / dz; u = ox + dx * t; v = oy + dy * t; if (t <= reach && u >= x0 && u <= x1 && v >= y0 && v <= y1) return t; }
-  if (ox > x1 && dx < 0) { t = (x1 - ox) / dx; u = oy + dy * t; v = oz + dz * t; if (t <= reach && u >= y0 && u <= y1 && v >= z0 && v <= z1) return t; }
-  if (oz < z0 && dz > 0) { t = (z0 - oz) / dz; u = ox + dx * t; v = oy + dy * t; if (t <= reach && u >= x0 && u <= x1 && v >= y0 && v <= y1) return t; }
-  if (ox < x0 && dx > 0) { t = (x0 - ox) / dx; u = oy + dy * t; v = oz + dz * t; if (t <= reach && u >= y0 && u <= y1 && v >= z0 && v <= z1) return t; }
-  if (oy < y0 && dy > 0) { t = (y0 - oy) / dy; u = ox + dx * t; v = oz + dz * t; if (t <= reach && u >= x0 && u <= x1 && v >= z0 && v <= z1) return t; }
+  if (oy > y1 && dy < 0) { t = (y1 - oy) / dy; u = ox + dx * t; v = oz + dz * t; if (t <= reach && u >= x0 && u <= x1 && v >= z0 && v <= z1) { entryFace = 0; return t; } }
+  if (oz > z1 && dz < 0) { t = (z1 - oz) / dz; u = ox + dx * t; v = oy + dy * t; if (t <= reach && u >= x0 && u <= x1 && v >= y0 && v <= y1) { entryFace = 1; return t; } }
+  if (ox > x1 && dx < 0) { t = (x1 - ox) / dx; u = oy + dy * t; v = oz + dz * t; if (t <= reach && u >= y0 && u <= y1 && v >= z0 && v <= z1) { entryFace = 2; return t; } }
+  if (oz < z0 && dz > 0) { t = (z0 - oz) / dz; u = ox + dx * t; v = oy + dy * t; if (t <= reach && u >= x0 && u <= x1 && v >= y0 && v <= y1) { entryFace = 3; return t; } }
+  if (ox < x0 && dx > 0) { t = (x0 - ox) / dx; u = oy + dy * t; v = oz + dz * t; if (t <= reach && u >= y0 && u <= y1 && v >= z0 && v <= z1) { entryFace = 4; return t; } }
+  if (oy < y0 && dy > 0) { t = (y0 - oy) / dy; u = ox + dx * t; v = oz + dz * t; if (t <= reach && u >= x0 && u <= x1 && v >= z0 && v <= z1) { entryFace = 5; return t; } }
   return -1;
 }
+
+/**
+ * FIX A (LATER 1619): the face `entry`'s last record entered, in the box's own frame -- 0 +y, 1 +z, 2 +x, 3 -z, 4 -x,
+ * 5 -y (the order `entry` tries them) -- read by `rayBodyFace` for the face's normal. Set only on a record.
+ */
+let entryFace = -1;
 
 /** `entry` with the line as arrays (the unit test's hand): the distance along `d` to the box's entry face, or -1. */
 export function rayBox(o: ArrayLike<number>, d: ArrayLike<number>, box: ArrayLike<number>, reach: number): number {
@@ -789,6 +795,68 @@ export function bodyRecords(o: readonly number[], d: readonly number[], reach: n
     const t = rayBoneBox(o, d, reach, c, s, feet, tiltInto(SCRATCH_W, b.w, tilt, pivot), b.box);
     if (t >= 0) sink(b.part, t, b.bone);
   }
+}
+
+/**
+ * FIX A (LATER 1619; research 458 s3): the world normal of face `face` (`entryFace`'s numbering) of a bone box posed by
+ * `w` on a body turned by `(c, s)`: the box's axis normal through the bone's 3x3 inverse-transposed (its adjugate's row,
+ * so a scale is undone too), then the body frame turned back into the world (`actorToWorld`), made unit. Into `out`.
+ */
+function faceNormal(w: ArrayLike<number>, face: number, c: number, s: number, out: number[]): void {
+  const a = w[0]!, bb = w[4]!, cc = w[8]!, dd = w[1]!, e = w[5]!, f = w[9]!, g = w[2]!, h = w[6]!, i = w[10]!;
+  const det = a * (e * i - f * h) - bb * (dd * i - f * g) + cc * (dd * h - e * g);
+  // the rows of L^-1 (x det): (A, D, G), (B, E, H), (C, F, I) as `rayBoneBox` names them
+  const axis = face === 2 || face === 4 ? 0 : face === 0 || face === 5 ? 1 : 2;
+  const sign = (face <= 2 ? 1 : -1) * (det < 0 ? -1 : 1);
+  let nx: number, ny: number, nz: number;
+  if (axis === 0) { nx = e * i - f * h; ny = -(bb * i - cc * h); nz = bb * f - cc * e; }
+  else if (axis === 1) { nx = -(dd * i - f * g); ny = a * i - cc * g; nz = -(a * f - cc * dd); }
+  else { nx = dd * h - e * g; ny = -(a * h - bb * g); nz = a * e - bb * dd; }
+  // body frame -> world: the inverse of `rayBoneBox`'s turn (x' = x c - z s, z' = x s + z c)
+  const wx = nx * c + nz * s, wz = -nx * s + nz * c;
+  const k = sign / Math.hypot(wx, ny, wz);
+  out[0] = wx * k; out[1] = ny * k; out[2] = wz * k;
+}
+
+/**
+ * FIX A (LATER 1619; research 458 s4) [reading]: the normal a hand grenade's bounce off a body reflects about. HandleBounce
+ * (`FUN_003eb0e0`, r0004; r0001 `FUN_003c8f50`) reflects about the struck node's normal, and which normal a character's
+ * hit gives is unread: 'entered-face' takes the face of the bone box the segment enters (`rayBodyFace`); the alternative,
+ * 'reversed-ray', the segment reversed (the room's `bodyCast` before FIX A; still an impact round's, which goes off there). Capture GRENADE-RANGE-r0004's first contact
+ * (v (-6.43,-18.62,-130.7) -> (-27.89,-9.30,-5.25), x0.226 = PERSON 0.3 x the first bounce's 0.75) is no mirror of the
+ * reversed ray, so not 'reversed-ray'; captures GRENADE-CONTACT-NORMAL-r0004 (34bed4c5) and -B (9ee39066) solve each
+ * contact's normal against the head bone's posed box: every clean first contact is a box face to 3-8 degrees (research
+ * 458 s4). Both the page's flight (`grenadeCore.ts`) and the room's (`room.ts` `bodyCast`) take it.
+ */
+export const GRENADE_BODY_NORMAL_READING: 'entered-face' | 'reversed-ray' = 'entered-face';
+
+const FACE_NORMAL: number[] = [0, 0, 0];
+
+/**
+ * FIX A (LATER 1619; research 458 s1 row 10, s3): `rayBody`'s nearest record (the same cull, boxes and order; a tie keeps
+ * the first) and the normal a hand grenade's bounce off it reflects about (`GRENADE_BODY_NORMAL_READING`): the world
+ * normal of the face of the box it enters, or the ray reversed. The placeholder's capsules (no skeleton loaded: the port's own stand-in, which
+ * the original has no twin of) give the ray reversed, as `bodyCast` did. Null: no record. Allocates its result only (the
+ * face's normal is built in one owned scratch).
+ */
+export function rayBodyFace(o: readonly number[], d: readonly number[], reach: number, body: HitBody): { part: number; t: number; normal: V3 } | null {
+  const r = (body.yaw * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+  const boxes = body.boxes;
+  if (lineOutside(BODY_CULL_BOX, o, d, reach, body.feet, c, s) && (!boxes || lineOutside(boundsOf(boxes), o, d, reach, body.feet, c, s))) return null;
+  if (body.caps) {
+    const hit = rayBody(o, d, reach, body);
+    return hit ? { ...hit, normal: [-d[0]!, -d[1]!, -d[2]!] } : null;
+  }
+  if (!boxes) return null;
+  let best = -1, part = NO_PART;
+  for (let n = 0; n < boxes.length; n++) {
+    const b = boxes[n]!;
+    const t = rayBoneBox(o, d, reach, c, s, body.feet, b.w, b.box);
+    if (t >= 0 && (best < 0 || t < best)) { best = t; part = b.part; faceNormal(b.w, entryFace, c, s, FACE_NORMAL); }
+  }
+  if (best < 0) return null;
+  const normal: V3 = GRENADE_BODY_NORMAL_READING === 'entered-face' ? [FACE_NORMAL[0]!, FACE_NORMAL[1]!, FACE_NORMAL[2]!] : [-d[0]!, -d[1]!, -d[2]!];
+  return { part, t: best, normal };
 }
 
 /** The nearest record a ray makes on a body (`rayRecords`; a tie keeps the first), or null: where the round first meets it, and that bone's part (`NO_PART` possible). */

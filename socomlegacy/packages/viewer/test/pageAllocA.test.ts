@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Mesh, PerspectiveCamera, type BufferAttribute, type Group } from 'three';
 import type { ParticleSource } from '@s2u/scene';
 import { ParticleSystem } from '../src/particles';
-import { AT_REST, DEFAULT_MODEL, hudLayout, type HudModel, type HudTiming } from '../src/hud';
+import { AT_REST, DEFAULT_MODEL, HUD_TEXT_LINES_MAX_ADAPTATION, hudLayout, hudTextCacheClear, hudTextCacheSize, type HudModel, type HudTiming } from '../src/hud';
 import { ParticleSystem as ParticleSystemBase } from './frozen/particlesBase';
 import { hudLayoutBase } from './frozen/hudLayoutBase';
 import { HudFrameStorage } from '../src/hudFrameStorage';
@@ -334,5 +334,70 @@ describe('PAGE-ALLOC-A item 5: hudLayout without its per-glyph temporaries', () 
     for (let i = 0; i < quads.length; i++) for (let j = i + 1; j < Math.min(quads.length, i + 40); j++) {
       expect(quads[i]!.rgba === quads[j]!.rgba, `${i} ${j}`).toBe(base[i]!.rgba === base[j]!.rgba);
     }
+  });
+});
+
+/**
+ * HUD-TEXT-CACHE (a CPU-side browser adaptation, product track; every output bit-identical): `hudLayout` keeps a line's
+ * measure and placed glyphs from the last frame that drew it at the same scale, pen and baseline. The contract is the
+ * base code's output whether a line is measured now or was kept: the same frozen copy as above, `Object.is` on every number.
+ */
+describe('HUD-TEXT-CACHE: a kept line is the line placed anew', () => {
+  const same = (got: ReturnType<typeof hudLayout>, want: ReturnType<typeof hudLayoutBase>, at: string, bad: string[]): number => {
+    if (got.quads.length !== want.quads.length) { bad.push(`${at}: ${got.quads.length} quads != ${want.quads.length}`); return 0; }
+    got.quads.forEach((q, k) => {
+      const w = want.quads[k]!;
+      if (Object.keys(q).join() !== Object.keys(w).join()) bad.push(`${at} #${k}: keys`);
+      for (const key of Object.keys(w)) {
+        const a = (q as unknown as Record<string, unknown>)[key], b = (w as unknown as Record<string, unknown>)[key];
+        if (Array.isArray(b)) { if (!Array.isArray(a) || a.length !== b.length || b.some((x, j) => !Object.is(x, a[j]))) bad.push(`${at} #${k}.${key}`); }
+        else if (!Object.is(a, b)) bad.push(`${at} #${k}.${key}: ${String(a)} != ${String(b)}`);
+      }
+    });
+    return want.quads.length;
+  };
+
+  it('the 300-layout sequence cold, then twice more with its lines kept: every quad that of the base code; the second and third passes keep no new line', () => {
+    hudTextCacheClear();
+    const bad: string[] = [], sizes: number[] = [];
+    let quads = 0;
+    for (let pass = 0; pass < 3; pass++) {
+      for (const frame of FRAMES) for (const timing of TIMINGS) MODELS.forEach((model, i) => {
+        quads += same(hudLayout(frame, model, SIZES, timing), hudLayoutBase(frame, model, SIZES, timing), `pass ${pass} model ${i} ${frame.width}x${frame.height}`, bad);
+      });
+      sizes.push(hudTextCacheSize());
+    }
+    expect(bad.slice(0, 20)).toEqual([]);
+    expect(quads).toBeGreaterThan(9000);
+    expect(sizes[0]).toBeGreaterThan(5);          // non-vacuity: lines were kept
+    expect(sizes[1]).toBe(sizes[0]);
+    expect(sizes[2]).toBe(sizes[0]);
+  });
+
+  it('one line at many pens and scales (a name that moves): each placement that of the base code, more placements than a line keeps', () => {
+    hudTextCacheClear();
+    const bad: string[] = [];
+    let quads = 0;
+    for (let round = 0; round < 2; round++) for (let k = 0; k < 9; k++) {
+      const frame = { width: 640 + 37 * k, height: 448 + 16 * (k % 3) };
+      const model = m({ textLine: { text: 'HELLO TEAM', box: 90, ink: 120 }, fader: 0.4 });
+      quads += same(hudLayout(frame, model, SIZES, AT_REST), hudLayoutBase(frame, model, SIZES, AT_REST), `round ${round} frame ${k}`, bad);
+    }
+    expect(bad.slice(0, 20)).toEqual([]);
+    expect(quads).toBeGreaterThan(100);
+  });
+
+  it('bounded: past the cap of kept lines the store is dropped, and the layouts are still those of the base code', () => {
+    hudTextCacheClear();
+    const bad: string[] = [];
+    let most = 0;
+    for (let k = 0; k < HUD_TEXT_LINES_MAX_ADAPTATION + 40; k++) {
+      const model = m({ textLine: { text: `LINE ${k}`, box: 90, ink: 120 }, fader: 0.4 });
+      same(hudLayout(FRAMES[0]!, model, SIZES, AT_REST), hudLayoutBase(FRAMES[0]!, model, SIZES, AT_REST), `line ${k}`, bad);
+      most = Math.max(most, hudTextCacheSize());
+    }
+    expect(bad.slice(0, 20)).toEqual([]);
+    expect(most).toBeLessThanOrEqual(HUD_TEXT_LINES_MAX_ADAPTATION);
+    expect(hudTextCacheSize()).toBeLessThan(HUD_TEXT_LINES_MAX_ADAPTATION);   // it was dropped on the way
   });
 });

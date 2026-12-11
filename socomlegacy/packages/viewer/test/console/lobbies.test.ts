@@ -70,9 +70,11 @@ const online = (ctl: Ctl, title: string): void => {
 const roomRows = (): string[] => [...document.querySelectorAll('#stage .cx-room:not(.is-custom) .cx-room__name')].map((e) => e.textContent!.trim());
 // LR-3: the lobby screens' items are LR-1's row kinds (`render/rows.ts`) under their section headers: an item's title is
 // its row's label, its line the row's hint (a link row) or value (an info row).
-const ROW = '#stage .cx-rlist .cx-r:not(.cx-r--header)';
-const titles = (): string[] => [...document.querySelectorAll(`${ROW} .cx-r__label`)].map((e) => e.textContent!);
-const subs = (): string[] => [...document.querySelectorAll(ROW)].map((e) => e.querySelector('.cx-r__hint')?.textContent ?? e.querySelector('.cx-r__value')?.textContent ?? '');
+// LUI-9: a briefing room's rows are the Browse template's (`.cx-browse__row`, the shown tab's only); the game's and
+// Custom matches' rows stay LR-1's.
+const ROW = '#stage .cx-rlist .cx-r:not(.cx-r--header), #stage .cx-browse__row';
+const titles = (): string[] => [...document.querySelectorAll(ROW)].map((e) => e.querySelector('.cx-r__label, .cx-tv-name')?.textContent ?? '');
+const subs = (): string[] => [...document.querySelectorAll(ROW)].map((e) => e.querySelector('.cx-r__hint')?.textContent ?? e.querySelector('.cx-r__value')?.textContent ?? e.querySelector('.cx-tv-sub')?.textContent ?? '');
 const startLabel = (): string => document.querySelector('#legend .cx-start')?.textContent!.trim() ?? '';
 const cross = (ctl: Ctl): string | undefined => prompts(ctl.S, ctl.A).find((p) => p.k === 'cross')?.label;
 
@@ -105,12 +107,14 @@ describe('Browse rooms, signed in: the briefing rooms (CX-LOBBIES)', () => {
     ctl.press('cross');
     expect(ctl.S.screen).toBe('room');
     expect(document.querySelector('#stage h1.cx-title')!.textContent).toBe('Channel 1');
-    expect(titles()).toEqual(['test', 'Alpha', XSS_NAME]);
-    expect(document.querySelector('#stage img')).toBeNull();                     // a name is text, never markup
+    expect(titles()).toEqual(['test']);                                          // LUI-9: the Games tab
+    expect(document.querySelector('#stage .cx-browse__list img')).toBeNull();    // a name is text, never markup
     expect(selection.selected()).toEqual({ kind: 'room', mediusWorldId: 100, name: 'Channel 1' });
     expect(startLabel()).toBe('Launch · Channel 1');
-    expect(cross(ctl)).toBe('Open');
-    ctl.press('down');                                                           // a player: nothing to open
+    expect(cross(ctl)).toBe('Open and set as target');                          // LUI-9: its Cross opens the game and targets it
+    ctl.press('r1');                                                             // the Players tab: nothing to open
+    expect(titles()).toEqual(['Alpha', XSS_NAME]);
+    expect(document.querySelector('#stage img')).toBeNull();
     expect(cross(ctl)).toBeUndefined();
   });
 
@@ -152,8 +156,10 @@ describe('Browse rooms, signed in: the briefing rooms (CX-LOBBIES)', () => {
     expect(ctl.S.screen).toBe('room');
     expect(document.querySelector('#stage .cx-checks')!.textContent).toContain('Password');
     expect(document.querySelector('#stage .cx-checks')!.textContent).toContain('1/64');
-    expect(titles()).toEqual(['secret', LOBBY_WORDS.privateRoom]);
+    expect(titles()).toEqual(['secret']);                                        // LUI-9: the Games tab
     expect(subs()[0]).toContain('Password');
+    ctl.press('r1');
+    expect(titles()).toEqual([LOBBY_WORDS.privateRoom]);
   });
 
   it('a room gone from the next answer, or a sign-out, takes its screen back to Browse rooms', async () => {
@@ -301,17 +307,17 @@ describe('the launch target outlives the screens (CX-LOBBIES fold: as Browse roo
     expect(startLabel()).toBe('Launch · test');
   });
 
-  it('Clear target (L1) lets it go on Browse rooms, the room screen and the game screen; shown only while one is set', async () => {
+  it('Clear target (L1) lets it go on Browse rooms and the game screen; shown only while one is set (LUI-9: L1 on a room is its tabs)', async () => {
     const { ctl, selection } = await rooms();
     expect(clearPrompt(ctl)).toBeUndefined();
     ctl.press('down');
     ctl.press('cross');
-    expect(clearPrompt(ctl)).toBe('Clear target');
     expect(document.querySelector('#stage .cx-checks')!.textContent).toContain('Launch target');
-    ctl.press('l1');                                                             // on the room screen
-    expect(selection.selected()).toBeNull();
-    expect(clearPrompt(ctl)).toBeUndefined();
+    expect(clearPrompt(ctl)).toBeUndefined();                                    // on the room screen L1 R1 are its tabs
+    ctl.press('l1');                                                             // the Games tab: the target kept
+    expect(selection.selected()).not.toBeNull();
     expect(ctl.S.screen).toBe('room');
+    expect(ctl.S.lb.row).toBe(0);
     ctl.press('cross');                                                          // the game: the target again
     expect(clearPrompt(ctl)).toBe('Clear target');
     ctl.press('l1');                                                             // on the game screen
@@ -527,12 +533,72 @@ describe('the focus across a poll (MU_LOBBY_PAD_FOCUS_ADAPTATION)', () => {
     await flush();
     ctl.press('down');
     ctl.press('cross');
-    ctl.press('down');
+    // LUI-9: Down walks the tab shown (Channel 1 has one game), so the first player is reached by R1, the Players tab;
+    // was Down, which crossed from the games into the players when they were one list.
+    ctl.press('r1');
+    expect(ctl.S.lb.row).toBe(1);
     const nodes = [...document.querySelectorAll(ROW)];
     await vi.advanceTimersByTimeAsync(MU_LOBBY_POLL_MS);
     await flush();
     expect(ctl.S.lb.row).toBe(1);
+    expect(document.querySelectorAll(ROW)).toHaveLength(nodes.length);
     [...document.querySelectorAll(ROW)].forEach((n, i) => { expect(n).toBe(nodes[i]); });
+  });
+
+  it("LUI-9: a poll with the same answer keeps the focus on the third game and on a player, the row nodes and the card the same", async () => {
+    const f = lobbyFixture();
+    f.games = { entries: [game(500, 'test', 100, 2, { slots: 4, ping: 450 }), game(502, 'second', 100, 1), { ...game(503, 'third', 100, 1), endOfList: true }] };
+    const { ctl } = boot({ routes: signedInRoutes(f) });
+    online(ctl, 'Browse rooms');
+    ctl.press('cross');
+    await flush();
+    ctl.press('down');
+    ctl.press('cross');                                                          // Channel 1: three games, then its players
+    expect(titles()).toEqual(['test', 'second', 'third']);
+    ctl.press('down');
+    ctl.press('down');
+    expect(ctl.S.lb.row).toBe(2);
+    const focused = (): Element | null => document.querySelector('#stage .cx-browse__row.is-focused');
+    const keep = async (row: number): Promise<void> => {
+      const nodes = [...document.querySelectorAll(ROW)];
+      const on = focused();
+      const card = document.querySelector('#stage .cx-browse__card');
+      await vi.advanceTimersByTimeAsync(MU_LOBBY_POLL_MS);
+      await flush();
+      expect(ctl.S.lb.row).toBe(row);
+      expect(focused()).toBe(on);
+      expect(document.querySelector('#stage .cx-browse__card')).toBe(card);
+      expect(document.querySelectorAll(ROW)).toHaveLength(nodes.length);
+      [...document.querySelectorAll(ROW)].forEach((n, i) => { expect(n).toBe(nodes[i]); });
+    };
+    await keep(2);
+    expect(focused()!.querySelector('.cx-tv-name')!.textContent).toBe('third');
+    ctl.press('r1');                                                             // the Players tab, its first row
+    ctl.press('down');
+    expect(ctl.S.lb.row).toBe(4);
+    await keep(4);
+    expect(focused()!.querySelector('.cx-tv-name')!.textContent).toBe(XSS_NAME);
+  });
+
+  it("LUI-9: a poll that removes the focused last game keeps the Games tab, the focus on the game before it", async () => {
+    const f = lobbyFixture();
+    const two = [game(500, 'test', 100, 2, { slots: 4, ping: 450 }), game(502, 'second', 100, 1)];
+    f.games = { entries: [...two, { ...game(503, 'third', 100, 1), endOfList: true }] };
+    const { ctl, f: fetches } = boot({ routes: signedInRoutes(f) });
+    online(ctl, 'Browse rooms');
+    ctl.press('cross');
+    await flush();
+    ctl.press('down');
+    ctl.press('cross');                                                          // Channel 1
+    ctl.press('down');
+    ctl.press('down');
+    expect(ctl.S.lb.row).toBe(2);                                                // the third game, the last of the tab
+    fetches.set('/lobby/game-list', { body: { entries: [two[0], { ...two[1]!, endOfList: true }] } });
+    await vi.advanceTimersByTimeAsync(MU_LOBBY_POLL_MS);
+    await flush();
+    expect(ctl.S.lb.row).toBe(1);
+    expect(titles()).toEqual(['test', 'second']);                                // still the Games tab, no switch to the players
+    expect(document.querySelector('#stage .cx-browse__row.is-focused .cx-tv-name')!.textContent).toBe('second');
   });
 
   it('Custom matches: a poll\'s new lobby keeps the focus on the same lobby by its id; Cross joins that one', async () => {
@@ -761,22 +827,20 @@ describe('Custom matches (FG-46): the Online row, the list, JOIN', () => {
   });
 });
 
-// CX-12: a room's games and players, a game's lines and Custom matches are lists L2 / R2 page when they overflow their pane
-// (the grammar's `pageList`; the page itself, `pageBy` over the host's measure, is `grammar.test.ts`'s).
+// CX-12: a game's lines and Custom matches are lists L2 / R2 page when they overflow their pane (the grammar's `pageList`;
+// the page itself, `pageBy` over the host's measure, is `grammar.test.ts`'s). LUI-12: a room's list is not paged any more:
+// there L2 / R2 switch the card between Details and Players, and the list scrolls by its focus.
 describe('CX-12: the lobby screens are paged lists', () => {
-  it('a room\'s list, a game\'s lines and Custom matches: pageList holds each, and its set moves that screen\'s focus', async () => {
+  it("a game's lines and Custom matches: pageList holds each, and its set moves that screen's focus; a room's list: LUI-12, none", async () => {
     const { ctl } = boot();
     online(ctl, 'Browse rooms');
     ctl.press('cross');
     await flush();
-    expect(pageList(ctl.S, ctl.A)).toBeNull();                                   // Browse rooms: L2 / R2 its filter
+    expect(pageList(ctl.S, ctl.A)).toBeNull();                                   // Browse rooms: L2 / R2 take nothing
     ctl.press('down');
     ctl.press('cross');
     expect(ctl.S.screen).toBe('room');
-    const room = pageList(ctl.S, ctl.A)!;
-    expect([room.at, room.count]).toEqual([0, titles().length]);
-    room.set(2);
-    expect(ctl.S.lb.row).toBe(2);
+    expect(pageList(ctl.S, ctl.A)).toBeNull();                                   // LUI-12: L2 / R2 the card view
     ctl.press('circle');
     oldCustom(ctl);
     await flush();

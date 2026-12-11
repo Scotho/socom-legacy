@@ -92,7 +92,15 @@ export interface ReplayEntry {
    */
   region?: string;
   lobbyName?: string;
+  /**
+   * LUI-8 (LATER 2236): the profiles saved in this browser that the record names, as central's `/account/replays` lists
+   * them (`accountReplaySource`), the signed-in one first; absent -- `/replays`' entries, which carry none.
+   */
+  profiles?: ReplayProfileEntry[];
 }
+
+/** LUI-8: a profile `/account/replays` names -- its account id and its name as central's store holds it. */
+export interface ReplayProfileEntry { id: number; name: string }
 
 /** Why the list failed: no answer, no replays kept on this server (404: `REPLAYS_DIR` unset), or another refusal. */
 export type ReplayListFailure = 'unreachable' | 'not-kept' | 'refused';
@@ -124,9 +132,22 @@ function resultOf(raw: unknown): ReplayResult {
   return { round, winner, wins: { seal, terrorist }, matchOver };
 }
 
+/** LUI-8: a profile of `/account/replays`, field by field -- a positive whole id and a name; another shape throws. */
+function profileOf(raw: unknown): ReplayProfileEntry {
+  const p = obj(raw);
+  const id = p['id'], name = p['name'];
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1 || !isStr(name)) throw new Error('replays: not the shape');
+  return { id, name };
+}
+/** LUI-8: a list of profiles; anything but an array of them throws. */
+function profilesOf(raw: unknown): ReplayProfileEntry[] {
+  if (!Array.isArray(raw)) throw new Error('replays: not the shape');
+  return raw.map(profileOf);
+}
+
 function entryOf(raw: unknown): ReplayEntry {
   const e = obj(raw);
-  const { id, room, map, rules, startedAt, seconds, players, result, host, mode, variant } = e;
+  const { id, room, map, rules, startedAt, seconds, players, result, host, mode, variant, profiles } = e;
   if (host !== undefined && !(isStr(host) && HOST_ID.test(host))) throw new Error('replays: not the shape');
   if (mode !== undefined && !isStr(mode)) throw new Error('replays: not the shape');   // RB-32: a string or absent
   if (!isStr(id) || !ID.test(id) || !isStr(room) || !isStr(map) || !isStr(rules) || !isStr(startedAt)) throw new Error('replays: not the shape');
@@ -143,6 +164,7 @@ function entryOf(raw: unknown): ReplayEntry {
     ...(host === undefined ? {} : { host }),
     ...(isStr(mode) && mode !== '' ? { mode } : {}),
     ...(variant === 'day' || variant === 'night' ? { variant } : {}),   // DAY-STILLS: an odd value ignored, never thrown
+    ...(profiles === undefined ? {} : { profiles: profilesOf(profiles) }),   // LUI-8: `/account/replays`' only
   };
 }
 
@@ -211,6 +233,66 @@ export function httpReplaySource(base: string, fetchFn?: typeof fetch): ReplayLi
     list: (ticket) => read(`${base}${MU_REPLAYS_PATH}?mine=1`, ticket),
     more: (ticket, cursor) => read(`${base}${MU_REPLAYS_PATH}?mine=1&before=${encodeURIComponent(cursor)}`, ticket),
   };
+}
+
+/** LUI-8 (LATER 2236): central's listing over the profiles saved in this browser (`packages/central/src/replay/http.ts` `ACCOUNT_REPLAYS_PATH`). */
+export const ACCOUNT_REPLAYS_PATH = '/account/replays';
+/** LUI-8: fetch's credentials mode for that route -- the remember cookies sent (`../session` `REMEMBER_FETCH_MODE`'s). */
+const ACCOUNT_REPLAYS_FETCH_MODE = 'include' as const;
+
+/**
+ * LUI-8: `/account/replays`' answer -- `{ replays, next?, profiles }` -- checked as `replaysOf` checks `/replays`' (each
+ * entry's `profiles` too, `entryOf`), and the answer's own `profiles` must be a list of profiles; else throws.
+ */
+export function accountReplaysOf(raw: unknown): ReplayEntry[] {
+  profilesOf(obj(raw)['profiles']);
+  return replaysOf(raw);
+}
+
+/**
+ * LUI-8 (the plan `docs/plans/2026-12-09-launcher-submenus.md` row LUI-8; LATER 2236, the launcher half; LANE-D D4): the
+ * list of the signed-in profile and of every profile saved in this browser -- `GET <base>/account/replays` with the ticket
+ * as bearer and the credentials included, since the remember cookies (`Path=/account`) are what name the saved profiles
+ * (`packages/central/src/accountHttp.ts`, its contract's item 8); no redirect followed. `more` adds `?before=<cursor>`.
+ * A central without the route answers its 404 (central's doc: "the page falls back to `mine=1`"): that page is then asked
+ * of `httpReplaySource`, whose own 404 is `not-kept`. Every other failure is said by its kind, as `httpReplaySource`'s.
+ * The rows are the listing's entries, each with its `result` when the record holds one (RV-4), so the result and the score
+ * the Replays list draws come from here. A browser adaptation (OT.R53).
+ */
+export function accountReplaySource(base: string, fetchFn?: typeof fetch): ReplayListSource {
+  const get = fetchFn ?? globalThis.fetch.bind(globalThis);
+  const mine = httpReplaySource(base, get);
+  /** The answer of `url`, or null for the route's 404 (a central from before it). */
+  const read = async (url: string, ticket: string): Promise<ReplayEntry[] | null> => {
+    let res: Response;
+    try {
+      res = await get(url, {
+        method: 'GET', cache: 'no-store', credentials: ACCOUNT_REPLAYS_FETCH_MODE, redirect: 'error', headers: { authorization: `Bearer ${ticket}` },
+      });
+    } catch {
+      throw new ReplayListError('unreachable');
+    }
+    if (res.status === 404) return null;
+    if (!res.ok) throw new ReplayListError('refused');
+    try { return accountReplaysOf(await res.json()); } catch { throw new ReplayListError('refused'); }
+  };
+  return {
+    list: async (ticket) => (await read(`${base}${ACCOUNT_REPLAYS_PATH}`, ticket)) ?? mine.list(ticket),
+    more: async (ticket, cursor) => (await read(`${base}${ACCOUNT_REPLAYS_PATH}?before=${encodeURIComponent(cursor)}`, ticket)) ?? mine.more!(ticket, cursor),
+  };
+}
+
+/**
+ * LUI-8: the player a row was played as by the one reading it -- the signed-in name when the record lists it, else the
+ * first profile the entry names (`/account/replays`' order: the signed-in one first) that the record lists; else null.
+ * The Replays list reads its side and its "(you)" from here (`../../console/adapters/replays`).
+ */
+export function ownPlayerOf(entry: Pick<ReplayEntry, 'players' | 'profiles'>, signedIn: string | undefined): ReplayPlayerEntry | null {
+  const named = (name: string | undefined): ReplayPlayerEntry | null => (name === undefined ? null : entry.players.find((p) => p.name === name) ?? null);
+  const own = named(signedIn);
+  if (own) return own;
+  for (const p of entry.profiles ?? []) { const q = named(p.name); if (q) return q; }
+  return null;
 }
 
 /** A source over a fixed listing in the route's shape (checked by `replaysOf`, as the route's answer is). */

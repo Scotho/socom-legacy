@@ -260,6 +260,8 @@ export class ReplayClient implements NetClientSurface {
   /** Close review passes 2 and 3: where the recorded `spawn` events stand in the file, by seat -- their records' indices,
    * the order the room wrote them in (`CommandWindow.spawns`). */
   private spawnAt = new Map<number, number[]>();
+  /** LATER 1709 FOLD (a browser adaptation; DESIGN-1709-lead-seek): each shooter's recorded rounds with a finite `viewTick`, in file order (`viewRounds`). */
+  private viewRoundsOf = new Map<number, { tick: number; viewTick: number }[]>();
   private clock: ReplayClock | null = null;
   /** The next record `advance` reads. */
   private cursor = 0;
@@ -335,6 +337,16 @@ export class ReplayClient implements NetClientSurface {
       at.push(index);                                       // in file order, so each list is sorted
       this.spawnAt.set(r.event.id, at);
     });
+    // LATER 1709 FOLD: the Player's View's lead in a replay is read from these at the playhead (`../povLens` `povLeadAt`).
+    this.viewRoundsOf = new Map();
+    for (const r of seg.records) {
+      if (r.kind !== 'event' || r.event.type !== 'shot') continue;
+      const viewTick = r.event.viewTick;
+      if (typeof viewTick !== 'number' || !Number.isFinite(viewTick)) continue;
+      const at = this.viewRoundsOf.get(r.event.id) ?? [];
+      at.push({ tick: r.tick, viewTick });                  // in file order: the ticks never fall
+      this.viewRoundsOf.set(r.event.id, at);
+    }
     const first = seg.records.findIndex((r) => statefulRecord(r, this.throwable, this.opts.hull !== undefined));
     this.firstStateful = first < 0 ? seg.records.length : first;
     let start = Infinity, end = -Infinity;
@@ -658,6 +670,17 @@ export class ReplayClient implements NetClientSurface {
   // ---- the bodies ----
 
   serverTick(now: number = this.now()): number { return this.clock?.tick(now) ?? 0; }
+  /**
+   * LATER 1709 FOLD (a browser adaptation, research 402 s2; DESIGN-1709-lead-seek; additive): `id`'s recorded rounds that
+   * name the tick the room judged them at (`shot.viewTick`, finite), in file order, and the recording's tick rate -- what
+   * the page's Player's View reads its lead from at the playhead (`../povLens` `povLeadAt`), the same at any seek. One
+   * stable array per id while a segment is open (empty for none). A live `NetClient` has none: the page's live/replay switch.
+   */
+  viewRounds(id: number): { tickHz: number; rounds: readonly { tick: number; viewTick: number }[] } {
+    let rounds = this.viewRoundsOf.get(id);
+    if (!rounds) { rounds = []; this.viewRoundsOf.set(id, rounds); }
+    return { tickHz: this.segment?.header.tickHz ?? 0, rounds };
+  }
   /** The tick the bodies are drawn at: the replay's own, no interpolation delay (every snapshot is in hand). */
   viewTick(now: number = this.now()): number { return this.serverTick(now); }
   /** NCW-17's displayed tick (`NetClient.shownTick`), inert: a replay fires no round. */
@@ -668,17 +691,17 @@ export class ReplayClient implements NetClientSurface {
    * body watched AND drawn (`setCommandClockBody(id, true)`) takes its pose from its command clock (`ccDraw`, the live
    * client's rule); with none, or watched and not drawn, the list is the recorded one for every body.
    */
-  bodies(now: number = this.now()): BodyState[] {
-    const list = this.recordedBodies(now);
+  bodies(now: number = this.now(), lead = 0): BodyState[] {
+    const list = this.recordedBodies(now, lead > 0 ? lead : 0);   // LATER 1709: the player's view's lead (`NetClient.bodies`)
     return this.ccDrawn ? this.ccDraw(list, now) : list;
   }
 
   /** `bodies(now)`'s list on the replay's tick: today's, for every body. */
-  private recordedBodies(now: number): BodyState[] {
+  private recordedBodies(now: number, lead = 0): BodyState[] {
     // NU-12 B2: no `spawns` here (not built) -- a replay's copy is rebuilt only at a dead-to-alive change (REMOTE_RESPAWN_REBUILD_READING, research 328 §6).
     const n = this.snaps.length;
     if (!n || this.state !== 'open') return [];
-    const t = this.serverTick(now);
+    const t = this.serverTick(now) - lead;
     const b = Math.min(n - 1, firstAfter(this.snapTicks, t));
     const newer = this.snaps[b]!, older = b > 0 ? this.snaps[b - 1]! : null;
     if (!older || newer.tick <= t) return newer.bodies;
@@ -851,6 +874,15 @@ export class ReplayClient implements NetClientSurface {
     return null;
   }
 
+  /**
+   * LATER 1883 fold 2 (`NetClient.spawnCount`, a BROWSER ADAPTATION): a replay names no event's life. Its `heardTick`
+   * names no mark, so `NetPage.heardMark` releases its events at once without asking the count, and its copies carry
+   * no `spawns` (NU-12 B2, above) -- 0 for every seat, as a live client answers for a seat whose spawn it never heard.
+   */
+  spawnCount(_id: number): number {
+    return 0;
+  }
+
   /** Chain Reaction's hooks as the snapshot at or before the replay's tick has them. A recording that predates them has none. */
   cranes(): CraneWire[] | undefined {
     if (!this.snaps.length) return undefined;
@@ -930,6 +962,7 @@ export class ReplayClient implements NetClientSurface {
   rebind(_walk: NetWalk): void { /* a watcher drives no walk */ }
   /** PAR-37 (`NetClient.replayed`): a watcher predicts nothing, so no prediction is set aside. */
   replayed(_after: number): void { /* no-op */ }
+  placedAfter(): void { /* LATER 1630: a watcher predicts nothing */ }
   reportLoaded(): void { /* no room to tell */ }
   /** LATER 64 (`NetClient.reportLateLoad`): a replay is no seat -- no room to tell. */
   reportLateLoad(): void { /* no room to tell */ }

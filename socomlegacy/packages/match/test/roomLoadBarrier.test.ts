@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { type CollisionOwner, type GridParams, type SpawnSlot, type WorldPoly } from '@s2u/scene';
 import { groundGrid, packGround, PROTOCOL_VERSION, TICK_HZ, type ServerEvent, type SimMap } from '../../viewer/src/sim';
 import { NetClient, type NetWalk, type WebSocketLike } from '../../viewer/src/net/client';
+import type { Team } from '../../viewer/src/net/protocol';
 import { LOAD_REJOIN_GRACE_PLACEHOLDER, ROUND1_AFTER_BARRIER_S_READING, Room, type Conn } from '../src/room';
 
 /**
@@ -48,10 +49,11 @@ function gameRoom(opts: ConstructorParameters<typeof Room>[2] = {}) {
     onRoundStart: (r) => rounds.push(r), onLoadHold: () => { holds++; }, onAbandon: () => { abandons++; }, ...opts,
   });
   const clients = new Map<number, Client>();
-  const join = (id: number, name: string, host = false, watch = false): Client => {
+  // `side`: a forced side, only where given (the original's seating under JOIN_TIE_SIDE_ADAPTATION).
+  const join = (id: number, name: string, host = false, watch = false, side?: Team): Client => {
     const c = new Client();
     clients.set(id, c);
-    expect(room.hello(id, c, { type: 'hello', version: PROTOCOL_VERSION, name, map: 'MP99', ...(watch ? { watch: true } : {}) }, `192.0.2.${id}`, { host })).toBe(true);
+    expect(room.hello(id, c, { type: 'hello', version: PROTOCOL_VERSION, name, map: 'MP99', ...(watch ? { watch: true } : {}) }, `192.0.2.${id}`, { host, ...(side ? { side } : {}) })).toBe(true);
     return c;
   };
   const steps = (n: number): void => { for (let i = 0; i < n; i++) { now += 1000 / TICK_HZ; room.step(); } };
@@ -129,7 +131,9 @@ describe('ONL-18b: round 1 of a launched game waits for every seated player\'s `
 
   it('a seat that leaves during the hold no longer counts: the others\' `loaded` releases it', () => {
     const g = gameRoom();
-    g.join(1, 'Kilo', true); g.join(2, 'Lima'); g.join(3, 'Mike');
+    // Mike forced a SEAL, as the original's tie seats a SEAL host's second joiner (the port's tie goes to the Terrorists,
+    // JOIN_TIE_SIDE_ADAPTATION): his leave then empties no side either way.
+    g.join(1, 'Kilo', true); g.join(2, 'Lima'); g.join(3, 'Mike', false, false, 'seal');
     expect(g.room.player(3)!.team).toBe('seal');
     g.room.launch(0);
     g.loaded(1); g.loaded(2);

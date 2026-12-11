@@ -390,7 +390,7 @@ page is frozen (ENGINE-CONVERGENCE): named here, not changed.
 
 **A refused placement, told (LATER 929, 2026-11-20; product track: the telling only).** The room's refusals of a placed
 claymore or PMN that an honest page reaches after it drew and spent the charge (net cap, charges down, wading, ground,
-hand far, hand walled) now send `stale` (request 'throw', its seq), as `launchRocket`'s do (LATER 503). The page's
+charge far, charge walled -- `hand far`, `hand walled` before HAND-WALLED-KEYS, 2026-11-28) now send `stale` (request 'throw', its seq), as `launchRocket`'s do (LATER 503). The page's
 `giveBack` takes back the oldest pid-less own copy of that kind and, with no claymore of its own left down, lowers the
 Detonator. The refusals' rules are unchanged (`START_REACH_PLACEHOLDER`, `CHARGE_HAND_HEIGHT_PLACEHOLDER` stand); C4's
 refusals stay untold, and so does 'not alive' (a page dead with its placement in flight keeps its drawn copy; the
@@ -496,6 +496,29 @@ NetFreeObject by the second read; D:L163633-163635). That the other consoles' co
 net object's free, not read on their side and not captured. r0004: the callee `0x005bee90` unchanged (masked), the
 caller `0x00597d90` reading the respawn byte at 224 for 220; not compared.
 
+**The game clock the age is taken on (LATER 1859, 2026-11-29; reading, pending review; pending capture
+L1807-MISSION-CLOCK-WORD).** The clock is the mission's float32 `+0xe0`, which `CMission::Tick` (r0004 `FUN_002abf30`
+D4:L159631; r0001 `FUN_002aa490` D:L151067) adds the frame's dt to each game frame; r0004's death's age is
+`FUN_0054cbb0` D4:L453342-453356 (r0001 `FUN_00548050` D:L413160-413174). It is zeroed only at a map load
+(`CMission::Open` r0004 `FUN_002addd0` D4:L160647) and at exit; a round change goes through `CMission::OnMissionStart`
+(D4:L82057), which resets `+0xe4`, not `+0xe0`, and under the round-end screen the clock stands (only `CCoreState::Tick`'s
+scheduler `FUN_0036b720` runs, D4:L55604) -- in-play time summed since the map's load, across rounds
+(pilot/kill/READ-1807-ROUND-RESTART.md; LATER 1807's audit). A float32 clock gains less than dt a frame once its ulp
+nears dt, so from 512 s of in-play time a 5 s age takes one game frame more. The room (`room.ts` `MissionClock`,
+`deathAgeS`) now keeps that clock -- `MISSION_CLOCK_DT_READING`, `MISSION_CLOCK_PAUSE_READING`,
+`MISSION_CLOCK_ROUNDING_READING` (s10.4) -- and the mines' 5 s age reads it, so the removal lands on a game frame (room
+tick 299-301 by phase, no longer exactly 300). The room zeroes it at each match load (`resetMatch`, the controller's R85 (2): `CMission::Open` zeroes it at
+every map load; a room-lifetime clock would hold a long-lived room past 512 s for good) and on an abandon (the level
+left), and when the first seat enters an EMPTY room -- no seat at all, a bot or a resumed-away body counting as one (the fresh
+review's F2: the original has no mission open with nobody in it; a lone seat's side change reseats it and zeroes the
+clock too, only in the waiting room, where the launch zeroes it anyway), never at a round change. Named limits (the review's F3 / F5): the original's clock is PER CONSOLE -- the mines'
+clear runs on the dead owner's own console (`CSealCtrl::PostMortemPreTick`), whose `+0xe0` began at his own load -- where
+the room keeps ONE (the host's), so a mid-match joiner's age can differ by one frame from 512 s on; and `since` chops the
+exact difference where the EE's no-guard rule would cut the stamp first (no effect at the 5.0 threshold; LATER 1857).
+The mines' pins are EXACT (the review's ruling: the phase is deterministic): live through 149 game frames after the
+stamp, gone on the 150th (150 x dt = 5.005 s; 149 x dt = 4.972 s). The page's clocks (the abort's 3 s, `remotePlayers` `deathAge`) are not on it yet: their
+own v0.4.35 row (the room authoritative meanwhile).
+
 The only caller of `FUN_005b88c0` is the human seat's dead controller (`FUN_00592560`, `CSealCtrl::PostMortemPreTick`
 by the second read), so in the original an AI seal's mines never clear this way.
 
@@ -569,5 +592,8 @@ unknown type ignored), `test/matchThrow.test.ts` "R4P-224" (the mount's real `ne
 | name | where | status |
 |---|---|---|
 | `DEAD_OWNER_MINES_CLEAR_READING` | match `room.ts` (`clearDeadOwnersMines`) | reading, pending review: `{ afterS: 5.0, items: [153, 158] }` -- in a respawn room a player dead strictly over 5.0 s loses his placed claymores and PMNs, removed with no blast; told to every page as `chargeGone {pid}`, an adaptation of transport modelling the inferred effect of the original's gated `FUN_003c7170` (D:L321674), whose `FUN_002c1420` at state 3 sends no data and frees the net object (`FUN_00623470`, D:L163633-163635); CPU seats cleared as human seats (an adaptation: the original clears the human seat's alone, `FUN_00592560`; whether a CPU seat plants one is unchecked) (§10.1, §10.3; `FUN_00592560` D:L451696-451697, `FUN_005b88c0` D:L471683-471696, `FUN_003cceb0` D:L321661-321679). Upheld by the second read (2026-11-24). Owed: the r0004 capture (§10.3) |
+| `MISSION_CLOCK_DT_READING` | match `room.ts` (`MissionClock`; LATER 1859) | reading, pending review: `GAME_FRAME_DT` added once a game frame (a `GameFrameAccumulator` fed the room's 1/60 s tick), as `CMission::Tick` r0004 `FUN_002abf30` D4:L159631 adds the frame's dt -- added as the double 525/15734, not a float32 word (`0x3d08ac13` / `14`, unread; the low bits can differ, the 150 / 151 counts do not; the review's F4); settled by L1807-MISSION-CLOCK-WORD (the word per frame) |
+| `MISSION_CLOCK_PAUSE_READING` | match `room.ts` (`MissionClock`; LATER 1859) | reading, pending review: `'over'` -- the room's round-end phase stands the clock, as only `CCoreState::Tick`'s scheduler runs under the round-end screen (D4:L55604; `FUN_0036b720`'s stepping unread); settled by the same capture across a round change KNOWN DIFFERENCE (reading, pending review; the Fable design read of LATER 1946, agent-mail pilot/kill/READ-1946-design-fable.md; the main controller's R351): the room's mission clock pauses on the phase 'over', 3 s early. The original adds through the 3.0 s wait after the result and stops only once the round screens are up (r0004 FUN_002ab5d0 D4:L159197-159200, CMPExitState pushed D4:L159237; the port's equivalent is roundScreensUp()). Fixed by LATER 1946 (v0.4.36). |
+| `MISSION_CLOCK_ROUNDING_READING` | match `room.ts` (`MissionClock`; LATER 1859) | reading, pending review: `'toward zero, each add'` -- the EE's rounding (`EE_FPU_ROUNDING_READING`, ui `text/f32.ts`; a like-sign add is untouched by the no-guard rule, LATER 1856); to nearest the late frame disappears; settled by the capture's words from 512 s on (the controller to confirm against its 'Math.fround' wording) |
 | `CHARGE_NODE_DEACTIVATION_READING` | match `room.ts` (`nodeWalk`) | reading, pending review: `[153, 151, 158]` -- the placed charges an inactive node or ancestor sets off; r0001's 153 and 151 (`FUN_003c5310` D:L316834-316843), r0004's 158 (`0x003e7490` D4:L342618-342628, not re-read here); state 1 as the port's placed charge at rest (§10.2). Owed: the r0004 capture (§10.3) |
 | `CHARGE_NODE_PATH_READING` | match `room.ts` (`chargeNode`, `placeCharge`) | reading, pending review: C4's node the struck surface (D:L476985), the claymore's and the PMN's the column entry they sit on (D:L477010), as the hull polygon's collision owner (`GRENADE_CONTACT_NODE_READING`) within `CHARGE_GROUND_SLACK_PLACEHOLDER`. Owed: the original's own node for a charge on a multi-node surface |

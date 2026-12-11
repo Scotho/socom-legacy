@@ -1054,7 +1054,8 @@ describe.skipIf(!MP2)(`walking Frostfire${MP2 ? '' : ` (${FIXTURES_ABSENT})`}`, 
     // The segments meet it first -- the centre 5.39 ahead plus the move, or the contact branch's look-ahead
     // (`FUN_005483d0` D:L413686-413756) -- and the body stays on the deck at every z along that side. The original's square
     // stand-off is 5.34-5.40 (ac's r0004 capture, agent-mail `eph-hunt-2026-11-01/segment-body/climb-angle/RESULTS.md`
-    // ca-0-t1/t2); the port's beyond it is LATER 681 (open). The page's twin: `e2e/walk.spec.ts`'s deck walk, the same band.
+    // ca-0-t1/t2); LATER 681 settled 2026-11-28 as the old GAP test's instrument (`weaponLine.test.ts`'s square cases meet the
+    // trials frame by frame). The page's twin: `e2e/walk.spec.ts`'s deck walk, the same band.
     const map = await loadMap(new FsAssetSource(FIXTURES), 'RUN/MP2.ZDB');
     const w = new Walker(groundGrid(map.ground!));
     expect(w.place(660, 142 + EYE_HEIGHT, 725)).toBe(true);
@@ -2505,7 +2506,7 @@ describe('NoInterrupt and the heavy falls (FUN_00587c20, FUN_005af590, FUN_005ac
     expect(w.action).toBeNull();
   });
 
-  it('the standing jump gives way to the stick past 0.7 of its phase (0.73 s), not before', () => {
+  it('the standing jump gives way to the stick past 0.7 of its phase, read before the tick advances it (0.75 s; LATER 1710), not before', () => {
     const w = at();
     w.jump();
     for (let i = 0; i < phaseTicks('jump'); i++) w.tick(FORWARD);
@@ -3990,6 +3991,28 @@ describe("LATER 220's review F2: WalkMode.actionGateShut asks the kit's lock on 
     mode.setReloadLock((cmd) => { asked.push(cmd); return false; });
     expect(mode.actionGateShut()).toBe(false);
     expect(asked).toEqual([(mode as unknown as { taps: number }).taps]);
+  });
+
+  // L50 fold (the fable review's F1 and F4): the lean's gate (`Walker.reloading`, `kitReloading`) asks the firearm's
+  // IsReloading (`setReloadingLock`, `Fire.isReloading`: not the shotgun's moving reload or pump, FUN_005a7ab0
+  // D:L462548-462553), not the wider reload lock, on this tick's command (`taps + 1`; a re-run's own, `rerunSeq`).
+  it("L50 fold: Walker.reloading asks IsReloading (setReloadingLock) on the tick's command, not the reload lock", () => {
+    const fly = new FlyCamera(canvas());
+    fly.setScale(0.1);
+    const mode = new WalkMode(fly, () => undefined);
+    mode.setGround(GROUND, [150, 0, 150]);
+    made.push(mode);
+    fly.setPose({ x: 150, y: 40, z: 150, yaw: 0, pitch: 0 });
+    mode.setMode('walk');
+    mode.setNetTap(() => {});
+    for (let i = 0; i < 10; i++) mode.frame(TICK);
+    const walker = (mode as unknown as { walker: { reloading?: () => boolean } }).walker;
+    const asked: number[] = [];
+    mode.setReloadLock(() => true);                                // the lock: a moving shotgun reload's clip under way
+    expect(walker.reloading?.()).toBe(true);                       // no IsReloading set: the lock, as before
+    mode.setReloadingLock((cmd) => { asked.push(cmd); return false; });   // IsReloading: the clip not counted
+    expect(walker.reloading?.()).toBe(false);                      // RED before the fold: the lock answered
+    expect(asked).toEqual([(mode as unknown as { taps: number }).taps + 1]);
   });
 
   // LATER 220's last head: the climb's lock (`Walker.climbLock`, `FUN_005b4340(actor, 2)`) asks `FUN_005a7980` too

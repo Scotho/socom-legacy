@@ -72,7 +72,8 @@ export function pendingPressureDefault(): PadLike | null { return pending; }
 export function takePressureDefault(): PadLike | null { const p = pending; pending = null; return p; }
 
 /**
- * The Button mapping's "Connect USB pressure controller" row is offered: WebHID is there (`navigator.hid`: Chromium) and
+ * The Pressure controller setup's Connect is on offer for this pad (DS3-SXS UI: the Connect row became the one
+ * "Pressure controller" row, always present; this still gates the Stance mode row's hints): WebHID is there (`navigator.hid`: Chromium) and
  * a connected Gamepad API pad names USB vendor 054c, product 0268 in its id (Chromium: "Vendor: 054c Product: 0268";
  * Firefox: "054c-0268-").
  */
@@ -84,8 +85,9 @@ export function pressureConnectOffered(pads: readonly PadLike[], nav: unknown = 
 /**
  * DS3-PRESSURE (c) (product track; a browser adaptation, OT.R28 -- nothing of the game): why the Connect row is absent
  * while a pad is present, or null. 'no-webhid': no `navigator.hid` (Firefox, Safari). 'wrapped': WebHID is there but no
- * pad names 054c:0268, and one reads as an XInput / Xbox 360 pad (045e:028e, or "XInput" in its id) or a DualShock 4
- * (054c:05c4 or 09cc) -- what DsHidMini's XInput and DS4Windows modes, ScpToolkit and Steam Input show a DS3 as. Kept
+ * pad names 054c:0268, and one reads as an XInput / Xbox pad (045e:028e or 045e:02ff, or "XInput" in its id:
+ * `pressurePadKind`) or a DualShock 4 (054c:05c4 or 09cc) -- what DsHidMini's XInput and DS4Windows modes, ScpToolkit and
+ * Steam Input show a DS3 as (DS3-SXS: 045e:02ff is DsHidMini's XInput mode, measured on the owner's host 2026-11-28). Kept
  * conservative: a DualSense or any other pad says nothing (a real XInput or DS4 pad gets a line that begins "If this is a
  * DualShock 3", `PRESSURE_ABSENT_WRAPPED`).
  */
@@ -94,6 +96,36 @@ export function pressureConnectAbsent(pads: readonly PadLike[], nav: unknown = g
   if (real.length === 0) return null;
   if (!(nav as { hid?: unknown } | undefined)?.hid) return 'no-webhid';
   if (pressureConnectOffered(real, nav)) return null;
-  const wrapped = (id: string): boolean => /xinput/i.test(id) || (/045e/i.test(id) && /028e/i.test(id)) || (/054c/i.test(id) && /05c4|09cc/i.test(id));
-  return real.some((p) => wrapped(p.id)) ? 'wrapped' : null;
+  return real.some((p) => { const k = pressurePadKind(p.id); return k === 'xinput' || k === 'ds4'; }) ? 'wrapped' : null;
+}
+
+/**
+ * DS3-SXS (product track; a browser adaptation, OT.R28 -- nothing of the game): what a Gamepad API pad's id looks like, for
+ * the Connect row's lines and the Pressure controller setup's SXS check.
+ * - `ds3`: names 054c:0268 (a DualShock 3; DsHidMini's SXS mode keeps Sony's identity -- the owner's pad, 2026-11-29 --
+ *   and so does a DS3 on Windows' stock driver, which the reader then finds silent).
+ * - `xinput`: "XInput" in its id, or 045e:028e (an Xbox 360 pad), or 045e:02ff -- DsHidMini's XInput mode (its default),
+ *   measured on the owner's host 2026-11-28 (not the 7331:0002 DsHidMini's docs list).
+ * - `ds4`: 054c:05c4 or 09cc, a DualShock 4 (DsHidMini's DS4Windows mode, or a real DS4).
+ * - null: any other pad, and the WebHID reader's own.
+ */
+export type PressurePadKind = 'ds3' | 'xinput' | 'ds4';
+export function pressurePadKind(id: string): PressurePadKind | null {
+  if (id === PRESSURE_PAD_ID) return null;
+  if (/054c/i.test(id) && /0268/.test(id)) return 'ds3';
+  if (/xinput/i.test(id) || (/045e/i.test(id) && /028e|02ff/i.test(id))) return 'xinput';
+  if (/054c/i.test(id) && /05c4|09cc/i.test(id)) return 'ds4';
+  return null;
+}
+
+/**
+ * DS3-SXS: the page runs on Windows -- `navigator.userAgentData.platform` where the browser gives it (Chromium), else the
+ * user agent's "Windows". On Windows a wired DS3 is read only through DsHidMini's SXS mode: the stock driver refuses the
+ * wake from user mode (the owner's pad, 2026-11-28, err 87; research 373). Words only.
+ */
+export function pressureOnWindows(nav: unknown = globalThis.navigator): boolean {
+  const n = nav as { userAgentData?: { platform?: string }; userAgent?: string } | undefined;
+  const platform = n?.userAgentData?.platform;
+  if (typeof platform === 'string' && platform !== '') return /^windows$/i.test(platform);
+  return /Windows/.test(n?.userAgent ?? '');
 }

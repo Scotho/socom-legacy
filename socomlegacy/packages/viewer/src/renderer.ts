@@ -449,6 +449,28 @@ export async function createRenderer(canvas: HTMLCanvasElement, options: Rendere
   let fxaaResources: ReturnType<typeof experimentalFxaa> | null = null;
   let fxaaOn = false;
   let blooming = false, experimenting = false, postVariant = 0, experimentalScale = 1;
+  /**
+   * LATER 1899 PICTURE-SATURATION-SETTING (a browser adaptation, `./pictureSaturation`): while the experiment runs, the PS2
+   * picture's copy of its 640 x 448 frame goes through the experiment's own colour pass (`experimentalPass`, the same graph
+   * as Modern's, with no resolve: the frame is not supersampled) onto the canvas, made at its first use per colour variant
+   * and kept; while it does not -- the launcher's Saturation at 1.00 hands the off settings -- the copy is `blitScene`,
+   * exactly as before. The frame, its world draw and the glow are unchanged.
+   */
+  let experimentSettings: ExperimentalSettings | null = null;
+  const ps2Posts = new Map<number, { pass: ReturnType<typeof experimentalPass>; blit: Scene }>();
+  const ps2Copy = (): Scene => {
+    if (!experimenting || !experimentSettings) return blitScene;
+    const key = postVariant % 16;
+    let post = ps2Posts.get(key);
+    if (!post) {
+      const pass = experimentalPass(frame.texture, undefined, (key & POST_COLOUR.rollOff) !== 0, key);
+      pass.resize(frame.width, frame.height);
+      pass.update(experimentSettings);
+      post = { pass, blit: screenMesh(pass.colour, false) };
+      ps2Posts.set(key, post);
+    }
+    return post.blit;
+  };
   // The underlying renderer is the public lifetime owner; release our targets/materials before its backend.
   const disposeRenderer = renderer.dispose.bind(renderer);
   let disposed = false;
@@ -510,6 +532,34 @@ export async function createRenderer(canvas: HTMLCanvasElement, options: Rendere
       renderer.setRenderTarget(previous);
     }
     return jobs;
+  };
+  /**
+   * LATER 1900 SATURATION-PASS-WARMUP (product track, a browser adaptation; nothing the game does changes): the colour
+   * pass the experiment copies the picture through, compiled when its settings arrive rather than at its first draw, at
+   * the canvas it draws to -- under PS2 the scene `ps2Copy` returns (made and cached here, as a draw would); under Modern
+   * the post blit of `drawFrame` for the current variant, its bloom blit too while blooming. Under FXAA that blit draws
+   * into the FXAA target instead, so nothing is warmed for it (the launcher's Saturation never sets FXAA). Fire and
+   * forget: a failure costs only the old first-use link. The caller's render target is put back.
+   */
+  // The batch review's F1: three draws NOTHING with a pipeline whose async compile is still pending (`./freedAttachments`
+  // :23), so a warm fired while frames run would blank the copy for a few frames where the first draw's own link made one
+  // slow but whole frame. Warmed only before the renderer's first frame (a match's picture is laid at its mount).
+  let framed = false;
+  const warmExperiment = (): void => {
+    if (framed || (mode !== 'ps2' && fxaaOn)) return;
+    const previous = renderer.getRenderTarget();
+    const add = (sc: Scene): void => { void renderer.compileAsync(sc, blitCamera).catch(() => undefined); };
+    try {
+      renderer.setRenderTarget(null);
+      if (mode === 'ps2') add(ps2Copy());
+      else {
+        const post = experimentResources!.post(postVariant);
+        add(post.blit);
+        if (blooming) add(post.bloomBlit);
+      }
+    } finally {
+      renderer.setRenderTarget(previous);
+    }
   };
   // `prepare`'s queue (`./compileQueue`), and where it parks what is not yet in a scene.
   const scratch = new Group();
@@ -599,7 +649,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, options: Rendere
         renderer.render(scene, camera);
         if (glowing) glowOver(frame, downPs2);
       } finally { renderer.setRenderTarget(previous); }
-      renderer.render(blitScene, blitCamera);
+      renderer.render(ps2Copy(), blitCamera);   // LATER 1899: `blitScene` unless the experiment runs
       return;
     }
     renderer.getDrawingBufferSize(drawingSize);
@@ -691,12 +741,14 @@ export async function createRenderer(canvas: HTMLCanvasElement, options: Rendere
     backend,
     links,
     render: (scene, camera) => {
+      framed = true;   // LATER 1900: no warm after this (the review's F1)
       applyClear();
       drawFrame(scene, camera);
       const pass = postSlot.current();
       if (pass) drawPost(pass);
     },
     renderViews: (scene, views, before) => {
+      framed = true;   // LATER 1900: no warm after this (the review's F1)
       applyClear();
       const target = mode === 'ps2' ? frame : null;          // the PS2 picture's own target, else the canvas
       const previous = renderer.getRenderTarget();
@@ -724,7 +776,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, options: Rendere
         renderer.autoClear = autoClear;
         renderer.setRenderTarget(previous);
       }
-      if (target) renderer.render(blitScene, blitCamera);
+      if (target) renderer.render(ps2Copy(), blitCamera);   // LATER 1899: `blitScene` unless the experiment runs
       const pass = postSlot.current();
       if (pass) drawPost(pass);
     },
@@ -740,10 +792,13 @@ export async function createRenderer(canvas: HTMLCanvasElement, options: Rendere
       if (!fxaaOn) fxaaResources?.release();
       experimenting = settings.enabled && (fxaaOn || blooming || postVariant !== 0 || experimentalScale !== 1 || (settings.sharpen && settings.sharpness > 0)
         || (settings.grade && (settings.exposure !== 0 || settings.contrast !== 1 || settings.saturation !== 1)));
+      experimentSettings = settings;
       if (experimenting) {
         const experiment = experimentResources ??= createExperiment();
         const post = experiment.post(postVariant);
         post.pass.update(settings); post.bloomPass.update(settings); experiment.bloom.update(settings);
+        for (const p of ps2Posts.values()) p.pass.update(settings);   // LATER 1899: the PS2 picture's passes made so far
+        warmExperiment();   // LATER 1900: compiled now, not at its first draw
       } else experimentResources?.frame.release();
       if (!blooming) experimentResources?.bloom.release();
     },
@@ -768,6 +823,7 @@ export async function createRenderer(canvas: HTMLCanvasElement, options: Rendere
       if (m === mode) return;
       mode = m;
       apply();
+      if (experimenting) warmExperiment();   // LATER 1900: the new picture's copy compiled before its first draw
       if (mode !== 'ps2' && glowOwed) { const { scene, camera } = glowOwed; glowOwed = null; void warmGlowWorld(scene, camera); }
       if (mode !== 'ps2' && !glowHeldNow && glowSkipped.length > 0) { const owed = glowSkipped; glowSkipped = []; void glowJobs(owed); }
     },

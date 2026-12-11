@@ -31,7 +31,7 @@ const PICTURE = [25, 245, 283, 375] as const;
 /**
  * The default maps (OT.R16's three, OT.R45's Night Stalker the fourth, OT.R58 as amended by #723: The Ruins the fifth,
  * V13-2, and Blizzard the sixth, V13-3; Fish Hook and Desert Glory the seventh and eighth, DF-14; Shadow Falls and Abandoned the
- * ninth and tenth, the owner's B5; Rat's Nest the eleventh, RN-1) by their AVAILABLE_MISSIONS row: the list holds only them, in `missionlist.rdr`'s order (research 164 R164.3)
+ * ninth and tenth, the owner's B5; Rat's Nest the eleventh, RN-1; The Mixer and Foxhunt the twelfth and thirteenth, R41; Requiem the fourteenth, OT.R193; Chain Reaction the fifteenth, R993; Death Trap the sixteenth, DT) by their AVAILABLE_MISSIONS row: the list holds only them, in `missionlist.rdr`'s order (research 164 R164.3)
  * -- derived from `@s2u/ui` `FIRST_RELEASE_MAPS` (`packages/viewer/e2e/createGameRows.ts`), so it cannot drift.
  */
 const MAPS = CREATE_GAME_ROWS.map((m) => [m.row, m.number, m.slug] as const);
@@ -45,17 +45,17 @@ function boxDiff(a: Rgb, b: Rgb): number {
 }
 
 describe('CREATE GAME\'s PLAY LIST rows, as the picture checks walk them (no disc: the one list and map-archives.json)', () => {
-  it("thirteen rows in missionlist.rdr's order (research 192 G16): VIGILANCE, SHADOW FALLS, FISH HOOK, CROSSROADS, BLIZZARD, FROSTFIRE, ABANDONED, ABANDONED (DAY), DESERT GLORY, NIGHT STALKER, RAT'S NEST, RAT'S NEST (DAY), THE RUINS (OT.R58 as amended by #723 and DF-14; B5; DAY-4: the accepted variants after their maps; RN-1; OT.R158)", () => {
+  it("eighteen rows in missionlist.rdr's order (research 192 G16): VIGILANCE, THE MIXER, FOXHUNT, SHADOW FALLS, FISH HOOK, CROSSROADS, CHAIN REACTION, REQUIEM, BLIZZARD, FROSTFIRE, ABANDONED, ABANDONED (DAY), DESERT GLORY, NIGHT STALKER, RAT'S NEST, RAT'S NEST (DAY), DEATH TRAP, THE RUINS (OT.R58 as amended by #723 and DF-14; B5; DAY-4: the accepted variants after their maps; RN-1; OT.R158; R41; OT.R193; R993; DT)", () => {
     expect(CREATE_GAME_ROWS.map((m) => [m.row, m.number, m.name])).toEqual([
-      [0, 51, 'VIGILANCE'], [1, 64, 'SHADOW FALLS'], [2, 71, 'FISH HOOK'], [3, 72, 'CROSSROADS'], [4, 1, 'BLIZZARD'], [5, 2, 'FROSTFIRE'],
-      [6, 5, 'ABANDONED'], [7, 5, 'ABANDONED (DAY)'], [8, 6, 'DESERT GLORY'], [9, 7, 'NIGHT STALKER'], [10, 8, "RAT'S NEST"], [11, 8, "RAT'S NEST (DAY)"],
-      [12, 12, 'THE RUINS'],
+      [0, 51, 'VIGILANCE'], [1, 52, 'THE MIXER'], [2, 53, 'FOXHUNT'], [3, 64, 'SHADOW FALLS'], [4, 71, 'FISH HOOK'], [5, 72, 'CROSSROADS'],
+      [6, 81, 'CHAIN REACTION'], [7, 83, 'REQUIEM'], [8, 1, 'BLIZZARD'], [9, 2, 'FROSTFIRE'], [10, 5, 'ABANDONED'], [11, 5, 'ABANDONED (DAY)'],
+      [12, 6, 'DESERT GLORY'], [13, 7, 'NIGHT STALKER'], [14, 8, "RAT'S NEST"], [15, 8, "RAT'S NEST (DAY)"], [16, 11, 'DEATH TRAP'], [17, 12, 'THE RUINS'],
     ]);
   });
 });
 
 describe.skipIf(!HAVE_DISC)(`CREATE GAME's map picture drawn with the page's banks${HAVE_DISC ? '' : ' (no SOCOM_DISC / SOCOM_PC_ROOT)'}`, () => {
-  it("each offered map (CREATE_GAME_ROWS, the twelve rows; CGPic6 and CGPic71 with DF-14, CGPic5 and CGPic64 with B5; CGPic5 again for DAY-4's ABANDONED (DAY), as its map's row; CGPic8 with RN-1) focused in the PLAY LIST draws its mp<n>MissPic.tif in the picture box; nothing undrawn", async () => {
+  it("each offered map (CREATE_GAME_ROWS, the eighteen rows; CGPic6 and CGPic71 with DF-14, CGPic5 and CGPic64 with B5; CGPic5 again for DAY-4's ABANDONED (DAY), as its map's row; CGPic8 with RN-1, CGPic52 and CGPic53 with R41, CGPic83 with OT.R193, CGPic81 with R993, CGPic11 with DT) focused in the PLAY LIST draws its mp<n>MissPic.tif in the picture box; nothing undrawn", async () => {
     const src = new FsAssetSource(DISC);
     const fz = Zar.parse(new Uint8Array(readFileSync(resolve(DISC, FONTS_RDR.archive))));
     const faces = readTextFaces(parseRdr(fz.data(fz.find(FONTS_RDR.member)!)));
@@ -129,10 +129,10 @@ describe.skipIf(!HAVE_DISC)(`CREATE GAME's map picture drawn with the page's ban
     const seen = unfocused();
     // DF-14: the rows outrun the window at the opening, so the list is walked to its last row -- the window scrolled to
     // hold it -- and read there (every row in the window but the last unfocused), then back one and read again (the last
-    // row unfocused). DAY-4's variant row, RN-1's RAT'S NEST and OT.R158's RAT'S NEST (DAY): thirteen rows; back one is row 11 (RAT'S NEST (DAY)) focused, which the opening window does not hold,
+    // row unfocused). DAY-4's variant row, RN-1's RAT'S NEST, OT.R158's RAT'S NEST (DAY) and R41's THE MIXER and FOXHUNT: fifteen rows; OT.R193's REQUIEM: sixteen; R993's CHAIN REACTION: seventeen; DT's DEATH TRAP: eighteen; back one is row 16 (DEATH TRAP) focused, which the opening window does not hold,
     // so the read at the last row is the one that sees it. Every offered row but row 0 is read unfocused at least once.
     const last = CREATE_GAME_ROWS.length - 1;
-    // Read at EVERY step of the walk, not only at the two ends: with thirteen rows (OT.R158's RAT'S NEST (DAY)) a middle
+    // Read at EVERY step of the walk, not only at the two ends: with thirteen rows (OT.R158's RAT'S NEST (DAY); fifteen since R41, sixteen since OT.R193, seventeen since R993, eighteen since DT) a middle
     // row (ABANDONED (DAY)) sits in neither the opening window nor the last one, so a two-end read never saw it.
     // Each row keeps its BRIGHTEST unfocused read: a read taken mid-scroll can catch a row still fading in (DESERT GLORY
     // 49 at one step); a row truly drawn in a disabled grey is grey at every read, so the brightest still fails.

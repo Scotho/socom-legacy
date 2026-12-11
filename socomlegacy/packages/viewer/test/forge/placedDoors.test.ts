@@ -16,6 +16,32 @@ describe('placed doors', () => {
   });
 });
 
+/**
+ * LATER 2001's fresh review (a port fix, no original behaviour): a copied door's spec carries ITS OWN rest -- its leaf's
+ * renamed owners at the copy's moved points -- never the template's disc `rest` (`../../src/doors` `restInHull`).
+ * A synthetic template: one leaf polygon, hinge at the origin.
+ */
+describe("a placed door's rest (LATER 2001 review)", () => {
+  const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const path = 'worldmodel/bdoor_4/leaf';
+  const tri = { modelName: 'worldmodel', path, region: 0, ditype: 2, material: 25, ptcount: 3, cameratype: 0, points: Float32Array.of(0, 0, 0, 10, 0, 0, 0, 10, 0) };
+  const t = {
+    source: 'MP2', name: 'bdoor_4', lib: { archive: 'MP2' }, pieces: [], action: null,
+    spec: {
+      index: 0, node: 'bdoor_4', path: 'worldmodel/bdoor_4', valve: 'bdoor_4', local: IDENTITY, parent: IDENTITY, owners: [0],
+      sweep: { minX: -10, maxX: 10, minZ: -10, maxZ: 10 }, rest: [{ path, points: [[0, 0, 0, 10, 0, 0, 0, 10, 0]] }],
+    },
+    owners: [{ owner: { path, modelName: 'worldmodel', first: 0, count: 1 }, polys: [tri] }],
+  } as never;
+
+  it("RED: a copy's rest is its own leaf at its moved points, not the template's disc rest", () => {
+    // Expected RED before the fix: `...t.spec` copied the template's rest (its disc path and points) onto the copy.
+    const copy = copiedDoor(t, doorMove(t, [100, 0, 0], 0), 'forge_door_1', 3, 7);
+    expect(copy.spec.rest).toEqual([{ path: 'worldmodel/forge_door_1/leaf', points: [[100, 0, 0, 110, 0, 0, 100, 10, 0]] }]);
+    expect(copy.spec.rest![0]!.points[0]).toEqual(Array.from(copy.polys[0]!.points));
+  });
+});
+
 describe.skipIf(!ISO || !existsSync(ISO))('placed doors on the disc (SOCOM_ISO)', () => {
   const load = async () => {
     const { IsoAssetSource } = await import('@s2u/archive');

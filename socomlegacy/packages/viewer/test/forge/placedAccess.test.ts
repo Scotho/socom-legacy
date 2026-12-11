@@ -198,6 +198,25 @@ describe("a placed gate's lever (FC2-6, H424 (b)'s default)", () => {
   });
 
   /*
+   * LATER 2001's fresh review (a port fix, no original behaviour): a placed gate's spec carries ITS OWN rest -- its leaf's
+   * renamed owners at the copy's placed points -- never the template's disc `rest` (the disc's owner paths and places),
+   * which a composed map kept across mounts would otherwise hand to `restInHull` (`../../src/doors`).
+   */
+  it("RED (LATER 2001 review): a placed gate's rest is the copy's own leaf at its placed points, not the template's disc rest", () => {
+    // Expected RED before the fix: `{ ...g }` copied the template's rest (path 'worldmodel/access1/gate_move1', its disc
+    // points) onto the copy (placedAccess.ts:818).
+    const discRest = [{ path: spec.path, points: [[0, 0, 0, 10, 0, 0, 0, 10, 0]] }];
+    const withRest = { ...t, gate: { ...t.gate!, spec: { ...spec, rest: discRest } } } as unknown as AccessTemplate;
+    const { map } = withPlacedAccess(base(), [marker(100)], () => withRest);
+    const g = map.gates![0]!;
+    expect(g.rest).toEqual([{ path: 'worldmodel/forge_gate_1/gate_move1', points: [[100, 0, 0, 110, 0, 0, 100, 10, 0]] }]);
+    // The hull as the copy was built holds the same points under the same path.
+    const o = map.ground!.owners[g.owners[0]!]!;
+    expect(o.path).toBe('worldmodel/forge_gate_1/gate_move1');
+    expect(Array.from(map.ground!.points.subarray(o.first * 9, o.first * 9 + 9))).toEqual(g.rest![0]!.points[0]);
+  });
+
+  /*
    * FN-8 (ours; the batch review's B-2, a browser adaptation): a switch on a prop (`node`) is left out LATE, in the
    * switches' loop, when its node lies under or over an action's path already placed (`baseActions`) -- after the gate's
    * `named` was decided. Here the switch naming the first gate sits on the second gate's leaf, and the second gate (no

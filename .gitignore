@@ -205,4 +205,7 @@ release.tgz
 /.private/
 # LCM-18b: the medal tool's output (socomlegacy/tools/cards/extractMedals.ts) is disc art (RS.R8), never committed
 medal-*.png
+# LATER 1798 (MISSION OT.R171, H507 "Private only"): the five HD rank medals from GoE SouL's pack, converted for the web,
+# committed in the private repo only (workflow/public-export.json excludes them)
+!shared/medals-hd/medal-*.png
 /workflow/runner/runner.env

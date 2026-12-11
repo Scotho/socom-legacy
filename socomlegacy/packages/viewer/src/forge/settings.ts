@@ -128,7 +128,7 @@ export function respawnSetting(s: LayoutSettings, respawn: boolean): LayoutSetti
 
 /**
  * CREATE GAME's EQlimit words (research 362 §2's table; the briefing's PISTOLS ONLY, SHOTGUNS ONLY, SNIPERS ONLY,
- * `FUN_002e1f20` D:L184211-184225; 4 the scripts' No Bombs, which the briefing leaves without a word).
+ * `FUN_002e1f20` D:L184211-184225; 4 the scripts' No Bombs, which r0004's GAME DETAILS draws as NO BOMBS, lead L381).
  */
 export const EQ_LIMIT_LABEL: readonly string[] = Object.freeze(['None', 'Pistols only', 'Shotguns only', 'Snipers only', 'No bombs']);
 
@@ -146,6 +146,7 @@ export function settingsDelta(s: LayoutSettings): Partial<LayoutSettings> {
   if (s.fogColor) out.fogColor = s.fogColor;                 // its fog colour and shadow direction likewise
   if (s.shadowVector) out.shadowVector = s.shadowVector;
   if (s.skyFrom) out.skyFrom = s.skyFrom;
+  if (s.cloudSpeed !== null && s.cloudSpeed !== undefined) out.cloudSpeed = s.cloudSpeed;   // 0 (still) is kept too
   if (s.fog) out.fog = s.fog;
   if (s.night) out.night = s.night;
   if (s.arsenal) out.arsenal = s.arsenal;                    // the match's arsenal over the map's (`./arsenalSetting`)
@@ -155,6 +156,7 @@ export function settingsDelta(s: LayoutSettings): Partial<LayoutSettings> {
   if (s.reverb) out.reverb = s.reverb;
   if (s.fov) out.fov = s.fov;
   if (s.loading) out.loading = s.loading;
+  if (s.ambience) out.ambience = s.ambience;                 // another disc map's ambience (`../soundData` `ambienceFrom`)
   return out;
 }
 

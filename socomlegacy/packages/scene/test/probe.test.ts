@@ -1,9 +1,11 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseZdb, zdbMember, Zar } from '@s2u/archive';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import {
   buildGrid, collisionOwners, flattenScene, multiply, parseSceneGraph, parseWorldRoot, probeFloor, probeGround, selectFloor,
-  spawnsFor, transformPoint, worldCollision, worldDi, ALL_LAYERS, IDENTITY, NODE_GENERIC, NODE_INSTANCE, NODE_MODEL,
+  regionMask, modelGate, applyR0004MapPatch, spawnsFor, transformPoint, worldCollision, worldDi, ALL_LAYERS, IDENTITY, NODE_GENERIC, NODE_INSTANCE, NODE_MODEL,
   type CollisionOwner, type CollisionPoly, type Grid, type GridParams, type Hit, type SceneNode, type WorldPoly,
 } from '../src/index';
 
@@ -15,6 +17,7 @@ import {
 const MP2 = fixture('RUN/MP2.ZDB');
 const MP6 = fixture('RUN/MP6.ZDB');
 const MP72 = fixture('RUN/MP72.ZDB');
+const MP11 = fixture('RUN/MP11.ZDB');
 
 const opened = new Map<string, { graph: SceneNode[]; grid: Grid; name: string }>();
 /** A map's scene graph and its collision grid, built once. Only ever called from inside a test. */
@@ -303,4 +306,112 @@ describe('the probe on the fixture maps', () => {
     }
     expect(probeFloor(grid, 668, 142, 722)!.y).toBeCloseTo(142, 3);      // beside the box, the deck
   });
+});
+
+/**
+ * LATER 1005 (reading, pending review; research 382 s10): the walker's record is masked by the stood-on polygon's region
+ * word (`SetMask(GetRegion(seal+0x400))`, r0004 `FUN_005b6620` D4:L508510-508511; `FUN_002f91a0` D4:L200803-200813;
+ * `FUN_002f9650` D4:L200995-201004). Over the disc's floors: at each 4-u column of the map's collision footprints, every
+ * candidate floor taken as the feet, the pick with every layer against the pick masked by that pick's own word -- the
+ * columns where they differ. A count by the port's readers on the fixture's data, not the original running; pinned so
+ * a change to the readers or the mask shows. The census cc3's MP11 1,531 and MP2 811 are floor-and-owner pairs by boxes.
+ */
+/** Measured by this test at the build (LATER 1005), recorded in research 382 s10. */
+const MP11_MASKED = { columns: 233921, picks: 262071, differ: 0, lost: 0, stepDiffer: 106, stepLost: 1 };
+const MP2_MASKED = { columns: 44152, picks: 70053, differ: 0, lost: 0, stepDiffer: 0, stepLost: 0 };
+
+describe("LATER 1005: the region mask over the fixture maps' floors", () => {
+  function maskedDiffers(grid: Grid): { columns: number; picks: number; differ: number; lost: number; stepDiffer: number; stepLost: number } {
+    let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+    for (const o of grid.objects) {
+      if (o.kind !== 'collision') continue;
+      minX = Math.min(minX, o.footprint.minX); maxX = Math.max(maxX, o.footprint.maxX);
+      minZ = Math.min(minZ, o.footprint.minZ); maxZ = Math.max(maxZ, o.footprint.maxZ);
+    }
+    let columns = 0, picks = 0, differ = 0, lost = 0, stepDiffer = 0, stepLost = 0;
+    for (let x = Math.ceil(minX / 4) * 4; x <= maxX; x += 4) {
+      for (let z = Math.ceil(minZ / 4) * 4; z <= maxZ; z += 4) {
+        const hits = probeGround(grid, x, z);
+        if (hits.length === 0) continue;
+        columns++;
+        for (const h of hits) {
+          const all = probeFloor(grid, x, h.y, z, ALL_LAYERS);
+          if (!all) continue;
+          picks++;
+          const masked = probeFloor(grid, x, h.y, z, regionMask(all.poly.region));
+          if (!masked) { lost++; differ++; } else if (masked.poly !== all.poly) differ++;
+          // The walker's case: the mask is the previous frame's polygon -- here the pick 4 u west at the same feet.
+          const before = probeFloor(grid, x - 4, h.y, z, ALL_LAYERS);
+          if (!before) continue;
+          const stepped = probeFloor(grid, x, h.y, z, regionMask(before.poly.region));
+          if (!stepped) { stepLost++; stepDiffer++; } else if (stepped.poly !== all.poly) stepDiffer++;
+        }
+      }
+    }
+    return { columns, picks, differ, lost, stepDiffer, stepLost };
+  }
+
+  it.skipIf(!MP11 || !MP2)('every word is or-ed with bit 0, and the masked pick differs at the measured columns of MP11 and MP2', () => {
+    for (const [stem, want] of [['MP11', MP11_MASKED], ['MP2', MP2_MASKED]] as const) {
+      const { grid } = open(stem);
+      for (const o of grid.objects) {
+        if (o.kind !== 'collision') continue;
+        for (const p of o.polys) if (p.region !== 0) expect(regionMask(p.region) & 1).toBe(1);
+      }
+      expect(maskedDiffers(grid), stem).toEqual(want);
+    }
+  }, 120_000);
+});
+
+/**
+ * LATER 1005, dev-disc (reading, pending review; research 382 s10): MP52 is not a fixture, so this reads the disc
+ * (`SOCOM_DISC`, as `r0004MapPatchDisc.test.ts` does) and skips without it, saying so. The capture MP52-FLOORPATCH
+ * (atlas-maps, LATER 1005's row) has the original's body take the stair g2490_3 (owner layer 1) from the ground
+ * g1065_17 (owner layer 2) at stairway_4's west foot, x 2160-2198, z 2802-2806. Under the reading (the record's mask is
+ * the stood-on polygon's region word or-ed with 1, `FUN_005b6620` D4:L508510-508511 over `FUN_002f91a0` and
+ * `FUN_002f9650`) that holds iff g1065_17's polygons there carry bit 1 in their region word. The graph is r0004's (the
+ * capture's build): `applyR0004MapPatch` as `loadMap.ts` applies it.
+ */
+const DISC_RUN = process.env.SOCOM_DISC ? resolve(process.env.SOCOM_DISC, 'RUN') : '';
+const HAVE_MP52 = !!DISC_RUN && existsSync(resolve(DISC_RUN, 'MP52.ZDB'));
+
+describe.skipIf(!HAVE_MP52)(`LATER 1005: MP52's west stair foot under the region mask${HAVE_MP52 ? '' : ' (SOCOM_DISC absent: skipped)'}`, () => {
+  it("g1065_17's polygons under x 2160-2198, z 2802-2806 carry bit 1, so their mask admits the stair g2490_3's layer", () => {
+    const bytes = new Uint8Array(readFileSync(resolve(DISC_RUN, 'MP52.ZDB')));
+    const toc = parseZdb(bytes);
+    const graph = parseSceneGraph(Zar.parse(zdbMember(bytes, toc, 'MP52_GEO.ZED')));
+    applyR0004MapPatch(graph, 'MP52');
+    const root = parseWorldRoot(Zar.parse(zdbMember(bytes, toc, 'MP52.ZED')));
+    const grid = buildGrid(root.grid, [], [], worldCollision(graph), collisionOwners(graph));
+    const leaf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+    const layerOf = (o: CollisionOwner): number => ((o.flags ?? 0) >>> 13) & 31;
+    const owners = (name: string) => grid.objects.filter((o) => o.kind === 'collision' && leaf(o.owner.path) === name)
+      .map((o) => o as Extract<typeof o, { kind: 'collision' }>);
+    const ground = owners('g1065_17'), stair = owners('g2490_3');
+    expect(ground.length, 'owner g1065_17').toBeGreaterThan(0);
+    expect(stair.length, 'owner g2490_3').toBeGreaterThan(0);
+    expect(ground.map((o) => layerOf(o.owner)), 'g1065_17 layer (the capture note: 2)').toEqual(ground.map(() => 2));
+    expect(stair.map((o) => layerOf(o.owner)), 'g2490_3 layer (the capture note: 1)').toEqual(stair.map(() => 1));
+    // The ground's polygons whose footprint overlaps the patch.
+    const under: WorldPoly[] = [];
+    for (const o of ground) {
+      for (const p of o.polys) {
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        for (let i = 0; i < p.points.length; i += 3) {
+          minX = Math.min(minX, p.points[i]!); maxX = Math.max(maxX, p.points[i]!);
+          minZ = Math.min(minZ, p.points[i + 2]!); maxZ = Math.max(maxZ, p.points[i + 2]!);
+        }
+        if (maxX >= 2160 && minX <= 2198 && maxZ >= 2802 && minZ <= 2806) under.push(p);
+      }
+    }
+    const words = [...new Set(under.map((p) => p.region >>> 0))].sort((a, b) => a - b);
+    expect(under.length, 'g1065_17 polygons over the patch').toBeGreaterThan(0);
+    expect(words.map((w) => `0x${w.toString(16)}`), 'region words found').toEqual(words.filter((w) => (w & 2) !== 0).map((w) => `0x${w.toString(16)}`));
+    for (const w of words) for (const s of stair) expect(modelGate(s.owner, regionMask(w)), `0x${w.toString(16)} admits g2490_3`).toBe(true);
+    // Measured at the fold (2026-11-29, the port's readers on the disc): one polygon, word 0x13e (layers 1-5 and 8).
+    expect({ polys: under.length, words: words.map((w) => `0x${w.toString(16)}`) }).toEqual({ polys: 1, words: ['0x13e'] });
+    // The row's assumed form (1 << the stood-on owner's layer, or-ed with 1) would shut the stair out -- the form the
+    // capture refuted, kept here as the contrast.
+    for (const s of stair) expect(modelGate(s.owner, (1 << layerOf(ground[0]!.owner)) | 1), 'the refuted form').toBe(false);
+  }, 60_000);
 });

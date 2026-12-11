@@ -1,6 +1,6 @@
 import { seatKeptInThisUnload } from './seatKeep';
 import {
-  BANNED_PERMANENT_ADAPTATION, ConnectCommands, LobbyClient, MEDIUS_STATUS, PLAYER_BANNED_STATUS, PLAYER_PASSWORD_VAR, shownBanOf, SECURE_PASSWORD_VALVE, lobbyEventInto, locTextOf,
+  BANNED_PERMANENT_ADAPTATION, KICKED_LINE_ADAPTATION, moderationMessagesOf, type ModerationMessage, ConnectCommands, LobbyClient, MEDIUS_STATUS, PLAYER_BANNED_STATUS, PLAYER_PASSWORD_VAR, shownBanOf, SECURE_PASSWORD_VALVE, lobbyEventInto, locTextOf,
   type AcctDb, type CaptionSource, type DialogPartsHost, type FrontEndMachine, type LobbyLoginReply, type LobbyService, type SoftKeyboardFrontEnd,
   type UiCommandHost, type UiVarManager, type ValveStore,
 } from '@s2u/ui';
@@ -236,7 +236,8 @@ export const SIGNED_IN_ELSEWHERE_LINE_ID = 'signed-in-elsewhere' as const;
  * OPS-A3 (`ACCOUNT_BANNED_LINE_ADAPTATION`): `show(words)` says `words` there instead -- a session a ban ended.
  */
 export interface SignedInElsewhereLine {
-  show(words?: string): void;
+  /** MODERATION-CORE: `adaptation` names the words' adaptation on the line (default `ACCOUNT_BANNED_LINE_ADAPTATION`). */
+  show(words?: string, adaptation?: string): void;
   clear(): void;
 }
 
@@ -256,7 +257,7 @@ export const ACCOUNT_BANNED_LINE_ADAPTATION = 'a session a ban ended says the ba
  */
 export function signedInElsewhereLine(doc: Document): SignedInElsewhereLine {
   return {
-    show: (words?: string) => {
+    show: (words?: string, adaptation = 'ACCOUNT_BANNED_LINE_ADAPTATION') => {
       let el = doc.getElementById(SIGNED_IN_ELSEWHERE_LINE_ID);
       if (!el) {
         el = doc.createElement('p');
@@ -274,7 +275,7 @@ export function signedInElsewhereLine(doc: Document): SignedInElsewhereLine {
         doc.body.append(el);
       }
       // OPS-A3: the words given (a ban's) or the takeover's; a text node either way, never parsed as markup.
-      el.dataset['adaptation'] = words === undefined ? 'SIGNED_IN_ELSEWHERE_ADAPTATION' : 'ACCOUNT_BANNED_LINE_ADAPTATION';
+      el.dataset['adaptation'] = words === undefined ? 'SIGNED_IN_ELSEWHERE_ADAPTATION' : adaptation;
       const label = doc.createElement('b');
       label.textContent = ACCOUNT_SERVICE_ABSENT_LABEL;
       el.replaceChildren(label, words ?? SIGNED_IN_ELSEWHERE_ADAPTATION);
@@ -317,6 +318,22 @@ export const SAVED_PASSWORD_LOGIN_LINE_ADAPTATION = 'this browser no longer hold
 /** `SAVED_PASSWORD_LOGIN_LINE_ADAPTATION`'s line's element id (one line at most on the page). */
 export const SAVED_PASSWORD_LOGIN_LINE_ID = 'saved-password-login' as const;
 
+/**
+ * NAME_TOO_CLOSE_LINE_ADAPTATION (LATER 2232 F1; product track, beside LATER 332's line; the owner's approval via the main
+ * controller's R1093): what the page says when the register question's YES, asked after a login answered AccountNotFound
+ * (-998) for the same typed Player Name, is answered AccountAlreadyExists (-999). Central's create refuses a name that
+ * only looks like a held one (its lookalike fold, NAMES-MIDDLE; `accountName.ts` NAME_LOOKALIKE_FOLD_ADAPTATION) while
+ * its login finds names exactly, so such a name loops -998, YES, -999 with nothing that says it is taken; the original
+ * meets no such name. The original's state 6 is unchanged ("STATE: REGISTRATION FAILURE", WAIT 1, back, no popup);
+ * these words are the page's, in a line of their own as the saved-password lines', labelled `ACCOUNT_SERVICE_ABSENT_LABEL`,
+ * never on the game's screen; taken down at the next login or registration asked, and at the lobby's disconnect. A
+ * browser adaptation.
+ */
+export const NAME_TOO_CLOSE_LINE_ADAPTATION = 'this Player Name is taken or too like one in use: choose another Player Name, then CONNECT' as const;
+
+/** `NAME_TOO_CLOSE_LINE_ADAPTATION`'s line's element id (one line at most on the page). */
+export const NAME_TOO_CLOSE_LINE_ID = 'name-too-close' as const;
+
 /** Where `SAVED_PASSWORD_REGISTER_LINE_ADAPTATION`'s line is shown: `show` at the refusal, `clear` at the next attempt. */
 export interface SavedPasswordRegisterLine {
   show(): void;
@@ -333,7 +350,12 @@ export function savedPasswordLoginLine(doc: Document): SavedPasswordRegisterLine
   return savedPasswordLine(doc, SAVED_PASSWORD_LOGIN_LINE_ID, 'SAVED_PASSWORD_LOGIN_LINE_ADAPTATION', SAVED_PASSWORD_LOGIN_LINE_ADAPTATION);
 }
 
-/** A saved password's page line (`savedPasswordRegisterLine`, `savedPasswordLoginLine`): one element by `id`. */
+/** LATER 2232 F1: `NAME_TOO_CLOSE_LINE_ADAPTATION`'s line on the page: as the register line, with its own id and words. */
+export function nameTooCloseLine(doc: Document): SavedPasswordRegisterLine {
+  return savedPasswordLine(doc, NAME_TOO_CLOSE_LINE_ID, 'NAME_TOO_CLOSE_LINE_ADAPTATION', NAME_TOO_CLOSE_LINE_ADAPTATION);
+}
+
+/** A page line (`savedPasswordRegisterLine`, `savedPasswordLoginLine`, `nameTooCloseLine`): one element by `id`. */
 function savedPasswordLine(doc: Document, id: string, adaptation: string, words: string): SavedPasswordRegisterLine {
   return {
     show: () => {
@@ -619,7 +641,7 @@ export async function askRoomPass(o: {
  * classic room it shares.
  */
 export function roomKeyOf(stem: string, rules: string, gameType?: number): string | null {
-  const played = rules === 'respawn' || rules === 'classic' ? playedRules(rules, gameType) : rules;
+  const played = rules === 'respawn' || rules === 'classic' ? playedRules(rules, gameType, stem) : rules;   // DGR A1 (OT.R137): by its stem
   const key = `${stem.toUpperCase()}/${played}`;
   return played === 'classic' && ROOM_KEY.test(key) ? key : null;
 }
@@ -1035,6 +1057,11 @@ export interface AccountRequestOptions {
    * service's logout, and every pagehide's, is plain by construction. Default off.
    */
   forget?: boolean;
+  /**
+   * MODERATION-CORE (LATER 1682; a browser adaptation): told a successful login's moderation messages (central's
+   * `messages`, read by `@s2u/ui`'s `moderationMessagesOf`), once, when there are any; the screens' reply is unchanged.
+   */
+  modMessages?: (list: ModerationMessage[]) => void;
 }
 
 /**
@@ -1090,7 +1117,11 @@ export function fetchAccountService(base: string, fetchFn: typeof fetch = (...a)
         ? await asked('/account/login', password ? { name, password, savePassword: true } : { name, savePassword: true }, 'include')
         : await asked('/account/login', { name, password, savePassword: false });
       const ticket = body?.['ticket'];
-      if (status === MEDIUS_STATUS.Success && typeof ticket === 'string' && ticket !== '') return { status, ticket };
+      if (status === MEDIUS_STATUS.Success && typeof ticket === 'string' && ticket !== '') {
+        const told = moderationMessagesOf(body?.['messages']);              // MODERATION-CORE: told once at this sign-in
+        if (told.length > 0) opts.modMessages?.(told);
+        return { status, ticket };
+      }
       // OPS-A3: a banned refusal carries what central shows of the ban (`shownBanOf`); out of shape or absent, none.
       const ban = status === PLAYER_BANNED_STATUS ? shownBanOf(body?.['ban']) : null;
       return ban ? { status, ban } : { status };
@@ -1111,7 +1142,7 @@ export function fetchAccountService(base: string, fetchFn: typeof fetch = (...a)
         if (res.status !== 401) return null;
         const body: unknown = await res.json();
         const reason = typeof body === 'object' && body !== null ? (body as Record<string, unknown>)['reason'] : undefined;
-        return reason === 'taken-over' || reason === 'banned' ? reason : null;
+        return reason === 'taken-over' || reason === 'banned' || reason === 'kicked' ? reason : null;   // MODERATION-CORE: kicked
       } catch { return null; }
     },
   };
@@ -1193,10 +1224,13 @@ export function pageLoginService(
   search: string, location: { protocol: string; host: string; origin?: string }, devBuild: boolean, fetchFn?: typeof fetch,
   absent: AccountServiceAbsentLine | null = typeof document === 'undefined' ? null : accountServiceAbsentLine(document),
   elsewhere: SignedInElsewhereLine | null = typeof document === 'undefined' ? null : signedInElsewhereLine(document),
+  /** MODERATION-CORE (LATER 1682): told a successful login's moderation messages (`AccountRequestOptions.modMessages`). */
+  modMessages?: (list: ModerationMessage[]) => void,
 ): LobbyService {
+  const told = modMessages ? { modMessages } : {};
   return savedPasswordLogin(
-    pageAccountService(search, location, devBuild, fetchFn, absent, elsewhere),
-    pageAccountService(search, location, devBuild, fetchFn, absent, elsewhere, { credentials: REMEMBERED }),
+    pageAccountService(search, location, devBuild, fetchFn, absent, elsewhere, told),
+    pageAccountService(search, location, devBuild, fetchFn, absent, elsewhere, { credentials: REMEMBERED, ...told }),
   );
 }
 
@@ -1220,6 +1254,8 @@ export interface ConnectHostOptions {
   registerLine?: SavedPasswordRegisterLine | null;
   /** k3r8P8nY: `SAVED_PASSWORD_LOGIN_LINE_ADAPTATION`'s line; absent, the page's document's; null, none. */
   loginLine?: SavedPasswordRegisterLine | null;
+  /** LATER 2232 F1: `NAME_TOO_CLOSE_LINE_ADAPTATION`'s line; absent, the page's document's; null, none. */
+  nameTakenLine?: SavedPasswordRegisterLine | null;
 }
 
 /** What `connectLobby` answers: the lobby (the session's ticket: `lobby.ticket()`), the rows, and the frame's call. */
@@ -1244,6 +1280,12 @@ class PageLobbyClient extends LobbyClient {
   private standInRegistration = false;
   /** k3r8P8nY: the status the last login was answered, else null (`answered`, through `connectLobby`'s service). */
   private loginStatus: number | null = null;
+  /** LATER 2232 F1: the name the last login was answered AccountNotFound (-998) for, else null. */
+  private notFoundName: string | null = null;
+  /** LATER 2232 F1: the last attempt was a registration. */
+  private registering = false;
+  /** LATER 2232 F1: the status the last registration was answered, else null (`registerAnswered`). */
+  private registerStatus: number | null = null;
   constructor(o: ConstructorParameters<typeof LobbyClient>[0], private readonly gone: () => void, private readonly lost: (ticket: string) => void,
     private readonly asked: () => void = () => {}) { super(o); }
   override login(name: string, password: string): boolean { this.note(name, password, false); return super.login(name, password); }
@@ -1252,12 +1294,29 @@ class PageLobbyClient extends LobbyClient {
     this.handedName = name; this.standIn = isSavedPasswordStandIn(password) ? password : null;
     this.standInRegistration = registering && this.standIn !== null;
     this.loginStatus = null;
+    // LATER 2232 F1: a registration keeps the -998 it follows; a new login forgets it until its own answer.
+    this.registering = registering;
+    this.registerStatus = null;
+    if (!registering) this.notFoundName = null;
     this.asked();
   }
   /** LATER 332: the registration just answered was handed a stand-in, which cannot register. */
   registeredStandIn(): boolean { return this.standInRegistration; }
   /** k3r8P8nY: a login's answer, told by the service `connectLobby` hands this client. */
-  answered(status: number): void { this.loginStatus = status; }
+  answered(status: number): void {
+    this.loginStatus = status;
+    if (status === MEDIUS_STATUS.AccountNotFound) this.notFoundName = this.handedName;   // LATER 2232 F1
+  }
+  /** LATER 2232 F1: a registration's answer, told by the service `connectLobby` hands this client. */
+  registerAnswered(status: number): void { this.registerStatus = status; }
+  /**
+   * LATER 2232 F1 (`NAME_TOO_CLOSE_LINE_ADAPTATION`): the registration just answered was a typed password's, asked for the
+   * name a login was just answered -998 for, and refused -999.
+   */
+  nameTaken(): boolean {
+    return this.registering && !this.standInRegistration && this.registerStatus === MEDIUS_STATUS.AccountAlreadyExists
+      && this.handedName !== null && this.handedName === this.notFoundName;
+  }
   /** k3r8P8nY (`SAVED_PASSWORD_LOGIN_LINE_ADAPTATION`): the login just answered was a stand-in's, refused -978. */
   refusedStandIn(): boolean {
     return this.standIn !== null && !this.standInRegistration && this.loginStatus === MEDIUS_STATUS.InvalidPassword && !this.loggedIn();
@@ -1290,6 +1349,7 @@ export function connectLobby(host: UiCommandHost, o: ConnectHostOptions): LobbyC
       if (asked !== connection || !lobby.up) return;
       if (why === 'taken-over') elsewhere.show();
       else if (why === 'banned') elsewhere.show(BANNED_PERMANENT_ADAPTATION);   // OPS-A3, ACCOUNT_BANNED_LINE_ADAPTATION
+      else if (why === 'kicked') elsewhere.show(KICKED_LINE_ADAPTATION, 'ACCOUNT_KICKED_LINE_ADAPTATION');   // MODERATION-CORE
     }, () => { /* no answer: no line */ });
   };
   const gone = (): void => { connection++; held?.line.clear(); elsewhere?.clear(); };
@@ -1300,6 +1360,8 @@ export function connectLobby(host: UiCommandHost, o: ConnectHostOptions): LobbyC
   const registerLine = o.registerLine === undefined ? (typeof document === 'undefined' ? null : savedPasswordRegisterLine(document)) : o.registerLine;
   // SAVED_PASSWORD_LOGIN_LINE_ADAPTATION (k3r8P8nY): the page's line for a stand-in refused -978, unless one is handed in.
   const loginLine = o.loginLine === undefined ? (typeof document === 'undefined' ? null : savedPasswordLoginLine(document)) : o.loginLine;
+  // NAME_TOO_CLOSE_LINE_ADAPTATION (LATER 2232 F1): the page's line for -999 after -998, unless one is handed in.
+  const nameTakenLine = o.nameTakenLine === undefined ? (typeof document === 'undefined' ? null : nameTooCloseLine(document)) : o.nameTakenLine;
   const settled = (): void => {
     const db = o.db?.(), name = lobby.loginName();
     if (db && name !== null && lobby.loggedIn()) savedAtSuccess(db, lobby.connectedTo(), name);
@@ -1307,11 +1369,18 @@ export function connectLobby(host: UiCommandHost, o: ConnectHostOptions): LobbyC
     if (lobby.registeredStandIn()) { if (db && name !== null) standInRefused(db, lobby.connectedTo(), name); registerLine?.show(); }
     // k3r8P8nY: a stand-in's login refused -978 (no remember cookie here that signs in) -- let go as LATER 332's.
     if (lobby.refusedStandIn()) { if (db && name !== null) standInRefused(db, lobby.connectedTo(), name); loginLine?.show(); }
+    // LATER 2232 F1: the typed name's registration refused -999 after its login's -998 -- the page says it is taken.
+    if (lobby.nameTaken()) nameTakenLine?.show();
     commands?.forgetPassword();
   };
   // k3r8P8nY: the game's service, each login's answer told to the client before its reply is read (`refusedStandIn`).
-  const service: LobbyService = { ...o.service, login: async (q) => { const r = await o.service.login(q); lobby.answered(r.status); return r; } };
-  const clearLines = (): void => { registerLine?.clear(); loginLine?.clear(); };
+  // LATER 2232 F1: each registration's answer too (`nameTaken`).
+  const service: LobbyService = {
+    ...o.service,
+    login: async (q) => { const r = await o.service.login(q); lobby.answered(r.status); return r; },
+    register: async (q) => { const r = await o.service.register(q); lobby.registerAnswered(r.status); return r; },
+  };
+  const clearLines = (): void => { registerLine?.clear(); loginLine?.clear(); nameTakenLine?.clear(); };
   const lobby = new PageLobbyClient({ valves: o.valves, service, event: o.event, locText: o.locText, settled },
     () => { gone(); clearLines(); }, lost, clearLines);
   if (held) held.live = () => lobby.up;

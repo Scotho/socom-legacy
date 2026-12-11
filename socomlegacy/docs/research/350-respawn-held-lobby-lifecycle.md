@@ -57,6 +57,8 @@ The existing `EXPIRED_PLAY_S`, `RESULT_S`, `ENGINE_READ_S`, `FINAL_ROUND_S`, `GA
 `ROUND1_AFTER_BARRIER_S_READING` values are reused without change. The selected script's WAIT 10 agrees with the
 existing GAME COMPLETE hold; this task does not re-establish the other phase-duration readings or change them.
 
+*2026-11-29, R62:* for the RESPAWN round the 15 + 1 s time-out reading behind `EXPIRED_PLAY_S` and `RESULT_S` is re-filed to `RESPAWN_EXPIRY_LEFT_S` and `RESPAWN_WINNER_AFTER_EXPIRY_S` (research 91 s18, the L203 paragraph).
+
 ## 3. Verification and limits
 
 All behavioral tests use the Room's public hello, launch, clock, match identity, text command, emitted event and

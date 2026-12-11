@@ -14,8 +14,10 @@ const floor: Surface = [3, 7, 0, 0x5, 0x4];        // ground, STONE, a climb fla
 
 describe('a face\'s surface properties', () => {
   it('reads each field off the words', () => {
-    expect(surfaceFieldsOf(floor)).toEqual({ material: 7, inside: false, reverbZone: 0, cameraThrough: false, region: 5 });
-    expect(surfaceFieldsOf([3, 0, 2, 0xffffffff, 0x18])).toEqual({ material: 0, inside: true, reverbZone: 1, cameraThrough: true, region: 0xffffffff });
+    // PR #6 (the Forge's owner, OT.R112), 2026-12-06: his Forge-own `slide` field (hullGeometry.ts surfaceFieldsOf; bits 5-7
+    // stored XOR 4, so a word with none reads the disc's 4; R994 keeps it for the Forge's word only).
+    expect(surfaceFieldsOf(floor)).toEqual({ material: 7, inside: false, reverbZone: 0, cameraThrough: false, region: 5, slide: 4 });
+    expect(surfaceFieldsOf([3, 0, 2, 0xffffffff, 0x18])).toEqual({ material: 0, inside: true, reverbZone: 1, cameraThrough: true, region: 0xffffffff, slide: 4 });
   });
 
   it('sets one field, every other word and bit kept', () => {

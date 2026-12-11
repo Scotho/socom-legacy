@@ -115,6 +115,48 @@ lines differ, the code is the same.
   clocks included; the port's clocks (`mp_45_sec_clock`, `mp_x_sec_clock`) still run for a late joiner. ONL-16a's code,
   left as it stands for its owner.
 
+### 1.5 A popup over the lobby ends a talk (r0004; LATER 1777, 2026-11-29)
+
+**Reading, pending review** (atlas-parity's L378 read of the r0004 export, agent-mail
+`V0435-READS/xa/V0435-L378-L138/l378-popup-voice-4a.md`; not captured). r0004's popup command (`CPopUpDialog::TickZAnimCmd`
+r0004:0x0038bd20) adds three menu-name tests after the record's offsets and flags (D4:L289277-289320; r0001's
+`FUN_0036da20` goes from the flags to the buttons, D:L266854-266859). The second (D4:L289293-289304): when the running
+menu (`r0004:0x003884e0`) is named `dlgGameLobby.rdr` (0x424f00, compared without case by `FUN_00198b80`) and the voice
+object's talk flag (`CZNetVoice` +0x4a, the one object at `DAT_0045eae8`) is set, it runs the menu's `do_team_button_up`
+(0x424f20; `FUN_0026ae20(0x441570, .., 0)`, `FUN_002743c0(that, 0)`) -- `VCButton(0T)` and `ChatIconReset`, CIRCLE's
+release. So in r0004 a popup that opens over the GAME LOBBY while the player talks ends the talk, whatever the popup;
+the popup takes the pad (`FUN_00368650`), so CIRCLE's own release never reaches the dialog, and a CIRCLE still held talks
+again only on a new press. In r0001, and in the port until now, the talk ran on under the popup: the flag set by
+`VCButton(1T)` had no release while the popup showed (LATER 1777, LOBBY-TALK-STICKS).
+
+The port (LATER 1777, stacked on LATER 1768's other two tests): `@s2u/ui` `Popup.command` runs the step between 1768's
++0xbe8 and +0xbe9 (`POPUP_LOBBY_TALK_MENU`, `POPUP_LOBBY_TALK_END_ANIM`), reading the talk flag through
+`PopupContext.talkFlag` (`DialogPartsOptions.talkFlag`, the page's `GameLobbyVoice.talkFlag`: the flag as `VCButton`
+leaves it; CIRCLE's only -- a talk carried in from the ARMORY (`LOBBY_ARMORY_VOICE_ADAPTATION`) or the dev R key is
+not ended under a popup, the merged pair's fresh review N4, a port gap named) and starting the dialog's own `do_team_button_up` through `WidgetContext.animation` (the dialog's scripts'
+`startBinding`), so the disc's script ends the talk and resets the icon. `SetTalkFlag`'s forced 0 on the radio-off
+channel 0xb (r0004 0x0032bc60, D4:L231833-231835) needs no case: the page's RADIO OFF is the ARMORY's, whose entry
+clears the flag first. The start is the find-then-start pair of every binding start (the atlas twins r0004 0x0026ae20 /
+0x002743c0 with r0001 `CZAnimMain::GetAnim` 0x0026a250 / `CZAnim::Activate` 0x002734b0, which `startBinding` cites;
+the fresh review of 2026-11-29). No `_READING` constant is named for +0x4a, where LATER 1777's row asked for one: the
+byte is identified by L378's table of writers and readers, not unknown (the review's F2). Two notes of that review:
+the port's flag (`circle`) is cleared only by `VCButton`, the ARMORY's entry and the voice's release, where the
+original also clears +0x4a in `SetTeamVoiceChannel` and `SetVoiceChannel` -- on a channel CHANGE only -- and in
+`OpenHeadset` (r0004 0x0032d260 D4:L232635, 0x0032d320 D4:L232662, 0x0032d480 D4:L232724); LATER 1810's read
+(agent-mail `pilot/reads/l1810-lobby-channel-clears.md`, reading, pending review) found that a team switch, a host
+hand-over and a reconnect run none of them in the GAME LOBBY -- only `SetMenuState(9)` at the screen's ONSTART (the flag
+already 0) and `OpenHeadset` on a headset hot-plug (no port analogue) -- so the port's flag staying set through SWITCH
+TEAMS matches the original, and LATER 1810 closed with no parity change (the controller's R63); and a binding gate taking `do_team_button_up` would swallow the step as it would CIRCLE's
+own release -- none on the lobby does (`inviteJoin`'s and `seatQueue`'s take other names; source inspection).
+**Not read**: whether the start runs the animation at once or at the next tick (a frame at most); the disc's
+`do_team_button_up` script by hand (the fixtures' scripts run it in the test below). Evidence, by kind: unit tests
+(`ui/test/popup/popupLobbyTalkEnd.test.ts`: the step's menu, flag, case and order; `viewer/test/gameLobbyVoice.test.ts`:
+`talkFlag`), a fixtures test over the disc's own `dlgGameLobby.rdr` (`ui/test/screens/gameLobbyScreen.test.ts`, "LATER
+1777": CIRCLE held, TRIANGLE's leave question #362 raised, `VCButton(0T)` and the no-talk icon at the popup, no restart in
+2 s held); no browser run, no capture. The capture cell: r0004 online, the GAME LOBBY with a headset, CIRCLE held, a
+popup raised; `voice+0x4a` 0 on the popup's first frame, the radio state 3 -> 1, the listener's audio stopping, no
+restart while CIRCLE stays held.
+
 ## 2. The round (MATCH-05)
 
 Written 2026-10-08 17:32Z for MATCH-05 (`agent/online-match05`, from `agent/online` 9183b9320), sprint 20 wave 4, on the
@@ -550,6 +592,34 @@ task.
   word, the estimate before it, the old 2/2/2 distinct per channel, the voice client's report), `netClient.test.ts`
   (the kept word, a malformed one refused); source inspection. Not done: no rendered browser run, no capture.
 
+### 2.12 R182 / R185: the TeamCommand hold after a map change's forced closes (2026-11-30)
+
+The question (`mapTransitionRecovery.spec.ts`:344, the first TeamCommand tap after a map change opening no menu): does
+the original hold TeamCommand after the recovery's forced Chat-menu closes, and how long? **Reading, pending review**
+(seat-perf's read; re-read at the source by R182's fresh review and Codex `cx-r182-tc-hold`, both nothing blocking):
+
+- **Every close holds, a closed menu too.** r0004's close `FUN_002d1d20` (D4:L181738-181768) calls
+  `FUN_00236a50(0x3e99999a, menu, 0)` -- 0.3 s -- whenever the menu's state `+0x750` is not 6 (D4:L181756-181758).
+- **Holds stack.** `FUN_00236a50` (D4:L91006-91022; r0001's D:L84675-84691, the same) with its third argument 0 ADDS to
+  the timer `+0xdb4` while it is above 0, else sets it.
+- **A level change resets nothing (r0004 only).** The menu is the global `0x43fae0`, built once at boot
+  (`FUN_00237390` from the static initializer `FUN_0042bca0`, D4:L362657-362679; the timer -1, D4:L91371).
+- **The countdown** is the menu's frame `FUN_002d1e90` (D4:L181790-181803): `+0xdb4` less the frame's dt while above
+  0. The port counts by wall clock (`TalkInput.lock`), which runs through a load where the menu's frame does not: the
+  port's hold is at most the original's.
+- **A tap inside the hold opens nothing** (`FUN_002359a0`'s gate, D4:L90554, D4:L90616-90631).
+- **The closes a recovery makes** (pinned by `r182RecoveryCloses.test.ts`): one per round start -- the HUD reset
+  `FUN_002a94f0` (D4:L158047-158050) -> `FUN_001fb790`'s close (D4:L62857) -- and one per level leave (the page's
+  `abandoned`) -- `FUN_001f1bb0` (D4:L58438) -> `FUN_002adaa0` (D4:L160543) -> `FUN_001fb790` (D4:L62857). So the
+  abandon's close is the original's, not a browser adaptation (re-filed in `matchTaunts.ts`), and a map change's
+  recovery holds at most 2 x 0.3 s.
+
+So the stacked hold is parity and the spec tapped inside it: `TalkInput.holdLeft` (a browser instrument) reads the
+hold, `taunts()` state carries it as `teamCommandHold`, and the spec COUNTS the recovery's forced closes
+(`TalkInput.forcedHeldCloses`, `forcedHeldCloses` in the state; Codex `cx-r182-delta2`: a remainder read late hides a
+third) against the original's two (`RECOVERY_FORCED_CLOSES_MAX`), then waits the hold out. Evidence: source inspection; unit tests (`talkInput.test.ts` R182,
+`r182RecoveryCloses.test.ts`); the browser spec on AWS (seat-runner's shard 3 against a T9 control). No capture.
+
 ## 3. Placeholders and readings
 
 | name | value | what it stands in for | what would settle it | status |
@@ -568,7 +638,8 @@ task.
 | `LOBBY_VOICE_LINE_ADAPTATION` | the headset's two lines on the lobby's `B_CHATLIST` (BCHATLISTVAR), a line each, among the chat's 21 (ONL-23, 2026-10-10: appended to the panel's lines, no longer replacing them) | the HUD message line the round draws them on (research 226 §5); the lobby has none | the owner's placement (H87 VOICE-MIC-NOTICE) | adaptation |
 | `LOBBY_VOICE_CLIENT_ADAPTATION` | the lobby's own voice client, disposed at the hand-off | the original's one voice object and headset across the lobby and the round (§1.2) | none needed (the page's wiring); one client across both, should the match's voice client take the lobby's on | adaptation |
 | `CHAT_COMMAND_GROUP_READING` | 'present' | TACTICAL ORDERS' and MESSAGES' enable `FUN_002301e0` (D:L81879-81883) asks, besides a living actor, that the command group 0x1f exists (`FUN_005ef2f0` D:L502133-502147); who makes the group online is not read (§2.9) | a read of the group list's builder (`DAT_0044d5b8`, its groups by `+0x58`), or a capture of a living player's menu showing TACTICAL ORDERS | reading, pending review *(2026-10-17, AD-10)*; in `packages/viewer/src/tauntMenu.ts` |
-| `DEATH_CLOSE_IDLE_TIMER_READING` | 'open menu only' | the death edge's `FUN_00235300(menu, 0)` (`FUN_001f7ff0` D:L56631-56644) runs with the menu closed too: the TeamCommand timer 0.3 s (D:L83944-83946), the menu's state 3 (D:L83947-83951), a talk under way moved off its state 5, whose effect on the talk flag is not read (§2.9) | a build of the talk input's close at the edge with the menu closed (`packages/viewer/src/voice/talkInput.ts`), with that read; or a capture of a death while talking | open, a known divergence *(2026-10-17, AD-10)*; in `packages/viewer/src/matchTaunts.ts` |
+| `DEATH_CLOSE_IDLE_TIMER_READING` | 'every close' | the death edge's `FUN_00235300(menu, 0)` (`FUN_001f7ff0` D:L56631-56644) runs with the menu closed too: the TeamCommand timer 0.3 s (D:L83944-83946), the menu's state 3 (D:L83947-83951), a talk under way moved off its state 5, whose effect on the talk flag is not read (§2.9) | a build of the talk input's close at the edge with the menu closed (`packages/viewer/src/voice/talkInput.ts`), with that read; or a capture of a death while talking | **closed 2026-11-29 by R4P-318's fold (b)** (reading, spot-checked at its lines by atlas-parity, upheld from r0004's bytes 0x2d1d84-0x2d1da4 by the Fable review, pending its close); in `packages/viewer/src/matchTaunts.ts`. History: open, a known divergence *(2026-10-17, AD-10)*. **Narrowed 2026-11-24 by R4P-318** (reading, pending review): the "talk left as it is" half is retired -- r0004's close `FUN_002d1d20`, with the menu in state 5, clears the talk flag and zeroes `+0xdc8` and `+0xdcc` (D4:L181759-181763), reached from the death edge (D4:L61775), so the port ends a route-A talk at the edge and at the forced closes it routes (`talkInput.ts` `TalkInput.closeMenu`, from `matchTaunts.ts`'s death edge and `reset` -- the START menu's opening, `FUN_00204a40` D:L61936, r4 0x204a64, through the pages' `opened`); the idle closed menu's 0.3 s timer stays open. One more forced close is the HUD's round reset (r0001 `FUN_001fb790` D:L57725, r4 0x1fb9e8; online at each round's reset, D:L149755-149757 behind `DAT_0045a0c1`, r0004's reset twin 0x2a94f0 calling 0x1fb790 at 0x2a98b4 then 0x1fb420 at 0x2a98c0; also in the mission re-open / unload path, D:L151994, with no online test in view), which closes the menu, and a route-A talk with it, at every round's reset *(the review's F2, 2026-11-24)*. The solo page routes it through `main.ts` `clearAir` (`later1542ForcedClose.test.ts`); it is **routed since LATER 1525** (2026-11-24; re-based 2026-11-29, reading, reviewed 2026-11-29 by a fresh Fable review) in the front end's match (`matchMount.ts`) too: `taunts.reset()` runs at its `roundClear` -- the room's round start, every console's, spectators and ghosts of the round included, as the original's reset tests no seat -- after `startMenu.reset()` and before `startMenu.roundStart()`, in the reset's own order (the START menu's close D:L57716-57717, the Chat menu's D:L57725, then the round start D:L149758; `roundResetTalkEnd.test.ts`), with the close's 0.3 s hold (R4P-318's fold (b)). Not at a seat's own respawn: `FUN_001fb790`'s only callers are D:L149757 and D:L151994, `FUN_002a7d40`'s are round- and level-wide restarts (D:L50946, D:L51049, D:L75935), and none of the close's 14 sites is on a spawn path, so a mid-round respawn in a respawn game closes nothing (read, not inferred; the fresh review's F1). `roundClear` also runs at an abandoned round (`matchNet.ts`'s `abandoned`), so the Chat menu closes there too: no source of its own is read -- the nearest is `FUN_001fb790`'s unload-path call (D:L151994 in `FUN_002ac0e0`, from `FUN_001f1bb0` D:L53472, reached by pointer), and whether the abandon's level exit runs it is not read; the front end ends the match there, so nothing a player sees follows (the re-review's F1). Still open: a late joiner or a ghost of the next round spawned with no room round start before it, whose original close is the level entry's (D:L50946), the mount's question. (The START menu's and WEAPON EXCHANGE's closes, the same `FUN_001fb790`'s, were routed at `respawned` -- the review's F5 -- and moved to `roundClear` by LATER 1542, landed before this re-base.) r0004 has 16 calls to the close (r0001's 14 one for one, two in the relocated tick); no new caller class. **The fold (b), 2026-11-29**: r0004's close runs its 0.3 s hold in every state but 6, an idle closed menu included, so `TalkInput.closeMenu` sets the 0.3 s at every close it is given, a route-A talk or not (route B left talking); a closed menu's pending press (TeamCommand held, not yet past 0.3 s) is kept through the death edge's and the round reset's close -- r0004 clears `+0xdc8` / `+0xdcc` only in state 5 -- and talks once the timer is out (the Codex second reader's FAIL, cx-318-voice, 2026-11-30T01:13Z; `talkInput.test.ts`; at the START opening the next frame's other-menu gate lets it go all the same); its release inside the timer is spent and opens no menu -- HandleClosedPad runs only with `+0xdb4` out (D4:L90554), its release-opens branch (D4:L90616) inside that gate (the Fable delta re-read's F1, pilot/review-r4p318-voice-fable.md); **not read / not ported** (pre-existing, the delta's F3): a TeamCommand held through a forced close of an OPEN menu talks in the original once the timer is out (the open menu's hold counter runs on), where the port's open-menu close drops the press; and a kept press released on the FIRST frame the timer is out opens nothing in the port, where the original's release branch (the latch alone, D4:L90616-90631) opens the menu -- a one-frame window, not ported (the re-check's N1, filed 2026-11-30T01:32Z); the round page's route (`matchMount.ts`) is LATER 1525's, above. Two of the port's closes are not among r0004's 16 callers: the round's `abandoned` (through `clearAir`, a browser adaptation: it keeps the hold, as the round reset beside it) and the taunt dev editor's opening (a browser tool: `reset({ hold: false })`, no hold on an idle menu; R4P-318's review). **Not read** (named here, no code): the armory, the WEAPON EXCHANGE and the throws inventory opening during a route-A talk -- none is among the close's 16 counted callers, and the exchange's opening sets the controller's MENU_STATE 1, under which `CTCM::Tick` does not run (D4:L61822); the port ends that talk through its talk gate with route A's 1.3 s release (`talkInput.ts` `release`) |
+| `CLOSE_TALK_REARM_READING` | 'ignored until let go' | after r0004's close ends route A's talk (`FUN_002d1d20` D4:L181759-181763 zeroes `+0xdc8` and `+0xdcc`), a TeamCommand still held does not talk again and its release opens no menu: read in r0004's `FUN_002359a0` (the same address as r0001's, called from the tick at r4 0x2d1f40) -- the latch `+0xdcc` is set only with the button fully up (r4 0x2359d4-0x2359e4), a held button talks only with it (r4 0x235bd0-0x235bd4), the release opens the menu only with it (r4 0x235c84-0x235c88); the port ignores the button until let go | capture C318-1's row "killed while holding TeamCommand past 0.3 s" would prove it | reading, pending review *(2026-11-24, R4P-318; re-filed from an open question by the review's F3, the same day)*; in `packages/viewer/src/matchTaunts.ts`, used by `voice/talkInput.ts` `TalkInput.closeMenu`. The close's flag clear is r0004's `SetTalkFlag` `FUN_0032bc60` with 0 (r0001's `FUN_0030e6e0`, identical; it forces 0 whatever is passed while the voice object's channel `+0x24` is 0xb, D4:L231833-231835); the latch reading is confirmed by atlas-parity's L138 read (2026-11-29, spot-checked at its lines) |
 
 ## 4. The browser specs (V-E2E)
 

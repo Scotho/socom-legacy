@@ -111,7 +111,7 @@ describe('the overlay by pad (LU-4b; OVERLAY-CONSOLE: the console\'s grammar)', 
 
   it('review G2 (an Options roller): Right steps the focused roller, the focus staying on it', async () => {
     const o = await open();
-    overlay!.console()!.ctl.doAct('opt:appearance');                   // Interface size is Settings › Appearance's (LR-13, LR.R16 (5))
+    overlay!.console()!.ctl.doAct('opt:launcher');                     // Interface size is Settings › Launcher's (LR-13, LR.R16 (5); LUI-2)
     const rows = o.S.opt;
     const cats = overlay!.console()!.ctl.A.options.categories();
     rows.row = cats[rows.cat]!.rows.findIndex((r) => r.id === 'uiscale');

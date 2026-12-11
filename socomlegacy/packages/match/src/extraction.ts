@@ -11,6 +11,7 @@ import { ACTION_CODES, type HostageStateWire, type HostageWire, type KillHow } f
 import { cowerTest, HostageAi, type HostageWorldBody } from './hostageAi';
 import { scopeEyeHeight as scopedEyeHeight } from '../../viewer/src/cameraRig';
 import { rootY } from '../../viewer/src/mover';
+import { HOSTAGE_ESCORT_PAIR_SKIP_PLACEHOLDER, PUSH_APART_HOSTAGE_SHOVE_PLACEHOLDER, stanceOfCode, type OtherBody } from '../../viewer/src/pushApart';
 
 /** LATER 1188: a cower clip's action code on the wire (`ACTION_CODES`' appended cower names; prone `proneCover`). */
 const COWER_ACTIONS = {
@@ -347,6 +348,16 @@ export interface ExtractionHost {
    */
   seat?(id: number): OrderSeat | undefined;
   /**
+   * LATER 1792 (`ORDER_RANGE_AT_COMMAND_ADAPTATION`): the order's issuer as `seat` gives him, his feet those at the command
+   * `seq` (the order's), not his present ones. Absent: `seat`.
+   */
+  seatAt?(id: number, seq: number): OrderSeat | undefined;
+  /**
+   * LATER 1792's Codex F1 (`ORDER_RANGE_AT_COMMAND_ADAPTATION`): the hostage's feet at the tick the issuer's order pick
+   * meets her (`viewTick`, rewound and capped as `pick`'s), for the range. Absent: her present feet (`at`).
+   */
+  hostageFeetAt?(issuer: number, h: Hostage, viewTick?: number): V3;
+  /**
    * HX-4a: the crosshair pick along `dir` (`ORDER_PICK_READING`): every living body's `rayBody` but the issuer's, and
    * the hull's surfaces under the aim pick's rule (`crosshairPick`, `pickSurfaces`). The room's casts from the issuer's
    * camera eye as it holds it, not from the page's `eye` (the sprint 31 fix-up, `ORDER_EYE_READING`, research 239
@@ -369,7 +380,16 @@ export interface ExtractionHost {
     valve(i: number): number;
     use(i: number, feet: V3, actor: number): boolean;
   };
+  /**
+   * HOSTAGE-SOLID (research 426 s8; reading, pending review): every LIVING seat's body as the push-apart reads it, with
+   * its seat id -- its feet now, its stance word, whether its controller is an AI's -- the bodies a hostage's walker is
+   * slid against beside the other hostages (`HostageFollow.bodies`). Absent: the hostages meet no seat.
+   */
+  pushBodies?(): readonly PushSeatBody[];
 }
+
+/** HOSTAGE-SOLID: a seat's body as `ExtractionHost.pushBodies` gives it. */
+export interface PushSeatBody extends OtherBody { id: number }
 
 /** HX-4a: a seat as the orders read it (`ExtractionHost.seat`). */
 export interface OrderSeat { id: number; alive: boolean; spectator: boolean; team: Team | null; feet: V3 }
@@ -460,7 +480,12 @@ export interface EscortScript {
   readonly promote: readonly string[];
   /** The zones EndRescueN's `INREGION` extracts a living VIP in, once SEALcheck has called them. */
   readonly extract: readonly string[];
+  /** SEALcheck's `HUD_START_DEFUSE_TIMER` at its gate: the HUD's timer bar, its seconds and its direction. */
+  readonly timerBar: EscortTimerBar;
 }
+
+/** `HUD_START_DEFUSE_TIMER`'s payload (`HUDStartDefuseTimerParse` 0x2AE5B0): the seconds, and its COUNT_UP flag. */
+export interface EscortTimerBar { readonly seconds: number; readonly countUp: boolean }
 
 /**
  * [reading, pending review] SEALcheck's wait on each ESCORT map (research 175 §4 item 3; `objectives` read with
@@ -468,6 +493,45 @@ export interface EscortScript {
  * (MP52 @5644, @6060) and Foxhunt (MP53 @5676, @6092), 20 s on Guidance (MP82 @5184, @5472).
  */
 export const ESCORT_COUNTDOWN_READING: Readonly<Record<string, number>> = { MP52: 30, MP53: 30, MP82: 20 };
+
+/**
+ * [reading, pending review] ESCORT-TIMER-BAR (research 175 §4 item 3 and §4b): SEALcheck's set 0 command 81,
+ * `HUD_START_DEFUSE_TIMER` (`@s2u/scene` `ZCMD`), in each of its two gate branches after the chopper's ENDIF and STOP
+ * VIPcheck, before the WAIT (`ESCORT_COUNTDOWN_READING`): The Mixer @5632 / @6048 and Foxhunt @5664 / @6080, 30 s;
+ * Guidance @5172 / @5460, 20 s; COUNT_UP clear on all six (the disc's `objectives`, `tools/probe-npc-maps.ts --section
+ * commands`, 2026-11-30; `escortTimerBar.test.ts` pins them). Its tick, `HUDStartDefuseTimerTick` (0x2AE580), starts the
+ * HUD's timer bar on every console (`hudStartDefuseTimer` 0x219330; no team test is around it): the room tells the pages
+ * (`timerBar`) and the page draws it (`../../viewer/src/hudLayout` `HUD_LAYOUT.timerBar`).
+ */
+export const ESCORT_TIMER_BAR_READING: Readonly<Record<string, EscortTimerBar>> = {
+  MP52: { seconds: 30, countUp: false }, MP53: { seconds: 30, countUp: false }, MP82: { seconds: 20, countUp: false },
+};
+
+/**
+ * ESCORT_CHOPPER_DEAD_VIP_PLACEHOLDER (the chopper review's F4): SEALcheck's `ai::INREGION` names all three VIPs, and what
+ * it returns for a dead one (its body's last cell, or none) is not read; the room tests the living VIPs only. Settled by
+ * the INREGION mode 1 path on a dead actor (r0001 `FUN_005ced60` D:L484861-484903; its r0004 twin `FUN_005d6530` D4:L527034-527076, the same body) or a capture of a gate opened with a VIP
+ * dead inside a zone (the second gate, `rescuecount == 2 AND killcount == 1`).
+ */
+export const ESCORT_CHOPPER_DEAD_VIP_PLACEHOLDER = 'the living VIPs only' as const;
+
+/**
+ * [reading, pending review] The chopper SEALcheck calls at its gate (the MAPS brief's item 4; `objectives` read with
+ * `tools/probe-npc-maps.ts --section commands`, 2026-11-29; the CMD26 decode s6): each of SEALcheck's two gate branches
+ * (`rescuecount == 3`; `rescuecount == 2 AND killcount == 1`) first tests the three VIPs with `ai::INREGION` (set 2,
+ * command 22) against one zone's location word, OR'd, and CALLs that zone's `chopper_rescueN` without waiting; an ELSEIF
+ * the other zone; then STOP VIPcheck and the WAIT (`ESCORT_COUNTDOWN_READING`). In order, the first zone holding a VIP
+ * wins, and with none, no call. The Mixer: Safety (0x02a81dc7) -> `chopper_rescue2` @5360 / @5468, else Safety2
+ * (0x025053c0) -> `chopper_rescue1` @5488 / @5596 (the second branch @5776 / @5884, @5904 / @6012); Foxhunt: Safety
+ * (0x086014c0) -> `chopper_rescue2` @5392 / @5500, else Safety2 (0x03c02b00) -> `chopper_rescue1` @5520 / @5628 (@5808 /
+ * @5916, @5936 / @6044); Guidance: Safety (0x00300740) -> `chopper_rescue1` @5028 / @5136 only (@5316 / @5424). The
+ * location words are the zones' corners (`escort.test.ts`'s SCRIPT_CORNERS). A map not read calls none.
+ */
+export const ESCORT_CHOPPER_CALL_READING: Readonly<Record<string, readonly (readonly [zone: string, anim: string])[]>> = {
+  MP52: [['Safety', 'chopper_rescue2'], ['Safety2', 'chopper_rescue1']],
+  MP53: [['Safety', 'chopper_rescue2'], ['Safety2', 'chopper_rescue1']],
+  MP82: [['Safety', 'chopper_rescue1']],
+};
 
 /**
  * [reading, pending review] The zones each ESCORT map's script tests (PR #331's review F1; research 175 §4, 334 §2).
@@ -485,7 +549,7 @@ export const ESCORT_COUNTDOWN_READING: Readonly<Record<string, number>> = { MP52
  * sub-map and the rectangle (`FUN_0052d950` D:L397080 finds the region), not the zone's kind. The kind the promotion
  * sets is what the AI's own rescue test reads (`rescueTest`, kind 1).
  */
-export const ESCORT_ZONES_READING: Readonly<Record<string, Omit<EscortScript, 'countdownS'>>> = {
+export const ESCORT_ZONES_READING: Readonly<Record<string, Omit<EscortScript, 'countdownS' | 'timerBar'>>> = {
   MP52: { stage: ['Safety', 'Safety2'], promote: ['Safety', 'Safety2'], extract: ['Safety', 'Safety2'] },
   MP53: { stage: ['Safety', 'Safety2'], promote: ['Safety', 'Safety2'], extract: ['Safety', 'Safety2'] },
   MP82: { stage: ['Safety'], promote: ['Safety', 'Safety2'], extract: ['Safety'] },
@@ -493,12 +557,14 @@ export const ESCORT_ZONES_READING: Readonly<Record<string, Omit<EscortScript, 'c
 
 /**
  * The script of a game-type-3 map that is not one of the disc's three ESCORT maps (a test's, a forge map): none is
- * read, so it plays The Mixer's and Foxhunt's shape -- the 30 s wait, Safety and Safety2 staging, promoted and
- * extracting -- and Foxhunt's kill stops (LATER 131, `ESCORT_KILLS_STOPPED_READING`), where the page reads that map's own
- * script (`stopsKills`), so the two can differ there. Not a game value; settled only by reading that map's own
- * `objectives`.
+ * read, so it plays The Mixer's and Foxhunt's shape -- the 30 s wait and the 30 s timer bar counting down, Safety and
+ * Safety2 staging, promoted and extracting -- and Foxhunt's kill stops (LATER 131, `ESCORT_KILLS_STOPPED_READING`), where
+ * the page reads that map's own script (`stopsKills`), so the two can differ there. Not a game value; settled only by
+ * reading that map's own `objectives`.
  */
-export const ESCORT_UNREAD_MAP_PLACEHOLDER: EscortScript = { countdownS: 30, ...ESCORT_ZONES_READING.MP53! };
+export const ESCORT_UNREAD_MAP_PLACEHOLDER: EscortScript = {
+  countdownS: 30, ...ESCORT_ZONES_READING.MP53!, timerBar: ESCORT_TIMER_BAR_READING.MP53!,
+};
 
 /**
  * [reading, pending review] ESCORT's hold from an extraction's decision to the round's end state (PR #331's review F2),
@@ -520,14 +586,27 @@ export const ESCORT_KILLS_HOLD_READING = 20 + 1;
 /**
  * [reading, pending review] LATER 131: VIPcheck against `start` inside one frame. Two VIP kills whose WAIT 2 end in the
  * same tick take `killcount` from 1 to 3 at once: the room tells VIPcheck's `escort` 'aborted' (its WHILE `killcount < 2`
- * left, MP52 @6684) and decides `hostageKills` in the same tick (`start`'s `killcount >= 3` branch, which stops VIPcheck,
- * @1984 / @2032), and the page's decision drops VIPcheck's pending lines: its first line posted, the rest not. The
- * original's order inside a frame is not read: if the zAnim interpreter steps an animation's running sequences in record
- * order (`start` @408, the kill one-shots @2672-@3568, VIPcheck @6644), VIPcheck's first line posts in that frame and
- * `start` stops it the next, as here; another order posts none. Settled by the interpreter's per-frame walk of an
- * animation's sequences, or a capture of two VIP kills inside one frame of each other.
+ * left, MP52 @6684) and decides `hostageKills` the next tick (`start`'s `killcount >= 3` branch, which stops VIPcheck,
+ * @1984 / @2032; `start` sees the rise a tick late, `ESCORT_THIRD_KILL_SEEN_READING`), and the page's decision drops VIPcheck's pending lines: its first line posted, the rest not. The
+ * original's order inside a frame is read (note 175's row): CZAnim::Tick (r0004 `FUN_00271130` D4:L125233-125284; r0001
+ * `FUN_00270220` D:L118612-118663) steps an animation's running sequences in record order (`start` @408, the kill
+ * one-shots @2672-@3568, VIPcheck @6644), so VIPcheck's first line posts in that frame and `start` stops it the next, as
+ * here. Still to be measured: a capture of two VIP kills inside one frame of each other.
  */
 export const ESCORT_VIPCHECK_FRAME_ORDER_READING = 'record order: start, the kill one-shots, VIPcheck';
+
+/**
+ * [reading, pending review] U4 (atlas-parity's U4-script-step-order read; the brief of 2026-11-28, item 6): CZAnim::Tick
+ * (r0001 `FUN_00270220` D:L118612-118663; r0004 `FUN_00271130` D4:L125233-125284) steps an animation's running sequences in record order each tick, so `start` (MP52 /
+ * MP53 @408, MP82 @388), which holds the `killcount >= 3` award (MP52 / MP53 @1984, MP82 @1940), runs before the kill
+ * one-shots HostKill1-3 / SealKill1-3 (@2672-@3568) that raise `killcount` at their WAIT 2's end: `start` tests the
+ * `killcount` the tick before left, and the third kill's rise is seen a tick late. `mission_timer` (MP52 @6964, MP53 @6996, MP82
+ * @6376), after both, decides a time-out in the rise's tick for
+ * the SEALs first; risen a tick earlier, `start` awards the Terrorists before the clock. The room's adaptation: the
+ * award reads `killcount` as it stood when the tick's script step began (`ExtractionAuthority.startKillcount`). Not
+ * measured running (the G6 ESCORT captures' forced-timer trials settle it).
+ */
+export const ESCORT_THIRD_KILL_SEEN_READING = 'start tests the killcount of the tick before: the third kill seen a tick late';
 
 /** LATER 131: a deciding path that stops ESCORT's kill one-shots (`ESCORT_KILLS_STOPPED_READING`). */
 export type EscortKillStop = 'terroristElimination' | 'sealWin' | 'timeout';
@@ -555,8 +634,8 @@ function killStopsOf(d: { reason: string | undefined; winner: Team }): EscortKil
 /** The ESCORT script the room plays on `stem`: the read one, else `ESCORT_UNREAD_MAP_PLACEHOLDER`. */
 export function escortScriptOf(stem: string): EscortScript {
   const s = stem.toUpperCase();
-  const zones = ESCORT_ZONES_READING[s], countdownS = ESCORT_COUNTDOWN_READING[s];
-  return zones && countdownS !== undefined ? { countdownS, ...zones } : ESCORT_UNREAD_MAP_PLACEHOLDER;
+  const zones = ESCORT_ZONES_READING[s], countdownS = ESCORT_COUNTDOWN_READING[s], timerBar = ESCORT_TIMER_BAR_READING[s];
+  return zones && countdownS !== undefined && timerBar ? { countdownS, ...zones, timerBar } : ESCORT_UNREAD_MAP_PLACEHOLDER;
 }
 
 /** The parts' table of `HOSTAGE_PARTS`, in `PART` order (head, rarm, larm, body, rleg, lleg). */
@@ -631,6 +710,13 @@ export class ExtractionAuthority {
   private readonly trails = new Map<number, FollowTrail>();
   /** LEADER_TRAIL_LIFE_READING: each seat's body's placement stamp as last seen (`HostageWorldBody.placement`). */
   private readonly placements = new Map<number, number>();
+  /**
+   * FISHHOOK-TRAIL (research 404 s38): each seat's body's cell last APPENDED to its trail (the original's `+0xe8`,
+   * written only on the walkable add branch, r0001 FUN_005b7ba0 D:L471318), and the last launch serial that forced an add
+   * (`HostageWorldBody.launch`).
+   */
+  private readonly lastAdds = new Map<number, AiLoc>();
+  private readonly lastLaunches = new Map<number, number>();
   private frameBodies: readonly HostageWorldBody[] = [];
   /**
    * LATER 1170 (research 445): the room's live frags and C4 for the hostages' danger scan (`setDangers`); null, no scan.
@@ -650,6 +736,8 @@ export class ExtractionAuthority {
   private readonly escort: EscortScript;
   /** LATER 131: the deciding paths that stop this map's kill one-shots (`ESCORT_KILLS_STOPPED_READING`). */
   private readonly killsStoppedBy: readonly EscortKillStop[];
+  /** SEALcheck's chopper calls in the script's order, each zone resolved by name (`ESCORT_CHOPPER_CALL_READING`). */
+  private readonly chopperCalls: readonly (readonly [readonly AiZone[], string])[];
   /** The zones RescueN latches a VIP in (`EscortScript.stage`). */
   private readonly stageZones: readonly AiZone[];
   /** The zones SEALcheck makes kind 1 after its wait (`EscortScript.promote`): the AI's rescue test reads them then. */
@@ -663,6 +751,10 @@ export class ExtractionAuthority {
   private countdownAt: number | null = null;
   private truecount = 0;
   private escortKillsFired = 0;
+  /** SEALcheck's chopper this round and the tick it was called at (the welcome's `chopper`), else null. */
+  private chopperCall: { anim: string; at: number } | null = null;
+  /** U4: `killcount` as `start` saw it this tick -- before the kill one-shots ran (`ESCORT_THIRD_KILL_SEEN_READING`). */
+  private startKillcount = 0;
   private readonly escortPending: { at: number; kind: 'kill' | 'extract'; hostage?: number }[] = [];
   /** LATER 131: whether VIPcheck still waits for `killcount >= 2` (its lines told once, then it ends). */
   private vipCheck: 'running' | 'stopped' = 'running';
@@ -689,6 +781,7 @@ export class ExtractionAuthority {
       return zones.filter((zone) => want.has(zone.name.toLowerCase()));
     };
     this.stageZones = named(this.escort.stage);
+    this.chopperCalls = (ESCORT_CHOPPER_CALL_READING[map.stem.toUpperCase()] ?? []).map(([zone, anim]) => [named([zone]), anim] as const);
     this.promoteZones = named(this.escort.promote);
     this.extractZones = named(this.escort.extract);
     // Research 333 §4: the room's planner queue, served once a game frame in `step` (HOSTAGE_PATH_SLICE_READING).
@@ -710,7 +803,7 @@ export class ExtractionAuthority {
         deathClip: null, deathCause: null, history: [],
       };
     });
-    for (const h of this.hostages) { h.ai = this.newAi(h); this.locOf(h); }
+    for (const h of this.hostages) { h.ai = this.newAi(h); this.locOf(h); if (h.motion) h.motion.bodies = this.pushBodiesOf(h); }
     for (const h of this.hostages) this.told.set(h.id, JSON.stringify(this.stateOf(h)));
   }
 
@@ -727,6 +820,114 @@ export class ExtractionAuthority {
       valve: (i) => door.valve(i),
       use: (i, feet) => door.use(i, feet, id),
     };
+  }
+
+  /**
+   * HOSTAGE-SOLID (research 426 s8; reading, pending review): the bodies hostage `h`'s walker is slid against
+   * (`FUN_0054f7e0`: every SEAL-type neighbour with `+0x5c` bit 0, D:L417475-417479; a hostage a `CSealCtrlAi`, research
+   * 191 Q1) -- the room's living seats (`ExtractionHost.pushBodies`), the leader it follows among them (HOSTAGE-SOLID-r0004:
+   * they collide; `HOSTAGE_ESCORT_PAIR_SKIP_PLACEHOLDER` false, the `+0xeac` pair, D:L417479-417480, unread), and the other living hostages, AI
+   * bodies at their AI's stance. None while `h` is dead or faded out (a dead body is slid against nothing, as the room's
+   * dead seat; a hidden one is out of the snapshot too).
+   */
+  private pushBodiesOf(h: Hostage): () => readonly OtherBody[] {
+    const out: OtherBody[] = [];
+    return () => {
+      out.length = 0;
+      if (!h.alive || h.ai.hidden) return out;
+      for (const b of this.host.pushBodies?.() ?? []) {
+        if (HOSTAGE_ESCORT_PAIR_SKIP_PLACEHOLDER && b.id === h.leader) continue;
+        out.push(b);
+      }
+      for (const o of this.hostages) {
+        if (o === h || !o.alive || o.ai.hidden) continue;
+        out.push({ x: o.at[0], y: o.at[1], z: o.at[2], stance: stanceOfCode(o.ai.stance), ai: true });
+      }
+      return out;
+    };
+  }
+
+  /**
+   * HOSTAGE-SOLID (research 426 s8; reading, pending review): the hostages as seat `seat`'s walker meets them
+   * (`Room.seatBodies`) -- the living, visible ones (not dead, not faded out), AI bodies at their AI's stance, the one
+   * following `seat` included (`HOSTAGE_ESCORT_PAIR_SKIP_PLACEHOLDER` false). Each still one carries the shove
+   * (`PUSH_APART_HOSTAGE_SHOVE_PLACEHOLDER`, `shove` below).
+   */
+  seatPushBodies(seat: number): OtherBody[] {
+    const out: OtherBody[] = [];
+    for (const h of this.hostages) {
+      if (!h.alive || h.ai.hidden || (HOSTAGE_ESCORT_PAIR_SKIP_PLACEHOLDER && h.leader === seat)) continue;
+      out.push({ x: h.at[0], y: h.at[1], z: h.at[2], stance: stanceOfCode(h.ai.stance), ai: true,
+        ...(h.motion ? { shove: (_dx: number, _dz: number, hx: number, hz: number) => this.shove(h, seat, hx, hz) } : {}) });
+    }
+    return out;
+  }
+
+  /**
+   * The shove's cycle by hostage (`PUSH_APART_HOSTAGE_SHOVE_PLACEHOLDER`): the logic frame it began, the last frame
+   * stepped, the step's heading and its mirror (unit x, z).
+   */
+  private readonly shoves = new Map<number, { began: number; stepped: number; dir: [number, number]; mirror: [number, number] }>();
+
+  /**
+   * The original's logic frame the room's clock is in: the room's tick (`TICK_HZ` 60, viewer `src/net/protocol.ts`)
+   * over the game frame (`GAME_FRAME_DT` 525/15734 s, scene `src/gameFrame.ts`): 2.002 ticks a frame.
+   */
+  private logicFrame(): number {
+    return Math.floor(this.host.tick() / (TICK_HZ * GAME_FRAME_DT) + 1e-9);
+  }
+
+  /**
+   * HOSTAGE-SOLID (`PUSH_APART_HOSTAGE_SHOVE_PLACEHOLDER`, a stand-in shaped to HOSTAGE-PUSH-r0004): a seat whose intended
+   * move this tick, (hx, hz), had an inward part taken off against hostage `h`. A still, living, visible hostage with no
+   * cycle running (none, or one begun `periodFrames` or more logic frames ago) begins one, headed `angleDeg` off this
+   * seat's heading (`atan2(hx, hz)`) outward on the side of his line she stands on (from his feet, `host.pushBodies`, to
+   * hers): +, toward +x for travel +z, the player's LEFT; -, his RIGHT; on the line (under `onLine` u) or with his feet
+   * unknown, + (the named default, not captured) -- the candidate side rule (`PUSH_APART_HOSTAGE_SHOVE_PLACEHOLDER`),
+   * the side kept for the cycle; while one runs, the contact begins nothing more, whoever presses (the cycle
+   * is the hostage's, not the seat's). A walking hostage begins none (HOSTAGE-SOLID-r0004: a moving follower walked into
+   * was deflected, not pushed); a seat standing in contact never calls here (its move has no inward part: stq1).
+   */
+  private shove(h: Hostage, seat: number, hx: number, hz: number): void {
+    const m = h.motion;
+    if (!m || !h.alive || h.ai.hidden) return;
+    const rule = PUSH_APART_HOSTAGE_SHOVE_PLACEHOLDER, f = this.logicFrame(), c = this.shoves.get(h.id);
+    if (c && f - c.began < rule.periodFrames) { this.shoveSteps(h); return; }
+    if (!m.still || (hx === 0 && hz === 0)) return;
+    const him = this.host.pushBodies?.().find((b) => b.id === seat);
+    // Her signed distance from his line of travel: + toward +x for travel +z (the cross of his heading with the offset).
+    const off = him ? (hz * (h.at[0] - him.x) - hx * (h.at[2] - him.z)) / Math.hypot(hx, hz) : 0;
+    const side = Math.abs(off) < rule.onLine ? 1 : Math.sign(off);
+    const heading = Math.atan2(hx, hz), turn = side * rule.angleDeg * Math.PI / 180;
+    this.shoves.set(h.id, { began: f, stepped: f - 1,
+      dir: [Math.sin(heading + turn), Math.cos(heading + turn)], mirror: [Math.sin(heading - turn), Math.cos(heading - turn)] });
+    this.shoveSteps(h);
+  }
+
+  /**
+   * The steps of `h`'s cycle due by the current logic frame, one a frame (the room's `step` runs this every tick, so a
+   * cycle's decaying tail runs out with no contact: stq1). Frame i of the cycle steps `first` (i 0), else
+   * `second` x `decay`^(i-1); refused (or cut under `mirrorBelow`), the mirror; both refused, no move. The cycle ends
+   * with her death, her fading out or her own walking.
+   */
+  private shoveSteps(h: Hostage): void {
+    const c = this.shoves.get(h.id), m = h.motion;
+    if (!c || !m) return;
+    if (!h.alive || h.ai.hidden || !m.still) { this.shoves.delete(h.id); return; }
+    const rule = PUSH_APART_HOSTAGE_SHOVE_PLACEHOLDER;
+    const last = Math.min(this.logicFrame(), c.began + rule.periodFrames - 1);
+    for (let k = c.stepped + 1; k <= last; k++) {
+      const i = k - c.began, len = i === 0 ? rule.first : rule.second * rule.decay ** (i - 1);
+      c.stepped = k;
+      let moved = m.shove(c.dir[0] * len, c.dir[1] * len, rule.mirrorBelow);
+      if (moved === 0) moved = m.shove(c.mirror[0] * len, c.mirror[1] * len, rule.mirrorBelow);
+      if (moved > 0) h.at = m.feet;
+    }
+  }
+
+  /** Every hostage's shove cycle stepped to the current logic frame (`shoveSteps`); the room's `step` runs it each tick. */
+  shoveTick(): void {
+    for (const h of this.hostages) this.shoveSteps(h);
   }
 
   /** Research334 §10. Live identities and retained navigation, independent of occupancy bit32.
@@ -865,9 +1066,10 @@ export class ExtractionAuthority {
   reset(tell = true): void {
     for (const k of Object.keys(this.valves) as (keyof ExtractionValves)[]) this.valves[k] = 0;
     this.leaders.clear();
-    this.trails.clear(); this.placements.clear(); this.frameBodies = [];
+    this.trails.clear(); this.placements.clear(); this.lastAdds.clear(); this.lastLaunches.clear(); this.frameBodies = [];
     this.obstacles.clear(); this.occupiedActors.clear(); this.rawCells.clear();
     this.dangerMarks.clear(); this.dangerSeen.clear(); this.fleeGoals.clear();   // LATER 1170
+    this.shoves.clear();                                          // HOSTAGE-SOLID round 3
     this.fired = { hostKill: 0, sealKill: 0, rescue: new Set() };
     this.pending = [];
     this.penaltySeen = 0;
@@ -876,6 +1078,8 @@ export class ExtractionAuthority {
     this.countdownAt = null;
     this.truecount = 0;
     this.escortKillsFired = 0;
+    this.chopperCall = null;
+    this.startKillcount = 0;
     this.escortPending.length = 0;
     this.vipCheck = 'running';
     this.extractedIds.clear();
@@ -889,6 +1093,7 @@ export class ExtractionAuthority {
       h.health = hostageHealth();
       h.motion = this.planner ? new HostageFollow(this.planner, this.map.grid, [...h.start.at], h.start.yaw, this.map.defaultMaterial, this.host.clips ?? null,
         { id: h.id, actors: () => this.probeActors(), yieldRandom: () => this.yieldRandom.next() }, this.followDoors(h.id)) : null;
+      if (h.motion) h.motion.bodies = this.pushBodiesOf(h);      // HOSTAGE-SOLID
       h.ai = this.newAi(h);
       h.leader = h.lastLeader = null;
       h.diedAt = -1;
@@ -910,6 +1115,7 @@ export class ExtractionAuthority {
    */
   step(): void {
     if (!this.host.live()) { this.publish(); return; }
+    this.shoveTick();                                             // HOSTAGE-SOLID: the shove cycles' due steps
     const frames = this.frames.advance(1 / TICK_HZ);
     if (frames > 0) {
       const players = this.host.bodies();
@@ -920,7 +1126,9 @@ export class ExtractionAuthority {
         // each placement (a new `placement` stamp: FUN_00525200 D:L392488, the count only), never deleted with a last
         // follower; a departed seat's goes with it.
         for (const id of this.trails.keys()) {
-          if (!players.some(p => p.id === id)) { this.trails.delete(id); this.placements.delete(id); }
+          if (!players.some(p => p.id === id)) {
+            this.trails.delete(id); this.placements.delete(id); this.lastAdds.delete(id); this.lastLaunches.delete(id);
+          }
         }
         // HOSTAGE_DEATH_RELEASE_PLACEHOLDER: a dead hostage leads no follower count here (the original's count +0x520 is
         // kept by FUN_005fcf10 D:L509489-509501; that a hostage's death takes 1 off it is not cited -- research 435 s7).
@@ -932,6 +1140,7 @@ export class ExtractionAuthority {
           if (body.placement !== undefined && this.placements.get(body.id) !== body.placement) {
             this.placements.set(body.id, body.placement);
             trail.points.length = 0;
+            this.lastAdds.delete(body.id);                        // FISHHOOK-TRAIL: the first walkable frame after a placement appends
           }
           if (!body.alive) continue;
           // FUN_005fcc40 D:L509375-509376: the heading's latch (+0x515) clears each tick while the body leads no one.
@@ -944,7 +1153,30 @@ export class ExtractionAuthority {
             trail.updateHeading(GAME_FRAME_DT, { id: body.id, feet: body.feet, yaw: body.yaw, velocity: body.velocity,
               topSpeed: body.topSpeed, stance: body.stance ?? 0 });
           // FUN_005b7ba0 D:L471291-471324: a trail point only on a traversable cell (FUN_0052a090); a blocked frame adds nothing.
-          if (this.planner!.traversable(loc)) trail.add(loc, this.planner!.width(loc));
+          // FISHHOOK-TRAIL (research 404 s38; reading, pending review): an entry is appended on a walkable cell only when the
+          // located cell's x/z differ from the cell last APPENDED (`+0xe8`, written only on this branch, D:L471318; the test
+          // D:L471284-471286 compares x and z, not the sub-map bits) or the launch forced it (`+0x1061` bit 6, set by the
+          // running jump's launch, r0001 FUN_0057e1b0 D:L440838; the test D:L471309) -- so a same-cell frame, or a return to
+          // that cell through a located non-walkable one, neither re-seeds an emptied trail nor refreshes the head's width,
+          // as in the original. Right after an append, r0004 only
+          // (FUN_005be100 D4:L512763-512778; absent from r0001's FUN_005b7ba0 D:L471319-471325), online, for a human's body
+          // (controller slot +0x2c), the trail is emptied while the body's blend is 8-11 as the animset maps them
+          // (`jumpBlend`). The room is online (LATER 957's ruling). Which human's body: the controller's ruling
+          // (2026-11-26T11:20Z, a choice between readings) maps the room's hostage leader to the host-local human, so the
+          // room gives every human seat the fields; the other reading -- the hostages run on the session master, where a
+          // client's leader is a CRemoteCtrl body (slot +0x2c answers 0) whose trail no jump empties (research 191 s2
+          // against research 404 s14.6 / s30) -- is named here, not applied. A body without the fields never clears.
+          const prev = this.lastAdds.get(body.id);
+          const changed = !prev || prev.x !== loc.x || prev.z !== loc.z;
+          const forced = !!body.launch && body.launch !== this.lastLaunches.get(body.id);
+          if (forced) this.lastLaunches.set(body.id, body.launch!);   // bit 6 is a one-tick mark (FUN_00551ec0 D:L418491)
+          if (this.planner!.traversable(loc) && (changed || forced)) {
+            // The forced add passes flag 8 to the append (D:L471320-471324), whose entry then has width 0 (FUN_00524d50
+            // D:L392469-392478; `width`'s flag 8).
+            trail.add(loc, this.planner!.width(loc, forced ? 8 : 0));
+            this.lastAdds.set(body.id, loc);                       // `+0xe8` = the appended cell (D:L471318)
+            if (body.jumpBlend) trail.points.length = 0;
+          }
         }
         const bodies: HostageWorldBody[] = [...players, ...this.hostages.map((h) => ({ id: h.id, feet: h.at, alive: h.alive, team: h.start.team }))];
         // FUN_005b7ba0 updates the last navigable actor cell; raw blocked cells retain the old stamp.
@@ -1074,7 +1306,7 @@ export class ExtractionAuthority {
    * gate, @5624 / @6040, and every decision does, `ExtractionHost.decided`), EndRescueN's `truecount += 1` (@4512-@4536)
    * -- naming the VIP by its record's name. After the Terrorists' elimination win SEALcheck is stopped: no countdown starts
    * and a running one promotes nothing (its review's F2). Two kills due in one tick: VIPcheck's told, then `start`'s
-   * decision (`ESCORT_VIPCHECK_FRAME_ORDER_READING`).
+   * decision the next tick (`ESCORT_VIPCHECK_FRAME_ORDER_READING`, `ESCORT_THIRD_KILL_SEEN_READING`).
    */
   private scriptEscort(): void {
     const now = this.host.tick(), wait = Math.round(ONE_SHOT_WAIT_READING * TICK_HZ);
@@ -1082,6 +1314,7 @@ export class ExtractionAuthority {
     // The kill one-shots the deciding path stopped (`ESCORT_KILLS_STOPPED_READING`; its re-check's finding 1): a WAIT 2
     // still running adds nothing, nor a later kill.
     const killsStopped = decided !== null && killStopsOf(decided).some((k) => this.killsStoppedBy.includes(k));
+    this.startKillcount = this.valves.killcount;              // U4: `start` (@408) runs before the one-shots below
     const due = this.escortPending.filter((p) => p.at <= now);
     for (let i = this.escortPending.length - 1; i >= 0; i--) if (this.escortPending[i]!.at <= now) this.escortPending.splice(i, 1);
     for (const p of due) {
@@ -1105,7 +1338,19 @@ export class ExtractionAuthority {
       this.host.send({ type: 'escort', kind: 'aborted' });                    // "... TWO OF THE THREE VIPS HAVE BEEN KILLED."
     }
     const gate = this.valves.rescuecount === 3 || (this.valves.rescuecount === 2 && this.valves.killcount === 1);
-    if (this.countdownAt === null && gate && sealCheck) this.countdownAt = now;
+    if (this.countdownAt === null && gate && sealCheck) {
+      this.countdownAt = now;
+      // SEALcheck's CALL at its gate (`ESCORT_CHOPPER_CALL_READING`): the first zone, in the script's order, holding a
+      // living VIP's cell names the chopper; every page's world flies it (`CMD26_NET_RUN_PLACEHOLDER`: each page its own).
+      const call = this.chopperCalls.find(([zone]) => this.hostages.some((h) => h.alive && this.cellIn(h, zone)));
+      if (call) {
+        this.chopperCall = { anim: call[1], at: now };
+        this.host.send({ type: 'chopper', anim: call[1], at: now });
+      }
+      // ESCORT-TIMER-BAR: command 81 after the ENDIF and STOP VIPcheck (MP52 @5616, @5624, @5632), with no zone or team
+      // test: the HUD's timer bar on every console (`ESCORT_TIMER_BAR_READING`), and a late joiner's welcome (`timerBar`).
+      this.host.send({ type: 'timerBar', ...this.escort.timerBar, at: now });
+    }
     const countdown = Math.round(this.escort.countdownS * TICK_HZ);
     if (!this.promoted && sealCheck && this.countdownAt !== null && now >= this.countdownAt + countdown) this.promoted = true;
     const deaths = Math.min(3, this.valves.bySeals + this.valves.byTurds);
@@ -1217,11 +1462,12 @@ export class ExtractionAuthority {
    * ESCORT's `hostages_rescued` and `start` (research 175 §4 items 5-6). One living VIP extracted after the staging
    * gate (`truecount >= 1` and `rescuecheck >= 1`) wins for the SEALs after `ESCORT_RESCUE_HOLD_READING` (EndRescue's
    * WAIT 2 has already elapsed). `killcount >= 3` wins for the Terrorists after `ESCORT_KILLS_HOLD_READING`, but only
-   * while `start` runs: EndRescue stops it (`startStopped`), and it is `start` that makes the Terrorist award.
+   * while `start` runs: EndRescue stops it (`startStopped`), and it is `start` that makes the Terrorist award -- on the
+   * `killcount` it saw, the tick before the one-shots' rise (`ESCORT_THIRD_KILL_SEEN_READING`).
    */
   private escortResult(): { winner: Team; hold: number; reason: 'rescue' | 'hostageKills' } | null {
     if (this.truecount >= 1 && this.valves.rescuecheck >= 1) return { winner: 'seal', hold: ESCORT_RESCUE_HOLD_READING, reason: 'rescue' };
-    if (!this.startStopped() && this.valves.killcount >= 3) return { winner: 'terrorist', hold: ESCORT_KILLS_HOLD_READING, reason: 'hostageKills' };
+    if (!this.startStopped() && this.startKillcount >= 3) return { winner: 'terrorist', hold: ESCORT_KILLS_HOLD_READING, reason: 'hostageKills' };
     return null;
   }
 
@@ -1231,6 +1477,19 @@ export class ExtractionAuthority {
    * @4544/@4560, MP82 @4284/@4300), so from an extraction on only `hostages_rescued` decides the round (research 175 §4
    * item 4). The room asks it before its elimination. Never on EXTRACTION.
    */
+  /** The welcome's `chopper` (the owner's late join, item 4): the chopper SEALcheck called this round and when, else null. */
+  chopper(): { anim: string; at: number } | null {
+    return this.chopperCall ? { ...this.chopperCall } : null;
+  }
+
+  /**
+   * ESCORT-TIMER-BAR: the welcome's `timerBar` -- SEALcheck's `HUD_START_DEFUSE_TIMER` this round (`ESCORT_TIMER_BAR_READING`)
+   * and its gate's tick, so a page joining mid-round draws the time left; null before the gate and after the round's reset.
+   */
+  timerBar(): { seconds: number; countUp: boolean; at: number } | null {
+    return this.countdownAt === null ? null : { ...this.escort.timerBar, at: this.countdownAt };
+  }
+
   startStopped(): boolean {
     return this.mode === 'escort' && this.truecount >= 1;
   }
@@ -1302,11 +1561,11 @@ export class ExtractionAuthority {
    */
   order(issuerId: number, ev: HostageOrderEvent): OrderRefusal | 'unknown hostage' | null {
     const h = this.hostage(ev.hostage);
-    const issuer = this.host.seat?.(issuerId);
+    const issuer = (ev.seq !== undefined ? this.host.seatAt?.(issuerId, ev.seq) : undefined) ?? this.host.seat?.(issuerId);   // LATER 1792: the feet at its command
     const why = !h ? 'unknown hostage' : !issuer || !this.host.pick ? 'not alive' : orderRefusal({
       cmd: ev.cmd,
       issuer: { id: issuer.id, alive: issuer.alive, spectator: issuer.spectator, team: issuer.team ? PLAYER_TEAM_MASKS[issuer.team] : 0, feet: issuer.feet },
-      hostage: { id: h.id, alive: h.alive, team: h.start.team, feet: h.at, unit: h.ai.unit, hidden: h.ai.hidden, rescued: h.ai.state === 0x11 },
+      hostage: { id: h.id, alive: h.alive, team: h.start.team, feet: this.host.hostageFeetAt?.(issuerId, h, ev.viewTick) ?? h.at, unit: h.ai.unit, hidden: h.ai.hidden, rescued: h.ai.state === 0x11 },
       eye: ev.eye, dir: ev.dir,
     }, {
       cellOf: (f) => orderCellOf(this.map.ai, f),                                // ORDER_CELL_FIELD_READING: the located cell, no maps no order
@@ -1347,6 +1606,9 @@ export class ExtractionAuthority {
     const trail = this.trails.get(old), stamp = this.placements.get(old);
     if (trail) { this.trails.delete(old); this.trails.set(id, trail); }
     if (stamp !== undefined) { this.placements.delete(old); this.placements.set(id, stamp); }
+    const loc = this.lastAdds.get(old), launch = this.lastLaunches.get(old);
+    if (loc) { this.lastAdds.delete(old); this.lastAdds.set(id, loc); }
+    if (launch !== undefined) { this.lastLaunches.delete(old); this.lastLaunches.set(id, launch); }
     for (const h of this.hostages) {
       h.motion?.rekey(old, id);
       if (h.leader === old) h.leader = id;

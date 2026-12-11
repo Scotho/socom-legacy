@@ -144,7 +144,7 @@ describe('the floor table (FUN_0030e8e0 D:L210896-210964; research 170 §2.1)', 
     expect(methods).toEqual(['clearAll', 'drop', 'holder', 'setChannel', 'sweep', 'takeOver', 'talkOff', 'talkOn', 'wanting']);
     expect(Object.keys(voiceFloorModule).sort()).toEqual([
       'VOICE_CHANNEL_MAP_READING', 'VOICE_CUTOFF_LOCKOUT_READING', 'VOICE_DEAD_CHANNEL_READING',
-      'VOICE_FLOOR_HOLD_READING', 'VOICE_FLOOR_RETRY_READING', 'VOICE_LATE_JOINER_READING',
+      'VOICE_FLOOR_HOLD_READING', 'VOICE_FLOOR_RELEASE_HOLD_R0004_READING', 'VOICE_FLOOR_RETRY_READING', 'VOICE_LATE_JOINER_READING',
       'VOICE_OFFENSE_DEFENSE_NUMBER_READING', 'VOICE_SIDE_BIT_READING', 'VOICE_SPECTATOR_CHANNEL_READING',
       'VOICE_TALK_LOCKOUT_MS_READING', 'VoiceFloor', 'channelOf', 'hears',
     ]);
@@ -331,15 +331,15 @@ describe("the close review's F1 (W20.R5, constraint 4): no floor kept by cycling
     expect(floor.holder(0)).toEqual({ owner: A, expiry: 1500 + 15_000 });
   });
 
-  it("the holder's release and re-press with no waiter: not at once, re-granted once 1.0 s has strictly passed since the release", () => {
+  it("the holder's release and re-press with no waiter, in the round: not at once, re-granted once 1.0 s has strictly passed since the release (the lobby's 9 is R4P-318's 950 ms, below)", () => {
     const floor = new VoiceFloor();
-    floor.talkOn(A, 9, 0);
-    expect(floor.talkOff(A, 500)).toEqual([9]);
-    expect(floor.talkOn(A, 9, 600)).toEqual([]);
-    expect(floor.talkOn(A, 9, 700)).toEqual([]);               // a second press while wanting asks nothing new
+    floor.talkOn(A, 0, 0);
+    expect(floor.talkOff(A, 500)).toEqual([0]);
+    expect(floor.talkOn(A, 0, 600)).toEqual([]);
+    expect(floor.talkOn(A, 0, 700)).toEqual([]);               // a second press while wanting asks nothing new
     expect(sweepTo(floor, 700, 1500)).toEqual([]);
-    expect(floor.sweep(1501)).toEqual([9]);
-    expect(floor.holder(9)?.owner).toBe(A);
+    expect(floor.sweep(1501)).toEqual([0]);
+    expect(floor.holder(0)?.owner).toBe(A);
   });
 
   it('a waiter that cycles off / on asks no sooner than its 1 s retry', () => {
@@ -395,6 +395,80 @@ describe("the close review's F1 (W20.R5, constraint 4): no floor kept by cycling
     expect(second.talkOn(D, 0, 9900)).toEqual([]);
     expect(second.sweep(9901)).toEqual([0]);
     expect(second.holder(0)?.owner).toBe(B);
+  });
+});
+
+describe("R4P-318 (1): r0004's 950 ms re-press on the game lobby's channel 9 (FUN_0032c190 D4:L232119-232120, D4:L232156-232159)", () => {
+  it('VOICE_FLOOR_RELEASE_HOLD_R0004_READING: 950 ms, the local time + 950 r0004 stores at voice+0x6c on a release that finds its own entry', () => {
+    expect(voiceFloorModule).toHaveProperty('VOICE_FLOOR_RELEASE_HOLD_R0004_READING', 950);
+  });
+
+  /** A member on 9, granted at 0, releasing at 1000; then one ask at `t`. */
+  const lobbyAskAt = (t: number): number[] => {
+    const floor = new VoiceFloor();
+    expect(floor.talkOn(A, 9, 0)).toEqual([9]);
+    expect(floor.talkOff(A, 1000)).toEqual([9]);
+    return floor.talkOn(A, 9, t);
+  };
+
+  it('granted at 0, released at 1000: an ask at 1900 is not granted, at 1950 not (strictly past), at 1960 granted', () => {
+    expect(lobbyAskAt(1900)).toEqual([]);
+    expect(lobbyAskAt(1950)).toEqual([]);
+    expect(lobbyAskAt(1960)).toEqual([9]);
+  });
+
+  it('the ask inside the 950 ms is kept and granted by the sweep once 1950 is strictly past', () => {
+    const floor = new VoiceFloor();
+    floor.talkOn(A, 9, 0);
+    floor.talkOff(A, 1000);
+    expect(floor.talkOn(A, 9, 1900)).toEqual([]);
+    expect(floor.sweep(1950)).toEqual([]);
+    expect(floor.sweep(1951)).toEqual([9]);
+    expect(floor.holder(9)?.owner).toBe(A);
+  });
+
+  it('a member that asked and released WITHOUT a grant (no own entry: r0004 writes no +0x6c) asks again at +100 ms at once', () => {
+    const floor = new VoiceFloor();
+    floor.talkOn(B, 9, 0);                                     // B holds 9
+    floor.talkOn(A, 9, 100);                                   // A asks into B's hold: not granted
+    expect(floor.talkOff(A, 200)).toEqual([]);                 // A lets go, never granted
+    floor.talkOff(B, 250);                                     // 9 free
+    expect(floor.talkOn(A, 9, 300)).toEqual([9]);              // asked at once
+    expect(floor.holder(9)?.owner).toBe(A);
+  });
+
+  it('the review F1: a never-granted release on 9 leaves the earlier held-floor window (r0004 0x32c8a8 branches past the write at 0x32c964-0x32c970) -- a double tap keeps no floor from a waiter', () => {
+    const floor = new VoiceFloor();
+    floor.talkOn(A, 9, 0);                                     // A holds 9
+    floor.talkOn(B, 9, 100);                                   // B waits: re-asks once past 1100
+    expect(floor.talkOff(A, 1000)).toEqual([9]);               // the held release: until 1950, strictly past
+    expect(floor.talkOn(A, 9, 1001)).toEqual([]);              // a want, kept
+    expect(floor.talkOff(A, 1002)).toEqual([]);                // a release never granted: the window stands
+    expect(floor.talkOn(A, 9, 1003)).toEqual([]);              // not granted at once
+    expect(floor.holder(9)).toBeNull();
+    expect(sweepTo(floor, 1003, 1100)).toEqual([]);
+    expect(floor.sweep(1101)).toEqual([9]);                    // B keeps its turn
+    expect(floor.holder(9)?.owner).toBe(B);
+  });
+
+  it('the review F1, no waiter: released 1000, pressed 1100, released 1200, pressed 1300 -> not granted until strictly past 1950', () => {
+    const floor = new VoiceFloor();
+    floor.talkOn(A, 9, 0);
+    floor.talkOff(A, 1000);
+    expect(floor.talkOn(A, 9, 1100)).toEqual([]);
+    floor.talkOff(A, 1200);
+    expect(floor.talkOn(A, 9, 1300)).toEqual([]);
+    expect(sweepTo(floor, 1300, 1950)).toEqual([]);
+    expect(floor.sweep(1951)).toEqual([9]);
+    expect(floor.holder(9)?.owner).toBe(A);
+  });
+
+  it('the round keeps 1000 (the talk input\'s route-B timer, the longer): channel 0 released at 1000, an ask at 1960 is not granted', () => {
+    const floor = new VoiceFloor();
+    floor.talkOn(A, 0, 0);
+    floor.talkOff(A, 1000);
+    expect(floor.talkOn(A, 0, 1960)).toEqual([]);
+    expect(floor.talkOn(B, 1, 1960)).toEqual([1]);             // unrelated: another member on another channel at once
   });
 });
 

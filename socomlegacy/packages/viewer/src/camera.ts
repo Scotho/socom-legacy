@@ -66,7 +66,8 @@ export interface GroundWish { forward: number; right: number; boost: boolean }
 
 /**
  * The vertical field of view at rest before a map states its own, and how far the boost widens it.
- * Every map's `cameras/camera` authors `fov (0.6109 0.4276)` -- half-angles, 35 degrees by 24.5 --
+ * Every map's `cameras/camera` authors `fov (0.6109 0.4276)` -- half-angles, 35 degrees by 24.5 (the loader then sets
+ * the hfov to 35 deg exact, LATER 1765: the cone's; this vertical is untouched) --
  * and `setFov` puts the map's on once it is read; 49 is what all but one of them come to.
  */
 const FOV = 49;
@@ -119,6 +120,14 @@ const FORGE_FOV_MAX_ADAPTATION = 120;
 const FORGE_WHEEL_TRAVEL_ADAPTATION = 0.001;
 export const FORGE_PIVOT_FALLBACK_DEPTH_ADAPTATION = 100;
 const FORGE_DOLLY_RATE_ADAPTATION = 0.01;
+/**
+ * The largest single locked-mouse report the Forge's look takes, in counts on either axis (a browser adaptation with no
+ * original; the Forge's owner (OT.R112), 2026-12-05: "my camera gets stuck or moves somewhere random"): Chrome on Windows now
+ * and then reports a locked pointer's `movementX/Y` in the thousands for one event, which turned the view to a random
+ * heading. A hand moves a mouse nowhere near this far in one event (a 60 Hz report of 400 counts is 24,000 a second), so
+ * a report past it is dropped, never scaled down.
+ */
+export const FORGE_LOOK_SPIKE_COUNTS_ADAPTATION = 400;
 const FORGE_FOV_STEP_ADAPTATION = 5;
 const ORTHOGRAPHIC_REFERENCE_DEPTH_ADAPTATION = 100;
 /**
@@ -302,6 +311,12 @@ export class FlyCamera {
   private locked = false;
   /** The forge holds its pointer lock only for the duration of a right-button press. */
   private rightMouseHeld = false;
+  /** The pointer holding the Forge's right-button look (its drag look takes over if the lock goes while it is held). */
+  private rightPointer: number | null = null;
+  /** The Forge asked its lock to go (a right release): until the browser says it has, the lock is no look to count on. */
+  private lockLeaving = false;
+  /** A drag look taken over mid-move (`onLockChange`): its first move only sets where it starts. */
+  private dragFresh = false;
   private panning: number | null = null;
   private panButton: number | null = null;
   private lastPanX = 0;
@@ -851,10 +866,15 @@ export class FlyCamera {
    * placement, which is three's `lookAt` with y up -- or with no target, the look yaw and pitch give (the scope).
    * The yaw and pitch themselves are untouched: they are the body's turn and the camera's pitch.
    */
-  placeView(eye: readonly [number, number, number], target: readonly [number, number, number] | null): void {
+  placeView(eye: readonly [number, number, number], target: readonly [number, number, number] | null, up?: readonly [number, number, number]): void {
     this.activeCamera.position.set(eye[0], eye[1], eye[2]);
-    if (target) this.activeCamera.lookAt(target[0], target[1], target[2]);
-    else this.apply();
+    if (target) {
+      // `up` (DEATH_LOOK_DOWN_ADAPTATION, `./deathCamera` `lookDownView`): the view's own up for this look only -- a look
+      // along the world's up has no level right; the camera's up is the world's again after it, for every other look.
+      if (up) this.activeCamera.up.set(up[0], up[1], up[2]);
+      this.activeCamera.lookAt(target[0], target[1], target[2]);
+      if (up) this.activeCamera.up.set(0, 1, 0);
+    } else this.apply();
   }
 
   /** Stand the camera at a point without touching the look, the FOV or anything else `setPose` resets. */
@@ -1203,6 +1223,13 @@ export class FlyCamera {
     this.apply();
   }
 
+  /** The Forge's: a locked report no hand makes (`FORGE_LOOK_SPIKE_COUNTS_ADAPTATION`), to be dropped, never scaled down. */
+  private lookSpike(e: PointerEvent): boolean {
+    if (!this.forgeKbm) return false;
+    const { movementX = 0, movementY = 0 } = e;
+    return Math.abs(movementX) > FORGE_LOOK_SPIKE_COUNTS_ADAPTATION || Math.abs(movementY) > FORGE_LOOK_SPIKE_COUNTS_ADAPTATION;
+  }
+
   private clampPitch(pitch: number): number {
     return this.walking ? MathUtils.clamp(pitch, this.walkPitch[0], this.walkPitch[1]) : MathUtils.clamp(pitch, -PITCH_LIMIT, PITCH_LIMIT);
   }
@@ -1258,6 +1285,7 @@ export class FlyCamera {
     if (this.forgeKbm && e.button !== 2 && !(this.locked && e.button === 0)) return;
     if (this.forgeKbm && e.button === 2) {
       this.rightMouseHeld = true;
+      this.rightPointer = e.pointerId;
       this.options.onLookHoldChange?.(true);
     }
     // A click on a checkbox leaves it focused, and `onKeyDown` ignores anything aimed at an input --
@@ -1273,7 +1301,9 @@ export class FlyCamera {
     const kbmMouse = this.kbm && this.kbmNow();
     if (import.meta.env.DEV || this.forgeKbm || kbmMouse) {
       if (import.meta.env.DEV) mouseSite('s2u-mouse-pointer-lock');
-      if (this.locked) {
+      // A right press made again before the Forge's last lock has gone (`lockLeaving`): that lock is no look to wait on, so
+      // the drag look starts as with no lock; the page's new lock takes over from it if the browser grants one.
+      if (this.locked && !(this.editorFly() && this.lockLeaving && e.button === 2)) {
         if (e.button === 0) { this.triggerHeld = true; this.options.onFire?.(true); }
         return;
       }
@@ -1337,10 +1367,11 @@ export class FlyCamera {
     }
     // OT.R38: the locked look a development build's; OT.R68 the forge's; RB-8 (OT.R114) a `kbm` page's while its opt-in holds
     if ((import.meta.env.DEV || this.forgeKbm || this.kbmNow()) && this.locked) {
-      if (!this.editorFly() || this.rightMouseHeld) this.look(e.movementX ?? 0, e.movementY ?? 0);
+      if ((!this.editorFly() || this.rightMouseHeld) && !this.lookSpike(e)) this.look(e.movementX ?? 0, e.movementY ?? 0);
       return;
     }
     if (this.dragging !== e.pointerId) return;
+    if (this.dragFresh) { this.dragFresh = false; this.lastX = e.clientX; this.lastY = e.clientY; return; }
     const k = e.pointerType === 'touch' ? TOUCH_LOOK : 1;
     if (this.walking && e.pointerType === 'touch') {
       // TOUCH_LOOK_STICK_LAW_ADAPTATION: the drag's angles (the raw mapping, `LookLaw.mouse`) become the look's target.
@@ -1374,7 +1405,8 @@ export class FlyCamera {
       this.options.onLookHoldChange?.(false);
       for (const key of ['keyw', 'keys', 'keya', 'keyd', 'keyq', 'keye', 'keyr', 'keyf', 'space', 'shiftleft', 'shiftright']) this.keys.delete(key);
       this.velocity.set(0, 0, 0);
-      if (this.editorFly() && globalThis.document?.pointerLockElement === this.canvas) globalThis.document.exitPointerLock?.();
+      this.rightPointer = null;
+      if (this.editorFly() && globalThis.document?.pointerLockElement === this.canvas) { this.lockLeaving = true; globalThis.document.exitPointerLock?.(); }
     }
     if (e.button === 0) this.letGo();
     if (this.dragging !== e.pointerId) return;
@@ -1399,9 +1431,18 @@ export class FlyCamera {
   }
 
   private readonly onLockChange = (): void => {
+    const was = this.locked;
     this.locked = globalThis.document?.pointerLockElement === this.canvas;
-    if (this.editorFly() && this.locked && !this.rightMouseHeld) globalThis.document?.exitPointerLock?.();
+    if (!this.locked) this.lockLeaving = false;
+    if (this.editorFly() && this.locked && !this.rightMouseHeld) { this.lockLeaving = true; globalThis.document?.exitPointerLock?.(); }
     if (!this.locked) this.letGo();
+    // The lock gone while the Forge's right button is still held (a release asked it before this press, the browser or the
+    // system took it): the drag look takes over at once, rather than a look that answers nothing till the button is let go.
+    if (!this.locked && was && this.editorFly() && this.rightMouseHeld && this.dragging === null && this.rightPointer !== null
+      && capturePointer(this.pointerInput, this.rightPointer)) {
+      this.dragging = this.rightPointer;
+      this.dragFresh = true;
+    }
     if (this.locked && this.dragging !== null) {
       // The click that took the lock also started a drag; the lock owns the look from here.
       releasePointer(this.pointerInput, this.dragging);
@@ -1561,7 +1602,8 @@ export class FlyCamera {
     this.orbiting = null;
     this.dollying = null;
     this.rightMouseHeld = false;
+    this.rightPointer = null;
     this.options.onLookHoldChange?.(false);
-    if (this.forgeKbm && globalThis.document?.pointerLockElement === this.canvas) globalThis.document.exitPointerLock?.();
+    if (this.forgeKbm && globalThis.document?.pointerLockElement === this.canvas) { this.lockLeaving = true; globalThis.document.exitPointerLock?.(); }
   };
 }

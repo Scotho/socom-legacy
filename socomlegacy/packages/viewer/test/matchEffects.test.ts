@@ -283,6 +283,12 @@ describe('WM-DATA-FALL: the offline room\'s fall line in the kill feed, marked (
     expect(posts).toEqual([]);
   });
 
+  it("TESTROOM-SIDE (a dev affordance, an adaptation): no room, the test room's `?side=terrorist` names the faller in the Terrorist's colour", () => {
+    const { hud, posts } = rawHud();
+    fallDeathLine({ hud, net: () => null, offlineSide: () => 'terrorist' })(landing(3));
+    expect((posts[0] as BannerLine[])[0]!.segments![0]).toEqual({ text: 'Tester', rgb: sideNameRgb('terrorist') });
+  });
+
   it('no name on the HUD: DEFAULT_PLAYER, in the line\'s text and its name piece; any other landing nothing', () => {
     const { hud, posts } = rawHud('');
     const onLand = fallDeathLine({ hud, net: () => null });

@@ -9,9 +9,10 @@ import { FONT_TEXT_01, textWidth } from '../src/hudFont';
 import { MESSAGE_COLOURS } from '../src/matchMessages';
 import { roundLineTakes } from '../src/roundLineKeys';
 import { devKeysHeld, holdDevKeys } from '../src/devKeyHolds';
+import { FEATURE_BINDS_KEY, featureBindsRecord, parseFeatureBinds } from '../src/padExtras';
 import {
   attachRoundTextKeys, mountRoundTextLine, parseRoundWhisper, roundChatDeviceClass, roundChatLine, roundChatReadOnly, roundKey, RoundTextLine,
-  ROUND_CHAT_ENTER_HID, ROUND_CHAT_ENTER_OPENS_ADAPTATION, ROUND_CHAT_TEAM_PREFIX_ADAPTATION, ROUND_CHAT_TILDE_HID, ROUND_TEXT_LINE_CAP, unavailableLine, whisperPasses,
+  ROUND_CHAT_ENTER_HID, ROUND_CHAT_ENTER_OPENS_ADAPTATION, ROUND_CHAT_TEAM_ALIAS_ADAPTATION, ROUND_CHAT_TEAM_PREFIX_ADAPTATION, ROUND_CHAT_TILDE_HID, ROUND_TEXT_LINE_CAP, unavailableLine, whisperPasses,
   type RoundActor, type RoundSender,
 } from '../src/roundTextLine';
 
@@ -122,6 +123,8 @@ function rig(o: { actors?: RoundActor[]; sender?: RoundSender | null; width?: (t
     readOnly: o.readOnly ?? false,                                       // a keyboard's page (not touch, not the Xbox class)
   });
   const type = (s: string): void => {
+    // LATER 2020 (OT.R192): a keyboard page's closed line is opened first (Open text chat), as the player does
+    if (!(o.kbmControls ?? false) && !(o.readOnly ?? false) && !line.live) line.openChat(false);
     for (const c of s) {
       const lower = c.toLowerCase();
       if (c === ' ') line.key(key(0x2c));
@@ -232,8 +235,8 @@ describe('RC-2: the send (V21.R15a) -- plain, `/team`, `/w` unchanged', () => {
     expect(r.chat).toEqual([['go left', false]]);
     expect([r.sent, r.posted, r.line.text]).toEqual([[], [], '']);
   });
-  it('`/team hi`: sendChat(\'hi\', true); `/TEAM hi` the same (the prefix case-blind)', () => {
-    expect(ROUND_CHAT_TEAM_PREFIX_ADAPTATION).toBe('/team');
+  it('`/team hi`: sendChat(\'hi\', true); `/TEAM hi` the same (the alias case-blind)', () => {
+    expect(ROUND_CHAT_TEAM_ALIAS_ADAPTATION).toBe('/team');
     const r = rig();
     r.type('/team hi');
     r.enter();
@@ -270,13 +273,42 @@ describe('RC-2: the send (V21.R15a) -- plain, `/team`, `/w` unchanged', () => {
     expect(r.chat).toEqual([]);
     expect(r.line.text).toBe('');
   });
-  it('roundChatLine, pure: the prefix followed by a space only; any other slash line is plain', () => {
+  it('roundChatLine, pure: `/` opens a team line (the owner, 2026-11-27), `/team ` its alias; the whisper never a team line', () => {
     expect(roundChatLine('hello')).toEqual({ text: 'hello', team: false });
     expect(roundChatLine('/team hi')).toEqual({ text: 'hi', team: true });
     expect(roundChatLine('/tEaM hi')).toEqual({ text: 'hi', team: true });
-    expect(roundChatLine('/teamhi')).toEqual({ text: '/teamhi', team: false });
-    expect(roundChatLine('/x hi')).toEqual({ text: '/x hi', team: false });
-    for (const s of ['', '   ', '/team', '/team  ', '/w', '/w kilo', '/w kilo hi']) expect(roundChatLine(s), JSON.stringify(s)).toBeNull();
+    expect(roundChatLine('/teamhi')).toEqual({ text: 'teamhi', team: true });
+    expect(roundChatLine('/x hi')).toEqual({ text: 'x hi', team: true });
+    for (const s of ['', '   ', '/', '/   ', '/team', '/team  ', '/w', '/W', '/w kilo', '/w kilo hi', '/W kilo ']) {
+      expect(roundChatLine(s), JSON.stringify(s)).toBeNull();
+    }
+  });
+  it('TEAM-SLASH (the owner, 2026-11-27: type "/" instead of "/team"): `/hello`, `/ hello` team lines; `/wave hi` no whisper', () => {
+    expect(ROUND_CHAT_TEAM_PREFIX_ADAPTATION).toBe('/');
+    expect(ROUND_CHAT_TEAM_ALIAS_ADAPTATION).toBe('/team');
+    expect(roundChatLine('/hello')).toEqual({ text: 'hello', team: true });
+    expect(roundChatLine('/ hello')).toEqual({ text: 'hello', team: true });
+    expect(roundChatLine('/   two words')).toEqual({ text: 'two words', team: true });
+    expect(roundChatLine('/team hello')).toEqual({ text: 'hello', team: true });
+    expect(roundChatLine('/wave hi')).toEqual({ text: 'wave hi', team: true });
+    expect(roundChatLine('plain')).toEqual({ text: 'plain', team: false });
+    const r = rig();
+    for (const s of ['/hello', '/ hello', '/team hello', '/', '/  ', '/w', '/w kilo', '/w outsider hi', '/wave hi']) { r.type(s); r.enter(); }
+    expect(r.chat).toEqual([['hello', true], ['hello', true], ['hello', true], ['wave hi', true]]);
+    expect(r.sent).toEqual([['hi', 'outsider']]);                         // the whole whisper: the original's path only
+  });
+  it('TEAM-SLASH review F1: leading spaces are stripped first -- ` /hello` a team line, ` /w kilo hi` cleared unsent', () => {
+    expect(roundChatLine(' /hello')).toEqual({ text: 'hello', team: true });
+    expect(roundChatLine('   /team hi')).toEqual({ text: 'hi', team: true });
+    expect(roundChatLine(' /w kilo hi')).toBeNull();
+    expect(roundChatLine('  /W kilo hi')).toBeNull();
+    expect(roundChatLine(' /w')).toBeNull();
+    expect(roundChatLine('  /')).toBeNull();
+    expect(roundChatLine('  hello')).toEqual({ text: '  hello', team: false });
+    const r = rig();
+    for (const s of [' /w kilo hi', ' /w outsider hi', ' /w']) { r.type(s); r.enter(); }
+    expect([r.chat, r.sent]).toEqual([[], []]);                           // never broadcast, never team, never whispered
+    expect(r.line.text).toBe('');
   });
   it('no sendChat given (a mount before RC-2\'s wiring): a plain line is cleared, nothing thrown', () => {
     const line = new RoundTextLine({
@@ -296,12 +328,22 @@ describe('RC-2: the send (V21.R15a) -- plain, `/team`, `/w` unchanged', () => {
  * `ROUND_CHAT_READ_ONLY_ADAPTATION`: a touch device or the Xbox device class never opens the line.
  */
 describe('RC-2: the keys (V21.R15a) -- a letter on the pad\'s controls, tilde on keyboard-and-mouse; touch and Xbox read only', () => {
-  it('the pad\'s controls: a letter brings the line up at once (no open state)', () => {
+  it('LATER 2020 (OT.R192, INVERTED): a keyboard page in a release round -- closed; a letter no longer opens the line; Enter and Slash do', () => {
     const r = rig({ kbmControls: false });
-    expect(r.line.open).toBe(true);
-    expect(r.line.takes(key(0x0b))).toBe(true);
-    r.type('hi');
-    expect(r.line.text).toBe('hi');
+    expect(r.line.open).toBe(false);
+    expect(r.line.takes(key(0x0b))).toBe(false);                         // H: no longer the line's while it is closed
+    r.line.key(key(0x0b));
+    expect([r.line.open, r.line.text]).toEqual([false, '']);
+    r.line.openChat(false);                                              // open text chat (Enter by default): empty
+    expect([r.line.open, r.line.text]).toEqual([true, '']);
+    r.line.key(key(0x0b)); r.line.key(key(0x0c));
+    r.enter();
+    expect([r.chat, r.line.open]).toEqual([[['hi', false]], false]);
+    r.line.openChat(true);                                               // open team chat (Slash by default): the prefix in
+    expect([r.line.open, r.line.text]).toEqual([true, '/']);
+    r.line.key(key(0x0b)); r.line.key(key(0x0c));
+    r.enter();
+    expect([r.chat, r.line.open]).toEqual([[['hi', false], ['hi', true]], false]);
   });
   it('keyboard-and-mouse controls: closed; a letter does not open it; ENTER and tilde open it untyped', () => {
     expect(ROUND_CHAT_TILDE_HID).toBe(0x35);
@@ -330,8 +372,11 @@ describe('RC-2: the keys (V21.R15a) -- a letter on the pad\'s controls, tilde on
   });
   it('review F2: touch and a real Xbox read only -- the line is the original\'s there (the whisper kept), a plain or /team line cleared unsent', () => {
     const r = rig({ kbmControls: false, readOnly: true });
-    expect(r.line.open).toBe(true);                                      // the original's release line, as before V21.R15a
-    expect(r.line.takes(key(0x04))).toBe(true);
+    expect(r.line.takes(key(0x04))).toBe(true);                          // the original's release line, as before V21.R15a (LATER 2020: unchanged)
+    expect(r.line.open).toBe(false);                                     // LATER 2020: `open` is its text there (the reader's typing, as before)
+    r.type('h');
+    expect(r.line.open).toBe(true);
+    r.line.key(key(0x2a));
     r.type('hi');
     r.enter();
     expect([r.line.text, r.chat]).toEqual(['', []]);                     // FUN_002c9b80: not a whisper, cleared unsent
@@ -375,6 +420,7 @@ describe('the page\'s keys into the line (ROUND_TEXT_KEYS_READING): online only,
   it('online: a printing key types and goes no further; a key the line does not take passes on', () => {
     const r = rig(), w = keyWindow();
     const detach = attach(w.target, r.line, () => true);
+    press(w.target, 'Enter');                                             // LATER 2020 (OT.R192): opened by Open text chat
     const a = press(w.target, 'KeyA');
     press(w.target, 'KeyW', { shiftKey: true });
     press(w.target, 'Numpad5');
@@ -391,6 +437,7 @@ describe('the page\'s keys into the line (ROUND_TEXT_KEYS_READING): online only,
   it('the caps lamp from the event (getModifierState), XOR the shift', () => {
     const r = rig(), w = keyWindow();
     attach(w.target, r.line, () => true);
+    press(w.target, 'Enter');                                             // LATER 2020 (OT.R192): opened first
     const e = new KeyboardEvent('keydown', { code: 'KeyQ', cancelable: true, bubbles: true });
     Object.defineProperty(e, 'getModifierState', { value: (k: string) => k === 'CapsLock' });
     document.body.dispatchEvent(e);
@@ -409,6 +456,7 @@ describe('the page\'s keys into the line (ROUND_TEXT_KEYS_READING): online only,
     expect(devKeysHeld()).toBe(false);
     const r = rig(), w = keyWindow();
     attach(w.target, r.line, () => true);
+    press(w.target, 'Enter');                                             // LATER 2020 (OT.R192): opened first
     press(w.target, 'KeyA');
     expect(r.line.text).toBe('a');
     let open = true;
@@ -428,6 +476,7 @@ describe('the page\'s keys into the line (ROUND_TEXT_KEYS_READING): online only,
     vi.stubEnv('DEV', false);
     const r = rig(), w = keyWindow();
     attach(w.target, r.line, () => true);
+    press(w.target, 'Enter');                                             // LATER 2020 (OT.R192): opened by Open text chat
     press(w.target, 'KeyH'); press(w.target, 'KeyI');
     expect(r.line.text).toBe('hi');
   });
@@ -533,20 +582,25 @@ describe('ROUND_TEXT_LINE_DEV_OPEN_ADAPTATION: closed until ENTER or tilde in a 
     press(w.target, 'KeyA');
     expect([m.line.text, w.later.at(-1)]).toEqual(['', 'KeyA']);
   });
-  it('a release build: no open state -- the original line takes its keys at once, and stays taking them after ENTER', () => {
+  it('LATER 2020 (OT.R192, INVERTED): a release build -- closed until Enter (or Slash), closed again after ENTER sends; a letter passes on', () => {
     vi.stubEnv('DEV', false);
     const sent: [string, string][] = [];
     const { m, w } = mount(sent);
+    press(w.target, 'KeyA');
+    expect([m.line.open, m.line.text, w.later]).toEqual([false, '', ['KeyA']]);
+    expect(press(w.target, 'Enter').defaultPrevented).toBe(true);
     for (const c of ['Slash', 'KeyW', 'Space', 'KeyK', 'KeyI', 'KeyL', 'KeyO', 'Space', 'KeyH', 'KeyI']) press(w.target, c);
     expect(m.line.text).toBe('/w kilo hi');
-    expect(w.later).toEqual([]);
+    expect(w.later).toEqual(['KeyA']);
     press(w.target, 'Enter');
-    expect(sent).toEqual([['hi', 'kilo']]);
-    press(w.target, 'KeyA');
-    expect([m.line.text, w.later]).toEqual(['a', []]);
-    press(w.target, 'Escape');
+    expect([sent, m.line.open]).toEqual([[['hi', 'kilo']], false]);
     press(w.target, 'KeyB');
-    expect([m.line.text, w.later]).toEqual(['b', []]);
+    expect([m.line.text, w.later]).toEqual(['', ['KeyA', 'KeyB']]);
+    press(w.target, 'Slash');
+    press(w.target, 'KeyC');
+    expect([m.line.open, m.line.text]).toEqual([true, '/c']);
+    press(w.target, 'Escape');
+    expect([m.line.open, m.line.text]).toEqual([false, '']);
   });
 });
 
@@ -596,7 +650,9 @@ describe('the second review: a round start closes an open DEV line; a key aimed 
       }
     }
     expect(w.later).toHaveLength(15);                                     // every one reached the page's own listener
-    press(w.target, 'KeyA');                                              // aimed at the page itself: the line's
+    expect(m.line.open).toBe(false);                                      // LATER 2020: Enter at a control opened nothing
+    press(w.target, 'Enter');                                             // aimed at the page itself: Open text chat (OT.R192)
+    press(w.target, 'KeyA');                                              // then the line's
     expect(m.line.text).toBe('a');
   });
   it('a development build: tilde (the open key since V21.R15a) or ENTER aimed at a select does not open the line', () => {
@@ -784,13 +840,20 @@ describe('ROUND-LINE-YIELDS: a closed DEV line leaves ENTER to a menu that holds
     press(w.target, 'KeyA', { repeat: true });                            // open, the repeat types (ROUND_TEXT_KEYS_READING)
     expect(m.line.text).toBe('a');
   });
-  it('a release build: a menu holding changes nothing -- the original line takes its keys under WEAPON EXCHANGE and the R2 inventory', () => {
+  it('LATER 2020 (OT.R192): a release build\'s closed line yields its openers to a menu, as the DEV line does; opened, it keeps its keys under WEAPON EXCHANGE and the R2 inventory', () => {
     vi.stubEnv('DEV', false);
     const sent: [string, string][] = [];
-    const { m, w } = mount({ open: true }, sent);
+    const menu = { open: true };
+    const { m, w } = mount(menu, sent);
+    expect(roundLineTakes(event('Enter'))).toBe(false);
+    press(w.target, 'Enter');
+    expect([m.line.open, w.later]).toEqual([false, ['Enter']]);
+    menu.open = false;
+    press(w.target, 'Enter');                                             // opened with no menu up
+    menu.open = true;
     expect(roundLineTakes(event('Enter'))).toBe(true);
     for (const c of ['Slash', 'KeyW', 'Space', 'KeyK', 'KeyI', 'KeyL', 'KeyO', 'Space', 'KeyH', 'KeyI', 'Enter']) press(w.target, c);
-    expect([sent, w.later]).toEqual([[['hi', 'kilo']], []]);
+    expect([sent, w.later]).toEqual([[['hi', 'kilo']], ['Enter']]);
   });
   it('attachRoundTextKeys\' fourth argument, absent: no menu ever holds (the mount sites\' state before they pass it)', () => {
     vi.stubEnv('DEV', true);
@@ -835,5 +898,263 @@ describe('ROUND-LINE-YIELDS: both mounts pass the page\'s menus as the line\'s m
     for (const open of ['armory.isOpen()', 'exchange.isOpen()', 'throws.inventory.isOpen()', 'startMenu.isOpen()', 'taunts.isOpen()']) {
       expect(holds, open).toContain(open);
     }
+  });
+});
+
+/**
+ * LATER 2020 (product track; a browser adaptation, OT.R28 / OT.R169; MISSION OT.R192, the owner's divergence, 2026-12-04:
+ * "remove any regular keypress from opening the chat ui"): in an online round the line opens only on its page binds --
+ * open text chat (`chatAll`, Enter by default) empty, open team chat (`chatTeam`, Slash by default) with the team prefix
+ * in -- for every keyboard player, one rule; touch and the Xbox class keep the original's line (no open state).
+ */
+describe('LATER 2020: the line opens only on its page binds (OT.R192)', () => {
+  afterEach(() => { vi.unstubAllEnvs(); localStorage.clear(); });
+  const chatKeys = (all: string[], team: string[]) => () => ({ all: all.map((code) => ({ kind: 'key', code }) as const), team: team.map((code) => ({ kind: 'key', code }) as const) });
+  const line = (o: { kbmControls?: boolean; readOnly?: boolean; keys?: ReturnType<typeof chatKeys> } = {}) => {
+    let held = '';
+    const chat: [string, boolean][] = [];
+    const l = new RoundTextLine({
+      hud: { postMessage: () => undefined, setTextLine: (t: string) => { held = t; }, textLineText: () => held, roundStarts: () => 0 },
+      whisper: () => undefined, sendChat: (text, team) => { chat.push([text, team]); }, actors: () => [], sender: () => ({ id: 1, spectator: false }),
+      kbmControls: o.kbmControls ?? false, readOnly: o.readOnly ?? false, ...(o.keys ? { chatKeys: o.keys } : {}),
+    });
+    return { l, chat };
+  };
+  it('a letter, a digit, Space or a symbol on a closed line passes on untouched; Enter opens it empty, taken', () => {
+    const { l, chat } = line(), w = keyWindow();
+    attach(w.target, l, () => true);
+    for (const c of ['KeyH', 'Digit1', 'Space', 'Minus', 'Quote']) expect(press(w.target, c).defaultPrevented, c).toBe(false);
+    expect([l.open, l.text, w.later]).toEqual([false, '', ['KeyH', 'Digit1', 'Space', 'Minus', 'Quote']]);
+    const enter = press(w.target, 'Enter');
+    expect([enter.defaultPrevented, l.open, l.text]).toEqual([true, true, '']);
+    for (const c of ['KeyH', 'KeyI']) press(w.target, c);
+    press(w.target, 'Enter');
+    expect([chat, l.open, w.later.length]).toEqual([[['hi', false]], false, 5]);
+  });
+  it('Slash opens it with the team prefix in, so typing then Enter is a team line; a typed /text in an open line still is', () => {
+    const { l, chat } = line(), w = keyWindow();
+    attach(w.target, l, () => true);
+    expect(press(w.target, 'Slash').defaultPrevented).toBe(true);
+    expect([l.open, l.text]).toEqual([true, '/']);
+    for (const c of ['KeyG', 'KeyO']) press(w.target, c);
+    press(w.target, 'Enter');
+    press(w.target, 'Enter');                                            // open text chat, then a typed /text
+    for (const c of ['Slash', 'KeyU', 'KeyP']) press(w.target, c);
+    press(w.target, 'Enter');
+    expect(chat).toEqual([['go', true], ['up', true]]);
+    expect(w.later).toEqual([]);
+  });
+  it('the openers are the page binds: rebound, the new keys open and Enter / Slash pass on; the stored binds by default; NumpadEnter with Enter', () => {
+    const a = line({ keys: chatKeys(['KeyY'], ['KeyU']) }), w = keyWindow();
+    attach(w.target, a.l, () => true);
+    expect(press(w.target, 'Enter').defaultPrevented).toBe(false);
+    expect(press(w.target, 'Slash').defaultPrevented).toBe(false);
+    expect(a.l.open).toBe(false);
+    press(w.target, 'KeyU');
+    expect([a.l.open, a.l.text]).toEqual([true, '/']);
+    for (const off of offs.splice(0)) off();
+    localStorage.setItem(FEATURE_BINDS_KEY, featureBindsRecord({ ...parseFeatureBinds(null), chatAll: [null, { kind: 'key', code: 'KeyT' }] }));
+    const b = line(), w2 = keyWindow();
+    attach(w2.target, b.l, () => true);
+    expect(press(w2.target, 'Enter').defaultPrevented).toBe(false);
+    press(w2.target, 'KeyT');
+    expect([b.l.open, b.l.text]).toEqual([true, '']);
+    for (const off of offs.splice(0)) off();
+    localStorage.clear();
+    const c = line(), w3 = keyWindow();
+    attach(w3.target, c.l, () => true);
+    expect(press(w3.target, 'NumpadEnter').defaultPrevented).toBe(true);
+    expect(c.l.open).toBe(true);
+  });
+  it('a closed line does not open on a repeat, a chord, under a menu, offline, or on a page control; Escape closes an open one; listeners ahead hear Enter as the line\'s', () => {
+    const { l } = line(), w = keyWindow();
+    let menu = false;
+    attach(w.target, l, () => true, () => menu);
+    expect(press(w.target, 'Enter', { repeat: true }).defaultPrevented).toBe(false);
+    expect(press(w.target, 'Enter', { ctrlKey: true }).defaultPrevented).toBe(false);
+    menu = true;
+    expect(press(w.target, 'Enter').defaultPrevented).toBe(false);
+    menu = false;
+    const sel = document.createElement('select'); document.body.append(sel);
+    const e = new KeyboardEvent('keydown', { code: 'Enter', bubbles: true, cancelable: true });
+    sel.dispatchEvent(e);
+    sel.remove();
+    expect([e.defaultPrevented, l.open]).toEqual([false, false]);
+    expect(roundLineTakes(new KeyboardEvent('keydown', { code: 'Enter' }))).toBe(true);
+    expect(roundLineTakes(new KeyboardEvent('keydown', { code: 'KeyH' }))).toBe(false);
+    press(w.target, 'Enter');
+    expect(l.open).toBe(true);
+    expect(roundLineTakes(new KeyboardEvent('keydown', { code: 'KeyH' }))).toBe(true);
+    press(w.target, 'Escape');
+    expect(l.open).toBe(false);
+    for (const detach of offs.splice(0)) detach();
+    const off = line(), w2 = keyWindow();
+    attach(w2.target, off.l, () => false);
+    expect(press(w2.target, 'Enter').defaultPrevented).toBe(false);
+  });
+  it('touch and the Xbox class unchanged: a letter types at once, Enter sends (a plain line cleared unsent there), no opener needed', () => {
+    const { l, chat } = line({ readOnly: true }), w = keyWindow();
+    attach(w.target, l, () => true);
+    expect(press(w.target, 'KeyH').defaultPrevented).toBe(true);
+    expect(l.text).toBe('h');
+    press(w.target, 'Enter');
+    expect([l.text, chat, w.later]).toEqual(['', [], []]);
+    press(w.target, 'KeyA');                                             // still taken at once after ENTER (no open state)
+    expect(l.text).toBe('a');
+  });
+  it('a development build (keyboard-and-mouse controls): tilde still opens; Slash opens the team line too', () => {
+    const { l } = line({ kbmControls: true }), w = keyWindow();
+    attach(w.target, l, () => true);
+    press(w.target, 'Slash');
+    expect([l.open, l.text]).toEqual([true, '/']);
+    press(w.target, 'Escape');
+    press(w.target, 'Backquote');
+    expect([l.open, l.text]).toEqual([true, '']);
+  });
+});
+
+/**
+ * CHAT-OPEN-VISIBLE (product track; a browser adaptation under `ROUND_CHAT_BOUND_OPENERS_ADAPTATION`, MISSION OT.R192; the
+ * owner on v0.4.40: Enter to open chat looked dead): the original line has no open state, so its box shows only while it
+ * holds text (`FUN_002c9e90` D:L169201-169254). The page line opened empty by Open text chat (or a development build tilde
+ * or ENTER) drew nothing until a letter was typed, and a second Enter closed it unseen. The HUD now draws the box while the
+ * line is open, text or not: the same box and the same fade rules as a line gaining its first letter (in) or cleared (out);
+ * no caret, the research notes name none (research 266 s3.9). Touch and the Xbox class (no open state) are unchanged.
+ */
+describe('CHAT-OPEN-VISIBLE: an open line draws its box while empty (OT.R192)', () => {
+  afterEach(() => { vi.unstubAllEnvs(); localStorage.clear(); });
+  const sizes = { white: { width: 1, height: 1 }, [FONT_TEXT_01.texture]: { width: 256, height: 256 } };
+  const mount = (o: { kbmControls?: boolean; readOnly?: boolean } = {}) => {
+    const hud = new Hud();
+    const w = keyWindow();
+    const chat: [string, boolean][] = [];
+    const sent: [string, string][] = [];
+    const m = mountRoundTextLine({
+      hud, win: w.target, online: () => true, whisper: (msg, name) => { sent.push([msg, name]); },
+      sendChat: (text, team) => { chat.push([text, team]); }, actors: () => [], sender: () => ({ id: 1, spectator: false }),
+      kbmControls: o.kbmControls ?? false, readOnly: o.readOnly ?? false,
+    });
+    offs.push(() => { m.dispose(); });
+    return { hud, w, m, chat, sent };
+  };
+  const drawn = (hud: Hud) => hudLayout({ width: 640, height: 448 }, { ...DEFAULT_MODEL, textLine: hud.state().model.textLine ?? null }, sizes, AT_REST).quads.filter((q) => q.element === 'textLine');
+
+  it('the HUD alone: an open empty line fades in as a line gaining its first letter does, and out as a cleared line does once closed', () => {
+    const hud = new Hud();
+    hud.setTextLine('', true);
+    hud.step(0.1);
+    expect(hud.state().model.textLine).toEqual({ text: '', box: 20, ink: 20 });
+    hud.step(1);
+    expect(hud.state().model.textLine).toEqual({ text: '', box: 76.8, ink: 100 });
+    hud.setTextLine('', false);
+    hud.step(0.25);
+    const out = hud.state().model.textLine!;
+    expect(out.text).toBe('');
+    expect(out.box).toBeCloseTo(26.8, 5);
+    expect(out.ink).toBeCloseTo(50, 5);
+    hud.step(1);
+    expect(hud.state().model.textLine).toBeNull();
+    hud.setTextLine('');                                                  // closed and empty: nothing, as before
+    hud.step(1);
+    expect(hud.state().model.textLine).toBeNull();
+  });
+  it('after openChat(false) and a HUD step the text line is non-null with a box, drawn as the box alone (no glyph, no caret)', () => {
+    const { hud, m } = mount();
+    hud.step(0.1);
+    expect(hud.state().model.textLine ?? null).toBeNull();
+    m.line.openChat(false);
+    expect([m.line.open, m.line.text]).toEqual([true, '']);
+    hud.step(0.1);
+    expect(hud.state().model.textLine).toEqual({ text: '', box: 20, ink: 20 });
+    hud.step(1);
+    expect(hud.state().model.textLine).toEqual({ text: '', box: 76.8, ink: 100 });
+    const quads = drawn(hud);
+    expect(quads.length).toBe(1);
+    expect(quads[0]!.texture).toBe('white');
+    expect(quads[0]!.rgba).toEqual([0, 0, 0, 76.8 / 128]);
+  });
+  it('Enter (Open text chat) opens the line and its box shows before any letter; typed text then shows in it', () => {
+    const { hud, w, m } = mount();
+    expect(press(w.target, 'Enter').defaultPrevented).toBe(true);
+    hud.step(1);
+    expect(hud.state().model.textLine).toEqual({ text: '', box: 76.8, ink: 100 });
+    for (const c of ['KeyH', 'KeyI']) press(w.target, c);
+    hud.step(0.1);
+    expect(hud.state().model.textLine).toEqual({ text: 'hi', box: 76.8, ink: 100 });
+    expect(m.line.open).toBe(true);
+  });
+  it('Escape on an open empty line closes it and the box fades out to null; nothing sent', () => {
+    const { hud, w, m, chat, sent } = mount();
+    press(w.target, 'Enter');
+    hud.step(1);
+    press(w.target, 'Escape');
+    expect([m.line.open, m.line.text]).toEqual([false, '']);
+    hud.step(0.25);
+    expect(hud.state().model.textLine!.box).toBeCloseTo(26.8, 5);
+    hud.step(1);
+    expect(hud.state().model.textLine).toBeNull();
+    expect([chat, sent, hud.postsForDev()]).toEqual([[], [], []]);
+  });
+  it('Enter on an open empty line closes it, sends no chat frame, posts nothing, and the box fades out to null', () => {
+    const { hud, w, m, chat, sent } = mount();
+    press(w.target, 'Enter');
+    hud.step(1);
+    expect(press(w.target, 'Enter').defaultPrevented).toBe(true);
+    expect([m.line.open, m.line.text]).toEqual([false, '']);
+    expect([chat, sent, hud.postsForDev()]).toEqual([[], [], []]);
+    hud.step(0.25);
+    expect(hud.state().model.textLine!.box).toBeCloseTo(26.8, 5);
+    hud.step(1);
+    expect(hud.state().model.textLine).toBeNull();
+    press(w.target, 'KeyQ');                                              // closed again: a letter opens nothing
+    hud.step(1);
+    expect(hud.state().model.textLine).toBeNull();
+  });
+  it('team chat as before: Slash opens the line with the prefix shown in its box, and a typed team line is sent on Enter', () => {
+    const { hud, w, chat } = mount();
+    press(w.target, 'Slash');
+    hud.step(1);
+    expect(hud.state().model.textLine).toEqual({ text: '/', box: 76.8, ink: 100 });
+    for (const c of ['KeyG', 'KeyO', 'Enter']) press(w.target, c);
+    expect(chat).toEqual([['go', true]]);
+    hud.step(2);
+    expect(hud.state().model.textLine).toBeNull();
+  });
+  it('a round start closes an open empty line and its box goes at once, no fade (FUN_002ca0b0 D:L169276-169286)', () => {
+    const { hud, w, m } = mount();
+    press(w.target, 'Enter');
+    hud.step(1);
+    hud.startRound(DEFAULT_ROUND);
+    hud.step(0);
+    expect(hud.state().model.textLine).toBeNull();
+    expect(m.line.open).toBe(false);
+  });
+  it('a development build: tilde or ENTER opens the line and its box shows while empty', () => {
+    for (const opener of ['Backquote', 'Enter']) {
+      const { hud, w, m } = mount({ kbmControls: true });
+      press(w.target, opener);
+      expect([m.line.open, m.line.text], opener).toEqual([true, '']);
+      hud.step(1);
+      expect(hud.state().model.textLine, opener).toEqual({ text: '', box: 76.8, ink: 100 });
+      press(w.target, 'Escape');
+      hud.step(2);
+      expect(hud.state().model.textLine, opener).toBeNull();
+      for (const off of offs.splice(0)) off();
+    }
+  });
+  it('touch and the Xbox class unchanged: no open state, so Enter draws nothing; a letter types at once and shows', () => {
+    const { hud, w, m, chat } = mount({ readOnly: true });
+    press(w.target, 'Enter');
+    expect([m.line.open, m.line.text]).toEqual([false, '']);
+    hud.step(1);
+    expect(hud.state().model.textLine).toBeNull();
+    press(w.target, 'KeyH');
+    expect(m.line.text).toBe('h');
+    hud.step(1);
+    expect(hud.state().model.textLine).toEqual({ text: 'h', box: 76.8, ink: 100 });
+    press(w.target, 'Enter');
+    expect([m.line.text, chat]).toEqual(['', []]);
+    hud.step(2);
+    expect(hud.state().model.textLine).toBeNull();
   });
 });

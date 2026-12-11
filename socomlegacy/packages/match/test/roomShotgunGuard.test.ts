@@ -10,6 +10,7 @@ import {
 import { Button } from '../../viewer/src/net/protocol';
 import { Room, RESPAWN_FADE_S, type Conn } from '../src/room';
 import { guarded, SHOTGUN_GUARD_SCOPE_READING, SHOTGUN_GUARD_TICKS, SHOTGUN_GUARD_WINDOW_READING } from '../src/shotgunGuard';
+import { originalSeating } from './helpers/originalSeating';
 
 /**
  * PF-37 (web sprint 30; research 236 s1; ruling PF.R57): the shotgun's hit guard is the VICTIM's. `FUN_005abbc0`
@@ -69,17 +70,18 @@ class Client implements Conn {
 
 const tok = (tab: number): string => `tab${tab}`.padEnd(22, '_');
 /**
- * Players 1 (T), 2 (S), 3 (S), 4 (T) -- the join rule -- at `at[i]`, the Terrorists' kit `terrorist`; the combat
- * report on. `pull` queues `id`'s rays at its last command (decided when the next command runs: `due`); `tick` runs
+ * Players 1 (T), 2 (S), 3 (S), 4 (T) -- the original's join rule, forced (`originalSeating`; the port's own ties to the
+ * Terrorists, JOIN_TIE_SIDE_ADAPTATION) -- at `at[i]`, the Terrorists' kit `terrorist`; the combat report on. `pull` queues `id`'s rays at its last command (decided when the next command runs: `due`); `tick` runs
  * one command of every player named and ONE room step, so two shooters' pulls are decided on the same room tick.
  */
 function setup(at: readonly V3[], terrorist: Loadout) {
   let seed = 1;
   const random = (): number => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const room = new Room(map(), null, { now: () => 0, random, combatReport: true }, null, kits(terrorist, M4));
+  const sides = originalSeating(at.length);                     // the original's join rule, forced (JOIN_TIE_SIDE_ADAPTATION)
   const cs = at.map((_, i) => {
     const c = new Client();
-    room.hello(i + 1, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${i + 1}`, map: 'MP99', session: tok(i + 1) }, `10.0.0.${i + 1}`);
+    room.hello(i + 1, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${i + 1}`, map: 'MP99', session: tok(i + 1) }, `10.0.0.${i + 1}`, { side: sides[i] });
     return c;
   });
   room.step();

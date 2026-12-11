@@ -712,9 +712,12 @@ RE-1's way of telling a dance (a `victory` with `elapsed`, `Play.startVictory`) 
   - the page's `deathPose` reaches the landing's last key at the death's age of 0.4 s (its `motion.rdr` playback).
 
   The time in the air runs from 0 to about 0.85 s (the knock's rise at most `KNOCK_SPEED_MAX`, 100 u/s, against a
-  gravity of 235). It is about 0.42 s at the `KNOCK_RISE` floor (50 u/s) of a close blast. So a seek inside the landing
-  of a close lethal blast draws the landing's last key while the room's body is still early in it.
-- **Measured, the 0.5 s case** (the real room's run, `replayBlastFall.test.ts`):
+  gravity of 235). Since LATER 1690's push (`KNOCK_PUSH` = (235 / 98.1) x 360, 2026-11-28) a grenade at the feet
+  throws the body about 0.8 s (`replayBlastFall.test.ts`'s re-pin; GRENADE-BLAST-LADDER-r0004's 0 u rounds: the fall at
+  +3 rows, the landing at +28 / +29); before it, about 0.42 s at the `KNOCK_RISE` floor (50 u/s). So a seek inside the
+  landing of a close lethal blast draws the landing's last key while the room's body is still early in it.
+- **Measured, the 0.5 s case, BEFORE LATER 1690** (the real room's run, `replayBlastFall.test.ts`, on the old push of
+  120; superseded: the test now seeks 2 s after the kill and 4 ticks into the recording's first landing snapshot):
   - the kill at tick 242; the first snapshot in the landing (`landDeath`) at tick 268, its `actionT` 0.017 s, so
     about 0.42 s in the air;
   - at kill + 30 ticks (0.5 s) the room's body is 0.083 s into its 0.331 s landing, while the page, told 0.5 s, draws

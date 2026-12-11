@@ -240,7 +240,9 @@ describe('CLAN_INVITE_LIVE_ADAPTATION (CLAN-INVITES, a browser adaptation): cent
   it('frontEnd.ts: the briefing room\'s transport wrapped over `withSays`, its mark refreshing the list under the ticket it was sent with; the mount\'s live() bound after connectClanInvitations', () => {
     const src = readFileSync(resolve(fileURLToPath(import.meta.url), '../../src/frontEnd.ts'), 'utf8');
     expect(src).toContain('let clanInvitesLive: (() => void) | null = null;');
-    expect(src).toContain('service: o.briefingRoom && withClanInvitationNotice(withSays(o.briefingRoom, ');
+    // MODERATION-CORE (LATER 1682): phase 1 puts `withModMessages` between the notice and `withSays` (the poll's moderation
+    // messages to the toast), so the pin names that wrapper; the box on 41ac335608 caught the old text.
+    expect(src).toContain('service: o.briefingRoom && withClanInvitationNotice(withModMessages(withSays(o.briefingRoom, ');
     expect(src).toContain('(ticket) => { if (ticket === this.lobby?.ticket()) clanInvitesLive?.(); }),');
     expect(src).toContain('const clanInvites = connectClanInvitations(this.host, {');
     expect(src).toContain('clanInvitesLive = clanInvites.live;');

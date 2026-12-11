@@ -72,6 +72,21 @@ const FAMILIES: Readonly<Record<ReloadItem, { stand: string; crouch: string; pro
   rifle: RELOAD_CLIPS, pistol: PISTOL_RELOAD_CLIPS, shotgun: SHOTGUN_RELOAD_CLIPS, pump: PUMP_CLIPS, m203: M203_RELOAD_CLIPS,
 };
 
+/**
+ * L50 fold (the fable review's F1; reading, pending review; `./traversal` `LEAN_RELOAD_GATE_READING`): the reload and
+ * after-shot clips IsReloading (r0004 0x5ad790, the same shape as r0001 `FUN_005a7ab0` D:L462512-462565) does NOT count:
+ * past the kit's timer (`FUN_005c2400`, `kit+0x820 > 0`, D:L477156-477159) it answers on thirteen stack-top ids -- the
+ * still reloads, the still pumps and `Rifle m203 reload` (D:L462525-462545) -- and on two second-channel overlays only,
+ * `Moving rifle reload` / `Moving pistol reload` (`DAT_003deb70` / `DAT_003deb68`, D:L462548-462553). So the shotgun's
+ * two moving overlays, `Moving shotgun reload` (`DAT_003df0b0`) and `Moving shotgun pump` (`DAT_003df0d0`), read no.
+ */
+export const IS_RELOADING_UNCOUNTED_CLIPS: readonly string[] = Object.freeze([SHOTGUN_RELOAD_CLIPS.moving, PUMP_CLIPS.moving]);
+
+/** Whether IsReloading counts the reload or after-shot clip `name` on the body (`IS_RELOADING_UNCOUNTED_CLIPS`). */
+export function isReloadingClip(name: string): boolean {
+  return !IS_RELOADING_UNCOUNTED_CLIPS.includes(name);
+}
+
 /** Every reload and after-shot clip: what the sim's clip set (`./simMap` `SIM_CLIPS`) carries so the server can time them. */
 export const ALL_RELOAD_CLIPS: readonly string[] = Object.freeze([...new Set(Object.values(FAMILIES).flatMap((f) => Object.values(f)))]);
 
@@ -214,8 +229,12 @@ export const AFTER_SHOT_DIVE_FIRE_LOCK_READING = "not built for a round mode: th
 /**
  * AFTER_SHOT_REFUSED_STATES_READING (the review of the B-18 folds, 1a; research 150 §6; reading, pending review):
  * `FUN_005b4340` also refuses the after-shot push (no clip, the lock ending at the timer) in body states 8 (D:L469321),
- * 9 and 10 (D:L469409), state 5 or a type-5 top (D:L469329), state 4 or a type-4 top, the climb or hang
- * (D:L469460-469462), and the tops at D:L469420-469447. The port models only the dive (`AFTER_SHOT_DIVE_FIRE_LOCK_READING`).
+ * 9 and 10 (D:L469409), state 5 (the ladder) or a type-5 top (D:L469329), state 4 (the hang) or a type-4 top, the climb
+ * or hang (D:L469460-469462), and the tops at D:L469420-469447 (the CQB attacks, stabs and restraints). That list is
+ * INCOMPLETE (research 150's ledger, corrected W5 B5 2026-11-28; about 20 refusing states at r0004, `FUN_005ba680` code 3):
+ * also the alive bit and a dead top; knockdown falls, landings and get-ups; the 180 turn; a carried body; a weapon swap
+ * or a reload already playing; stun; the defuse anim set; Climb off ladder and the top's `+0x28` bit 2; in the air or in
+ * a jump clip unless in M203 mode; a UseVelY top. The port models only the dive (`AFTER_SHOT_DIVE_FIRE_LOCK_READING`).
  * Page and room agree with each other here, not with the original. Settled by modelling those states, or by a capture of a
  * bolt shot followed by a climb within 0.5 s.
  */

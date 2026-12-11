@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GAME_FRAME_DT } from '@s2u/scene';
-import { MAP_FOV } from '../src/accuracy';
+import { MAP_FOV, WORLD_HALF_HFOV } from '../src/accuracy';
 import { FlyCamera } from '../src/camera';
 import {
   EXPLOSION_SHAKES, explosionShake, LOOK_GAIN, LookLaw, MACHINE_GUN_SHAKE, MAX_PITCH_RATE, MAX_YAW_RATE, PITCH_RETURN, RAMP_PER_SECOND, rampStep, RIGHT_STICK,
@@ -110,8 +110,8 @@ describe('movement.camera: FUN_0029a950 and FUN_0029bf70\'s numbers (research 17
 describe('movement.camera.fov: the projection the viewer opens with (cam_pcsx2_mission.txt line 8; research 88 section 2 item 5)', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it('the map camera half-angles 0.6109 by 0.4276; the fly camera projects 49 degrees vertical, and 70 horizontal at the PS2 aspect', () => {
-    expect(MAP_FOV).toEqual({ hfov: 0.6109, vfov: 0.4276 });
+  it('the world camera half-angles: 35 deg exact by 0.4276 (the loader overrides the record hfov 0.6109: LATER 1765); the fly camera projects 49 degrees vertical, and 70 horizontal at the PS2 aspect', () => {
+    expect(MAP_FOV).toEqual({ hfov: WORLD_HALF_HFOV, vfov: 0.4276 });
     expect(2 * MAP_FOV.vfov * DEG).toBeCloseTo(49, 1);
     expect(2 * MAP_FOV.hfov * DEG).toBeCloseTo(70, 1);
     // The viewer's own camera, constructed with no DOM: its listeners go nowhere, its projection is three's.

@@ -1,6 +1,7 @@
 import { parseRdr, readZarMembers, type AssetSource, type RdrNode } from '@s2u/archive';
 import { UI_PARAMS_RDR, readSoftKeyboards, usbKeyHandled, type MenuInputSource, type SoftKeyboardParams, type UsbKey } from '@s2u/ui';
 import { keyboardSite } from './keyboardTesting';
+import { featureKeys, keyMatches, storedFeatureBinds, type KeyTrigger } from './padExtras';
 
 /**
  * The page's physical keyboard as the USB keyboard the game reads while a soft keyboard is up (PLAT-17; web research 119
@@ -79,8 +80,20 @@ export const ENTER_OPENS_CHAT_ADAPTATION = 'no soft keyboard up, the screen bind
  */
 export const ENTER_CHAT_STALE_MS = 250;
 
-/** The keys `ENTER_OPENS_CHAT_ADAPTATION` reads, by `KeyboardEvent.code`. */
-const ENTER_CODES: ReadonlySet<string> = new Set(['Enter', 'NumpadEnter']);
+/**
+ * LATER 2020 (product track; a browser adaptation, OT.R28 / OT.R169; MISSION OT.R192): the key `ENTER_OPENS_CHAT_ADAPTATION`
+ * reads is the "Open text chat" page bind (`./padExtras` `chatAll`, Enter by default, its modifiers as bound; cleared, none),
+ * so a rebind applies in the lobby as in a round (`./roundTextLine` `ROUND_CHAT_BOUND_OPENERS_ADAPTATION`). The key queued
+ * stays the USB Enter (HID 0x28) the screen's `USBKBD_ENTER` binding fires on; Numpad Enter, as Keypad Enter (0x58), only
+ * while the bind is Enter.
+ */
+function chatOpener(ts: readonly KeyTrigger[], e: KeyboardEvent): number | null {
+  for (const t of ts) {
+    if (keyMatches(t, e)) return HID_BY_CODE.Enter!;
+    if (t.code === 'Enter' && e.code === 'NumpadEnter' && keyMatches(t, { code: 'Enter', ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey })) return HID_BY_CODE.NumpadEnter!;
+  }
+  return null;
+}
 
 /** What the keys ask of the keyboard: whether one is up. */
 export interface SoftKeyboardState { readonly isOpen: boolean }
@@ -95,8 +108,12 @@ export class SoftKeyboardKeys {
   private state: SoftKeyboardState | null = null;
   private screen: () => object | null = () => null;
 
-  /** `now`: the page's clock in milliseconds (`ENTER_CHAT_STALE_MS`). */
-  constructor(private readonly now: () => number = () => performance.now()) {}
+  /**
+   * `now`: the page's clock in milliseconds (`ENTER_CHAT_STALE_MS`); `chatKeys`, the "Open text chat" page bind's keys
+   * (LATER 2020; absent, the stored bind's, read at each press).
+   */
+  constructor(private readonly now: () => number = () => performance.now(),
+    private readonly chatKeys: () => readonly KeyTrigger[] = () => featureKeys(storedFeatureBinds(), 'chatAll')) {}
 
   /** `FUN_002dbd90`: the next pending key, or null. */
   next = (): UsbKey | null => this.queue.shift() ?? null;
@@ -127,12 +144,14 @@ export class SoftKeyboardKeys {
     const down = (e: KeyboardEvent): void => {
       if (!state.isOpen) {
         this.queue.length = 0; this.typed.clear();
-        if (!ENTER_CODES.has(e.code) || e.ctrlKey || e.altKey || e.metaKey || menuKey(e.code)) return;
+        if (menuKey(e.code)) return;
+        const hid = chatOpener(this.chatKeys(), e);                    // LATER 2020: the Open text chat bind (Enter by default)
+        if (hid === null) return;
         const screen = enterScreen();
         if (!screen) return;
         e.preventDefault();
         e.stopPropagation();
-        if (!e.repeat) this.enter = { hid: HID_BY_CODE[e.code]!, at: this.now(), screen };
+        if (!e.repeat) this.enter = { hid, at: this.now(), screen };
         return;
       }
       this.enter = null;

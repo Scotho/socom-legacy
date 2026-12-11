@@ -25,6 +25,6 @@ it('hands the same camera and borrowed pose arrays to either renderer without al
   expect(() => actorsOf(frame, 2)).toThrow('Duplicate');
   frame.others = [{ ...remote, modelIndex: 2 }];
   expect(() => actorsOf(frame, 2)).toThrow('model');
-  frame.others = Array.from({ length: 16 }, (_, i) => ({ ...remote, id: i + 1 }));
+  frame.others = Array.from({ length: 32 }, (_, i) => ({ ...remote, id: i + 1 }));   // XBOX-HOSTAGES: sixteen seats and sixteen hostages pass; one more does not
   expect(() => actorsOf(frame, 2)).toThrow('limit');
 });

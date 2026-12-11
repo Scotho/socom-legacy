@@ -201,7 +201,7 @@ const isNoPage = (e: Entry): e is NoPage => 'sender' in e;
  */
 export const REFUSAL_MIRRORS: Record<string, Entry> = {
   // ---- any kind (`ev.type`, `kind`): the decision's order, the mount, the prompts' common gate ----
-  '*: stale': { room: { 'room.ts:decide': 'netPage.ts:event' }, how: 'wire', note: "the page's journal refunds on the room's `stale` (case 'stale')" },
+  '*: stale': { room: { 'room.ts:refuseStale': 'netPage.ts:event' }, how: 'wire', note: "the page's journal refunds on the room's `stale` (case 'stale')" },
   '*: too many waiting': { room: { 'room.ts:timed': 'net/client.ts:lastSeq' }, how: 'wire', note: 'LATER 1407: a throw\'s told to its thrower (`stale`, request \'throw\', its seq), as a round\'s is (LATER 876)' },
   '*: its command never ran': { room: { 'room.ts:settle': 'net/client.ts:lastSeq' }, how: 'wire', note: 'LATER 1407: a throw\'s told to its thrower (`stale`, request \'throw\', its seq), as a round\'s is (LATER 876)' },
   '*: ahead': { room: { 'room.ts:turretRequest': 'turretPage.ts:claimSeq' }, how: 'wire' },
@@ -217,6 +217,8 @@ export const REFUSAL_MIRRORS: Record<string, Entry> = {
   'command: cut': { room: { 'room.ts:stepRoom': 'net/client.ts:tick' }, how: 'wire' },
   'look: turn': { room: { 'room.ts:run': 'net/client.ts:shadowStep' }, how: 'refuses', note: 'the page steps the same LookGate' },
   'look: pitch': { room: { 'room.ts:run': 'net/client.ts:shadowStep' }, how: 'refuses', todo: 'AR-5', note: "lookAllowance's kick rate on every command, the page's kick scoped only" },
+  'look: repitch *': { room: { 'room.ts:run': 'net/client.ts:shadowStep' }, how: 'refuses', note: 'LATER 1632: the room lays its own computed re-pitch where a switch names one outside its tolerance (size) and keeps the law inside the tick floor (rate); the page\'s own mover trusts its camera (the same gate)' },
+  'look: repitch fallback': { room: { 'room.ts:run': 'net/client.ts:shadowStep' }, how: 'refuses', note: 'LATER 1632: logged only -- a re-pitch stepped with no expectation (the flat 17 fallback); never a match\'s room (its map grid always passed)' },
   // ---- the hand's rounds ----
   'fire: shape': { room: { 'room.ts:text': 'net/firearmWire.ts:sendRound' }, how: 'wire' },
   'fire: not alive': { room: { 'room.ts:fire': 'matchFirearm.ts:ready' }, how: 'refuses' },
@@ -266,8 +268,12 @@ export const REFUSAL_MIRRORS: Record<string, Entry> = {
   'throw: no frame': { room: { 'room.ts:throwGrenade': 'net/client.ts:lastSeq', 'room.ts:launchRocket': 'net/client.ts:lastSeq' }, how: 'wire', note: 'LATER 1407: a hand throw\'s refusal told to its thrower (`stale`, request \'throw\', its seq), the page retiring its copy (grenadeCore.ts giveBack)' },
   // P38-room (9bc897234) took the Detonator's FireWait out of `detonate`: no `rate` there, so its `new` gap is gone.
   'throw: rate': { room: { 'room.ts:throwGrenade': 'grenadeCore.ts:pull' }, how: 'refuses', note: 'LATER 1407: a hand throw\'s refusal told to its thrower (`stale`, request \'throw\', its seq), the page retiring its copy (grenadeCore.ts giveBack)' },
+  'throw: action gate': { room: { 'room.ts:placeCharge': 'grenadeCore.ts:startPlacing' }, how: 'refuses', note: 'the CanStartAction fix (research 392 s3): r0004 action gate 0 before the claymore/PMN push; the page refuses silently first (placeRefused, the original), the room tells the placer (`stale`, request throw) -- the telling is an adaptation of the room' },
   'throw: net cap': { room: { 'room.ts:throwGrenade': 'grenadeCore.ts:netCapRefused', 'room.ts:placeCharge': 'grenadeCore.ts:startPlacing' }, how: 'refuses', note: 'LATER 1407: a hand throw\'s refusal told to its thrower (`stale`, request \'throw\', its seq), the page retiring its copy (grenadeCore.ts giveBack)' },
-  'throw: hand *': { room: { 'room.ts:throwGrenade': 'grenadeCore.ts:startThrow', 'room.ts:placeCharge': 'grenadeCore.ts:placeCharge' }, how: 'claims', note: 'startRefused far/walled on the release point the page sends; for a hand throw, walled is the start-tie (throwTied, LANE-KILL B-06); LATER 1407: a hand throw\'s refusal told to its thrower (`stale`, request \'throw\', its seq), the page retiring its copy (grenadeCore.ts giveBack)' },
+  'throw: hand *': { room: { 'room.ts:throwGrenade': 'grenadeCore.ts:startThrow' }, how: 'claims', note: 'startRefused far on the release point the page sends (the walls are not asked of a hand throw since LANE-KILL B-06); LATER 1407: the refusal of a hand throw told to its thrower (`stale`, request `throw`, its seq), the page retiring its copy (grenadeCore.ts giveBack)' },
+  'throw: hand through wall': { room: { 'room.ts:throwGrenade': 'grenadeCore.ts:letGo' }, how: 'refuses', note: 'DG-JAIL-DOORWAY (the owner\'s approved divergence, OT.R170): the start lines of net/startLine.ts throwStartWalled, Desert Glory\'s jail-doorway walls alone -- the page skips the launch at its hand-open by the same function, nothing spent; told to its thrower as LATER 1407 tells' },
+  'throw: hand untied': { room: { 'room.ts:throwGrenade': 'grenadeCore.ts:startThrow' }, how: 'claims', note: 'HAND-WALLED-KEYS (the main controller, option A, 2026-11-28; was `hand walled`): the start-tie (throwTied, LANE-KILL B-06), no launch tied to a hand the body has; told to its thrower as LATER 1407 tells' },
+  'throw: charge *': { room: { 'room.ts:placeCharge': 'grenadeCore.ts:placeCharge' }, how: 'claims', note: 'HAND-WALLED-KEYS (was `hand far` / `hand walled`): the SVC-23b path of a placed charge, startRefused(placed) far/walled on the point the page sends' },
   'throw: launch': { room: { 'room.ts:throwGrenade': 'grenadeCore.ts:startThrow' }, how: 'claims', note: 'throwLaunchAllowed bounds the page\'s velocity (TB-9: power sampled from 0); LATER 1407: a hand throw\'s refusal told to its thrower (`stale`, request \'throw\', its seq), the page retiring its copy (grenadeCore.ts giveBack)' },
   'throw: unclear': { room: { 'room.ts:throwGrenade': 'grenadeCore.ts:startThrow' }, how: 'refuses', note: 'LANE-KILL B-06: the same throwClear (r0004 0x54e6f0; r0001 FUN_005499e0 superseded under OT.R97) the page asks at its release request; LATER 1407: a hand throw\'s refusal told to its thrower (`stale`, request \'throw\', its seq), the page retiring its copy (grenadeCore.ts giveBack)' },
   'throw: facing': { room: { 'room.ts:placeCharge': 'grenadeCore.ts:placeCharge' }, how: 'claims' },
@@ -319,9 +325,9 @@ export const REFUSAL_MIRRORS: Record<string, Entry> = {
   // ---- the turret's mount, take and release ----
   'mount: stale': { room: { 'room.ts:resolveMounts': 'turretPage.ts:action' }, how: 'wire' },
   'mount: its command never ran': { room: { 'room.ts:resolveMounts': 'net/client.ts:lastSeq' }, how: 'wire' },
-  'mount: not alive': { room: { 'room.ts:resolveMounts': 'walk.ts:mountRefused', 'room.ts:takeMount': 'walk.ts:mountRefused' }, how: 'refuses' },
+  'mount: not alive': { room: { 'room.ts:resolveMounts': 'walk.ts:mountRefused', 'room.ts:takeMount': 'walk.ts:mountRefused', 'room.ts:mountWord': 'walk.ts:mountRefused' }, how: 'refuses', note: "mountWord: the page's refused word, the cause the room's own read (LATER 1886)" },
   'mount: mounted': { room: { 'room.ts:resolveMounts': 'turretPage.ts:target' }, how: 'refuses' },
-  'mount: fall': { room: { 'room.ts:resolveMounts': 'walk.ts:mountRefused', 'room.ts:takeMount': 'walk.ts:mountRefused' }, how: 'refuses' },
+  'mount: fall': { room: { 'room.ts:resolveMounts': 'walk.ts:mountRefused', 'room.ts:takeMount': 'walk.ts:mountRefused', 'room.ts:mountWord': 'walk.ts:mountRefused' }, how: 'refuses', note: "mountWord: the page's refused word, the cause the room's own read (LATER 1886)" },
   'mount: mounting': { room: { 'room.ts:resolveMounts': 'turretPage.ts:action' }, how: 'refuses', note: 'the predicted release on its way' },
   'mount: occupied': { room: { 'room.ts:resolveMounts': 'turretPage.ts:target' }, how: 'refuses' },
   'mount: busy': {
@@ -329,11 +335,15 @@ export const REFUSAL_MIRRORS: Record<string, Entry> = {
     note: 'the room refuses a mount while the mover\'s move is busy; the page\'s target asks no move',
   },
   'mount: launcher': { room: { 'room.ts:resolveMounts': 'turretPage.ts:target' }, how: 'refuses', note: 'launcherSet' },
+  'mount: placing': { room: { 'room.ts:resolveMounts': 'turretPage.ts:target' }, how: 'refuses', note: 'placing (the CanStartAction fix (c): r0004 action 10 refuses the mount under Place claymore, r4 0x5baed4-0x5baef0)' },
   'mount: {shut}': { room: { 'room.ts:resolveMounts': 'turretPage.ts:target' }, how: 'refuses', note: 'kitLocked' },
-  'mount: reach': { room: { 'room.ts:resolveMounts': 'turretPage.ts:target' }, how: 'refuses', note: 'canMount' },
+  'mount: reach': { room: { 'room.ts:resolveMounts': 'turretPage.ts:target', 'room.ts:takeMount': 'turretPage.ts:takeVetoedHere', 'room.ts:mountWord': 'turretPage.ts:takeVetoedHere' }, how: 'refuses', note: "canMount; at the take, takeVetoed (LATER 1673 / 1886); mountWord: the page's refused word" },
   'mountTake: not reserved': { room: { 'room.ts:mountWord': 'turretPage.ts:takeOwn' }, how: 'wire' },
   'mountTake: stale': { room: { 'room.ts:mountWord': 'turretPage.ts:takeOwn' }, how: 'wire' },
   'mountTake: ahead': { room: { 'room.ts:mountWord': 'turretPage.ts:takeOwn' }, how: 'wire' },
+  'mountTake: no word': { room: { 'room.ts:resolveMounts': 'turretPage.ts:takeOwn' }, how: 'wire', note: 'the bound releases a reservation no word took (LATER 1886, MOUNT_WORD_BOUND_ADAPTATION); log only' },
+  'mountTake: no take': { room: { 'room.ts:resolveMounts': 'turretPage.ts:takeOwn' }, how: 'wire', note: "the bound releases a worded reservation whose word's command never ran (LATER 1886's fold B2); log only" },
+  'mountTake: late': { room: { 'room.ts:mountWord': 'turretPage.ts:takeOwn' }, how: 'wire', note: "a plain word naming a command the room already ran releases (the controller's R165, LATER 1886); the page un-takes on the release tell; log only" },
   'dismount: mounting': { room: { 'room.ts:takeDismount': 'turretPage.ts:releaseOffered' }, how: 'refuses' },
   'dismount: reload': { room: { 'room.ts:takeDismount': 'turretPage.ts:releaseOffered' }, how: 'refuses' },
   // ---- the prompts' actions: doors, switches, the bomb, pickups, hostages, the dance ----

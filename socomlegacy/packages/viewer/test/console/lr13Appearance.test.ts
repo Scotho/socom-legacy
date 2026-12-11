@@ -52,11 +52,11 @@ const options = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(
 describe('LR-13 C: Appearance under System Settings, Theme & background its pushed panel', () => {
   it('the tabs keep their order; Appearance opens on the link to Theme & background, its words the theme and the picture', () => {
     const { ctl, options: opts } = boot();
-    expect(opts.categories().map((c) => c.id)).toEqual(['display', 'app', 'appearance', 'audio', 'controller', 'communication', 'account']);
-    ctl.doAct('opt:appearance');
+    expect(opts.categories().map((c) => c.id)).toEqual(['controller', 'video', 'hud', 'audio', 'voice', 'launcher', 'system']);   // LUI-2: the rail; Appearance is Launcher
+    ctl.doAct('opt:launcher');
     page!.render();
-    expect(title()).toBe('Appearance');
-    expect(labels().slice(0, 5)).toEqual(['Theme & background', 'Backdrop motion', 'Clock', 'Launcher sounds', 'Launcher sound volume']);
+    expect(title()).toBe('Launcher');
+    expect(labels().slice(0, 5)).toEqual(['Theme & background', 'Backdrop motion', 'Clock', 'Interface size', 'Scanline overlay']);   // LUI-2: the sounds on Audio
     const link = optRowEls()[0]!;
     expect(link.classList.contains('cx-r--link')).toBe(true);
     expect(optRowValue(link)).toBe('Navy & Gold · Wave only');
@@ -64,11 +64,11 @@ describe('LR-13 C: Appearance under System Settings, Theme & background its push
 
   it('Cross on the link pushes the panel: the seven themes, then None and Crossroads; no tabs; the crumb names Appearance', () => {
     const { ctl } = boot();
-    ctl.doAct('opt:appearance');
+    ctl.doAct('opt:launcher');
     ctl.press('cross');
     expect(ctl.S.opt.panel).toBe('theme');
     expect(title()).toBe('Theme & background');
-    expect(document.querySelector('#stage .cx-crumb')!.textContent).toContain('Appearance');
+    expect(document.querySelector('#stage .cx-crumb')!.textContent).toContain('Launcher');
     expect(document.querySelector('#stage .cx-tabs')).toBeNull();
     expect(labels()).toEqual([...THEMES.map((t) => t.label), 'None', 'Crossroads']);
     expect(document.querySelectorAll('#stage .cx-r[role="heading"]')).toHaveLength(2);   // Theme, Background picture
@@ -76,7 +76,7 @@ describe('LR-13 C: Appearance under System Settings, Theme & background its push
 
   it('in the panel Cross picks (applied and saved at once); L1 / R1 stay put; Circle goes back to the link', async () => {
     const { ctl, options: opts } = boot();
-    ctl.doAct('opt:appearance');
+    ctl.doAct('opt:launcher');
     ctl.press('cross');
     focusRow('Frost');
     ctl.press('cross');
@@ -88,19 +88,19 @@ describe('LR-13 C: Appearance under System Settings, Theme & background its push
     expect(ctl.S.opt.panel).toBe('theme');
     ctl.press('circle');
     expect(ctl.S.opt.panel).toBeUndefined();
-    expect(title()).toBe('Appearance');
+    expect(title()).toBe('Launcher');
     expect(labels()[ctl.S.opt.row]).toBe('Theme & background');
     expect(optRowValue(optRowEls()[0]!)).toBe('Frost · Wave only');
   });
 
   it('the header\'s Back leaves the panel for Appearance, as Circle does', () => {
     const { ctl } = boot();
-    ctl.doAct('opt:appearance');
+    ctl.doAct('opt:launcher');
     ctl.press('cross');
     ctl.pointer('press', { b: 'circle', fk: 'back' });
     expect(ctl.S.screen).toBe('options');
     expect(ctl.S.opt.panel).toBeUndefined();
-    expect(title()).toBe('Appearance');
+    expect(title()).toBe('Launcher');
   });
 });
 
@@ -108,8 +108,8 @@ describe('LR-13 C: Settings\' third item, the theme drop-up', () => {
   it('Settings lists System Settings, App, Theme; Theme says the current theme', () => {
     const { ctl } = boot();
     const items = homeItems('options', ctl.S, ctl.A);
-    expect(items.map((x) => x.title)).toEqual(['Game', 'Launcher', 'Theme']);
-    expect(items[2]).toMatchObject({ icon: 'palette', act: 'themes', sub: 'Navy & Gold' });
+    expect(items.map((x) => x.title)).toEqual(['Controller', 'Video', 'HUD', 'Audio', 'Voice & chat', 'Launcher', 'System', 'Theme']);   // LUI-2 (LUI.R7)
+    expect(items[7]).toMatchObject({ icon: 'palette', act: 'themes', sub: 'Navy & Gold' });
   });
 
   it('Cross opens it over the item: the seven themes with their three swatches, the current one checked and focused', () => {
@@ -140,7 +140,7 @@ describe('LR-13 C: Settings\' third item, the theme drop-up', () => {
     expect(opts.value('theme')).toBe(1);
     expect(ctl.S.thm.open).toBe(false);
     expect(dropup()).toBeNull();
-    expect(homeItems('options', ctl.S, ctl.A)[2]!.sub).toBe(THEMES[1]!.label);
+    expect(homeItems('options', ctl.S, ctl.A).find((x) => x.act === 'themes')!.sub).toBe(THEMES[1]!.label);
     expect(localStorage.getItem('s2u.console.v1.theme')).toBe('1');
   });
 

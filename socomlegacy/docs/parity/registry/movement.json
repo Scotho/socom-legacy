@@ -310,7 +310,7 @@
       "source": "FUN_0059b440 D:L456467-456570; disc READERC.ZAR dynamics.rdr gravity",
       "note": "docs/research/88-feel-parity.md",
       "tests": [
-        { "file": "packages/viewer/test/jump.parity.test.ts", "name": "Jump land hard holds 55 ticks (0.903 s) and gives way to the stick past NoInterrupt 0.35: tick 20, not 19", "data": "none" },
+        { "file": "packages/viewer/test/jump.parity.test.ts", "name": "Jump land hard holds 55 ticks (0.903 s) and gives way to the stick past NoInterrupt 0.35, read before the advance: tick 21, not 20", "data": "none" },
         { "file": "packages/viewer/test/walk.test.ts", "name": "stepping off a 42-unit deck falls under 235 a second squared, lands hard after ~0.60 s, and runs on after the clip", "data": "none" },
         { "file": "packages/viewer/test/walk.test.ts", "name": "the 142 deck east of A's spawn: its pipeworks rail stops the walk on the deck; a fall of 42 off an open edge takes ~0.60 s (W2.2b)", "data": "fixture" }
       ]
@@ -373,13 +373,13 @@
     },
     {
       "id": "movement.jump.standing-interrupt",
-      "claim": "The standing jump gives way to a stick past 0.1 once its phase passes NoInterrupt 0.7: on tick 44 (0.733 s).",
+      "claim": "The standing jump gives way to a stick past 0.1 once its phase, read before the update advances it, passes NoInterrupt 0.7: on tick 45 (0.750 s) (LATER 1710; was tick 44, the phase read after the advance).",
       "level": "reading",
-      "source": "FUN_00587c20 D:L445514-445576; FUN_00550ef0 D:L418180-418190; disc READERC.ZAR motion.rdr seal_jump NoInterrupt",
+      "source": "FUN_00587c20 D:L445514-445576; FUN_00550ef0 D:L418180-418190; r0004 CanInterrupt FUN_0058d250 in CZSealBody::Tick D4:L456866-456895 (the phase before the advance); disc READERC.ZAR motion.rdr seal_jump NoInterrupt",
       "note": "docs/research/80-the-jump.md",
       "tests": [
-        { "file": "packages/viewer/test/jump.parity.test.ts", "name": "gives way to the stick past NoInterrupt 0.7 of its phase: on tick 44 (0.733 s), not on tick 43", "data": "none" },
-        { "file": "packages/viewer/test/walk.test.ts", "name": "the standing jump gives way to the stick past 0.7 of its phase (0.73 s), not before", "data": "none" }
+        { "file": "packages/viewer/test/jump.parity.test.ts", "name": "gives way to the stick past NoInterrupt 0.7 of its phase, read before the tick advances it: on tick 45 (0.750 s), not on tick 44", "data": "none" },
+        { "file": "packages/viewer/test/walk.test.ts", "name": "the standing jump gives way to the stick past 0.7 of its phase, read before the tick advances it (0.75 s; LATER 1710), not before", "data": "none" }
       ]
     },
     {
@@ -466,12 +466,12 @@
     },
     {
       "id": "movement.landing.hard",
-      "claim": "Jump land hard holds the mover 0.903 s (55 ticks) and gives way to the stick past NoInterrupt 0.35 of its phase (tick 20).",
+      "claim": "Jump land hard holds the mover 0.903 s (55 ticks) and gives way to the stick past NoInterrupt 0.35 of its phase, read before the advance (tick 21; LATER 1710, was 20; the landing push against Tick unread, so the rule's consequence).",
       "level": "reading",
       "source": "FUN_00587c20; disc READERC.ZAR motion.rdr seal_land_hard playback 1, NoInterrupt 0.35",
       "note": "docs/research/80-the-jump.md",
       "tests": [
-        { "file": "packages/viewer/test/jump.parity.test.ts", "name": "Jump land hard holds 55 ticks (0.903 s) and gives way to the stick past NoInterrupt 0.35: tick 20, not 19", "data": "none" }
+        { "file": "packages/viewer/test/jump.parity.test.ts", "name": "Jump land hard holds 55 ticks (0.903 s) and gives way to the stick past NoInterrupt 0.35, read before the advance: tick 21, not 20", "data": "none" }
       ]
     },
     {
@@ -830,7 +830,7 @@
       "source": "capture cam_pcsx2_mission.txt line 8",
       "note": "docs/research/88-feel-parity.md",
       "tests": [
-        { "file": "packages/viewer/test/look.parity.test.ts", "name": "the map camera half-angles 0.6109 by 0.4276; the fly camera projects 49 degrees vertical, and 70 horizontal at the PS2 aspect", "data": "none" }
+        { "file": "packages/viewer/test/look.parity.test.ts", "name": "the world camera half-angles: 35 deg exact by 0.4276 (the loader overrides the record hfov 0.6109: LATER 1765); the fly camera projects 49 degrees vertical, and 70 horizontal at the PS2 aspect", "data": "none" }
       ],
       "owed": "the native horizontal angle (78 at 16:9) is a presentation proposal for the owner (research 88 section 2 item 5); the test above drives the viewer's FlyCamera projection at the PS2 aspect, the 16:9 row stays REPORTED in feelParity.test.ts"
     },
@@ -1056,12 +1056,13 @@
     },
     {
       "id": "movement.peek.gates",
-      "claim": "The peek is the d-pad held, refused on the move, into a wall within the side ray (9.5 right, 7.8375 left), through a jump or landing clip and a kit hold; no locomotion while it holds.",
+      "claim": "The peek is the d-pad held, taken on the move as from still (a stick-held press stops the walk; LEAN-WHILE-MOVING, LATER 1617), refused into a wall within the side ray (9.5 right, 7.8375 left), through a jump or landing clip and a kit hold; no locomotion while it holds.",
       "level": "reading",
-      "source": "FUN_00594cf0 D:L453431-453457; FUN_00596d60; FUN_005b4340 D:L469321-469353; FUN_005870e0 D:L445166-445175",
+      "source": "FUN_00594cf0 D:L453431-453458; FUN_00596d60 D:L453922-453975; FUN_005b4340 D:L469321-469400; FUN_00587c20 D:L445514-445576; FUN_005870e0 D:L445166-445175",
       "note": "docs/research/86-traversal.md",
       "tests": [
-        { "file": "packages/viewer/test/traversal.test.ts", "name": "does not start a peek on the move, or into a wall within the side ray (9.5 right, 7.8375 left)", "data": "none" },
+        { "file": "packages/viewer/test/traversal.test.ts", "name": "starts a peek on the move (LEAN-MOVE-r0004), never into a wall within the side ray (9.5 right, 7.8375 left)", "data": "none" },
+        { "file": "packages/viewer/test/peekWhileMoving.test.ts", "name": "walking: the peek starts on the press tick and the speed is under 0.5 within 7 ticks, 0 while held", "data": "none" },
         { "file": "packages/viewer/test/traversal.test.ts", "name": "a kit hold refuses the peek until it ends (review 2, M-1)", "data": "none" },
         { "file": "packages/viewer/test/traversal.test.ts", "name": "a jump pressed during a held peek is refused, not frozen: the lean clip is a one-shot on top (FUN_0057e1b0; review 4)", "data": "none" }
       ]

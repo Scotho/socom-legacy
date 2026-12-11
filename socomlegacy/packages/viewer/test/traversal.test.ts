@@ -22,7 +22,7 @@ import {
   CLIMB_CROUCH_END_READING, CLIMB_STEER_READING, CLIMB_STEP_UP_STICK_READING, CLIMB_TOP_FLOOR_READING, CLIMB_CUT_READING, CLIMB_NO_INTERRUPT, CLIMB_RESUME_STICK_READING, LADDER_STANDOFF, PISTOL_CLIMB_CLIPS_READING, rippleAnimation,
   DIVE_END_BLEND_READING, DIVE_ROOT_FALL_READING, DIVE_ROOT_SEED_READING, Traversal, TRAVERSAL_CLIPS, type TraversalEvent,
   CLIMB_BODY_CLIPS, CLIMB_HIT_CANCELS_READING, CLIMB_OFFER_GATE_READING, CLIMB_PENDING_STANCE_READING, CLIMB_USEVELY_READING, climbOffered,
-  CLIMB_OVER_AXES_READING, CLIMB_OVER_FALL_READING, CLIMB_STEER_TILT_READING,
+  CLIMB_OVER_AXES_READING, CLIMB_OVER_FALL_READING, CLIMB_STEER_TILT_READING, HANG_DROP_ROOT_READING, HANG_ROOT_CAP_READING, LEAN_RELOAD_GATE_READING,
 } from '../src/traversal';
 
 /**
@@ -234,6 +234,77 @@ describe('the ladder on a synthetic wall (research 86 section 2)', () => {
       t.action();
       w.tick(FORWARD);
       expect(events[0]).toEqual({ type: 'ladderMount', from: 'top' });
+    });
+
+    // LATER 1787 (LADDER-TOP-MOUNT-PINS; R4B-13 item 8; ledger row 32 PARTIAL; atlas-waves' read,
+    // reading, pending review): the head's mount is the press on an offered CLIMB, and the offer asks FUN_005a7980(actor, 1)
+    // (D:L469412) -- the swap -- and the lock's sets, so r0004's added refusal in CanMountLadderFromTop (r4 0x584d50-0x584d68)
+    // has no player-visible case the offer leaves open for the terms the port carries (the uncarried ones: LATER 1860). PINS of the port's answer, not new behaviour.
+    const atHead = (): { w: Walker; t: Traversal; events: TraversalEvent[] } => {
+      const r = rig();
+      r.w.place(0, 60, -20); r.w.state.yaw = 180;
+      run(r.w, FORWARD, () => r.t.climbPrompt()?.kind === 'ladder', 240);
+      expect(r.t.climbPrompt()?.kind).toBe('ladder');
+      return r;
+    };
+
+    it('LATER 1787: a press at the head mid-swap mounts nothing (the offer refuses a swap, D:L469412)', () => {
+      const { w, t, events } = atHead();
+      expect(w.swapWeapon('pistol', false)).not.toBeNull();
+      w.tick(STILL);
+      expect(w.swapping()).toBe(true);
+      expect(t.climbPrompt()).toBeNull();
+      t.action(); w.tick(STILL);
+      expect(t.state().kind).toBe('none');
+      expect(events).toEqual([]);
+    });
+
+    it('LATER 1787: once the swap ends the head offers CLIMB again and the press mounts from the top', () => {
+      const { w, t, events } = atHead();
+      w.swapWeapon('pistol', false);
+      run(w, STILL, () => !w.swapping(), 600);
+      expect(w.swapping()).toBe(false);
+      w.tick(STILL);
+      expect(t.climbPrompt()?.kind).toBe('ladder');
+      t.action(); w.tick(STILL);
+      expect(events[0]).toEqual({ type: 'ladderMount', from: 'top' });
+    });
+
+    it("LATER 1787: the lock's sets (Walker.climbLock) refuse the head's offer and its press", () => {
+      const { w, t, events } = atHead();
+      w.climbLock = () => true;
+      w.tick(STILL);
+      expect(t.climbPrompt()).toBeNull();
+      t.action(); w.tick(STILL);
+      expect(events).toEqual([]);
+      w.climbLock = null;
+      w.tick(STILL);
+      expect(t.climbPrompt()?.kind).toBe('ladder');
+    });
+
+    // LATER 1787 (the Fable review's F4, reading, pending a second read): r0004's controller PreTick FUN_0059a6e0 takes the
+    // Action (D4:L494127-494168) before the item select (D4:L494210-494234); the select sets +0x5e1 bit 0x10
+    // (FUN_005cc730 D4:L521058-521077), which the kit's pre-tick turns into the swap start (FUN_005c84c0 D4:L518537),
+    // so FUN_005ad660(actor, 1) answers from the select on and the mount's re-ask (FUN_00584cf0 D4:L482145) refuses: r0004
+    // mounts nothing on that command. The port agrees (the swap refuses the offer before the press is taken).
+    it('LATER 1787: a swap pressed on the command of the Action at the head -- the port mounts nothing (as r0004)', () => {
+      const { w, t, events } = atHead();
+      w.swapWeapon('pistol', false);
+      t.action();
+      w.tick(STILL);
+      expect(t.state().kind).toBe('none');
+      expect(events).toEqual([]);
+    });
+
+    it('LATER 1787 (cx-1787 F2): the same as ONE command through MoverSim -- Swap | Action on one command at the head mounts nothing, the swap taken', () => {
+      const { w, t, events } = atHead();
+      const sim = new MoverSim(w, t);
+      const cmd: Command = { seq: 1, forward: 0, right: 0, yaw: w.state.yaw, pitch: w.state.pitch, turn: 0, buttons: Button.Swap | Button.Action, stance: 0, weapon: 1 };
+      sim.apply(cmd);
+      for (let k = 2; k < 6; k++) sim.apply({ ...cmd, seq: k, buttons: 0 });
+      expect(sim.weapon, 'the swap taken').toBe(1);
+      expect(t.state().kind).toBe('none');
+      expect(events).toEqual([]);
     });
 
     it('asks the offer\'s common gates as the crate\'s does (the same FUN_005b3ce0): none prone, scoped or swapping', () => {
@@ -1373,15 +1444,23 @@ describe('LATER 1250: the other climbs steer on the tilted refPt (FUN_005b3340, 
       }
       expect(most, 'the tilt is no rounding: its offset reaches over 0.1').toBeGreaterThan(0.1);
       if (kind === 'high') {
-        // "Stand -> Hang"'s uncut end reveals the hang where the clip and the steer left the root: the tilt's open vertical
-        // kept in the hang's root (`hangRoot`), held through the hang.
+        // "Stand -> Hang"'s uncut end reveals the hang. LATER 1631 (`HANG_ROOT_CAP_READING`; reading, pending review):
+        // every hang frame draws the root at 11.487 over the feet (`FUN_0059afd0`'s cap, D:L456455-456456), so the tilted
+        // and the flat twin hang with the same drawn root -- the tilt's open vertical is not kept into the hang. *Was*
+        // (LATER 1250, the port's own model): the hang's root kept that command's open vertical (`hangRoot -= v`).
         const end = tilted.rows.findIndex((r, i) => i > 1 && r.kind !== 'climb');
         expect(tilted.rows[end]!.kind).toBe('hang');
         expect(flat.rows[end]!.kind).toBe('hang');
-        // The end's own command steers too (its advance, then the end): the hang's root keeps that command's open vertical.
-        const last = law(shape, o.ref, tilted.rows.slice(0, end).map((r) => r.yaw));
-        expect(tilted.rows[end]!.body! - flat.rows[end]!.body!).toBeCloseTo(last.dy[end - 1]!, 6);
-        expect(tilted.rows[end + 2]!.body! - flat.rows[end + 2]!.body!).toBeCloseTo(last.dy[end - 1]!, 6);
+        expect(tilted.rows[end + 2]!.body! - tilted.rows[end + 2]!.y).toBeCloseTo(HANG_ROOT_CAP_READING, 6);
+        expect(flat.rows[end + 2]!.body! - flat.rows[end + 2]!.y).toBeCloseTo(HANG_ROOT_CAP_READING, 6);
+        // The tilt's open vertical goes to the feet (`hangEnd`), so the tilted twin's drawn world root is continuous into
+        // the hang as the flat one's is -- a wrong sign on it would step the body by twice the open vertical here.
+        for (const twin of [tilted, flat]) {
+          // the reveal's step no larger than the clip's own last tick's (0.004 against 0.010 here; a wrong sign: ~0.3)
+          const last = Math.abs(twin.rows[end - 1]!.body! - twin.rows[end - 2]!.body!);
+          expect(Math.abs(twin.rows[end]!.body! - twin.rows[end - 1]!.body!), 'the reveal: the world root continuous').toBeLessThanOrEqual(last + 1e-6);
+          expect(twin.rows[end + 2]!.body!).toBeCloseTo(twin.rows[end]!.body!, 6);
+        }
       }
     });
   }
@@ -1792,6 +1871,30 @@ describe("NU-1b B1: the climb's offer asks the original's gates (research 313 se
     expect(climbOffered(w), 'getting up').toBe(false);
     run(w, STILL, () => w.action === null, 240);
     expect(climbOffered(w), 'up').toBe(true);
+  });
+
+  // LATER 1671 JUMP-CLIMB-OFFER (B2-5 (2); reading, pending review): r0004's CanStartAction (0x005ba680) kind 2
+  // (CanTraverse) refuses while the standing `Jump` plays (D4:L510912-510914). The capture JUMP-CLIMB-OFFER-r0004 (measured,
+  // one console; zip sha256 6bba6f40...; RECORD.md R1): at the ledge and the ladder foot `Jump` stays on top 30 frames and
+  // never leaves the ground; the offer bit reads 0 through it and again from the frame after it; the action key pressed
+  // mid-jump starts no climb and no ladder, and the body stands where it stood. The ladder's offer asks the same function.
+  it('LATER 1671: the standing jump refuses the climb offer while it plays; the press mid-jump climbs nothing; its end offers it again', () => {
+    const { w, t, events } = atCrate();
+    expect(w.jump()).toBe(true);
+    expect(w.action?.name, 'the standing jump (no running speed at rest)').toBe('jump');
+    w.tick(STILL);
+    expect(w.airborne).toBe(false);
+    expect(climbOffered(w), 'mid-jump').toBe(false);
+    expect(t.climbPrompt(), 'no prompt mid-jump').toBeNull();
+    const [x, z] = [w.state.x, w.state.z];
+    t.action();
+    w.tick(STILL);
+    expect(events, 'the press mid-jump starts nothing').toEqual([]);
+    expect(t.state().kind).toBe('none');
+    expect(Math.hypot(w.state.x - x, w.state.z - z), 'stands where it stood').toBeLessThan(1e-6);
+    run(w, STILL, () => w.action === null, 240);
+    w.tick(STILL);
+    expect(t.climbPrompt()?.kind, 'the jump over: offered again').toBe('low');
   });
 
   // LATER 509 (research 369 §1 term 4): the common gate's throw term holds the rifle's throws and the four tosses -- the
@@ -2329,7 +2432,7 @@ describe('the peek (research 86 section 4)', () => {
     expect([w.state.x, w.state.z]).toEqual(at);
   });
 
-  it('does not start a peek on the move, or into a wall within the side ray (9.5 right, 7.8375 left)', () => {
+  it('starts a peek on the move (LEAN-MOVE-r0004), never into a wall within the side ray (9.5 right, 7.8375 left)', () => {
     const polys = [floor(-100, -100, 100, 100, 0), quad([8, 0, -50, 8, 0, 50, 8, 30, 50, 8, 30, -50], 2)];
     const grid = world(polys);
     const w = new Walker(grid);
@@ -2342,9 +2445,68 @@ describe('the peek (research 86 section 4)', () => {
     expect(t.pose()).toBeNull();
     t.lean(-1);                                                      // left is clear
     w.tick(FORWARD);
-    expect(t.pose()).toBeNull();                                     // moving: no peek
-    w.tick(STILL);
+    // LEAN-WHILE-MOVING (LATER 1617): the press peeks with the stick held (measured on the original, capture
+    // LEAN-MOVE-r0004 5cabfa5a, not yet capture-scored; no stick test on the start, r0001 FUN_005b4340
+    // D:L469321-469400, a reading). Was: "moving: no peek".
     expect(t.pose()?.clip).toBe('seal_stand2llean');
+    expect(Math.hypot(w.state.vx, w.state.vz)).toBe(0);
+  });
+
+  it("L50: no peek starts while reloading, still or moving; the held lean peeks the tick the reload lets go (LEAN_RELOAD_GATE_READING)", () => {
+    // r0004 CSealCtrl::PreTick FUN_0059a6e0 writes the lean request +0x375 only while IsReloading (r0004 0x5ad790, r0001
+    // FUN_005a7ab0) answers 0 (D4:L494382-494385, D4:L494396-494399; r0001 D:L453445 / D:L453456 has no gate). Reading +
+    // measured on one console (a PC run, LEAN-RELOAD-r0004: no lean in 19 of 19 reload rounds, still and moving; the
+    // lean one clock step after the reload's end, the key held), pending review; not capture-scored.
+    expect(LEAN_RELOAD_GATE_READING).toBe('start refused');
+    for (const input of [STILL, FORWARD]) {
+      const { grid, polys } = plain();
+      const w = new Walker(grid);
+      const t = new Traversal(grid, polys);
+      w.driver = t;
+      w.place(0, 10, 0);
+      let reloading = true;
+      w.reloading = () => reloading;                                // the kit's IsReloading, the page's or the room's
+      for (let i = 0; i < 10; i++) w.tick(input);                   // the walk under way (FORWARD) or still
+      t.lean(1);
+      for (let i = 0; i < 30; i++) {
+        w.tick(input);
+        expect(t.peeking()).toBe(0);                                // the request stays 2: no peek
+        expect(t.pose()).toBeNull();
+        if (input === FORWARD) expect(Math.hypot(w.state.vx, w.state.vz)).toBeGreaterThan(0);   // the walk goes on
+      }
+      reloading = false;                                            // the reload's end
+      w.tick(input);                                                // the next read of the held key peeks
+      expect(t.peeking()).toBe(1);
+      expect(t.pose()?.clip).toBe('seal_stand2rlean');
+      expect(Math.hypot(w.state.vx, w.state.vz)).toBe(0);           // and the walk stops, as LEAN-MOVE's
+    }
+  });
+
+  it('L50: a peek already held is KEPT when a reload starts over it, still and crouched (LEAN_RELOAD_GATE_READING gates the start only; PEEK_HOLD_CONTINUES_READING)', () => {
+    // The port's behaviour before the fold stands (PLAN-2 s.8: a choice between readings, not ruled). (a) kept, the
+    // default: FUN_005a82e0 pushes a still reload over the lean and pops nothing (D:L462925-462928). (c) per case:
+    // FUN_0057d810 D:L440457-440465 pops only while a lean id (0x1d-0x20, DAT_003deb00 / deb08) is the top -- a long
+    // reload delay or a bolt / pump after-shot timer; the default 0.01 s ReloadDelay puts the clip on top at once. Both
+    // recorded in research 86 s7.2 for the owner; owed: a capture of R pressed mid-peek, r0004.
+    expect(LEAN_RELOAD_GATE_READING).toBe('start refused');
+    for (const crouched of [false, true]) {
+      const { grid, polys } = plain();
+      const w = new Walker(grid);
+      const t = new Traversal(grid, polys);
+      w.driver = t;
+      w.place(0, 10, 0);
+      if (crouched) { w.stance = 'crouch'; for (let i = 0; i < 60; i++) w.tick(STILL); expect(w.posture).toBe('crouch'); }
+      let reloading = false;
+      w.reloading = () => reloading;
+      t.lean(1);
+      w.tick(STILL);
+      expect(t.peeking()).toBe(1);
+      reloading = true;                                             // R pressed mid-peek
+      for (let i = 0; i < 30; i++) { w.tick(STILL); expect(t.peeking(), `tick ${i}`).toBe(1); }   // RED on the fold's head: dropped
+      reloading = false;
+      w.tick(STILL);
+      expect(t.peeking()).toBe(1);
+    }
   });
 
   it('a peek already held ends when a turn puts the side ray into a wall', () => {
@@ -2733,6 +2895,86 @@ describe('the hang, as the game plays it (research 86 section 3.7)', () => {
     expect(w.state.y).toBe(0);
     expect(events.map((e) => e.type)).toContain('climbEnd');
   });
+
+  // HANG-DROP-RISE (a player report, 2026-11-24: letting go of a hang lifts the body over the ledge before it drops;
+  // `HANG_DROP_ROOT_READING`): the drawn root -- the feet plus the move's root over them -- rises by the feet's rise alone,
+  // the clip root's own (18.82 up to 21.3), and never stands higher over the feet than the hang held it.
+  it('RED: letting go, the drawn root rises no more than the feet do -- not to the clip\'s own height over the raised feet', () => {
+    const { w, t } = hanging();
+    for (let i = 0; i < 60; i++) w.tick(STILL);
+    const y0 = w.state.y, root0 = t.pose()!.rootY!;
+    expect(Number.isFinite(root0)).toBe(true);
+    w.tick(BACK);
+    let peak = 0, feet = 0, falls = 0;
+    for (let i = 0; i < 400 && t.state().kind !== 'none'; i++) {
+      const kind = t.state().kind, r = t.pose()?.rootY ?? null;
+      expect(r, `${kind}: the move draws its own root`).not.toBeNull();   // today: null through the fall (the clip's own)
+      peak = Math.max(peak, w.state.y + r! - (y0 + root0));
+      feet = Math.max(feet, w.state.y - y0);
+      if (kind === 'hangDropFall') { falls++; expect(r!).toBeLessThanOrEqual(root0 + 1e-6); }
+      w.tick(STILL);
+    }
+    expect(falls).toBeGreaterThan(0);
+    expect(peak).toBeLessThanOrEqual(feet + 1e-6);                  // was: 12.32 over the feet's 2.43 (the disc's clips)
+    if (PACK) { expect(feet).toBeGreaterThan(2); expect(feet).toBeLessThan(3); }   // the clip root's rise, 2.43
+    expect(HANG_DROP_ROOT_READING).toBe("the push's rise to the feet; the root no higher over them than the hang held it");
+  });
+
+  // HANG-ROOT-11487 (LATER 1631; reading, pending review; the r0004 half an Opus read, Fable re-read owed): every frame
+  // of a hang draws the root 11.487 over the feet. `FUN_0059afd0` (r0004 `FUN_005a0af0`) caps the root of a forward
+  // play whose motion carries UseVelY at 11.487 (0x4137cac0; D:L456455-456456, D4:L497462-497485); "Hang" (0x22) meets
+  // no exit and `seal_hang`'s own root is 18.285 (the disc's clips), so the hang sits at 11.487 throughout (D:L456356,
+  // D:L456390-456400).
+  it('RED: hanging, every frame draws the root 11.487 over the feet (the original\'s cap on the hang clip\'s own root)', () => {
+    const { w, t } = hanging();
+    for (let i = 0; i < 60; i++) {
+      expect(t.state().kind).toBe('hang');
+      expect(t.pose()!.rootY!, `hang frame ${i}`).toBeCloseTo(11.487, 3);   // was: 11.35 at 30 u (the port's own measure)
+      w.tick(STILL);
+    }
+    expect(HANG_ROOT_CAP_READING).toBe(11.48699951171875);
+  });
+
+  // LATER 1631's review (F1, F3): the cap moves the FEET, not the drawn body -- "Stand -> Hang" ends its root where the
+  // clip and the steer put the hands on the lip, and the hang draws 11.487 over feet that far under it, at every ledge
+  // height in the hang's band, uncut and cut. The world's root in the hang is the pre-1631 one (`h - 11.708` with these
+  // clips: the port's own lift, unchanged); was: the feet at the port's split, the cap stepping the body by -1.4 to +0.9.
+  for (const h of [29, 30, 31, 32]) {
+    for (const cut of [false, true]) {
+      it.skipIf(!PACK)(`LATER 1631: a ${h} u ledge${cut ? ', the climb cut by the stick' : ''} -- the world's root continuous into the hang, 11.487 over the feet there`, () => {
+        const { grid, polys } = climbWorld(h, 1);
+        const k = climber(polys, grid);
+        k.t.setClips(PACK_CLIPS(), null);
+        run(k.w, FORWARD, () => k.t.climbPrompt() !== null, 120);
+        expect(k.t.climbPrompt()?.kind).toBe('high');
+        k.t.action();
+        run(k.w, STILL, () => k.t.state().kind === 'climb', 120);
+        const input: WalkInput = cut ? { forward: 0, right: 1, boost: false } : STILL;
+        let prev: number | null = null, step = 0, revealed = false;
+        for (let i = 0; i < 400 && k.t.state().kind !== 'hang'; i++) {
+          const r = k.t.pose()?.rootY;
+          if (r !== undefined && r !== null) {
+            const world = k.w.state.y + r;
+            if (prev !== null) step = Math.max(step, Math.abs(world - prev));
+            prev = world;
+          }
+          k.w.tick(input);
+        }
+        expect(k.t.state().kind).toBe('hang');
+        revealed = true;
+        const atReveal = k.w.state.y + k.t.pose()!.rootY!;
+        expect(Math.abs(atReveal - prev!), `${h} u: the reveal's step against the climb's own largest (${step.toFixed(3)})`).toBeLessThanOrEqual(step + 1e-6);
+        expect(Math.abs(atReveal - prev!), `${h} u: the reveal's step, absolute (was 0.148 at a 30 u cut, 1.40 at 32 u)`).toBeLessThan(1e-3);
+        expect(k.t.pose()!.rootY!).toBeCloseTo(HANG_ROOT_CAP_READING, 6);
+        if (!cut) expect(atReveal, `${h} u: the hang's world root, the hands on the lip`).toBeCloseTo(h - 11.708, 2);
+        for (let i = 0; i < 30; i++) {
+          k.w.tick(STILL);
+          expect(k.w.state.y + k.t.pose()!.rootY!).toBeCloseTo(atReveal, 6);   // held
+        }
+        expect(revealed).toBe(true);
+      });
+    }
+  }
 
   it('lets go on the jump and on a crouch; climbs on a stand', () => {
     const a = hanging();
@@ -3125,6 +3367,13 @@ describe('the dive (research 86 section 6.1)', () => {
       expect(r.plays.slice(r.end)).not.toContain('turn:prone');
       followsAnimator(r, ['idle:prone']);
       for (let i = r.end; i < r.end + 60; i++) expect(Math.abs(r.drawn[i]! - r.seam[i]!)).toBeLessThanOrEqual(0.02);
+    });
+
+    it('TURN-CLIP-GATE (review F1): a turn within 0.025 on the turn word keeps the body idle, and the seam with it', () => {
+      // 0.0048 x turn_maxrate (2): the EPH capture's slow turn, under the 0.025 gate (FUN_0052eb60, D:L444863; r0004 FUN_00531c80 D4:L435981-435991, FUN_0058bba0 D4:L485525)
+      const r = endCase(STILL, () => ({ dyaw: 0.0096 * TICK, turn: 0.0096 }));
+      expect(r.plays.slice(r.end)).not.toContain('turn:prone');
+      followsAnimator(r, ['idle:prone']);
     });
 
     it('the idle at rest: the seam is the drawn body through the end blend (the first fold\'s F2)', () => {

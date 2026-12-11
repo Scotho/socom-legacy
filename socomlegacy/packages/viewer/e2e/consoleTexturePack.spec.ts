@@ -29,12 +29,12 @@ async function quiet(page: Page): Promise<void> {
   });
 }
 
-/** Settings > Game: its first tab, Display. */
+/** Settings > Video (LUI-2: the texture rows are the Video tab ones; the Settings list names each tab). */
 async function openDisplay(page: Page): Promise<void> {
   await walkRailTo(page, 'Settings');
-  await focusItem(page, 'Game');
+  await focusItem(page, 'Video');
   await page.keyboard.press('Enter');
-  await expect(page.locator('#stage h1')).toHaveText('Display');
+  await expect(page.locator('#stage h1')).toHaveText('Video');
 }
 
 const row = (page: Page): Locator => page.locator('#stage .cx-r[data-id="texture-pack"]');
@@ -81,9 +81,9 @@ test('Display: Texture pack\'s line is one line at 400 wide; the chosen pack\'s 
   }, { hd: HD, gx: GX });
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
-  await expect(page.locator('#stage h1')).not.toHaveText('Display');
+  await expect(page.locator('#stage h1')).not.toHaveText('Video');   // LUI-2: Video (was Display)
   await page.keyboard.press('Enter');
-  await expect(page.locator('#stage h1')).toHaveText('Display');
+  await expect(page.locator('#stage h1')).toHaveText('Video');
 
   await r.scrollIntoViewIfNeeded();
   await expect(hint).toHaveText('2 packs added');

@@ -8,6 +8,7 @@ import { holdRoundLineKeys } from './roundLineKeys';
 import { HID_BY_CODE } from './softKeyboardKeys';
 import { detectDeviceClass, pageDeviceSignals, type DeviceClass, type DeviceSignals } from './deviceClass';
 import { wantsTouchControls } from './touch';
+import { featureKeys, keyMatches, storedFeatureBinds, type KeyTrigger } from './padExtras';
 
 /**
  * KEYBOARD-WHISPER (OT.R48, the owner 2026-10-12: "keyboard in round is acceptable"; web research 266 §3.9, its spec §7):
@@ -122,18 +123,28 @@ export function parseRoundWhisper(line: string): { name: string; message: string
  * round-chat plan's RC-2, RC.R1-R2): the original's ENTER sends only the `/w` whisper and clears any other line unsent
  * (`FUN_002c9b80`; research 266 §3.1, §3.9). The owner's open round chat sends the rest on the game socket as the page's
  * `chat` request (`net/protocol.ts`: `{ type: 'chat'; text; team? }`): a plain line as it is ("no prefix at all
- * required"), `/team <text>` with `team` set; the server decides who hears it (RC.R1) and cuts it. `/w name msg` stays
+ * required"), a `/<text>` line (or its alias `/team <text>`) with `team` set (TEAM-SLASH, the owner 2026-11-27); the
+ * server decides who hears it (RC.R1) and cuts it. `/w name msg` stays
  * the original's whisper, untouched, and a line that is the whisper's command word but no whole whisper (`/w`, `/w kilo`)
- * is still cleared unsent -- never broadcast. Not the original's; the whisper path is.
+ * is still cleared unsent -- never broadcast, never a team line. Not the original's; the whisper path is.
  */
-export const ROUND_CHAT_SEND_ADAPTATION = 'a non-whisper line sent on the game socket as chat, /team with team set; /w the original whisper' as const;
+export const ROUND_CHAT_SEND_ADAPTATION = 'a non-whisper line sent on the game socket as chat, a / line with team set; /w the original whisper' as const;
 
 /**
- * ROUND_CHAT_TEAM_PREFIX_ADAPTATION (V21.R15a; H452: "when prefixing /team, you ONLY message team"): the team line's
- * prefix, matched case-blind and followed by a space; the text after the space and any run of spaces is the line. Held
- * in this one constant (H452's item (c): how a team line is typed stays the owner's to change).
+ * ROUND_CHAT_TEAM_PREFIX_ADAPTATION (a browser adaptation; V21.R15a; H452: "when prefixing /team, you ONLY message team";
+ * H452's item (c): how a team line is typed stays the owner's to change, and he changed it -- the owner, 2026-11-27, in
+ * the controller's seat: "Any chance when you want to speak only to team to type "/" instead of "/team""): a line that
+ * opens on this prefix and is not the whisper (`/w` then a space or the end) is a team line; the text after the prefix
+ * and any run of spaces is the line (`/hello`, `/ hello`: "hello"). `/` alone or with spaces only sends nothing.
  */
-export const ROUND_CHAT_TEAM_PREFIX_ADAPTATION = '/team';
+export const ROUND_CHAT_TEAM_PREFIX_ADAPTATION = '/';
+
+/**
+ * ROUND_CHAT_TEAM_ALIAS_ADAPTATION (a browser adaptation; the owner's earlier `/team` prefix, V21.R15a, kept as an alias
+ * at TEAM-SLASH, 2026-11-27): matched case-blind and followed by a space or the end; the text after it and any run of
+ * spaces is the line (`/team hello`: "hello", never "team hello"); `/team` with no text sends nothing.
+ */
+export const ROUND_CHAT_TEAM_ALIAS_ADAPTATION = '/team';
 
 /** The whisper's command word alone, `/w` then a space or the end, case-blind (`parseRoundWhisper`'s word, `WHISPER_WORD`). */
 function whisperCommand(line: string): boolean {
@@ -144,14 +155,22 @@ function whisperCommand(line: string): boolean {
 
 /**
  * What ENTER sends on the game socket for a line that is no whole whisper (`ROUND_CHAT_SEND_ADAPTATION`): the plain line,
- * or the `/team` line's text with `team`; null for an empty or spaces-only line, a `/team` with no text, or the whisper's
- * command word (`/w`, `/w kilo`: the original's clear).
+ * or a `/` line's text (`/team ` the alias) with `team`; null for an empty or spaces-only line, a `/` or `/team` with no
+ * text, or the whisper's command word (`/w`, `/w kilo`: the original's clear -- never a team line). Leading spaces are
+ * stripped before these rules (TEAM-SLASH review F1): ` /hello` is a team line, and ` /w kilo hi` -- the whisper's word
+ * that the original's parse (`parseRoundWhisper`, unchanged) refused for its leading space -- is cleared unsent, never
+ * broadcast. A plain line is sent as typed, its spaces kept.
  */
 export function roundChatLine(line: string): { text: string; team: boolean } | null {
-  if (line.trim().length === 0 || whisperCommand(line)) return null;
+  const t = line.replace(/^ +/, '');
+  if (t.length === 0 || line.trim().length === 0 || whisperCommand(t)) return null;
+  const a = ROUND_CHAT_TEAM_ALIAS_ADAPTATION;
   const p = ROUND_CHAT_TEAM_PREFIX_ADAPTATION;
-  if (line.slice(0, p.length).toLowerCase() === p && (line.length === p.length || line[p.length] === ' ')) {
-    const text = line.slice(p.length).replace(/^ +/, '');
+  let rest: string | null = null;
+  if (t.slice(0, a.length).toLowerCase() === a && (t.length === a.length || t[a.length] === ' ')) rest = t.slice(a.length);
+  else if (t.startsWith(p)) rest = t.slice(p.length);
+  if (rest !== null) {
+    const text = rest.replace(/^ +/, '');
     return text.trim().length === 0 ? null : { text, team: true };
   }
   return { text: line, team: false };
@@ -168,7 +187,28 @@ export function roundChatLine(line: string): { text: string; team: boolean } | n
  * a literal `import.meta.env.DEV`; OT.R29), so a development build; a release build's online round is controller-only
  * (OT.R29, OT.R48; OT.R114's keyboard-and-mouse pages, `./kbmScope` `kbmAllowed`, are never an online room).
  */
-export const ROUND_CHAT_KBM_CONTROLS_ADAPTATION = 'keyboard-and-mouse controls (a development build): the line opens on tilde or ENTER, untyped; the pad\'s controls: a letter types at once' as const;
+export const ROUND_CHAT_KBM_CONTROLS_ADAPTATION = 'keyboard-and-mouse controls (a development build): the line opens on tilde or ENTER, untyped; elsewhere on its page binds (OT.R192)' as const;
+
+/**
+ * ROUND_CHAT_BOUND_OPENERS_ADAPTATION (LATER 2020; product track, a browser adaptation, OT.R28 / OT.R169; MISSION OT.R192,
+ * the owner's DIVERGENCE, 2026-12-04, in the main controller's seat: "open text chat (defaults to enter), open team chat
+ * (defaults to / - and make sure / does that) - and once those two are added, remove any regular keypress from opening the
+ * chat ui"; asked whether for every player or a setting, his choice "Every player"). It SUPERSEDES his H452 rule above
+ * ("any press of a lettered key should bring up the window") and departs from the original's USB keyboard, whose line
+ * has no open state (OT.R48, `FUN_002c6c70`): in an online round a keyboard page's line starts CLOSED in every build; the
+ * page bind "Open text chat" (`./padExtras` `chatAll`, Enter by default; Numpad Enter with Enter) opens it empty, "Open
+ * team chat" (`chatTeam`, Slash by default) opens it with the team prefix in (`ROUND_CHAT_TEAM_PREFIX_ADAPTATION`), the
+ * opening key never typed; an ordinary key on a closed line passes on. Open, the line is the same: ENTER sends and
+ * closes, ESC clears and closes, a typed `/text` is still a team line. A closed line's openers yield to a repeat, a menu
+ * holding the pad's keys and a page control, as the development line's do. One rule, no setting. Touch and the Xbox
+ * class keep the original's line unchanged (`ROUND_CHAT_READ_ONLY_ADAPTATION`: no open state, a letter types at once);
+ * a development build's tilde and ENTER (`ROUND_TEXT_LINE_DEV_OPEN_ADAPTATION`) open it as before. Not the original's.
+ * CHAT-OPEN-VISIBLE (the owner on v0.4.40: Enter to open chat looked dead): an open line is shown while empty -- the HUD
+ * fades the original's box in while the line is open as it does for a line holding text, and out once it is closed and
+ * empty (`./hudState` `setTextLine`'s `open`); the box alone, no caret (research 266 s3.9 names none). Touch and the Xbox
+ * class never open, so they draw as the original does.
+ */
+export const ROUND_CHAT_BOUND_OPENERS_ADAPTATION = 'an online keyboard page\'s line opens only on Open text chat (Enter) or Open team chat (Slash, the prefix in); touch and the Xbox class unchanged' as const;
 
 /**
  * ROUND_CHAT_ENTER_OPENS_ADAPTATION (a browser adaptation, product track; no original -- the console's line has no open
@@ -288,7 +328,7 @@ export interface RoundTextLineDeps {
   whisper(message: string, name: string): void;
   /**
    * RC-2 (`ROUND_CHAT_SEND_ADAPTATION`): the page's `chat` request on the game socket, `{ type: 'chat', text }` with
-   * `team: true` for a `/team` line; absent, a non-whisper line is cleared unsent (the original's).
+   * `team: true` for a `/` (or `/team`) line; absent, a non-whisper line is cleared unsent (the original's).
    */
   sendChat?(text: string, team: boolean): void;
   /** The round's actors (`ROUND_ACTOR_NAMES_READING`). */
@@ -304,7 +344,22 @@ export interface RoundTextLineDeps {
   kbmControls?: boolean;
   /** Whether the page only reads (`ROUND_CHAT_READ_ONLY_ADAPTATION`); absent, the page's device class and touch flag. */
   readOnly?: boolean;
+  /**
+   * The line's openers (`ROUND_CHAT_BOUND_OPENERS_ADAPTATION`): the keys of "Open text chat" (`all`) and "Open team chat"
+   * (`team`), read at each press; absent, the page binds this browser holds (`./padExtras` `storedFeatureBinds`).
+   */
+  chatKeys?(): { all: readonly KeyTrigger[]; team: readonly KeyTrigger[] };
 }
+
+/** The stored page binds' openers (`ROUND_CHAT_BOUND_OPENERS_ADAPTATION`). */
+function storedChatKeys(): { all: readonly KeyTrigger[]; team: readonly KeyTrigger[] } {
+  const b = storedFeatureBinds();
+  return { all: featureKeys(b, 'chatAll'), team: featureKeys(b, 'chatTeam') };
+}
+/** A key event an opener's: its key and exactly its modifiers; Numpad Enter as Enter. */
+const opens = (ts: readonly KeyTrigger[], e: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>): boolean =>
+  ts.some((t) => keyMatches(t, e) || (t.code === 'Enter' && e.code === 'NumpadEnter'
+    && keyMatches(t, { code: 'Enter', ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey })));
 
 /**
  * ROUND_TEXT_LINE_DEV_OPEN_ADAPTATION (a browser adaptation, a development build's only; research 266 §3.9, §6; the
@@ -320,8 +375,10 @@ export interface RoundTextLineDeps {
  * issue #260), or while a menu holds the pad's keys (`ROUND_LINE_MENU_YIELD_ADAPTATION`). A release build -- no keyboard
  * controls -- keeps the original's line exactly: no open state, the keys taken whenever the round is online, a menu open
  * or not. Not the original's (the console's line has no open state; it needs none, its keyboard being no game control).
+ * LATER 2020 (MISSION OT.R192): a release build's keyboard page is closed too now, opened by its page binds
+ * (`ROUND_CHAT_BOUND_OPENERS_ADAPTATION`); touch and the Xbox class keep the original's line.
  */
-export const ROUND_TEXT_LINE_DEV_OPEN_ADAPTATION = 'a development build: the line closed until a fresh tilde or ENTER (untyped), ENTER or ESC closing it; a release build the original' as const;
+export const ROUND_TEXT_LINE_DEV_OPEN_ADAPTATION = 'a development build: the line closed until a fresh tilde or ENTER (untyped), ENTER or ESC closing it; a release build: its page binds (OT.R192)' as const;
 
 /**
  * ROUND_LINE_MENU_YIELD_ADAPTATION (a browser adaptation, a development build's only; ROUND-LINE-YIELDS, issue #260;
@@ -332,9 +389,10 @@ export const ROUND_TEXT_LINE_DEV_OPEN_ADAPTATION = 'a development build: the lin
  * DEV line takes no key and does not open -- tilde (its open key since V21.R15a) and ENTER (an open key too since 2026-11-23) go on to the menu, and
  * `./roundLineKeys` answers false. An open
  * line keeps its keys under a menu (the original's), and a release build -- no open state, no keyboard control -- is the
- * original's under every menu. Nothing of the original's line is changed by it.
+ * original's under every menu. Nothing of the original's line is changed by it. LATER 2020 (MISSION OT.R192): a release
+ * build's closed keyboard line (`ROUND_CHAT_BOUND_OPENERS_ADAPTATION`) yields its openers to a menu the same way.
  */
-export const ROUND_LINE_MENU_YIELD_ADAPTATION = 'a development build: a closed line takes no key while a menu holds the pad\'s keys; an open line and a release build the original' as const;
+export const ROUND_LINE_MENU_YIELD_ADAPTATION = 'a closed line takes no key while a menu holds the pad\'s keys (every build since OT.R192); an open line the original' as const;
 
 /**
  * ROUND_LINE_UNDER_MENU_READING (ROUND-LINE-YIELDS, issue #260; research 266 §3.9, §6): whether the original's line is
@@ -352,7 +410,10 @@ export const ROUND_LINE_UNDER_MENU_READING = 'the line live under WEAPON EXCHANG
 
 /** The HUD's text line 0x437540 and what its keys do. */
 export class RoundTextLine {
-  /** Keyboard-and-mouse controls: `ROUND_TEXT_LINE_DEV_OPEN_ADAPTATION` applies (fixed at the line's making). */
+  /**
+   * Keyboard-and-mouse controls: `ROUND_TEXT_LINE_DEV_OPEN_ADAPTATION`'s tilde and ENTER open the line (fixed at the
+   * line's making). Every other keyboard page's line opens on its page binds (`ROUND_CHAT_BOUND_OPENERS_ADAPTATION`).
+   */
   private readonly gated: boolean;
   /** `ROUND_CHAT_READ_ONLY_ADAPTATION`, the deps' or read once at the first key (`readOnly`). */
   private readOnlyKnown: boolean | null;
@@ -374,44 +435,86 @@ export class RoundTextLine {
   }
 
   /**
-   * Whether the line takes its keys now: on the pad's controls (a release build) always; with keyboard-and-mouse controls
-   * (a development build) once tilde opened it; on a touch device or the Xbox class never.
+   * `ROUND_CHAT_BOUND_OPENERS_ADAPTATION`: touch and the Xbox class keep the original's line, with no open state (never
+   * with keyboard-and-mouse controls). Asked at a key only: it reads `readOnly` (the page's one renderer probe, GM-XBOX1).
    */
-  get open(): boolean {
-    if (!this.gated) return true;
+  private ungated(): boolean { return !this.gated && this.readOnly; }
+
+  /** The opened state, a round's start closing it. */
+  private get openedNow(): boolean {
     if (this.opened && this.d.hud.roundStarts() !== this.openedAt) this.opened = false;   // a round's start closes it
     return this.opened;
+  }
+
+  /**
+   * Whether the line takes its keys now (`live`): opened by its page binds (`ROUND_CHAT_BOUND_OPENERS_ADAPTATION`) or,
+   * with keyboard-and-mouse controls, by tilde or ENTER; on touch or the Xbox class always (the original's).
+   */
+  get live(): boolean { return this.ungated() || this.openedNow; }
+
+  /**
+   * Whether the player is in the line (the match's reader, `./controllerInput` `typing`, reads it once at the hand-over):
+   * opened; on touch or the Xbox class -- the original's line, no open state -- while it holds text. Never reads the
+   * device class before a key has (closed until then).
+   */
+  get open(): boolean {
+    if (!this.gated && this.readOnlyKnown === true) return this.text !== '';
+    return this.openedNow;
+  }
+
+  /** `ROUND_CHAT_BOUND_OPENERS_ADAPTATION`: which opener `e` is for a closed line -- 'all', 'team' -- or null. */
+  opener(e: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>): 'all' | 'team' | null {
+    if (this.live) return null;
+    const k = (this.d.chatKeys ?? storedChatKeys)();
+    return opens(k.all, e) ? 'all' : opens(k.team, e) ? 'team' : null;
+  }
+
+  /** `ROUND_CHAT_BOUND_OPENERS_ADAPTATION`: a closed line opened -- empty, or with the team prefix in (`team`). */
+  openChat(team: boolean): void {
+    if (this.live) return;
+    this.opened = true; this.openedAt = this.d.hud.roundStarts();
+    this.set(team ? ROUND_CHAT_TEAM_PREFIX_ADAPTATION : '');                 // CHAT-OPEN-VISIBLE: shown open, empty or not
+  }
+
+  /** A closed line opened untyped (tilde, ENTER): its text kept, the HUD told it is open (CHAT-OPEN-VISIBLE). */
+  private openUntyped(): void {
+    this.opened = true; this.openedAt = this.d.hud.roundStarts();
+    this.set(this.value);
   }
 
   /** Whether the line takes this key now (`roundKey`'s keys; a closed line tilde, ENTER and numpad ENTER, to open; open, tilde taken untyped). */
   takes(k: UsbKey): boolean {
     if (this.gated && k.hid === ROUND_CHAT_TILDE_HID) return true;          // ROUND_CHAT_KBM_CONTROLS_ADAPTATION
-    if (this.gated && !this.open && isEnterOpener(k.hid)) return true;      // ROUND_CHAT_ENTER_OPENS_ADAPTATION
-    return this.open && roundKey(k) !== null;
+    if (this.gated && !this.live && isEnterOpener(k.hid)) return true;      // ROUND_CHAT_ENTER_OPENS_ADAPTATION
+    return this.live && roundKey(k) !== null;
   }
 
   /** The line's text: the HUD's (cleared by a round's start, `FUN_001fb420` D:L57631 -> `FUN_002ca0b0`). */
   get text(): string { return this.d.hud.textLineText(); }
   private get value(): string { return this.d.hud.textLineText(); }
 
-  private set(text: string): void { this.d.hud.setTextLine(text); }
+  /**
+   * The text set on the HUD with the line's open state beside it (CHAT-OPEN-VISIBLE, `ROUND_CHAT_BOUND_OPENERS_ADAPTATION`:
+   * the HUD draws an open line's box while it is empty too). Touch and the Xbox class never open: always false there.
+   */
+  private set(text: string): void { this.d.hud.setTextLine(text, this.opened); }
 
   /** One key popped (`FUN_002c6c70`'s loop body); a closed line opens on tilde or ENTER and takes nothing else; neither is typed. */
   key(k: UsbKey): void {
     if (this.gated && k.hid === ROUND_CHAT_TILDE_HID) {                      // ROUND_CHAT_KBM_CONTROLS_ADAPTATION: the open key, untyped
-      if (!this.open) { this.opened = true; this.openedAt = this.d.hud.roundStarts(); }
+      if (!this.live) this.openUntyped();
       return;
     }
-    if (this.gated && !this.open && isEnterOpener(k.hid)) {                  // ROUND_CHAT_ENTER_OPENS_ADAPTATION: opens untyped; this keydown sends nothing
-      this.opened = true; this.openedAt = this.d.hud.roundStarts();
+    if (this.gated && !this.live && isEnterOpener(k.hid)) {                  // ROUND_CHAT_ENTER_OPENS_ADAPTATION: opens untyped; this keydown sends nothing
+      this.openUntyped();
       return;
     }
     const a = roundKey(k);
-    if (a === null || !this.open) return;                                     // ROUND_TEXT_LINE_DEV_OPEN_ADAPTATION: closed, nothing else
+    if (a === null || !this.live) return;                                     // closed (ROUND_CHAT_BOUND_OPENERS_ADAPTATION): nothing else
     if (a.kind === 'char') this.append(a.char);
-    else if (a.kind === 'escape') { this.set(''); this.opened = false; }      // FUN_002c9cc0: the text set to none
+    else if (a.kind === 'escape') { this.opened = false; this.set(''); }      // FUN_002c9cc0: the text set to none (closed first: the HUD fades it out)
     else if (a.kind === 'backspace') { if (this.value.length > 0) this.set(this.value.slice(0, -1)); }   // FUN_002c9d00
-    else { this.enter(); this.opened = false; }
+    else { this.opened = false; this.enter(); }                               // closed first: enter's clear tells the HUD it is closed
   }
 
   /** `FUN_002c9d90` (D:L169171-169198): the character appended while the line is narrower than 578 and under 98. */
@@ -472,13 +575,21 @@ export interface RoundKeyTarget {
  * repeated one (`ROUND_TEXT_LINE_DEV_OPEN_ADAPTATION`, V21.R15a). Answers the detach.
  */
 export function attachRoundTextKeys(target: RoundKeyTarget, line: RoundTextLine, online: () => boolean, menu: () => boolean = () => false): () => void {
-  /** The key as the line's USB key when the line takes it now, else null. */
-  const taken = (e: KeyboardEvent): UsbKey | null => {
+  /**
+   * The key as the line's USB key when the line takes it now, or a closed line's opener (`ROUND_CHAT_BOUND_OPENERS_ADAPTATION`,
+   * its modifiers as bound), else null.
+   */
+  const taken = (e: KeyboardEvent): UsbKey | { open: 'all' | 'team' } | null => {
     // LATER 190: a development editor over the page holds the keys (`./devKeyHolds`): an open line yields to it until it closes.
-    if (!online() || e.ctrlKey || e.altKey || e.metaKey || pageControl(e.target) || devKeysHeld()) return null;
+    if (!online() || pageControl(e.target) || devKeysHeld()) return null;
+    if (!line.live) {
+      if (e.repeat || menu()) return null;                           // a closed line yields (ROUND_LINE_MENU_YIELD_ADAPTATION, issue #260)
+      const o = line.opener(e);
+      if (o) return { open: o };
+    }
+    if (e.ctrlKey || e.altKey || e.metaKey) return null;
     const hid = HID_BY_CODE[e.code];
     if (hid === undefined) return null;
-    if (!line.open && (e.repeat || menu())) return null;            // a closed DEV line yields (ROUND_LINE_MENU_YIELD_ADAPTATION, issue #260)
     const k: UsbKey = { hid, shift: e.shiftKey === true, capsLamp: e.getModifierState?.('CapsLock') ?? false };
     return line.takes(k) ? k : null;
   };
@@ -488,7 +599,8 @@ export function attachRoundTextKeys(target: RoundKeyTarget, line: RoundTextLine,
     if (k === null) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    line.key(k);
+    if ('open' in k) line.openChat(k.open === 'team');
+    else line.key(k);
   };
   const release = holdRoundLineKeys((e) => taken(e) !== null);     // a listener ahead of this one asks (`./roundLineKeys`)
   target.addEventListener('keydown', down, true);                    // OT.R48: the round's text line, every build

@@ -64,6 +64,12 @@ export interface RasterOptions {
    * stays the bitmap's.
    */
   hd?: UiHdTextures;
+  /**
+   * LOAD-FRAME-REUSE (a browser memory adaptation, product track; no pixel changed): the caller's own frame store, drawn
+   * into in place of a fresh one when it is exactly the frame's size (width x height x 4 bytes); cleared here first, so
+   * the frame is the one a fresh store would hold. Any other size is ignored. The frame returned is then this store.
+   */
+  into?: Uint8ClampedArray;
 }
 
 /** HD-3: the HD pack's image for a bitmap the lookup handed over (by identity), or null: none, or not loaded yet. */
@@ -339,7 +345,9 @@ function fillQuad(
 export function rasterizeUiDrawList(items: readonly UiDrawItem[], textures: UiTextures, o: RasterOptions = {}): { frame: Rgba; undrawn: string[] } {
   const s = rasterScale(o.scale);
   const W = UI_FRAME.width * s, H = UI_FRAME.height * s;
-  const data = new Uint8ClampedArray(W * H * 4);
+  const reused = o.into !== undefined && o.into.length === W * H * 4;
+  const data = reused ? o.into! : new Uint8ClampedArray(W * H * 4);
+  if (reused && o.transparent) data.fill(0);                    // LOAD-FRAME-REUSE: as a fresh store starts (an opaque one is filled below)
   // Pack through the clamped byte view (`clearPacker`), so fractional/out-of-range RGB keeps exactly the same
   // conversion and Uint32.fill uses this host's byte order. A transparent frame starts all zero, as allocated.
   const pack = clearPacker(), words = new Uint32Array(data.buffer);

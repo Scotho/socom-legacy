@@ -59,10 +59,10 @@ const buttons = (): string[] => [...(dialog()?.querySelectorAll<HTMLElement>('[d
 describe('DSH-4: Options → App → "Send game files to another device"', () => {
   it('is App\'s row beside Install app, only with a disc share adapter', () => {
     const rows = (share: boolean): string[] => liveOptions(() => {}, { signedIn: () => false, share, install: () => 'other' })
-      .categories().find((c) => c.id === 'app')!.rows.map((r) => r.id);
+      .categories().find((c) => c.id === 'system')!.rows.map((r) => r.id);
     expect(rows(true).slice(0, 2)).toEqual(['install-app', SHARE_SEND_ROW]);
     expect(rows(false)).not.toContain(SHARE_SEND_ROW);
-    const row = liveOptions(() => {}, { signedIn: () => false, share: true, install: () => 'other' }).categories().find((c) => c.id === 'app')!.rows[1]!;
+    const row = liveOptions(() => {}, { signedIn: () => false, share: true, install: () => 'other' }).categories().find((c) => c.id === 'system')!.rows[1]!;
     expect(row.label).toBe(SHARE_SEND_ROW_LABEL);
     expect(row.action).toBe('Send');
   });
@@ -70,7 +70,7 @@ describe('DSH-4: Options → App → "Send game files to another device"', () =>
   it('Cross on the row opens the sender\'s dialog in its code entry (the pad: App, Down, Cross)', () => {
     const share = fake();
     const ctl = boot(share);
-    ctl.doAct('opt:app'); page!.render();
+    ctl.doAct('opt:system'); page!.render();   // LUI-2: System (was the tab id app)
     ctl.press('down');
     ctl.press('cross');
     expect(share.calls).toEqual(['openSend']);

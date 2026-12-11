@@ -6,6 +6,7 @@ import {
 } from '../../viewer/src/sim';
 import type { CombatReport } from '../../viewer/src/net/protocol';
 import { Room, type Conn, type RoomOptions } from '../src/room';
+import { originalSeating } from './helpers/originalSeating';
 
 /**
  * LCM-6a (the live cards plan, `docs/plans/2026-11-09-live-cards-and-match-pages.md`; simulation-track review for this
@@ -47,7 +48,10 @@ class Client implements Conn {
 }
 
 const tok = (tab: number): string => `tab${tab}`.padEnd(22, '_');
-/** Players 1 (T), 2 (S), 3 (S), 4 (T) -- the join rule -- at fixed spots; friendly fire on so a teammate's round lands. */
+/**
+ * Players 1 (T), 2 (S), 3 (S), 4 (T) -- the original's join rule, forced (`originalSeating`; the port's own ties to the
+ * Terrorists, JOIN_TIE_SIDE_ADAPTATION) -- at fixed spots; friendly fire on so a teammate's round lands.
+ */
 const AT: readonly V3[] = [[0, 0, 0], [0, 0, -200], [0, 0, 600], [100, 0, 0]];
 
 /**
@@ -58,9 +62,10 @@ function script(opts: Partial<RoomOptions>, k: SimKits | null = kits()) {
   let seed = 1;
   const random = (): number => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const room = new Room(map(), null, { now: () => 0, random, allowFriendlyFire: true, ...opts }, null, k);
+  const sides = originalSeating(AT.length);                     // the original's join rule, forced (JOIN_TIE_SIDE_ADAPTATION)
   const cs = AT.map((_, i) => {
     const c = new Client();
-    room.hello(i + 1, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${i + 1}`, map: 'MP99', session: tok(i + 1) }, `10.0.0.${i + 1}`);
+    room.hello(i + 1, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${i + 1}`, map: 'MP99', session: tok(i + 1) }, `10.0.0.${i + 1}`, { side: sides[i] });
     return c;
   });
   room.step();

@@ -256,7 +256,12 @@ the record's vtable (0x4066b0, D:L183879) names at +8 the routine 0x2e24c0, two 
   'D'[1] by "%d" (S:0x3f3ba0); "ROUND TIME:" (S:0x3f3ba8) 'D'[2] by the same "%d" -- the minutes (`FUN_002f83b0`
   writes 'D'[2] x 60 into `mp_max_round_time`, D:L197176-197300); FRIENDLY FIRE (S:0x3f3bb8) when RulesSet bit 0,
   RESPAWN (S:0x3f3bc8) when bit 1 (D:L184079-184086); for an EQlimit 'D'[5] other than 0, PISTOLS ONLY, SHOTGUNS ONLY
-  or SNIPERS ONLY (S:0x3f3bd0, 0x3f3be0, 0x3f3bf0) for 1, 2, 3 -- a larger value draws the line's ending alone.
+  or SNIPERS ONLY (S:0x3f3bd0, 0x3f3be0, 0x3f3bf0) for 1, 2, 3 -- a larger value draws the line's ending alone
+  (D:L184087-184099). **r0004 draws "NO BOMBS" for 4** (OT.R97; atlas lead L381, reading (r0001 and r0004)): the twin
+  `r0004:0x002fed80` adds the case (r4 0x0041f750, D4:L204688-204690). The port follows r0004 since R4-LOB-NOBOMBS
+  (2026-11-27; `GAME_DETAILS_EQUIPMENT_WORDS`; reading, pending review). A value past 4 is taken to draw the ending
+  alone still: r0001's switch is the cases, then the ending, and r0004's reads name only the added case; CREATE GAME
+  offers 0-4 (research 163).
 - **The rank icons**: `game_info_rank_restrictions` (S:0x3f3c00) set to 'D'[7] (D:L184100-184112).
 - **A correction to research 192 §3.11**: "%d min." (S:0x3f3c58) is the own game's caption (`FUN_002e24d0`, its
   `mp_max_round_time` / 60); the list path prints the bare number, as B_43's "ROUND TIME:6" shows.
@@ -309,7 +314,9 @@ in both dialogs that show it. It is now `BriefingRoomCommands.GetGameInfo` (`pac
   - FRIENDLY FIRE (S:0x3f3bb8) when `mp_friendly_fire` (S:0x3f3c60) is not 0 (D:L184201-184205), then RESPAWN
     (S:0x3f3bc8) when `mp_allow_respawn` (S:0x3f3c80) is not 0 (D:L184206-184210);
   - for an `EQlimit` (S:0x3f3c98) other than 0, PISTOLS ONLY, SHOTGUNS ONLY or SNIPERS ONLY for 1, 2, 3, any other
-    value the line's ending alone (D:L184211-184225).
+    value the line's ending alone (D:L184211-184225); r0004 draws NO BOMBS for 4 before the ending (the twin
+    `r0004:0x002ff360`, D4:L204827-204829; lead L381), and the port follows it (OT.R97; R4-LOB-NOBOMBS, as the listed
+    game's above).
   It writes neither MISSION_AVAILABLE nor game_info_rank_restrictions; `show_game_details` (the game lobby's SELECT)
   shows the rank icons by `mp_rank_restrictions`. So the 24/7 respawn lobby, 1 round of 10 minutes (FF.R13,
   `../plans/2026-10-27-ff-respawn-247-lobby.md`), reads "SUPPRESSION\nROUND COUNT:1\nROUND TIME:10 min.\nRESPAWN\n" when
@@ -322,8 +329,9 @@ in both dialogs that show it. It is now `BriefingRoomCommands.GetGameInfo` (`pac
   play list is zeros (`FUN_002e0710` D:L182874-182885) and there is no mission (UNKNOWN). Which mission the console's
   0x414e00 holds between the lobby's entry and the first match is the one open edge (`LOADOUT_MISSION_READING`,
   `armoryProfileCommands.ts`); it only matters for a play list of one type, where every entry gives the same word.
-- **Tests**: `packages/ui/test/screens/getGameInfo.test.ts` (the row, both paths, MEDLEY, FRIENDLY FIRE, EQlimit 0-4,
-  UNAVAILABLE, a name not held, no argument) and `gameLobbyScreen.test.ts` (over the disc's dialogs: GAMELIST's focus
+- **Tests**: `packages/ui/test/screens/getGameInfo.test.ts` (the row, both paths, MEDLEY, FRIENDLY FIRE, EQlimit 0-5
+  with r0004's NO BOMBS at 4, UNAVAILABLE, a name not held, no argument), `gameDetails.test.ts` (the listed game's
+  caption and the word table, NO BOMBS at 4) and `gameLobbyScreen.test.ts` (over the disc's dialogs: GAMELIST's focus
   runs `GetGameInfo(INPUT_STRING)`; the lobby's SELECT runs `GetGameInfo(CurrentGame)`; both fill GAME_INFO_DETAILS).
   **Reading, pending review**: `FUN_00279d50` and `FUN_002e24d0` transcribed and unit-tested, not measured against the
   original running. No placeholder or reading constant is added.

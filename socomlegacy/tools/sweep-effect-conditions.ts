@@ -22,7 +22,7 @@ console.log(`maps ${sweeps.length}; IF/ELSEIF conditions ${sweeps.reduce((n, s) 
 console.log(formatTable(rows));
 console.log(`\nedges\n${formatEdges(sweeps)}`);
 const whiles = sweeps.flatMap((s) => s.whiles);
-console.log(`\nconditional WHILEs with an operator (taken as false by the runner, not LATER 310's): ${whiles.length}`);
+console.log(`\nconditional WHILEs with an operator (entered while they hold since LATER 2025 (2); not LATER 310's): ${whiles.length}`);
 for (const w of whiles) console.log(`  ${w}`);
 const errors = sweeps.flatMap((s) => s.errors.map((e) => `${s.map}: ${e}`));
 console.log(`\nreader errors: ${errors.length}`);

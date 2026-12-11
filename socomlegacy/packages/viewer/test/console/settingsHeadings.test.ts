@@ -9,12 +9,11 @@ import { mountShell } from './shell';
 import { MODS_LINK_ROW, TEXTURE_PACK_ROW, TEXTURES_SECTION } from '../../src/console/texturePackSetting';
 
 /**
- * LATER 294, slice 3 of `docs/specs/2026-10-28-settings-organisation.md` (product track, a browser adaptation): headings
- * on the three tabs that mix card rows and browser rows, in the spec's own words -- layout B's "a heading In the game and
- * the eight card rows" on Controller, and "Display and Communication get a This browser heading before their launcher
- * rows" (layout A's "Detail distance on Display under a This browser heading"). A heading is the row `section` field
- * Theme & background already uses: drawn above its row, never a stop of the pad or the pointer. No row moves, none is
- * renamed, no id changes.
+ * LATER 294, slice 3 of `docs/specs/2026-10-28-settings-organisation.md` (product track, a browser adaptation): a heading
+ * is the row `section` field Theme & background already uses -- drawn above its row, never a stop of the pad or the
+ * pointer. LUI-2 (the launcher submenus plan, the Settings rail): the headings are the plan ones -- Controller's "Layout and
+ * aiming", Video's Quality, Renderer, Picture and Textures, System's "This device"; "saved to the card or this browser" is
+ * the help panel's, not a heading ("This browser" and the owner headings are gone). No row is renamed, no id changes.
  */
 /** The edge cases below empty a card group (`CONTROLS` filtered by `group`); every other test sees the real list. */
 const empty = vi.hoisted(() => ({ groups: new Set<string>() }));
@@ -31,7 +30,7 @@ const launcher = (): LauncherState => ({ disc: () => 'empty', isoInserted: () =>
 
 function boot(o: { touch?: boolean; overlay?: boolean } = {}) {
   let button = 16;
-  const pad = { connected: () => true, deadZone: () => 0.15, setDeadZone() {}, select() {}, read: () => [], setConnected() {} };
+  const pad = { connected: () => true, deadZones: () => [0.15, 0.15], setDeadZone() {}, resetDeadZones() {}, select() {}, read: () => [], setConnected() {} };   // LATER 1962: per stick
   const options = liveOptions(() => { page?.render(); }, {
     launcher: launcher(), signedIn: () => false, pads: () => [], touch: () => o.touch ?? false, pad: pad as never,
     ...(o.overlay ? { overlayButton: { home: 16, read: () => button, save: (b: number) => { button = b; }, name: (b: number) => `B${b}` } } : {}),
@@ -46,33 +45,37 @@ const ids = (options: { categories(): readonly OptCat[] }, id: string) => cat(op
 const headings = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#stage [data-key="options"] .cx-rows [role="heading"]')];
 
 /**
- * VS-2: Display's browser rows (`VIDEO_SCHEMA`'s launcher rows under Automatic, the page's picture, Name tags and -- HUD-ALIVE
- * C, OT.R117 -- the Range readout and -- PRS-888 -- the Join/leave lines in the same Picture group with no heading of its own, Restore defaults, This device);
- * WM-R20-FOLDS (b): the colour filter under every preset, after the Range readout (`adapters/options.test.ts`'s BROWSER).
- * WM-PACKS-SETTING (a browser adaptation): the Textures rows last -- Texture pack and its link to Mods.
+ * LUI-2: the Video tab under Automatic (the Custom-only rows hidden): Preset and the resolution rows unheaded, then Quality
+ * (the schema's detail group), Renderer, Picture (the card's Brightness and its own rows, Saturation, Sharpness, Shape, the
+ * colour filter, the card's screen position and Head bob), the Textures rows, Restore video defaults last.
  */
-const BROWSER_DISPLAY = ['video-preset', 'render-scale', 'video-ceiling', 'video-frame-cap', 'show-fps', 'shadows', 'detail-distance', 'video-antialias', 'graphics-backend', 'video-picture', 'video-shape', 'clan-tags', 'name-tags', 'range-readout', 'join-leave-line', 'video-colour-filter', 'video-restore', 'device-memory', 'device-detected', 'perf-line', TEXTURE_PACK_ROW, MODS_LINK_ROW];
-/** VS-2: the spec §4.2's groups after the first, each heading its group's first row (the first group's row carries "This browser"). */
-const DISPLAY_GROUPS: readonly (readonly [string, string])[] = [['render-scale', 'Display'], ['shadows', 'Detail'], ['graphics-backend', 'Renderer'], ['video-picture', 'Picture'], ['device-memory', 'This device'], [TEXTURE_PACK_ROW, TEXTURES_SECTION]];
+const VIDEO = [
+  'video-preset', 'render-scale', 'video-ceiling', 'dynamic-resolution', 'rendering-at', 'video-frame-cap',
+  'shadows', 'detail-distance', 'video-antialias', 'graphics-backend',
+  'BRIGHTNESS', 'map-brightness-list', 'picture-saturation', 'video-picture', 'video-shape', 'video-colour-filter', 'ScreenOriginX', 'ScreenOriginY', 'BOBBING_1ST_PERSON',
+  TEXTURE_PACK_ROW, MODS_LINK_ROW, 'video-restore',
+];
+/** The Video tab's group headings after its first group, each heading its group's first row. */
+const VIDEO_GROUPS: readonly (readonly [string, string])[] = [['graphics-backend', 'Renderer'], ['BRIGHTNESS', 'Picture'], [TEXTURE_PACK_ROW, TEXTURES_SECTION]];
 const CARD_CONTROLS = ['SelectedControllerConfig', 'VIBRATION_CONTROLLER', 'AutoAim', 'INVERT_PITCH_CONTROLLER', 'FIREMODESWAP_CONTROLLER', 'stick_preset', 'STICK_SENSITIVITY', 'STICK_INERTIA', 'STICK_DEADZONE'];
 const ROWS = {
-  // HD-4: Display's "Video" row (the page's picture) leads the browser's rows, under the same heading.
-  // VS-2: the browser's rows from the video schema, in its order and groups (the Custom-only rows hidden under Automatic)
-  display: ['BRIGHTNESS', 'BOBBING_1ST_PERSON', 'DISPLAY_MP_TEAM_NAMES', 'ScreenOriginX', 'ScreenOriginY', ...BROWSER_DISPLAY],   // SS-1 D4: Help windows not offered
-  controller: ['stance-mode', 'pad-device', 'pad-dead', REMAP_ROW, 'controller-labels', ...CARD_CONTROLS],
-  controllerOverlay: ['stance-mode', 'pad-device', 'pad-dead', REMAP_ROW, 'controller-labels', OVERLAY_BUTTON_ROW, ...CARD_CONTROLS],
-  communication: ['EnableExternalWhispers', 'mic-on', 'mic-device', 'streamer-mode'],   // STREAMER-P1: the master row last
+  video: VIDEO,
+  // LATER 1962: the dead zone a row per stick, 'pad-dead' (left) then 'pad-dead-right'
+  // AUTO-STEP-UP-SETTING (the owner's setting, 2026-12-05; a browser row): 'auto-step-up' second, under the Stance mode
+  controller: ['stance-mode', 'auto-step-up', 'pad-device', 'pad-dead', 'pad-dead-right', REMAP_ROW, 'controller-labels', ...CARD_CONTROLS],
+  controllerOverlay: ['stance-mode', 'auto-step-up', 'pad-device', 'pad-dead', 'pad-dead-right', REMAP_ROW, 'controller-labels', OVERLAY_BUTTON_ROW, ...CARD_CONTROLS],
+  system: ['install-app', 'settings-export', 'settings-import', 'disc-kept', 'version', 'remember', 'signout', 'device-memory', 'device-detected', 'perf-line'],
 };
 
-/** Each tab's owner heading: its words (the spec's) and the row it sits above; VS-2: Display's group headings after it (`more`). */
+/** Each headed tab: its first heading and the row it sits above, then its other headings (`more`). */
 const CASES: readonly { tab: string; heading: string; first: string; rows: readonly string[]; o: { touch?: boolean; overlay?: boolean }; more: readonly (readonly [string, string])[] }[] = [
-  { tab: 'display', heading: 'This browser', first: 'video-preset', rows: ROWS.display, o: {}, more: DISPLAY_GROUPS },
+  { tab: 'video', heading: 'Quality', first: 'shadows', rows: ROWS.video, o: {}, more: VIDEO_GROUPS },
   { tab: 'controller', heading: 'Layout and aiming', first: 'SelectedControllerConfig', rows: ROWS.controller, o: {}, more: [] },
   { tab: 'controller', heading: 'Layout and aiming', first: 'SelectedControllerConfig', rows: ROWS.controllerOverlay, o: { overlay: true, touch: true }, more: [] },
-  { tab: 'communication', heading: 'This browser', first: 'mic-on', rows: ROWS.communication, o: {}, more: [] },
+  { tab: 'system', heading: 'This device', first: 'device-memory', rows: ROWS.system, o: {}, more: [] },
 ];
 
-describe('LATER 294 slice 3: headings on Display, Controller and Communication', () => {
+describe('LUI-2: the headings on Video, Controller and System', () => {
   for (const c of CASES) {
     const name = `${c.tab}${'overlay' in c.o ? ' (with Overlay button and Mobile)' : ''}`;
 
@@ -91,10 +94,10 @@ describe('LATER 294 slice 3: headings on Display, Controller and Communication',
       expect(hs.map((h) => h.textContent)).toEqual([c.heading, ...c.more.map(([, h]) => h)]);
       const h = hs[0]!;
       expect(h.dataset.act).toBeUndefined();
-      expect((h.nextElementSibling as HTMLElement | null)?.dataset.id).toBe(c.first);
       // an info row (This device's readouts) carries no data-id: its index (`data-row`) names it
       const rowIds = ids(options, c.tab);
       const named = (el: Element | null): string | undefined => { const e = el as HTMLElement | null; return e?.dataset.id ?? (e?.dataset.row !== undefined ? rowIds[Number(e.dataset.row)] : undefined); };
+      expect(named(h.nextElementSibling)).toBe(c.first);
       c.more.forEach(([id], i) => { expect(hs[i + 1]!.dataset.act).toBeUndefined(); expect(named(hs[i + 1]!.nextElementSibling)).toBe(id); });
     });
 
@@ -117,29 +120,24 @@ describe('LATER 294 slice 3: headings on Display, Controller and Communication',
     });
   }
 
-  it('the launcher-only tabs carry no new heading; Appearance\'s Theme panel keeps its own two', () => {
+  it('HUD, Audio, Voice and chat, Launcher and Mobile carry no heading; the Theme panel keeps its own two', () => {
     const { options } = boot({ touch: true });
-    for (const id of ['appearance', 'app', 'account', 'mobile']) {
-      expect(cat(options, id).rows.filter((r) => r.section !== undefined)).toEqual([]);
+    for (const id of ['hud', 'audio', 'voice', 'launcher', 'mobile']) {
+      expect(cat(options, id).rows.filter((r) => r.section !== undefined), id).toEqual([]);
     }
     expect(options.panel?.('theme')?.rows.filter((r) => r.section !== undefined).map((r) => r.section)).toEqual(['Theme', 'Background picture']);
   });
-
-  // LATER 1177(b): Audio's one browser-kept row, the ambience volume, under "This browser" after the memory card's rows,
-  // as Display's and Communication's are (was: Audio carried no heading, all its rows the card's).
-  it('Audio heads its browser row, the ambience volume, "This browser"; no other heading', () => {
-    const { options } = boot({ touch: true });
-    expect(cat(options, 'audio').rows.filter((r) => r.section !== undefined).map((r) => [r.id, r.section])).toEqual([['ambience-volume', 'This browser']]);
-  });
 });
 
-describe('LATER 294 slice 3: no heading above the rows that lead a tab, when a tab has no card rows', () => {
+describe('LUI-2: a tab whose card rows are absent keeps its rows and headings', () => {
   const EMPTY = [
-    { tab: 'communication', groups: ['communication'], rows: ['mic-on', 'mic-device', 'streamer-mode'], more: [] },
-    { tab: 'display', groups: ['display', 'console'], rows: BROWSER_DISPLAY, more: DISPLAY_GROUPS },
+    { tab: 'voice', groups: ['communication'], rows: ['mic-on', 'mic-device', 'HEADSET_CONTROLLER', 'profanity-filter', 'streamer-mode'], more: [] as readonly (readonly [string, string])[] },
+    // No Brightness: the Picture heading sits above the group's next row, Brightness per map.
+    { tab: 'video', groups: ['display', 'console'], rows: VIDEO.filter((id) => !['BRIGHTNESS', 'ScreenOriginX', 'ScreenOriginY', 'BOBBING_1ST_PERSON'].includes(id)),
+      more: [['shadows', 'Quality'], ['graphics-backend', 'Renderer'], ['map-brightness-list', 'Picture'], [TEXTURE_PACK_ROW, TEXTURES_SECTION]] as readonly (readonly [string, string])[] },
   ];
   for (const c of EMPTY) {
-    it(`${c.tab} with no ${c.groups.join(' or ')} card rows: the rows are the browser ones and none carries the owner heading (VS-2: Display's group headings stay)`, () => {
+    it(`${c.tab} with no ${c.groups.join(' or ')} card rows: the other rows, in order, with the tab headings`, () => {
       for (const g of c.groups) empty.groups.add(g);
       const { ctl, options } = boot();
       expect(ids(options, c.tab)).toEqual([...c.rows]);

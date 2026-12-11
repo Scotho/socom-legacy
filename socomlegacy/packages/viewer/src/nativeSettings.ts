@@ -254,7 +254,7 @@ export class NativeSettings {
         const input = this.editor.input, gpuCanvas = this.gpuMount?.canvas;
         // WM-6A: a tap in the ADVANCED prompt's box is SQUARE (`./menuInput` `attachMenuPointer`).
         const editor = this.editor, advanced = { design: () => editor.shell.design, square: () => { editor.press('SQUARE'); } };
-        const soft = attachMenuPointer(input, canvas, advanced), gpuRelease = gpuCanvas ? attachMenuPointer(input, gpuCanvas, advanced) : null;
+        const soft = attachMenuPointer(input, canvas, advanced, b => editor.press(b)), gpuRelease = gpuCanvas ? attachMenuPointer(input, gpuCanvas, advanced, b => editor.press(b)) : null;
         this.releasePointer = () => { soft(); gpuRelease?.(); };
       }
     }

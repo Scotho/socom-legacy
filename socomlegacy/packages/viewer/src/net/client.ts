@@ -5,11 +5,12 @@ import type { Knock } from './blast';
 import { LookGate, LookLog, OPEN_LOOK_CONTEXT } from './lookGate';
 import {
   BodyFlag, BUILT_AT_PATTERN, COMMAND_REDUNDANCY, epochNewer, Frame, INTERP_DELAY_MS, partHealthOf, partHealthWire, PROTOCOL_VERSION, SNAPSHOT_HZ, TICK_HZ,
-  type BodyState, type ClientEvent, type CombatReport, type Command, type CraneWire, type DoorWire, type EnvWire, type Role, type Rules, type ServerEvent, type Snapshot, type Team,
+  type BodyState, type ClientEvent, type CombatReport, type Command, type CraneWire, type DoorWire, type EnvWire, type PageKind, type Role, type Rules, type ServerEvent, type Snapshot, type Team,
 } from './protocol';
 import type { WorldState } from '../worldState';
 import type { GameType } from '@s2u/scene';
 import { decodeVoiceDown, type VoiceDown } from './voiceWire';
+import { sealKey, unsealFrame } from './seal';   // THE SNAPSHOT SEAL, a browser adaptation (obfuscation, not cryptography)
 import { PlayoutClock } from './playoutClock';
 import { CommandClock } from './commandClock';
 import { SeatToldBoard } from './seatTold';
@@ -17,6 +18,7 @@ import { SeatClanBoard } from './seatClans';
 import { equipmentLimit } from '../equipmentLimit';
 import { markLoad } from '../loadMarks';
 import { viewerBuiltAt, viewerRev } from '../revision';
+import { pageLightweightMatch } from '../lightweightMatchOptIn';   // LATER 2031: the hello's page kind (an instrument)
 import { StallMeter } from './stallMeter';
 import { doorRoutes, type DoorRoutes } from './doorRoute';
 import { checkDoorRoute } from '../doorPing';
@@ -100,6 +102,12 @@ export interface Simulate {
 
 export interface NetOptions {
   url: string;
+  /**
+   * LATER 2031 (an instrument with no original, the product track): the page kind the hello names (`./protocol`
+   * `PageKind`), read as the hello goes; returning undefined, none (a Forge NPC, not a player's page); absent, a built
+   * page's own choice (`pageLightweightMatch`), an unbuilt page none.
+   */
+  pageKind?: () => PageKind | undefined;
   map: string;
   name: string;
   simulate?: Simulate;
@@ -420,6 +428,12 @@ export class NetClient {
    * id -- its side's and, to a spectator, every seat's; a seat's `left` forgets them. Read through `healthOf`.
    */
   private readonly partHealth = new Map<number, readonly number[]>();
+  /**
+   * THE SNAPSHOT SEAL (`./seal`; a BROWSER ADAPTATION with no original, obfuscation, not cryptography): this socket's key,
+   * from the welcome's `seal` nonce; null before a welcome, after one without it (an older room, the loopback), and at
+   * each hello. A sealed snapshot is unsealed with it; one heard without it is dropped.
+   */
+  private sealKey_: Uint32Array | null = null;
 
   /**
    * LATER 62: the socket's URL (the server or the door it named), for the close report's route (`./closeReport`) -- the
@@ -454,8 +468,15 @@ export class NetClient {
       // (the hello as before otherwise); every hello -- a first connect, a reconnect, a resume -- is this client's open.
       const build = viewerRev();
       const builtAt = viewerBuiltAt();
+      // LATER 2031 (an instrument, the product track): the page's engine CHOICE, last, only beside a build (or injected), so
+      // an unbuilt page's hello keeps its exact bytes. Never this page's first device-class probe: the front end's mount
+      // made it (`../frontEnd` `pageRendererProbe`, GM-XBOX1), and the decision reads the class only on a flag or saved '1'.
+      const page = opts.pageKind ? opts.pageKind() : build ? (pageLightweightMatch((globalThis as { location?: { search?: string } }).location?.search) ? 'lite' : 'standard') : undefined;
+      // THE SNAPSHOT SEAL (a browser adaptation): `seal: true` after `variants` -- this page reads a sealed snapshot; the
+      // key is the welcome's, so none is held from before this hello.
+      this.sealKey_ = null;
       this.out(JSON.stringify({
-        type: 'hello', version: PROTOCOL_VERSION, name: opts.name, map: opts.map, cranes: true, variants: true, ...(opts.watch ? { watch: true } : {}), ...(opts.rules ? { rules: opts.rules } : {}),
+        type: 'hello', version: PROTOCOL_VERSION, name: opts.name, map: opts.map, cranes: true, variants: true, seal: true, ...(opts.watch ? { watch: true } : {}), ...(opts.rules ? { rules: opts.rules } : {}),
         ...(types ? { types: { seal: types.seal, terrorist: types.terrorist } } : {}), ...(opts.session ? { session: opts.session } : {}),
         ...(opts.armory && !opts.watch ? { armory: true, ...(opts.armoryOpen?.() ? { armoryOpen: true } : {}) } : {}),
         ...(opts.room ? { token: opts.room.token } : opts.forge
@@ -463,6 +484,7 @@ export class NetClient {
             : { forge: { id: opts.forge.id, ...(opts.forge.ticket ? { ticket: opts.forge.ticket } : {}) }, ...(opts.forgeAccount ? { ticket: opts.forgeAccount } : {}) }
           : opts.game ? { game: opts.game.id, ...('token' in opts.game ? { token: opts.game.token } : { ticket: opts.game.ticket }) } : {}),
         ...(build ? { build } : {}), ...(BUILT_AT_PATTERN.test(builtAt) ? { builtAt } : {}),
+        ...(page ? { page } : {}),
       } satisfies ClientEvent), true);
     };
     this.socket.onclose = (ev) => {
@@ -809,7 +831,13 @@ export class NetClient {
    * NU-12 (the review's F3): each message is delayed on its own, so a `spawn` can come after its first snapshot -- the
    * order `markSpawn` rests on is not kept: the body slides one interval and its copy is rebuilt a snapshot late.
    * Since LATER 249, outbound reliable messages keep their order. The injector is reachable without a dev gate (`?lag=`),
-   * so it models the real transport faithfully. The inbound order (NU-12) is unchanged. The review's F1: one queue
+   * so it is meant to model the real transport faithfully; where it does not, the inaccuracy is the instrument's (an
+   * adaptation, no original): on the real socket the page's commands and its JSON ride ONE ordered stream, while here a
+   * command frame (`lossy`) is delayed on its own timer apart from the reliable queue, so a JSON event can land after a
+   * command sent after it. A turret take's word (`mountTake`, sent at the reservation's tell, before command M) can so
+   * land after the room ran M, and the room refuses a word that late ('mountTake: late', the controller's R165, LATER
+   * 1886): the page un-takes on the release, which never happens on the real transport. LATER 1904 ("the
+   * latency injector delays JSON and commands apart") owes delaying them together. The inbound order (NU-12) is unchanged. The review's F1: one queue
    * drained by one timer (`pumpReliable`), not a timer a message -- a browser truncates `setTimeout`'s delay to whole
    * milliseconds, so a later message clamped to an earlier one's due could fire up to 1 ms before it.
    */
@@ -846,7 +874,16 @@ export class NetClient {
 
   private receive(data: unknown): void {
     if (typeof data === 'string') { this.event(JSON.parse(data) as ServerEvent); return; }
-    const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : data instanceof Uint8Array ? data : null;
+    let bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : data instanceof Uint8Array ? data : null;
+    // THE SNAPSHOT SEAL (`./seal`; a BROWSER ADAPTATION, obfuscation, not cryptography): a sealed frame is unsealed with
+    // the welcome's key and read as the clear frame it holds; with no key, or malformed, it is dropped, nothing thrown. A
+    // clear snapshot (an older room, the loopback, a hello the server did not seal) is taken as before.
+    if (bytes && frameKind(bytes) === Frame.Sealed) {
+      if (!this.sealKey_) return;
+      const clear = unsealFrame(this.sealKey_, bytes);
+      if (!clear) return;
+      bytes = clear;
+    }
     // Protocol 11 (NET-WIRE): the frame's type byte first -- a snapshot is taken; a voice frame goes to the voice
     // listeners (SVC-20b-page; a malformed one dropped); a command frame, an unknown type and an empty frame are
     // dropped, nothing thrown.
@@ -988,6 +1025,8 @@ export class NetClient {
       case 'welcome':
         this.id = ev.id; this.seatName = ev.name; this.role = ev.role; this.team = ev.team; this.queue = ev.queue;
         this.eqLimit = equipmentLimit(ev.eqLimit);
+        // THE SNAPSHOT SEAL (a browser adaptation): the connection's nonce, when the server seals; else the clear frames.
+        this.sealKey_ = typeof ev.seal === 'string' ? sealKey(ev.seal) : null;
         // Protocol 10: this socket's round and world (a client is one socket: a rejoin is a new client, `NetPage`).
         // NET-WIRE's independent review (finding 2): under the injector's jitter a snapshot sent after the welcome can land
         // before it; a welcome no newer than the environment this socket already took (`envNewer`: the epoch, then the
@@ -1136,10 +1175,12 @@ export class NetClient {
    * sent none for it: a seat never sent (an enemy's, `TEAM_HEALTH_RECIPIENTS_ADAPTATION`). A former teammate's last bytes
    * are kept after a switch of sides or a promotion until its `left` (never drawn: `reticleTargetState` gives a bar to a
    * teammate only); clearing them on a side change would leave a switch back with unchanged bytes never re-sent.
+   * HOSTAGE-VIP-HEALTH-BAR (LATER 1622): `max` the body's own part maxima (a hostage's or an ESCORT VIP's,
+   * `./damage` `HOSTAGE_PART_MAX`), the room sending every page every escortee's bytes; absent, a seat's.
    */
-  healthOf(id: number): number | null {
+  healthOf(id: number, max?: readonly number[]): number | null {
     const parts = this.partHealth.get(id);
-    return parts ? partHealthOf(parts) : null;
+    return parts ? partHealthOf(parts, max) : null;
   }
 
   /**
@@ -1235,7 +1276,24 @@ export class NetClient {
     // The replayed ticks' predictions are the new mover's now: they are not compared (the next snapshots are). Nor is
     // the one at `after` itself: a snapshot taken in the spawn's tick acks it with the new mover's feet.
     for (const h of this.history) if (h.cmd.seq >= after) { h.feet = null; h.facing = null; }
-    this.shadow = new LookGate();                       // a new mover: its gate new (NET-WIRE's shadow, `shadowStep`)
+    this.shadow = new LookGate('law', true);                       // a new mover: its gate new (NET-WIRE's shadow, `shadowStep`)
+    this.shadowLog.clear();
+    this.shadowRef = null;
+    this.correction = [0, 0, 0];
+    this.correctionTicks = 0;
+  }
+
+  /**
+   * LATER 1630 (a dev instrument, product track; the dev teleport ALONE calls it, `../main.ts` `teleport`, held by
+   * `test/teleportPredictions.test.ts`): the page's mover and the room's were just stood at new feet together, so the
+   * predictions of the commands sent before it -- at the old feet -- are forgotten, as a spawn forgets its own
+   * (`spawnedAfter`), and a correction still being spread is dropped. Else a snapshot acking one of them after the room's
+   * seed snaps the body out by the teleport's whole length and back again a few units off (throwWallB06.spec :612). Their
+   * facings go too: the teleport faced both movers anew, so the old facings are as stale as the old feet.
+   */
+  placedAfter(): void {
+    for (const h of this.history) { h.feet = null; h.facing = null; }
+    this.shadow = new LookGate('law', true);            // the shadow gate new, as `spawnedAfter` (its review's F3; trusted, LATER 1632 F2)
     this.shadowLog.clear();
     this.shadowRef = null;
     this.correction = [0, 0, 0];
@@ -1264,7 +1322,7 @@ export class NetClient {
     this.lastSpawn = { at: ev.at, yaw: ev.yaw };
     this.lastSpawnAfter = this.seq;                              // LATER 498: the resume's commands start here
     this.correction = [0, 0, 0]; this.correctionTicks = 0;
-    this.shadow = new LookGate(); this.shadowLog.clear(); this.shadowRef = null;
+    this.shadow = new LookGate('law', true); this.shadowLog.clear(); this.shadowRef = null;
     if (this.watching || this.released) return;
     // The review's F3: a walk that could not stand it at once is respawned there, then given the posture and the firearm.
     if (!this.walk.resume?.(ev.at, ev.yaw, ev.posture, ev.weapon, ev.held)) {
@@ -1378,7 +1436,7 @@ export class NetClient {
    * reported after the tick before (the open context: a walk with a scope's or a stance's limits keeps its own record,
    * as `WalkMode` does). The page's prediction is the walk's; the shadow only replays it at a correction.
    */
-  private shadow = new LookGate();
+  private shadow = new LookGate('law', true);
   private readonly shadowLog = new LookLog();
   private shadowRef: { yaw: number; pitch: number } | null = null;
   private shadowStep(cmd: Command, facing: readonly [number, number] | null): void {
@@ -1428,10 +1486,10 @@ export class NetClient {
    * `newer` the oldest snapshot newer than `t`, else the newest; `older` the one before it when the two bracket `t`
    * (null when `bodies` holds `newer`: nothing newer than `t` yet, or nothing older in hand). Null before a snapshot.
    */
-  private drawnAt(now: number): { t: number; newer: Snapshot; older: Snapshot | null } | null {
+  private drawnAt(now: number, lead = 0): { t: number; newer: Snapshot; older: Snapshot | null } | null {
     const n = this.snaps.length;
     if (!n) return null;
-    const t = this.viewTick(now);
+    const t = this.viewTick(now) - lead;                       // LATER 1709: the player's view's lead (`bodies`), else 0
     let b = n - 1;
     while (b > 0 && this.snaps[b - 1]!.snap.tick > t) b--;
     const newer = this.snaps[b]!.snap, older = b > 0 ? this.snaps[b - 1]!.snap : null;
@@ -1468,9 +1526,12 @@ export class NetClient {
    * the original places the rebuilt copy at its record (`FUN_00598b90` D:L455245-455324). Was: lerped across it.
    * PV-4b: a body watched AND drawn (`setCommandClockBody(id, true)`) takes its pose from its command clock
    * (`onCommandClock`); with none, or watched and not drawn, the list is the one above for every body.
+   * LATER 1709 (a browser adaptation, the player's view only -- `../povLens` `PovLead`): `lead`, ticks the bodies are drawn
+   * before the view tick (0, today's list); the 32 snapshots kept (`SNAPSHOTS`, about 64 ticks) reach the view's
+   * `INTERP_DELAY_MS` plus the lead's cap of 24. A body on its command clock keeps its owner's command time (`now`).
    */
-  bodies(now = performance.now()): (BodyState & { spawns?: number })[] {
-    const drawn = this.drawnAt(now);
+  bodies(now = performance.now(), lead = 0): (BodyState & { spawns?: number })[] {
+    const drawn = this.drawnAt(now, lead > 0 ? lead : 0);
     if (!drawn) return [];
     const list = this.bodiesAt(drawn);
     return this.cmdDrawn ? this.onCommandClock(list, now) : list;
@@ -1565,6 +1626,16 @@ export class NetClient {
     const oldest = this.snaps[0]?.snap.tick ?? -Infinity;
     while (m.ticks.length > 1 && m.ticks[0]! < oldest) { m.ticks.shift(); m.before++; }
     this.spawnMarks.set(id, m);
+  }
+  /**
+   * LATER 1883 fold 2 (a BROWSER ADAPTATION; the design read `pilot/kill/DESIGN-1883-page-clock.md` section B): seat
+   * `id`'s `spawn` events heard so far (0 for a seat never heard: a hostage's, as its drawn `spawns`) -- the life of an
+   * event heard now on that seat's body (`RemotePlayers.flinch`, `died`, `reload`, `pushMotion`), on the counter that
+   * gives a drawn body its `spawns` (`spawnsAt`).
+   */
+  spawnCount(id: number): number {
+    const m = this.spawnMarks.get(id);
+    return m ? m.before + m.ticks.length : 0;
   }
   /** Seat `id`'s spawns the snapshot at `tick` is past (0 for a seat whose spawn this client never heard). */
   private spawnsAt(id: number, tick: number): number {

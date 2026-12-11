@@ -457,7 +457,8 @@ describe('the server runs the page\'s Accuracy from the commands', () => {
     }
     expect(stanceChecked).toBeGreaterThan(400);
     expect(stanceRefused.length, stanceRefused.slice(0, 5).join(' | ')).toBe(0);
-  });
+  }, 60_000);   // R641 (a): 32.1 s inside the VIEWER whole, unloaded, on a 12-core box (box-ws4v, c19b3e9f64) against the
+                // gate's 30 s; the same budget rule as the sweeps. What it asserts is unchanged.
 
   it('the cone\'s slack is the rate sampling\'s 2 px plus one game frame of the knock\'s return, and no more', () => {
     // PF.R9's slack: 2 px plus one game frame of ReticuleKnockReturn. Under PF-02's per-frame kits the honest cases needed

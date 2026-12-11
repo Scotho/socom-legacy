@@ -8,6 +8,7 @@ import type { WorldPoly } from '@s2u/scene';
 import { HELD_RIFLE, HELD_SIDEARM } from '@s2u/scene';
 import { FlyCamera } from '../src/camera';
 import { Hud } from '../src/hud';
+import { queuedWelcome, returnedWelcome } from '../src/gameLobbyHost';
 import { NetPage, type NetPageDeps } from '../src/netPage';
 import type { WebSocketLike } from '../src/net/client';
 import type { ServerEvent } from '../src/net/protocol';
@@ -387,5 +388,47 @@ describe('NU-11b F1 (the gameplay seat\'s note 1): a ghost cannot start a throw 
       expect(h.asked).toEqual(['M67']);
       expect(h.cuts).toEqual([]);
     }
+  });
+});
+
+/**
+ * GHOST-OWN-PLACE (reading, pending review; research 314 §4.3 item 3, `GHOST_OWN_PLACE_READING`; Mike's playtest,
+ * 2026-11-29): the original's ghost actor stands at its seat's start slot (`FUN_002b7d60` D:L158619-158624 ->
+ * `FUN_002b8100` D:L158758-158763), its view on it -- where the next round spawns it. The room tells a ghost that place
+ * (`ghostPlace`, match `room.ts` `ghostPlace`); the page stands its walker there before it is made dead (`standGhost`).
+ * A ghost told none (an older room) keeps the walker where it stands: the NU-11b and LATER 90 cases above.
+ */
+describe('GHOST-OWN-PLACE: a ghost\'s own view stands at its own place (netPage.ts standGhost)', () => {
+  const yawOf = (w: WalkMode): number | undefined => (w as unknown as { walker: { state: { yaw: number } } | null }).walker?.state.yaw;
+
+  it('a ghost welcomed with its place: the walker there, facing its way, dead and locked -- the ghost\'s view on its slot', () => {
+    const p = page();
+    p.welcome({ ghost: true, ghostPlace: { at: [120, 1, -80], yaw: 1.2 } });
+    const feet = p.walk.feet()!;
+    expect([feet[0], feet[2]]).toEqual([120, -80]);
+    expect(yawOf(p.walk)).toBeCloseTo(1.2, 6);
+    expect(p.state()).toEqual({ mode: 'walk', locked: true, dead: true });
+    expect(p.net.ghost()).toBe(true);
+  });
+
+  it('a ghost promoted from the line with its place: off the spectator\'s fly camera onto its slot, dead', () => {
+    const p = page();
+    p.welcome({ role: 'spectator', team: undefined, queue: 1 });
+    expect(p.walk.mode()).toBe('fly');
+    p.server({ type: 'promoted', team: 'seal', ghost: true, ghostPlace: { at: [-150, 1, 60], yaw: -0.5 } } as ServerEvent);
+    const feet = p.walk.feet()!;
+    expect([feet[0], feet[2]]).toEqual([-150, 60]);
+    expect(p.state()).toEqual({ mode: 'walk', locked: true, dead: true });
+    expect(p.net.ghost()).toBe(true);
+  });
+
+  it('the lobby\'s hand-off keeps a promotion\'s place in the welcome it hands on; a demotion and the match\'s return drop it', () => {
+    const watcher = { type: 'welcome', id: 3, version: 4, map: 'MP2', tick: 0, role: 'spectator', team: null, queue: 1, name: 'Late', players: [], rules: 'classic', round: 2, rounds: 11, ghost: false } as unknown as Extract<ServerEvent, { type: 'welcome' }>;
+    const ghostPlace = { at: [10, 1, 20] as [number, number, number], yaw: 0.5 };
+    const seated = queuedWelcome(watcher, { type: 'promoted', team: 'seal', ghost: true, ghostPlace });
+    expect(seated).toMatchObject({ role: 'player', ghost: true, ghostPlace });
+    expect(queuedWelcome(seated, { type: 'demoted', position: 1 })?.ghostPlace).toBeUndefined();
+    expect(returnedWelcome(seated)).toMatchObject({ ghost: false });
+    expect(returnedWelcome(seated)?.ghostPlace).toBeUndefined();
   });
 });

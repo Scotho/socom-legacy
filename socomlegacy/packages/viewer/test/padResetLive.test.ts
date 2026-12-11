@@ -89,10 +89,10 @@ describe('OBF-12: a reset on the mapping screen reaches the match\'s pad reader 
   });
   it('the dead zone reset reaches the match', () => {
     const r = mounted();
-    r.screen.setDeadZone(0.3);
+    r.screen.setDeadZone('left', 0.3);                     // LATER 1962: the left stick's row
     r.p.axes[0] = 0.25;
     expect(r.frame().input.moveX).toBe(0);
-    r.screen.setDeadZone(defaultController().deadZone);
+    r.screen.resetDeadZones();
     r.p.axes[0] = 0.25;
     expect(r.frame().input.moveX).toBeGreaterThan(0);
   });
@@ -140,9 +140,9 @@ describe('OBF-12 review fold 1: a write storage refuses is kept for this visit, 
     screen.poll();
     expect(screen.prone()).toBe(R3);
     screen.restoreDefaults();
-    screen.setDeadZone(0.3);
+    screen.setDeadZone('left', 0.3);
     screen.poll();
-    expect({ prone: screen.prone(), dead: screen.deadZone() }).toEqual({ prone: -1, dead: 0.3 });
+    expect({ prone: screen.prone(), dead: screen.deadZones()[0] }).toEqual({ prone: -1, dead: 0.3 });
   });
 });
 
@@ -180,10 +180,10 @@ describe('OBF-12 batch review: two identical pads connected never reload default
     screen.setProne(R3);
     screen.poll();
     expect(screen.prone(), 'the bind is not undone by the next frame').toBe(R3);
-    screen.setDeadZone(0.3);
+    screen.setDeadZone('left', 0.3);
     screen.poll();
-    expect({ prone: screen.prone(), dead: screen.deadZone() }).toEqual({ prone: R3, dead: 0.3 });
-    expect(JSON.parse(localStorage.getItem(profileKey(a))!)).toMatchObject({ prone: R3, deadZone: 0.3 });
+    expect({ prone: screen.prone(), dead: screen.deadZones()[0] }).toEqual({ prone: R3, dead: 0.3 });
+    expect(JSON.parse(localStorage.getItem(profileKey(a))!)).toMatchObject({ prone: R3, deadZoneLeft: 0.3 });   // LATER 1962
   });
   it('the match: a second identical pad plugged in does not reset the first to defaults', () => {
     const a = pad(0);

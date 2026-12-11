@@ -4,7 +4,7 @@ import { HOLD_CODES, type HoldClip } from '../mover';
 import type { BombWire } from './objective';
 import type { TurretWire } from './emplacement';
 import type { ReloadItem, ReloadStance } from '../reloadClip';
-import { isDead, MP_HEALTH, overall, PARTS, type Health } from './damage';
+import { isDead, MP_HEALTH, overall, PART, PARTS, type Health } from './damage';
 
 /**
  * The multiplayer wire protocol (web sprint 3, M3/M4; spec W3.R2-R4, rulings W3.R8-R10 in the sprint spec's section 7).
@@ -191,9 +191,35 @@ import { isDead, MP_HEALTH, overall, PARTS, type Health } from './damage';
  * sends it. The combat report's optional `ShotLedgerFields` (2026-11-22; an adaptation, the SHOT-LEDGER playtest
  * instrument, B-16, opt-in COMBAT_REPORT): an older page ignores them, an older room never sends them. The `chargeGone`
  * event (2026-11-24, R4P-224: a dead owner's claymore or PMN removed with no blast in a respawn game): an older page
- * ignores it (its copy then stays drawn, as before), an older room never sends it.
+ * ignores it (its copy then stays drawn, as before), an older room never sends it. The `chopper` event
+ * (`{ type: 'chopper', anim, at }`) and the welcome's optional `chopper` (2026-11-29, the MAPS brief's item 4,
+ * ESCORT_CHOPPER_CALL_READING: SEALcheck's chopper, and a late joiner's from its call's tick): an older page ignores both,
+ * an older room never sends them. The `timerBar` event (`{ type: 'timerBar', seconds, countUp, at }`) and the welcome's
+ * optional `timerBar` (2026-11-30, ESCORT-TIMER-BAR, match `ESCORT_TIMER_BAR_READING`: SEALcheck's HUD_START_DEFUSE_TIMER,
+ * the HUD's timer bar, and a late joiner's from the gate's tick): an older page ignores both, an older room never sends them.
+ * Additive since, the version kept: the `shot`'s `viewTick` and `cone` (2026-11-28, LATER 1709 SPECTATE-POV-FIDELITY; a
+ * browser adaptation for the player's view, our own wire -- the owner approved the two fields 2026-11-28, via the
+ * controller): the tick the room judged the round's bodies at and the shooter's cone size at his newest command after
+ * the round's re-run, one byte; an older
+ * page ignores them, an older room never sends them, and a page given neither draws the view as before.
+ * 20 (2026-11-30, LATER 1805; the owner's ruling of 2026-11-29T23:45:06Z, "Append + bump to 20"): the world's instance
+ * ids extend past the own graph's walk (`MapMeta.libraryFrom`, `../mapMeta` `readMapMeta`'s `joined`), the library
+ * parts appended; own ids unchanged; a Forge piece's id moves up by the map's library count (`withPieceInstances`,
+ * `../forge/placedAccess` append after `instances.length`), and the room's hull switches library owners (M71, M72, M83's
+ * opening-off library parts) -- a 19 peer and a 20 peer refuse each other at the hello (`Room.hello`); no frame changes.
+ * Not "additive": the Forge piece ids change meaning, and a 19 page predicting against a 20 room's hull disagrees on
+ * M71's, M72's and M83's collisions. A 19 recording plays on the live decoders unchanged: its env ids are all own ids
+ * (a 19 room had no others), and a Forge room records nothing (`forgeGame.ts`, FG.R20/FG.R21), so no 19 recording
+ * names a Forge piece's id (no remap).
+ * 21 (2026-12-05, GUARD-ANIM-SET, PR #1033, LATER 1024, research 460; the owner's ruling of 2026-12-05 ~23:31Z, "forced
+ * reload call is made, bring it in"): traversal code 25 (`guard_dive2prone`, `../traversal` `TRAVERSAL_CLIP.guardDive`,
+ * appended) and the Terrorist's Guard set posed for hits (match `room.ts` `hitPose`, `animSetOf`) -- a 20 page would draw
+ * code 25 as no move and a Terrorist on the Seal set while the room judges hits on the Guard set, so a 20 peer and a 21
+ * peer refuse each other at the hello (`Room.hello`): the refused page shows the original's abort dialog, no reload
+ * words (LATER 1976); no frame shape changes besides
+ * the appended code. A 20 recording plays on the live decoders unchanged (a 20 room never wrote code 25).
  */
-export const PROTOCOL_VERSION = 19;
+export const PROTOCOL_VERSION = 21;
 
 /**
  * WM-DATA-17: the first protocol whose bodies carry the hand byte (`BodyState.hand`). A recording below it carries none:
@@ -234,6 +260,13 @@ export function isSessionToken(v: unknown): v is string {
  * month): a string, compared stamp for stamp, never a date the room computes with.
  */
 export const BUILT_AT_PATTERN = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\dZ$/;
+/**
+ * LATER 2031 (an instrument with no original, the product track): the page kind a hello names -- 'lite', the page CHOSE
+ * the lightweight match (`../lightweightMatchOptIn` `pageLightweightMatch`), else 'standard'. It is the choice at the
+ * hello: a page whose Lite chunk then fails to load falls back to the standard engine and still says 'lite'. Absent, an
+ * older page, the room's own bots and the Forge's NPCs, or an unbuilt page (unknown).
+ */
+export type PageKind = 'lite' | 'standard';
 
 /**
  * The close a connection replaced by its session's newer one gets (a server policy). The replaced page, told `kicked`
@@ -357,6 +390,14 @@ export const Frame = {
   Voice: 1,
   /** Client -> server: a batch of commands (`CommandBatch`). */
   Commands: 2,
+  /**
+   * Server -> client: a sealed snapshot (`./seal`; THE SNAPSHOT SEAL, a BROWSER ADAPTATION of the port's own wire with no
+   * original, the owner's request of 2026-12-05; additive, the version kept). OBFUSCATION, NOT CRYPTOGRAPHY: the clear
+   * `Snapshot` frame, its type byte included, mixed with a keystream from the connection's nonce (the welcome's `seal`),
+   * so a tool written against the clear frame reads nothing; the page that runs our code unseals it. Sent only to a
+   * connection whose hello said `seal: true`.
+   */
+  Sealed: 3,
 } as const;
 export type Frame = (typeof Frame)[keyof typeof Frame];
 
@@ -466,10 +507,29 @@ export interface Command {
    * WIRE-16 (protocol 16; PV.R4; research 402 section 3; a browser adaptation, no original): the page's view state this
    * tick, `../zoom` 0-12 (0 the third person, 4 the binoculars or the 9x view, 5-12 the scopes' levels), for a watcher's
    * player's view. A u8 after the last byte (`./codec`): any value but an integer 0-12 is no view, 0, written and read
-   * (`./codec` `viewState`); decoded always. Absent (a bot's command, the room's own, a test's): 0. Nothing the room
-   * simulates reads it.
+   * (`./codec` `viewState`); decoded always. Absent (a bot's command, the room's own, a test's): 0. The room simulates
+   * nothing on it but `repitch`'s switch test (`./lookGate`).
    */
   view?: number;
+  /**
+   * D23 / LATER 1582 (FP-REPITCH's wire field; the owner, 2026-11-25: "yes on the first person throw"; research 458 s3
+   * item 3): this command's pitch is the view switch's re-pitch (`../walk` `setScoped`; `../headRepitch`), which the
+   * original writes straight into the controller and the head on the switch's pass (r0001 `FUN_0029a3f0`
+   * D:L142317-142320; r0004 D4:L150203-150206). The look gate lays its pitch as given, bounded by the stance's limits, only
+   * when the command's `view` crosses between third person (0) and a view from the head against the last command's
+   * (`./lookGate` `LookGate.step`); otherwise the law, as without it. On the wire bit 7 of the `view` byte (`./codec`);
+   * decoded only when set. Additive, no protocol change: an older page never sets it. Absent: no switch.
+   */
+  repitch?: true;
+  /**
+   * AUTO-STEP-UP-SETTING (the owner's setting, 2026-12-05; `../mover` `AUTO_STEP_UP_OWNER_SETTING`, a labelled departure
+   * when set): the page's player turned the automatic step-up OFF -- the room's mover waits for the Action press as the
+   * page's does (`Walker.autoStepUp`, laid by `./moverSim` `prepare` on a command that states the player's settings,
+   * `separate` present; never for an AI seat). On the wire bit 6 of the `view` byte (`./codec` `MANUAL_STEP_UP_BIT`);
+   * decoded only when set. Additive, no protocol change: an older page never sets it (its seat ON); an older room never
+   * reads it (a new page's OFF stepped up there) -- the page and its room ship together. Absent: ON, the original's.
+   */
+  manualStepUp?: true;
   /**
    * WIRE-16: the scope's sway this tick, PS2 pixels (`../accuracy` `Accuracy.state().sway`, x right and y down), for the
    * watcher's scoped picture. An i8 each at `VIEW_SWAY_STEP_ADAPTATION` (`./codec` `qSway`); decoded always. Absent: 0.
@@ -683,6 +743,10 @@ export interface Snapshot {
  * - `states`: every placed instance whose own active flag differs from its flag after `applyInitial`, by instance id
  *   (ruling PF.R15; a path that repeats is listed once, under its first id: research 209 s8) -- the WHOLE difference,
  *   never a delta (`WorldState.apply` puts every node not listed back at its opening flag). Ids u16, count u16.
+ *   Since protocol 20 (LATER 1805) an id may be `>= MapMeta.libraryFrom`: a node of a library model the map's joined
+ *   graph places (the own graph's ids first, unchanged; then the library parts', appended; then a Forge layout's pieces,
+ *   `../forge/placedAccess` `withPieceInstances`). The largest id on the disc is MP83's 1696 (1672 own + 25 library), then
+ *   M63's 1639, M83's 1612, M82's 1542; M71 holds the most library parts, 237 (`test/librarySwitchRuntime.test.ts`).
  */
 export interface EnvWire { revision: number; epoch: number; states: { id: number; active: boolean }[] }
 
@@ -850,6 +914,13 @@ export type ClientEvent =
      */
     variants?: true;
     /**
+     * THE SNAPSHOT SEAL (a BROWSER ADAPTATION with no original, the product track; additive, the version kept): the page
+     * reads a sealed snapshot (`Frame.Sealed`, `./seal`); every hello from `NetClient` carries it, after `variants`. The
+     * server then names the connection's nonce in the welcome (`seal`) and seals its snapshots. Obfuscation, not
+     * cryptography. Absent: the page is one from before it, and gets the clear frames as before.
+     */
+    seal?: boolean;
+    /**
      * NCW-10 (an instrument with no original, the product track; additive, the version kept): the page's build,
      * `viewerRev()` (`../revision`), and its build time, `viewerBuiltAt()` (`BUILT_AT_PATTERN`), each absent when Vite
      * wrote none. The room keeps them for the seat's round signals only (`build` bounded,
@@ -858,6 +929,12 @@ export type ClientEvent =
      */
     build?: string;
     builtAt?: string;
+    /**
+     * LATER 2031 (an instrument with no original, the product track; additive, the version kept): the page's engine
+     * CHOICE at the hello (`PageKind`), sent beside `build` (`NetClient`'s open). The room keeps it for the seat's round
+     * signals only (`clientPageOf`); a malformed one is ignored, never refused. Read by nothing judged or flagged.
+     */
+    page?: PageKind;
   }
   /** The ARMORY a seat opened on (`armory`) left: the seat's first spawn (web sprint 5, the S3 review; additive). */
   | { type: 'ready' }
@@ -967,6 +1044,13 @@ export type ClientEvent =
      * line (`lookFitsPoint` with an eye); without it, the room's own rule as before. An older room ignores it.
      */
     eye?: [number, number, number];
+    /**
+     * LATER 2000 (a network adaptation; additive, the version kept): a hand throw's view tick and displayed
+     * tick at the release, as a `fire` names them -- where the page drew the others its grenade flies past. The room meets
+     * the bodies there (`room.ts` `throwSeen`, capped as a round's rewind); without them (a bot, an older page), or a bad
+     * one, at its present. An older room ignores them.
+     */
+    viewTick?: number; shownTick?: number;
   }
   /**
    * THROW-INTERRUPT (research 326 §2.4; additive, protocol 11 kept): a hand throwable's release request -- the kind in
@@ -1072,9 +1156,16 @@ export type ClientEvent =
    * the turret reserved for it -- the next it sent after it heard the reservation (`../turretPage` `takeOwn`). The room runs
    * the page's commands below `seq` on foot and takes the body before `seq` (`room.ts` `takeMount`). It refuses a word at
    * or below the ask's command ('stale') or past the seat's newest command + FIRE_ARRIVAL_JITTER_TICKS ('ahead'). With
-   * none inside the ask's window (2 s), it takes the body at the bound. An older room passes it by.
+   * none inside the ask's window (2 s), it releases the reservation at the bound (LATER 1886, R143(a); was: took the body).
+   * An older room passes it by.
+   * LATER 1886 (additive, protocol kept; the owner's approval 01:43Z, OT.R175): `refused` -- this page's own take refused
+   * at its take (`takeOwn`: its own terms, dead or a knock-down fall, or the turret's re-ask, r0004 `FUN_0054ae60`
+   * D4:L452298-452319: the taker's console decides, and a refusal releases the ownership at once, D4:L452353-452372). The
+   * room releases the reservation at the word, every page told, the body never taken; the cause is the room's own read of
+   * its body ('mount: not alive', 'fall', else 'reach'). A word carrying it with no matching reservation is dropped 'not
+   * reserved', as any. An older room ignores it (its take then refuses alike on its own terms, or mounts as before).
    */
-  | { type: 'mountTake'; seq: number; turret: number }
+  | { type: 'mountTake'; seq: number; turret: number; refused?: true }
   /**
    * PF-34 (additive under protocol 10, PF.R33; ruling PF.R54; research 234 s3): the action button on a weapon drop in
    * reach (`../drops` `WorldDrops.prompt`), by its `did`, at the command number it was pressed on. The room is the one
@@ -1135,12 +1226,22 @@ export interface ScoreRow {
   /**
    * Protocol 17 (WM-DATA (a); a PRODUCT ADAPTATION, no original -- the original keeps no assists, research 155 §3): the
    * seat's assists this match and this round, LCM-6a's count READ from the match record (`MatchRecorder.assistsOf`
-   * through the room's `assistsOf` option) -- the room keeps no second count, and an assist adds no score. Absent from a
+   * through the room's `assistsOf` option) -- the room keeps no second count. Since LATER 1974 an assist adds +1 to `score`
+   * (the owner's intentional divergence, MISSION OT.R186: the original scores no assist). Absent from a
    * room with no match record (the loopback test room, the Forge): the page shows no assists column, never zeros.
    */
   assists?: number; roundAssists?: number;
   /** FBA.R12: trusted CPU identity, independent of display name/skin. */
   bot?: true;
+  /**
+   * SCOREBOARD-LATE-SEAT (additive, no version bump; reading, pending review): a late seat whose console has not loaded
+   * -- still in the game lobby before its READY, or loading (the room's `Player.awaitingLoad`, LATER 85). The original's
+   * boards list actors (`GetTeamMembers`, `FUN_0022de60` D:L80575-80625; the round lists' blocks, research 216 §8) and
+   * such a console has none on any other console until its own load (`LATE_SEAT_ACTOR_READING`), so the SELECT board and
+   * the round lists leave the row out (`../scoreboard` `onBoard`); the row stays for every other reader (the consoles'
+   * count, `INFO_CLIENT_COUNT_READING`). Absent once loaded, and from an older room: listed, as before.
+   */
+  awaitingLoad?: true;
 }
 
 /**
@@ -1305,11 +1406,17 @@ export function partHealthBytes(h: Health): number[] {
  * NU-3c: the bar's fill another console draws from a seat's six bytes, 0..1: each part `max x byte x 0.003921569` in
  * single precision (`FUN_002be150` D:L162325-162347 -> `FUN_005a5790` D:L461441-461464), then 0 with the head or the body
  * at 0 (`FUN_005a54d0` D:L461376-461380), else the weighted total (`FUN_005a56d0` D:L461416-461437, `./damage`
- * `overall`), over a seat's maxima (`MP_HEALTH`).
+ * `overall`), over a seat's maxima (`MP_HEALTH`). HOSTAGE-VIP-HEALTH-BAR (LATER 1622): `max` the body's own maxima --
+ * both steps read the receiving body's `+0x1014..+0x1028` -- so an escortee's bytes are read over its own
+ * (`./damage` `HOSTAGE_PART_MAX`); absent, a seat's.
  */
-export function partHealthOf(parts: readonly number[]): number {
-  const h: Health = { hp: MP_HEALTH.map((m, i) => Math.fround(m * Math.fround((parts[i] ?? 0) * PART_BYTE_SCALE))), armour: [] };
-  return isDead(h) ? 0 : overall(h);
+export function partHealthOf(parts: readonly number[], max: readonly number[] = MP_HEALTH): number {
+  const hp = max.map((m, i) => Math.fround(m * Math.fround((parts[i] ?? 0) * PART_BYTE_SCALE)));
+  if (isDead({ hp, armour: [] })) return 0;
+  if (max === MP_HEALTH) return overall({ hp, armour: [] });
+  let have = 0, top = 0;                                       // FUN_005a56d0: the head three times, over the same maxima
+  for (let i = 0; i < PARTS; i++) { const w = i === PART.HEAD ? 3 : 1; have += w * Math.max(0, hp[i]!); top += w * (max[i] ?? 0); }
+  return top > 0 ? have / top : 0;
 }
 
 /**
@@ -1475,8 +1582,8 @@ export interface HostageWire extends HostageStateWire {
  * gun yaw (`TurretState.gunYaw`, degrees, the body's) -- its occupant's aim each mounted tick, kept after the release, the
  * placement's facing before any: the facing the next mount records (`FUN_005463c0` D:L412268-412297) and its steer turns
  * toward. Absent from an older room: the page keeps the yaw it last drew. A1 (additive): `reserved` -- the occupant
- * granted at its ask's command and not yet taken (its body on foot until its page's `mountTake` or the bound); absent once
- * taken, on a release, and from an older room.
+ * granted at its ask's command and not yet taken (its body on foot until its page's `mountTake`, or released at the
+ * bound: LATER 1886); absent once taken, on a release, and from an older room.
  */
 /** `gunPitch` (TURRET_FREE_GUN_PITCH): the gun's pitch, degrees, as its occupant left it; absent while level. */
 export type TurretWireYaw = TurretWire & { gunYaw?: number; gunPitch?: number; reserved?: true };
@@ -1496,6 +1603,27 @@ export interface TurretMags { rounds: number[]; current: number; reloading: bool
  * its side (null: a spectator, which always counts as dead) and whether it was dead. On the `chat` event's `round`.
  */
 export interface RoundChatSender { side: 'seal' | 'terrorist' | null; dead: boolean }
+
+/**
+ * GHOST-OWN-PLACE (reading, pending review; research 314 §4.3 item 3, `GHOST_OWN_PLACE_READING`): where a classic ghost's
+ * own view stands until its first cycle. The original places the ghost's unseen actor at a spawn slot of its side by its
+ * seat (`FUN_002b7d60` D:L158619-158624 -> `FUN_002b8100` D:L158758-158763), the slot the next round's start places it
+ * at; the room sends that slot at the point its living spawn seeds (`at`: the record's cell y + 1, L208; `yaw` its
+ * facing: match `room.ts` `ghostPlace`), and the page picks its floor from there (`WalkMode.resume`).
+ */
+export interface GhostPlace { at: [number, number, number]; yaw: number }
+/** GHOST-OWN-PLACE: where a classic ghost's own view stands until its first cycle (`GhostPlace`'s doc; research 314 §8). [reading] */
+export const GHOST_OWN_PLACE_READING = 'the start slot of its side by its seat, at the living spawn\'s seed point' as const;
+
+/**
+ * W11 task 1 (`DAMAGE_REPORT_ADAPTATION`, a browser adaptation): one hit behind a `damageReport` line -- its body part
+ * (null: none named), its DMG points, its weapon's name ('' unnamed). See `damageReport` below. LATER 1915 (the owner's
+ * R239, R240; additive at protocol 19, no bump): one trigger SHOT -- `part` its one part (null: several or none), `dmg`
+ * the shot's DMG -- and, optional, `boxes`: each part it struck, grouped by part, its DMG share and `n` the pellets,
+ * fragments or records there (absent: one). Sent only where they say more than `part` (two parts, or a count); an
+ * older page ignores them.
+ */
+export interface DamageShotWire { part: number | null; dmg: number; weapon: string; boxes?: { part: number; dmg: number; n?: number }[] }
 
 export type ServerEvent =
   /** Research 303 (additive under protocol 11): whether the VICTORY DANCE is offered to this seat now, the room's answer. */
@@ -1536,6 +1664,12 @@ export type ServerEvent =
      * joined a classic round in play and plays from the next ("You are a ghost.", research 91 section 12).
      */
     rules: Rules; round: number; rounds: number; ghost: boolean;
+    /**
+     * GHOST-OWN-PLACE (additive, the version kept; reading, pending review): with `ghost`, the ghost's own place -- the
+     * start slot of its side by its seat, where the next round spawns it (`GhostPlace`). Absent from an older room, and
+     * for every seat that is no classic ghost: the page's walker stays where it stands.
+     */
+    ghostPlace?: GhostPlace;
     /** CREATE GAME's trusted EQlimit, GameStats byte 5 (research 362 §3). Optional under this protocol; absent: 0. */
     eqLimit?: number;
     /** OT.R59 (RECONNECT-GHOST; additive): a resumed seat -- its own id, its body alive -- and `resume` follows: no banner, no ghost. */
@@ -1565,6 +1699,13 @@ export type ServerEvent =
      * over the room's name (ARMORY_SERVER_NAME_READING). Absent from an older server: the page shows the default.
      */
     server?: string;
+    /**
+     * THE SNAPSHOT SEAL (a BROWSER ADAPTATION with no original, the product track; additive, the version kept): the
+     * connection's nonce, 32 lower-case hex characters (`./seal` `SEAL_NONCE_HEX_LENGTH`, `sealKey`) -- present only when
+     * the hello said `seal: true` and the server seals: every snapshot after it arrives as `Frame.Sealed`. Obfuscation,
+     * not cryptography. Absent (an older server, the page's loopback, a hello without the word): the clear frames.
+     */
+    seal?: string;
     /**
      * Protocol 10 (MAP-03): the room's world as it stands (`EnvWire`, the full `WorldState.states()`): the joiner lays it
      * on its world silently (the game's `skip_effects`; `JOIN_SILENT_READING`, `./client`).
@@ -1607,6 +1748,18 @@ export type ServerEvent =
      * without them.
      */
     hostages?: HostageWire[];
+    /**
+     * The MAPS brief's item 4, the owner's "Yes, with late join" (2026-11-29): the chopper SEALcheck called this round
+     * (`ESCORT_CHOPPER_CALL_READING`) and the room's tick it was called at, so a page joining mid-round flies it from the
+     * call's time (`WorldState.runDisplay`'s `elapsedS`). Absent before a call and after the round. An older page ignores it.
+     */
+    chopper?: { anim: string; at: number };
+    /**
+     * ESCORT-TIMER-BAR (additive, the version kept; match `ESCORT_TIMER_BAR_READING`): SEALcheck's HUD_START_DEFUSE_TIMER
+     * this round -- its seconds, its COUNT_UP flag and the room's tick of the gate -- so a page joining mid-round draws the
+     * HUD's timer bar with the time left. Absent before the gate and after the round. An older page ignores it.
+     */
+    timerBar?: { seconds: number; countUp: boolean; at: number };
     /**
      * ONL-18b (additive under protocol 10, as PF.R33's JSON; research 221): the room's state for the joiner (`RoomPhase`)
      * -- so a page joining an elimination's decided hold is not taken to be in play (XR-06's join reading,
@@ -1672,14 +1825,20 @@ export type ServerEvent =
    * the release undoes it (`../turretPage` `take`). LATER 219 (additive): 'reload', a dismount asked while the turret's own
    * reload timer runs, undone the same way. Absent from every other event and from an older room.
    * A1 (additive): the reservation's broadcast (`reserved`, `TurretWireYaw`) at the ask's command; the take's broadcast
-   * follows at the page's word (`steer.after` the command before it), or at the bound. A refusal at the take, a death, a
-   * leave or a resume before it broadcasts a release.
+   * follows at the page's word (`steer.after` the command before it); the bound takes nothing (LATER 1886: it releases).
+   * A refusal at the take, the bound, a death, a leave or a resume before it broadcasts a release.
    * R4P-R2 review 1 F1 (additive): `releaseHand` on the release of a held turret -- the hand its reversed clip is of (0
    * the rifle's, 1 the pistol's; the room's `dismountHand`, r0004 0x54a900 / 0x5aca70), which every page draws the
    * release by (`../turretPage` `take`). Absent from every other event and from an older room (the mount's clip then).
    */
   | ({ type: 'turret'; steer?: { ticks: number; after?: number }; refused?: 'mounting' | 'reload'; releaseHand?: 0 | 1 } & TurretWireYaw & { mags?: TurretMags })
-  | { type: 'joined'; id: number; name: string; team: Team; character?: string; bot?: true }
+  /**
+   * JOIN-LEAVE-LINE (a browser adaptation, additive; the protocol's version unchanged): `from`, the seat's id before a
+   * session takeover handed it to `id` (match `src/room.ts` `takeOver` -> `Lobby.rekey`) -- the room's word that this
+   * join is the same player back, not a new one (`../joinLeaveLine` `JoinLeaveLines.joined`). Absent from every other
+   * join and from an older room; an older page ignores it.
+   */
+  | { type: 'joined'; id: number; name: string; team: Team; character?: string; bot?: true; from?: number }
   | { type: 'left'; id: number }
   /** Authored extension FBA.R10: server-assigned regional appearance, null back in the lobby. */
   | { type: 'botCharacter'; id: number; character: string | null }
@@ -1714,6 +1873,8 @@ export type ServerEvent =
    */
   | {
     type: 'promoted'; team: Team; ghost: boolean; waiting?: boolean;
+    /** GHOST-OWN-PLACE (additive): with `ghost`, the ghost's own place, as the welcome's `ghostPlace`. */
+    ghostPlace?: GhostPlace;
     /** Protocol 9 (S2 round 3; additive): the type the seat took, as the welcome's `char`. */
     char?: CharType;
     /** The ARMORY opens on this seat, as the welcome's `armory`. */
@@ -1797,6 +1958,15 @@ export type ServerEvent =
    */
   | { type: 'detonate'; pid: number; by: number | null }
   /**
+   * LATER 1965 GRENADE-PAGE-FOLLOWS-ROOM (additive, the version kept; R400; match `room.ts` `ownerUpdates`,
+   * `GRENADE_SEND_POLICY_READING`): the room, its hand grenade's owner, tells every page -- the thrower's included --
+   * its grenade's state as the original's owner tells the others (research 193 s4.3, `FUN_002c16a0`): `pos` when it
+   * moved more than 5.0, `velocity` when it changed more than 0.1 (each at most every 50 ms online, `GRENADE_SEND_POLICY_READING`; an exact zero = at rest),
+   * `state` on its change (`'detonated'` = burst now, at `pos`). `frame`: the room's flight frames since the release,
+   * what the page re-flies its copy from (`GRENADE_CORRECT_REFLY_ADAPTATION`). An older page ignores it.
+   */
+  | { type: 'projectile'; pid: number; frame: number; pos?: [number, number, number]; velocity?: [number, number, number]; state?: 'flight' | 'rest' | 'detonated' }
+  /**
    * R4P-224 (additive, the version kept; research 235 s10.3; match `room.ts` `DEAD_OWNER_MINES_CLEAR_READING`): the placed
    * charge with this `pid` is gone with no blast -- a dead owner's claymore or PMN removed in a respawn game. The original
    * sends its clear on the wire (`FUN_003cceb0` -> `FUN_003c7170`, D:L321674); every page takes its copy away silently
@@ -1837,12 +2007,25 @@ export type ServerEvent =
    * its own tracer to -- when it is not `to` (a round that struck a body names the body as `to`). Every page draws the
    * round's tracer to `end ?? to`; the impact, its normal and material, the body and the report stay `to`'s. Absent when
    * the round ended at `to`; never on the shooter's `impact`; an older page ignores it.
+   *
+   * LATER 1709 (2026-11-28; additive, the version kept; a BROWSER ADAPTATION for the player's view, research 402 s2 --
+   * our own wire, the owner's approval of 2026-11-28 via the controller; nothing a page or the room judges, blooms or
+   * simulates reads them): `viewTick`, the room tick the round's bodies were rewound to and judged at (match `room.ts`
+   * `fireAt`'s `at`, the shooter's displayed or view tick clamped to his `rewindCapTicks`), from which a watcher's view
+   * draws the other bodies at the shooter's lead; `cone`, the shooter's cone size as the room holds it when the shot is
+   * built -- after the round's bloom and the re-run of the commands since its own, so at the seat's newest command,
+   * normally one command past the round's (the room's `ShotCone.state().size`, the reticle's pixels -- `../povLens`
+   * `PovReticle.size` before its state-0 halving), rounded
+   * and clamped to one byte (0-255), absent for a scoped round (no size there). Never on the shooter's `impact`. An older
+   * page ignores both; an older room (an older .s2r) sends neither, and the view draws as before.
    */
   | {
     type: 'shot'; id: number; weapon: number; from: [number, number, number]; to: [number, number, number]; normal: [number, number, number] | null; material: number | null;
     body?: number;
     through?: { point: [number, number, number]; normal: [number, number, number]; material: number | null }[];
     end?: [number, number, number];
+    viewTick?: number;
+    cone?: number;
   }
   /**
    * INT-NET-2 (2026-10-02; research 91 section 23): the recipient's own round that the room found a body stopped -- the
@@ -1868,6 +2051,11 @@ export type ServerEvent =
    * page newly entitled to it) to the seat's side and the spectators, never to the other side's seats
    * (`TEAM_HEALTH_RECIPIENTS_ADAPTATION`) nor back to the seat (its `hurt` holds its own); sent, not broadcast, so a
    * `.s2r` never holds it. The reticle's bar over a teammate reads it (`partHealthOf`); an older page ignores the type.
+   * HOSTAGE-VIP-HEALTH-BAR (LATER 1622; research 321 s7.11; no new field, no bump): it also carries each escortee's bytes
+   * -- the room's hostages and ESCORT's VIPs, `id` the body's from `HOSTAGE_ID_BASE` (240) -- on the same clock, to EVERY
+   * connection, both sides and the spectators (the reticle's special branch has no side test, `FUN_00215c10`
+   * D:L70137-70158; `ESCORTEE_HEALTH_WIRE_READING`); the page reads those over the escortee's maxima
+   * (`./damage` `HOSTAGE_PART_MAX`).
    */
   | { type: 'health'; id: number; parts: number[] }
   /**
@@ -2080,11 +2268,18 @@ export type ServerEvent =
    * WM-DATA task 3b (the owner's amendment): in a room playing respawn rules the room also sends, at a death, the victim
    * alone the report of the life that just ended -- `life: true`, `taken` and `dealt` that life's -- after the `kill`
    * and its `score`; a classic room sends nothing at a death. A round report carries no `life` key at all.
+   * W11 task 1 (v0.4.34, the owner 2026-11-28; the same adaptation): each line's `shots`, the hits behind it one by one
+   * in the order they landed -- `part` the body part the room applied it to (null: none named), `dmg` its DMG points,
+   * `weapon` the name `kill` would give -- the latest `DAMAGE_REPORT_SHOTS_CAP` (`match/src/room.ts`) kept, `hits` and
+   * `health` still counting every hit. Optional: an older room sends none, and an older page ignores it.
+   * LATER 1915 (the owner's R239, R240; the same adaptation, additive at 19): `hits` counts trigger SHOTS -- a round (a
+   * limb and the trunk one), a shotgun pull, an explosion (a launched round's impact and its own blast one) -- each
+   * `shots` entry one shot with its optional `boxes` (`DamageShotWire`), so `shots` holds min(hits, the cap) as before.
    */
   | {
     type: 'damageReport'; round: number; life?: true;
-    taken: { from: number; hits: number; health: number }[];
-    dealt: { to: number; hits: number; health: number }[];
+    taken: { from: number; hits: number; health: number; shots?: DamageShotWire[] }[];
+    dealt: { to: number; hits: number; health: number; shots?: DamageShotWire[] }[];
   }
   /**
    * Protocol 7 (review 3 B2): the classic round was abandoned -- a side left empty by a leave, a kick or a demotion
@@ -2126,6 +2321,14 @@ export type ServerEvent =
      * ignores it).
      */
     returned?: true;
+    /**
+     * RESPAWN-LONE-START (the owner's order, 2026-12-05; a departure from the original on his word, match `gameLobby.ts`
+     * `RESPAWN_LONE_START_ADAPTATION`): `true` while the game's played rules are respawn, so one seat launches it and the
+     * page lets its "There must be players on both teams to launch" valve (`mp_team_unbalance`, UIMnLOC 356) read 0;
+     * absent otherwise (a classic game keeps the original's rule). Our match server's own wire, not the original
+     * client's; additive, the version kept (an older page ignores it and refuses a lone READY on its own screen).
+     */
+    loneStart?: true;
     /** The staging room's authoritative equipment limit; absent: unrestricted (research 362 §3). */
     eqLimit?: number;
   }
@@ -2192,6 +2395,20 @@ export type ServerEvent =
    * Absent on 'aborted'. An older page drops a type it does not know.
    */
   | { type: 'escort'; kind: EscortLine; vip?: string }
+  /**
+   * The MAPS brief's item 4 (`ESCORT_CHOPPER_CALL_READING`): SEALcheck's gate called the rescue chopper -- `anim` the map's
+   * `chopper_rescueN` the first zone holding a VIP names; the page's world runs it (command 26's flight, then
+   * `chop_hover`). Once a round, at the countdown's start; `at` the room's tick of the call, the welcome's own `at` (a page
+   * flies a call once: the chopper review's F2). An older page drops a type it does not know.
+   */
+  | { type: 'chopper'; anim: string; at: number }
+  /**
+   * ESCORT-TIMER-BAR (additive, the version kept; match `ESCORT_TIMER_BAR_READING`): SEALcheck's set 0 command 81,
+   * HUD_START_DEFUSE_TIMER, at its gate -- the HUD's timer bar (`../hudLayout` `HUD_LAYOUT.timerBar`) for `seconds`,
+   * filling as they run out unless `countUp`; once a round, `at` the room's tick of the gate, the welcome's own `at`. Every
+   * page is told: the command has no team test. An older page drops a type it does not know.
+   */
+  | { type: 'timerBar'; seconds: number; countUp: boolean; at: number }
   /** HX-1 (additive under protocol 10, HX.R7; research 237 s4): a hostage's state, on change (`HostageStateWire`). */
   | ({ type: 'hostageState' } & HostageStateWire)
   /**

@@ -614,6 +614,10 @@ declare global {
      * (`import.meta.env.DEV` in `./main`): the named point, the eye, the ray, the room's faces, the nearest
      * distance, the slack, and both offsets at that tick. Absent from a release build. Read `__room.lastActionMiss`.
      */
-    __room?: { readonly lastActionMiss: CraneActionMiss | null };
+    __room?: {
+      readonly lastActionMiss: CraneActionMiss | null;
+      /** LATER 1630 (a test instrument): the page's own match's room body's feet for this page's seat, or null. */
+      readonly ownFeet: number[] | null;
+    };
   }
 }

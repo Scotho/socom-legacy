@@ -4309,7 +4309,7 @@ match.json's rows were read by this author, one reader.
 | `LEADER_TRAIL_LIFE_READING` | match `src/extraction.ts` | `'from the build, zeroed at each placement, never switched off for a human'`: the life above. What would settle it as proven: a capture of the original reading a human's trail count from the spawn through a follow (the rig's follow 1A is one, n = 1) | reading, pending review |
 | the gate's re-arm on a leader change | match `src/hostageFollow.ts` (`control` -> `stop()`) | the port re-arms; the original sets INIT only (D:L509996-509999; s24.4, departure 6); not measured | note only: not built here |
 | a remote human's trail (CRemoteCtrl) | -- | on at the build (s26.1), but which ticks run for a remote body is open (s26.8); the room treats every seated body alike | note only: open |
-| the online jump's emptying | -- | research 417 s25 (LATER 957): not built here | note only: LATER 957 |
+| the online jump's emptying | -- | research 417 s25 (LATER 957): not built here; BUILT 2026-11-26, s38 | note only: LATER 957 |
 | the 0.6 s placement in the local human's tick | -- | s26.2: online, when the floor probe misses for 0.6 s; the room has no such placement yet | note only: not built here |
 | the first entry at a placement | match `src/extraction.ts` (the frame's add) | the port adds the cell the body stands in on the first frame after a placement; the original appends a cell that differs from `+0xe8` (s24.4, departure 3), whose value at a placement is unread | note only: one cell, open |
 | the heading timer at a build | `FollowTrail` | the leader body's `+0x510` (FUN_005fc970); whether a build clears it is unread; the port's is cleared only with a round's reset | note only: open |
@@ -4365,6 +4365,80 @@ not its lag.
 - **Every map's hostage start** (23, the escortees) is on a traversable cell (a census, 2026-11-19).
 
 LATER 1054 closes as a probe artefact.
+
+## 38. FISHHOOK-TRAIL: the trail's cell gate, the forced add and r0004's clear on a jump, built (2026-11-26) [the port; reading, pending review; the captures named are seat-shadow's, set-up not read by the author]
+
+Date 2026-11-26. Simulation track, v0.4.33, the owner's Fish Hook report; plan `fishhook-trail-fix-PLAN.md` (atlas-waves,
+agent-mail, outside git), its room-only form. Branch `agent/shots-fishhook-trail` from agent/next 3b2a04d337. This
+builds LATER 957's second insertion (research 417 s25, s25.10) and corrects s35's "its cells laid each game frame".
+
+**The rule, as read** (r0001 `FUN_005b7ba0` D:L471291-471325, re-read by this author at D:L471300-471325; r0004's twin
+`FUN_005be100` D4:L512729-512778 by the plan's read and research 417 s25's two readers -- no r0004 decompilation on this
+author's host, so the D4 lines are the plan's):
+1. Each frame the body's located cell goes to `+0xe4`, walkable or not (D:L471283); "changed" is that its x or z differs
+   from `+0xe8` (D:L471284-471286, the sub-map bits left out), the cell last APPENDED: `+0xe8` is written only on the
+   walkable add branch (D:L471318; s21.6 and the departures list's item 8 read the same). So a walkable cell A, then a
+   located non-walkable cell B, then A again appends nothing (and so, under a jump blend, clears nothing). The plan's
+   first form compared against the last frame's `+0xe4`, and so did this branch's first fix (66e28a6796), with the
+   sub-map included; review 1's F1 corrected it. r0004's twin is read by the plan only (no r0004 decompilation on this
+   author's host): if `FUN_005be100`'s test reads another field, r0004 differs here, and a reader with the D4 lines
+   settles it.
+2. On a walkable cell, when it changed OR `+0x1061` bit 6 is set (the test D:L471309), the cell is appended
+   (`FUN_00524d50`, D:L471320-471324). Bit 6 is set only by the running jump's launch request succeeding (`FUN_0057e1b0`
+   D:L440838; cleared as a one-tick mark by `FUN_00551ec0` D:L418491; research 417 s25.10). The forced append passes
+   flag 8, so its entry has width 0 (`FUN_00524d50` D:L392469-392478). The standing jump (`seal_jump`) sets no bit 6.
+3. r0004 only, right after that append (D4:L512769-512777; absent from r0001's D:L471319-471325): online, for a body
+   whose controller slot `+0x2c` answers 1 (a human's controller), the trail is emptied when the body's blend is 8-11
+   (`FUN_0058d580` 8/9, `FUN_0058d540` 10/11), as the animset maps them: launch (8), `Jump fall` (9, the walk-off's too:
+   PostCheckDIDown D4:L508176-508189 -> `FUN_005832c0`), land and land hard (10 / 11).
+4. A same-cell frame appends nothing: it neither re-seeds an emptied trail nor refreshes the head's width.
+
+**What was built.** `HostageWorldBody` (match `src/hostageAi.ts`) gains two optional fields: `launch` (the serial of the
+running jump's launch action on the body, 0 none: a new serial is the forced add) and `jumpBlend` (the walker's action
+is `launch`, `fall`, `land` or `landHard`; the standing `jump` excluded). The room's `bodies()` (match `src/room.ts`)
+fills them from `walker.action` (the mover stamps each action's serial in `start`) for every HUMAN seat; a CPU seat
+(`Conn.cpu`, a CSealCtrlAi in the original), a hostage and a fixture's body carry neither and never clear. The
+extraction's step (match `src/extraction.ts`) keeps each body's cell last appended (the `+0xe8` analogue, set only when
+it appends; reset at a placement, so the first walkable frame after one appends -- the port's placement rule, LATER 960;
+what the original's placement writes to `+0xe8` is not read) and the last forcing launch serial, appends only on a
+walkable cell whose x/z differ from it or on a new launch, and empties the trail right after an append while
+`jumpBlend`. The room is online (LATER 957's default for the network byte).
+
+**Which human's body: two readings, the controller's ruling.** The clear's term is slot `+0x2c`, which a CRemoteCtrl
+answers 0 (research 417 s25.4). On the console that runs the hostage AI, a REMOTE leader's trail is written but never
+emptied by a jump (only a placement empties it). Which console runs the hostage AI is contested: the code says the
+session master (research 191 s2); the rig's labels say the leader's own console (s14.6, s30; n = 1). The controller
+ruled (2026-11-26T11:20Z, for v0.4.33, a choice between readings): the room's hostage leader maps to the HOST-LOCAL
+human, so every human seat's body carries the fields. The other reading -- a client's leader as a CRemoteCtrl whose trail
+no jump empties -- is named here and in the code's comment, not applied. Reading, pending review.
+
+**The captures it answers** (all seat-shadow's records, outside git; set-up not read by the author; none scored here):
+the owner's Fish Hook report; FISHHOOK-HOSTAGE-DROP-r0004 L3 (the original walks all three hostages round);
+FH-LEDGE-ROUTE-PC4 (the page's follower spliced from the terrace cell (198,143) to the beach cell (198,151) across the
+soil-0 band through the trail's arm, `FUN_0052ef10`'s twin); PRONE-CRAWL-FOLLOW-2-r0004 and research 417 s25.10's
+scenario D (a running jump empties the trail within a frame of the launch, in the cell jumped from, and it stays empty
+through the air, the landing and the stand after); FOLLOW-GATE-1v2-r0004 (the follow gate releases at a trail length of
+8.0, s24.2 / s33.1).
+
+**Tests.** match `test/hostageTrailJump.test.ts` (MP71, dev-disc; skips without the fixture): A the running jump, B the
+walk-off, C the controls (no jump blend; a body with neither field), D the splice (after the jump, the follower's
+`extend` from (198,143) has no trail arm; before it, the splice (198,143) -> (198,151) is asserted, predicted by reading,
+not run by its author), E a return through a located non-walkable cell (walkable A -> B -> A: no append, no clear under
+a jump blend, no re-seed of an emptied trail; A and B found by a search from the hostage on MP71). Red on the old
+every-frame add; E red on the first fix's last-located-cell gate.
+
+**The readings and what they leave out**
+
+| name | where | what it holds | status |
+|---|---|---|---|
+| the cell gate, the forced add, the clear on a jump | match `src/extraction.ts`, `src/hostageAi.ts`, `src/room.ts` | the rule above | reading, pending review |
+| a remote leader's trail on the session master | -- | not cleared by a jump in the original if the hostages run there (research 191 s2); the room clears every human's, by the controller's ruling | note only: named, not applied |
+| the standing jump's animset entry | -- | taken as not 8-11 from D:L440838's branch; if an animset maps `seal_jump` to 8 it would clear | note only: open |
+| a walk-off with no new walkable cell and a clipless landing | -- | keeps the trail, by the cell gate (atlas-parity's F5, in the plan's second read); one capture would settle it | note only: open |
+| the other airborne actions against blends 8-11 | match `src/room.ts` (`jumpBlend`) | `fallForward`, `fallBackwards`, `landBackwards` and `landDeath` are not counted as blends 8-11: which blend ids the animsets map them to is unread, so whether r0004's clear fires under them is open | note only: open |
+| r0004's "changed" field | -- | r0001 compares against `+0xe8` (rule item 1); r0004's `FUN_005be100` test is the plan's read only | note only: open |
+
+No new `*_READING` or `*_PLACEHOLDER` constant.
 
 ## Review on the hub (2026-11-12)
 

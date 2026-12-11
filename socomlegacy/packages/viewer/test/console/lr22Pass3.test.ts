@@ -104,9 +104,9 @@ describe('LR-22 R2: keepAsideEdges marks the edge the panel text can still scrol
 describe('LR-22 R3: a prompt label box is a full line, so its one-line clip cuts below the descenders', () => {
   const LABEL = ['.cx-legend .cx-prompt > .cx-label'];
   for (const [w, h] of [[1920, 1080], [1280, 720], [1024, 768], [844, 390], [640, 360]] as const) {
-    it(`${w}x${h}: the label's line-height is at least 1.2 (it is clipped by overflow: hidden for its ellipsis; the font's line-height 1 cut "y", "g", "p")`, () => {
+    it(`${w}x${h}: the label's line-height is at least 1.2 (its box is clipped by overflow: hidden, never ellipsized since HINT-BAR-FIT; the font's line-height 1 cut "y", "g", "p")`, () => {
       const env = { w, h, pointer: w < 900 ? 'coarse' : 'fine' } as const;
-      expect(need(LABEL, 'overflow', env), 'still clipped, for the ellipsis').toBe('hidden');
+      expect(need(LABEL, 'overflow', env), 'the label box still clips').toBe('hidden');
       expect(Number(need(LABEL, 'line-height', env))).toBeGreaterThanOrEqual(1.2);
     });
   }

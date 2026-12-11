@@ -233,11 +233,11 @@ describe('LR-18: at 390x844 the current tab is scrolled into the strip\'s view a
     expect(r.right, `${current().textContent}: its end cut`).toBeLessThanOrEqual(b.right);
   };
 
-  it('the launcher family draws its five tabs where touch exists, and the body carries their count', () => {
+  it('the rail draws its eight tabs where touch exists (LUI-2), and the body carries their count', () => {
     boot();
     open('controller');
-    expect(nav().querySelectorAll('.cx-tab').length).toBe(5);
-    expect(document.querySelector<HTMLElement>('#stage [data-key="options"] .cx-screen__body')!.style.getPropertyValue('--cx-tabs')).toBe('5');
+    expect(nav().querySelectorAll('.cx-tab').length).toBe(8);
+    expect(document.querySelector<HTMLElement>('#stage [data-key="options"] .cx-screen__body')!.style.getPropertyValue('--cx-tabs')).toBe('8');
   });
 
   it('the last Launcher tab (Mobile) is scrolled into view; Controller brings the strip back; the edges follow', () => {
@@ -251,7 +251,7 @@ describe('LR-18: at 390x844 the current tab is scrolled into the strip\'s view a
     inView();
     expect(nav().scrollLeft).toBeGreaterThan(0);
     expect(nav().dataset['more']).toMatch(/start/);
-    open('account');
+    open('system');
     inView();
     open('controller');
     inView();
@@ -341,9 +341,10 @@ describe('LR-18\'s fold: the vertical column scrolls the current tab into its vi
     open('controller');
     expect(strip().scrollTop).toBe(0);
     expect(strip().dataset['more'], 'the column\'s edge it can scroll toward').toBe('end');
-    for (const cat of ['appearance', 'app', 'account', 'mobile']) {
+    // LUI-2: the rail tabs after Controller, Mobile last
+    for (const [cat, word] of [['video', 'video'], ['hud', 'hud'], ['audio', 'audio'], ['voice', 'voice'], ['launcher', 'launcher'], ['system', 'system'], ['mobile', 'mobile']] as const) {
       open(cat);
-      expect(current().textContent?.toLowerCase()).toContain(cat);
+      expect(current().textContent?.toLowerCase()).toContain(word);
       inView();
     }
     expect(strip().scrollTop).toBeGreaterThan(0);

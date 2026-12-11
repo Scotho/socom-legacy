@@ -66,7 +66,7 @@ function page(o: Opts = {}) {
     mode: () => mode, setMode: (m: 'walk' | 'fly') => { mode = m; return true; },
     resumeBody: () => { if (!walker) return false; mode = 'walk'; return true; },   // `WalkMode.resumeBody`: false with no walker
     gameCamera: () => (mode === 'walk' && walker ? { eye: [...eye] as [number, number, number], target: [eye[0], eye[1], eye[2] + 1] as [number, number, number] } : null),
-    drawnFeet: (): [number, number, number] => [0, 0, 0], posture: () => 'stand' as const,
+    drawnFeet: (): [number, number, number] => [0, 0, 0], posture: () => 'stand' as const, stance: () => 'stand' as const,
     grid: () => (mode === 'walk' && walker ? GRID : null), gridOfGround: () => GRID,
   };
   const out = { ...silentOut(), unlocked: true, state: 'running' as const, playMusic: () => {}, stopMusic: () => {} };

@@ -209,7 +209,7 @@ export function buildScriptGraph(doc: Document): ScriptGraph {
     if (e.button !== 0) return;
     e.preventDefault();
     const start = e.clientX, from = legendEl.getBoundingClientRect().width;
-    grip.setPointerCapture(e.pointerId);
+    try { grip.setPointerCapture(e.pointerId); } catch { return; /* the pointer is gone: no drag begins, as when the call threw (no release would come) */ }
     grip.classList.add('is-dragging');
     let last = from;
     const move = (m: PointerEvent): void => { last = setLegendWidth(from + m.clientX - start); };
@@ -393,7 +393,7 @@ export function buildScriptGraph(doc: Document): ScriptGraph {
     if (e.button !== 0 || (e.target as HTMLElement).closest('.fx-sg-node, .fx-sg-add, .fx-sg-menu, .fx-sg-empty button')) return;
     const sx = e.clientX, sy = e.clientY, l = canvas.scrollLeft, t = canvas.scrollTop;
     let moved = false;
-    canvas.setPointerCapture(e.pointerId);
+    try { canvas.setPointerCapture(e.pointerId); } catch { return; /* the pointer is gone: no drag begins, as when the call threw (no release would come) */ }
     const move = (m: PointerEvent): void => {
       if (Math.abs(m.clientX - sx) + Math.abs(m.clientY - sy) > 3) { moved = true; canvas.classList.add('is-panning'); }
       canvas.scrollLeft = l - (m.clientX - sx); canvas.scrollTop = t - (m.clientY - sy);

@@ -264,6 +264,9 @@ export const ZOOM_GATE_THROW_TYPES: ReadonlySet<string> = new Set([
  * and all (review F4) -- in a view above 0 while the throwables say a placing type plays (`./matchFirearm` `stepZoom`,
  * `GrenadeCore.placingClipActive`) or the bomb's own plant or manual drop is the own body's top (`./bombPage`
  * `BombPage.ownPlacingClip`, review F1: r0004 pushes `Place claymore` for both, 0x5c5d08 and 0x5a3960).
+ * W13 G3-2b (the atlas G3-control-zanim read, a fresh non-author read, reading pending review) agrees in the decompiled
+ * text: r0004 D4:L494235-494266 (not re-read here) refuses the step in with the zoom state above 0 while the top blend
+ * is 0x3d, 0x3e or `DAT_00409d18`'s (`Place claymore`); r0001's zoom block D:L453313-453330 has no such test.
  */
 export const ZOOM_UP_PLACING_REFUSED_READING = 'Up refused above third person while a placing type is the body action' as const;
 

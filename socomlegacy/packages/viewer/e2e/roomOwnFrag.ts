@@ -95,7 +95,7 @@ export interface CrouchedRoomSelfKillOptions {
   frags: number;
   /** The wait for the death after a frag left the hand, ms (the spec's own). */
   deathMs: number;
-  /** The hook's hold, seconds (the specs' 4/60: power .185, the weakest lob the release request takes). */
+  /** The hook's hold, seconds (the specs' 0.134, four game frames: power .19, the weakest lob the release request takes; LATER 1302: was 4/60). */
   hold?: number;
   /** Refused tries per frag before it fails "no grenade left the hand". */
   triesPerFrag?: number;
@@ -113,7 +113,7 @@ export async function crouchedRoomSelfKill(p: Page, tag: string, o: CrouchedRoom
   const thrown: ThrowInfo[] = [];
   const misses: string[] = [];
   for (let i = 0; i < o.frags && (await o.alive()); i++) {
-    const { info, died } = await crouchedRoomThrow(p, `${tag} frag ${i + 1}`, { hold: o.hold ?? 4 / 60, immediate: true, pitch: OWN_FRAG_PITCH, tries: o.triesPerFrag ?? 4, alive: o.alive });
+    const { info, died } = await crouchedRoomThrow(p, `${tag} frag ${i + 1}`, { hold: o.hold ?? 0.134, immediate: true,   /* LATER 1302: four game frames (0.19), was 4/60 */ pitch: OWN_FRAG_PITCH, tries: o.triesPerFrag ?? 4, alive: o.alive });
     if (died || !info) break;                                       // a late death of the frag before: done
     thrown.push(info);
     await o.afterThrow?.(info);

@@ -68,9 +68,9 @@ const rowsThatFit = (a: At): number => {
 };
 
 describe('CX-LEGEND: where the stage is shorter than the design, a Home list runs past it (the cause, from the rules)', () => {
-  it('the live Options category includes Mobile and keeps Account last', () => {
+  it('the live Options category includes Mobile, last after the seven rail tabs (LUI-2)', () => {
     const items = liveAdapters().options.categories().map((c) => c.label);
-    expect(items).toEqual(['Display', 'App', 'Appearance', 'Audio', 'Controller', 'Mobile', 'Communication', 'Account']);   // LR-5 (the adapter's order; the tabs are drawn by family, LATER 294)
+    expect(items).toEqual(['Controller', 'Video', 'HUD', 'Audio', 'Voice & chat', 'Launcher', 'System', 'Mobile']);   // LUI-2: the rail order
   });
 
   it('at 1280x720 and 1366x768 (the fit\'s 0.8 floor) the stage holds four actions at most: the fifth lay under the legend', () => {
@@ -191,8 +191,8 @@ describe('CX-LEGEND: the home\'s list is its own scroll box (data-scroll), one p
     }
     expect(p.ctl.S.item[OPTIONS]).toBe(last);
     expect(homeList()).toBe(list);                                       // patched in place
-    expect(list.querySelector('.is-focused .cx-item__title')!.textContent).toBe('Theme');   // LR-13 (LR.R16 (2)): the last item, the theme drop-up (LATER 294 layout A: Game, Launcher, Theme)
-    expect(list.scrollTop).toBe(0);           // its bottom on the box's bottom
+    expect(list.querySelector('.is-focused .cx-item__title')!.textContent).toBe('Theme');   // LR-13 (LR.R16 (2)): the last item, the theme drop-up (LUI-2: after the rail tabs)
+    expect(list.scrollTop).toBeGreaterThan(0);   // LUI-2: nine items run past the box, so the list scrolled to the last
     expect(inView(list)).toBe(true);
     expect(document.activeElement).toBe(list.querySelector('.cx-item.is-focused'));
     expect(scrolled).toEqual([]);                                        // the list's scrollTop alone, never the stage's

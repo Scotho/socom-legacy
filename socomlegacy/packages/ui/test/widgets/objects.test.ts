@@ -214,6 +214,21 @@ describe('WRAPPEDTEXT: its commands (FUN_00379b10, names FUN_00379970) and its U
     expect(lineText(screen)).toEqual(['0']);
   });
 
+  it('a WRAPPEDTEXT sharing its name with an earlier TEXT follows its own UIVAR in its own node (FUN_003792f0 per control): dlgMPBriefingRoom\'s two bar_title', () => {
+    // The disc's shape (dlgMPBriefingRoom.rdr): a TEXT `bar_title` with caption " " on the screen, and PLAYER INFO's
+    // WRAPPEDTEXT `bar_title` CHILDOF pop_missionBack on PLAYER_INFO_NAME_VAR. The name search finds the first; the var is the second's.
+    const uiVars = new UiVarManager();
+    const back = rec('pop', 'IMAGE', 0, 0, r('FILENAME', 'multplay_back.tif', 'SIZE', ['640', '448']));
+    const first = rec('w', 'TEXT', 30, 65, r('CAPTION', ' '));
+    const second = rec('w', 'WRAPPEDTEXT', 79, 68, r('CAPTION', 'A', 'WIDTH', '1', 'SPACING', '10', 'HEIGHT', '30', 'CHILDOF', 'pop', 'UIVAR', [r('NAME', 'PLAYER_INFO_NAME_VAR')]));
+    const { screen } = build([first, back, second], [], uiVars);
+    uiVars.set('PLAYER_INFO_NAME_VAR', { type: 'string', value: 'BA AB' });
+    const own = findNode(findNode(screen.root, 'pop')!, 'w')!.content;
+    expect(own?.kind === 'wrapped' ? own.lines.map((l) => String.fromCharCode(...l.codes)) : null).toEqual(['BA', 'AB']);
+    const named = findNode(screen.root, 'w')!.content;                  // the name search's: the TEXT, untouched
+    expect(named?.kind === 'text' ? String.fromCharCode(...named.text.codes) : null).toBe(' ');
+  });
+
   it('its UIVAR: each change printed and wrapped (FUN_00379260 at the second vtable\'s +0xa4 -> +0x78 -> +0x70)', () => {
     const uiVars = new UiVarManager();
     const { screen } = build([], [wrapped(['UIVAR', [r('NAME', 'chat')]])], uiVars);

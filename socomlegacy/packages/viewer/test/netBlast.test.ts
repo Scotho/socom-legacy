@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildGrid, flashLevel, HE, M67, type CollisionOwner, type Grid, type GridParams, type WorldPoly } from '@s2u/scene';
 import {
   ACTION_CLIPS, ACTION_SECONDS, applyKnock, BLAST_RING_SECONDS, BLAST_RING_VOLUME, blastKnock, Button, fragmentDamage, freshHealth, isDead,
-  KNOCK_LADDER_STATE_READING, KNOCK_MASS, KNOCK_SPEED_MAX, KNOCK_SWAP_COMPLETE_READING, MoverSim, resolveBlast, ROOT_HEIGHT, SEAL_ANIMS, TICK,
+  KNOCK_LADDER_STATE_READING, KNOCK_MASS, KNOCK_PUSH, KNOCK_SPEED_MAX, KNOCK_SWAP_COMPLETE_READING, MoverSim, resolveBlast, ROOT_HEIGHT, SEAL_ANIMS, TICK,
   Traversal, Walker, type BlastVictim, type Command, type Knock, type WalkInput,
 } from '../src/sim';
 import { blastFlashLevel } from '../src/net/blast';
@@ -103,17 +103,17 @@ describe('the knock (FUN_0057ed10 L441094, FUN_0057e770 L440940-441092, FUN_0058
     expect(far.knock).toBeNull();
   });
 
-  it('pushes a standing SEAL from the blast: min(100, f x (dmg/14) x 120 / 90) along the line, up at least 50 f', () => {
+  it('pushes a standing SEAL from the blast: min(100, f x (dmg/14) x KNOCK_PUSH / 90) along the line, up at least 50 f (LATER 1690: KNOCK_PUSH = (235 / 98.1) x 360, dynamics.rdr)', () => {
     expect(KNOCK_MASS).toBe(90);
     expect(KNOCK_SPEED_MAX).toBe(100);
     expect(ROOT_HEIGHT).toEqual({ stand: 11.48, crouch: 5.5, prone: 2.17 });
     const v = standing(20);
     const k = blastKnock(v, [0, 0, 0], M67, fragmentDamage(10, 150, 20))!;
-    const len = Math.hypot(20, 11.48), f = 1 - (len * len) / 22500, s = Math.min(100, (f * 10 * 120) / 90);
+    const len = Math.hypot(20, 11.48), f = 1 - (len * len) / 22500, s = Math.min(100, (f * 10 * KNOCK_PUSH) / 90);
     expect(k.velocity[0]).toBeCloseTo((20 / len) * s, 6);
     expect(k.velocity[2]).toBeCloseTo(0, 9);
     expect(k.velocity[1]).toBeCloseTo(Math.max(50 * f, (11.48 / len) * s), 6);
-    expect(k.velocity[1]).toBeCloseTo(50 * f, 6);                 // the rise is the 50 f floor, not the line's
+    // LATER 1690: at 20 u the line's rise (11.48 / len x s) now passes the 50 f floor -- the push is 7.19x the old one.
   });
 
   it('crouched: from the crouch\'s root (5.5 over the feet); prone: no push (the game plays `Prone cover`)', () => {

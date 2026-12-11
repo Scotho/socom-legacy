@@ -161,7 +161,7 @@ describe("R4P-111 F1 against ZOOMF1-PC2 / ZOOMF1B-PC2: the sidearm's standing th
     const g = core({}, { pistol: () => true });
     const played: string[] = [];
     g.on('throwStart', (e) => { played.push(e.anim.type); });
-    expect(g.throwNow(0.1, false)).toBeNull();
+    expect(g.throwNow(0.2, false)).toBeNull();               // LATER 1302: 0.2 s, was 0.1 (now under the abort)
     expect(played).toEqual(['Toss grenade']);
     run(g, 0.2);
     expect(g.throwClipActive(), '+200 ms').toBe(true);

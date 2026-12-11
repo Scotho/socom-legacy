@@ -224,7 +224,7 @@ describe('SKIP-MENU: the owner\'s Finding 1 answer (a) -- the same toggle in Set
     const options = liveOptions(() => { page?.render(); }, { launcher: launcher(), signedIn: () => false, pads: () => [], touch: () => false, install: () => 'chromium' });
     const sample = sampleAdapters();
     page = bootConsole(document, window, { ...sample, data: 'live', states: undefined, options, session: { ...sample.session, signedIn: () => false } } as Adapters, { keymap: true });
-    page.ctl.doAct('opt:app');
+    page.ctl.doAct('opt:launcher');   // LUI-2: Skip menu is the Launcher tab row
     page.render();
     return { ctl: page.ctl, options };
   }
@@ -232,7 +232,7 @@ describe('SKIP-MENU: the owner\'s Finding 1 answer (a) -- the same toggle in Set
 
   it('App lists it as a toggle with the panel\'s hint, off by default', () => {
     const { options } = live();
-    const app = options.categories().find((c) => c.id === 'app')!;
+    const app = options.categories().find((c) => c.id === 'launcher')!;
     const r = app.rows.find((x) => x.id === SKIP_MENU_ROW)!;
     expect(r.label).toBe('Skip menu');
     expect(r.hint).toBe('Go straight to the online log-in');
@@ -257,7 +257,7 @@ describe('SKIP-MENU: the owner\'s Finding 1 answer (a) -- the same toggle in Set
     skipRow().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     expect(skipMenuOn()).toBe(false);
     ctl.closeCheck();
-    ctl.doAct('opt:app');
+    ctl.doAct('opt:launcher');
     page!.render();
     expect(optRowValue(settingsRow()!)).toBe('Off');
     expect(options.value(SKIP_MENU_ROW)).toBe(0);

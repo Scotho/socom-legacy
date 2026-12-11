@@ -16,7 +16,7 @@ place, `flashAt`), `effectLights.ts` (a light re-placed each update), `main.ts` 
 hands the node, not a copy of its matrix). The tests: `packages/viewer/test/muzzleTrack.test.ts` (CI, and one case on
 the MP2 fixture); `packages/viewer/e2e/effects.spec.ts` ("the M4A1 flash rides the muzzle while the SEAL runs and
 fires"). The registry: `docs/parity/registry/combatfx.json`, `combatfx.muzzle.flash-follows-the-gun` and
-`combatfx.muzzle.casing-world-launch`. Confidence: **reading, pending review** for every transcription below; what the
+`combatfx.muzzle.casing-world-launch`. Confidence: **reading, pending review** for every transcription below -- bar the muzzle-follows finding (R149.1-R149.5), which is **reading (reviewed at r0004, W5 B2 2026-11-28)**: the zAnim twins are code-identical at r0004 (its side finding is LATER 1722); what the
 owner sees in his own run is the acceptance (§5).
 
 ## 0. Answers

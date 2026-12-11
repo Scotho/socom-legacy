@@ -43,6 +43,22 @@ import type { ViewerResponse } from './worker';
 export interface LoadingSurface { show(screen: LoadingScreen): void; hide(): void }
 
 /**
+ * LATER 1612 (a browser adaptation, display only): a surface that dresses each screen (`dress`, possibly async: the test
+ * room's Day picture waits for its decode) before the inner surface shows it. Every show and hide is a new call; a dress
+ * that settles after a later show or a hide paints nothing (as `../lobbyMatch` `pageLobbyMatchScreen`'s token does).
+ */
+export function dressedSurface(surface: LoadingSurface, dress: (screen: LoadingScreen) => LoadingScreen | Promise<LoadingScreen>): LoadingSurface {
+  let call = 0;
+  return {
+    show: (screen) => {
+      const mine = ++call;
+      void Promise.resolve(dress(screen)).catch(() => screen).then((s) => { if (mine === call) surface.show(s); });
+    },
+    hide: () => { call++; surface.hide(); },
+  };
+}
+
+/**
  * Which answers show and hide the screen: the wanted load's `loading` shows it (when `accept` takes it); that load's
  * `map` or `error` hides it in legacy mode; the page defers `map` until `ready`. Any answer for a newer wanted
  * load takes a stale screen down first.
@@ -207,7 +223,7 @@ export class LoadingPanel implements LoadingSurface {
     canvas.width = FRAME_W; canvas.height = FRAME_H;
     const ctx = canvas.getContext('2d');
     // HD-4: the canvas follows the frame's size (640 x 448 times the scale), as the in-match overlay's does.
-    this.presenter = ctx ? new CpuUiPresenter(ctx, { fit: (w, h) => { if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } } }) : null;
+    this.presenter = ctx ? new CpuUiPresenter(ctx, { reuseFrame: true, fit: (w, h) => { if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } } }) : null;
     this.root.append(this.canvas);
     frameCanvas(this.canvas);   // OPT-11 (research 358): the loading screen is the game's picture too
     doc.body.append(this.root);
@@ -254,6 +270,7 @@ export class LoadingPanel implements LoadingSurface {
     this.bitmaps = new Map();
     this.left = [];
     this.drawer = null;
+    if (this.presenter instanceof CpuUiPresenter) this.presenter.letGo();   // LOAD-FRAME-REUSE: no frame store held while down
     // GM-23: the screen's context let go while it is down (a match runs beside at most the overlay's), asked back at `show`.
     if (this.gpuMount && !this.gpuReleased) { this.gpuMount.release(); this.gpuReleased = true; }
   }
@@ -326,9 +343,11 @@ export class LoadingPanel implements LoadingSurface {
  * screen with no picture over every load at once; a screen with no layout (a source without `RUN/UI/READERC.ZAR`) adds
  * nothing to it -- the cover stays black until the page lets it go.
  */
-export function attachLoadingScreen(worker: Worker, wanted: () => number, doc: Document): { panel: LoadingPanel; watch: LoadingWatch } {
+export function attachLoadingScreen(worker: Worker, wanted: () => number, doc: Document,
+  dress?: (screen: LoadingScreen) => LoadingScreen | Promise<LoadingScreen>): { panel: LoadingPanel; watch: LoadingWatch } {
   const panel = new LoadingPanel(doc);
-  const watch = new LoadingWatch(wanted, panel, (s) => s.layout !== null, true);
+  // LATER 1612 (a browser adaptation, display only): the page's dress (the test room's Day picture and title) before it shows.
+  const watch = new LoadingWatch(wanted, dress ? dressedSurface(panel, dress) : panel, (s) => s.layout !== null, true);
   worker.addEventListener('message', (event: MessageEvent<ViewerResponse>) => watch.onMessage(event.data));
   worker.addEventListener('error', () => { watch.failed(); panel.hide(); });
   worker.addEventListener('messageerror', () => { watch.failed(); panel.hide(); });

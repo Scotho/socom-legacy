@@ -4,6 +4,7 @@ import {
 } from '@s2u/card';
 import { DIALOG_EVENTS, VALVE_TYPE } from '@s2u/ui';
 import { VALVE_MODULE } from '../src/originalOptions';
+import { savedAtSuccess } from '../src/personaHost';
 import { ONE_BIN_PERSONAS, TWO_BIN_PERSONAS } from '../../card/test/personaReference';
 import { page, saveAndLeave, type Page } from './optionsSaveRig';
 
@@ -23,8 +24,14 @@ function online(t: Page): void {
   }
 }
 
-/** A reference record into the account list as `UpdateAcctInfo` puts it (`FUN_002fbce0`), its SAVE PASSWORD as the card holds it. */
-const login = (t: Page, r: PersonaRecord): void => t.db.update(r.HOST, r.PORT, r.NAME, 'Zq7pwd', r.TOWN, r.GENDER, r.SAVEPASSWORD);
+/**
+ * A reference record into the account list as `UpdateAcctInfo` puts it (`FUN_002fbce0`), its SAVE PASSWORD as the card
+ * holds it, and its login succeeded (`savedAtSuccess`): LATER 2232 F2 keeps a YES password's length on the card only then.
+ */
+const login = (t: Page, r: PersonaRecord): void => {
+  t.db.update(r.HOST, r.PORT, r.NAME, 'Zq7pwd', r.TOWN, r.GENDER, r.SAVEPASSWORD);
+  savedAtSuccess(t.db, { host: r.HOST, port: r.PORT }, r.NAME);
+};
 
 /**
  * A record as the page writes it (OT.R61, SAVE-PASSWORD; `FUN_002fc440` D:L199263-199266): SAVEPASSWORD as the login

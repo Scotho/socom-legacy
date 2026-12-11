@@ -1,6 +1,6 @@
 import { releaseRenderObjects } from './renderRelease';
-import { remoteBodyAction, remoteLauncherInHand, firstLauncher, REMOTE_RESPAWN_REBUILD_READING, escorteeTilts, remoteTiltStep, LANDING_CLIP_ACTIONS, stepFlinch, pushOver } from './remotePoseRules';
-export { remoteBodyAction, REMOTE_LAUNCHER_HAND_READING, remoteLauncherInHand, firstLauncher, REMOTE_RESPAWN_REBUILD_READING, escorteeTilts, HOSTAGE_PRONE_TILT_READING, remoteTiltStep, LANDING_CLIP_ACTIONS, stepFlinch, pushOver, type HostageProneTilt } from './remotePoseRules';
+import { escorteeSnapshot, remoteBodyAction, remoteLauncherInHand, turretRefusedLauncher, launcherClipsVetoed, isLauncherClip, firstLauncher, REMOTE_RESPAWN_REBUILD_READING, escorteeTilts, remoteTiltStep, LANDING_CLIP_ACTIONS, stepFlinch, pushOver } from './remotePoseRules';
+export { escorteeSnapshot, remoteBodyAction, REMOTE_LAUNCHER_HAND_READING, REMOTE_LAUNCHER_TURRET_READING, remoteLauncherInHand, turretRefusedLauncher, launcherClipsVetoed, isLauncherClip, firstLauncher, REMOTE_RESPAWN_REBUILD_READING, escorteeTilts, HOSTAGE_PRONE_TILT_READING, remoteTiltStep, LANDING_CLIP_ACTIONS, stepFlinch, pushOver, type HostageProneTilt } from './remotePoseRules';
 import { deathPose, flinchPose } from './motionPose';
 export { deathPose, flinchPose } from './motionPose';
 import { remoteKitOf, remoteFootfall, footfallsHeard, type RemoteStep } from './remotePresentation';
@@ -21,14 +21,14 @@ import { GAME_FRAME_DT, probeGround, probeWater, selectFloor, type Grid } from '
 import { rippleOf } from './traversal';
 import { FALL_IN_WATER, RippleKeeper, type TraversalEffects } from './traversalPage';
 import { rootTiltStart, type RootTiltState } from './rootTilt';
-import { AXIS_DEAD, CIV_ANIM_SET, HOSTAGE_TOP_SPEED_READING, oneShotSeconds, SEAL_ANIMS } from './locomotion';
+import { animSetOf, AXIS_DEAD, CIV_ANIM_SET, HOSTAGE_TOP_SPEED_READING, oneShotSeconds, SEAL_ANIMS } from './locomotion';
 import { fadeStep } from './net/escortee';
 import { BodyFlag, TICK_HZ, type BodyState, type Rules, type Team } from './net/protocol';
 import { Play, type PlayClips, type PlayEvent } from './play';
 import type { ReloadItem, ReloadStance } from './reloadClip';
 import { cloneHeld } from './sights';
 import { bodyForTeam, escorteeBody, hitBodiesOfPage, type HitBodyOfPage } from './teamBody';
-import { bodyNearest, bodyRecords, rayNearest, rayRecords, stanceVolumes, type HitBody, type RecordSink, type StanceVolumes, type V3 as Vec3 } from './net/hitVolumes';
+import { bodyNearest, bodyRecords, bodyVolumes, rayNearest, rayRecords, stanceVolumes, type HitBody, type RecordSink, type StanceVolumes, type V3 as Vec3 } from './net/hitVolumes';
 import { HIT_POSE_MOUNT_READING } from './net/hitPose';
 import { launcherCarryMatrix } from './heldItem';
 import type { Firearm } from './kit';
@@ -171,6 +171,10 @@ interface Remote {
   opacityShown: number;
   /** NU-6 P2: the rocket launcher drawn on the body (`placeLauncher`), or null for none. */
   launcher: DrawnLauncher | null;
+  /** LATER 1668: the launcher item whose raise was refused on the turret set (`turretRefusedLauncher`), or none. */
+  turretRefused?: number | null;
+  /** LATER 1668 (the review's R1): the launcher clips withheld -- the refused raise and the change back after it (`launcherClipsVetoed`). */
+  launcherVeto?: boolean;
   /** NU-12 B2: its seat's spawns as the last body drawn counted them (`SpawnedBodyState.spawns`), or none. */
   spawns?: number;
   /** CPS bodies (a browser adaptation): the body's object tree watched for a change (`TreeWatch`), made at first use. */
@@ -235,56 +239,80 @@ class TreeWatch {
 /** A remote body's snapshot (`./net/body` `snapshotOf`). */
 type RemoteSnapshot = ReturnType<typeof snapshotOf>;
 
-/**
- * HX-2 (web sprint 31; research 238 §3): a hostage's snapshot as its body plays it -- by the stance code and the speed
- * alone (199 §9, §12.10: the remote's replicated stance byte 0x7f drives body `+0x374`, the sticks `SetThrottle`, the
- * generic stance/speed selector the rest). Standing and moving faster than the dead stick (`AXIS_DEAD` of the forward
- * top): the No_weapon set's forward bands at speed / 65 (`HOSTAGE_TOP_SPEED_READING`, `bandPick` over `CIV_SETS`);
- * crouched, its idle (the set's crouched top is 0); going down, `transition`'s `civ_stand2crouch` once
- * (HOSTAGE_CROUCH_CLIP_READING). The item, the aim, the trigger, the binoculars, the jumps' landings, the swap overlay and
- * the traversal clip are not a hostage's (HOSTAGE_HANDS_PLACEHOLDER): left out. LATER 354: a blast's knock is -- its
- * Fall, Land and get-up (the No_weapon set's `GLOBAL` include: `seal_fallforward01` .. `seal_getupbackwards01`) and its
- * flight, as the room's snapshot carries them, over the stance's clip.
- */
-
-
-
-export function escorteeSnapshot(snap: RemoteSnapshot, transition: { serial: number; t: number; seconds: number } | null): RemoteSnapshot {
-  const m = Math.min(1, Math.hypot(snap.vx, snap.vz) / HOSTAGE_TOP_SPEED_READING.forward);
-  const moving = snap.stance === 'stand' && m > AXIS_DEAD;
-  const knock = snap.action && (ACTION_FAMILY[snap.action.name] === 'reaction' || ACTION_FAMILY[snap.action.name] === 'getUp') ? snap.action : null;
-  return {
-    ...snap, airborne: snap.airborne && knock !== null, landing: null, overlay: null, traversal: null, peek: 0,
-    action: knock ?? (transition ? { name: 'standToCrouch', serial: transition.serial, t: transition.t, seconds: transition.seconds, reversed: false } : null),
-    ground: moving ? { state: 'stand', forward: m, right: 0, cls: 1 } : { state: 'idle', forward: 0, right: 0, cls: -1 },
-    item: NO_ITEM, weapon: 0, aiming: false, trigger: false, boost: false, binoculars: false,
-  };
-}
 
 /**
  * FLINCH_LAYER_PLACEHOLDER (research 91 section 21.1): the game starts the flinch as the actor's motion through
  * `FUN_00588bc0(actor, motion, state, 0, 0xd)` (`FUN_005a2690` L460019, L460042), whose layering over the body's other
  * play -- the 0xd and the motion's flags set after it -- is unread; the page draws the clip whole-body through the
- * traversal seam, so a body hit on the run is drawn in the standing flinch while its feet slide on. And it starts the
- * clip when the reliable `flinch` event arrives, about one interpolation delay before the body is drawn at the hit's
- * tick (the event carries no tick): the flinch is drawn a little early. On the page's own body (MATCH-FIX-2) the
+ * traversal seam, so a body hit on the run is drawn in the standing flinch while its feet slide on. 'from the event':
+ * the clip starts from the reliable `flinch` event (it carries no tick) -- on the page's own body at its arrival, and on
+ * another's (LATER 1883 fold 1, below) at the drawn tick past the mark it was heard under. On the page's own body (MATCH-FIX-2) the
  * whole-body clip is posed in the scope too, the body hidden: the muzzle the local round's leg starts from (`./fire`,
  * the accuracy pip's `blockedMuzzle` in third person) and the posed root the walk's camera stands on (`FUN_0029a950`)
  * follow it while it plays -- cosmetic (the room's round has no origin from the page), and what the game's posed actor
  * would give if its flinch is whole-body, which is the unread part (`play.test.ts` pins the page's). RELOAD-HITPOSE F1
  * (ONE-CLOCK; a BROWSER ADAPTATION, the page's interpolation having no original -- the room judges a round at the shooter's drawn tick,
- * `room.ts` `drawnPastOf`): the flinch's CLIP still starts at the event, but its end of a reload clip does not -- it is
- * stamped with the newest snapshot tick in hand when it came (`NetClient.heardTick`) and released, in order behind a
- * reload heard before it, once the drawn tick passes that mark (`RemotePlayers.frame`), as the reload itself now is.
+ * `room.ts` `drawnPastOf`): the flinch's end of a reload clip is stamped with the newest snapshot tick in hand when it
+ * came (`NetClient.heardTick`) and released, in order behind a reload heard before it, once the drawn tick passes that
+ * mark (`RemotePlayers.frame`), as the reload itself is. LATER 1883 fold 1 (the reviews' F1; the same BROWSER
+ * ADAPTATION): so is the flinch's CLIP on another's body -- started at that release, run on by the drawn ticks past the
+ * mark, so the drawn flinch is the one the room's poser lays at the drawn tick (`./net/hitPose`
+ * HIT_POSE_FLINCH_DELAY_READING); a marked death ends it at the drawn death, not at the `kill`'s arrival. Was: the clip
+ * started at the event, drawn about the interpolation delay (~6-7.5 ticks) ahead of the judged pose. LATER 1883 fold 2
+ * (the design read `pilot/kill/DESIGN-1883-page-clock.md`; Codex delta 1 and 2, Fable delta N1): its phase is DERIVED
+ * each frame from the drawn tick, `(drawn - (mark - FLINCH_DRAWN_ORIGIN_ADAPTATION)) / TICK_HZ` (`./remotePoseRules`
+ * `stepFlinch`'s `clock`), never run on by the frame's `dt` -- so a snapshot gap holds it with the held body and a
+ * clamped, slewed or irregular frame puts nothing off; its start, phase and end within +/-1.5 ticks of the pose the room
+ * judges at the drawn tick (the room's whole-snapshot staircase, `drawnPastOf`, against the event's missing tick: the
+ * hit is `mark + 1` or `mark + 2`), at any frame rate (`remoteFlinchDrawnClock.test.ts`) -- the residual only a tick on
+ * the `flinch` event removes (a wire change, the owner's). Each heard event carries its LIFE, the seat's `spawn` events
+ * heard before it (`NetClient.spawnCount`, the counter that gives a drawn body its `spawns`), so an older life's is
+ * dropped and a newer one's waits for its body (`releaseHeard`); a door's push is queued on the same clock and in the
+ * same order (`pushMotion`). The original's copy (r0004; the design note's review 1a/1b, reading, pending review):
+ * started at the 0xf message's receipt from time zero (`FUN_002bd720` D4:L169546-169561 -> `FUN_0058d710` 0xf
+ * D4:L486577-486579 -> `FUN_005a7f00` -> `FUN_0058e160` D4:L500788 -> `FUN_0028f020` -> `FUN_0028dfa0` D4:L142955, the
+ * clock zeroed D4:L142237), advanced each body tick by that console's frame dt (`FUN_00557080` stores it, D4:L457192; the body tick `FUN_00556050`
+ * (D4:L456727-457167) calls `FUN_0057f580`, D4:L457158;
+ * `FUN_0028d880` D4:L141992-142044, the add D4:L142018-142026, clamped D4:L142027-142033, the first tick's advance
+ * suppressed D4:L142008, D4:L142022-142023) -- so through a stall it PLAYS ON on local frame time (nothing reads the
+ * network); and it keeps no queue and no life: the message's id is the record's current body (`FUN_002bf110`,
+ * called D4:L169554, defined D4:L170562), dropped if dead and played from zero on a new life (the gates D4:L500782-500786). Unread: the dt's
+ * producer and cap (research 208), `FUN_00556050`'s early return (D4:L456767-456769), the dispatch point in the frame,
+ * whether the id is kept across a respawn (`FUN_0062a108`), the channel's ordering (`FUN_0032a420`). So two parts of
+ * this clock are BROWSER ADAPTATIONS that DEPART from the original's copy, on purpose (the port's judge is the room's
+ * rewind at the drawn tick, `room.ts` `drawnPastOf`): the HOLD through a snapshot gap (the original plays on), and the
+ * LIFE rule (the original has none). The body's own play under the flinch still runs on by dt in a gap (pre-existing).
+ * Not on the drawn clock: the stick cut (tested per drawn 30 Hz snapshot here, per 60 Hz tick in the room's poser). A
+ * body watched on its command clock (PV-4b; `./matchNet` `spectatePov` -> `NetClient.setCommandClockBody`) has only its
+ * feet, yaw and pitch replaced from that clock (`NetClient` `onCommandClock`); its `spawns`, as every other field, stay
+ * the room-tick snapshot list's, so the life rule holds for that reason; but its flinch phase is the snapshot clock's:
+ * it lags that body's drawn motion by about the interpolation delay (Fable delta N3). Unread (LATER 1883 fold 1, Fable F3): r0004's pose pass
+ * `FUN_0057d280` has a branch (D4:L478118-478124) that, on the anim set `DAT_00450790` with the top play's `+0x28` bit 4
+ * set -- which the flinch's start sets (`FUN_005a7f00` D4:L500791) -- pushes `DAT_0040a030` overlaid at weight 1; so
+ * 'whole body' is unread for that set.
  */
 export const FLINCH_LAYER_PLACEHOLDER = 'whole body, from the event' as const;
 
 /**
+ * LATER 1883 fold 2 (a BROWSER ADAPTATION, no original: the page's interpolation delay has none; the design read
+ * `pilot/kill/DESIGN-1883-page-clock.md` section A): the ticks before its mark a marked flinch's or door push's origin
+ * stands on the drawn-tick axis. Not tuned: the event carries no tick (`FUN_002bd790` D4:L169566-169590; `protocol.ts`
+ * `flinch`), so the hit is `mark + 1` or `mark + 2` (the event leaves before its tick's snapshot, snapshots every 2
+ * ticks), mean `mark + 1.5`; the room's pose at the hit tick is one tick in, and its whole-snapshot staircase adds a mean
+ * tick (`drawnPastOf`: N(d) - d uniform on (0, 2]) -- so the mean judged phase at drawn d is `d - mark + 0.5` ticks.
+ * The band it leaves, page minus room: H even [-0.5, +1.5], H odd [-1.5, +0.5] -- within +/-1.5 ticks, mean 0 (0 would
+ * give [-2, +1], mean -0.5).
+ */
+export const FLINCH_DRAWN_ORIGIN_ADAPTATION = 0.5;
+
+/**
  * RELOAD-HITPOSE F1 (ONE-CLOCK): an event on another body heard under a mark (`RemotePlayers.reload`, `flinch`, `died`),
- * waiting for the drawn tick past it -- a reload to start, or a flinch's or a death's end of one.
+ * waiting for the drawn tick past it -- a reload to start, or a flinch's or a death's end of one; LATER 1883 fold 1: a
+ * flinch's clip to start, with its end of a reload; fold 2: a door's push (`pushMotion`), and each event's `life`, the
+ * seat's `spawn` events heard before it (`NetClient.spawnCount`; absent from a caller that names none).
  */
 type HeardEvent = ({ kind: 'reload'; posture: ReloadStance | null; seconds: number; family: ReloadItem | null; moving: boolean }
-  | { kind: 'flinch' | 'death' }) & { mark?: number };
+  | { kind: 'flinch'; clip: string } | { kind: 'push'; clip: string } | { kind: 'death' }) & { mark?: number; life?: number };
 
 
 
@@ -661,6 +689,23 @@ export class RemotePlayers {
   }
 
   /**
+   * FIX A (LATER 1619; research 458 s3): every living drawn body by id, as `aimDistance` casts it (the drawn body, else its
+   * stance volumes at the snapshot's feet, yaw, posture, tilt and peek) -- what another's or the page's own hand grenade
+   * bounces off in flight (`./grenadeCore` `GrenadeSource.bodies`; r0004 HandleBounce `FUN_003eb0e0`, the flight's query
+   * testing characters, the DiIntersect ctor D4:L201043). A hostage's copy among them, as the room's `bodyCast` meets it.
+   */
+  grenadeBodies(): { id: number; body: HitBody }[] {
+    const out: { id: number; body: HitBody }[] = [];
+    for (const r of this.remotes.values()) {
+      const s = r.snap;
+      if (!s?.alive || !r.view.group.visible) continue;
+      const body = this.aimBody(r) ?? bodyVolumes(s.feet, s.yaw, s.stance, this.aimVolumes(r), s.rootTilt, s.peek ?? 0);
+      out.push({ id: r.id, body });
+    }
+    return out;
+  }
+
+  /**
    * The volumes `aimDistance`, `aimBodies` and `aimRecords` cast a body on: its bone boxes (BONE-BOXES, research 398 s1).
    * HIT-POSE (research 217 s3.6): a player's drawn skeleton's (`Play.drawnBody`: the copy's animator pose, as the room
    * hits its own live pose of the body, `../../match`
@@ -954,8 +999,16 @@ export class RemotePlayers {
    * RELOAD-HITPOSE F1 (ONE-CLOCK): `drawnTick` is the room's tick the bodies are drawn at (`NetClient.shownTick`); each
    * body's events heard under a mark (`reload`, `flinch`, `died`) are released in order once it passes the mark
    * (`releaseHeard`). Absent (a caller that names none), every one is released at once; null (no snapshot), none.
+   * LATER 1883 fold 2: a flinch or door push released from a mark takes its phase from it every frame (`stepFlinch`'s
+   * clock), and each event is released only onto the body of its life (the drawn body's `spawns`).
+   * LATER 1709 (a browser adaptation, the player's view only: `./netPage` `povBodies`): `subject`, one body drawn on a tick
+   * of its own -- the watched player's, today's entry while the others are drawn late by his lead -- whose events are
+   * released (and whose spawn drops) at `subject.drawnTick` instead; absent, every body at `drawnTick`.
    */
-  frame(dt: number, bodies: readonly SpawnedBodyState[], camera: PerspectiveCamera, real = dt, drawnTick?: number | null): void {
+  frame(
+    dt: number, bodies: readonly SpawnedBodyState[], camera: PerspectiveCamera, real = dt, drawnTick?: number | null,
+    subject?: { id: number; drawnTick: number | null | undefined },
+  ): void {
     this.throwCalls = [];
     for (const p of this.pendingVictories.values()) p.elapsed += dt;
     const seen = this.seenThisFrame;                             // CPS bodies: one set, emptied each frame
@@ -994,16 +1047,20 @@ export class RemotePlayers {
       // and its flinch and its hands' layer dropped (the review's F2: the new stack, `FUN_0028edd0` D:L419420, and the
       // pops, D:L447984, take both). Was: the copy's play kept across the spawn, the last pose eased into `seal_stand`
       // over 0.5 s.
-      const spawned = (b.spawns !== undefined && r.spawns !== undefined && b.spawns !== r.spawns)
-        || (wasDead && r.snap.alive && REMOTE_RESPAWN_REBUILD_READING === 'rebuilt');
+      const counted = b.spawns !== undefined && r.spawns !== undefined && b.spawns !== r.spawns;
+      const spawned = counted || (wasDead && r.snap.alive && REMOTE_RESPAWN_REBUILD_READING === 'rebuilt');
       r.spawns = b.spawns;
-      if (spawned) { r.play.respawn?.(); r.binocs.stop(); r.flinch = null; r.hands.stop(); r.wake?.keeper.clear(); }
+      if (spawned) { r.play.respawn?.(); r.binocs.stop(); r.flinch = null; r.hands.stop(); r.wake?.keeper.clear(); r.turretRefused = null; r.launcherVeto = false; }
       // NU-11b H1 (the gameplay seat's condition 1): the seat's spawn ends the death this page heard.
       if (spawned) this.deathsHeard.delete(b.id);
-      // RELOAD-HITPOSE F1: what was heard for the life before the drawn spawn (marked under the drawn tick) goes with it;
-      // the rest -- heard for the new life, not drawn yet -- waits; then what the drawn tick has passed, in order.
-      if (spawned) this.dropHeard(b.id, drawnTick);
-      this.releaseHeard(r, drawnTick);
+      // RELOAD-HITPOSE F1: what was heard for the life before the drawn spawn goes with it; the rest -- heard for the new
+      // life, not drawn yet -- waits; then what the drawn tick has passed, in order. LATER 1883 fold 2: by each event's
+      // life against the drawn body's `spawns` (`releaseHeard`); the mark decides for an event that names no life, and for
+      // every event at a dead-to-alive change with no spawn counted (the review's B3: the life cannot tell it apart).
+      // LATER 1709: the watched player's body on its own drawn tick (`subject`), the others on the frame's.
+      const tick = subject !== undefined && b.id === subject.id ? subject.drawnTick : drawnTick;
+      if (spawned) this.dropHeard(b.id, tick, counted);
+      this.releaseHeard(r, tick, b.spawns);
       // The remote wake (`wade`): every SEAL body's, whether drawn or not (REMOTE_WAKE_HOSTAGE_READING: no hostage's).
       if (!hostage || REMOTE_WAKE_HOSTAGE_READING !== 'none') this.wade(r, r.snap);
       // LATER 512b (research 215 section 8.6, "The flinch at the take"): a body on its turret's pose has been taken,
@@ -1013,7 +1070,7 @@ export class RemotePlayers {
       const mount = r.snap.alive ? this.mountPose?.(b.id) ?? null : null;   // MAP-10b: the turret anim set's clip
       if (mount) { r.flinch = null; r.under = null; r.coverLand = null; }
       // The flinch (`flinch`) over the body's own play, while it runs (`stepFlinch`); a dead body's is dropped.
-      stepFlinch(r, r.snap, dt, this.clips);
+      stepFlinch(r, r.snap, dt, this.clips, tick);
       // PRONE-TILT: the root's tilt from this page's own floor under the body, on the walker's tick (`remoteTilt`): a living
       // SEAL's, off a turret; a hostage's while a knock owns its body (PRONE-TILT-2 (5), `escorteeTilts`; its own clips
       // have no window); a corpse's stays level (the page's death poses, CORPSE_TILT_READING), as the room's capsules do.
@@ -1046,8 +1103,15 @@ export class RemotePlayers {
       // drawn in the hand on its own node below and never written into the kit (was: hung into slot 0 / 1, drawn in the
       // firearm's grip, the stored kit changed until the lower).
       const held = r.snap.item, known = r.kit ?? this.typeKit?.(r.team, r.type) ?? null;
-      const launcherHand = remoteLauncherInHand(held, r.snap.action, r.launcher?.place === 'hand' ? r.launcher.id : null);
-      if (held !== NO_ITEM && launcherHand !== held && known?.[r.snap.weapon] !== held) {
+      // LATER 1668 (REMOTE_LAUNCHER_TURRET_READING): on the turret set (`mount`) a new launcher item raises nothing, and
+      // the refused raise stands while the item does -- the launcher kept on its carry, never hung as a firearm.
+      const inHand = r.launcher?.place === 'hand' ? r.launcher.id : null;
+      r.turretRefused = turretRefusedLauncher(held, mount !== null, r.turretRefused ?? null, inHand);
+      // The review's R1: no raise clip while refused, and no lower at the change back (`launcherClipsVetoed`).
+      r.launcherVeto = launcherClipsVetoed(r.turretRefused, r.launcherVeto ?? false, held);
+      if (r.launcherVeto && isLauncherClip(r.snap.action)) r.snap.action = null;
+      const launcherHand = r.turretRefused !== null ? null : remoteLauncherInHand(held, r.snap.action, inHand);
+      if (held !== NO_ITEM && launcherHand !== held && held !== r.turretRefused && known?.[r.snap.weapon] !== held) {
         const next = [...(known ?? [NO_ITEM, NO_ITEM, NO_ITEM, NO_ITEM, NO_ITEM])];
         next[r.snap.weapon] = held;
         this.kits.set(r.id, next);
@@ -1112,19 +1176,21 @@ export class RemotePlayers {
 
   /**
    * Another player flinched (`flinch`, the room's clip: `./net/deaths` `flinchClip`; the owner, 2026-10-02): its body plays
-   * the clip from now, over its own play, until it has run. A dead body or one not drawn yet plays none. RELOAD-HITPOSE
-   * F1 (the delta review's G3): its end of a reload heard under a mark is queued whether or not the copy is drawn yet,
-   * behind a reload queued for it, so a copy first drawn inside that clip has it ended at the flinch's mark, as the room's.
+   * the clip over its own play until it has run. With no mark, from now; a dead body or one not drawn yet plays none.
+   * RELOAD-HITPOSE F1 (the delta review's G3) and LATER 1883 fold 1 (ONE-CLOCK): under a mark it is queued whether or not
+   * the copy is drawn yet, behind a reload queued for it, and released once the drawn tick passes the mark -- its clip
+   * started run on by the drawn ticks past it (so a copy first drawn inside the clip plays it at the room's phase) and its
+   * end of a reload with it, as the room's poser lays both at the drawn tick. LATER 1883 fold 2: `life` the seat's
+   * `spawn` events heard before it (`NetClient.spawnCount`): released only onto the body of that life (`releaseHeard`),
+   * its phase derived from the drawn tick (FLINCH_LAYER_PLACEHOLDER).
    */
-  flinch(id: number, clip: string, mark?: number | null): void {
+  flinch(id: number, clip: string, mark?: number | null, life?: number): void {
+    // LATER 1883 fold 1 (ONE-CLOCK, FLINCH_LAYER_PLACEHOLDER): under its mark the whole flinch waits for the drawn tick --
+    // its clip started then, its phase the drawn ticks past its origin (fold 2), and its end of a reload with it, behind
+    // what was heard before it (`releaseHeard`, `applyHeard`); whether the drawn body is alive is asked then.
+    if (this.queueHeard(id, mark, { kind: 'flinch', clip }, life)) return;
     const r = this.remotes.get(id);
-    if (!r) { this.queueHeard(id, mark, { kind: 'flinch' }); return; }
-    if (r.snap?.alive !== false) {
-      r.flinch = { clip, t: 0 }; r.under = null;                 // LATER 512: `FUN_0058a4d0` pops to the base first
-      // REMOTE-RELOAD F1: a crouched or prone still clip only (`Play.stopRemoteReload`); RELOAD-HITPOSE F1: on the drawn
-      // clock under its mark, behind a reload heard before it (`releaseHeard`); with no mark, at once.
-      if (!this.queueHeard(id, mark, { kind: 'flinch' })) r.play.stopRemoteReload?.('flinch');
-    }
+    if (r && r.snap?.alive !== false) this.applyHeard(r, { kind: 'flinch', clip }, 0);   // no mark: at once, as before
   }
 
   /**
@@ -1136,16 +1202,20 @@ export class RemotePlayers {
    * RELOAD-HITPOSE F1 (ONE-CLOCK; `./netPage` REMOTE_RELOAD_MOTION_READING): `mark` the newest snapshot tick in hand when
    * the event came (`NetClient.heardTick`) -- the reload waits until the drawn tick passes it (`frame`'s `releaseHeard`)
    * and starts run on by the drawn ticks past it, so the drawn clip's phase is the one the room's poser is judged at (the
-   * drawn tick); whether the drawn body is alive is asked then. No mark: at once, as before.
+   * drawn tick); whether the drawn body is alive is asked then. No mark: at once, as before. LATER 1883 fold 2: `life`, as
+   * `flinch`'s (`releaseHeard`). Owed, not in fold 2 (the design read's A, "The reload"): the reload's clip is still SEEDED
+   * at the release and then run on by the frame's `dt` (`weaponPose.ts` `startReload`'s `this.reload.t = startAt`, then
+   * `Play.frame`), so it plays on through a snapshot gap and takes the release frame's dt -- its own row (number to come
+   * from seat-merge), to derive it from the drawn tick as the flinch's is.
    */
-  reload(id: number, take: { posture?: ReloadStance | null; seconds?: number; family?: ReloadItem | null; moving?: boolean }, mark?: number | null): void {
+  reload(id: number, take: { posture?: ReloadStance | null; seconds?: number; family?: ReloadItem | null; moving?: boolean }, mark?: number | null, life?: number): void {
     const seconds = take.seconds;
     if (typeof seconds !== 'number' || !(seconds > 0)) return;
     // A malformed posture or family off the wire is none (the play's own stance, the item's family): the network's bookkeeping.
     const posture = take.posture === 'stand' || take.posture === 'crouch' || take.posture === 'prone' ? take.posture : null;
     const family = take.family && RELOAD_FAMILIES.has(take.family) ? take.family : null;
     const e: HeardEvent = { kind: 'reload', posture, seconds, family, moving: take.moving === true };
-    if (this.queueHeard(id, mark, e)) return;
+    if (this.queueHeard(id, mark, e, life)) return;
     const r = this.remotes.get(id);
     if (r) this.applyHeard(r, e, 0);
   }
@@ -1154,79 +1224,123 @@ export class RemotePlayers {
    * RELOAD-HITPOSE F1 (ONE-CLOCK): each body's events heard under a mark (`reload`, `flinch`'s reload stop, `died`'s), in
    * the order heard, until the drawn tick passes each mark (`frame`). Kept by id, through a rebuild of the copy (`remove`);
    * dropped by the seat's leaving (`forget`), another room (`clear`), a death heard with no mark (`died`) and, for the
-   * life before it, a drawn spawn (`dropHeard`).
+   * life before it, a drawn spawn (`releaseHeard` by the event's life; `dropHeard` for an event that names none).
    */
   private readonly heardQueue = new Map<number, HeardEvent[]>();
 
-  /** F1: `e` queued under `mark`; false with no mark (the caller applies it at once). */
-  private queueHeard(id: number, mark: number | null | undefined, e: HeardEvent): boolean {
+  /** F1: `e` queued under `mark` (and, LATER 1883 fold 2, of `life`); false with no mark (the caller applies it at once). */
+  private queueHeard(id: number, mark: number | null | undefined, e: HeardEvent, life?: number): boolean {
     if (typeof mark !== 'number' || !Number.isFinite(mark)) return false;
+    const queued: HeardEvent = { ...e, mark, ...(typeof life === 'number' && Number.isFinite(life) ? { life } : {}) };
     const q = this.heardQueue.get(id);
-    if (q) q.push({ ...e, mark }); else this.heardQueue.set(id, [{ ...e, mark }]);
+    if (q) q.push(queued); else this.heardQueue.set(id, [queued]);
     return true;
   }
 
   /**
    * F1: body `r`'s queued events whose mark the drawn tick has passed (`drawn > mark`, as `NetClient.spawnsAt` counts a
    * spawn the drawn snapshot is past), in order; a reload run on by `(drawn - mark) / TICK_HZ` seconds. `drawn`
-   * undefined: all of them, at once; null: none.
+   * undefined: all of them, at once; null: none. LATER 1883 fold 2 (the design read's section B; Codex delta 2): first by
+   * LIFE, against the drawn body's `spawns` (the same counter, `NetClient.spawnsAt` / `spawnCount`) -- an event of an
+   * older life is dropped (its body is gone), one of a newer life stops the queue (its body is not drawn yet; arrival
+   * order is life order, so what follows waits too), one of the drawn life (or naming none) is released past its mark;
+   * a flinch or push released from a mark takes its origin there (`mark - FLINCH_DRAWN_ORIGIN_ADAPTATION`).
    */
-  private releaseHeard(r: Remote, drawn: number | null | undefined): void {
+  private releaseHeard(r: Remote, drawn: number | null | undefined, spawns?: number): void {
     const q = this.heardQueue.get(r.id);
     if (!q || drawn === null) return;
     let n = 0;
-    while (n < q.length && (drawn === undefined || drawn > q[n]!.mark!)) {
-      const e = q[n++]!;
-      this.applyHeard(r, e, drawn === undefined ? 0 : (drawn - e.mark!) / TICK_HZ);
+    while (n < q.length) {
+      const e = q[n]!;
+      if (e.life !== undefined && spawns !== undefined) {
+        if (e.life < spawns) { n++; continue; }                  // a life already gone: dropped
+        if (e.life > spawns) break;                              // its body not drawn yet
+      }
+      if (drawn !== undefined && !(drawn > e.mark!)) break;
+      n++;
+      this.applyHeard(r, e, drawn === undefined ? 0 : (drawn - e.mark!) / TICK_HZ, drawn === undefined ? undefined : e.mark! - FLINCH_DRAWN_ORIGIN_ADAPTATION);
     }
     if (n >= q.length) this.heardQueue.delete(r.id); else if (n) q.splice(0, n);
   }
 
-  /** F1: a drawn spawn's drop -- what was marked under the drawn tick was the life before it (all of it with no tick). */
-  private dropHeard(id: number, drawn: number | null | undefined): void {
+  /**
+   * F1: a drawn spawn's drop -- what was marked under the drawn tick was the life before it (all of it with no tick).
+   * LATER 1883 fold 2: at a COUNTED spawn (`counted`: the drawn body's `spawns` changed) only for an event that names no
+   * life (a caller without `NetClient.spawnCount`) -- one that names its life is kept here and judged by it in
+   * `releaseHeard`; at a dead-to-alive change with no spawn counted (`REMOTE_RESPAWN_REBUILD_READING`'s branch: the
+   * `spawns` unchanged, so the life rule cannot tell the lives apart; the design note's review B3) for every event, as fold 1.
+   */
+  private dropHeard(id: number, drawn: number | null | undefined, counted = false): void {
     const q = this.heardQueue.get(id);
     if (!q) return;
-    const keep = typeof drawn === 'number' ? q.filter((e) => e.mark! >= drawn) : [];
+    const keep = q.filter((e) => (counted && e.life !== undefined) || (typeof drawn === 'number' && e.mark! >= drawn));
     if (keep.length) this.heardQueue.set(id, keep); else this.heardQueue.delete(id);
   }
 
-  /** F1: one heard event on body `r`'s play -- a reload started (`startAt` seconds on) on a living body; a flinch's or a death's stop. */
-  private applyHeard(r: Remote, e: HeardEvent, startAt: number): void {
+  /**
+   * F1: one heard event on body `r`'s play -- a reload started (`startAt` seconds on) on a living body; a death's stop of
+   * a reload and (LATER 1883 fold 1) of the flinch it ends; and (LATER 1883 fold 1) a flinch on a living body: its clip
+   * started `startAt` seconds on (the flinch a door push covered dropped: LATER 512, `FUN_0058a4d0` pops to the base
+   * first), and its stop of a crouched or prone still reload clip (REMOTE-RELOAD F1, `Play.stopRemoteReload`). LATER 1883
+   * fold 2: `origin`, the drawn tick a flinch's or a door push's phase is derived from (`stepFlinch`'s clock; undefined:
+   * none, it runs on by `dt` from `startAt`); and a door's push (`pushOver`, its covered flinch frozen at its origin), the
+   * landing it covers read off the DRAWN snapshot at its release, with no stop of a reload (as `pushMotion` at once).
+   */
+  private applyHeard(r: Remote, e: HeardEvent, startAt: number, origin?: number): void {
     if (e.kind === 'reload') {
       if (r.snap?.alive === false) return;
       // 0 (an event with no mark, or released at its mark): the four-argument call, as before the fold (the review's F1)
       if (startAt > 0) r.play.remoteReload?.(e.posture, e.seconds, e.family, e.moving, startAt);
       else r.play.remoteReload?.(e.posture, e.seconds, e.family, e.moving);
-    } else r.play.stopRemoteReload?.(e.kind);
+      return;
+    }
+    if (e.kind === 'push') {
+      if (r.snap?.alive === false) return;
+      const a = r.snap?.action;
+      pushOver(r, e.clip, a && LANDING_CLIP_ACTIONS.has(a.name) ? a.serial : null, origin);
+      return;
+    }
+    if (e.kind === 'flinch') {
+      if (r.snap?.alive === false) return;                       // a drawn corpse plays none (as the event at once did)
+      r.flinch = { clip: e.clip, t: startAt, ...(origin !== undefined ? { start: origin } : {}) }; r.under = null;
+    } else { r.flinch = null; r.under = null; }
+    r.play.stopRemoteReload?.(e.kind);
   }
 
   /**
    * A one-shot a map program pushed on another player's body (`motion`, the room's clip: a door's `Open door`, research
    * 92 section 2): played as a flinch's clip is, whole-body over its own play (FLINCH_LAYER_PLACEHOLDER's layering) until
    * it has run, without `FUN_005a2690`'s gate (`stepFlinch`, `pushed`). A dead body or one not drawn yet plays none.
+   * LATER 1883 fold 2 (the design read's section C; Fable delta N1; a BROWSER ADAPTATION): under a `mark` (and `life`)
+   * it is queued with the flinch, in the order heard, released once the drawn tick passes the mark onto the body of its
+   * life, its phase derived from the drawn tick (`applyHeard`, `stepFlinch`) -- so a flinch heard before it is covered by
+   * it, not laid over it (fold 1's inversion). With no mark, at once, as before.
    */
-  pushMotion(id: number, clip: string): void {
+  pushMotion(id: number, clip: string, mark?: number | null, life?: number): void {
+    if (this.queueHeard(id, mark, { kind: 'push', clip }, life)) return;
     const r = this.remotes.get(id);
     // LATER 512: a flinch under it kept; the landing clip playing at the push recorded (no new landing: the re-look).
-    // `coverLand` is read off the latest snapshot received: a push event that arrives before the snapshot showing a landing
-    // begun just before the push counts that landing as new (the fix's re-look, (2); FLINCH_LAYER_PLACEHOLDER's clock caveat).
+    // With no mark, `coverLand` is read off the latest snapshot received: a push event that arrives before the snapshot
+    // showing a landing begun just before the push counts that landing as new (the fix's re-look, (2)); under a mark
+    // (fold 2) it is the drawn snapshot's at the release (`applyHeard`).
     const a = r?.snap?.action;
     if (r && r.snap?.alive !== false) pushOver(r, clip, a && LANDING_CLIP_ACTIONS.has(a.name) ? a.serial : null);
   }
 
-  /** A kill: the victim's death clip (the server's choice), played from now; `mark` its reload stop's (RELOAD-HITPOSE F1, `reload`). */
-  died(id: number, clip: string | null, mark?: number | null): void {
+  /** A kill: the victim's death clip (the server's choice), played from now; `mark` its reload stop's (RELOAD-HITPOSE F1, `reload`), `life` its life (fold 2). */
+  died(id: number, clip: string | null, mark?: number | null, life?: number): void {
     this.ghosts.delete(id);
     this.deathsHeard.add(id);                                    // NU-11b H1: a death heard, so never a ghost at first sight
     this.keptDeaths.delete(id);                                  // LATER 939: this death, not one kept from an earlier rebuild
     const r = this.remotes.get(id);
     // RELOAD-HITPOSE F1: under its mark, the death's stop waits behind what was heard before it and cuts the reload at the
     // drawn death (`releaseHeard`); with no mark, at once, and nothing heard before it is started.
-    const queued = this.queueHeard(id, mark, { kind: 'death' });
+    const queued = this.queueHeard(id, mark, { kind: 'death' }, life);
     if (!queued) this.heardQueue.delete(id);
     if (r) {
-      r.deathClip = clip; r.deadFor = 0; r.fadeAge = 0; r.flinch = null; r.under = null;
-      if (!queued) r.play.stopRemoteReload?.('death');           // REMOTE-RELOAD: the body is gone, and its reload clip
+      r.deathClip = clip; r.deadFor = 0; r.fadeAge = 0;
+      // LATER 1883 fold 1: under its mark, the flinch it ends is ended at the drawn death (`applyHeard`), not at the event
+      if (!queued) { r.flinch = null; r.under = null; r.play.stopRemoteReload?.('death'); }   // REMOTE-RELOAD: the body is gone, and its reload clip
     } else if (clip) this.pendingDeaths.set(id, clip);
   }
   private readonly pendingDeaths = new Map<number, string>();
@@ -1439,6 +1553,9 @@ export class RemotePlayers {
     const play = new Play();
     play.setBody(view, loaded);
     play.setFlyToggle(true);
+    // GUARD-ANIM-SET (LATER 1024): drawn on its side's anim set, as the room poses it -- a Terrorist's walk, jog, crouch idle
+    // and dive on the Guard set. A side change rebuilds the body (`setTeam`), so the set follows it.
+    play.setAnimSet(animSetOf(team));
     play.setClips(this.clips);
     const r: Remote = {
       id, team, type, view, play, weapon: null, sidearm: null, item: 'rifle', snap: null, ...this.deathAtBuild(id), flinch: null,
@@ -1480,7 +1597,7 @@ export class RemotePlayers {
     const loaded = escorteeBody(map, which);
     if (!loaded) return null;
     const index = typeof which === 'number' ? which : (map.types?.escortees ?? []).indexOf(loaded);
-    const view = buildBody(loaded, map, lighting);
+    const view = buildBody(loaded, map, lighting, { unmerged: true });   // R555: a hostage fades when rescued -- built unmerged, the fade exact
     this.scene.add(view.group);
     const play = new Play();
     play.setBody(view, loaded);

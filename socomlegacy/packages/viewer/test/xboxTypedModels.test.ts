@@ -17,5 +17,14 @@ it('lists every decoded character type once and maps each side\'s types to its u
 
 it('a map with no types keeps the two base bodies', () => {
   const seal = body(40);
-  expect(typedModels({ body: seal } as unknown as LoadedMap, 48)).toEqual({ models: [seal], types: { seal: [], terrorist: [] } });
+  expect(typedModels({ body: seal } as unknown as LoadedMap, 48)).toEqual({ models: [seal], types: { seal: [], terrorist: [], escortees: [] } });
+});
+
+it("uploads each hostage body after the two sides' character types, named by its character; one not decoded or over the limit is none", () => {
+  const seal = body(40), terrorist = body(40), one = { ...body(30), character: 'mp_fem1' } as LoadedBody, big = { ...body(60), character: 'mp_fem2' } as LoadedBody;
+  const map = { body: seal, terrorist, types: { seal: [seal], terrorist: [terrorist], escortees: [one, null, big] } } as unknown as LoadedMap;
+  const { models, types } = typedModels(map, 48);
+  expect(models).toEqual([seal, terrorist, one]);
+  expect(types.escortees).toEqual([{ character: 'mp_fem1', model: 2 }, null, null]);
+  expect(typedModels(map, 48, false)).toEqual({ models: [seal, terrorist], types: { seal: [0], terrorist: [1], escortees: [] } });
 });

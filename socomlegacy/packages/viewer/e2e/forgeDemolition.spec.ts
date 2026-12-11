@@ -1,5 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
-import { expectBase, newLayoutOn, openSaves, placingTool, showTab, TOOLBAR_CONTROLS, TOOLBAR_CONTROLS_FLOOR } from './forgeBase';
+import {
+  expectBase, newLayoutOn, openSaves, OUTLINER_USER_ROW, outlinerSection, pressPlacingTool, showTab, TOOLBAR_CONTROLS, TOOLBAR_CONTROLS_FLOOR,
+  TOOLBAR_ROW_PX,
+} from './forgeBase';
 
 /**
  * FG-51 (a browser adaptation, no original): on the blank floor, a bomb start, two plant sites and Demolition.
@@ -35,8 +38,9 @@ async function expectToolbarInside(page: Page): Promise<void> {
 
 /**
  * R7-1: below the row's width (LATER 226: about 1260 px, so a 1024 px window) the toolbar scrolls sideways by design;
- * there every control can be brought into view and then lies wholly on the screen, and the row keeps its 46 px
- * (`./forgeToolbar.spec.ts`' reachability check, the same rule).
+ * there every control can be brought into view and then lies wholly on the screen, and the row keeps its one-row
+ * height (`./forgeToolbar.spec.ts`' reachability check, the same rule; LATER 2218: the stylesheet's, `./forgeBase`
+ * `TOOLBAR_ROW_PX`, 38 px since public PR #6, was 46).
  */
 async function expectToolbarReachable(page: Page): Promise<void> {
   const size = page.viewportSize();
@@ -54,7 +58,7 @@ async function expectToolbarReachable(page: Page): Promise<void> {
     expect(b.x + b.width, `${name}: its right on the screen`).toBeLessThanOrEqual(size.width + 0.5);
   }
   const top = (await page.locator('header.fx-top').boundingBox())!;
-  expect(top.height, 'the row\'s height').toBeCloseTo(46, 0);
+  expect(top.height, 'the row\'s height').toBeCloseTo(TOOLBAR_ROW_PX, 0);
   await page.locator('header.fx-top').evaluate((e) => { e.scrollLeft = 0; });
 }
 
@@ -83,16 +87,16 @@ test('the blank floor plays Demolition from a placed bomb start and two sites', 
   // "Game type: previous" / "Game type: next" (`../src/forge/menuView.ts`, LATER 230), which a loose label matches too.
   await page.getByLabel('Game type', { exact: true }).selectOption('2');
   await showTab(page, 'object');
-  // OT.R112: the Demolition tools are on the placing tools' row, named by their shown labels (`./forgeBase` `placingTool`;
-  // their titles, "Place the bomb's start" and the sites', are descriptions now).
+  // LATER 2218 (PR #6, OT.R112): the Demolition tools are rows of the Objectives section's list, named by their shown labels
+  // (`./forgeBase` `pressPlacingTool`; their titles, "Place the bomb's start" and the sites', are descriptions).
   // PR #5: a placing tool's button spawns at the view's centre at once and selects it (test/forge/spawnAtOnce.test.ts):
   // no armed tool with its BOMB / SITE label, and no floor click after. Each button is one edit, so the Undo below still
   // takes out the last one. Where they stand does not matter here: the Outliner, the file and the match read them.
-  await placingTool(page, 'Bomb').click();
+  await pressPlacingTool(page, 'Bomb');
   await expect(page.locator('.fx-outliner')).toContainText('Bomb start');
-  await placingTool(page, 'Site SEAL').click();
+  await pressPlacingTool(page, 'Site SEAL');
   await expect(page.locator('.fx-outliner')).toContainText('Site · SEAL');
-  await placingTool(page, 'Site Terrorist').click();
+  await pressPlacingTool(page, 'Site Terrorist');
   await expect(page.locator('.fx-outliner')).toContainText('Site · Terrorist');
   await expect(page.locator('.fx-outliner')).toContainText('Bomb start');
   await expect(page.locator('.fx-outliner')).toContainText('Site · SEAL');
@@ -112,7 +116,14 @@ test('the blank floor plays Demolition from a placed bomb start and two sites', 
 
   // OT.R112: New on a disc map (the contributor's card), the work dropped unsaved; its type is the map's own.
   await newLayoutOn(page, 'MP2');
-  await expect(page.locator('.fx-outliner')).toContainText('Nothing placed yet');
+  // LATER 2218 (public PR #6, OT.R112; 800cecd645, the Forge's owner, 2026-12-02: "remove this text from the outliner. keep it
+  // clean", then "remove this empty space"): an empty layout has no "Nothing placed yet" row (`../src/forge/page.ts`
+  // `drawOutliner`: `why` is '' with nothing placed); its User Objects section says 0 and holds no placement's row. MP2's
+  // own objects are listed under Map Objects, read only (drawn only with a disc map's base, `if (baseMap)`): the base is
+  // the disc map this step opened, not the blank floor -- waited for, so the file below opens over MP2's finished load.
+  await expect(outlinerSection(page, 'map')).toBeVisible({ timeout: 60_000 });
+  await expect(outlinerSection(page, 'user').locator(':scope > span.fx-dim')).toHaveText('0');
+  await expect(page.locator(OUTLINER_USER_ROW)).toHaveCount(0);
   await page.locator('input[type=file][accept=".json,application/json"]').setInputFiles(file);
   await expect(page.locator('.fx-outliner')).toContainText('Bomb start');
   await expect(page.locator('.fx-outliner')).toContainText('Site · SEAL');

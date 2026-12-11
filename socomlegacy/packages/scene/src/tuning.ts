@@ -20,6 +20,12 @@ import { Zar, parseRdr, rdrGet, type RdrNode } from '@s2u/archive';
 export interface SealTuning {
   /** `gravity`: raw, units/s^2 as the game integrates it (research 17 §8 `+0x00`; `char_dyn.cpp:12`). */
   gravity: number;
+  /**
+   * `DamageToNewtons` (LATER 1690; reading, pending review): CharacterDynamics +0x4 (r0004 `DAT_0044f5e4`), loaded from this file by
+   * r0001 `FUN_0059ba80` (D:L456657-456658; r0004 `FUN_005a15a0` D4:L497681-497682) over the constructor's 120
+   * (D:L328369). The blast knock's push scale (viewer `net/blast` `KNOCK_PUSH`); 360 on the disc.
+   */
+  damageToNewtons: number;
   /** `jump_factor` (`char_dyn.cpp:14`). */
   jumpFactor: number;
   /** `ground_touch_distance`: units, raw (research 17 §8 `+0x14`; `char_dyn.cpp:17`). */
@@ -175,6 +181,7 @@ export function sealDynamics(script: RdrNode): SealTuning {
   }])) as Record<SealCamView, SealCam>;
   return {
     gravity: n('gravity'),
+    damageToNewtons: n('DamageToNewtons'),
     jumpFactor: n('jump_factor'),
     groundTouchDistance: n('ground_touch_distance'),
     maxSlopeDeg: n('max_slope'),
@@ -270,7 +277,7 @@ export function readSealTuning(readerc: Uint8Array): { dynamics: SealTuning; loc
  * file on every run that has the file.
  */
 export const SEAL_TUNING: SealTuning = {
-  gravity: 235, jumpFactor: 0.85, groundTouchDistance: 8, maxSlopeDeg: 50, stepHeight: 6.5,
+  gravity: 235, damageToNewtons: 360, jumpFactor: 0.85, groundTouchDistance: 8, maxSlopeDeg: 50, stepHeight: 6.5,
   fbAccel: 0.01, lrAccel: 0.01, throtExp: 1, accelX: [2, 5], accelZ: [2, 5],
   turnMaxRate: 2, standTurnFactor: 2.3, pitchRate: 0.85,
   turnThrottle: [0.9, 0.4], pitchThrottle: [0.9, 0.4], cameraRoll: 0.0001,

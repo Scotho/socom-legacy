@@ -2,9 +2,9 @@ import { parseRdr, rdrGet, readZarMembers, readZdbMember, Zar, type AssetSource 
 import { decodeTexture, PaletteTable, parseTextureRecord, type GsState, type Rgba } from '@s2u/gs';
 import {
   applyR0004MapPatch, decalSetRows, decodeEffectProgram, EFFECT_MEMBERS, effectLibrary, flattenScene, parseAnimSets, parseSceneGraph,
-  throwableRecord, type ThrowableRecord, type DecalEntry, type EffectLine, type EffectMesh, type EffectProgram,
+  throwableRecord, type ThrowableRecord, type DecalEntry, type EffectLine, type EffectMesh, type EffectOp, type EffectProgram,
 } from '@s2u/scene';
-import { parseSoils } from '@s2u/sound';
+import { parseSoils, ZANIM_CAMERA_INDOORS } from '@s2u/sound';
 import { LENS_ANIMS, scaleColorRows, type LensRows } from './lensFx';
 
 /**
@@ -286,12 +286,7 @@ export async function effectsFromDisc(source: AssetSource, mapPath: string, arch
 
   // The ambient effects and the scene nodes they sit at (the map's graph: the emitters' way, `./soundData`).
   const byName = new Map(programs.map((p) => [p.name.toLowerCase(), p]));
-  const draws = (name: string, depth = 0): boolean => {
-    const p = byName.get(name.toLowerCase());
-    if (!p || depth > 4) return false;
-    return p.sequences.some((s) => s.ops.some((o) => o.op === 'particles' || o.op === 'light' || (o.op === 'call' && draws(o.anim, depth + 1))));
-  };
-  const ambient = autoStart.filter((n) => draws(n));
+  const ambient = ambientOf(programs, autoStart);
   const sceneNodes: [string, number[]][] = [];
   const wantedNodes = new Set<string>();
   for (const n of ambient) for (const node of byName.get(n.toLowerCase())?.nodes ?? []) if (node !== 'NA' && node !== 'camera') wantedNodes.add(node);
@@ -308,6 +303,38 @@ export async function effectsFromDisc(source: AssetSource, mapPath: string, arch
     }
   }
   return { archive, programs, models, textures, absent, materials, defaultMaterial, marks, footprints, ambient, sceneNodes, hitAnims, scriptWeapons, lenses, missing };
+}
+
+/** The control-flow ops a camera-state program may hold besides its camera commands (`ambientOf`). */
+const CAMERA_STATE_FLOW: ReadonlySet<EffectOp['op']> = new Set(['while', 'endWhile', 'wait', 'loop', 'if', 'elseif', 'else', 'endif']);
+
+/**
+ * The mission's ambient effects (`EffectData.ambient`, research 89 §12) out of its self-starting animations (`autoStart`,
+ * activation 1: `params.flags & 3` == 1). The original starts every one of them with the set at the load, whatever it
+ * holds (`FUN_0026c600` D:L116351-116371; research 209 `AUTOSTART_INITIAL_READING`); the port runs two kinds here:
+ * - one that draws -- a particle source or a light, directly or through a call (four calls deep) -- as before;
+ * - LATER 1669 (the Fable delta's F2; research 456 s4; reading, pending review): a camera-state program, which asks set 0's
+ *   `CAMERA_INDOORS` (66, `ZANIM_CAMERA_INDOORS`) in a condition and holds nothing but control flow and commands the port
+ *   does not run (`other`) -- mp62's `fog_color_indoors_mp62` (a forever WHILE, a 0.03 s WAIT, `IF set 0 cmd 66` with
+ *   set 0's 69 in both branches), whose 66 tick makes r0004's colour write (0x00294b10, D4:L146415-146430) at the
+ *   script's own cadence. On the dev disc it is the only one (`mp62FogScriptDisc.devdisc.test.ts`). A self-starting
+ *   program with sounds or calls that asks 66 (MP1's and Frostfire's `check_camera_inside_state`) stays the ambience's
+ *   (`@s2u/sound` `ambienceLayers`), and one that only carries 69 (every map's `init_lens_fx`) is not run: 69's tick is
+ *   unread (`MP62_INDOORS_ELSE_COLOUR_READING`).
+ */
+export function ambientOf(programs: readonly EffectProgram[], autoStart: readonly string[]): string[] {
+  const byName = new Map(programs.map((p) => [p.name.toLowerCase(), p]));
+  const draws = (name: string, depth = 0): boolean => {
+    const p = byName.get(name.toLowerCase());
+    if (!p || depth > 4) return false;
+    return p.sequences.some((s) => s.ops.some((o) => o.op === 'particles' || o.op === 'light' || (o.op === 'call' && draws(o.anim, depth + 1))));
+  };
+  const cameraState = (name: string): boolean => {
+    const ops = byName.get(name.toLowerCase())?.sequences.flatMap((s) => s.ops) ?? [];
+    const asks = ops.some((o) => (o.op === 'if' || o.op === 'elseif' || o.op === 'while') && (o.conditions ?? []).some((c) => c.kind === 'other' && c.set === 0 && c.cmd === ZANIM_CAMERA_INDOORS));
+    return asks && ops.every((o) => o.op === 'other' || CAMERA_STATE_FLOW.has(o.op));
+  };
+  return autoStart.filter((n) => draws(n) || cameraState(n));
 }
 
 /** The buffers the data can hand over rather than copy. */

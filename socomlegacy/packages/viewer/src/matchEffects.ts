@@ -1,4 +1,4 @@
-import { polygonNormal, probeFloor, type Grid } from '@s2u/scene';
+import { polygonNormal, probeFloor, type Grid, type Side } from '@s2u/scene';
 import type { Effects } from './effects';
 import { MESSAGE_SCALE, type Hud } from './hud';
 import { killFeedLine } from './killFeed';
@@ -113,11 +113,16 @@ export function mountEffects(p: MatchEffectsParts): MatchEffects {
 export function fallDeathLine(p: {
   hud: Pick<Hud, 'postMessage' | 'state'>;
   net(): { readonly client: { readonly state: NetState; readonly team: Team | null } } | null;
+  /**
+   * TESTROOM-SIDE (a dev affordance, a browser adaptation with no original; `./testroomSide`): the side with no room page,
+   * the test room's `?side=`; absent, `matchSide`'s own default (a SEAL).
+   */
+  offlineSide?(): Side;
 }): (e: PlayEvent) => void {
   return (e) => {
     const net = p.net();
     if (e.kind !== 'land' || e.cls !== 3 || net?.client.state === 'open') return;
-    const victim = { name: p.hud.state().model.name || DEFAULT_PLAYER, side: net === null ? matchSide(null) : net.client.team };
+    const victim = { name: p.hud.state().model.name || DEFAULT_PLAYER, side: net === null ? (p.offlineSide?.() ?? matchSide(null)) : net.client.team };
     p.hud.postMessage([killFeedLine('fall', null, victim, null, true, MESSAGE_SCALE)]);
   };
 }

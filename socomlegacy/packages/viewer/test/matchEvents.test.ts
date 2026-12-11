@@ -118,7 +118,7 @@ async function mount(d: MatchPageData): Promise<HTMLElement> {
   return document.body;
 }
 const text = (el: Element | null | undefined): string => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
-const visibleRows = (el: HTMLElement): string[] => [...el.querySelectorAll<HTMLElement>('.project-match-events .project-feed li')].filter((li) => !li.hidden).map((li) => text(li));
+const visibleRows = (el: HTMLElement): string[] => [...el.querySelectorAll<HTMLElement>('.sp-events .sp-feed li')].filter((li) => !li.hidden).map((li) => text(li));
 
 describe('WM-DATA-EV: the page', () => {
   it('the page\'s default (no look switch, no query): four tabs, Overview open; Events opens on a click and lists every event with its round and clock', async () => {
@@ -128,10 +128,10 @@ describe('WM-DATA-EV: the page', () => {
     const panel = (k: string): HTMLElement => el.querySelector<HTMLElement>(`[role="tabpanel"][data-tab="${k}"]`)!;
     expect(panel('overview').hidden).toBe(false);
     expect(panel('events').hidden).toBe(true);
-    expect(panel('overview').querySelector('.project-match-board')).not.toBeNull();
-    expect(panel('rounds').querySelector('.project-match-rounds')).not.toBeNull();
-    expect(panel('weapons').querySelector('.project-match-weapons-section')).not.toBeNull();
-    expect(el.querySelector('.project-match-feed')).toBeNull();                       // the events list replaces the kill feed
+    expect(panel('overview').querySelector('.sp-board-sec')).not.toBeNull();
+    expect(panel('rounds').querySelector('.sp-rounds-sec')).not.toBeNull();
+    expect(panel('weapons').querySelector('.sp-weapons-sec')).not.toBeNull();
+    expect(el.querySelector('.sp-feed-sec')).toBeNull();                       // the events list replaces the kill feed
     tabs[2]!.click();
     expect(panel('events').hidden).toBe(false);
     expect(panel('overview').hidden).toBe(true);
@@ -142,7 +142,7 @@ describe('WM-DATA-EV: the page', () => {
     expect(rows[0]).toMatch(/^R1 0:41 Viper ─ M4A1 ─▶ killed Cobra Head shot$/);
     expect(rows[2]).toMatch(/^R1 2:10 Echo .*Viper Team kill$/);
     expect(rows[3]).toMatch(/^R2 1:35 Cobra Planted$/);
-    expect(text(el.querySelector('.project-match-events-count'))).toBe('5 of 5 events');
+    expect(text(el.querySelector('.sp-events-count'))).toBe('5 of 5 events');
   });
 
   it('a chip filters the rows and lights itself; All clears its group', async () => {
@@ -157,7 +157,7 @@ describe('WM-DATA-EV: the page', () => {
     expect(visibleRows(el)).toHaveLength(2);
     chip('kind', 'teamkill').click();
     expect(visibleRows(el)).toHaveLength(1);
-    expect(text(el.querySelector('.project-match-events-count'))).toBe('1 of 5 events');
+    expect(text(el.querySelector('.sp-events-count'))).toBe('1 of 5 events');
     chip('round', '').click(); chip('player', '').click(); chip('kind', '').click();
     chip('side', '1').click();
     expect(visibleRows(el)).toHaveLength(3);
@@ -172,7 +172,7 @@ describe('WM-DATA-EV: the page', () => {
     const el = await mount(d);
     const chip = el.querySelector<HTMLButtonElement>('button[data-filter="kind"][data-value="damage"]');
     expect(chip?.textContent).toBe('DMG');
-    const row = el.querySelector<HTMLElement>('.project-match-events li[data-kind="damage"]');
+    const row = el.querySelector<HTMLElement>('.sp-events li[data-kind="damage"]');
     expect(text(row)).toBe('R1 0:50 Viper DMG');
     chip!.click();
     expect(visibleRows(el)).toEqual(['R1 0:50 Viper DMG']);

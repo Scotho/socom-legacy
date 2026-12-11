@@ -48,6 +48,20 @@ describe('playerLanes: the game lanes in the player update\'s order', () => {
     playerLanes(l, before, after, 1 / 60, { walking: true, menu: false });
     expect(calls).toEqual(['jump', 'action', 'shoulder:l1', 'shoulder:l2', 'zoom:in', 'zoom:out', 'fireMode', 'reload', 'crouch', 'view:true']);
   });
+  it('COD Modern reload/use press: the use alone while one is offered, the reload when none is; an original layout Reload always', () => {
+    const paired = pressed({ action: true, reload: true, pairedReload: true });
+    const run = (after: Input, offered: boolean | undefined): string[] => {
+      const { l, calls } = rig();
+      if (offered !== undefined) l.useOffered = () => offered;
+      playerLanes(l, noInput(), after, 1 / 60, { walking: true, menu: false });
+      return calls.filter((c) => c === 'action' || c === 'reload');
+    };
+    expect(run(paired, true)).toEqual(['action']);              // at a door, a bomb site: no reload to shut the gate
+    expect(run(paired, false)).toEqual(['action', 'reload']);   // nothing to use: the reload
+    expect(run(paired, undefined)).toEqual(['action', 'reload']);
+    expect(run(pressed({ reload: true }), true)).toEqual(['action', 'reload']);                // Reload on its own button
+    expect(run(pressed({ action: true, reload: true }), true)).toEqual(['action', 'reload']);  // two buttons, one frame
+  });
   it('DEFAULT (no setting stored): a first press switches nothing, a second inside .25 s switches once, and off the walk nothing is taken (research 254)', () => {
     const { l, calls } = rig();
     const up = noInput(), down = pressed({ fireMode: true });

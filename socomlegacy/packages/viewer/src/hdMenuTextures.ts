@@ -2,7 +2,7 @@ import type {Rgba} from '@s2u/gs';
 import {decodeDds} from './dds';
 import {decodeKtx2,ktx2Level0Dds,withBlocks} from './hdPackBlocks';
 import {readKtx2} from './ktx2';
-import {HdTextureRegistry,hdFullAlpha,hdKeyOf,reverseRows,seedHdKey,type HdManifest} from './hdTexturePack';
+import {HdTextureRegistry,hdFullAlpha,hdKeyOf,pageApplyFrame,reverseRows,seedHdKey,type HdManifest} from './hdTexturePack';
 import type {HdDecodeReply,HdDecodeRequest} from './hdMenuDecodeWorker';
 import {HdServedPack} from './hdTexturePackServed';
 import {pageHdStore} from './hdTexturePackStore';
@@ -89,10 +89,12 @@ export function pageHdDecodeWorker():HdDecodeWorkerPort|null{
   if(typeof Worker==='undefined')return null;
   return new Worker(new URL('./hdMenuDecodeWorker.ts',import.meta.url),{type:'module'}) as unknown as HdDecodeWorkerPort;
 }
-/** The next animation frame, then a task after it (so work resumed here runs after that frame is drawn). */
-const pageNextFrame=():Promise<void>=>new Promise<void>((r)=>{
-  if(typeof requestAnimationFrame==='function')requestAnimationFrame(()=>setTimeout(r,0));else setTimeout(r,0);
-});
+/**
+ * The next animation frame, then a task after it (so work resumed here runs after that frame is drawn): the pack apply's
+ * frame source (`pageApplyFrame`), so a main-thread decode or turn goes on on a timer while the page is hidden (the
+ * 2026-12-08 adaptation, `PACK_APPLY_HIDDEN_TICK_MS_ADAPTATION`), as the world's apply does.
+ */
+const pageNextFrame=():Promise<void>=>pageApplyFrame();
 const words=(e:unknown):string=>e instanceof Error?e.message:typeof (e as {message?:unknown})?.message==='string'?(e as {message:string}).message:String(e);
 const closedError=():Error=>new Error('HdMenuDecoder: closed');
 /** Pixels that are their whole buffer, so they can be transferred (a view into a larger buffer stays on this thread). */

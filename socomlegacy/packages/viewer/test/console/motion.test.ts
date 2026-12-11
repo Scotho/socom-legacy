@@ -169,5 +169,7 @@ describe('the frame\'s screen direction (render/frame.ts)', () => {
     expect(screenDir(doc, 'rooms')).toBe('back');
     expect(screenDir(doc, 'options')).toBeUndefined();   // the same depth: the last direction stands
     expect(screenDir(doc, 'remap')).toBe('forward');
+    expect(screenDir(doc, 'pressureSetup')).toBe('forward');   // DS3-SXS: pushed from Button mapping (depth 3)
+    expect(screenDir(doc, 'remap')).toBe('back');
   });
 });

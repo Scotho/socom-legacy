@@ -23,7 +23,7 @@ vi.mock('../src/bodyView', () => ({ buildBody: () => ({ group: new Group(), disp
 vi.mock('../src/play', () => ({ Play: class {
   // These stand-ins never start a victory; stopping its empty state is inert (Play.stopVictory).
   stopVictory() {}
-  setBody() {} setFlyToggle() {} setClips() {} setWeaponInput() {} setItem() {} setMounts() {}
+  setBody() {} setFlyToggle() {} setAnimSet() {} setClips() {} setWeaponInput() {} setItem() {} setMounts() {}
   setWeapon() {} setSidearm() {} addPoseLayer() {} motionSource() { return null; } frame() {}
   onEvent(l: (e: PlayEvent) => void) { plays.listeners.push(l); return () => undefined; }
 } }));

@@ -41,6 +41,19 @@ describe('the .s2r format', () => {
     expect(out.records.map((r) => r.kind)).toEqual(records.map((r) => r.kind));
     expect((out.records[2] as { bodies: BodyState[] }).bodies[0]!.feet[0]).toBeCloseTo(10, 1);   // the codec quantises
   });
+  it("AUTO-STEP-UP-SETTING: a cmd record keeps the owner's setting (`manualStepUp`, the view byte's bit 6), the view intact", () => {
+    const records: ReplayRecord[] = [
+      header,
+      { kind: 'cmd', tick: 3, id: 1, command: { seq: 1, forward: 1, right: 0, yaw: 90, pitch: 0, turn: 0, buttons: 0, stance: 0, weapon: 0, separate: false, view: 5, manualStepUp: true } },
+      { kind: 'cmd', tick: 4, id: 1, command: { seq: 2, forward: 1, right: 0, yaw: 90, pitch: 0, turn: 0, buttons: 0, stance: 0, weapon: 0, separate: false, view: 5 } },
+    ];
+    const out = decodeRecords(Buffer.concat(records.map((r) => Buffer.from(encodeRecord(r)))));
+    const [a, b] = [out.records[1], out.records[2]] as Extract<ReplayRecord, { kind: 'cmd' }>[];
+    expect(a!.command.manualStepUp).toBe(true);
+    expect(a!.command.view).toBe(5);
+    expect('manualStepUp' in b!.command).toBe(false);
+    expect(b!.command.view).toBe(5);
+  });
   it('reports a trailing partial record and keeps the whole ones', () => {
     const whole = encodeRecord(header);
     const cut = Buffer.concat([Buffer.from(whole), Buffer.from(whole).subarray(0, 7)]);
@@ -100,11 +113,11 @@ describe('the .s2r versions (PT-01b)', () => {
     Buffer.from(encodeRecord({ kind: 'snap', tick: 2, bodies: [body(1, 10)] })),
   ]);
   it('refuses a replay recorded under a protocol it holds no decoder for, and readReplayHeader still names it', () => {
-    expect(REPLAY_PROTOCOLS).toEqual([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
-    expect(PROTOCOL_VERSION).toBe(19);                           // LATER 1141 (research 441): the cone at the firepoint and the round's `at`, no frame change, an 18 recording on the live decoders; 18 LATER 1147 (research 443): the fire button's two-read press, no frame change, a 17 recording on the live decoders; 17 WM-DATA-17 (WM.R11): the body's hand byte, a body 56; 16 WIRE-16 (PV.R4): the player's view's bytes, a command 18 and a body 55; 15 PROTO-15 (V19.R10): the mover's rules (LC-1, AIR-PROBE, STEEP-LAUNCH); 14 ER-2: the command's `raised` bit; 13 PLANT-AIM (F2): the plant's pick; 12 SEP-POP (B1): the command's `separate` bit
+    expect(REPLAY_PROTOCOLS).toEqual([10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(PROTOCOL_VERSION).toBe(21);                           // 21 GUARD-ANIM-SET's (PR #1033: traversal code 25, a Terrorist posed on the Guard set; no frame change); 20 LATER 1805's (library instance ids appended; no frame change); LATER 1141 (research 441): the cone at the firepoint and the round's `at`, no frame change, an 18 recording on the live decoders; 18 LATER 1147 (research 443): the fire button's two-read press, no frame change, a 17 recording on the live decoders; 17 WM-DATA-17 (WM.R11): the body's hand byte, a body 56; 16 WIRE-16 (PV.R4): the player's view's bytes, a command 18 and a body 55; 15 PROTO-15 (V19.R10): the mover's rules (LC-1, AIR-PROBE, STEEP-LAUNCH); 14 ER-2: the command's `raised` bit; 13 PLANT-AIM (F2): the plant's pick; 12 SEP-POP (B1): the command's `separate` bit
     for (const protocol of [PROTOCOL_VERSION + 1, 9]) {
       const bytes = fileOf({ protocol });
-      expect(() => decodeRecords(bytes)).toThrow(`unsupported replay protocol ${protocol} (this build decodes 10, 11, 12, 13, 14, 15, 16, 17, 18, 19)`);
+      expect(() => decodeRecords(bytes)).toThrow(`unsupported replay protocol ${protocol} (this build decodes 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21)`);
       expect(readReplayHeader(bytes)?.protocol).toBe(protocol);
       expect(readReplayHeader(bytes)?.map).toBe('MP2');
     }
@@ -198,6 +211,32 @@ describe('the .s2r versions (PT-01b)', () => {
     ];
     const out = decodeRecords(Buffer.concat(records.map((r) => Buffer.from(encodeRecord(r)))));
     expect(out.truncated).toBe(false);
+    expect((out.records[1] as Extract<ReplayRecord, { kind: 'snap' }>).bodies).toEqual(decodeSnapshot(encodeSnapshot({ tick: 4, own: null, bodies: [body(1, 10)] })).bodies);
+  });
+
+  it('LATER 1805 (protocol 20, no frame change): a protocol-19 recording decodes on the live decoders, as a 20 one', () => {
+    const records: ReplayRecord[] = [
+      { kind: 'header', header: { ...base, protocol: 19 } },
+      { kind: 'snap', tick: 4, bodies: [body(1, 10)] },
+      { kind: 'end', tick: 4, reason: 'closed' },
+    ];
+    const out = decodeRecords(Buffer.concat(records.map((r) => Buffer.from(encodeRecord(r)))));
+    expect(out.truncated).toBe(false);
+    expect((out.records[0] as Extract<ReplayRecord, { kind: 'header' }>).header.protocol).toBe(19);
+    expect((out.records[1] as Extract<ReplayRecord, { kind: 'snap' }>).bodies).toEqual(decodeSnapshot(encodeSnapshot({ tick: 4, own: null, bodies: [body(1, 10)] })).bodies);
+  });
+
+  it('GUARD-ANIM-SET (protocol 21, no frame change): a protocol-20 recording decodes on the live decoders, as a 21 one', () => {
+    // 21 appended traversal code 25 (`guard_dive2prone`) and posed a Terrorist on the Guard set for hits; no frame's
+    // layout moved, and a 20 room never wrote code 25, so a 20 recording's bytes read exactly as a 21 one's.
+    const records: ReplayRecord[] = [
+      { kind: 'header', header: { ...base, protocol: 20 } },
+      { kind: 'snap', tick: 4, bodies: [body(1, 10)] },
+      { kind: 'end', tick: 4, reason: 'closed' },
+    ];
+    const out = decodeRecords(Buffer.concat(records.map((r) => Buffer.from(encodeRecord(r)))));
+    expect(out.truncated).toBe(false);
+    expect((out.records[0] as Extract<ReplayRecord, { kind: 'header' }>).header.protocol).toBe(20);
     expect((out.records[1] as Extract<ReplayRecord, { kind: 'snap' }>).bodies).toEqual(decodeSnapshot(encodeSnapshot({ tick: 4, own: null, bodies: [body(1, 10)] })).bodies);
   });
 

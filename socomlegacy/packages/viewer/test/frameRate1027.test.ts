@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GAME_FRAME_DT, HELD_RIFLE, heldPower, stepThrowPower, THROW_POWER_RISE } from '@s2u/scene';
+import { GAME_FRAME_DT, HELD_RIFLE, heldPower, stepThrowPower, THROW_POWER_DEAD_FRAMES_READING, THROW_POWER_RISE } from '@s2u/scene';
 import { Accuracy, TICK, type AccuracyInput } from '../src/accuracy';
 import { GrenadeThrower } from '../src/grenade';
 import { Reticle } from '../src/reticle';
@@ -38,12 +38,14 @@ describe('LATER 1027 (1): the held throw\'s power after a time is the original\'
   });
 
   for (const [name, dt] of RATES) {
-    it(`${name}: after 0.3 s held the power is the original's 0.6126`, () => {
+    it(`${name}: the chase over 0.3 s is the original's 0.6126 (the hold from the press, past its two dead frames, 0.52: LATER 1302)`, () => {
       // 0.3 / G = 8.99085714 frames; 1 - exp(-0.1054735 x 8.99085714) = 1 - exp(-0.9482974) = 1 - 0.3874001 = 0.6126.
       // Today (the Euler step at the page's dt): 0.612574 at 30 Hz (its last, partial step Euler too), 1 - 0.95^18 =
       // 0.6028 at 60 Hz, 1 - (47/48)^43 x (1 - 3 x 0.2 / 144) = 0.5973 at 144 Hz.
       expect(law(0.3)).toBeCloseTo(0.6126, 4);
-      expect(heldPower(0.3, dt)).toBeCloseTo(law(0.3), 12);
+      // LATER 1302: `heldPower` is the hold from the press, whose first two game frames add nothing -- the chase's law
+      // over the time past them (`THROW_POWER_DEAD_FRAMES_READING`); the chase itself (below) is unchanged.
+      expect(heldPower(0.3, dt)).toBeCloseTo(law(0.3 - THROW_POWER_DEAD_FRAMES_READING * G), 12);
       // Stepped by hand, frame by frame, as the page's update does (no partial step: n whole page frames).
       const n = Math.round(0.3 / dt);
       let p = 0;

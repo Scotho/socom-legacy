@@ -15,7 +15,7 @@ import { createSession } from '../../../src/modern/session';
 const BASE = 'https://lobby.test';
 const HERE = { host: 'lobby.test', port: 10075 };
 const T = Date.UTC(2026, 10, 15, 2, 30);
-const TAIL = 'To ask about it, contact the staff on the SOCOM II Legacy Discord.';
+const TAIL = 'Any questions or concerns? Open a ticket on the SOCOM II Legacy Discord.';
 /** fetch's credentials mode of the remember service. */
 const REMEMBERED = 'include' as const;
 /** Invented, never a real credential. */
@@ -50,7 +50,7 @@ describe("OPS-A3: the console's sign-in for a banned account", () => {
   it("a sign-in refused -972 says the ban's words, with the date and the public reason", async () => {
     const { s, filed } = adapter({ status: -972, ban: { until: T, reason: 'invented <b>&' } });
     expect(await s.signIn('KILO', PW, true)).toEqual({
-      ok: false, error: `This account is banned until 14 Nov 2026 21:30 (15 Nov 2026 02:30 UTC). ${TAIL}\nReason: invented <b>&`,
+      ok: false, error: `This account is banned until 14 Nov 2026 21:30 (15 Nov 2026 02:30 UTC).\nReason: invented <b>&\n${TAIL}`,
     });
     expect(filed).toEqual([]);
   });

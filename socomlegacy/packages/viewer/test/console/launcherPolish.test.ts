@@ -38,7 +38,8 @@ it('Profile and the header account disclosure offer the same ordered actions, Si
 
 it('the launcher Settings list offers only System Settings and App without individual setting previews', () => {
   const { a, s, ctl } = boot();
-  expect(homeItems('options', s, a).map((x) => x.title)).toEqual(['Game', 'Launcher', 'Theme']);   // LATER 294: Game and Launcher; the theme drop-up stays
+  // LUI-2 (LUI.R7): the column lists the adapter tabs in rail order (the sample keeps its one strip), then the Theme drop-up.
+  expect(homeItems('options', s, a).map((x) => x.title)).toEqual([...a.options.categories().map((c) => c.label), 'Theme']);
   ctl.doAct(homeItems('options', s, a)[0]?.act);
   ctl.render();
   expect(s.screen).toBe('options');

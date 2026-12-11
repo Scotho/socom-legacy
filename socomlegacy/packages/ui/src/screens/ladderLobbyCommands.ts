@@ -4,6 +4,7 @@ import type { UiCommandHandler, UiCommandHost } from '../uiCommands';
 import type { UiVarManager, UiVarValue } from '../uiVars';
 import { VALVE_TYPE, type ValveStore } from '../valves';
 import type { ZAnimUiCommand } from '../zanimRuntime';
+import { drawnGameName } from './briefingRoomCommands';
 import type { ClanRosterMember, LobbyClan } from './createClanCommands';
 import { atoi } from './menuCommands';
 
@@ -218,11 +219,14 @@ function perMille(position: number, total: number): number {
  * column's texture (`null.tif`, `Medal_Blue` ENSIGN .. `Medal_Black` ADMIRAL; research 155 §2.3). The server's
  * `medalOf` (`ladder.ts`) is the same transcription; the rows carry no medal, the client computes it. A position of -1
  * is replaced by my own, `DAT_0044f7f8` (D:L188943-188945): the caller hands it as `myPosition` (ONL-27's review, F2);
- * absent, the position is taken as given.
+ * absent, the position is taken as given. LATER 1782 (r0004; reading, pending review; atlas-s2d's L359): from 12, a
+ * position of 0 -- an unranked member -- is ENSIGN (1) before the top-ten rung (r4 0x00307e80, D4:L209615-209617), where
+ * r0001 gives it 5; the same rule as central's `medalOf`.
  */
 export function ladderMedal(position: number, total: number, myPosition?: number): number {
   if (position === -1 && myPosition !== undefined) position = myPosition;
   if (total < 12) return total > 0 ? 5 : 0;
+  if (position === 0) return 1;                                  // LATER 1782: r0004's unranked member, ENSIGN
   const p = perMille(position, total);
   if (position < 11) return 5;
   return p < 51 ? 4 : p < 301 ? 3 : p < 851 ? 2 : 1;
@@ -425,7 +429,7 @@ const EMPTY_STATE: LadderOnlineState = { connectStatus: 0, lobbyWorldId: 0, game
  * total), the clan's name and "(Leader)" (`%s %s`, S:0x3f4ca0, S:0x3f4ca8), LADDER POSITION, SCORE, TOTAL # OF GAMES,
  * ROUNDS WON, ROUNDS LOST, three blank rows, HOMETOWN, then NOT CURRENTLY LOGGED IN for a state of 0, else ONLINE
  * (`%d min.` of +0x0c), BRIEFING ROOM (MAIN MENU for a world named "Medius...", `strncmp` 6, D:L192027) and GAME (the
- * game's name in a game, "In Lobby" tinted in a room, "Logging In" for 1, "Disconnecting" for 0, a blank otherwise);
+ * game's name in a game, drawn to its "$~" (`drawnGameName`), "In Lobby" tinted in a room, "Logging In" for 1, "Disconnecting" for 0, a blank otherwise);
  * PLAYER_INFO_DESCRIPTION -- DESCRIPTION and the text (D:L192062-192068); PLAYER_INFO_VAR2 -- KILLS .. HEAD SHOTS, a
  * blank row and TOTAL PLAYING TIME (`%d : %.2d` of the seconds' hours and minutes, unsigned, D:L192130).
  */
@@ -445,7 +449,8 @@ export function playerInfoLists(rec: PlayerInfoRecord, position: number, online:
     list1.push(row('ONLINE:', `${d(rec.minutesOnline)} min.`));
     list1.push(row('BRIEFING ROOM:', online.lobbyName.startsWith('Medius') ? 'MAIN MENU' : online.lobbyName));
     const s = online.connectStatus;
-    const game = s === 3 ? str(online.gameName) : s === 2 ? tinted('In Lobby') : str(s === 1 ? 'Logging In' : s === 0 ? 'Disconnecting' : sp);   // D:L192039-192056
+    // D:L192039-192056; the game's name drawn to its "$~" (`GAME_NAME_DRAWN_CUT_READING`: the original's setter cuts the cell at the draw, the port's row carries the cut)
+    const game = s === 3 ? str(drawnGameName(online.gameName)) : s === 2 ? tinted('In Lobby') : str(s === 1 ? 'Logging In' : s === 0 ? 'Disconnecting' : sp);
     list1.push(arr(str('GAME:'), game));
   }
   const secs = rec.secondsPlayed >>> 0;

@@ -204,7 +204,7 @@ describe('LR-17: at 844x390 the lists are drawn (Home\'s and Settings\', so the 
       const want = homeItems(id, ctl.S, ctl.A).map((x) => x.title);
       expect(want.length).toBeGreaterThanOrEqual(3);
       expect(titles()).toEqual(want);
-      if (id === 'options') expect(want.slice(0, 2)).toEqual(['Game', 'Launcher']);
+      if (id === 'options') expect(want.slice(0, 2)).toEqual(['Display', 'Audio']);   // LUI-2 (LUI.R7): the sample tabs, in its one strip
     });
   }
 });

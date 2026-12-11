@@ -4,11 +4,13 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FsAssetSource } from '@s2u/archive/node';
 import type { EffectOp } from '@s2u/scene';
+import { MAX_RENDER_SECONDS_PLACEHOLDER } from '@s2u/sound';
 import { ActionPage, type ActionPageDeps } from '../src/actionPage';
 import { PHASE_REST } from '../src/doors';
 import { invertAffine, mul4, quatOfMatrix } from '../src/doorMath';
 import { GatePage } from '../src/gatePage';
 import { GateSet, leadIns, leverValveWrites } from '../src/gates';
+import { heldSlotNames } from '../src/heldSlots';
 import type { DoorWire } from '../src/net/protocol';
 import { loadSimMap, type SimMap } from '../src/simMap';
 import { WorldState } from '../src/worldState';
@@ -231,6 +233,142 @@ for (const stem of ['MP11', 'MP62']) {
         expect(slid, `${stem} ${l.node} slide`).not.toBeNull();
         expect(slid!).toBeGreaterThan(0.24 + 0.5);
         expect(Math.abs(heard! - slid!), `${stem} ${l.node} the leaf's sound with the slide`).toBeLessThanOrEqual(1 / 60 + 1e-9);
+      }
+    });
+  });
+}
+
+/**
+ * LATER 1382 (DT-T6, MP11 DEATH TRAP's release; simulation track, reading, pending review): `gateopen` and `gateclose` each
+ * start `~FENCE_GATE` (flags 0x82: a new play at the leaf), slide the leaf over 3 s, then stop it (0x102: no new play, the
+ * stop) -- the program's own stop, the disc's bytes pinned above. A `~` loop its program later stops holds a slot in the
+ * world (LATER 2025 (2): `../src/heldSlots` `heldSlotNames`, `FUN_0026e7c0` D:L117649-117695; `../src/worldState`
+ * `slotSound`, `FUN_002659c0` D:L112317-112511: 0x80 starts, 0x100 stops at once), and a hook that lends `soundSlot` hears
+ * start and stop there, never the one-shot `sound` (HELD_SLOT_ONE_SHOT_ADAPTATION is for a hook without one). LATER 1382
+ * filed the loop running to `MAX_RENDER_SECONDS_PLACEHOLDER` (4 s) because the stop was dropped. Here the page's path:
+ * the room's taken pull presented (`ActionPage.event` -> the world's presentation run), the world's hook lending a held
+ * slot; the room's own run of the same pull (`GateSet`) gives the slide's first tick. Expected: the slot starts within a
+ * tick of that first slide tick, stops the slide's 3 s later (within a tick), one start and one stop a pull, the same slot,
+ * no one-shot of the loop, and so no voice left to run to the render cap. Skipped without the disc, the skip said in its name.
+ */
+describe.skipIf(!has('MP11'))(`LATER 1382: Death Trap ~FENCE_GATE held slot starts with the slide and stops 3 s later${has('MP11') ? '' : ' (SOCOM_DISC with RUN/MP11.ZDB absent)'}`, () => {
+  it('each lever, open then shut: the world hook hears the slot start at the slide first tick and stop 3 s later, and no voice runs to the render cap', async () => {
+    const map: SimMap = await loadSimMap(new FsAssetSource(DISC!), 'RUN/MP11.ZDB');
+    expect(map.gates ?? []).toHaveLength(2);
+    const TICK = 1 / 60, CAP_TICKS = Math.round(MAX_RENDER_SECONDS_PLACEHOLDER / TICK);
+    for (const g of map.gates!) {
+      const l = g.levers[0]!;
+      expect(g.seconds).toBe(3);
+      const room = new GateSet([g], null);
+      let k = 0;
+      const slots: { k: number; key: string; verb: 'start' | 'place' | 'stop'; name: string }[] = [];
+      const oneShots: { k: number; name: string }[] = [];
+      const world = new WorldState(map.meta!, map.ground, map.grid, {
+        sound: (name) => oneShots.push({ k, name }),
+        soundSlot: (key, verb, name) => slots.push({ k, key, verb, name }),
+      });
+      world.applyInitial();
+      const page = new ActionPage({ world: () => world, feet: () => null, aim: () => null, net: () => null } as ActionPageDeps);
+      for (const pull of ['open', 'shut']) {
+        // The room: the tick of the leaf's first move after the pull.
+        const before = room.offset(0);
+        expect(room.use(l.action), `${g.node} ${pull}: the room takes the pull`).toBe(true);
+        let slid: number | null = null;
+        for (let t = 1; t <= 600 && room.busy(l.action); t++) {
+          room.step(TICK);
+          if (slid === null && room.offset(0).some((v, i) => v !== before[i])) slid = t;
+        }
+        expect(slid, `${g.node} ${pull}: the room slid the leaf`).not.toBeNull();
+        // The page: the same pull presented, its world stepped well past the slide and the render cap.
+        slots.length = 0; oneShots.length = 0; k = 0;
+        page.event({ type: 'action', action: l.action, by: 2 });
+        for (k = 1; k <= 360; k++) world.step(TICK);
+        const fence = slots.filter((s) => s.name === '~FENCE_GATE' && s.verb !== 'place');
+        expect(fence.map((s) => s.verb), `${g.node} ${pull}: one start and one stop of the held slot`).toEqual(['start', 'stop']);
+        const [start, stop] = fence as [typeof fence[number], typeof fence[number]];
+        expect(stop.key, `${g.node} ${pull}: the stop is the started slot`).toBe(start.key);
+        expect(Math.abs(start.k - slid!), `${g.node} ${pull}: the start (tick ${start.k}) with the slide (tick ${slid})`).toBeLessThanOrEqual(1);
+        expect(Math.abs((stop.k - start.k) * TICK - g.seconds), `${g.node} ${pull}: the stop ${(stop.k - start.k) * TICK} s after the start, the slide being ${g.seconds} s`)
+          .toBeLessThanOrEqual(TICK + 1e-9);
+        // No voice to the render cap: no one-shot of the loop (a one-shot has no stop), and every slot started is stopped
+        // inside the cap.
+        expect(oneShots.map((s) => s.name), `${g.node} ${pull}: only the switch click is a one-shot`).toEqual(['.SWITCH_SMALL']);
+        for (const s of slots.filter((x) => x.verb === 'start')) {
+          const end = slots.find((x) => x.key === s.key && x.verb === 'stop' && x.k >= s.k);
+          expect(end, `${g.node} ${pull}: ${s.name} started at tick ${s.k} is stopped`).toBeDefined();
+          expect(end!.k - s.k, `${g.node} ${pull}: ${s.name} stopped inside the render cap`).toBeLessThan(CAP_TICKS);
+        }
+      }
+    }
+  });
+
+  /**
+   * LATER 1382, what cuts the loop (pinned as it stands, not changed): `destroy_access1` never names `gate_openclose1` or
+   * `gate_move1` (research 174 s5, "destroy_access1/2"), so the access destructible's death taken mid-slide does not cut
+   * the lever's run and the loop stops at the slide's end as before; the round's reset does cut it (`WorldState.reset`
+   * stops every run, `FUN_002b5510` D:L157445-157456) and the loop's voice, released with no 0x200, is dropped at once
+   * (R617 (2), WORLD_RESET_DROPS_SLOTS_ADAPTATION).
+   */
+  it('mid-slide: the access destructible death leaves the stop at the slide end; the round reset stops the loop at once', async () => {
+    const map: SimMap = await loadSimMap(new FsAssetSource(DISC!), 'RUN/MP11.ZDB');
+    const TICK = 1 / 60;
+    for (const cut of ['death', 'reset'] as const) {
+      const l = map.gates![0]!.levers[0]!;
+      let k = 0;
+      const slots: { k: number; key: string; verb: string; name: string }[] = [];
+      const world = new WorldState(map.meta!, map.ground, map.grid, { soundSlot: (key, verb, name) => slots.push({ k, key, verb, name }) });
+      world.applyInitial();
+      const page = new ActionPage({ world: () => world, feet: () => null, aim: () => null, net: () => null } as ActionPageDeps);
+      page.event({ type: 'action', action: l.action, by: 2 });
+      const fence = () => slots.filter((s) => s.name === '~FENCE_GATE' && s.verb !== 'place');
+      for (k = 1; k <= 120 && fence().length === 0; k++) world.step(TICK);
+      expect(fence().map((s) => s.verb), `${cut}: the loop started`).toEqual(['start']);
+      const start = fence()[0]!;
+      for (; k < start.k + 60; k++) world.step(TICK);
+      if (cut === 'death') {
+        const d = world.health.forAction('set_access1')!;
+        expect(world.takeDeath(d.id, true), 'the access destructible death taken mid-slide').toBe(true);
+      } else world.reset();
+      const at = k;
+      for (k += 1; k <= start.k + 360; k++) world.step(TICK);
+      const got = fence();
+      expect(got.map((s) => s.verb), `${cut}: one start and one stop`).toEqual(['start', 'stop']);
+      expect(got[1]!.key).toBe(start.key);
+      if (cut === 'death') expect(Math.abs((got[1]!.k - start.k) * TICK - 3), 'death: the stop at the slide end').toBeLessThanOrEqual(TICK + 1e-9);
+      else expect(got[1]!.k, 'reset: the stop at the reset').toBe(at);
+    }
+  });
+});
+
+/**
+ * LATER 1382 on both lever maps (research 174 s5.1; reading, pending review): the page world's presentation run of a lever
+ * pull holds on the leaf's slide (`../src/gates` `fromToHold`, `FUN_0025f9b0` D:L108905-108918, D:L109030), so it ends
+ * with the room's run of the same pull (`GateSet`, whose host holds its leaf's slide) -- within a tick: the room's slide
+ * ends at its seconds, the source's tick strictly after them. Enowapi's gate sounds (`.WOOD_DR_SLD_OP` / `_CL`) are
+ * one-shots, so no lever program there holds a slot and the held-slot stop above has no MP62 twin; the hold changes no
+ * sound there (its leaf sound comes before the slide, `gateLever` above).
+ */
+for (const stem of ['MP11', 'MP62']) {
+  describe.skipIf(!has(stem))(`LATER 1382: ${stem} page world lever run ends with the room run${has(stem) ? '' : ` (SOCOM_DISC with RUN/${stem}.ZDB absent)`}`, () => {
+    it('each gate first lever: busy on the page world while the room is, free within a tick of it; the held-slot loops listed', async () => {
+      const map: SimMap = await loadSimMap(new FsAssetSource(DISC!), `RUN/${stem}.ZDB`);
+      const TICK = 1 / 60;
+      const loops = [...new Set(map.gates!.flatMap((g) => g.levers.flatMap((l) => [...heldSlotNames(l.program)])))].sort();
+      expect(loops, `${stem}: the held-slot loops of its lever programs`).toEqual(stem === 'MP11' ? ['~FENCE_GATE'] : []);
+      for (const g of map.gates!) {
+        const l = g.levers[0]!;
+        const room = new GateSet([g], null);
+        expect(room.use(l.action)).toBe(true);
+        let roomEnd = -1;
+        for (let t = 1; t <= 600; t++) { room.step(TICK); if (!room.busy(l.action)) { roomEnd = t; break; } }
+        const world = new WorldState(map.meta!, map.ground, map.grid, {});
+        world.applyInitial();
+        expect(world.executeAction(map.meta!.actions[l.action]!.valve, false, true)).toBe(true);
+        let worldEnd = -1;
+        for (let t = 1; t <= 600; t++) { world.step(TICK); if (world.actionRefusal(l.action) === null) { worldEnd = t; break; } }
+        expect(roomEnd, `${stem} ${l.node}: the room run ended`).toBeGreaterThan(0);
+        expect(worldEnd * TICK, `${stem} ${l.node}: the page world run held through the ${g.seconds} s slide`).toBeGreaterThan(g.seconds);
+        expect(Math.abs(worldEnd - roomEnd), `${stem} ${l.node}: page world end tick ${worldEnd}, room end tick ${roomEnd}`).toBeLessThanOrEqual(1);
       }
     });
   });

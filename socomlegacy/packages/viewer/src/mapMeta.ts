@@ -1,5 +1,5 @@
 import { parseRdr, rdrGet, Zar, zdbMember, type RdrNode, type ZdbEntry } from '@s2u/archive';
-import { decodeEffectProgram, flattenScene, missionNameOf, NODE_ROOT, parseAnimSets, type EffectProgram, type SceneNode, type ZAnimArchive, type ZAnimNodeRef } from '@s2u/scene';
+import { decodeEffectProgram, flattenScene, missionNameOf, MOTION, NODE_ROOT, parseAnimSets, type EffectProgram, type SceneNode, type ZAnimArchive, type ZAnimNodeRef } from '@s2u/scene';
 import { readMapActions, type MapAction } from './mapActions';
 import { sceneOf, type SceneMeta } from './sceneHealth';
 import type { ScriptSequence, ScriptStep } from '@s2u/creator-contracts';
@@ -12,9 +12,13 @@ export { actionAtPick } from './mapActions';
  * for the page (`./loadMap`) and the room (`./simMap`), of what the world's mutable state is built on --
  *
  * - its actions (`./mapActions`: every `actions.rdr` record on its placed node, typed, the loader's defaults applied);
- * - every placed node's **instance id**: its index in `flattenScene(models, 'worldmodel')`, the engine's render walk.
- *   This is a protocol id, a port rule (ruling PF.R15), not a reading of the game: the original addresses nodes by
- *   pointer. It is deterministic from the archive; reordering it is a protocol bump;
+ * - every placed node's **instance id**: its index in `flattenScene(models, 'worldmodel')`, the engine's render walk,
+ *   then (LATER 1805) the library parts' -- every node of the joined graph's walk (`hullModels`: the asset libraries'
+ *   models joined by name, as the original copies a resolved library model into its world, `FUN_00317d90`) whose path
+ *   the own walk does not hold, APPENDED in the joined walk's order from `libraryFrom` on. This is a protocol id, a port
+ *   rule (ruling PF.R15; the append is the owner's ruling, 2026-11-29T23:45:06Z, "Append + bump to 20", pilot
+ *   FROM-CONTROLLER-Q-to-2026-11-29.md:2244), not a reading of the game: the original addresses nodes by pointer. It is
+ *   deterministic from the archive; reordering it is a protocol bump (protocol 20: the append);
  * - the zAnim node references' **initial state** (`MZANIM.ZAR`, `@s2u/scene` `nodeRefInit`): the nodes the animation
  *   sets deactivate at initialisation (bit 31) and what each saves for the round's reset (research 171 s4) -- MAP-02
  *   applies them; nothing is mutable here.
@@ -22,7 +26,7 @@ export { actionAtPick } from './mapActions';
 
 /** One node `flattenScene` emits under the world model. */
 export interface MapInstance {
-  /** Its index in `flattenScene(models, 'worldmodel')` order (PF.R15). */
+  /** Its index in `flattenScene(models, 'worldmodel')` order (PF.R15), a library part's past `MapMeta.libraryFrom` (LATER 1805). */
   id: number;
   path: string;
   /** The node's name (`destroyed`). */
@@ -45,6 +49,14 @@ export interface MapInitial {
   saveActive: boolean;
   /** Bits 26 or 27: its translation or its rotation is saved (`ZAnimNodeRef.init` keeps them apart). */
   saveTransform: boolean;
+  /**
+   * CMD26-MOTION (the review's C3): bit 26 alone, its translation saved (`FUN_0026b5e0` D:L115768-115778 sets the saved
+   * record's flag 8, which `FUN_0026b430` D:L115708-115714 restores through `FUN_003157d0`). Absent (an initial built by
+   * hand), `saveTransform` stands for both.
+   */
+  saveTranslation?: boolean;
+  /** CMD26-MOTION: bit 27 alone, its rotation saved (flag 0x10, D:L115779-115797; restored D:L115715-115721, `FUN_00315820`). */
+  saveRotation?: boolean;
   /** Bit 29: its parent is saved. */
   saveParent: boolean;
 }
@@ -76,8 +88,14 @@ export interface MapMeta {
   forgeMapSequences?: ScriptSequence[];
   /** Every placed record, typed: `typeCode` 8 for a type-less one. */
   actions: MapAction[];
-  /** `flattenScene` order; `id` is the index. */
+  /** `flattenScene` order; `id` is the index. The own graph's first, then the library parts' (`libraryFrom`). */
   instances: MapInstance[];
+  /**
+   * LATER 1805 (PF.R15, the owner's append): the first library part's id -- the own graph's walk's length; every instance
+   * from it on is a node of a library model the joined graph places (`readMapMeta`'s `joined`). Absent (a map built by
+   * hand, a read without the join): every instance is the own graph's, `instances.length`.
+   */
+  libraryFrom?: number;
   /** A path's first instance (a path repeats where a parent holds two children of one name). */
   instanceByPath: Map<string, number>;
   /** The paths zAnim deactivates at initialisation (node-ref bit 31), with their save bits: MAP-02 applies them. */
@@ -119,9 +137,15 @@ export interface MapMeta {
    * puts it in the world, and how the scroll's axis turns with it (`FUN_00310980`, D:L109635-109641). Absent where no
    * program has either. LATER 951 (research 436): `translated`, every placement of a node a program's
    * `OBJECT_TRANSLATE_STATE` holds at the camera (+6, its reference +7 `camera`) -- the skies -- framed too; the loader draws its world chunks
-   * apart (`LoadedMesh.movePath`) so `WorldView.moveNode` can carry them.
+   * apart (`LoadedMesh.movePath`) so `WorldView.moveNode` can carry them. LATER 1903: the joined walk's, the own entries
+   * first and as without the join, then the library parts' (past `libraryFrom`): M71's and M72's tank treads scrolled
+   * (their prop draws take the offset, `./world`), MP53's and MP72's skies' library roots translated, the pavehawk's `rot`.
    */
-  motion?: { scrolled: string[]; translated?: string[]; frames: Map<string, { own: readonly number[]; world: readonly number[] }> };
+  motion?: {
+    scrolled: string[]; translated?: string[]; frames: Map<string, { own: readonly number[]; world: readonly number[] }>;
+    /** STEP 1b (LATER 1954): every path a launch-free command-21 spin names -- its world chunks kept apart and movable (`./loadMap` `movePath`). */
+    spun?: string[];
+  };
 }
 
 /** Whether `path` is `root` or lies under it: a child after `/`, the realised prototype after `=`. The one subtree test. */
@@ -193,7 +217,7 @@ export const AUTOSTART_INITIAL_READING = { startsWithSet: (flags: number): boole
  * and `radio_call` on (neither saved). The room runs no autostart program (its world leaves `runAutostartPrograms`
  * unset). The page runs them after this opening (`WorldState.startAutostarts`, AS-1): the waits, loops, sounds and
  * calls. An opening VALVE op's value is not kept (the reset's own clear to 0 is what the disc's opening valve ops set).
- * `OBJECT_MOTION_SI_SCRIPT` moves nothing (`./worldState` `SI_SCRIPT_MOTION_PLACEHOLDER`) [reading: the
+ * `OBJECT_MOTION_SI_SCRIPT` flies its node from its script (`./worldState` `SI_SCRIPT_MOTION_PLACEHOLDER`) [reading: the
  * restore-then-start order is read, not watched; so is the runtime test `FUN_0026c600` makes (byte +5 bit 3 of the
  * animation) being `Anim_Params` flags bit 11 (research 106) -- a reading, not a trace; one look at a Desert Glory bottle
  * and Sandstorm's (MP73) radio in round 2 settles it].
@@ -228,9 +252,12 @@ const isInit = (r: ZAnimNodeRef): boolean =>
 
 /**
  * Reads a map's metadata. `models` is the archive's scene graph (the caller has it); `anims` its `MZANIM.ZAR`, read
- * here when not given. Never throws: what does not read is a diagnostic.
+ * here when not given. `joined` (LATER 1805): the graph with its asset libraries joined (`hullModels`) -- its nodes the
+ * own walk does not hold are appended as instances past `libraryFrom`, so a reference, a program and the world's state
+ * reach a library model's node as the original's do (`LIBRARY_REGISTRY_READING`); every own id, own path's opening and
+ * own destructible is as without it. Without it, the own graph's alone. Never throws: what does not read is a diagnostic.
  */
-export function readMapMeta(bytes: Uint8Array, toc: ZdbEntry[], stem: string, models: SceneNode[], anims?: ZAnimArchive): MapMeta {
+export function readMapMeta(bytes: Uint8Array, toc: ZdbEntry[], stem: string, models: SceneNode[], anims?: ZAnimArchive, joined?: SceneNode[]): MapMeta {
   const diagnostics: string[] = [];
   const { actions, diagnostics: actionLines } = readMapActions(bytes, toc, stem, models);
   diagnostics.push(...actionLines);
@@ -240,6 +267,16 @@ export function readMapMeta(bytes: Uint8Array, toc: ZdbEntry[], stem: string, mo
     flat = flattenScene(models, 'worldmodel');
   } catch (e) {
     diagnostics.push(`meta: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const libraryFrom = flat.length;
+  // LATER 1805: the library parts, appended in the joined walk's order (own ids unchanged; PF.R15, the owner's append).
+  if (joined && joined !== models) {
+    try {
+      const ownPaths = new Set(flat.map((f) => f.path));
+      flat = [...flat, ...flattenScene(joined, 'worldmodel').filter((f) => !ownPaths.has(f.path))];
+    } catch (e) {
+      diagnostics.push(`meta: joined: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
   const instances = flat.map((f, id): MapInstance => ({ id, path: f.path, node: f.node.name, modelName: f.modelName, root: rootOf(f.path) }));
   const instanceByPath = new Map<string, number>();
@@ -273,6 +310,9 @@ export function readMapMeta(bytes: Uint8Array, toc: ZdbEntry[], stem: string, mo
     byPath.set(path, {
       path, deactivate: (was?.deactivate ?? false) || r.init.deactivate, saveActive: (was?.saveActive ?? false) || r.init.saveActive,
       saveTransform: (was?.saveTransform ?? false) || saveTransform, saveParent: (was?.saveParent ?? false) || r.init.saveParent,
+      ...(saveTransform || was?.saveTransform ? {
+        saveTranslation: (was?.saveTranslation ?? false) || r.init.saveTranslation, saveRotation: (was?.saveRotation ?? false) || r.init.saveRotation,
+      } : {}),
     });
   };
   for (const anim of archive?.sets.flatMap((s) => s.anims) ?? []) {
@@ -323,7 +363,7 @@ export function readMapMeta(bytes: Uint8Array, toc: ZdbEntry[], stem: string, mo
         autostart.push({ path, on });
         const was = byPath.get(path);
         if (on && !was?.deactivate) continue;                      // on, and nothing turned it off: nothing to say
-        byPath.set(path, { path, deactivate: !on, saveActive: was?.saveActive ?? false, saveTransform: was?.saveTransform ?? false, saveParent: was?.saveParent ?? false });
+        byPath.set(path, { ...was, path, deactivate: !on, saveActive: was?.saveActive ?? false, saveTransform: was?.saveTransform ?? false, saveParent: was?.saveParent ?? false });
       }
     }
     if (missing.length === 0) continue;
@@ -334,14 +374,14 @@ export function readMapMeta(bytes: Uint8Array, toc: ZdbEntry[], stem: string, mo
   const initial = [...byPath.values()].sort((a, b) => instanceByPath.get(a.path)! - instanceByPath.get(b.path)!);
   // MAP-06: the destructibles on their placements, and the programs their deaths and the actions run. R4B-05: with the
   // mission's name, r0004's shield edits (`./sceneHealth` `R0004_SHIELD_EDITS`).
-  const scene = archive ? sceneOf({ instances }, archive, missionNameOf(stem)) : undefined;
+  const scene = archive ? ownFirst(sceneOf({ instances }, archive, missionNameOf(stem)), libraryFrom) : undefined;
   // SUP-03: a damage block whose root is placed nowhere (Vigilance's access6, plankaccess1..3) is stored, never a target.
   for (const name of scene?.unplaced ?? []) diagnostics.push(`meta: zAnim ${name}: a destructible whose root is not placed: no target`);
   // Research 386 §3.2: where the programs' FIRE_WEAPON rounds start -- each placement of a node one names (DF-5: the
   // program's own root for a round at -7, `fireNodeNames`).
   const fired = new Set<string>();
   // LATER 782: the names the shore's motions scroll, and measure or move (`MapMeta.motion`).
-  const scrolledNames = new Set<string>(), framedNames = new Set<string>(), translatedNames = new Set<string>();
+  const scrolledNames = new Set<string>(), framedNames = new Set<string>(), translatedNames = new Set<string>(), spunNames = new Set<string>();
   for (const anim of archive?.sets.flatMap((s) => s.anims) ?? []) {
     let program: EffectProgram;
     try { program = decodeEffectProgram(anim); } catch { continue; }
@@ -358,6 +398,17 @@ export function readMapMeta(bytes: Uint8Array, toc: ZdbEntry[], stem: string, mo
       } else if (op.op === 'fromTo' && runsProfileStroke(op)) {
         const moved = named(op.node);
         if (moved) framedNames.add(moved);
+      } else if (op.op === 'motion' && (op.motion.flags & MOTION.ANGULAR) !== 0
+        && (op.motion.flags & (MOTION.FIXED_LAUNCH | MOTION.RANDOM_LAUNCH | MOTION.CALLER_VELOCITY)) === 0) {
+        // R364 (`./worldState` `OBJECT_MOTION_SPIN_READING`): a spun node (command 21, flag 0x100, no launch) -- its frame
+        // is the rest the turn is about; `camera_effects` is the camera's (`./cameraEffects`).
+        const moved = named(op.motion.node);
+        // `swingplate`: `./cranes` `CRANE_SWING_NODE_READING` (a literal: cranes imports this module).
+        if (moved && moved !== 'camera_effects' && moved !== 'swingplate') { framedNames.add(moved); spunNames.add(moved); }
+      } else if (op.op === 'siScript') {
+        // CMD26-MOTION (`./worldState` `SI_SCRIPT_MOTION_PLACEHOLDER`): each sub-record's node, whose own translation and
+        // rotation the script writes -- its frames carry the move to the drawing (`WorldHooks.translate`).
+        for (const sub of op.subs) { const moved = named(sub.node); if (moved) framedNames.add(moved); }
       } else if (op.op === 'translate' && op.ref > 0 && program.nodes[op.ref]?.toLowerCase() === 'camera') {
         // LATER 951: `FUN_00263890`'s target (+6), held at the camera (`./worldState` `holdsAtCamera`).
         const moved = named(op.node);
@@ -367,18 +418,37 @@ export function readMapMeta(bytes: Uint8Array, toc: ZdbEntry[], stem: string, mo
   }
   const fireNodes = new Map<string, readonly number[]>();
   for (const f of flat) if (fired.has(f.node.name.toLowerCase()) && !fireNodes.has(f.path)) fireNodes.set(f.path, Array.from(f.world));
-  const scrolled: string[] = [], translated: string[] = [];
+  const scrolled: string[] = [], translated: string[] = [], spun: string[] = [];
   const frames = new Map<string, { own: readonly number[]; world: readonly number[] }>();
+  // LATER 1903 (research 436 s4; reading, pending review): over the joined walk, own entries first and as before, then the
+  // library parts' -- a program's motion command finds its node by name over the live world the library models are copied
+  // into (r0004 `FUN_00261b20` D4:L116121-116123, `FUN_00264400` D4:L117724-117725 through `CZAnim::GetNode` `FUN_002703f0`,
+  // the references resolved at the start by `FUN_00270120` D4:L124718-124729; `FUN_002703f0` finds a name beneath the root
+  // D4:L124815, else over the world D4:L124833; `FUN_00335330` copies the model and names the copy): M71's and M72's tank
+  // treads, MP53's and MP72's skies' library roots, the pavehawk's `rot`, M62's library `ah6` (no draw: held out).
   for (const f of flat) {
     const name = f.node.name.toLowerCase();
     if (scrolledNames.has(name) && !scrolled.includes(f.path)) scrolled.push(f.path);
     if (translatedNames.has(name) && !translated.includes(f.path)) translated.push(f.path);
     if (framedNames.has(name) && !frames.has(f.path)) frames.set(f.path, { own: Array.from(f.node.matrix), world: Array.from(f.world) });
+    if (spunNames.has(name) && !spun.includes(f.path)) spun.push(f.path);
   }
   return {
-    stem, actions, instances, instanceByPath, initial, diagnostics, ...(scene ? { scene } : {}), ...(autostart.length ? { autostart } : {}),
-    ...(fireNodes.size ? { fireNodes } : {}), ...(worlds.size ? { worlds } : {}), ...(scrolled.length || frames.size ? { motion: { scrolled, ...(translated.length ? { translated } : {}), frames } } : {}),
+    stem, actions, instances, instanceByPath, libraryFrom, initial, diagnostics, ...(scene ? { scene } : {}), ...(autostart.length ? { autostart } : {}),
+    ...(fireNodes.size ? { fireNodes } : {}), ...(worlds.size ? { worlds } : {}), ...(scrolled.length || frames.size ? { motion: { scrolled, ...(translated.length ? { translated } : {}), frames, ...(spun.length ? { spun } : {}) } } : {}),
   };
+}
+
+/**
+ * LATER 1805 (PF.R15: a destructible's id is its index in `destructiblesOf` order, a protocol id): the destructibles placed
+ * on an own instance first, in their order -- each keeps the id it has without the join -- then any placed on a library
+ * part (`instance >= libraryFrom`), renumbered after them.
+ */
+function ownFirst(scene: SceneMeta, libraryFrom: number): SceneMeta {
+  const own = scene.destructibles.filter((d) => d.instance < libraryFrom);
+  if (own.length === scene.destructibles.length) return scene;
+  const library = scene.destructibles.filter((d) => d.instance >= libraryFrom);
+  return { ...scene, destructibles: [...own, ...library].map((d, id) => (d.id === id ? d : { ...d, id })) };
 }
 
 /**

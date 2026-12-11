@@ -14,6 +14,8 @@ import {
   BACKLOG_BOUND_PLACEHOLDER, CATCHUP_WINDOW_TICKS_PLACEHOLDER, CREDIT_MAX, FIRE_ARRIVAL_JITTER_TICKS, Room, TRADE_ARRIVAL_JITTER_MS_ADAPTATION, TRADE_WINDOW_CAP_MS_ADAPTATION,
   rewindCapMs, tradeExpiryTicks, tradeWindowTicks, type Conn,
 } from '../src/room';
+import { lookAllowance, lookScaleOf, LOOK_SLACK_TICKS_PLACEHOLDER, OPEN_LOOK_CONTEXT } from '../../viewer/src/net/lookGate';
+import { originalSeating } from './helpers/originalSeating';
 
 /**
  * NCW-5 (the netcode wave, `docs/plans/2026-11-05-netcode-wave.md` sections 2, 4 and 6): the two largest refusals of the
@@ -70,12 +72,15 @@ interface Decision { seq: number; at: number; roomSeq: number; out: string; hp: 
  * `n` players on the flat floor on an injected clock (one tick a step) and a seeded draw, player 1's kit staged as the
  * M4A1 and the DE .50 (`roomRifleJitterBloom.test.ts`'s `seat`), placed at `at`. Observed: every fire decision of player
  * 1 (`decide`), every stretch of its commands the room dropped (`dropStretch`: a backlog, an intake cut), and each kill.
+ * Seated 1 (T), 2 (S), 3 (S) -- the original's join rule, forced (`originalSeating`): the port's own tie would seat the
+ * third a Terrorist (JOIN_TIE_SIDE_ADAPTATION, `placeJoiner`), the shooter's teammate, and `tradeRun`'s killer is player 3.
  */
 function room3(at: readonly V3[], rules: 'respawn' | 'classic' = 'respawn') {
   let now = 0, s = 1;
   const room = new Room(flatMap(), null, { now: () => now, random: () => { s = (s * 16807) % 2147483647; return s / 2147483647; }, launchCountdownS: 0, rules }, null, null);
   const clients = new Map<number, Client>();
-  at.forEach((_, i) => { const c = new Client(); clients.set(i + 1, c); room.hello(i + 1, c, { type: 'hello', version: PROTOCOL_VERSION, name: '', map: 'MP99' }, `10.0.0.${i + 1}`); });
+  const sides = originalSeating(at.length);                     // the original's join rule, forced (JOIN_TIE_SIDE_ADAPTATION)
+  at.forEach((_, i) => { const c = new Client(); clients.set(i + 1, c); room.hello(i + 1, c, { type: 'hello', version: PROTOCOL_VERSION, name: '', map: 'MP99' }, `10.0.0.${i + 1}`, { side: sides[i] }); });
   room.step();
   // Codex's P1 on PR #698: a classic room waits for both sides, then starts its round (every seat spawned at a start);
   // staged after it, so the round's spawn does not undo the kit and the places below.
@@ -160,6 +165,11 @@ function burst(opts: {
    */
   turnDeg?: number;
   /**
+   * LATER 1650: a crafted snap -- the page's look jumps this many degrees of yaw once, on its first command after the
+   * room's kill, and each round after it is claimed from that look (as `turnDeg`'s, from its own command's camera).
+   */
+  snapAfterDeathDeg?: number;
+  /**
    * F1 (c): each round claimed off its cone's centre -- `perturb` of the look in the page kit's cone before the round's
    * bloom, its draw this fixed value (`signedSquare` of it on both axes) -- the round's line down the claimed aim.
    */
@@ -183,6 +193,7 @@ function burst(opts: {
   const sent: { seq: number; round: number; sentTick: number }[] = [];
   let nextFire = Infinity, base: { eye: V3; look: V3; from: V3 } | null = null, heardDeath = Infinity;
   let baseFrame: Parameters<typeof cameraLook>[0] | null = null;
+  let snapped = false, snapTick = Infinity;
   if (opts.selfDeathAfterRound !== undefined) {
     const Rw = room as unknown as { watchCut: (pp: unknown) => void; kill: (...a: unknown[]) => void };
     const watchCut = Rw.watchCut.bind(room);
@@ -204,6 +215,7 @@ function burst(opts: {
       if (f) { const c = cameraLook(f); base = { eye: c.eye, look: c.look, from: [f.feet[0], f.feet[1] + EYE_HEIGHT, f.feet[2]] }; baseFrame = f; }
     }
     if (opts.turnDeg && t >= opts.warm) look = { ...look, yaw: look.yaw + opts.turnDeg };
+    if (opts.snapAfterDeathDeg && !snapped && h.kills.some((x) => x.victim === 1)) { look = { ...look, yaw: look.yaw + opts.snapAfterDeathDeg }; snapped = true; snapTick = t; }
     // The page hears its own death on the downlink (`downMs` after the room's tick that sent it).
     if (heardDeath === Infinity) {
       const k = h.kills.find((x) => x.victim === 1);
@@ -221,7 +233,7 @@ function burst(opts: {
       const cone = opts.offCentre !== undefined ? kit.cone(0, 1) : { offsetX: 0, offsetY: 0, radius: 0 };
       kit.round(0, 'stand');
       const { from } = base;
-      const own = opts.turnDeg && baseFrame ? cameraLook({ ...baseFrame, yaw: look.yaw, pitch: look.pitch }) : null;
+      const own = (opts.turnDeg || opts.snapAfterDeathDeg) && baseFrame ? cameraLook({ ...baseFrame, yaw: look.yaw, pitch: look.pitch }) : null;
       const eye = own?.eye ?? base.eye, l = own?.look ?? base.look;
       const aim = opts.offCentre !== undefined ? unitV(perturb(l, cone, () => opts.offCentre!)) : l;
       const point = [eye[0] + aim[0] * 200, eye[1] + aim[1] * 200, eye[2] + aim[2] * 200];
@@ -244,7 +256,7 @@ function burst(opts: {
   const tally: Record<string, number> = {};
   for (const r of rows) tally[r.out] = (tally[r.out] ?? 0) + 1;
   const signals = (p as unknown as { signals: { refused: Record<string, number>; staleFires: number; trade?: { decided: number; refused: number }; rewind?: Record<string, number> } }).signals;
-  return { h, rows, tally, refused: { ...signals.refused }, staleFires: signals.staleFires, heardDeath, trade: signals.trade ? { ...signals.trade } : null, rewind: { ...signals.rewind } };
+  return { h, rows, tally, refused: { ...signals.refused }, staleFires: signals.staleFires, heardDeath, snapTick, trade: signals.trade ? { ...signals.trade } : null, rewind: { ...signals.rewind } };
 }
 
 /** A small table, printed: one line a row. */
@@ -346,7 +358,7 @@ describe('NCW-5: fire: stale needs the late line held past the slack window (the
  * until player 1 is dead.
  */
 function tradeRun(start: number, opt: {
-  rttMs?: number; aimAt?: V3; downMs?: number; lateMs?: number; rounds?: number; at2?: V3; warm?: number; turnDeg?: number; offCentre?: number;
+  rttMs?: number; aimAt?: V3; downMs?: number; lateMs?: number; rounds?: number; at2?: V3; warm?: number; turnDeg?: number; offCentre?: number; snapAfterDeathDeg?: number;
   rules?: 'respawn' | 'classic';
   /** Run before each room step after the killer's own (a staged state for the review's F4). */
   extra?: (t: number, h: ReturnType<typeof room3>) => void;
@@ -379,7 +391,7 @@ function tradeRun(start: number, opt: {
   const got = burst({
     at: [[0, 0, 0], opt.at2 ?? [100, 0, 600], [0, 0, 100]], aimAt: opt.aimAt ?? [100, 12, 300], lateness: () => late, downMs: opt.downMs ?? late,
     warm: opt.warm ?? 360, rounds: opt.rounds ?? 30, ticks: 360 + 300, others: (t, h) => { others(t, h); opt.extra?.(t, h); },
-    ...(opt.rttMs !== undefined ? { rttMs: opt.rttMs } : {}), ...(opt.turnDeg !== undefined ? { turnDeg: opt.turnDeg } : {}),
+    ...(opt.rttMs !== undefined ? { rttMs: opt.rttMs } : {}), ...(opt.turnDeg !== undefined ? { turnDeg: opt.turnDeg } : {}), ...(opt.snapAfterDeathDeg !== undefined ? { snapAfterDeathDeg: opt.snapAfterDeathDeg } : {}),
     ...(opt.offCentre !== undefined ? { offCentre: opt.offCentre } : {}), ...(opt.rules !== undefined ? { rules: opt.rules } : {}),
   });
   const k = got.h.kills.find((x) => x.victim === 1);
@@ -676,15 +688,18 @@ describe("NCW-2 B-trade, the review's fold", () => {
   });
 
   it("the re-check's fold: a traded round refused at the cone is logged and recorded under the tally's own key (`fire: trade: cone: *`)", () => {
-    const got = tradeRun(380, { rttMs: 300, turnDeg: 0.5 });
+    // LATER 1650: was a shooter turning 0.5 a tick, refused on the death frame's look; that trade is decided now (its own
+    // command's gated look), so the cone refusal this pins is driven by a crafted 90 degree snap past the law's reach.
+    const got = tradeRun(380, { rttMs: 300, snapAfterDeathDeg: 90 });
     const lines = (got.got.h.room.takeRefusals()?.lines ?? []).filter((l) => l.seat === 1);
     const tallied = Object.keys(got.got.refused).filter((k) => k.includes('cone: '));
     console.log(`NCW-2 re-check fold: lines ${JSON.stringify(lines.map((l) => l.why))}; tally ${JSON.stringify(got.got.refused)}`);
-    expect(tallied).toEqual(['fire: trade: cone: cone']);
-    // Two since NCW-2 B-bound: the round 14 past is inside the 18-command window now, and the frozen frame's look is 7
-    // degrees behind the page's (F1's known cost), so it too is refused at the cone -- under the trade's own word.
-    expect(lines.map((l) => l.why)).toEqual(['fire: trade: cone: cone', 'fire: trade: cone: cone']);
-    expect(lines.length).toBe(got.got.refused['fire: trade: cone: cone']);
+    // LATER 1650: was ['fire: trade: cone: cone'] and two lines (the turning shooter's rounds at 8 and 14 past, the frozen
+    // frame's look behind the page's). The snap's round is refused at the eye (its claimed eye off the gated look's camera)
+    // -- the cone's own check, under the trade's own word: the key this pins, whichever of the cone's checks bites.
+    expect(tallied).toEqual(['fire: trade: cone: eye']);
+    expect(lines.map((l) => l.why)).toEqual(['fire: trade: cone: eye']);
+    expect(lines.length).toBe(got.got.refused['fire: trade: cone: eye']);
   });
 
   it('F1 (c): a turning shooter and an automatic one off the cone\'s centre -- what the trade decides and refuses, by reason (pinned)', () => {
@@ -800,13 +815,15 @@ describe("NCW-2 B-trade, the review's fold", () => {
  */
 const PINNED_F1C: Record<string, string[]> = {
   still: ['2:decided', '8:decided', '14:decided'],
-  'turn 0.25/tick': ['2:decided', '8:decided', '14:fire: trade: cone: cone'],
-  'turn 0.5/tick': ['2:decided', '8:fire: trade: cone: cone', '14:fire: trade: cone: cone'],
+  // LATER 1650: was '14:fire: trade: cone: cone' (0.25) and '8:' / '14:fire: trade: cone: cone' (0.5) -- judged on the
+  // death frame's look; now each on its own command's gated look (`tradeLookStep`), the turn inside the law: decided.
+  'turn 0.25/tick': ['2:decided', '8:decided', '14:decided'],
+  'turn 0.5/tick': ['2:decided', '8:decided', '14:decided'],
   'off centre 0.95': ['2:decided', '8:decided', '14:decided'],
   'off centre 0.95, rounds from 388': ['0:decided', '6:decided', '12:decided', '18:fire: not alive'],
   'off centre 0.999': ['2:decided', '8:decided', '14:decided'],
   'off centre 0.999, rounds from 388': ['0:decided', '6:decided', '12:decided', '18:fire: not alive'],
-  'turn 0.5/tick, off centre 0.95': ['2:decided', '8:decided', '14:fire: trade: cone: cone'],
+  'turn 0.5/tick, off centre 0.95': ['2:decided', '8:decided', '14:decided'],   // LATER 1650: was '14:fire: trade: cone: cone'
 };
 
 /**
@@ -963,5 +980,115 @@ describe("NCW-2 B-trade, Codex's review of PR #698", () => {
     }
     expect(runs.some((r) => r.elapsed === bound), 'a round just inside').toBe(true);
     expect(runs.some((r) => r.elapsed === bound + 1), 'a round just outside').toBe(true);
+  });
+});
+
+/**
+ * LATER 1650 TRADED-ROUND-CONE (simulation track; reading, pending review; research 193 s12.11). In the original the
+ * SHOOTER'S console decides the hit and sends `Hit` (`FUN_005a1ff0` -> `FUN_002bbda0`, D:L459658); the receiving console
+ * applies it reading no alive bit of the attacker (`FUN_002bbbd0` passes the attacker as `FUN_005a1b80`'s `param_6`,
+ * tested only for non-null at D:L459519; its four `+0xe1` reads are the victim's). So a traded round is aimed by the look
+ * the shooter's own console had when it fired -- it does not know it died -- stepped by its own look law. The room's
+ * adaptation (there is no server in the original, research 91): inside the trade window the dead body's commands still
+ * step the LOOK through the seat's own `LookGate` (look only: no mover, no stick, no hold), and a traded round is judged on
+ * the last alive frame with its own command's gated look. The cone is NOT loosened: a snap past the law is clamped as a
+ * living one's is, and the round claimed from it refused there.
+ */
+describe('LATER 1650: a traded round is judged on its own command\'s gated look, not the death frame\'s', () => {
+  it('RED (1): an honest trade, the page turning 0.25 and 0.5 degrees a tick through the window: every round inside it decided, none refused at the cone', () => {
+    for (const turnDeg of [0.25, 0.5]) {
+      const got = tradeRun(380, { rttMs: 300, turnDeg });
+      const w = tradeWindowTicks(300), k = got.k!;
+      const inWindow = got.got.rows.filter((r) => r.seq >= k.victimSeq && r.seq - k.victimSeq < w);
+      expect(inWindow.length, `turn ${turnDeg}: rounds in the window`).toBeGreaterThan(0);
+      expect(inWindow.map((r) => `${r.seq - k.victimSeq}:${r.out}`), `turn ${turnDeg}`).toEqual(inWindow.map((r) => `${r.seq - k.victimSeq}:decided`));
+      expect(got.got.trade, `turn ${turnDeg}: the seat's trade count`).toEqual({ decided: inWindow.length, refused: 0 });
+      expect(Object.keys(got.got.refused).filter((key) => key.startsWith('fire: trade: ')), `turn ${turnDeg}`).toEqual([]);
+    }
+  });
+
+  it("(2) the cone not loosened: a crafted 90 degree snap after the death -- its rounds refused at the cone while the law's reach is short of it", () => {
+    // The page runs ahead of the room by its line: the rounds it sent before the room's kill carry the old look and are
+    // decided; the snap takes effect on the page's command at `snapTick`, and the rounds from it are the crafted ones.
+    // The gated look moves toward the snap only as fast as the law lets a living look (its first command the per-tick reach
+    // and the bank, then the per-tick reach): 90 degrees stay out of reach through the window, so each such round is refused.
+    const got = tradeRun(380, { rttMs: 300, snapAfterDeathDeg: 90 });
+    const w = tradeWindowTicks(300), k = got.k!;
+    const after = got.got.rows.filter((r) => r.sentTick >= got.got.snapTick && r.seq - k.victimSeq < w);
+    expect(after.length, 'rounds after the snap, inside the window').toBeGreaterThan(0);
+    for (const r of after) expect(r.out, `round ${r.round} (${r.seq - k.victimSeq} past)`).toMatch(/^fire: trade: cone: /);
+    // The review's 4: per step, the dead body's look moves exactly as the living law lets a look move -- the snap's first
+    // command its per-command reach and the bank (at most LOOK_SLACK_TICKS_PLACEHOLDER commands' worth), each after it the
+    // per-command reach (`lookAllowance`, the living gate's own) while the snap is still out of reach. A loosened clamp reds.
+    const pl = got.got.h.room.player(1)!;
+    const looks = [...(pl as unknown as { tradeLook: Map<number, { yaw: number }> }).tradeLook.entries()].sort((a, b) => a[0] - b[0]);
+    const ctx = pl.sim.lookContext?.(pl.sim.weapon) ?? OPEN_LOOK_CONTEXT;
+    const reach = lookAllowance(lookScaleOf(0, ctx), ctx).yaw;
+    const death = pl.cone.frame(k.victimSeq)!.yaw, target = death + 90;
+    const steps = looks.map(([, l], i) => l.yaw - (i === 0 ? death : looks[i - 1]![1].yaw)).filter((d) => Math.abs(d) > 1e-9);
+    expect(steps.length, 'the look moved toward the snap').toBeGreaterThan(2);
+    expect(steps[0]!, 'the first step: the reach and at most the bank').toBeLessThanOrEqual(reach * (1 + LOOK_SLACK_TICKS_PLACEHOLDER) + 1e-6);
+    for (const d of steps.slice(1)) expect(d, 'each later step: the living per-command reach, exactly').toBeCloseTo(reach, 6);
+    expect(looks.at(-1)![1].yaw, 'the gated look still short of the snap at the end of the window').toBeLessThan(target);
+  });
+
+  it("(2b) the same law, honestly: a 30 degree snap is reached within the law's reach, and a round claimed once it is is decided", () => {
+    const got = tradeRun(380, { rttMs: 300, snapAfterDeathDeg: 30 });
+    const w = tradeWindowTicks(300), k = got.k!;
+    const after = got.got.rows.filter((r) => r.sentTick >= got.got.snapTick && r.seq - k.victimSeq < w);
+    expect(after.map((r) => `${r.seq - k.victimSeq}:${r.out}`)).toEqual(after.map((r) => `${r.seq - k.victimSeq}:decided`));
+  });
+
+  it('(3) the window unchanged: past it every round is still refused not alive, turning or not', () => {
+    for (const turnDeg of [0, 0.5]) {
+      const got = tradeRun(380, { rttMs: 300, turnDeg, downMs: 1e9 });
+      const w = tradeWindowTicks(300), k = got.k!;
+      const late = got.got.rows.filter((r) => r.seq - k.victimSeq >= w);
+      expect(late.length, `turn ${turnDeg}: rounds past the window`).toBeGreaterThan(5);
+      expect(late.every((r) => r.out === 'fire: not alive' || r.out === 'undecided'), `turn ${turnDeg}`).toBe(true);
+    }
+  });
+
+  it('(4) the dead body lays no movement: its feet stand where it died through the window while its look steps', () => {
+    const got = tradeRun(380, { rttMs: 300, turnDeg: 0.5 });
+    const p = got.got.h.room.player(1)!;
+    const k = got.k!;
+    const f = p.cone.frame(k.victimSeq)!;
+    const st = p.sim.walker.state;
+    expect([st.x, st.z]).toEqual([f.feet[0], f.feet[2]]);
+    expect(p.alive).toBe(false);
+  });
+});
+
+/**
+ * LATER 1767 TRADE-LOOK-REFUSAL-RECORD (product track: an instrument, no verdict changed; REFUSAL_RECORD_ADAPTATION's
+ * record). A refusal's record carries the judged frame's look (`look`) and, on a traded round, its own command's gated
+ * look (`tradeLook`, LATER 1650's `Player.tradeLook`; null on a living round), so a live replay can tell a trade refused
+ * on the law's reach from one the death frame's look refused (LATER 1650's before / after).
+ */
+describe('LATER 1767: the refusal record carries the judged look and a traded round\'s own gated look', () => {
+  it("a traded round refused at the cone: its line names the frame's look and the trade's gated look, the two equal (the round judged on its own gated look)", () => {
+    const got = tradeRun(380, { rttMs: 300, snapAfterDeathDeg: 90 });
+    const lines = (got.got.h.room.takeRefusals()?.lines ?? []).filter((l) => l.seat === 1 && l.why.startsWith('fire: trade: '));
+    expect(lines.length, 'a traded refusal').toBeGreaterThan(0);
+    for (const l of lines) {
+      expect(l.look, `${l.why}: the judged look`).toBeDefined();
+      expect(l.tradeLook, `${l.why}: the trade's gated look`).toBeDefined();
+      expect(l.tradeLook).not.toBeNull();
+      // The round was judged on its own gated look (LATER 1650): the record's two looks are the same.
+      expect(l.look!.yaw).toBeCloseTo(l.tradeLook!.yaw, 6);
+      expect(l.look!.pitch).toBeCloseTo(l.tradeLook!.pitch, 6);
+    }
+  });
+
+  it('a living round refused at the cone: its line names the frame\'s look and no trade look', () => {
+    // A burst claimed well off its cone's centre while alive: some rounds refused at the cone, none traded.
+    const got = tradeRun(380, { rttMs: 300, offCentre: 2.5 });
+    const lines = (got.got.h.room.takeRefusals()?.lines ?? []).filter((l) => l.seat === 1 && !l.why.startsWith('fire: trade: '));
+    expect(lines.length, 'a living refusal').toBeGreaterThan(0);
+    for (const l of lines) {
+      expect(l.look, `${l.why}: the judged look`).toBeDefined();
+      expect(l.tradeLook, `${l.why}: no trade look`).toBeNull();
+    }
   });
 });

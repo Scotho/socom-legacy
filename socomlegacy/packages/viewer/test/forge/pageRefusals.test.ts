@@ -43,38 +43,34 @@ describe('FUI.R19: the page\'s own refusals give the toast and the line', () => 
     await mountForge(document, { onAgentReady: (target) => { api = target; } });
     return api;
   };
-  const toast = (): HTMLElement => document.querySelector<HTMLElement>('.fx-toast')!;
-  const line = (): HTMLElement => document.querySelector<HTMLElement>('.fx-status-msg')!;
-  const refusedBoth = (words: string): void => {
-    expect([toast().textContent, toast().dataset['kind'], toast().classList.contains('is-on')]).toEqual([words, 'refusal', true]);
-    expect([line().textContent, line().dataset['kind'], line().classList.contains('is-bad')]).toEqual([words, 'refusal', true]);
-  };
+  const toast = (): HTMLElement | null => document.querySelector<HTMLElement>('.fx-toast');
 
   // RETIRED with PR #5 (seat-forge, item A7): 'Place with no prop chosen' -- the Forge's owner removed place mode (OT.R112);
   // a toolbar button spawns at once and selects (`./spawnAtOnce.test.ts`), so no Place press remains to refuse.
 
-  it('the Outliner\'s locked placement: Cross selects it and looks (his rule); its Delete still gives the toast and the line', async () => {
-    // The contributor's rule (MISSION OT.R112: the Forge's UI is his) replaces FUI.R19's refusal for this one press: Cross
-    // on a locked placement's Outliner row selects it and looks at it, no toast (page.ts:12302-12307, its note "Locked:
-    // Cross selects and looks (no edits)"). What the old refusal protected still holds: the row's Delete (Triangle) on a
-    // locked placement is refused, the toast and the line (page.ts:12309), and the placement stays, locked.
+  // PR #6 (the Forge's owner, OT.R112), 2026-12-06: the editor has no lock (lockedOf () => false; as operations.test.ts,
+  // c77f3e9c59), so the locked placement's refusal (Delete on a locked Outliner row: the toast and the line) is no longer
+  // held. What is kept: Cross on a placement's Outliner row selects it with no refusal (his rule), and the row's Delete
+  // (Triangle) now takes the placement out, no refusal.
+  it('the Outliner\'s placement: Cross selects it with no refusal (his rule); its Delete takes it out (no lock, PR #6)', async () => {
     const api = await mount();
     expect(await api.execute('spawn.place', { team: 'A', at: [10, 0, 10] }, api.read().revision)).toMatchObject({ ok: true });
-    expect(await api.execute('piece.lock', { refs: ['spawn:0'] }, api.read().revision)).toMatchObject({ ok: true });
     const row = (pick: (li: HTMLElement) => boolean): HTMLElement =>
       [...document.querySelectorAll<HTMLElement>('.fx-menu li')].find(pick)!;
     const outlinerScreen = (): void => {
       openMenu(document);                                               // map T1: Controls > Forge menu (M)
       row((li) => li.querySelector('.fx-menu-label')?.textContent === 'Outliner').click();
     };
-    const locked = (): HTMLElement => row((li) => li.querySelector('.fx-menu-value')?.textContent?.includes('Locked') === true);
+    // The placement's row: the one with a Delete (Triangle) press.
+    const placed = (): HTMLElement => row((li) => li.querySelector('.fx-menu-act[data-pad-press="remove"]') !== null);
     outlinerScreen();
-    locked().click();                                                   // Cross on the locked row
-    expect(toast().dataset['kind'], 'no refusal').not.toBe('refusal');
+    expect(placed(), 'the placement has its row').toBeDefined();
+    placed().click();                                                   // Cross on the row
+    expect(toast()?.dataset['kind'], 'no refusal').not.toBe('refusal');
     expect(api.read().selection, 'selected').toEqual(['spawn:0']);
     if (!menuOpen(document)) outlinerScreen();                          // Cross shut the menu (its card left in the hidden host)
-    locked().querySelector<HTMLButtonElement>('.fx-menu-act[data-pad-press="remove"]')!.click();   // Triangle: Delete
-    refusedBoth('Locked: Square unlocks it');
-    expect(api.read().refs).toMatchObject([{ ref: 'spawn:0', locked: true }]);
+    placed().querySelector<HTMLButtonElement>('.fx-menu-act[data-pad-press="remove"]')!.click();   // Triangle: Delete
+    expect(toast()?.dataset['kind'], 'no refusal').not.toBe('refusal');
+    await vi.waitFor(() => expect((api.read().layout as { spawns: unknown[] }).spawns).toHaveLength(0));
   }, 90_000);
 });

@@ -100,6 +100,7 @@ reading of the new case itself is unambiguous. It is not ported because:
    peek alone.
 4. In a crouched peek it would play a stand-to-crouch transition from a crouched body (clip 0x12 first); whether that
    is what the original shows is unmeasured.
+5. (W14 B1 2026-11-28; reading) The posture word is 6 through a dive, so if any caller runs the crouch handler mid-dive, r0004 would play stand-to-crouch where r0001 played nothing. Callers NOT checked.
 Closes it: the r0004 call chain from the crouch press to `FUN_005817d0` with state 3 traced (r4 twins of `FUN_00594cf0`,
 `FUN_00552d60`, `FUN_00581990`), vtable +0x90 named, and a PCSX2 `--build r0004` capture of a crouch press mid-peek,
 standing and crouched (`+0x174`, `+0x375`, the top type `+0x534` per frame). R4B.R6: nothing replaced, so
@@ -133,7 +134,9 @@ state 2, D:L415108-415109) is also set when "Prone peek left" or "right" is on t
 default 3.5 / 19.1, D:L415116-415118). The same flag also skips the block at 0x54fc90-0x54fd1c and sets the prone turn's
 flag when `+0x48` is not 0 (0x54fd20-0x54fd40). Not ported: **no path** -- the port's peek owns the walker's tick
 (`Traversal.owns`: the peek held), so no segment pass runs during a peek in which the size class could act; and the rest
-of r4's `FUN_0054aa30` (+89/-19 instructions) is unread in full (the cluster's §2). Closes it: the twin read whole, a
+of r4's `FUN_0054aa30` (+89/-19 instructions) is unread in full (the cluster's §2; B2-9, 2026-11-28: the r0004 export
+has no body for 0x0054f700, D4:L454785-454786, and the atlas's machine-code read finds four changes, all in segment-pass
+branches the port does not build: LATER 622). Closes it: the twin read whole, a
 segment pass during a held peek built (its own task), and a capture of a prone peek beside a wall on r0004.
 
 ### 2.4 Item 8: the ladder starts' refusals
@@ -145,14 +148,14 @@ r4 0x584d50-0x584db8 and 0x584f80-0x584fe8, the twins of `FUN_0057f7d0` (D:L4414
 (0x584da0-0x584db8; 0x584fd0-0x584fe8). 0x2c is the ladder's own clip (`FUN_0057f880` pushes 0x2d then 0x2c in state 5,
 D:L441545-441548), so that half refuses a ladder start during a ladder climb; the port reaches its ladder touch
 (`Traversal.touchLadder`) only when no move holds the mover (`step`'s switch returns first), so the port seems to have
-that outcome already (source inspection only; not pinned, not reviewed). The other half is not ported:
+that outcome already (source inspection only; not pinned, not reviewed). The other half was not ported before LATER 1787; since it the port carries part of it (the addendum below; the parity ledger's row 32 PARTIAL; the terms still uncarried are LATER 1860):
 `FUN_005a7980(actor, 1)` (D:L462471-462508) answers for `+0x5e1` bit 4, for types 0x35, 0x36, 0x37 and four named types
 on top (`DAT_003df0e0`, `0e8`, `108` "Stand -> Turret", `110`), and for three upper-body types in the slot `+0x1e4` --
-wider than "a weapon swap" (the cluster's label). The page's `Traversal` has no answer of it; the room holds some of its
+wider than "a weapon swap" (the cluster's label). The page's `Traversal` answered none of it before LATER 1787 (now the swap and the lock, through `climbOffered`); the room holds some of its
 terms (match `room.ts`'s swap and launcher gates), so a port needs one answer shared by page and room, and it touches
 the ladder start R4B-14's reservation changes. Closes it: `FUN_005a7980`'s terms mapped onto the port's actions (each
 type named off motion.rdr), the answer built once for page and room, and a PCSX2 `--build r0004` ladder pushed into
-mid-swap.
+mid-swap. **LATER 1787 (2026-11-29; reading, pending review; atlas-waves' read ATLAS second/ladder-top-mount-READ.md; re-read by the Fable review and the Codex second read):** the offer asks the same predicate -- `FUN_005b3ce0` -> `FUN_005b4340(actor, 2)` (D:L469160) -> `FUN_005a7980(actor, 1)` (D:L469412); r0004 `FUN_005b9ff0` -> `FUN_005ba680` -> `FUN_005ad660` (D4:L510791) -- so a mount at the head (the press on an offered CLIMB) is refused with it, on the terms the port carries of it (`climbOffered`: `Walker.swapping`, `Walker.climbLock`; pinned in viewer `traversal.test.ts` 'LATER 1787'). NOT carried: DAT_003df108 / 110, the slot's DAT_003df0f0 / 0f8, and `+0x5e1` bit 0x10 where no swap clip follows it, so the ledger row is PARTIAL. On ONE command, r0004 takes the Action (`FUN_0059a6e0` D4:L494127-494168) before the item select (D4:L494210-494234), whose flag (`FUN_005cc730` D4:L521058-521077) the kit's pre-tick turns into the swap (`FUN_005c84c0` D4:L518537), so the mount's re-ask (`FUN_00584cf0` D4:L482145) refuses and nothing mounts -- the port agrees (reading, pending a second read; not measured running). The 0x2c half stays unpinned (above). The grant-time re-ask is rows 62 / 64 (L83).
 
 ### 2.5 Item 10: the slide stops on a walkable floor ahead
 
@@ -247,6 +250,10 @@ fold. The first review did not re-read either site.
 - the gate itself built: the skeleton root's height over the feet in the port's knock, and both builds' compare;
 - its own task, with a reviewer's re-read of the two sites;
 - a PCSX2 `--build r0004` knock onto a slope, with the root height and the landing's frame per frame.
+- **r0004's form, for whoever builds it** (W1 item 3 of ATLAS's r0004 triage, 2026-11-28; reading, pending review;
+  agent-mail pilot/W1-TRIAGE-RESULTS.md): the gate is `min(20, 4 / n_y)` at both copies (D:L466839 against
+  D4:L508034-508045; D:L466932 against D4:L508139-508150), so the builder transcribes r0004's form, not r0001's 4.0.
+- **Reading (reviewed at r0004, W5 B8 2026-11-28):** at both r0004 copies the landing completes when `*(+0x2e8)+4 <= min(20, 4/n_y)`, with 20 when `n_y <= 0` (`n_y` = `+0x134c`) (D4:L508035-508046, D4:L508139-508150; identical words 0x5b5ac8-0x5b5b24 and 0x5b5ec8-0x5b5f24). r0001 has a fixed 4.0. NOT BUILT. Proven only on flat ground and indirectly; the slope division is unmeasured.
 
 ### 2.9 Item 7: the climbable object's holder freed, and the release request
 
@@ -416,7 +423,8 @@ that were already there: central `test/round.parity.test.ts` ("a fall of 120 uni
 ### 6.1 Every landing lands online
 
 r4 0x5b52d8-0x5b5300, the head of `FUN_005af590`'s twin (r4 0x5b52b0): the landing runs when the timer at r4 0x442ff8
-is at most 0 (r0001 `DAT_004365e8`, D:L466654; the same instructions at r0001 0x5af5b8-0x5af5d0), **or** when the
+is at most 0 (r0001 `DAT_004365e8`, D:L466654, r0004 D4:L507846 (B3-29; corrected W5 B8 2026-11-28, was D4:L507844); the same instructions at r0001
+0x5af5b8-0x5af5d0), **or** when the
 network flag byte r4 0x45d481 is set (0x5b52f0-0x5b52fc: r0001 has only the timer's branch, 0x5af5d0 to the end);
 offline the timer still gates. `FUN_001ecb10` sets the timer to 10.0 (D:L51045). **What counts it down, read (R4P-104,
 2026-11-24; reading, pending review):** the timer is the mission object's `+0x108` (r4 0x442ff8); the mission's tick
@@ -430,6 +438,8 @@ port's mover lands every time (`Walker.land`, viewer `mover.ts`); nothing in the
 grep` 2026-11-09: no reader; research 230 §5 lists it unread). Online -- the room and its pages -- that is r0004's
 outcome, with no change. Offline (the test room) both builds gate on the timer and the port does not: r0001's gap,
 unchanged by r0004, already listed (research 230, the landing's first test), not this item's.
+
+**Reading (reviewed at r0004, W5 B8 2026-11-28):** r0004's landing 0x5b52b0 runs when the mission wait (0x442ef0 `+0x108`, 10.0, counted by r4 0x2abf30) is <= 0 OR the network byte 0x45d481 is set (words 0x5b52c4-0x5b52fc): no fall grace online. Pinned by `roomFall.test.ts`. Not proven.
 
 ### 6.2 A fall death online is the faller's own
 
@@ -445,3 +455,10 @@ victim), the line "%s falls to their death" naming the faller alone, the combat 
 attacker (research 151 §2.5, §3.2-§3.3). Central's stats read the room's counters (`suicides`, `deaths`, `score`), not
 a killer id, so they agree. That is r0004's outcome, with no change; the wire's `killer: null` for a fall is the port's
 own message, not the original's.
+
+## 7. Readings
+
+| name | value | what it holds | level |
+|---|---|---|---|
+| `KNOCK_LAND_GATE_READING` (`mover.ts`) | `{ limit: 4.0, cap: 20.0, rate: 3.0 }` | item 16, ported (KNOCK-LAND-GATE-R4, LATER 1691): a knocked body's fall is held on the ground under its fall blend; r0004 `FUN_005b5660` (PostCheckDIDown; r0001 `FUN_005af930`) pushes `Land` (`FUN_00585a80`) when the posed root's height `*(+0x2e8) + 4` is at or under `limit` / the ground normal's y (`+0x134c`), capped at `cap` (and `cap` when that y is not over 0) (D4:L508140-508158; r0001 a fixed 4.0, D:L466839), else zeroes the knock `+0x1354..+0x135c` and sets the fall clip's play record `+0x18` to `rate` (D4:L508159-508169), so nothing moves the body across (`FUN_00552790` under the fall blend). The port: `Walker.holdKnockFall` at the touchdown, `knockGate` each tick (the fall clip's root at its phase, `actionRoots`), the clip at `rate` while held, the touchdown's contact speed kept for the landing's damage. Held by LOOKAHEAD-STOP-r0004 (KB-1 under the flat top's 4.0, KF-1 under the ramp's 4.128: `viewer/test/knockLandGate.test.ts`'s record layer). Named, not built: the original's actor falls on under the floor through the hold (KB to ~4 u under it) where the port keeps the feet on the floor (the contact speed is stored ONCE, as the port keeps it: the fall's start writes -1.0, D4:L482790, and the gate stores only while it is negative; the review's F1); on the ramp the original's body shifts about +3.5 u in x through the hold (KF-1 rows 143-145), the port holding x and z (F4); the port asks the gate each 60 Hz tick, the original once a game frame; the original's touchdown comes later than the port's on MP5's ramp (its altitude contact `FUN_005a0f60`, the read's open question 1) | reading, pending review (atlas-parity's read, non-author Opus, `w-knockfall-lookahead/reading.md` sha256 a648fbb2...; its Fable re-read on ATLAS owed); the rate 3.0 a code literal (0x40400000 to the play's `+0x18`, D4:L508060, D4:L508165; the capture's step agrees); the Fable review on ATLAS, 2026-11-28, PASS WITH FINDINGS, F1-F5 folded |
+

@@ -229,3 +229,102 @@ test('WM-13: the damage panel\'s hint against the message window -- result windo
     '|---|---|---|---|---|---|---|---|---|---|---|', ...rows, '',
   ].join('\n'));
 });
+
+/**
+ * W11 task 2 (v0.4.34, a browser adaptation: `../src/damagePanel` `DAMAGE_PANEL_STICK_ADAPTATION`,
+ * `DAMAGE_PANEL_STEP_KEYS_ADAPTATION`, `DAMAGE_POPOVER_ADAPTATION`): on the panel, the build's own keys and a simulated
+ * standard pad (`navigator.getGamepads`, a browser input fixture only) step the highlight, and the highlighted row's hits
+ * are listed. The staged report carries `shots` as the room sends them (task 1). PS2 view; read off the drawn HUD's model
+ * (`__viewer.hud().model.damagePanel.report`), with one PNG of each state when `S2U_DAMAGE_PANEL_OUT` is set.
+ */
+const SHOTS = {
+  ...ROUND,
+  dealt: [
+    { ...ROUND.dealt[0]!, shots: [{ part: 0, dmg: 60, weapon: 'M4A1' }, { part: 3, dmg: 40, weapon: 'M4A1' }] },
+    { ...ROUND.dealt[1]!, shots: [{ part: 4, dmg: 30, weapon: 'M4A1' }, { part: 5, dmg: 16, weapon: 'M4A1' }] },
+    ROUND.dealt[2]!,
+  ],
+};
+test('W11: the damage panel\'s highlight steps with the arrows and either stick; its row\'s hits listed by body part', async ({ browser }) => {
+  test.setTimeout(600_000);
+  const context = opened.add(await browser.newContext({ viewport: { ...VIEWS.ps2.viewport }, deviceScaleFactor: 1 }));
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    const pad = { id: 'W11 damage panel controller', index: 0, connected: true, mapping: 'standard', timestamp: 0,
+      axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0, touched: false })) };
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [pad, null, null, null] });
+  });
+  await open(page, 'ps2');
+  const drawn = () => page.evaluate(() => {
+    const r = (window as any).__viewer.hud().model.damagePanel?.report ?? null;
+    return r ? { highlight: r.highlight ? [r.highlight.block, r.highlight.row] : null, title: r.popover?.title ?? null,
+      lines: (r.popover?.lines ?? []).map((l: { cells: { text: string }[] }) => l.cells.map((c) => c.text)) } : null;
+  });
+  const axis = (i: number, v: number) => page.evaluate(([i, v]) => { (navigator.getGamepads()[0]!.axes as unknown as number[])[i] = v; }, [i, v] as const);
+  const shot = async (name: string): Promise<void> => {
+    if (!OUT) return;
+    mkdirSync(OUT, { recursive: true });
+    await capture(page, OUT, `w11-${name}-ps2.png`, 'ps2');
+  };
+  await stage(page, { kind: 'round', report: SHOTS });
+  await page.keyboard.down('Tab');
+  // the board drawn first: the panel's I opens only over a drawn board (`damagePanelKey`'s F4 gate); an I in the same
+  // frame as Tab was dropped on the box (box-w11e2e-c935e3d85: the report null for 60 s)
+  await expect.poll(() => page.evaluate(() => !!(window as any).__viewer.hud().rects.scoreboard), { timeout: 10_000 }).toBe(true);
+  await page.keyboard.press('KeyI');
+  // Cobra's row counts 6 hits and carries 2 shots: the "+4" line names the 4 unlisted (review finding 1)
+  await expect.poll(drawn).toMatchObject({ highlight: [0, 0], title: 'Cobra', lines: [['+4'], ['HEAD', '60'], ['BODY', '40']] });
+  await shot('first-row');
+  await page.keyboard.press('ArrowDown');                                    // the arrows: one row each press
+  await expect.poll(drawn).toMatchObject({ highlight: [0, 1], title: 'Mako', lines: [['RIGHT LEG', '30'], ['LEFT LEG', '16']] });
+  await shot('second-row');
+  await page.keyboard.press('ArrowDown');                                    // a departed row with no shots: no list
+  await expect.poll(drawn).toMatchObject({ highlight: [0, 2], title: null, lines: [] });
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(drawn).toMatchObject({ highlight: [0, 0] });
+  // the left stick pushed down (the standard mapping's axis 1, positive down): steps down the rows, YOU TOOK after YOU DEALT
+  await axis(1, 1);
+  await expect.poll(drawn, { timeout: 10_000 }).toMatchObject({ highlight: [1, 1] });   // held: the repeat to the last row
+  await axis(1, 0);
+  // the right stick pushed up (axis 3, negative up): back up the rows
+  await axis(3, -1);
+  await expect.poll(drawn, { timeout: 10_000 }).toMatchObject({ highlight: [0, 0] });
+  await axis(3, 0);
+  await shot('stick-back');
+  await page.keyboard.up('Tab');                                             // let go: the panel closes
+  await expect.poll(drawn).toBeNull();
+  await page.evaluate(`import('/src/damagePanel.ts').then((m) => m.stageDamageWindow(undefined))`).catch(() => undefined);
+});
+
+/**
+ * LATER 2020 (MISSION OT.R192's page binds; a browser adaptation): Tab + D -- the "Damage report" page bind (D by default)
+ * pressed with the board held flips to the panel and back (`./scoreboardKeys` `hold()`, `damagePanelFrame`), beside Tab + I;
+ * the keyboard hint names the bound keys ("[TAB] + [D]  DMG"). The window is the stage's, its device the keyboard. Written
+ * for the browser view on request (S2U_DAMAGE_PANEL=1); not run by its author.
+ */
+test('LATER 2020: Tab + D flips the board to the damage report and back; the hint names Tab and D; Tab + I still works', async ({ browser }) => {
+  test.setTimeout(600_000);
+  const context = opened.add(await browser.newContext({ viewport: { ...VIEWS.ps2.viewport }, deviceScaleFactor: 1 }));
+  const page = await context.newPage();
+  await open(page, 'ps2');
+  expect(await page.evaluate(`import('/src/damagePanel.ts').then((m) => m.stageDamageWindow(${JSON.stringify({ kind: 'round', report: ROUND })}, 'keyboard'))`)).toBe(true);
+  const drawn = () => page.evaluate(() => {
+    const p = (window as any).__viewer.hud().model.damagePanel ?? null;
+    return p ? { hint: p.hint as string, panel: p.report !== null } : null;
+  });
+  await page.keyboard.down('Tab');
+  await expect.poll(() => page.evaluate(() => !!(window as any).__viewer.hud().rects.scoreboard), { timeout: 10_000 }).toBe(true);
+  await expect.poll(drawn).toEqual({ hint: '[TAB] + [D]  DMG', panel: false });
+  await page.keyboard.press('KeyD');                                         // the report
+  await expect.poll(drawn).toEqual({ hint: '[TAB]  SCOREBOARD', panel: true });
+  await page.keyboard.press('KeyD');                                         // and back to the board
+  await expect.poll(drawn).toEqual({ hint: '[TAB] + [D]  DMG', panel: false });
+  await page.keyboard.press('KeyI');                                         // Tab + I kept
+  await expect.poll(drawn).toEqual({ hint: '[TAB]  SCOREBOARD', panel: true });
+  await page.keyboard.up('Tab');                                             // let go: the panel closes
+  await expect.poll(drawn).toBeNull();
+  await page.keyboard.press('KeyD');                                         // D alone: nothing
+  await expect.poll(drawn).toBeNull();
+  await page.evaluate(`import('/src/damagePanel.ts').then((m) => m.stageDamageWindow(undefined))`).catch(() => undefined);
+});

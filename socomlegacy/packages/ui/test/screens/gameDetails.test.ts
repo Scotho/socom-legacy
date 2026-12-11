@@ -42,8 +42,13 @@ describe('GAME DETAILS (FUN_002e1f20)', () => {
     expect(d.mission).toEqual({ available: true, mapName: 'Map A', typeWord: 'SUPPRESSION', text: 'Map A\nSUPPRESSION\nROUND COUNT:11\nROUND TIME:6\nFRIENDLY FIRE\nRESPAWN\nSNIPERS ONLY\n' });
     // no FF / RESPAWN line when their bit is clear, no EQlimit line for 0
     expect(gameDetails(game({ gameStats: stats({ rounds: 1, minutes: 2, list: [51] }) }), MISSIONS).mission!.text).toBe('Map A\nSUPPRESSION\nROUND COUNT:1\nROUND TIME:2\n');
-    // an EQlimit past 3 draws its line's ending only (D:L184087-184099)
-    expect(gameDetails(game({ gameStats: stats({ eq: 4, list: [51] }) }), MISSIONS).mission!.text).toBe('Map A\nSUPPRESSION\nROUND COUNT:0\nROUND TIME:0\n\n');
+    // EQlimit 4, No Bombs: r0004's twin 0x002fed80 appends "NO BOMBS" (0x0041f750; D4:L204688-204690; lead L381, OT.R97),
+    // where r0001 drew the line's ending only (D:L184087-184099)
+    const noBombs = gameDetails(game({ gameStats: stats({ eq: 4, list: [51] }) }), MISSIONS);
+    expect(noBombs).toMatchObject({ equipment: 4, equipmentWord: 'NO BOMBS' });
+    expect(noBombs.mission!.text).toBe('Map A\nSUPPRESSION\nROUND COUNT:0\nROUND TIME:0\nNO BOMBS\n');
+    // an EQlimit past 4 still draws its line's ending only
+    expect(gameDetails(game({ gameStats: stats({ eq: 5, list: [51] }) }), MISSIONS).mission!.text).toBe('Map A\nSUPPRESSION\nROUND COUNT:0\nROUND TIME:0\n\n');
   });
 
   it('MEDLEY when any play-list map\'s type differs from the first one\'s (D:L184035-184048)', () => {
@@ -59,7 +64,7 @@ describe('GAME DETAILS (FUN_002e1f20)', () => {
     // a GameLevel the table does not hold: "unknown" (S:0x3f2e10) and UNKNOWN (S:0x3f3b88)
     expect(gameDetails(game({ gameLevel: 99, gameStats: stats({ list: [51] }) }), MISSIONS).mission).toMatchObject({ mapName: 'unknown', typeWord: 'UNKNOWN' });
     expect(GAME_DETAILS_TYPE_WORDS).toEqual({ 1: 'BREACH', 2: 'DEMOLITION', 3: 'ESCORT', 4: 'EXTRACTION', 5: 'SUPPRESSION' });
-    expect(GAME_DETAILS_EQUIPMENT_WORDS).toEqual({ 1: 'PISTOLS ONLY', 2: 'SHOTGUNS ONLY', 3: 'SNIPERS ONLY' });
+    expect(GAME_DETAILS_EQUIPMENT_WORDS).toEqual({ 1: 'PISTOLS ONLY', 2: 'SHOTGUNS ONLY', 3: 'SNIPERS ONLY', 4: 'NO BOMBS' });
   });
 
   it('UNAVAILABLE when a play-list byte is no multiplayer mission of the table (D:L184010-184021, S:0x3f3c20)', () => {

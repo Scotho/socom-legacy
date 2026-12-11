@@ -89,8 +89,12 @@ interface Listed {library:PackLibrary;manifests:Map<string,Uint8Array>;uploaded?
 /** `hd` (OT.R92, HD-6): offered each zip first; it answers the status line of an HD pack zip it imported or refused, or null. */
 export interface UploadHooks {store?:UploadedPacks|null;status?:(text:string)=>void;selected?:(value:string)=>void;removed?:(id:string)=>void;state?:()=>void;
   hd?:(file:Blob,name:string)=>Promise<string|null>;
-  /** B206 ML-4 (ML.R10): each texture's upload takes its turn of the page's frame budget (`hdTexturePack.ts` `ApplyFrames`). */
-  frames?:{turn(bytes:number):Promise<void>}}
+  /**
+   * B206 ML-4 (ML.R10): each texture's upload takes its turn of the page's frame budget (`hdTexturePack.ts` `ApplyFrames`).
+   * `renderTurn` (the 2026-12-08 adaptation, `PACK_APPLY_HIDDEN_TICK_MS_ADAPTATION`): the turn of a texture that goes up at
+   * the next render, held while the page is hidden; absent, `turn`.
+   */
+  frames?:{turn(bytes:number):Promise<void>;renderTurn?(bytes:number):Promise<void>}}
 const reasonOf=(e:unknown):string=>e instanceof PackRefusal?e.reason:e instanceof UploadStoreUnavailable?`uploads are unavailable (${e.message})`:e instanceof Error?e.message:String(e);
 const packFiles=(pack:BuiltPack):Map<string,Uint8Array>=>new Map([['manifest.json',pack.manifestBytes],...pack.payloads]);
 const randomId=():string=>Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -400,7 +404,8 @@ export class LocalTexturePacks {
         if(await sha256(data)!==entry.sha256)return 'payload hash mismatch';
         for(let i=3;i<data.length;i+=4)if(data[i]!==255)return 'payload alpha is not 255';
         if(!current())return undefined;
-        if(this.uploads.frames){await this.uploads.frames.turn(entry.bytes);if(!current())return undefined;}
+        // `target.apply` uploads at the next render: while the page is hidden its turn waits for it to be shown (2026-12-08).
+        if(this.uploads.frames){const frames=this.uploads.frames;await (frames.renderTurn?frames.renderTurn(entry.bytes):frames.turn(entry.bytes));if(!current())return undefined;}
         if(!target.apply(entry,data))return `not applied (no such texture, or over the ${PACK_LIMITS.totalBytes/1024/1024} MiB cap)`;
         this.changed(this.applied);report({});return undefined;
       };

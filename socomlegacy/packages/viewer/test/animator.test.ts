@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { parseZdb, Zar, zdbMember } from '@s2u/archive';
 import { readMeshLibrary, skinSubMesh, type SkinnedMeshData } from '@s2u/mesh';
 import {
-  IDENTITY, partMatrix, readSkeleton, sampleClip, Skeleton, type MotionClip, type MotionPart, type SkeletonPart,
+  IDENTITY, partMatrix, readSkeleton, sampleClip, SEAL_TUNING, Skeleton, type MotionClip, type MotionPart, type SkeletonPart,
 } from '@s2u/scene';
+import { TURN_IN_PLACE } from '../src/mover';
 import { fixture } from '../../archive/test/fixtures';
 import {
   Animator, BANK_FACTOR, BODY_PARTS, SAMPLED_TRANSLATIONS, HELD_ALIAS, HELD_PART, PLAY_CLIPS, TWIST_SHARE, blendWeight, crosses, isCycle, layerName,
@@ -523,7 +524,9 @@ describe('the pose into Skeleton.setLocal (W2.2b)', () => {
 
   it("names the locomotion cycles (the footfalls' clips), a pistol version as its rifle clip", () => {
     for (const n of ['seal_walk_alert', 'seal_run', 'seal_run_90l', 'seal_crouchwalk_bw', 'seal_prone_crawl', 'seal_p_run']) expect(isCycle(n), n).toBe(true);
-    for (const n of ['seal_stand', 'seal_jump', 'seal_crouch', 'seal_walk']) expect(isCycle(n), n).toBe(false);
+    // GUARD-ANIM-SET (LATER 1024): the Guard set's Walk and Jog, a Terrorist's, and their pistol versions
+    for (const n of ['seal_walk', 'seal_jog', 'seal_p_walk', 'seal_p_jog']) expect(isCycle(n), n).toBe(true);
+    for (const n of ['seal_stand', 'seal_jump', 'seal_crouch', 'seal_dive2prone', 'guard_dive2prone']) expect(isCycle(n), n).toBe(false);
   });
 });
 
@@ -681,6 +684,49 @@ describe('the turn in place (FUN_00586050, FUN_00583960)', () => {
     expect(anim.stats().clip).toBe('seal_prone_turn');
     anim.step(1 / 60, { ...REST, turnRate: 0 });
     expect(anim.stats().clip).toBe('seal_stand');
+  });
+
+  it('TURN-CLIP-GATE: a turn within 0.025 of rest on the turn word keeps the idle, in every stance (FUN_0052eb60)', () => {
+    // The owner, 2026-11-28 (EPH live session, r0004 against v0.4.33): "the animation for turning kicks in far sooner and
+    // more aggressively in legacy". Standing, `FUN_00586570` asks `FUN_0052eb60(turn word, 0, DAT_003f3420)` -- within
+    // 0.025, inclusive (D:L397713-397722) -- and holds the idle (`FUN_00586240`), else pushes the Step (`FUN_00586050`,
+    // action 0x10; D:L444891-444896, D4 twin D4:L485553-485558; gate D:L444863, r0004 `FUN_00531c80` D4:L435981-435991,
+    // `FUN_0058bba0` D4:L485525, DAT_0041eb00 = 0.025f); the crouch (0x15, D:L444196) and prone (0x1c, D:L443907) the same. The capture:
+    // 0 of 1,430 standing frames with |word| <= 0.025 in action 16, all 427 above it (eph-run-38 20261128T175950Z).
+    const clips = ['seal_stand', 'seal_step', 'seal_crouch', 'seal_crouch_step', 'seal_prone', 'seal_prone_turn'].map((n) => pose(n, 20, 0));
+    const anim = new Animator(skeleton(), clips, null);
+    const max = SEAL_TUNING.turnMaxRate;
+    anim.step(1 / 60, { ...REST, turnRate: -0.0048 * max });                 // the capture's slow turn: word -0.0048
+    expect(anim.stats()).toMatchObject({ clip: 'seal_stand', play: 'idle:stand' });
+    anim.step(1 / 60, { ...REST, turnRate: TURN_IN_PLACE * max });           // 0.025 exactly: still within
+    expect(anim.stats().play).toBe('idle:stand');
+    anim.step(1 / 60, { ...REST, turnRate: -0.026 * max });                  // past it: the step
+    expect(anim.stats()).toMatchObject({ clip: 'seal_step', play: 'turn:stand' });
+    anim.step(1 / 60, { ...REST, stance: 'crouch', turnRate: 0.02 * max });
+    expect(anim.stats().clip).toBe('seal_crouch');
+    anim.step(1 / 60, { ...REST, stance: 'prone', turnRate: 0.02 * max });
+    expect(anim.stats().clip).toBe('seal_prone');
+    anim.step(1 / 60, { ...REST, stance: 'prone', turnRate: 0.03 * max });
+    expect(anim.stats().clip).toBe('seal_prone_turn');
+  });
+
+  // The Codex second read cx-turn-clip (FAIL high): r0004's threshold is the FLOAT 0.025f at 0x41eb00 (0x3ccccccd =
+  // 0.02500000037252903), compared inclusive (FUN_00531c80 D4:L435987). A word of exactly that float -- turnRate
+  // +-0.05000000074505806 with turnMaxRate 2 -- keeps the idle; the next float above it turns. Both signs, each its own
+  // input (not derived from the port's constant). RED before the fix: the double 0.025 let the boundary turn.
+  it('TURN-CLIP-GATE at the float boundary: |word| == 0.025f (0.02500000037252903) keeps the idle, both signs; the next float turns', () => {
+    const clips = ['seal_stand', 'seal_step'].map((n) => pose(n, 20, 0));
+    const max = SEAL_TUNING.turnMaxRate;
+    const F = 0.02500000037252903;                                          // 0x3ccccccd, read off the r0004 ELF by Codex
+    const NEXT = 0.02500000223517418;                                       // the next float32 up, 0x3cccccce
+    for (const sign of [1, -1]) {
+      const anim = new Animator(skeleton(), clips, null);
+      anim.step(1 / 60, { ...REST, turnRate: sign * F * max });
+      expect(anim.stats().play, `word ${sign * F}`).toBe('idle:stand');
+      const past = new Animator(skeleton(), clips, null);
+      past.step(1 / 60, { ...REST, turnRate: sign * NEXT * max });
+      expect(past.stats().play, `word ${sign * NEXT}`).toBe('turn:stand');
+    }
   });
 });
 

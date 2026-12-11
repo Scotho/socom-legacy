@@ -32,7 +32,7 @@ async function open(page: Page, query: string): Promise<void> {
     else await route.fulfill({ status: 404, body: '' });
   });
   await page.goto(`/match/${ID}${query}`);
-  await expect(page.locator('.project-shell[data-state="ready"]')).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator('.sp[data-state="ready"]')).toBeVisible({ timeout: 60_000 });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 }
 
@@ -50,10 +50,10 @@ test('WM-DATA-EV: the match page\'s EVENTS tab, desktop and phone', async ({ pag
     await page.setViewportSize(size);
     await open(page, query);
     await expect(page.locator('[role="tablist"]')).toHaveCount(1);
-    await expect(page.locator('.project-match-feed')).toHaveCount(0);
+    await expect(page.locator('.sp-feed-sec')).toHaveCount(0);
     await page.getByRole('tab', { name: 'Events' }).click();
     await expect(page.locator('[role="tabpanel"][data-tab="events"]')).toBeVisible();
-    await expect(page.locator('.project-match-events-count')).toHaveText(/^\d+ of \d+ events$/);
+    await expect(page.locator('.sp-events-count')).toHaveText(/^\d+ of \d+ events$/);
     await page.mouse.move(0, 0);                           // no hover lit on a capture
     const file = `9-${form}.png`;
     await page.screenshot({ path: join(out, file), fullPage: true, animations: 'disabled', caret: 'hide' });
@@ -64,11 +64,11 @@ test('WM-DATA-EV: the match page\'s EVENTS tab, desktop and phone', async ({ pag
       const lines = (els: Element[]): number => new Set(els.map((e) => Math.round(e.getBoundingClientRect().top))).size;
       const bar = document.querySelector('[role="tablist"]');
       const tabs = bar ? [...bar.children] : [];
-      const list = document.querySelector('.project-match-events .project-feed');
+      const list = document.querySelector('.sp-events .sp-feed');
       return {
         tabLines: lines(tabs), tabBarWidth: bar ? Math.round(bar.getBoundingClientRect().width) : null,
         tabsWidthSum: tabs.length ? Math.round(tabs.reduce((s, t) => s + t.getBoundingClientRect().width, 0)) : null,
-        chipLines: Object.fromEntries([...document.querySelectorAll('.project-match-events [role="group"]')].map((g) => [g.getAttribute('aria-labelledby'), lines([...g.children])])),
+        chipLines: Object.fromEntries([...document.querySelectorAll('.sp-events [role="group"]')].map((g) => [g.getAttribute('aria-labelledby'), lines([...g.children])])),
         listWidth: list ? Math.round(list.getBoundingClientRect().width) : null,
         rowsOverflowing: list ? [...list.querySelectorAll('li')].filter((li) => li.scrollWidth > li.clientWidth + 1).length : null,
         rowsWrapped: list ? [...list.querySelectorAll('li')].filter((li) => li.getBoundingClientRect().height > 30).length : null,

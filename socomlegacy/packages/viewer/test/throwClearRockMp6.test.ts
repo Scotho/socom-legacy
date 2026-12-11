@@ -29,7 +29,7 @@ import type { PlaySnapshot } from '../src/walk';
 const FIXTURE_ROOT = resolve(process.env.S2U_TEST_FIXTURES || resolve(dirname(fileURLToPath(import.meta.url)), '../../../test-fixtures'));
 const MP6_ZDB = fixture('RUN/MP6.ZDB');
 
-const POWER = 0.895;                                             // LATER 247's held power after a 600 ms hold
+const POWER = 0.895;                                             // LATER 247's held power after a 600 ms hold then (0.815 since LATER 1302); a full throw either way
 const REST_AIM_SIN = 0;
 
 /** The port's yaw for the original's actor matrix row 0 (the right): (cos yaw, 0, -sin yaw). */

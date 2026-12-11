@@ -8,9 +8,16 @@ export const MOBILE_LAYOUT_ROW = 'mobile-layout';
 export const MOBILE_TARGETS = [
   'tw-l1', 'tw-l2', 'tw-r1', 'tw-r2', 'tw-up', 'tw-left', 'tw-right', 'tw-down',
   'tw-triangle', 'tw-square', 'tw-circle', 'tw-cross', 'tw-l3', 'tw-select', 'tw-start', 'tw-r3',
-  'stick-rest', 'aim-rest', 'fullscreen',
+  'stick-rest', 'aim-rest', 'fullscreen', 'touch-menu', 'tw-weapons',
 ] as const;
 export type MobileTarget = typeof MOBILE_TARGETS[number];
+/**
+ * The movable targets the touch layer builds hidden: INV (`./touchMarkup`) shows only with the exchange menu, its prompt,
+ * or the camera on a teammate (`./matchTouch` `weaponsFrame`). `e2e/mobileMatchOverlay.spec.ts` expects every other
+ * target visible at spawn; `test/mobileLayout.test.ts` holds this list to the markup (PR #999's review F1).
+ * That guard sees a target hidden by its own `hidden` attribute only: one hidden by an ancestor or by CSS is not seen.
+ */
+export const MOBILE_TARGETS_HIDDEN_AT_SPAWN: readonly MobileTarget[] = ['tw-weapons'];
 export type Position = { x: number; y: number };
 export type LayoutPositions = Partial<Record<MobileTarget, Position>>;
 export type MobileLayout = { version: 1; landscape: LayoutPositions; portrait: LayoutPositions };
@@ -55,6 +62,11 @@ export function layoutNoticeShown(store: Pick<Settings, 'set'> = pageSettings): 
   try { store.set(MOBILE_LAYOUT_NOTICE_KEY, '1'); } catch { /* best-effort */ }
 }
 const changed = new Set<() => void>();
+/** The separate page Menu follows layout saves just like the menu/match pad. */
+export function onMobileLayoutChange(notify: () => void): () => void {
+  changed.add(notify);
+  return () => { changed.delete(notify); };
+}
 export function saveMobileLayout(layout: MobileLayout, store: Pick<Settings, 'set'> = pageSettings): boolean {
   const result = store.set(MOBILE_LAYOUT_KEY, JSON.stringify(decodeLayout(JSON.stringify(layout))));
   if (result.ok) {
@@ -87,7 +99,7 @@ export function mobileBounds(doc: Document): LayoutBounds {
     height: Math.max(0, (visible ? viewport.height : doc.documentElement.clientHeight) - top - bottom) };
 }
 const originals = new WeakMap<HTMLElement, { css: string; marker?: HTMLElement }>();
-const query = (root: HTMLElement, id: string): HTMLElement | null => root.querySelector(`[id="${id}"]`);
+const query = (root: HTMLElement, id: string): HTMLElement | null => root.id === id ? root : root.querySelector(`[id="${id}"]`);
 function restore(el: HTMLElement): void {
   const old = originals.get(el);
   if (!old) return;
@@ -114,8 +126,8 @@ function place(el: HTMLElement, at: Position, width: number, height: number): vo
   el.style.width = `${width}px`; el.style.height = `${height}px`;
 }
 /** The actual hit targets move, not just their artwork. Reset removes every override. */
-export function applyMobileLayout(root: HTMLElement, positions: LayoutPositions, bounds: LayoutBounds): void {
-  for (const id of MOBILE_TARGETS) {
+export function applyMobileLayout(root: HTMLElement, positions: LayoutPositions, bounds: LayoutBounds, targets: readonly MobileTarget[] = MOBILE_TARGETS): void {
+  for (const id of targets) {
     const el = query(root, id);
     if (!el) continue;
     const zone = id === 'stick-rest' ? query(root, 'stick-zone') : id === 'aim-rest' ? query(root, 'aim-zone') : null;
@@ -142,16 +154,23 @@ export function mountMobileLayout(root: HTMLElement, release: () => void): () =>
   // applied at once there; every browser has `requestAnimationFrame`, so nothing a player sees changes.
   const win = root.ownerDocument.defaultView! as Window & typeof globalThis;
   let pending = 0;
+  // Menu belongs to the page overlay and stays movable outside walking mode too. Its owner applies it separately.
+  const targets = MOBILE_TARGETS.filter((id) => id !== 'touch-menu');
+  const apply = (positions: LayoutPositions): void => applyMobileLayout(root, positions, mobileBounds(root.ownerDocument), targets);
   const update = (): void => {
     pending = 0;
     const active = root.classList.contains('is-walking');
     const layout = readMobileLayout();
     const orientation = layoutOrientation(win.innerWidth, win.innerHeight);
-    applyMobileLayout(root, active ? layout[orientation] : {}, mobileBounds(root.ownerDocument));
+    const saved = layout[orientation];
+    const positions: LayoutPositions = active ? saved : {};
+    // INV is also shown while spectating, when the walking pad itself is hidden.
+    if (!active && saved['tw-weapons']) positions['tw-weapons'] = saved['tw-weapons'];
+    apply(positions);
   };
   const frames = typeof win.requestAnimationFrame === 'function';
   const queue = (): void => { if (!frames) update(); else if (!pending) pending = win.requestAnimationFrame(update); };
-  const refresh = (): void => { release(); applyMobileLayout(root, {}, mobileBounds(root.ownerDocument)); queue(); };
+  const refresh = (): void => { release(); apply({}); queue(); };
   const storage = (e: StorageEvent): void => { if (e.key === MOBILE_LAYOUT_KEY || e.key === null) refresh(); };
   const observer = new win.MutationObserver(queue);
   observer.observe(root, { attributes: true, attributeFilter: ['class'] });
@@ -171,6 +190,6 @@ export function mountMobileLayout(root: HTMLElement, release: () => void): () =>
     observer.disconnect(); pictures?.disconnect(); changed.delete(refresh); if (frames && pending) win.cancelAnimationFrame(pending);
     win.removeEventListener('resize', refresh); win.removeEventListener('storage', storage);
     win.visualViewport?.removeEventListener('resize', queue);
-    applyMobileLayout(root, {}, mobileBounds(root.ownerDocument));
+    apply({});
   };
 }

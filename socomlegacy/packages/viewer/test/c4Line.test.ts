@@ -96,7 +96,9 @@ describe('LATER 121, the review\'s F1: the camera\'s eye is an aim eye too (the 
     expect(c4Line(grid(), HEAD, { path: BARRIER, point: [FAR, 12, 0] }, '', [[30, 20, 0]])).toEqual({ clear: false, why: 'missed' });
   });
 
-  it('the camera\'s line never excuses a wall: walled stays the head\'s (another node, a kerb, between the head and the point)', () => {
+  // LATER 2063 (R611; re-pointed): the original plants through another node's wall (C4-THROUGH-WALL-OTHER), so a kerb
+  // between the head and the point no longer refuses: the line is clear, the named face found. Was: walled.
+  it('LATER 2063: another node (a kerb) between the head and the point is no wall: clear, the named face found', () => {
     const kerb = 'worldmodel/kerb';
     const polys: WorldPoly[] = [{ ...across('worldmodel/floor', 0), ditype: 3, points: Float32Array.from([-1000, 0, 1000, 1000, 0, 1000, 1000, 0, -1000, -1000, 0, -1000]) },
       { ...across(kerb, 20), points: Float32Array.from([20, 0, -20, 20, 0, 20, 20, 14, 20, 20, 14, -20]) }, across(TOPPED, 30)];
@@ -106,6 +108,7 @@ describe('LATER 121, the review\'s F1: the camera\'s eye is an aim eye too (the 
       { modelName: 'worldmodel', path: TOPPED, first: 2, count: 1, flags: FLAGS },
     ];
     const g = groundGrid(packGround(params, polys, owners));
-    expect(c4Line(g, STAND_HEAD, { path: TOPPED, point: [30, 9, 0] }, '', [CAMERA])).toEqual({ clear: false, why: 'walled' });
+    expect(c4Line(g, STAND_HEAD, { path: TOPPED, point: [30, 9, 0] }, '', [CAMERA])).toMatchObject({ clear: true });
+    expect(c4Line(g, STAND_HEAD, { path: TOPPED, point: [30, 9, 0] })).toMatchObject({ clear: true });   // the head alone too
   });
 });

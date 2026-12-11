@@ -1,6 +1,6 @@
 import { PAD_BUTTON, PAD_PRESS, type Input, type PadFlag } from './gamepad';
 import { OVERLAY_MAX_BUTTON } from './overlayButtonSetting';
-import { SETUP_KEY } from './startupSettings';
+import { readPreference, SETUP_KEY } from './startupSettings';
 
 /**
  * h59U9CLb: double binds and combo binds -- a **browser adaptation** (the original pad has no extra binds), off by
@@ -60,9 +60,9 @@ export type ExtraAction = (typeof PAD_EXTRA_ACTIONS)[number];
 export type ExtraWarning = 'same-thumb';
 
 /** A double bind: `button` held also holds `action`. */
-export interface DoubleBind { button: number; action: ExtraAction }
+export interface DoubleBind { button: number; action: PadFlag }
 /** A combo: `button` pressed while `modifier` is already held holds `action`, until either is let go. */
-export interface ComboBind { modifier: number; button: number; action: ExtraAction; warning?: ExtraWarning }
+export interface ComboBind { modifier: number; button: number; action: PadFlag; warning?: ExtraWarning }
 export interface PadExtras { readonly doubles: readonly DoubleBind[]; readonly combos: readonly ComboBind[] }
 
 /** No extras: the default. */
@@ -186,3 +186,322 @@ export function applyPadExtras(extras: PadExtras, input: Input, pressed: readonl
   if (out.stanceOff && (extras.doubles.some((d, i) => d.action === 'stance' && doublePressed[i]) || extras.combos.some((c, i) => c.action === 'stance' && comboPressed.has(i)))) out.stanceOff = false;
   return out;
 }
+
+/* ---------- BIND-COLUMN (OT.R169): the second column, keys in either slot, the page features' binds ---------- */
+
+/**
+ * BIND-COLUMN (product track; **a browser adaptation**, OT.R28: the original pad has no rebinding beyond its presets;
+ * OT.R169, the owner, 2026-11-29: "get rid of our old extra binds ui and turn it into a new second column in the button
+ * mapping UI ... Allow keyboard binds to all buttons now as well"). The extras above become what a row's **second slot**
+ * writes: each logical button of Button mapping (`./startupSettings` `PAD_BUTTON_NAMES`, row `i`) has one more trigger --
+ * a pad button, a held combo (modifier + button), or a keyboard key -- that holds the lanes that logical button holds in
+ * the active map (`./gamepad` `padButtonLanes`: the presets and FIRE RATE's swap followed, Q4), ORed in after the pad's
+ * own by `applyPadExtras` (Q1 the same frame, held exactly while the trigger is held, an added stance a press, no macro,
+ * never under a menu). Either slot may hold a key (`KeyTrigger`): a key in the primary slot stands in for the row's pad
+ * button. **OT.R169: no key drives a stick and no mouse button is bindable; game-action keys are read only while a
+ * controller is read** (`applyPadBinds`' `pressed` null: the input untouched), so a keyboard alone never plays a match.
+ * A slot feeds the game's lanes only, never a menu's buttons (a key in START's slot opens no START menu).
+ *
+ * **The record**: version 2 under today's key (`padExtrasKeyOf`, one per pad profile). A version 1 record (h59U9CLb's
+ * extras) is migrated on read (`parsePadBinds`): each extra fills the second slot of the first logical button whose lanes
+ * hold its action; one already filled, or an action no button holds (Crouch, Prone: SEPARATE's binds), is kept in the
+ * record's `notCarried` and said once by the reader's caller -- never dropped. Keys are stored with the pad profile they
+ * were made under (the screen binds nothing without a pad, and OT.R169 reads no game key without one).
+ */
+export const PAD_BINDS_VERSION = 2;
+/** The logical buttons with two slots (Button mapping's action rows). */
+export const PAD_BIND_ROWS = 16;
+
+/** A pad button held (a second slot's double bind). */
+export interface PadButtonTrigger { kind: 'button'; button: number }
+/** A held combo: `button` pressed while `modifier` is already held, until either is let go. */
+export interface PadComboTrigger { kind: 'combo'; modifier: number; button: number; warning?: ExtraWarning }
+/** A keyboard key (`KeyboardEvent.code`); a page feature's may carry modifiers (Ctrl+Shift+S). Escape is never one. */
+export interface KeyTrigger { kind: 'key'; code: string; ctrl?: boolean; shift?: boolean; alt?: boolean; meta?: boolean }
+export type Trigger = PadButtonTrigger | PadComboTrigger | KeyTrigger;
+
+export interface PadBinds {
+  /** Each logical button's second slot (null empty). */
+  readonly second: readonly (Trigger | null)[];
+  /** A key in a logical button's primary slot, in place of its pad button (null: the pad button, `config.bindings`). */
+  readonly primaryKeys: readonly (KeyTrigger | null)[];
+  /** Version 1 extras the migration could not place: kept, never applied, listed once. */
+  readonly notCarried: readonly unknown[];
+}
+const emptyRow = <T>(): (T | null)[] => Array.from({ length: PAD_BIND_ROWS }, () => null);
+export const EMPTY_PAD_BINDS: PadBinds = Object.freeze({ second: Object.freeze(emptyRow<Trigger>()), primaryKeys: Object.freeze(emptyRow<KeyTrigger>()), notCarried: Object.freeze([]) }) as PadBinds;
+
+/** `migrated`: the text read was version 1; `notCarried`, what this migration kept aside (empty otherwise). */
+export interface PadBindsParse { binds: PadBinds; migrated: boolean; notCarried: unknown[] }
+
+/** A key code a slot may hold: `KeyboardEvent.code`'s form, never Escape (the unbind and back key). */
+const isCode = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9]{1,32}$/.test(v) && v !== 'Escape';
+/** A stored trigger, validated alone (null when it is not one). */
+export function parseTrigger(v: unknown): Trigger | null {
+  if (!isRecord(v)) return null;
+  if (v.kind === 'button') return isButton(v.button) ? { kind: 'button', button: v.button } : null;
+  if (v.kind === 'combo') {
+    if (!isButton(v.modifier) || !isButton(v.button) || v.modifier === v.button) return null;
+    const c: PadComboTrigger = { kind: 'combo', modifier: v.modifier, button: v.button };
+    if (sameThumb(c.modifier, c.button)) c.warning = 'same-thumb';
+    return c;
+  }
+  if (v.kind === 'key' && isCode(v.code)) {
+    const k: KeyTrigger = { kind: 'key', code: v.code };
+    for (const m of ['ctrl', 'shift', 'alt', 'meta'] as const) if (v[m] === true) k[m] = true;
+    return k;
+  }
+  return null;
+}
+const plainTrigger = (t: Trigger | null): Trigger | null => {
+  if (!t) return null;
+  if (t.kind === 'combo') return { kind: 'combo', modifier: t.modifier, button: t.button };
+  return { ...t };
+};
+/** Two triggers the same (a combo's warning aside). */
+export function sameTrigger(a: Trigger | null, b: Trigger | null): boolean {
+  if (!a || !b || a.kind !== b.kind) return false;
+  if (a.kind === 'button') return a.button === (b as PadButtonTrigger).button;
+  if (a.kind === 'combo') return a.modifier === (b as PadComboTrigger).modifier && a.button === (b as PadComboTrigger).button;
+  const k = b as KeyTrigger;
+  return a.code === k.code && !!a.ctrl === !!k.ctrl && !!a.shift === !!k.shift && !!a.alt === !!k.alt && !!a.meta === !!k.meta;
+}
+
+/**
+ * The stored binds (a JSON string or its object; null absent) for `lanesOf` (a logical button's lanes, the active map's
+ * by the caller): version 2 read slot by slot (a bad slot empty, alone); version 1 migrated (above). Anything else empty.
+ */
+export function parsePadBinds(raw: unknown, lanesOf: (row: number) => readonly string[]): PadBindsParse {
+  if (raw === null || raw === undefined) return { binds: EMPTY_PAD_BINDS, migrated: false, notCarried: [] };
+  let v: unknown = raw;
+  if (typeof raw === 'string') { try { v = JSON.parse(raw); } catch { v = undefined; } }
+  if (!isRecord(v)) return { binds: EMPTY_PAD_BINDS, migrated: false, notCarried: [] };
+  if (v.version === PAD_BINDS_VERSION) {
+    const second = emptyRow<Trigger>(), primaryKeys = emptyRow<KeyTrigger>();
+    const s = Array.isArray(v.second) ? v.second : [], k = Array.isArray(v.primaryKeys) ? v.primaryKeys : [];
+    for (let i = 0; i < PAD_BIND_ROWS; i++) {
+      second[i] = parseTrigger(s[i]);
+      const key = parseTrigger(k[i]);
+      primaryKeys[i] = key?.kind === 'key' ? key : null;
+    }
+    return { binds: { second, primaryKeys, notCarried: Array.isArray(v.notCarried) ? [...v.notCarried] : [] }, migrated: false, notCarried: [] };
+  }
+  if (v.version !== PAD_EXTRAS_VERSION) return { binds: EMPTY_PAD_BINDS, migrated: false, notCarried: [] };
+  // Version 1: each entry as stored, in order (the doubles, then the combos); placed by its action, or kept.
+  const second = emptyRow<Trigger>();
+  const notCarried: unknown[] = [];
+  const rowOf = (action: string): number => {
+    for (let i = 0; i < PAD_BIND_ROWS; i++) if (lanesOf(i).includes(action)) return i;
+    return -1;
+  };
+  const place = (entry: unknown, t: Trigger | null): void => {
+    const row = isRecord(entry) && isAction(entry.action) ? rowOf(entry.action) : -1;
+    if (!t || row < 0 || second[row]) { notCarried.push(entry); return; }
+    second[row] = t;
+  };
+  for (const e of Array.isArray(v.doubles) ? v.doubles : []) place(e, isRecord(e) ? parseTrigger({ kind: 'button', button: e.button }) : null);
+  for (const e of Array.isArray(v.combos) ? v.combos : []) place(e, isRecord(e) ? parseTrigger({ kind: 'combo', modifier: e.modifier, button: e.button }) : null);
+  return { binds: { second, primaryKeys: emptyRow<KeyTrigger>(), notCarried }, migrated: true, notCarried };
+}
+
+/** The record's text, version 2 (the warnings are the reader's, not stored). */
+export function padBindsRecord(b: PadBinds): string {
+  return JSON.stringify({ version: PAD_BINDS_VERSION, second: b.second.map(plainTrigger), primaryKeys: b.primaryKeys.map(plainTrigger), notCarried: b.notCarried });
+}
+
+/** The first virtual button index a key takes in the extras' frame (past every pad button a binding names). */
+const KEY_BUTTON_BASE = OVERLAY_MAX_BUTTON + 1;
+
+/**
+ * One frame: `input` with the binds ORed in -- each slot's trigger held holds its logical button's lanes (`lanesOf`),
+ * through `applyPadExtras` (its rules and its `state`), a key as a virtual button past the pad's. `pressed`: the pad's
+ * physical buttons (`physicalPressed`), **null without a controller read -- then `input` itself, keys and all (OT.R169)**.
+ * `keyDown`: the bound-key reader's (`./controllerInput` `boundKeys`). A trigger on the overlay's opening button, or a
+ * combo whose modifier is a SEPARATE stance bind's button (`ctx`), is skipped, kept in the record.
+ */
+export function applyPadBinds(b: PadBinds, input: Input, pressed: readonly boolean[] | null, keyDown: (code: string) => boolean, state: PadExtrasState, menuOpen: boolean, lanesOf: (row: number) => readonly string[], ctx: PadExtrasContext): Input {
+  if (!pressed) { state.reset(); return input; }
+  const doubles: DoubleBind[] = [], combos: ComboBind[] = [];
+  const keys: string[] = [];
+  const keyButton = (code: string): number => { let k = keys.indexOf(code); if (k < 0) { k = keys.length; keys.push(code); } return KEY_BUTTON_BASE + k; };
+  const add = (t: Trigger | null, row: number): void => {
+    if (!t) return;
+    for (const lane of lanesOf(row) as readonly PadFlag[]) {
+      if (t.kind === 'key') doubles.push({ button: keyButton(t.code), action: lane });
+      else if (t.kind === 'button') { if (t.button !== ctx.overlayButton) doubles.push({ button: t.button, action: lane }); }
+      else if (t.modifier !== ctx.overlayButton && t.button !== ctx.overlayButton && !ctx.heldBinds.includes(t.modifier)) combos.push({ modifier: t.modifier, button: t.button, action: lane });
+    }
+  };
+  for (let i = 0; i < PAD_BIND_ROWS; i++) { add(b.primaryKeys[i] ?? null, i); add(b.second[i] ?? null, i); }
+  if (doubles.length === 0 && combos.length === 0) { state.reset(); return input; }
+  const all = [...pressed];
+  while (all.length < KEY_BUTTON_BASE) all.push(false);
+  for (const code of keys) all.push(keyDown(code));
+  return applyPadExtras({ doubles, combos }, input, all, state, menuOpen);
+}
+
+/* ---------- the page features' binds ---------- */
+
+/**
+ * BIND-COLUMN (the owner, 2026-11-29: "And then add some binds for our arbitrary features like streamer mode in there"):
+ * the binds screen's third group, "Page features" -- browser adaptations, nothing of the game -- each with the same two
+ * slots. The acts are `./streamerMode`'s (the hotkey part). Streamer mode's row defaults to today's Ctrl+Shift+S
+ * (`STREAMER_HOTKEY_ADAPTATION`), so nothing changes for a player who never opens the screen.
+ */
+export const PAGE_FEATURES = [
+  { id: 'streamer', name: 'Streamer mode' },
+  { id: 'mic', name: 'Microphone in game' },
+  { id: 'nameTags', name: 'Name tags' },
+  { id: 'clanTags', name: 'Clan tags in names' },
+  { id: 'joinLeave', name: 'Join/leave lines' },
+  { id: 'rangeReadout', name: 'Range readout' },
+  // LATER 2020 (product track; browser adaptations, OT.R28 / OT.R169; MISSION OT.R192): four keys read by their own
+  // listeners (`KEY_READ_FEATURES`), never toggled by `./streamerMode` `runFeatureBind`.
+  { id: 'scoreboard', name: 'Show scoreboard' },
+  { id: 'chatAll', name: 'Open text chat' },
+  { id: 'chatTeam', name: 'Open team chat' },
+  { id: 'damageReport', name: 'Damage report' },
+] as const;
+export type PageFeature = (typeof PAGE_FEATURES)[number]['id'];
+export type FeatureBinds = Readonly<Record<PageFeature, readonly [Trigger | null, Trigger | null]>>;
+/** The page features' binds, one record for the browser (not a pad's: a feature is the page's). */
+export const FEATURE_BINDS_KEY = `${PAD_EXTRAS_PREFIX}features`;
+export const FEATURE_BINDS_VERSION = 1;
+export const FEATURE_DEFAULT_BINDS: FeatureBinds = {
+  streamer: [{ kind: 'key', code: 'KeyS', ctrl: true, shift: true }, null],
+  mic: [null, null], nameTags: [null, null], clanTags: [null, null], joinLeave: [null, null], rangeReadout: [null, null],
+  // LATER 2020: the scoreboard held on Tab (`./scoreboardKeys`), the chat line opened on Enter or, with the team prefix
+  // in, on Slash (`./roundTextLine`; the lobby's Enter, `./softKeyboardKeys`), the damage report on D while the board is
+  // held in the report's window (`./damagePanel`; the default yields, `DAMAGE_REPORT_DEFAULT_YIELDS_ADAPTATION`).
+  scoreboard: [{ kind: 'key', code: 'Tab' }, null],
+  chatAll: [{ kind: 'key', code: 'Enter' }, null],
+  chatTeam: [{ kind: 'key', code: 'Slash' }, null],
+  damageReport: [{ kind: 'key', code: 'KeyD' }, null],
+};
+/**
+ * LATER 2020: the page features read by their own listeners -- the scoreboard's hold (`./scoreboardKeys`), the chat line's
+ * openers (`./roundTextLine`, `./softKeyboardKeys`), the damage report's key (`./damagePanel`) -- never a toggle of the
+ * feature listener (`./streamerMode` `runFeatureBind` says nothing for them, `featureOfKey` skips them). SF-3: they take a
+ * key only -- a pad trigger is refused at the listen (`./padBinding`) and reads unbound from the record (`parseFeatureBinds`).
+ */
+export const KEY_READ_FEATURES: ReadonlySet<PageFeature> = new Set<PageFeature>(['scoreboard', 'chatAll', 'chatTeam', 'damageReport']);
+/**
+ * DAMAGE_REPORT_DEFAULT_YIELDS_ADAPTATION (LATER 2020; a browser adaptation): the damage report's default D is not taken
+ * from a player who already holds D -- in another page feature's slot, or in a key slot the caller hands in (`elsewhere`,
+ * the pad profile's) -- while the record has no damage report entry of its own: the row reads unbound then. A D the
+ * player set on the row is kept.
+ */
+export const DAMAGE_REPORT_DEFAULT_YIELDS_ADAPTATION = "the damage report's default D is unbound while another slot holds D" as const;
+/**
+ * The stored features' binds: a feature absent from the record reads its default; a slot stored empty stays empty. The
+ * damage report's default yields to a D held elsewhere (`DAMAGE_REPORT_DEFAULT_YIELDS_ADAPTATION`; `elsewhere`, other key
+ * slots' codes).
+ */
+export function parseFeatureBinds(raw: unknown, elsewhere: readonly string[] = []): FeatureBinds {
+  let v: unknown = raw;
+  if (typeof raw === 'string') { try { v = JSON.parse(raw); } catch { v = undefined; } }
+  const slots = isRecord(v) && v.version === FEATURE_BINDS_VERSION && isRecord(v.slots) ? v.slots : {};
+  const out = {} as Record<PageFeature, readonly [Trigger | null, Trigger | null]>;
+  for (const { id } of PAGE_FEATURES) {
+    const s = slots[id];
+    out[id] = Array.isArray(s) ? [parseTrigger(s[0]), parseTrigger(s[1])] : FEATURE_DEFAULT_BINDS[id];
+    // The fresh review's SF-3: a key-read feature takes a key only; a pad trigger stored there (this batch's earlier
+    // builds took one, which nothing read) reads unbound.
+    if (KEY_READ_FEATURES.has(id)) out[id] = [keyOnly(out[id][0]), keyOnly(out[id][1])];
+  }
+  if (!Array.isArray(slots['damageReport'])) {
+    const d = FEATURE_DEFAULT_BINDS.damageReport[0] as KeyTrigger;
+    const held = elsewhere.includes(d.code) || PAGE_FEATURES.some(({ id }) => id !== 'damageReport' && out[id].some((t) => t?.kind === 'key' && t.code === d.code));
+    if (held) out.damageReport = [null, null];
+  }
+  return out;
+}
+const keyOnly = (t: Trigger | null): Trigger | null => (t?.kind === 'key' ? t : null);
+/** LATER 2020: a feature's key triggers, in slot order (a pad trigger left out). */
+export function featureKeys(b: FeatureBinds, f: PageFeature): KeyTrigger[] {
+  return b[f].filter((t): t is KeyTrigger => t?.kind === 'key');
+}
+/**
+ * The fresh review's SF-2 (a browser adaptation): every key code a pad profile's binds hold -- each action's primary key and
+ * its second slot's key -- the `elsewhere` the damage report's default yields to (`DAMAGE_REPORT_DEFAULT_YIELDS_ADAPTATION`).
+ */
+export function padBindsKeyCodes(b: PadBinds): string[] {
+  return [...b.primaryKeys, ...b.second].flatMap((t) => (t?.kind === 'key' ? [t.code] : []));
+}
+/**
+ * SF-2: the chosen pad profile's key codes (`padBindsKeyCodes`) as the pad reader last read them (`./controllerInput`
+ * `ControllerInput` writes it at each read of the binds) -- data handed across with no import from here to the reader. The
+ * stored binds' readers (`storedFeatureBinds`: the scoreboard's report key, the hint) yield the default D to it.
+ */
+export const profileKeys: { codes: readonly string[] } = { codes: [] };
+/**
+ * LATER 2020: the features' binds as this browser holds them (`FEATURE_BINDS_KEY`, the page's one storage door). SF-2: the
+ * damage report's default yields to `elsewhere`, by default the chosen pad profile's key codes (`profileKeys`).
+ */
+export function storedFeatureBinds(elsewhere: readonly string[] = profileKeys.codes): FeatureBinds {
+  return parseFeatureBinds(readPreference(FEATURE_BINDS_KEY), elsewhere);
+}
+export function featureBindsRecord(b: FeatureBinds): string {
+  const slots: Record<string, (Trigger | null)[]> = {};
+  for (const { id } of PAGE_FEATURES) slots[id] = [plainTrigger(b[id][0]), plainTrigger(b[id][1])];
+  return JSON.stringify({ version: FEATURE_BINDS_VERSION, slots });
+}
+/**
+ * The delta review of aa57ac6f9b, S2 (a browser adaptation): the record with one feature's row set -- every other row as
+ * stored (`raw`), a row absent from it left absent, so a default (and the damage report's yield, a view) is never frozen
+ * into the record by binding another row.
+ */
+export function featureRowRecord(raw: unknown, id: PageFeature, row: readonly [Trigger | null, Trigger | null]): string {
+  let v: unknown = raw;
+  if (typeof raw === 'string') { try { v = JSON.parse(raw); } catch { v = undefined; } }
+  const stored = isRecord(v) && v.version === FEATURE_BINDS_VERSION && isRecord(v.slots) ? v.slots : {};
+  const slots: Record<string, (Trigger | null)[]> = {};
+  for (const f of PAGE_FEATURES) {
+    const s = stored[f.id];
+    if (f.id === id) slots[f.id] = [plainTrigger(row[0]), plainTrigger(row[1])];
+    else if (Array.isArray(s)) slots[f.id] = [plainTrigger(parseTrigger(s[0])), plainTrigger(parseTrigger(s[1]))];
+  }
+  return JSON.stringify({ version: FEATURE_BINDS_VERSION, slots });
+}
+
+/** A key event matches a key trigger: its code, and exactly its modifiers. */
+export function keyMatches(t: KeyTrigger, e: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>): boolean {
+  return e.code === t.code && e.ctrlKey === !!t.ctrl && e.shiftKey === !!t.shift && e.altKey === !!t.alt && e.metaKey === !!t.meta;
+}
+/**
+ * LATER 2020: a HOLD's key down (the scoreboard's): its code, and Ctrl, Alt and Meta exactly; Shift free unless the
+ * trigger carries it (Shift+Tab held showed the board before the bind, as Tab did).
+ */
+export function holdKeyMatches(t: KeyTrigger, e: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>): boolean {
+  return e.code === t.code && e.ctrlKey === !!t.ctrl && e.altKey === !!t.alt && e.metaKey === !!t.meta && (!t.shift || e.shiftKey);
+}
+/** The modifier keys' codes: never a feature's key by themselves (a chord waits for its key); a game slot may take one. */
+export const MODIFIER_CODES: readonly string[] = ['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'];
+
+const KEY_WORDS: Readonly<Record<string, string>> = {
+  ShiftLeft: 'Left Shift', ShiftRight: 'Right Shift', ControlLeft: 'Left Ctrl', ControlRight: 'Right Ctrl', AltLeft: 'Left Alt',
+  AltRight: 'Right Alt', MetaLeft: 'Left Meta', MetaRight: 'Right Meta', ArrowUp: 'Up Arrow', ArrowDown: 'Down Arrow',
+  ArrowLeft: 'Left Arrow', ArrowRight: 'Right Arrow', CapsLock: 'Caps Lock',
+};
+/** A key's name: `KeyboardEvent.code` made readable ("Key F", "Space", "Left Shift", "Digit 1", "Numpad 5"). */
+export function keyName(code: string): string {
+  return KEY_WORDS[code] ?? code.replace(/^(Key|Digit|Numpad)(.+)$/, '$1 $2').replace(/([a-z])([A-Z])/g, '$1 $2');
+}
+/** A key trigger's name; a chord's key without "Key " or "Digit " ("Ctrl+Shift+S"). */
+export function triggerName(t: KeyTrigger): string {
+  const mods = [t.ctrl ? 'Ctrl' : '', t.alt ? 'Alt' : '', t.shift ? 'Shift' : '', t.meta ? 'Meta' : ''].filter(Boolean);
+  if (!mods.length) return keyName(t.code);
+  return [...mods, keyName(t.code).replace(/^(Key|Digit) /, '')].join('+');
+}
+
+/** LATER 2020: a key trigger as a hint's key cap -- its name in capitals, without "Key " or "Digit " ("[TAB]", "[D]"). */
+export function keyCap(t: KeyTrigger): string {
+  return `[${triggerName(t).replace(/^(Key|Digit) /, '').toUpperCase()}]`;
+}
+
+/**
+ * The page's hooks between the binds' readers, with no import between them: `listening`, a slot's key listen under way on
+ * Button mapping (`./padBinding`), when no feature bind fires (the key pressed is the slot's); `runFeature`, the page
+ * features' act (`./streamerMode` sets it), which a pad trigger in a match fires (`./controllerInput`).
+ */
+export const bindHooks: { listening: boolean; runFeature: ((f: PageFeature) => void) | null } = { listening: false, runFeature: null };

@@ -85,7 +85,7 @@ describe.skipIf(!reader || !pack)(`research 230: explosives${!reader || !pack ? 
         positive.g.select('M67');
         const positiveLeft = positive.g.stats().left;
         positive.g.pull();
-        positive.run(4 * TICK);
+        positive.run(8 * TICK);                          // LATER 1302: eight ticks past the hold's two dead game frames (was four)
         positive.g.release();
         positive.run(2);
         expect(positive.thrown).toHaveLength(1);
@@ -161,8 +161,8 @@ describe.skipIf(!reader || !pack)(`research 230: explosives${!reader || !pack ? 
     for (const n of [0, 1, 3])
         it(`rejects a ${n}-tick under-threshold tap`, () => expect(taps.get(n)!.thrown).toBe(0));
     // FUN_005be9a0 D:L475497-475498: the refusal zeroes the power (FUN_00592d40 D:L451964) and pushes no clip; the count
-    // falls only at hand-open (FUN_005c1970 D:L477039-477042). The four-tick tap (.185494) is the positive control.
-    it('a refused tap starts no throw and spends nothing: no throwStart, no body owner, the grenade still up; four ticks throw and spend one (PAR-20 D10)', () => {
+    // falls only at hand-open (FUN_005c1970 D:L477039-477042). The eight-tick hold (0.212 since LATER 1302's two dead game frames; was the four-tick tap's .185494) is the positive control.
+    it('a refused tap starts no throw and spends nothing: no throwStart, no body owner, the grenade still up; eight ticks throw and spend one (PAR-20 D10)', () => {
         for (const n of [0, 1, 3]) expect(taps.get(n)).toEqual({ thrown: 0, starts: 0, spent: 0, phase: 'ready', up: true, body: null });
         expect(positiveSpent).toBe(1);
     });

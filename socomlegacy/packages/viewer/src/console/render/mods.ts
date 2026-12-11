@@ -1,6 +1,6 @@
 import { esc, ico } from '../icons';
 import { MODS_DROP_ROW, MODS_FIRST_PACK_ROW, MODS_TEXTURE_ROW, modsTestHdRow, type Adapters, type ConsoleState, type ModsRowView } from '../state';
-import { TEST_HD_PACK_ABOUT, TEST_HD_PACK_LABEL } from '../adapters/mods';
+import { HD_REPORT_COPY_ATTR, HD_REPORT_COPY_LABEL, TEST_HD_PACK_ABOUT, TEST_HD_PACK_LABEL } from '../adapters/mods';
 import { HD_PACK_AUTHOR } from '../../hdPackCredit';
 import { screenHead } from './head';
 import { rowHtml, stepRowHtml } from './rows';
@@ -46,6 +46,10 @@ export function modsHtml(s: ConsoleState, a: Adapters): string {
     { focused: s.md.row === MODS_DROP_ROW, index: MODS_DROP_ROW, act: 'mdrow' }));
   const chosen = v.textures.find((t) => t.id === v.texture)?.label ?? 'Original';
   body.push(stepRowHtml('mdrow', 'mdstep', MODS_TEXTURE_ROW, s.md.row === MODS_TEXTURE_ROW, 'Texture pack', chosen, { about: 'Original or one installed texture pack' }));
+  // HD-DIAG (HD_REPORT_ADAPTATION; a playtest instrument): the HD pack status line and its Copy report (no row: the pad's
+  // rows are as before), and the report in a selectable field once the clipboard refused it.
+  if (v.hdStatus) body.push(`<div class="cx-mods__hd" role="status" data-key="mods-hd-status"><span class="cx-mods__hd-line">${esc(v.hdStatus)}</span> <button type="button" class="cx-mods__copy" ${HD_REPORT_COPY_ATTR}>${HD_REPORT_COPY_LABEL}</button></div>`);
+  if (v.hdReport) body.push(`<textarea class="cx-mods__hd-report" readonly rows="8" aria-label="HD texture report" data-key="mods-hd-report">${esc(v.hdReport)}</textarea>`);
   if (v.message) body.push(`<div class="cx-mods__message is-${v.message.tone}" role="status" data-key="mods-message">${esc(v.message.words)}</div>`);
   if (v.storePage) body.push(`<a class="cx-mods__store" href="${esc(v.storePage)}" target="_blank" rel="noopener">Get the HD pack by ${HD_PACK_AUTHOR} on Thunderstore</a>`);
   body.push(rowHtml({ kind: 'header', label: 'Installed' }, { focused: false, index: -1, act: 'mdrow' }));

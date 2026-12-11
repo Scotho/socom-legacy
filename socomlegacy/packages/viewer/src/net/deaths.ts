@@ -187,12 +187,18 @@ const TRANSITION_ENDS: Readonly<Record<string, readonly [Stance, Stance]>> = {
  * The flinch body of a mover (`Walker`, the room's `MoverSim`'s or the page's): its posture and, while a transition
  * plays, the change's origin and destination and the clip's phase (0 to 1 along the clip; a reversed one runs 1 to 0).
  */
-export function flinchBodyOf(w: { posture: Stance; action: { name: string; t: number; seconds: number | null; reversed: boolean } | null }): FlinchBody {
+export function flinchBodyOf(w: { posture: Stance; stance?: Stance; action: { name: string; t: number; seconds: number | null; reversed: boolean } | null }): FlinchBody {
+  // CROUCH-RUN-RAW-STANCE (reading, pending review -- atlas-parity's read `w-crouchrun-stance/reading.md` sha256
+  // 97df8665...): the hit reaction reads GetStance MODE 0, the raw stance word `+0x174` (UpdateHealth D4:L502441), so a
+  // crouch-runner (the word crouched, the body drawn standing) flinches crouched. The port's raw word is `Walker.stance`;
+  // it differs from `posture` only in the crouch run. (The death clip, D4:L499756 / L499868, already took the raw word:
+  // the room passes `walker.stance` to `deathClip`.)
+  const posture = w.stance ?? w.posture;
   const a = w.action, ends = a ? TRANSITION_ENDS[a.name] : undefined;
-  if (!a || !ends || !(a.seconds !== null && a.seconds > 0)) return { posture: w.posture };
+  if (!a || !ends || !(a.seconds !== null && a.seconds > 0)) return { posture };
   const run = Math.min(1, Math.max(0, a.t / a.seconds));
   const [from, to] = a.reversed ? [ends[1], ends[0]] : ends;
-  return { posture: w.posture, transition: { from, to, phase: a.reversed ? 1 - run : run, reversed: a.reversed } };
+  return { posture, transition: { from, to, phase: a.reversed ? 1 - run : run, reversed: a.reversed } };
 }
 
 /** The flinch's stance row (`FLINCH_STANCE_READING`): a transition's origin in its first half of play, else the posture. */
@@ -200,6 +206,34 @@ export function flinchStance(body: FlinchBody): Stance {
   const t = body.transition;
   if (t && (t.reversed ? t.phase > 0.5 : t.phase < 0.5)) return t.from;
   return body.posture;
+}
+
+/**
+ * DEATH_FORCED_PRONE_READING (LATER 1747, the Fable review's F2; reading, pending review): the death pick forces row 2,
+ * prone, while actor `+0x1060` bit 0x10 is set, BEFORE the transition arm (r0004 `FUN_005a61b0` D4:L499881-499883; r0001
+ * `FUN_005a0700` D:L458859-458861). Its setters are the blast knock's (r0004 `FUN_00583ad0` D4:L481621-481623,
+ * D4:L481699-481701, under `DAT_0045d481 == 0`; r0001 `FUN_0057e770` D:L441031-441033, under `DAT_0045a0c1 == 0`), the
+ * port's reading of "offline": online it is never set, so the port, a network game, does not model it. Not built (`'not modelled'`): a
+ * capture of an online blast death proves it unset, an offline one would show the forced prone.
+ */
+export const DEATH_FORCED_PRONE_READING = 'not modelled' as const;
+
+/**
+ * LATER 1747 (reading, pending review: a Fable read; r0004 `FUN_005a61b0` D4:L499853-499917, r0001 the same D:L458846-458893):
+ * a player's bullet death's stance row -- the RAW stance word (`Walker.stance`, GetStance mode 0, D4:L499868; LATER 980),
+ * except while a stance change plays in its first half (the same arm as the flinch's, D4:L499884-499914): then the
+ * posture being LEFT. The port's word is the destination at the press, so shot just after pressing crouch from standing
+ * the original plays a STAND death. Not built: the forced-prone bit `+0x1060` 0x10 (D4:L499881-499883), set only by the
+ * offline blast knock (`FUN_00583ad0` under `DAT_0045d481` == 0), no port counterpart.
+ */
+export function deathStanceOf(w: { stance: Stance; posture: Stance; action: { name: string; t: number; seconds: number | null; reversed: boolean } | null },
+  flinchedSince = false): Stance {
+  // The Codex second read cx-1747 (F1): the arm asks the CURRENT play (`FUN_0057d220`, D4:L478054-478067), and an accepted
+  // flinch replaces the play (`FUN_005a2690` D:L460018-460025; the stack cleared, `FUN_0058a4d0`) -- so after a flinch
+  // taken since the change began no transition is current and the row is the raw word's. The port's mover keeps its
+  // action through a flinch; the caller says whether one was taken since (`flinchedSince`).
+  if (flinchedSince) return w.stance;
+  return flinchStance({ ...flinchBodyOf(w), posture: w.stance });
 }
 
 /**

@@ -48,6 +48,15 @@ const cases: { map: string; target: string; pose: [number, number, number, numbe
   { map: 'MP73', target: 'access2/access_point=access_point/good_parts/di_good', pose: [839.528900,70.181396,1676.239563,180,-16.690561] },
   { map: 'MP82', target: 'access1/access1=access1/good_parts/di_good', pose: [435.000015,-24.600008,465.500015,180,0.701205] },
   { map: 'MP83', target: 'access1/access_topgate=access_topgate/good_parts/di_good', pose: [1497.204895,97.400842,1581.436401,180,-18.746465] },
+  // LATER 2024: Requiem's access2, posed as access1 is. Both are `access_topgate` instances lying the same way (research
+  // 173:285-286: a 22.35-wide box across x, ~1.2 deep in z); access1's pose is access_action1 (1497.202, 91.582, 1593.755)
+  // plus (0.003, 5.818, -12.319). access2's: access_action2 (938.981, 91.578, 1646.244) plus the same x/z offset, the
+  // pose's y 15.4 over the hull face under it (wc13 at 82.191), the same yaw and pitch. The pose's y is NOT where the eye
+  // ends up: access2 stands on SNOW (material byte 17), whose soil FOOT_STEP_OFFSET -0.8 sets the walker 0.8 under the
+  // face (81.391; LANDING_FOOT_STEP_OFFSET_READING, research 151 s9.1, LATER 2028's read), so the eye is 16.2 over the feet;
+  // from the walker's actual feet with the third-person rig c4AimPick strikes access2's di_good at y 99.56 (hip reach^2
+  // 196.7 of 396; access1 by the same computation 100.31 / 189.0). Written, not yet run in a browser.
+  { map: 'MP83', target: 'access2/access_topgate=access_topgate/good_parts/di_good', pose: [938.983582,97.591297,1633.925171,180,-18.746465] },
 ];
 // Follow-up regression: Fish Hook also plants above/below the original reticle point; Death Trap covers both gates.
 // These camera deltas are browser-test instruments, not gameplay tuning.

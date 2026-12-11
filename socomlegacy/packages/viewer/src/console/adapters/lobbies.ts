@@ -3,7 +3,7 @@ import { ELIGIBLE_RANKS, type MissionRecord } from '@s2u/ui';
 import { GRAPHICS_RECOVERY_PARAM } from '../../graphicsLost';
 import { devMode, devSwitches } from '../../source';
 import {
-  MU_CUSTOM_MATCHES_TIMEOUT_MS_ADAPTATION, customMatchAddress, customMatchMap, fetchCustomMatchSource, lobbyGameDetails,
+  MU_CUSTOM_MATCHES_TIMEOUT_MS_ADAPTATION, customMatchAddress, customMatchMap, fetchCustomMatchSource, gameMapName, lobbyGameDetails,
   type CustomMatch, type CustomMatchServer, type CustomMatchSource, type LobbyGame, type LobbyView,
 } from '../../modern/lobbies/data';
 import { LobbyPoller } from '../../modern/lobbies/poller';
@@ -88,7 +88,8 @@ export function playersOf(names: readonly string[] | null, priv: boolean, kind: 
  */
 function mapAndMode(g: LobbyGame, missions: readonly MissionRecord[] | null): { map: string; mode: string | null } {
   const m = lobbyGameDetails(g, missions).mission;
-  return { map: m?.available ? mapLabel(m.mapName ?? '--') : g.map ? mapLabel(g.map) : '--', mode: m?.available ? sentence(m.typeWord ?? '') : null };
+  const plain = m?.available ? mapLabel(m.mapName ?? '--') : g.map ? mapLabel(g.map) : '--';
+  return { map: gameMapName(g, plain), mode: m?.available ? sentence(m.typeWord ?? '') : null };
 }
 
 /** The section's clan flag's words (its row's `Clan game` mark; `gameListRow`'s CLAN, GenericField3 set, `FUN_002e2ce0`). */
@@ -156,6 +157,8 @@ export function gameDetail(view: LobbyView, id: number, missions: readonly Missi
   return {
     kind: 'ok', id: `game:${g.id}`, name: g.name, room: room ? `room:${room.id}` : null, roomName: room?.name ?? null, locked: g.locked,
     full: gameFull(g), inProgress: g.inProgress, facts, details, players: playersOf(g.names, g.private, 'game'),
+    stem: g.map, ...(g.variant ? { variant: g.variant } : {}),          // LUI-9: the card's still, by the map's stem
+    ...(g.seats ? { seats: g.seats.map((x) => ({ ...x })) } : {}),       // LUI-12: the players view's sides, as the wire gives them
   };
 }
 

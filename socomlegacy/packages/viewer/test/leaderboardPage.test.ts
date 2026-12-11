@@ -1,32 +1,36 @@
 // @vitest-environment jsdom
 /**
- * LCM-11b (the LIVE cards plan; LCM.R10, R11, R12 as amended by R13 and R14; product track, OT.R53): the `/leaderboard`
- * page over central's `/api/ladder/leaders`, `/board` and `/find` (LCM-11a, `central/src/leaderboardHttp.ts`), rendered
- * from fixtures with a stub fetch. A browser adaptation: it reads central and changes nothing the game does.
+ * LATER 1798 stage 2b (the owner's chosen ORIGINAL B, "launcher console", 2026-11-29; product track, OT.R53, a browser
+ * adaptation throughout): the `/leaderboard` page over central's `/api/ladder/leaders`, `/board`, `/weapons` and `/find`,
+ * rendered from fixtures with a stub fetch. It keeps the rulings the page carried (LCM.R11 the top 3 as cards and the
+ * table from No. 4, 25 a page; LCM.R13 the 13 boards and the 3 periods, the 5 tab boards with their No. 1; LCM.R12 the
+ * game's ranking said only on Score over all time; the kills board's weapon filter; find; the address; dispose) and
+ * draws them in the launcher's console look. It reads central and changes nothing the game does. Names invented.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  accText, boardUrl, COLUMN_BOARDS_ADAPTATION, findUrl, hsText, LEADERBOARD_FIRST_ROW_ADAPTATION, LEADERBOARD_PAGE_SIZE_ADAPTATION, leaderboardPage,
-  leadersUrl, pageFromForPos, pageStarts, queryOf, stateOf, weaponsUrl, type LeaderboardFetch,
+  accText, boardUrl, COLUMN_BOARDS_ADAPTATION, findUrl, hsText, LEADERBOARD_FIRST_ROW_ADAPTATION, LEADERBOARD_PAGE_SIZE_ADAPTATION,
+  LEADERBOARD_STALE_AFTER_ADAPTATION, LEADERBOARD_UNKNOWN_WEAPON_ADAPTATION, leaderboardPage, leadersUrl, mountLeaderboard, pageFromForPos,
+  pageStarts, queryOf, stateOf, weaponsUrl, type LeaderboardDeps, type LeaderboardFetch,
 } from '../src/leaderboard/leaderboardPage';
+import { footerLine } from '../src/projectSite/components';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
 interface Row {
   pos: number; name: string; clan: string | null; medal: number | null; score: number; kills: number; deaths: number; kd: number; hsPct: number;
   hitPct: number; plants: number; defuses: number; rescues: number; objectives: number; assists: number; timeSec: number; games: number;
-  respawnKills: number; assistGames: number; roundsWon: number | null; roundsLost: number | null;
-  topMap?: string | null; topMapName?: string | null; weaponKills?: number; weaponHeadShots?: number;
+  respawnKills: number; assistGames?: number; topMap?: string | null; topMapName?: string | null; topMapVariant?: 'day' | 'night';
+  weaponKills?: number; weaponHeadShots?: number; wins?: number; losses?: number; wl?: number;
 }
 
 function row(pos: number, name: string, over: Partial<Row> = {}): Row {
   return {
     pos, name, clan: null, medal: 5, score: 2000 - pos * 10, kills: 1000 - pos, deaths: 500, kd: 1.5, hsPct: 40.5, hitPct: 22, plants: 3,
-    defuses: 2, rescues: 1, objectives: 6, assists: 9, timeSec: 7_380, games: 50, respawnKills: 4, assistGames: 3, roundsWon: 120,
-    roundsLost: 80, ...over,
+    defuses: 2, rescues: 1, objectives: 6, assists: 9, timeSec: 7_380, games: 50, respawnKills: 4, assistGames: 3, ...over,
   };
 }
 
@@ -43,30 +47,37 @@ const LEADERS = (period: string) => ({
   ],
 });
 
-/** The answers' own build time (LCM-LB: `at`, the data's age the page prints). */
+/** The answers' own build time (central's `at`). */
 const AT = Date.UTC(2026, 10, 10, 22, 5);
-/** LCM-LB: when assists began to be counted (central's `assistsSince`; the live answer's, 2026-11-10 16:48:29Z). */
-const ASSISTS_SINCE = Date.UTC(2026, 10, 10, 16, 48, 29);
-/** LCM-LB: the first recorded weapon kill (`weaponSince`). */
 const WEAPON_SINCE = Date.UTC(2026, 10, 6, 14, 0);
-/** LCM-LB: the weapons the stub lists (invented counts; the names as the kill events record them). */
 const WEAPONS = [{ weapon: 'M4A1', kills: 1204 }, { weapon: 'SR-25', kills: 300 }];
+/** LATER 1798 stage 6: the first counted complete match's start (central's `winsSince`). */
+const WINS_SINCE = Date.UTC(2026, 10, 3, 9, 0);
+/** LATER 1798 stage 6: the clans' board, invented. */
+const CLANS = [
+  { pos: 1, tag: 'NSW', name: 'Invented Seals', members: 12, score: 1800 }, { pos: 2, tag: null, name: 'Untagged Invented', members: 3, score: 1200 },
+  ...Array.from({ length: 28 }, (_, i) => ({ pos: i + 3, tag: `T${i}`, name: `Clan ${i + 3}`, members: 2, score: 1000 - i })),
+];
+/** LATER 1894: a week's clans, invented (the sum of the members' period Score). */
+const WEEK_CLANS = [
+  { pos: 1, tag: 'RZR', name: 'Invented Razors', members: 2, score: 64 }, { pos: 2, tag: 'NSW', name: 'Invented Seals', members: 3, score: 41 },
+];
 
-function board(by: string, period: string, from: number, count: number, total: number, names?: string[], o: { assistsSince?: number | null; weapon?: string } = {}) {
+function board(by: string, period: string, from: number, count: number, total: number, names?: string[], o: { weapon?: string; wl?: boolean } = {}) {
   const n = Math.max(0, Math.min(count, total - from + 1));
-  const all = period === 'all';
   return {
-    by, period, total, from, qualifier: ['kd', 'hs', 'hit'].includes(by) ? 100 : null, assistsSince: o.assistsSince ?? null, at: AT,
+    by, period, total, from, qualifier: ['kd', 'hs', 'hit'].includes(by) ? 100 : by === 'wl' ? 25 : null, assistsSince: null, winsSince: WINS_SINCE, at: AT,
     ...(o.weapon ? { weapon: o.weapon, weaponSince: WEAPON_SINCE } : {}),
     rows: Array.from({ length: n }, (_, i) => row(from + i, names?.[i] ?? `P${from + i}`, {
-      clan: (from + i) % 2 ? 'TAG' : null, assistGames: (from + i) % 5 === 0 ? 0 : 3, roundsWon: all ? 120 : null, roundsLost: all ? 80 : null,
+      clan: (from + i) % 2 ? 'TAG' : null,
       ...(o.weapon ? { weaponKills: 200 - from - i, weaponHeadShots: 50 } : {}),
+      ...(o.wl ? { wins: 30, losses: 10, wl: 3 } : {}),
     })),
   };
 }
 
 /** A stub of central: answers each route from the fixtures above and records every URL asked. */
-function central(total = 60, opts: { fail?: boolean; find?: Record<string, number>; assistsSince?: number | null } = {}) {
+function central(total = 60, opts: { fail?: boolean; find?: Record<string, number>; wl?: boolean; clans?: number } = {}) {
   const asked: string[] = [];
   const fetchJson: LeaderboardFetch = async (url) => {
     asked.push(url);
@@ -77,9 +88,15 @@ function central(total = 60, opts: { fail?: boolean; find?: Record<string, numbe
     if (path === '/api/ladder/weapons') return { status: 200, body: { period: q['period'] ?? 'all', at: AT, weaponSince: WEAPON_SINCE, weapons: WEAPONS } };
     if (path === '/api/ladder/board') {
       const weapon = q['weapon'];
-      // central's LEADERBOARD_WEAPON_PARAM_ADAPTATION: by=kills only, a listed weapon exactly; else 400
       if (weapon !== undefined && (q['by'] !== 'kills' || !WEAPONS.some((w) => w.weapon === weapon))) return { status: 400, body: { error: 'bad request' } };
-      return { status: 200, body: board(q['by'] ?? 'score', q['period'] ?? 'all', Number(q['from'] ?? 1), Number(q['count'] ?? 25), total, undefined, { assistsSince: opts.assistsSince ?? null, ...(weapon ? { weapon } : {}) }) };
+      return { status: 200, body: board(q['by'] ?? 'score', q['period'] ?? 'all', Number(q['from'] ?? 1), Number(q['count'] ?? 25), total, undefined, { ...(weapon ? { weapon } : {}), wl: opts.wl ?? false }) };
+    }
+    if (path === '/api/ladder/clans') {
+      const from = Number(q['from'] ?? 1);
+      const count = Number(q['count'] ?? 25);
+      // LATER 1894: a week's or a day's clans are central's own fold (WEEK_CLANS here)
+      const all = (q['period'] !== undefined && q['period'] !== 'all' ? WEEK_CLANS : CLANS).slice(0, opts.clans ?? CLANS.length);
+      return { status: 200, body: { total: all.length, from, count, rows: all.slice(from - 1, from - 1 + count) } };
     }
     if (path === '/api/ladder/find') {
       const pos = opts.find?.[q['name'] ?? ''];
@@ -90,28 +107,36 @@ function central(total = 60, opts: { fail?: boolean; find?: Record<string, numbe
   return { asked, fetchJson };
 }
 
-async function mount(c: ReturnType<typeof central>): Promise<HTMLElement> {
-  const root = leaderboardPage({ fetchJson: c.fetchJson, base: '/' });
+const NOW = AT + 2 * 60_000;
+async function mount(c: { fetchJson: LeaderboardFetch }, over: LeaderboardDeps = {}): Promise<HTMLElement> {
+  const root = leaderboardPage({ fetchJson: c.fetchJson, base: '/', now: () => NOW, ...over });
   document.body.append(root);
   await vi.waitFor(() => expect(root.querySelector('[data-lb-state="ready"]')).not.toBeNull());
   return root;
 }
+async function mountAt(search: string, c: { fetchJson: LeaderboardFetch }, over: LeaderboardDeps = {}): Promise<HTMLElement> {
+  window.history.replaceState(null, '', `/leaderboard${search}`);
+  return mount(c, over);
+}
 
 const text = (el: Element | null | undefined): string => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
-const tableNames = (root: HTMLElement): string[] => [...root.querySelectorAll('.lb-table tbody .project-ident-name')].map((n) => text(n));
+const rowNames = (root: HTMLElement): string[] => [...root.querySelectorAll('.lb-table .lb-row .project-ident-name')].map((n) => text(n));
 const lastAsk = (asked: string[], path: string): string => [...asked].reverse().find((u) => u.startsWith(path)) ?? '';
+const railRow = (root: HTMLElement, by: string): HTMLButtonElement => root.querySelector<HTMLButtonElement>(`.lb-rail button[data-by="${by}"]`)!;
+const period = (root: HTMLElement, p: string): HTMLButtonElement => root.querySelector<HTMLButtonElement>(`.lb-period button[data-period="${p}"]`)!;
 
-afterEach(() => { document.body.replaceChildren(); window.history.replaceState(null, '', '/'); });   // LCM-16: the page writes its state to the address
+afterEach(() => { document.body.replaceChildren(); window.history.replaceState(null, '', '/'); });
 
-describe('LCM-11b: the URLs and the paging (pure)', () => {
+describe('the URLs and the paging (pure)', () => {
   it('builds each route\'s URL as central reads it', () => {
     expect(boardUrl('kills', 'week', 29)).toBe('/api/ladder/board?by=kills&period=week&from=29&count=25');
     expect(boardUrl('score', 'all', 1, 3)).toBe('/api/ladder/board?by=score&period=all&from=1&count=3');
     expect(leadersUrl('day')).toBe('/api/ladder/leaders?period=day');
     expect(findUrl('Ghost Line&x')).toBe('/api/ladder/find?name=Ghost%20Line%26x');
+    expect(weaponsUrl('week')).toBe('/api/ladder/weapons?period=week');
   });
 
-  it('pages of 25 from No. 4: 4, 29, 54 ... and the page holding a position', () => {
+  it('LCM.R11: pages of 25 from No. 4: 4, 29, 54 ... and the page holding a position', () => {
     expect(LEADERBOARD_PAGE_SIZE_ADAPTATION).toBe(25);
     expect(LEADERBOARD_FIRST_ROW_ADAPTATION).toBe(4);
     expect(pageStarts(60)).toEqual([4, 29, 54]);
@@ -128,435 +153,402 @@ describe('LCM-11b: the URLs and the paging (pure)', () => {
     expect(Object.keys(COLUMN_BOARDS_ADAPTATION)).not.toContain('deaths');
   });
 
-  it('the page has no name helper of its own: every name is the site\'s playerIdent (LCM-16 review fold)', async () => {
-    const mod: Record<string, unknown> = await import('../src/leaderboard/leaderboardPage');
-    expect(Object.keys(mod)).not.toContain('playerName');
+  it('the address: board, period, page and (kills only) weapon, read by hand and written short', () => {
+    expect(stateOf('?by=kills&weapon=M4A1%20Mod%20%26%20x&period=week')).toEqual({ by: 'kills', period: 'week', from: 4, weapon: 'M4A1 Mod & x' });
+    expect(stateOf('?by=kd&weapon=M4A1').weapon).toBeNull();
+    expect(stateOf('?by=nope&period=%3Cx%3E&from=-3')).toEqual({ by: 'score', period: 'all', from: 4, weapon: null });
+    expect(stateOf('?from=30').from).toBe(4);
+    expect(queryOf({ by: 'kills', period: 'week', from: 4, weapon: 'SR-25 & co' })).toBe('?by=kills&period=week&weapon=SR-25%20%26%20co');
+    expect(queryOf({ by: 'score', period: 'all', from: 4, weapon: 'M4A1' })).toBe('');
+    expect(queryOf({ by: 'kills', period: 'all', from: 29, weapon: null })).toBe('?by=kills&from=29');
+  });
+
+  it('headshot % to one decimal, accuracy whole', () => {
+    expect(hsText(39)).toBe('39.0%');
+    expect(accText(22.5)).toBe('23%');
   });
 });
 
-describe('LCM-11b: the page from fixtures', () => {
-  it('the top 3 as cards: No. 1 on its map\'s still, No. 2 on ink, No. 3 beside; then the table from No. 4', async () => {
-    const c = central(60);
-    const root = await mount(c);
-    expect(c.asked).toContain('/api/ladder/leaders?period=all');
-    expect(c.asked).toContain('/api/ladder/board?by=score&period=all&from=4&count=25');
-    const cards = [...root.querySelectorAll<HTMLElement>('.lb-card')];
-    expect(cards.map((k) => text(k.querySelector('.project-ident-name')))).toEqual(['Ghostline', 'Cinder', 'Kestrel']);
-    expect(cards[0]!.classList.contains('lb-card--first')).toBe(true);
-    expect(cards[0]!.querySelector<HTMLElement>('.lb-card-img')?.style.backgroundImage).toContain('/api/maps/MP72/still.png');
-    expect(cards[1]!.querySelector('.lb-card-img')).toBeNull();
-    // identity: the medal left, the clan tag a line above the name
-    const ident = cards[0]!.querySelector('.project-ident')!;
-    expect(ident.classList.contains('project-ident--lg')).toBe(true);
-    expect(ident.querySelector('img')?.getAttribute('src')).toBe('/api/medals/5.png');
-    expect(text(ident.querySelector('.project-ident-tag'))).toBe('[NSW]');
-    expect(ident.querySelector('.project-ident-tag')!.compareDocumentPosition(ident.querySelector('.project-ident-name')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(cards[2]!.querySelector('.project-ident img')).toBeNull();     // no medal: nothing drawn
-    expect(cards[2]!.querySelector('.project-ident-medal')).toBeNull();     // LCM-20: a card fits its medal -- no medal, no slot
-    expect(root.querySelector('.lb-table tbody .project-ident-medal')).not.toBeNull();   // a table row keeps its fixed slot
-    expect(tableNames(root)[0]).toBe('P4');
-    expect(tableNames(root)).toHaveLength(25);
-    expect(text(root.querySelector('.lb-count'))).toContain('4–28 of 60');
-  });
-
-  it('paging asks the next page from No. 29', async () => {
-    const c = central(60);
-    const root = await mount(c);
-    const next = [...root.querySelectorAll<HTMLButtonElement>('.lb-pager button')].find((b) => text(b) === '2')!;
-    next.click();
-    await vi.waitFor(() => expect(tableNames(root)[0]).toBe('P29'));
-    expect(lastAsk(c.asked, '/api/ladder/board')).toBe('/api/ladder/board?by=score&period=all&from=29&count=25');
-    expect(text(root.querySelector('.lb-count'))).toContain('29–53 of 60');
-  });
-
-  it('five tabs and the period in one control bar; a tab and a period build the right URLs', async () => {
-    const c = central(60);
-    const root = await mount(c);
-    const bar = root.querySelector('.lb-ctl')!;
-    expect(bar.querySelector('nav')).toBeNull();                             // the boards are a group of buttons, not a nav landmark
-    expect(bar.querySelector('.lb-boards')?.getAttribute('role')).toBe('group');
-    const tabs = [...bar.querySelectorAll<HTMLButtonElement>('.lb-boards button')];
-    expect(tabs.every((t) => t.classList.contains('s2u-action'))).toBe(true);
-    expect(tabs.map((t) => text(t.querySelector('.lb-l')))).toEqual(['Score', 'Kills', 'K/D', 'Headshot %', 'Objectives']);
-    expect(text(tabs[0]!.querySelector('.lb-v'))).toBe('No. 1 Ghostline · 1,667');
-    expect(text(tabs[3]!.querySelector('.lb-v'))).toBe('No. 1 Cinder · 52.0%');   // LCM-LB: one decimal on every headshot %
-    // LCM-20: the leader on its own line, the value under it (the dot only at phone width, where the line is one)
-    expect(text(tabs[0]!.querySelector('.lb-v .lb-v-name'))).toBe('No. 1 Ghostline');
-    expect(tabs[0]!.querySelector('.lb-v .lb-v-sep')?.getAttribute('aria-hidden')).toBe('true');
-    expect(text(tabs[0]!.querySelector('.lb-v b'))).toBe('1,667');
-    expect(tabs[0]!.getAttribute('aria-pressed')).toBe('true');
-    const periods = [...bar.querySelectorAll<HTMLButtonElement>('.lb-period button')];
-    expect(periods.map((p) => text(p))).toEqual(['All time', 'This week', 'Today']);
-    expect(periods.every((p) => p.classList.contains('project-filter'))).toBe(true);   // the house segmented group (filterButtons)
-    expect(periods[0]!.getAttribute('aria-pressed')).toBe('true');
-    tabs[1]!.click();
-    await vi.waitFor(() => expect(lastAsk(c.asked, '/api/ladder/board?by=kills')).not.toBe(''));
-    expect(c.asked).toContain('/api/ladder/board?by=kills&period=all&from=4&count=25');
-    await vi.waitFor(() => expect(root.querySelector('.lb-boards button[aria-pressed="true"] .lb-l')?.textContent).toBe('Kills'));
-    periods[1]!.click();
-    await vi.waitFor(() => expect(c.asked).toContain('/api/ladder/board?by=kills&period=week&from=4&count=25'));
-    expect(c.asked).toContain('/api/ladder/leaders?period=week');
-    await vi.waitFor(() => expect(root.querySelector('.lb-period button[aria-pressed="true"]')?.textContent).toBe('This week'));
-  });
-
-  it('LCM-LB: three short sentences under the bar (the last, the header sort, left out at phone width); no "Admiral" and no "Top 3" anywhere', async () => {
+describe('the console look: its own document, not the project site\'s shell', () => {
+  it('a skip link to the main landmark, one h1 with its gold trim, a way back to the site, the sky', async () => {
     const root = await mount(central(60));
-    const note = text(root.querySelector('.lb-ctl-note'));
-    expect(note).toBe("Score is the game's own ladder. K/D, headshot % and accuracy need 100 kills in the period. Sort by any column from its header.");
-    expect(text(root.querySelector('.lb-ctl-note .lb-ctl-note-sort'))).toBe('Sort by any column from its header.');
+    expect(root.classList.contains('lb')).toBe(true);
+    expect(root.classList.contains('sp')).toBe(true);                                  // LATER 1798 2c: the stats pages' one look
+    expect(root.classList.contains('project-shell')).toBe(false);
+    expect(root.querySelector('a.s2u-skip')?.getAttribute('href')).toBe('#lb-main');
+    expect(root.querySelector('main#lb-main')).not.toBeNull();
+    expect(root.querySelectorAll('h1')).toHaveLength(1);
+    expect(text(root.querySelector('h1'))).toBe('Leaderboards');
+    expect(root.querySelector('h1 .sp-trim')?.getAttribute('aria-hidden')).toBe('true');
+    const back = root.querySelector<HTMLAnchorElement>('header.sp-top a.sp-home')!;
+    expect(back.getAttribute('href')).toBe('/');
+    expect(text(back)).toBe('Play');
+    expect(back.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(root.querySelector('.sp-sky')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  // LATER 1891: the footer naming the release the board was built from (the shell's `footerLine('release')`, lost in 2b)
+  it('LATER 1891: one footer line names the release the page was built from', async () => {
+    const root = await mount(central(60));
+    const feet = root.querySelectorAll('footer.lb-foot');
+    expect(feet).toHaveLength(1);
+    expect(text(feet[0])).toBe(footerLine('release'));
+    expect(text(feet[0])).toMatch(/^Built from release \d+\.\d+\.\d+/);
+  });
+
+  it('every string is text: no prose paragraphs, no mock legend, no example chip', async () => {
+    const root = await mount(central(60));
+    expect(root.textContent).not.toMatch(/example|insignia|needs api|states demo/i);
     expect(root.textContent).not.toMatch(/admiral/i);
-    expect(root.textContent).not.toMatch(/top\s*3/i);
   });
 
-  it('a column sort asks its board (accuracy -> by=hit), marks the column, and lights no tab off the five', async () => {
-    const c = central(60);
-    const root = await mount(c);
-    const sorted = root.querySelector('.lb-table th.lb-sorted');
-    expect(sorted?.getAttribute('data-col')).toBe('score');
-    expect(sorted?.getAttribute('aria-sort')).toBe('descending');
-    const acc = root.querySelector<HTMLButtonElement>('.lb-table th[data-col="hitPct"] button')!;
-    acc.click();
-    await vi.waitFor(() => expect(c.asked).toContain('/api/ladder/board?by=hit&period=all&from=4&count=25'));
-    await vi.waitFor(() => expect(root.querySelector('.lb-table th.lb-sorted')?.getAttribute('data-col')).toBe('hitPct'));
-    expect(root.querySelector('.lb-boards button[aria-pressed="true"]')).toBeNull();
-    expect(root.querySelectorAll('.lb-table tbody td.lb-sorted').length).toBe(25);
-    expect(root.querySelector('.lb-table th[data-col="deaths"] button')).toBeNull();
-  });
-
-  it('find computes the page holding the position itself (No. 40 -> from 29) and marks the row', async () => {
-    const c = central(60, { find: { P40: 40 } });
-    const root = await mount(c);
-    const form = root.querySelector<HTMLFormElement>('form.lb-find')!;
-    form.querySelector('input')!.value = 'P40';
-    form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
-    await vi.waitFor(() => expect(tableNames(root)[0]).toBe('P29'));
-    expect(c.asked).toContain('/api/ladder/find?name=P40');
-    expect(lastAsk(c.asked, '/api/ladder/board')).toBe('/api/ladder/board?by=score&period=all&from=29&count=25');
-    expect(text(root.querySelector('.lb-table tr.lb-me .project-ident-name'))).toBe('P40');
-    await vi.waitFor(() => expect(document.activeElement).toBe(root.querySelector('.lb-table tr.lb-me a.project-ident-name')));
-    expect(text(root.querySelector('.lb-find-msg'))).toBe('P40 is No. 40 on the ladder (score, all time).');   // LCM-LB: where find jumps, said
-  });
-
-  it('find: an unknown name says so in plain words', async () => {
-    const root = await mount(central(60, { find: {} }));
-    const form = root.querySelector<HTMLFormElement>('form.lb-find')!;
-    form.querySelector('input')!.value = 'Nobody';
-    form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
-    await vi.waitFor(() => expect(text(root.querySelector('.lb-find-msg'))).toBe('No ranked player by that name.'));
-    expect(root.querySelector<HTMLAnchorElement>('a.lb-find-link')?.getAttribute('href')).toBe('/player/Nobody');
-    expect(text(root.querySelector('a.lb-find-link'))).toBe('See Nobody\'s page');
-  });
-
-  it('LCM-19: find of "." or ".." (no URL reaches their page, `hasPlayerPage`) says so with no page link', async () => {
-    for (const name of ['.', '..']) {
-      document.body.replaceChildren();
-      const root = await mount(central(60, { find: {} }));
-      const form = root.querySelector<HTMLFormElement>('form.lb-find')!;
-      form.querySelector('input')!.value = name;
-      form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
-      await vi.waitFor(() => expect(text(root.querySelector('.lb-find-msg'))).toBe('No ranked player by that name.'));
-      expect(root.querySelector('.lb-find-link')).toBeNull();
-    }
-  });
-
-  it('loading, error and empty states have plain copy', async () => {
-    const slow = leaderboardPage({ fetchJson: () => new Promise(() => {}), base: '/' });
-    expect(text(slow.querySelector('[data-lb-state="loading"]'))).toBe('Loading the leaderboard…');
-    const failed = leaderboardPage({ fetchJson: central(60, { fail: true }).fetchJson, base: '/' });
-    document.body.append(failed);
-    await vi.waitFor(() => expect(text(failed.querySelector('[data-lb-state="error"] p'))).toBe('The leaderboard did not load. Try again in a minute.'));
-    document.body.replaceChildren();
-    const empty = await mount(central(0));
-    expect(text(empty.querySelector('.project-empty h2'))).toBe('No players on this board yet');
-    expect(text(empty.querySelector('.project-empty p'))).toBe('Players appear here after their first counted game.');
-    expect(empty.querySelectorAll('.lb-card').length).toBe(0);
-  });
-
-  it('a board with three players or fewer has the cards and no table past No. 3', async () => {
-    const root = await mount(central(3));
-    expect(root.querySelectorAll('.lb-card').length).toBe(3);
-    expect(text(root.querySelector('.project-empty h2'))).toBe('No players past No. 3 yet');
-  });
-});
-
-describe('LCM-12: the LCM-11b review\'s follow-ups', () => {
-  it('the lede names the game\'s Player Ranking only for Score over all time; another board or period says it is ours', async () => {
-    const c = central(60);
-    const root = await mount(c);
-    expect(text(root.querySelector('.project-lede'))).toMatch(/Player Ranking/);
-    root.querySelectorAll<HTMLButtonElement>('.lb-boards button')[1]!.click();
-    await vi.waitFor(() => expect(root.querySelector('.lb-boards button[aria-pressed="true"] .lb-l')?.textContent).toBe('Kills'));
-    expect(text(root.querySelector('.project-lede'))).not.toMatch(/Player Ranking/);
-    expect(text(root.querySelector('.project-lede'))).toMatch(/ours/);
-    root.querySelectorAll<HTMLButtonElement>('.lb-boards button')[0]!.click();
-    await vi.waitFor(() => expect(text(root.querySelector('.project-lede'))).toMatch(/Player Ranking/));
-    root.querySelectorAll<HTMLButtonElement>('.lb-period button')[2]!.click();
-    await vi.waitFor(() => expect(root.querySelector('.lb-period button[aria-pressed="true"]')?.textContent).toBe('Today'));
-    expect(text(root.querySelector('.project-lede'))).not.toMatch(/Player Ranking/);
-    expect(text(root.querySelector('.project-lede'))).toMatch(/ours/);
-  });
-
-  it('leaderboard/index.html\'s description names the PLAYER RANKING for score and says the other boards and periods are ours', () => {
+  it('leaderboard/index.html loads the page module on the design system and keeps its description', () => {
     const html = readFileSync(resolve(here, '../leaderboard/index.html'), 'utf8');
+    expect(html).toMatch(/<script type="module" src="\/src\/leaderboard\/main\.ts"><\/script>/);
+    expect(html).toMatch(/href="\/src\/ds\/index\.css"/);
+    expect(html).toMatch(/name="viewport"/);
     const d = /<meta name="description" content="([^"]*)"/.exec(html)?.[1] ?? '';
     expect(d).toMatch(/Player Ranking/);
     expect(d).toMatch(/ours/);
   });
 
-  it('a failed load after a tab or a period click repaints the bar: aria-pressed is the state asked', async () => {
-    let fail = false;
-    const c = central(60);
-    const fetchJson: LeaderboardFetch = (url) => (fail ? Promise.reject(new Error('offline')) : c.fetchJson(url));
-    const root = leaderboardPage({ fetchJson, base: '/' });
-    document.body.append(root);
-    await vi.waitFor(() => expect(root.querySelector('[data-lb-state="ready"]')).not.toBeNull());
-    fail = true;
-    root.querySelectorAll<HTMLButtonElement>('.lb-boards button')[2]!.click();
-    await vi.waitFor(() => expect(root.querySelector('[data-lb-state="error"]')).not.toBeNull());
-    expect(root.querySelector('.lb-boards button[aria-pressed="true"] .lb-l')?.textContent).toBe('K/D');
-    root.querySelectorAll<HTMLButtonElement>('.lb-period button')[1]!.click();
-    await vi.waitFor(() => expect(root.querySelector('.lb-period button[aria-pressed="true"]')?.textContent).toBe('This week'));
-    expect(root.querySelector('[data-lb-state="error"]')).not.toBeNull();
-  });
-
-  it('a hostile name and clan tag (<b>, &, quotes) are text in a card and in a row', async () => {
-    const evil = '<b>Ev&l"\'</b>';
-    const c = central(60);
-    const fetchJson: LeaderboardFetch = async (url) => {
-      const r = await c.fetchJson(url);
-      const body = JSON.parse(JSON.stringify(r.body)) as { top3?: Row[]; rows?: Row[] };
-      if (body.top3) body.top3[0] = { ...body.top3[0]!, name: evil, clan: '<i>&"' };
-      if (body.rows && body.rows[0]?.pos === 4) body.rows[0] = { ...body.rows[0], name: evil, clan: '<i>&"' };
-      return { status: r.status, body };
-    };
-    const root = leaderboardPage({ fetchJson, base: '/' });
-    document.body.append(root);
-    await vi.waitFor(() => expect(root.querySelector('[data-lb-state="ready"]')).not.toBeNull());
-    const card = root.querySelector('.lb-card')!;
-    const tr = root.querySelector('.lb-table tbody tr')!;
-    for (const el of [card, tr]) {
-      expect(text(el.querySelector('.project-ident-name'))).toBe(evil);
-      expect(text(el.querySelector('.project-ident-tag'))).toBe('[<i>&"]');
-      expect(el.querySelector('.project-ident-name b, .project-ident-tag i')).toBeNull();
-    }
-    expect(root.querySelector('.lb-table a.project-ident-name')?.getAttribute('href')).toBe(`/player/${encodeURIComponent(evil)}`);
-  });
-
-  it('a non-Score board\'s cards are its own Nos. 1-3, each on the still /leaders\' top3 names for that player', async () => {
-    const c = central(60);
-    const fetchJson: LeaderboardFetch = async (url) => {
-      if (url === boardUrl('kills', 'all', 1, 3)) return { status: 200, body: board('kills', 'all', 1, 3, 60, ['Cinder', 'Ghostline', 'Zed']) };
-      return c.fetchJson(url);
-    };
-    const root = leaderboardPage({ fetchJson, base: '/' });
-    document.body.append(root);
-    await vi.waitFor(() => expect(root.querySelector('[data-lb-state="ready"]')).not.toBeNull());
-    root.querySelectorAll<HTMLButtonElement>('.lb-boards button')[1]!.click();
-    await vi.waitFor(() => expect(text(root.querySelector('.lb-card .project-ident-name'))).toBe('Cinder'));
-    const cards = [...root.querySelectorAll<HTMLElement>('.lb-card')];
-    expect(cards.map((k) => text(k.querySelector('.project-ident-name')))).toEqual(['Cinder', 'Ghostline', 'Zed']);
-    expect(cards[0]!.querySelector('.lb-card-img')).toBeNull();                                            // Cinder's topMap is null
-    expect(cards[1]!.querySelector<HTMLElement>('.lb-card-img')?.style.backgroundImage).toContain('/api/maps/MP72/still.png');   // Ghostline's
-    expect(cards[2]!.querySelector('.lb-card-img')).toBeNull();                                            // not in top3: ink
+  it('main.ts loads the page\'s own stylesheet and not the project site\'s', () => {
+    const src = readFileSync(resolve(here, '../src/leaderboard/main.ts'), 'utf8');
+    expect(src).not.toMatch(/projectSite\/site\.css/);
+    expect(src).toMatch(/import '\.\/leaderboard\.css';/);
+    // LATER 1798 2c: the stats pages' shared look (statsPage.css: the tokens, the sky, the header) before the board's own
+    expect(src.indexOf("import '../site/statsPage.css';")).toBeGreaterThan(-1);
+    expect(src.indexOf("import '../site/statsPage.css';")).toBeLessThan(src.indexOf("import './leaderboard.css';"));
   });
 });
 
-describe('LCM-11b: the page\'s document and its phone width', () => {
-  it('leaderboard/index.html loads the page module on the design system', () => {
-    const html = readFileSync(resolve(here, '../leaderboard/index.html'), 'utf8');
-    expect(html).toMatch(/<script type="module" src="\/src\/leaderboard\/main\.ts"><\/script>/);
-    expect(html).toMatch(/href="\/src\/ds\/index\.css"/);
-    expect(html).toMatch(/name="viewport"/);
+describe('LCM.R11: the podium of three, the list from No. 4', () => {
+  it('Nos. 1 to 3 as cards, No. 1 the first card (drawn centre and taller by the stylesheet), each on its map still or ink', async () => {
+    const c = central(60);
+    const root = await mount(c);
+    expect(c.asked).toContain('/api/ladder/leaders?period=all');
+    expect(c.asked).toContain('/api/ladder/board?by=score&period=all&from=4&count=25');
+    const cards = [...root.querySelectorAll<HTMLElement>('.lb-podium .lb-card')];
+    expect(cards.map((k) => text(k.querySelector('.project-ident-name')))).toEqual(['Ghostline', 'Cinder', 'Kestrel']);
+    expect(cards.map((k) => k.dataset['place'])).toEqual(['1', '2', '3']);
+    expect(cards[0]!.classList.contains('lb-card--first')).toBe(true);
+    expect(text(cards[0]!.querySelector('.lb-pod-place'))).toBe('1');
+    expect(cards[0]!.querySelector<HTMLElement>('.lb-card-img')?.style.backgroundImage).toContain('/api/maps/MP72/still.png');
+    expect(cards[1]!.querySelector('.lb-card-img')).toBeNull();
+    // the identity: the medal, the name, the clan tag
+    const ident = cards[0]!.querySelector('.project-ident')!;
+    expect(ident.querySelector('img')?.getAttribute('src')).toBe('/api/medals/5.png');
+    expect(text(ident.querySelector('.project-ident-tag'))).toBe('[NSW]');
+    expect(cards[2]!.querySelector('.project-ident-medal')).toBeNull();     // a card fits its medal: none, no slot
+    expect(text(cards[0]!.querySelector('.lb-pod-val'))).toBe('1,667 Score');
   });
 
-  it('the stylesheet folds the cards at 640 px; the table scrolls inside its own panel', () => {
-    const css = readFileSync(resolve(here, '../src/leaderboard/leaderboard.css'), 'utf8');
-    expect(css).toMatch(/@media \(max-width: 640px\)/);
-    const site = readFileSync(resolve(here, '../src/projectSite/site.css'), 'utf8');
-    expect(site).toMatch(/\.project-stat-wrap \{[^}]*overflow-x: auto/);
-  });
-
-  it('LCM-20: the period has its own row under the five boards at every width; a board\'s leader reads in two lines on desktop, one at phone width', () => {
-    const css = readFileSync(resolve(here, '../src/leaderboard/leaderboard.css'), 'utf8');
-    const base = css.slice(0, css.indexOf('@media'));
-    expect(base).toMatch(/\.lb-ctl \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
-    expect(base).toMatch(/\.lb-period \{[^}]*flex-direction: row/);
-    expect(base).toMatch(/\.lb-board \.lb-v \{[^}]*flex-direction: column/);
-    expect(base).toMatch(/\.lb-board \.lb-v-sep \{[^}]*display: none/);
-    const phone = css.slice(css.indexOf('@media (max-width: 640px)'));
-    expect(phone).toMatch(/\.lb-board \.lb-v \{[^}]*display: block/);
-    expect(phone).toMatch(/\.lb-board \.lb-v-sep \{[^}]*display: inline/);
-    expect(phone).toMatch(/\.lb-period \{[^}]*flex-direction: column/);
-  });
-
-  it('the document loads the site css beside its own (the shell\'s rules)', () => {
-    expect(readFileSync(resolve(here, '../src/leaderboard/main.ts'), 'utf8')).toMatch(/import '\.\.\/projectSite\/site\.css';/);
-  });
-});
-
-describe('LCM-16: the page in the project site\'s shell, controls that keep focus, state in the address', () => {
-  it('the shell: Leaderboard lit as the page, h1 "Leaderboard", the find box a labelled ds field beside a ds action', async () => {
+  it('the list: 25 rows from No. 4, each with its medal slot, name, tag, the board value, W, L, W/L, K/D and Games', async () => {
     const root = await mount(central(60));
-    expect(root.classList.contains('project-shell')).toBe(true);
-    expect(root.querySelector('.project-nav a[aria-current="page"]')?.textContent).toBe('Leaderboard');
-    expect(text(root.querySelector('h1'))).toBe('Leaderboard');
-    const field = root.querySelector('form.lb-find .s2u-field')!;
-    const input = field.querySelector('input')!;
-    expect(field.querySelector(`label[for="${input.id}"]`)?.textContent).toBe('Find a player');
-    expect(root.querySelector('form.lb-find button[type="submit"]')?.classList.contains('s2u-action')).toBe(true);
-    expect(root.querySelector('.lb-meta')?.textContent).not.toMatch(/Period/);
+    const list = root.querySelector('.lb-table')!;
+    expect(list.getAttribute('role')).toBe('table');
+    expect(rowNames(root)).toHaveLength(25);
+    expect(rowNames(root)[0]).toBe('P4');
+    const heads = [...list.querySelectorAll('.lb-lh [role="columnheader"]')].map((h) => text(h));
+    expect(heads).toEqual(['#', 'Player', 'Score', 'W', 'L', 'W/L', 'K/D', 'Games']);
+    const first = list.querySelector('.lb-row')!;
+    expect(text(first.querySelector('[data-c="pos"]'))).toBe('4');
+    expect(first.querySelector('.project-ident-medal')).not.toBeNull();
+    expect(text(first.querySelector('[data-c="mv"]'))).toBe('1,960');
+    expect(text(first.querySelector('[data-c="kd"]'))).toBe('1.50');
+    expect(text(first.querySelector('[data-c="g"]'))).toBe('50');
+    expect(text(root.querySelector('.lb-count'))).toBe('4–28 of 60');
   });
 
-  it('a board tab keeps focus across the answer: the same button, pressed', async () => {
+  it('W, L and W/L: a dash for a row without them (an older central); as served when a row carries them', async () => {
     const root = await mount(central(60));
-    const kills = root.querySelectorAll<HTMLButtonElement>('.lb-boards button')[1]!;
-    kills.focus();
-    kills.click();
-    await vi.waitFor(() => expect(kills.getAttribute('aria-pressed')).toBe('true'));
-    expect(kills.isConnected).toBe(true);
-    expect(document.activeElement).toBe(kills);
+    const first = root.querySelector('.lb-row')!;
+    expect(['w', 'l', 'wl'].map((k) => text(first.querySelector(`[data-c="${k}"]`)))).toEqual(['–', '–', '–']);
+    expect(root.querySelector('.lb-row .sp-wlbar')).toBeNull();
+    expect(root.textContent).not.toContain('NaN');
+    document.body.replaceChildren();
+    const served = await mount(central(60, { wl: true }));
+    const r = served.querySelector('.lb-row')!;
+    expect(['w', 'l', 'wl'].map((k) => text(r.querySelector(`[data-c="${k}"]`)))).toEqual(['30', '10', '3.00']);
+    expect(r.querySelector<HTMLElement>('.sp-wlbar i')?.style.width).toBe('75%');
   });
 
-  it('a page button and a column sort keep the keyboard\'s place after the table is drawn again', async () => {
+  it('the pager asks the next page from No. 29; the podium heads the first page only', async () => {
+    const c = central(60);
+    const root = await mount(c);
+    root.querySelector<HTMLButtonElement>('.lb-pager button[aria-label="Page 2"]')!.click();
+    await vi.waitFor(() => expect(rowNames(root)[0]).toBe('P29'));
+    expect(lastAsk(c.asked, '/api/ladder/board')).toBe('/api/ladder/board?by=score&period=all&from=29&count=25');
+    expect(text(root.querySelector('.lb-count'))).toBe('29–53 of 60');
+    expect(root.querySelector('.lb-podium')).toBeNull();
+    expect(root.querySelector('.lb-pager button[aria-current="page"]')?.getAttribute('aria-label')).toBe('Page 2');
+    expect(window.location.search).toBe('?from=29');
+  });
+
+  it('a page button keeps the keyboard\'s place after the list is drawn again', async () => {
     const root = await mount(central(60));
     const two = root.querySelector<HTMLButtonElement>('.lb-pager button[aria-label="Page 2"]')!;
     two.focus();
     two.click();
-    await vi.waitFor(() => expect(tableNames(root)[0]).toBe('P29'));
-    expect((document.activeElement as HTMLElement).getAttribute('aria-label')).toBe('Page 2');
-    expect(document.activeElement?.getAttribute('aria-current')).toBe('page');
-    const kd = root.querySelector<HTMLButtonElement>('.lb-table th[data-col="kd"] button')!;
-    kd.focus();
-    kd.click();
-    await vi.waitFor(() => expect(root.querySelector('.lb-table th.lb-sorted')?.getAttribute('data-col')).toBe('kd'));
-    expect(document.activeElement?.closest('th')?.getAttribute('data-col')).toBe('kd');
+    await vi.waitFor(() => expect(rowNames(root)[0]).toBe('P29'));
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Page 2');
   });
 
-  it('the sort controls: buttons in the header cells, named by their words alone, the state in aria-sort; the pager\'s buttons named by page', async () => {
-    const root = await mount(central(60));
-    const score = root.querySelector('.lb-table th[data-col="score"]')!;
-    expect(score.getAttribute('aria-sort')).toBe('descending');
-    expect(text(score.querySelector('button'))).toBe('Score');
-    expect(root.querySelector('.lb-table th[data-col="kills"]')?.hasAttribute('aria-sort')).toBe(false);
-    expect([...root.querySelectorAll('.lb-pager button')].every((b) => b.classList.contains('s2u-action'))).toBe(true);
-    expect(root.querySelector('.lb-pager')?.tagName).not.toBe('NAV');
-  });
-
-  it('the board, period and page are in the address, and read from it at the start', async () => {
-    window.history.replaceState(null, '', '/leaderboard?by=kills&period=week&from=29');
-    const c = central(60);
-    const root = leaderboardPage({ fetchJson: c.fetchJson, base: '/' });
-    document.body.append(root);
-    await vi.waitFor(() => expect(root.querySelector('[data-lb-state="ready"]')).not.toBeNull());
-    expect(c.asked).toContain('/api/ladder/board?by=kills&period=week&from=29&count=25');
-    root.querySelectorAll<HTMLButtonElement>('.lb-boards button')[2]!.click();
-    await vi.waitFor(() => expect(window.location.search).toBe('?by=kd&period=week'));
-    const next = root.querySelector<HTMLButtonElement>('.lb-pager button[aria-label="Page 2"]')!;
-    next.click();
-    await vi.waitFor(() => expect(window.location.search).toBe('?by=kd&period=week&from=29'));
-    window.history.replaceState(null, '', '/');
-  });
-
-  it('a bad address falls back to Score, All time, page 1', async () => {
-    window.history.replaceState(null, '', '/leaderboard?by=nope&period=%3Cx%3E&from=-3');
-    const c = central(60);
-    const root = leaderboardPage({ fetchJson: c.fetchJson, base: '/' });
-    document.body.append(root);
-    await vi.waitFor(() => expect(root.querySelector('[data-lb-state="ready"]')).not.toBeNull());
-    expect(c.asked).toContain('/api/ladder/board?by=score&period=all&from=4&count=25');
-    window.history.replaceState(null, '', '/');
+  it('a board with three players or fewer has the cards and one line for the empty list', async () => {
+    const root = await mount(central(3));
+    expect(root.querySelectorAll('.lb-card')).toHaveLength(3);
+    expect(text(root.querySelector('.sp-none'))).toBe('No one past No. 3');
   });
 });
 
-describe('LCM-LB: the leaderboard polish pass (the design review\'s work list; product track)', () => {
-  const cols = (root: HTMLElement): string[] => [...root.querySelectorAll('.lb-table thead th[data-col]')].map((th) => th.getAttribute('data-col')!);
-  const tier = (root: HTMLElement, col: string): string | null => root.querySelector(`.lb-table thead th[data-col="${col}"]`)?.getAttribute('data-tier') ?? null;
-  async function mountAt(search: string, c: ReturnType<typeof central>): Promise<HTMLElement> {
-    window.history.replaceState(null, '', `/leaderboard${search}`);
-    return mount(c);
-  }
-
-  it('the address keeps the weapon on the kills board alone: read, written encoded, dropped elsewhere (pure)', () => {
-    expect(stateOf('?by=kills&weapon=M4A1%20Mod%20%26%20x&period=week')).toEqual({ by: 'kills', period: 'week', from: 4, weapon: 'M4A1 Mod & x' });
-    expect(stateOf('?by=kd&weapon=M4A1').weapon).toBeNull();
-    expect(stateOf('?weapon=M4A1').weapon).toBeNull();
-    expect(stateOf('?by=kills&weapon=').weapon).toBeNull();
-    expect(queryOf({ by: 'kills', period: 'week', from: 4, weapon: 'SR-25 & co' })).toBe('?by=kills&period=week&weapon=SR-25%20%26%20co');
-    expect(queryOf({ by: 'score', period: 'all', from: 4, weapon: 'M4A1' })).toBe('');
-    expect(queryOf({ by: 'kills', period: 'all', from: 29, weapon: null })).toBe('?by=kills&from=29');
-    expect(boardUrl('kills', 'day', 4, 25, 'SR-25 & co')).toBe('/api/ladder/board?by=kills&period=day&from=4&count=25&weapon=SR-25%20%26%20co');
-    expect(weaponsUrl('week')).toBe('/api/ladder/weapons?period=week');
+describe('the focused row expands; the detail card follows it', () => {
+  it('the first item is focused at the start; a focused row shows its W/L bar or dash, top map still, top weapon, K/D, HS % and Games', async () => {
+    const root = await mount(central(60));
+    expect(root.querySelector('.lb-card--first')?.classList.contains('is-focus')).toBe(true);
+    const r = root.querySelector<HTMLElement>('.lb-row')!;
+    r.click();
+    expect(r.classList.contains('is-focus')).toBe(true);
+    expect(root.querySelectorAll('.is-focus')).toHaveLength(1);
+    const more = r.querySelector('.lb-more')!;
+    expect([...more.querySelectorAll('.lb-kv small')].map((s) => text(s))).toEqual(['W/L', 'Top map', 'Top weapon', 'K/D', 'HS %', 'Games']);
+    expect(text(more.querySelector('[data-k="top-weapon"] b'))).toBe('–');
+    expect(more.querySelector('.sp-still')?.classList.contains('is-ink')).toBe(true);    // no map served for a row: ink
   });
 
-  it('headshot % to one decimal, accuracy whole (pure)', () => {
-    expect(hsText(39)).toBe('39.0%');
-    expect(hsText(33.6)).toBe('33.6%');
-    expect(accText(22.4)).toBe('22%');
-    expect(accText(22.5)).toBe('23%');
+  it('the detail card: map still head, medal, name, clan, rank, the board value, W/L, stat grid, the open-record link', async () => {
+    const root = await mount(central(60));
+    const d = root.querySelector('aside.lb-detail')!;
+    expect(d.getAttribute('aria-label')).toBe('Focused player');
+    // the seat-boards review, item 1: the card is rebuilt on every focus move; the focused row is announced by focus itself
+    expect(d.hasAttribute('aria-live')).toBe(false);
+    expect(d.querySelector<HTMLElement>('.lb-d-still')?.style.backgroundImage).toContain('/api/maps/MP72/still.png');
+    expect(text(d.querySelector('.lb-d-still-l'))).toBe('Most played Invented Crossing');
+    expect(text(d.querySelector('.project-ident-name'))).toBe('Ghostline');
+    expect(d.querySelector('.project-ident img')?.getAttribute('src')).toBe('/api/medals/5.png');
+    expect(text(d.querySelector('.lb-d-pos'))).toBe('#1 Score · All time');
+    expect(text(d.querySelector('.lb-d-main'))).toBe('1,667 Score');
+    expect([...d.querySelectorAll('.lb-d-wl .lb-d-k')].map((k) => text(k))).toEqual(['Wins', 'Losses', 'W/L']);
+    expect([...d.querySelectorAll('.lb-d-grid dt')].map((k) => text(k))).toEqual(['Kills', 'Deaths', 'K/D', 'HS %', 'Acc. %', 'Objectives', 'Games', 'Time']);
+    expect(d.querySelector('a.lb-d-open')?.getAttribute('href')).toBe('/player/Ghostline');
+    expect(d.querySelector('a.lb-d-open [data-glyph="cross"]')).not.toBeNull();
+    root.querySelectorAll<HTMLElement>('.lb-row')[1]!.click();
+    expect(text(d.querySelector('.project-ident-name'))).toBe('P5');
+    expect(d.querySelector('.lb-d-still')?.classList.contains('is-ink')).toBe(true);
+  });
+});
+
+describe('LCM.R13: the rail of boards and the period switch', () => {
+  it('the five tab boards each with its No. 1 from /leaders, then the other ten under More, then the Clans tab', async () => {
+    const root = await mount(central(60));
+    const rail = root.querySelector('nav.lb-rail')!;
+    expect(rail.getAttribute('aria-label')).toBe('Boards');
+    const tabs = [...rail.querySelectorAll<HTMLButtonElement>('.lb-rail-tabs button')];
+    expect(tabs.map((t) => text(t.querySelector('.lb-rb-t')))).toEqual(['Score', 'Kills', 'K/D', 'HS %', 'Objectives']);
+    expect(tabs.map((t) => text(t.querySelector('.lb-rb-n')))).toEqual(['01', '02', '03', '04', '05']);
+    expect(text(tabs[0]!.querySelector('.lb-rb-d'))).toBe('Ghostline · 1,667');
+    expect(text(tabs[3]!.querySelector('.lb-rb-d'))).toBe('Cinder · 52.0%');
+    expect(tabs[0]!.getAttribute('aria-current')).toBe('true');
+    expect(tabs[0]!.classList.contains('on')).toBe(true);
+    const more = [...rail.querySelectorAll<HTMLButtonElement>('.lb-rail-more button')];
+    expect(more.map((b) => b.dataset['by'])).toEqual(['hit', 'plants', 'defuses', 'rescues', 'assists', 'time', 'games', 'respawnKills', 'wins', 'wl']);
+    expect(more.slice(-2).map((t) => text(t.querySelector('.lb-rb-t')))).toEqual(['Wins', 'W/L']);
+    const clans = [...rail.querySelectorAll<HTMLButtonElement>('.lb-rail-clans button')];
+    expect(clans.map((b) => [b.dataset['by'], text(b.querySelector('.lb-rb-t'))])).toEqual([['clans', 'Clans']]);
   });
 
-  it('the table: ten columns at most, each with its tier; the five rarer boards out of it; Rounds on Score over all time', async () => {
-    const root = await mount(central(60, { assistsSince: ASSISTS_SINCE }));
-    expect(cols(root)).toEqual(['score', 'kills', 'deaths', 'kd', 'hsPct', 'hitPct', 'objectives', 'assists', 'games', 'rounds']);
-    expect(['score', 'kd'].map((c) => tier(root, c))).toEqual(['1', '1']);        // on the phone, Score and its partner K/D
-    expect(['kills', 'hsPct', 'objectives', 'games'].map((c) => tier(root, c))).toEqual(['2', '2', '2', '2']);
-    expect(['deaths', 'hitPct', 'assists', 'rounds'].map((c) => tier(root, c))).toEqual(['3', '3', '3', '3']);
-    const first = root.querySelector('.lb-table tbody tr')!;
-    expect([...first.querySelectorAll('td[data-tier]')].map((td) => td.getAttribute('data-tier'))).toEqual(['1', '2', '3', '1', '2', '3', '2', '3', '2', '3']);
-    expect(text(first.querySelector('td[data-col="rounds"]'))).toBe('120–80');
-    expect(root.querySelector('.lb-table-wrap')?.getAttribute('aria-label')).toBe('All players');
-    expect(root.querySelector('.lb-table th[data-col="rounds"] button')).toBeNull();     // rounds is no board
-  });
-
-  it('a board off the table (Plants) is its last column, tier 1; a week has no Rounds; no assists column before they are counted', async () => {
-    const root = await mountAt('?by=plants&period=week', central(60));
-    expect(cols(root)).toEqual(['score', 'kills', 'deaths', 'kd', 'hsPct', 'hitPct', 'objectives', 'games', 'plants']);
-    expect(tier(root, 'plants')).toBe('1');
-    expect(tier(root, 'kd')).toBe('2');                                          // Score's partner only on the Score board
-    expect(root.querySelector('.lb-table th[data-col="plants"]')?.getAttribute('aria-sort')).toBe('descending');
-  });
-
-  it('Sort by: a labelled ds select of all thirteen boards, at every width; a choice is a new board in the address', async () => {
-    const c = central(60, { assistsSince: ASSISTS_SINCE });
+  it('a rail row asks its board and keeps the keyboard on the same button', async () => {
+    const c = central(60);
     const root = await mount(c);
-    const field = root.querySelector('.lb-sort-field')!;
-    expect(field.classList.contains('s2u-field')).toBe(true);
-    const select = field.querySelector('select')!;
-    expect(field.querySelector(`label.s2u-field__label[for="${select.id}"]`)?.textContent).toBe('Sort by');
-    expect([...select.options].map((o) => o.textContent)).toEqual(['Score', 'Kills', 'K/D', 'Headshot %', 'Accuracy', 'Objectives', 'Plants', 'Defuses',
-      'Rescues', 'Assists (since Nov 10)', 'Time played', 'Games', 'Respawn kills']);
-    expect(select.value).toBe('score');
-    select.value = 'defuses';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const kills = railRow(root, 'kills');
+    kills.focus();
+    kills.click();
+    await vi.waitFor(() => expect(c.asked).toContain('/api/ladder/board?by=kills&period=all&from=4&count=25'));
+    await vi.waitFor(() => expect(kills.getAttribute('aria-current')).toBe('true'));
+    expect(railRow(root, 'score').hasAttribute('aria-current')).toBe(false);
+    expect(document.activeElement).toBe(kills);
+    expect(window.location.search).toBe('?by=kills');
+    railRow(root, 'defuses').click();
     await vi.waitFor(() => expect(c.asked).toContain('/api/ladder/board?by=defuses&period=all&from=4&count=25'));
-    expect(window.location.search).toBe('?by=defuses');
-    expect(select.isConnected).toBe(true);
+    await vi.waitFor(() => expect(text(root.querySelector('.lb-sh-title'))).toBe('Defuses'));
   });
 
-  it('assists: "since" under the header, a dash with a reason for a player with no counted game since, the lede on its board', async () => {
-    const root = await mountAt('?by=assists', central(60, { assistsSince: ASSISTS_SINCE }));
-    const th = root.querySelector('.lb-table th[data-col="assists"]')!;
-    expect(text(th.querySelector('.lb-th-since'))).toBe('since Nov 10');
-    const rows = [...root.querySelectorAll<HTMLTableRowElement>('.lb-table tbody tr')];
-    const none = rows.find((tr) => text(tr.querySelector('.project-ident-name')) === 'P5')!.querySelector<HTMLElement>('td[data-col="assists"]')!;
-    expect(text(none)).toBe('–');
-    expect(none.title).toBe('No games since assists began to be counted (Nov 10, 2026)');
-    const some = rows.find((tr) => text(tr.querySelector('.project-ident-name')) === 'P6')!.querySelector<HTMLElement>('td[data-col="assists"]')!;
-    expect(text(some)).toBe('9');
-    expect(some.title).toBe('9 assists in 3 games since Nov 10');
-    expect(text(root.querySelector('.project-lede'))).toBe('Every player by assists since Nov 10, 2026, when assists began to be counted. This board is ours, not the game\'s.');
+  it('the period pill: a radio group of three; a choice asks the period', async () => {
+    const c = central(60);
+    const root = await mount(c);
+    const group = root.querySelector('.lb-period')!;
+    expect(group.getAttribute('role')).toBe('radiogroup');
+    const ps = [...group.querySelectorAll<HTMLButtonElement>('button[role="radio"]')];
+    expect(ps.map((p) => text(p))).toEqual(['All time', 'This week', 'Today']);
+    expect(ps[0]!.getAttribute('aria-checked')).toBe('true');
+    period(root, 'week').click();
+    await vi.waitFor(() => expect(c.asked).toContain('/api/ladder/board?by=score&period=week&from=4&count=25'));
+    expect(c.asked).toContain('/api/ladder/leaders?period=week');
+    await vi.waitFor(() => expect(period(root, 'week').getAttribute('aria-checked')).toBe('true'));
+    expect(text(root.querySelector('.lb-sh-eyebrow'))).toBe('Board 01 / 16 · This week');
   });
 
-  it('assists counted from before the period began: no "since" line; no date at all: no assists column', async () => {
-    const root = await mountAt('?period=day', central(60, { assistsSince: Date.UTC(2020, 0, 1) }));
-    expect(root.querySelector('.lb-table th[data-col="assists"]')).not.toBeNull();
-    expect(root.querySelector('.lb-table th[data-col="assists"] .lb-th-since')).toBeNull();
+  it('a column head asks its board (K/D, Games); the board\'s own column is marked descending', async () => {
+    const c = central(60);
+    const root = await mount(c);
+    const mv = root.querySelector('.lb-lh [data-c="mv"]')!;
+    expect(mv.getAttribute('aria-sort')).toBe('descending');
+    expect(root.querySelector('.lb-lh [data-c="w"] button')).not.toBeNull();  // LATER 1798 stage 6: W asks Wins, W/L asks W/L
+    expect(root.querySelector('.lb-lh [data-c="wl"] button')).not.toBeNull();
+    expect(root.querySelector('.lb-lh [data-c="l"] button')).toBeNull();      // L is no board
+    const kd = root.querySelector<HTMLButtonElement>('.lb-lh [data-c="kd"] button')!;
+    kd.focus();
+    kd.click();
+    await vi.waitFor(() => expect(c.asked).toContain('/api/ladder/board?by=kd&period=all&from=4&count=25'));
+    await vi.waitFor(() => expect(text(root.querySelector('.lb-lh [data-c="mv"]'))).toBe('K/D'));
+    expect(text(root.querySelector('.lb-lh [data-c="kd"]'))).toBe('Kills');      // on the K/D board its partner is Kills
+    expect(document.activeElement?.closest('[data-c]')?.getAttribute('data-c')).toBe('kd');
+  });
+});
+
+describe('LATER 1798 stage 6: the Wins and W/L boards and the Clans tab', () => {
+  it('the Wins board: asked by=wins, its value the wins; all time says since when, in one small label', async () => {
+    const c = central(60, { wl: true });
+    const root = await mount(c);
+    railRow(root, 'wins').click();
+    await vi.waitFor(() => expect(c.asked).toContain('/api/ladder/board?by=wins&period=all&from=4&count=25'));
+    await vi.waitFor(() => expect(text(root.querySelector('.lb-lh [data-c="mv"]'))).toBe('Wins'));
+    expect(text(root.querySelector('.lb-sh-title'))).toBe('Wins');
+    expect(text(root.querySelector('.lb-row [data-c="mv"]'))).toBe('30');
+    expect(text(root.querySelector('.lb-sh-n'))).toBe('60 ranked · page 1 of 3 · since 2026-11-03');
+    expect(root.querySelector('.lb-lh [data-c="w"] button')).toBeNull();      // its own column asks nothing
+    expect(window.location.search).toBe('?by=wins');
+  });
+
+  it('the W/L board: its qualifier as "25+ games"; a week says no "since"', async () => {
+    const c = central(60, { wl: true });
+    const root = await mountAt('?by=wl', c);
+    expect(c.asked).toContain('/api/ladder/board?by=wl&period=all&from=4&count=25');
+    expect(text(root.querySelector('.lb-row [data-c="mv"]'))).toBe('3.00');
+    expect(text(root.querySelector('.lb-sh-n'))).toBe('60 ranked · page 1 of 3 · 25+ games · since 2026-11-03');
+    period(root, 'week').click();
+    await vi.waitFor(() => expect(c.asked).toContain('/api/ladder/board?by=wl&period=week&from=4&count=25'));
+    await vi.waitFor(() => expect(text(root.querySelector('.lb-sh-n'))).toBe('60 ranked · page 1 of 3 · 25+ games'));
+  });
+
+  it('the seat-boards review, item 3: the Assists board says since when assists are counted, in the same small label', async () => {
+    const ASSISTS_SINCE = Date.UTC(2026, 10, 5, 12, 0);
+    const c = central(60);
+    const fetchJson: LeaderboardFetch = async (url) => {
+      const r = await c.fetchJson(url);
+      return url.startsWith('/api/ladder/board') ? { ...r, body: { ...(r.body as object), assistsSince: ASSISTS_SINCE } } : r;
+    };
+    const root = await mountAt('?by=assists', { fetchJson });
+    expect(text(root.querySelector('.lb-sh-n'))).toBe('60 ranked · page 1 of 3 · since 2026-11-05');
+    // none served: no label
     document.body.replaceChildren();
-    const none = await mountAt('', central(60, { assistsSince: null }));
-    expect(none.querySelector('.lb-table th[data-col="assists"]')).toBeNull();
+    const none = await mountAt('?by=assists', central(60));
+    expect(text(none.querySelector('.lb-sh-n'))).toBe('60 ranked · page 1 of 3');
   });
 
-  it('the weapon filter: on the kills board only, read cold from the address, its board asked with weapon=, the view its own', async () => {
+  it('the seat-boards review, item 3: a weapon board says since when weapon kills are recorded; all weapons says none', async () => {
+    const root = await mountAt('?by=kills&weapon=M4A1&period=week', central(60));
+    expect(text(root.querySelector('.lb-sh-n'))).toBe('60 ranked · page 1 of 3 · since 2026-11-06');
+    document.body.replaceChildren();
+    const all = await mountAt('?by=kills', central(60));
+    expect(text(all.querySelector('.lb-sh-n'))).toBe('60 ranked · page 1 of 3');
+  });
+
+  it('an empty W/L board names the qualifier', async () => {
+    const root = await mountAt('?by=wl', central(0));
+    expect(text(root.querySelector('.sp-state h3'))).toBe('No one has 25 games yet');
+  });
+
+  it('the Clans tab: /api/ladder/clans from No. 1 -- rank, tag, name, members, score; no W/L, no cards', async () => {
+    const c = central(60);
+    const root = await mount(c);
+    railRow(root, 'clans').click();
+    await vi.waitFor(() => expect(c.asked).toContain('/api/ladder/clans?from=1&count=25'));
+    await vi.waitFor(() => expect(root.querySelector('.lb-clans')).not.toBeNull());
+    expect(window.location.search).toBe('?by=clans');
+    expect(text(root.querySelector('.lb-sh-title'))).toBe('Clans');
+    const heads = [...root.querySelectorAll('.lb-clans .lb-lh [role="columnheader"]')].map((h) => text(h));
+    expect(heads).toEqual(['#', 'Tag', 'Clan', 'Members', 'Score']);
+    const rows = [...root.querySelectorAll('.lb-clans .lb-row')];
+    expect(rows).toHaveLength(25);
+    expect(['pos', 'tag', 'nm', 'mb', 'mv'].map((k) => text(rows[0]!.querySelector(`[data-c="${k}"]`)))).toEqual(['1', 'NSW', 'Invented Seals', '12', '1,800']);
+    expect(text(rows[1]!.querySelector('[data-c="tag"]'))).toBe('–');
+    expect(root.querySelector('.lb-podium')).toBeNull();
+    expect(root.querySelector('.lb-clans [data-c="wl"]')).toBeNull();
+    expect(text(root.querySelector('.lb-sh-n'))).toBe('30 ranked · page 1 of 2');
+    expect(text(root.querySelector('.lb-sh-eyebrow'))).toBe('Board 16 / 16 · All time');
+    expect(period(root, 'week').disabled).toBe(false);   // LATER 1894: the Clans tab has the periods too
+    expect(text(root.querySelector('.lb-count'))).toBe('1–25 of 30');
+    root.querySelector<HTMLButtonElement>('.lb-pager button[aria-label="Page 2"]')!.click();
+    await vi.waitFor(() => expect(c.asked).toContain('/api/ladder/clans?from=26&count=25'));
+    await vi.waitFor(() => expect(text(root.querySelector('.lb-count'))).toBe('26–30 of 30'));
+    expect(window.location.search).toBe('?by=clans&from=26');
+  });
+
+  it('the Clans tab from the address; none ranked, one line', async () => {
+    const c = central(60, { clans: 0 });
+    const root = await mountAt('?by=clans', c);
+    expect(lastAsk(c.asked, '/api/ladder/clans')).toBe('/api/ladder/clans?from=1&count=25');
+    expect(text(root.querySelector('.sp-state h3'))).toBe('No clans ranked yet');
+    expect(stateOf('?by=clans&period=day&from=26')).toEqual({ by: 'clans', period: 'day', from: 26, weapon: null });
+    expect(stateOf('?by=clans&from=4').from).toBe(1);
+    expect(queryOf({ by: 'clans', period: 'all', from: 1, weapon: null })).toBe('?by=clans');
+  });
+});
+
+describe('LATER 1894: the Clans tab over a week or a day', () => {
+  it('a period asks the clans for it (period=), from No. 1, in the address; the chip "Ours"; all time back to "Game ranking"', async () => {
+    const c = central(60);
+    const root = await mountAt('?by=clans', c);
+    expect(text(root.querySelector('.sp-chip'))).toBe('Game ranking');
+    for (const p of ['week', 'day']) expect(period(root, p).disabled, p).toBe(false);
+    period(root, 'week').click();
+    await vi.waitFor(() => expect(c.asked).toContain('/api/ladder/clans?from=1&count=25&period=week'));
+    await vi.waitFor(() => expect(text(root.querySelector('.lb-clans .lb-row [data-c="nm"]'))).toBe('Invented Razors'));
+    expect(window.location.search).toBe('?by=clans&period=week');
+    expect(period(root, 'week').getAttribute('aria-checked')).toBe('true');
+    expect(text(root.querySelector('.sp-chip'))).toBe('Ours');
+    expect(root.querySelector('.sp-chip')!.classList.contains('is-game')).toBe(false);
+    expect(text(root.querySelector('.lb-sh-eyebrow'))).toBe('Board 16 / 16 · This week');
+    expect(text(root.querySelector('.lb-sh-n'))).toBe('2 ranked');
+    expect(root.querySelector('.lb-clans')?.getAttribute('aria-label')).toBe('Clans, This week');
+    period(root, 'all').click();
+    await vi.waitFor(() => expect(text(root.querySelector('.sp-chip'))).toBe('Game ranking'));
+    expect(lastAsk(c.asked, '/api/ladder/clans')).toBe('/api/ladder/clans?from=1&count=25');
+  });
+
+  it('from the address: ?by=clans&period=day asks the day; the arrow keys walk the periods on the Clans tab', async () => {
+    const c = central(60);
+    const root = await mountAt('?by=clans&period=day', c);
+    expect(lastAsk(c.asked, '/api/ladder/clans')).toBe('/api/ladder/clans?from=1&count=25&period=day');
+    expect(queryOf({ by: 'clans', period: 'day', from: 1, weapon: null })).toBe('?by=clans&period=day');
+    root.querySelector('.lb-period')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await vi.waitFor(() => expect(lastAsk(c.asked, '/api/ladder/clans')).toBe('/api/ladder/clans?from=1&count=25'));
+  });
+});
+
+describe('LCM.R12: one small chip says whose ranking it is', () => {
+  it('"Game ranking" on Score over all time; "Ours" on every other board or period', async () => {
+    const root = await mount(central(60));
+    expect(text(root.querySelector('.sp-chip'))).toBe('Game ranking');
+    railRow(root, 'kills').click();
+    await vi.waitFor(() => expect(text(root.querySelector('.sp-chip'))).toBe('Ours'));
+    railRow(root, 'score').click();
+    await vi.waitFor(() => expect(text(root.querySelector('.sp-chip'))).toBe('Game ranking'));
+    period(root, 'day').click();
+    await vi.waitFor(() => expect(text(root.querySelector('.sp-chip'))).toBe('Ours'));
+  });
+
+  // LATER 1798 2c: the clan board is the game's own CLAN RANKING (central `ladder.ts` `clanBoard`, the requests' sort
+  // order 1), so its chip says so, as Score over all time does
+  it('LATER 1798 2c: "Game ranking" on the Clans tab (the game\'s CLAN RANKING)', async () => {
+    const root = await mountAt('?by=clans', central(60));
+    await vi.waitFor(() => expect(text(root.querySelector('.sp-chip'))).toBe('Game ranking'));
+    expect(root.querySelector('.sp-chip')!.classList.contains('is-game')).toBe(true);
+  });
+});
+
+describe('the weapon filter on the kills board', () => {
+  it('on the kills board only, read from the address, asked with weapon=, the value column the weapon\'s kills', async () => {
     const c = central(60);
     const root = await mountAt('?by=kills&weapon=M4A1&period=week', c);
     expect(c.asked).toContain('/api/ladder/weapons?period=week');
@@ -568,176 +560,401 @@ describe('LCM-LB: the leaderboard polish pass (the design review\'s work list; p
     expect(field.querySelector(`label[for="${select.id}"]`)?.textContent).toBe('Weapon');
     expect([...select.options].map((o) => o.textContent)).toEqual(['All weapons', 'M4A1 · 1,204', 'SR-25 · 300']);
     expect(select.value).toBe('M4A1');
-    expect(cols(root)).toEqual(['weaponKills', 'weaponHeadShots', 'weaponHs', 'kills']);
-    const head = root.querySelector('.lb-table th[data-col="weaponKills"]')!;
-    expect(head.getAttribute('aria-sort')).toBe('descending');
-    expect(text(head)).toBe('M4A1 kills since Nov 6');
-    expect(text(root.querySelector('.lb-table tbody td[data-col="weaponHs"]'))).toBe(`${(100 * 50 / 196).toFixed(1)}%`);
-    const kpis = [...root.querySelectorAll('.lb-card--first .lb-kpis dt')].map((d) => text(d));
-    expect(kpis).toEqual(['M4A1 kills', 'Headshots', 'All kills']);
-    // the review fold: a week's all-weapons kills are ours (the period's fold), never called the game's record
-    expect(text(root.querySelector('.project-lede'))).toBe('Every player by kills with the M4A1 this week, from recorded matches since Nov 6, 2026, beside their kills with every weapon this week. This board is ours.');
-    expect(root.querySelector('.lb-table th[data-col="kills"] abbr')?.getAttribute('title')).toBe('Kills with every weapon this week');
-    expect(text(root.querySelector('.lb-boards button[data-tab="kills"] .lb-v-name'))).toBe('No. 1 Ghostline');   // the tab's leader: all weapons
+    expect(text(root.querySelector('.lb-lh [data-c="mv"]'))).toBe('M4A1 kills');
+    expect(text(root.querySelector('.lb-row [data-c="mv"]'))).toBe('196');
+    expect(text(root.querySelector('.lb-sh-title'))).toBe('Kills · M4A1');
   });
 
-  it('the weapon board over all time: the all-weapons kills are the record\'s, said so in the lede and the Kills column', async () => {
-    const root = await mountAt('?by=kills&weapon=M4A1', central(60));
-    expect(text(root.querySelector('.project-lede'))).toBe('Every player by kills with the M4A1 over all time, from recorded matches since Nov 6, 2026. All-weapons kills are the game\'s career record. This board is ours.');
-    expect(root.querySelector('.lb-table th[data-col="kills"] abbr')?.getAttribute('title')).toBe('Kills with every weapon (the game\'s career record)');
-  });
-
-  it('a failed weapons list keeps the address\'s weapon: its board asked anyway, no message, the address left alone', async () => {
-    const c = central(60);
-    const fetchJson: LeaderboardFetch = (url) => (url.startsWith('/api/ladder/weapons') ? Promise.reject(new Error('offline')) : c.fetchJson(url));
-    window.history.replaceState(null, '', '/leaderboard?by=kills&weapon=M4A1');
-    const root = leaderboardPage({ fetchJson, base: '/' });
-    document.body.append(root);
-    await vi.waitFor(() => expect(root.querySelector('[data-lb-state="ready"]')).not.toBeNull());
-    expect(c.asked).toContain('/api/ladder/board?by=kills&period=all&from=4&count=25&weapon=M4A1');
-    expect(text(root.querySelector('.lb-weapon-msg'))).toBe('');
-    expect(window.location.search).toBe('?by=kills&weapon=M4A1');
-    expect(cols(root)).toEqual(['weaponKills', 'weaponHeadShots', 'weaponHs', 'kills']);
-    expect(root.querySelector<HTMLSelectElement>('.lb-weapon select')!.value).toBe('M4A1');
-  });
-
-  it('an older central (no assistGames, roundsWon, roundsLost on a row): Rounds a dash, assists a plain count, never NaN', async () => {
-    const c = central(60, { assistsSince: ASSISTS_SINCE });
-    const fetchJson: LeaderboardFetch = async (url) => {
-      const r = await c.fetchJson(url);
-      const b = r.body as { rows?: Record<string, unknown>[] } | null;
-      for (const row of b?.rows ?? []) { delete row['assistGames']; delete row['roundsWon']; delete row['roundsLost']; }
-      return r;
-    };
-    const root = leaderboardPage({ fetchJson, base: '/' });
-    document.body.append(root);
-    await vi.waitFor(() => expect(root.querySelector('[data-lb-state="ready"]')).not.toBeNull());
-    expect(root.textContent).not.toContain('NaN');
-    const first = root.querySelector('.lb-table tbody tr')!;
-    expect(text(first.querySelector('td[data-col="rounds"]'))).toBe('–');
-    const assists = first.querySelector<HTMLElement>('td[data-col="assists"]')!;
-    expect(text(assists)).toBe('9');
-    expect(assists.title).toBe('');
-  });
-
-  it('the weapon: a period change keeps it, All weapons drops it, another board drops it; the select only on the kills board', async () => {
+  it('All weapons drops it, another board drops it and hides the field; a period change keeps it', async () => {
     const c = central(60);
     const root = await mountAt('?by=kills&weapon=SR-25', c);
-    const select = root.querySelector<HTMLSelectElement>('.lb-weapon select')!;
-    root.querySelectorAll<HTMLButtonElement>('.lb-period button')[1]!.click();
+    period(root, 'week').click();
     await vi.waitFor(() => expect(window.location.search).toBe('?by=kills&period=week&weapon=SR-25'));
-    await vi.waitFor(() => expect(c.asked).toContain('/api/ladder/board?by=kills&period=week&from=4&count=25&weapon=SR-25'));
+    const select = root.querySelector<HTMLSelectElement>('.lb-weapon select')!;
     select.value = '';
     select.dispatchEvent(new Event('change', { bubbles: true }));
     await vi.waitFor(() => expect(window.location.search).toBe('?by=kills&period=week'));
-    await vi.waitFor(() => expect(cols(root)).toContain('score'));
-    select.value = 'M4A1';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-    await vi.waitFor(() => expect(window.location.search).toBe('?by=kills&period=week&weapon=M4A1'));
-    root.querySelectorAll<HTMLButtonElement>('.lb-boards button')[2]!.click();
+    railRow(root, 'kd').click();
     await vi.waitFor(() => expect(window.location.search).toBe('?by=kd&period=week'));
     expect(root.querySelector<HTMLElement>('.lb-weapon')!.hidden).toBe(true);
   });
 
-  it('an unknown weapon in the address falls back to all weapons, says so, and puts the address right', async () => {
+  it('an unknown weapon falls back to all weapons, says so in one line, and puts the address right', async () => {
     const c = central(60);
     const root = await mountAt('?by=kills&weapon=Nope', c);
     expect(c.asked.some((u) => u.includes('weapon=Nope'))).toBe(false);
-    expect(c.asked).toContain('/api/ladder/board?by=kills&period=all&from=4&count=25');
-    expect(text(root.querySelector('.lb-weapon-msg'))).toBe('No kills with that weapon in this period.');
+    expect(text(root.querySelector('.lb-weapon-msg'))).toBe(LEADERBOARD_UNKNOWN_WEAPON_ADAPTATION);
     expect(window.location.search).toBe('?by=kills');
-    expect(root.querySelector<HTMLSelectElement>('.lb-weapon select')!.value).toBe('');
   });
 
-  it('the heads: "Ranked players" and the answer\'s own time on Score over all time, "Player ranking" over the table; ours elsewhere', async () => {
+  it('a failed weapons list keeps the address\'s weapon and asks its board anyway', async () => {
+    const c = central(60);
+    const fetchJson: LeaderboardFetch = (url) => (url.startsWith('/api/ladder/weapons') ? Promise.reject(new Error('offline')) : c.fetchJson(url));
+    const root = await mountAt('?by=kills&weapon=M4A1', { fetchJson });
+    expect(c.asked).toContain('/api/ladder/board?by=kills&period=all&from=4&count=25&weapon=M4A1');
+    expect(text(root.querySelector('.lb-weapon-msg'))).toBe('');
+    expect(root.querySelector<HTMLSelectElement>('.lb-weapon select')!.value).toBe('M4A1');
+  });
+});
+
+describe('find a player', () => {
+  it('jumps to the page holding the position (No. 40 -> from 29), marks the row and focuses it', async () => {
+    const c = central(60, { find: { P40: 40 } });
+    const root = await mount(c);
+    const form = root.querySelector<HTMLFormElement>('form.lb-find')!;
+    expect(form.getAttribute('role')).toBe('search');
+    const input = form.querySelector('input')!;
+    expect(root.querySelector(`label[for="${input.id}"]`)?.textContent).toBe('Find a player');
+    input.value = 'P40';
+    form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    await vi.waitFor(() => expect(rowNames(root)[0]).toBe('P29'));
+    expect(c.asked).toContain('/api/ladder/find?name=P40');
+    const marked = root.querySelector<HTMLElement>('.lb-row.lb-me')!;
+    expect(text(marked.querySelector('.project-ident-name'))).toBe('P40');
+    await vi.waitFor(() => expect(document.activeElement).toBe(marked));
+    expect(marked.classList.contains('is-focus')).toBe(true);
+    expect(text(root.querySelector('.lb-find-msg'))).toBe('P40 · No. 40');
+  });
+
+  it('the seat-boards review, item 5: a find whose board then fails writes no "NAME · No." line', async () => {
+    const c = central(60, { find: { P40: 40 } });
+    let fail = false;
+    const fetchJson: LeaderboardFetch = async (url) => {
+      if (url.startsWith('/api/ladder/find')) { const r = await c.fetchJson(url); fail = true; return r; }
+      return fail ? Promise.reject(new Error('offline')) : c.fetchJson(url);
+    };
+    const root = await mount({ fetchJson });
+    const form = root.querySelector<HTMLFormElement>('form.lb-find')!;
+    form.querySelector('input')!.value = 'P40';
+    form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    await vi.waitFor(() => expect(root.querySelector('[data-lb-state="error"]')).not.toBeNull());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(text(root.querySelector('.lb-find-msg'))).toBe('');
+  });
+
+  it('a 404 says "No ranked player", with the name\'s page linked when an address reaches it', async () => {
+    for (const [name, linked] of [['Nobody', true], ['..', false]] as const) {
+      document.body.replaceChildren();
+      const root = await mount(central(60, { find: {} }));
+      const form = root.querySelector<HTMLFormElement>('form.lb-find')!;
+      form.querySelector('input')!.value = name;
+      form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+      await vi.waitFor(() => expect(text(root.querySelector('.lb-find-msg'))).toBe('No ranked player'));
+      expect(root.querySelector('a.lb-find-link')?.getAttribute('href') ?? null).toBe(linked ? '/player/Nobody' : null);
+    }
+  });
+});
+
+describe('the states: loading, empty, error, stale', () => {
+  it('loading: a skeleton podium and rows, the lamp pulsing, one line for a reader', () => {
+    const slow = leaderboardPage({ fetchJson: () => new Promise(() => {}), base: '/' });
+    const body = slow.querySelector<HTMLElement>('[data-lb-state="loading"]')!;
+    expect(body.querySelectorAll('.lb-skel-pod')).toHaveLength(3);
+    expect(body.querySelectorAll('.lb-skel-row').length).toBeGreaterThan(5);
+    expect(slow.querySelector('.lb-lamp')?.getAttribute('data-s')).toBe('loading');
+    expect(text(slow.querySelector('.lb-lamp'))).toBe('Loading');
+    expect(text(body.querySelector('[role="status"]'))).toBe('Loading');
+  });
+
+  it('error: one line and Retry, which asks again', async () => {
+    let fail = true;
+    const c = central(60);
+    const fetchJson: LeaderboardFetch = (url) => (fail ? Promise.reject(new Error('offline')) : c.fetchJson(url));
+    const root = leaderboardPage({ fetchJson, base: '/', now: () => NOW });
+    document.body.append(root);
+    await vi.waitFor(() => expect(root.querySelector('[data-lb-state="error"]')).not.toBeNull());
+    const err = root.querySelector('[data-lb-state="error"] .sp-state')!;
+    expect(err.getAttribute('role')).toBe('alert');
+    expect(text(err.querySelector('h3'))).toBe('Board not loaded');
+    expect(root.querySelector('.lb-lamp')?.getAttribute('data-s')).toBe('error');
+    fail = false;
+    err.querySelector<HTMLButtonElement>('button')!.click();
+    await vi.waitFor(() => expect(root.querySelector('[data-lb-state="ready"]')).not.toBeNull());
+  });
+
+  it('a failed load after a rail or period press still marks what was asked', async () => {
+    let fail = false;
+    const c = central(60);
+    const root = await mount({ fetchJson: (url) => (fail ? Promise.reject(new Error('offline')) : c.fetchJson(url)) });
+    fail = true;
+    railRow(root, 'kd').click();
+    await vi.waitFor(() => expect(root.querySelector('[data-lb-state="error"]')).not.toBeNull());
+    expect(railRow(root, 'kd').getAttribute('aria-current')).toBe('true');
+    period(root, 'week').click();
+    await vi.waitFor(() => expect(period(root, 'week').getAttribute('aria-checked')).toBe('true'));
+  });
+
+  it('empty: one line; on a week or a day a way to all time', async () => {
+    const root = await mount(central(0));
+    expect(text(root.querySelector('.sp-state h3'))).toBe('No one ranked yet');
+    expect(root.querySelectorAll('.lb-card')).toHaveLength(0);
+    expect(root.querySelector('.sp-state button')).toBeNull();
+    document.body.replaceChildren();
+    const c = central(0);
+    const week = await mountAt('?period=week', c);
+    week.querySelector<HTMLButtonElement>('.sp-state button')!.click();
+    await vi.waitFor(() => expect(c.asked).toContain('/api/ladder/board?by=score&period=all&from=4&count=25'));
+  });
+
+  it('the lamp: "Updated" with the answer\'s age; stale past the threshold, with a one-line chip of the data\'s age', async () => {
     const root = await mount(central(60));
-    const figures = [...root.querySelectorAll('.lb-meta .project-figure')].map((f) => text(f));
-    expect(figures).toEqual(['60 Ranked players', '5:05 PM ET Updated']);
-    expect(text(root.querySelector('.lb-sec .project-section-heading h2'))).toBe('Player ranking');
-    expect(root.querySelector('.lb-hero-panel .lb-find')).not.toBeNull();
-    root.querySelectorAll<HTMLButtonElement>('.lb-boards button')[1]!.click();
-    await vi.waitFor(() => expect(text(root.querySelector('.lb-sec .project-section-heading h2'))).toBe('All players'));
-    expect(text(root.querySelector('.lb-meta .project-figure'))).toBe('60 Players on this board');
+    const lamp = root.querySelector('.lb-lamp')!;
+    expect(lamp.getAttribute('role')).toBe('status');
+    expect(lamp.getAttribute('data-s')).toBe('ready');
+    expect(text(lamp)).toBe('Updated 2 min ago');
+    expect(root.querySelector('.lb-stale')).toBeNull();
+    document.body.replaceChildren();
+    expect(LEADERBOARD_STALE_AFTER_ADAPTATION).toBe(15 * 60_000);
+    const old = await mount(central(60), { now: () => AT + 47 * 60_000 });
+    expect(old.querySelector('.lb-lamp')?.getAttribute('data-s')).toBe('stale');
+    expect(text(old.querySelector('.lb-lamp'))).toBe('Stale · 47 min ago');
+    expect(text(old.querySelector('.lb-stale .lb-stale-t'))).toBe('As of 47 min ago');
   });
 
-  it('No. 1\'s card: the rank captioned at its head, its most played map under the name', async () => {
-    const root = await mount(central(60));
-    const first = root.querySelector('.lb-card--first')!;
-    expect(text(first.querySelector('.lb-card-rank'))).toBe('No. 1');
-    expect(text(first.querySelector('.lb-card-sub'))).toBe('Most played on Invented Crossing');
-    expect(root.querySelectorAll('.lb-card-rank').length).toBe(1);
+  it('the seat-boards review, item 4: a 60 s tick ages the lamp and turns it stale; dispose clears the tick', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      let t = NOW;
+      let calls = 0;
+      const host = document.createElement('div');
+      document.body.append(host);
+      const m = mountLeaderboard(host, { fetchJson: central(60).fetchJson, base: '/', now: () => { calls++; return t; } });
+      await vi.waitFor(() => expect(m.root.querySelector('[data-lb-state="ready"]')).not.toBeNull());
+      const lamp = m.root.querySelector('.lb-lamp')!;
+      expect(text(lamp)).toBe('Updated 2 min ago');
+      t = AT + 5 * 60_000;
+      vi.advanceTimersByTime(60_000);
+      expect(text(lamp)).toBe('Updated 5 min ago');
+      expect(lamp.getAttribute('data-s')).toBe('ready');
+      expect(m.root.querySelector('.lb-stale')).toBeNull();
+      t = AT + 20 * 60_000;
+      vi.advanceTimersByTime(60_000);
+      expect(lamp.getAttribute('data-s')).toBe('stale');
+      expect(text(lamp)).toBe('Stale · 20 min ago');
+      expect(text(m.root.querySelector('.lb-stale .lb-stale-t'))).toBe('As of 20 min ago');
+      m.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+      const n = calls;
+      vi.advanceTimersByTime(5 * 60_000);
+      expect(calls).toBe(n);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('LATER 1895: the lamp tick starts at the first ready answer', () => {
+  it('no interval before the first answer; one after it (and after more answers); none after dispose', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const c = central(60);
+      let release: () => void = () => {};
+      const gate = new Promise<void>((r) => { release = r; });
+      const host = document.createElement('div');
+      document.body.append(host);
+      const m = mountLeaderboard(host, { fetchJson: async (url) => { await gate; return c.fetchJson(url); }, base: '/', now: () => NOW });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(m.root.querySelector('[data-lb-state="loading"]')).not.toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+      release();
+      await vi.waitFor(() => expect(m.root.querySelector('[data-lb-state="ready"]')).not.toBeNull());
+      expect(vi.getTimerCount()).toBe(1);
+      railRow(m.root, 'kills').click();
+      await vi.waitFor(() => expect(c.asked).toContain('/api/ladder/board?by=kills&period=all&from=4&count=25'));
+      await vi.waitFor(() => expect(text(m.root.querySelector('.lb-sh-title'))).toBe('Kills'));
+      await vi.waitFor(() => expect(m.root.querySelector('[data-lb-state="ready"]')).not.toBeNull());
+      expect(vi.getTimerCount()).toBe(1);
+      m.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it('a non-Score board\'s cards take the board\'s own topMap first', async () => {
+  it('a page whose first answer fails starts no tick until one comes', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      let fail = true;
+      const c = central(60);
+      const host = document.createElement('div');
+      document.body.append(host);
+      const m = mountLeaderboard(host, { fetchJson: (url) => (fail ? Promise.reject(new Error('offline')) : c.fetchJson(url)), base: '/', now: () => NOW });
+      await vi.waitFor(() => expect(m.root.querySelector('[data-lb-state="error"]')).not.toBeNull());
+      expect(vi.getTimerCount()).toBe(0);
+      fail = false;
+      m.root.querySelector<HTMLButtonElement>('[data-lb-state="error"] .sp-state button')!.click();
+      await vi.waitFor(() => expect(m.root.querySelector('[data-lb-state="ready"]')).not.toBeNull());
+      expect(vi.getTimerCount()).toBe(1);
+      m.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('the address and Back / Forward', () => {
+  it('read at the start, written on a board and a page', async () => {
+    const c = central(60);
+    const root = await mountAt('?by=kills&period=week&from=29', c);
+    expect(c.asked).toContain('/api/ladder/board?by=kills&period=week&from=29&count=25');
+    railRow(root, 'kd').click();
+    await vi.waitFor(() => expect(window.location.search).toBe('?by=kd&period=week'));
+  });
+
+  // LATER 1892: a bookmarked page that emptied -- a page answer with no rows over a board that has some
+  it('LATER 1892: from= past the board\'s total goes to its last page, in place, saying nothing', async () => {
+    const c = central(60);
+    const replace = vi.spyOn(window.history, 'replaceState');
+    const push = vi.spyOn(window.history, 'pushState');
+    try {
+      const root = await mountAt('?from=104', c);
+      await vi.waitFor(() => expect(rowNames(root)[0]).toBe('P54'));
+      expect(c.asked).toContain('/api/ladder/board?by=score&period=all&from=104&count=25');
+      expect(lastAsk(c.asked, '/api/ladder/board')).toBe('/api/ladder/board?by=score&period=all&from=54&count=25');
+      expect(window.location.search).toBe('?from=54');
+      expect(push).not.toHaveBeenCalled();
+      expect(replace).toHaveBeenCalledWith(null, '', '/leaderboard?from=54');
+      expect(root.querySelector('.lb-pager')).not.toBeNull();
+      expect(text(root.querySelector('.lb-weapon-msg'))).toBe('');
+      expect(text(root.querySelector('.lb-find-msg'))).toBe('');
+      // a board the cards hold whole: back to the first page (the cards and the one line)
+      document.body.replaceChildren();
+      const small = await mountAt('?by=kills&from=29', central(3));
+      await vi.waitFor(() => expect(small.querySelectorAll('.lb-card')).toHaveLength(3));
+      expect(window.location.search).toBe('?by=kills');
+      // the Clans tab the same: its last page from No. 26
+      document.body.replaceChildren();
+      const cc = central(60);
+      const clans = await mountAt('?by=clans&from=76', cc);
+      await vi.waitFor(() => expect(text(clans.querySelector('.lb-count'))).toBe('26–30 of 30'));
+      expect(lastAsk(cc.asked, '/api/ladder/clans')).toBe('/api/ladder/clans?from=26&count=25');
+      expect(window.location.search).toBe('?by=clans&from=26');
+    } finally {
+      replace.mockRestore();
+      push.mockRestore();
+    }
+  });
+
+  it('LATER 1892 (review): a total that shrinks while paging still lands on a last page, and stops', async () => {
+    const big = central(60);
+    const small = central(30);
+    const asked: string[] = [];
+    let pages = 0;
+    const fetchJson: LeaderboardFetch = async (url) => {
+      asked.push(url);
+      if (url.startsWith('/api/ladder/board?by=score') && url.includes('count=25')) return (++pages === 1 ? big : small).fetchJson(url);
+      return big.fetchJson(url);
+    };
+    const root = await mountAt('?from=104', { fetchJson });
+    await vi.waitFor(() => expect(rowNames(root)[0]).toBe('P29'));
+    expect(window.location.search).toBe('?from=29');
+    const pageAsks = asked.filter((u) => u.startsWith('/api/ladder/board?by=score') && u.includes('count=25'));
+    expect(pageAsks.map((u) => /from=(\d+)/.exec(u)![1])).toEqual(['104', '54', '29']);
+  });
+
+  it("LATER 1894 (review): the pad's Triangle on the Clans tab asks this week's clans", async () => {
+    const frames: FrameRequestCallback[] = [];
+    const listeners: Record<string, EventListener[]> = {};
+    const pad = { connected: true, buttons: Array.from({ length: 16 }, () => ({ pressed: false })) };
+    const list: (typeof pad)[] = [];
+    const pads = {
+      get: () => list,
+      raf: (cb: FrameRequestCallback) => { frames.push(cb); return frames.length; },
+      caf: () => {},
+      target: {
+        addEventListener: (t: string, h: EventListener) => { (listeners[t] ??= []).push(h); },
+        removeEventListener: (t: string, h: EventListener) => { listeners[t] = (listeners[t] ?? []).filter((x) => x !== h); },
+      },
+    };
+    const c = central(60);
+    await mountAt('?by=clans', c, { pads } as LeaderboardDeps);
+    list.push(pad);
+    for (const h of listeners['gamepadconnected'] ?? []) h(new Event('gamepadconnected'));
+    pad.buttons[3]!.pressed = true;                            // Triangle: the next period
+    frames.shift()?.(0);
+    await vi.waitFor(() => expect(c.asked).toContain('/api/ladder/clans?from=1&count=25&period=week'));
+    expect(window.location.search).toBe('?by=clans&period=week');
+  });
+
+  it('LATER 1892: an empty board (total 0) stays where it is', async () => {
+    const c = central(0);
+    const root = await mountAt('?from=29', c);
+    expect(text(root.querySelector('.sp-state h3'))).toBe('No one ranked yet');
+    expect(c.asked.filter((u) => u.startsWith('/api/ladder/board?by=score&period=all&from=')).every((u) => u.includes('from=29'))).toBe(true);
+  });
+
+  it('popstate reads the address again', async () => {
+    const c = central(60);
+    await mount(c);
+    window.history.pushState(null, '', '/leaderboard?by=hit');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await vi.waitFor(() => expect(c.asked).toContain('/api/ladder/board?by=hit&period=all&from=4&count=25'));
+  });
+});
+
+describe('names, boards off the tabs, stills', () => {
+  it('a hostile name and clan tag are text in a card, a row and the detail card', async () => {
+    const evil = '<b>Ev&l"\'</b>';
+    const c = central(60);
+    const fetchJson: LeaderboardFetch = async (url) => {
+      const r = await c.fetchJson(url);
+      const body = JSON.parse(JSON.stringify(r.body)) as { top3?: Row[]; rows?: Row[] };
+      if (body.top3) body.top3[0] = { ...body.top3[0]!, name: evil, clan: '<i>&"' };
+      if (body.rows && body.rows[0]?.pos === 4) body.rows[0] = { ...body.rows[0], name: evil, clan: '<i>&"' };
+      return { status: r.status, body };
+    };
+    const root = await mount({ fetchJson });
+    for (const el of [root.querySelector('.lb-card')!, root.querySelector('.lb-row')!, root.querySelector('.lb-detail')!]) {
+      expect(text(el.querySelector('.project-ident-name'))).toBe(evil);
+      expect(el.querySelector('.project-ident-name b, .project-ident-tag i')).toBeNull();
+    }
+    expect(root.querySelector('.lb-row a.project-ident-name')?.getAttribute('href')).toBe(`/player/${encodeURIComponent(evil)}`);
+  });
+
+  it('a non-Score board\'s cards are its own Nos. 1-3, on the board\'s topMap, else the one /leaders names, else ink', async () => {
     const c = central(60);
     const fetchJson: LeaderboardFetch = async (url) => {
       if (url === boardUrl('kills', 'all', 1, 3)) {
-        const b = board('kills', 'all', 1, 3, 60, ['Zed', 'Cinder', 'Ghostline']);
+        const b = board('kills', 'all', 1, 3, 60, ['Zed', 'Ghostline', 'Cinder']);
         b.rows[0] = { ...b.rows[0]!, topMap: 'MP51', topMapName: 'Invented Fort' };
         return { status: 200, body: b };
       }
       return c.fetchJson(url);
     };
-    window.history.replaceState(null, '', '/leaderboard?by=kills');
-    const root = leaderboardPage({ fetchJson, base: '/' });
-    document.body.append(root);
-    await vi.waitFor(() => expect(root.querySelector('[data-lb-state="ready"]')).not.toBeNull());
-    expect(root.querySelector<HTMLElement>('.lb-card--first .lb-card-img')?.style.backgroundImage).toContain('/api/maps/MP51/still.png');
-    expect(text(root.querySelector('.lb-card--first .lb-card-sub'))).toBe('Most played on Invented Fort');
+    const root = await mountAt('?by=kills', { fetchJson });
+    const cards = [...root.querySelectorAll<HTMLElement>('.lb-card')];
+    expect(cards.map((k) => text(k.querySelector('.project-ident-name')))).toEqual(['Zed', 'Ghostline', 'Cinder']);
+    expect(cards[0]!.querySelector<HTMLElement>('.lb-card-img')?.style.backgroundImage).toContain('/api/maps/MP51/still.png');
+    expect(cards[1]!.querySelector<HTMLElement>('.lb-card-img')?.style.backgroundImage).toContain('/api/maps/MP72/still.png');
+    expect(cards[2]!.querySelector('.lb-card-img')).toBeNull();
   });
 
-  it('the footer names the release the page was built from, not the project record\'s commit', async () => {
-    const root = await mount(central(60));
-    const fine = text(root.querySelector('.project-footer .project-generated'));
-    expect(fine).toMatch(/^Built from release \d+\.\d+\.\d+/);
-    expect(fine).not.toMatch(/Project record/);
-    expect(root.querySelector('.s2u-action--secondary')).toBeNull();                 // not a ds class
-  });
-
-  it('the stylesheet: tiers fold at 1099 and 767 px (and 640 for the phone), the sort mark takes no width, the frame never scrolls up and down', () => {
-    const css = readFileSync(resolve(here, '../src/leaderboard/leaderboard.css'), 'utf8');
-    expect(css).toMatch(/@media \(max-width: 1099px\) \{[^}]*\.lb-table \[data-tier="3"\] \{ display: none; \}/);
-    expect(css).toMatch(/@media \(max-width: 640px\) \{[\s\S]*\.lb-table \[data-tier="2"\], \.lb-table \[data-tier="3"\] \{ display: none; \}/);
-    expect(css).toMatch(/@media \(max-width: 767px\) \{[^}]*\.lb-table \[data-tier="2"\] \{ display: none; \}/);
-    expect(css).toMatch(/\.lb-sort-mark \{[^}]*position: absolute/);
-    expect(css).toMatch(/\.lb-table \.lb-sort \{[^}]*padding-inline: 0/);
-    expect(css).toMatch(/\.lb-table-wrap \{[^}]*overflow-y: hidden/);
-    expect(css).toMatch(/\.lb-ctl-note-sort \{ display: none; \}/);
-  });
-
-  it('LCM-LB (the render fold): a name\'s 44 px hit box and its ring stay inside the row; the identity gives way before the frame scrolls', () => {
-    const css = readFileSync(resolve(here, '../src/leaderboard/leaderboard.css'), 'utf8');
-    const base = css.slice(0, css.indexOf('@media'));
-    // 12 px over the 24 px line, 8 px under it: 44 px, and the site's ring (2 px at 2 px) ends inside the 52 px row
-    expect(base).toMatch(/\.lb-table a\.project-ident-name \{ padding-block: var\(--s2u-space-3\) var\(--s2u-space-2\); margin-block: calc\(-1 \* var\(--s2u-space-3\)\) calc\(-1 \* var\(--s2u-space-2\)\); \}/);
-    // under a clan tag the line is the identity's foot: the whole hit box rises over the tag, nothing under the line
-    expect(base).toMatch(/\.lb-table \.project-ident-tag \+ a\.project-ident-name \{ padding-block: calc\(var\(--s2u-hit-min\) - 1lh\) 0; margin-block: calc\(1lh - var\(--s2u-hit-min\)\) 0; \}/);
-    // the identity as wide as its name, between the floor and the site's cap
-    expect(base).toMatch(/\.lb-table-wrap \{[^}]*--lb-ident-min: calc\(2 \* var\(--s2u-space-12\)\);/);
-    expect(base).toMatch(/\.lb-table \.project-stat-player \.project-ident \{ width: auto; min-width: var\(--lb-ident-min\); max-width: var\(--project-ident-max\); \}/);
-    // the site's ring is the one ring here: no offset of the table's own
-    expect(css).not.toMatch(/\.lb-table[^{]*\{[^}]*outline-offset/);
-  });
-});
-
-/** DAY-STILLS (product track, a browser adaptation): a card's map still keyed on (topMap, topMapVariant). */
-describe('DAY-STILLS: the leaderboard card\'s still by (stem, variant)', () => {
-  it('a Day top map: the Day still; a plain one unchanged', async () => {
+  it('DAY-STILLS: a Day top map shows the Day still', async () => {
     const c = central(60);
     const fetchJson: LeaderboardFetch = async (url) => {
       const a = await c.fetchJson(url);
-      if (url.includes('/leaders')) {
-        const body = a.body as ReturnType<typeof LEADERS>;
-        return { ...a, body: { ...body, top3: [{ ...body.top3[0]!, topMap: 'MP5', topMapName: 'Abandoned (Day)', topMapVariant: 'day' }, body.top3[1], { ...body.top3[2]!, topMap: 'MP5' }] } };
-      }
-      return a;
+      if (!url.includes('/leaders')) return a;
+      const body = a.body as ReturnType<typeof LEADERS>;
+      return { ...a, body: { ...body, top3: [{ ...body.top3[0]!, topMap: 'MP5', topMapName: 'Abandoned (Day)', topMapVariant: 'day' }, body.top3[1], body.top3[2]] } };
     };
-    window.history.replaceState(null, '', '/leaderboard');
-    const root = leaderboardPage({ fetchJson, base: '/' });
-    document.body.append(root);
-    await vi.waitFor(() => expect(root.querySelector('[data-lb-state="ready"]')).not.toBeNull());
-    const imgs = [...root.querySelectorAll<HTMLElement>('.lb-card .lb-card-img')].map((e) => e.style.backgroundImage);
-    expect(imgs[0]).toContain('/api/maps/MP5/day/still.png');
-    expect(imgs[1]).toContain('/api/maps/MP5/still.png');
+    const root = await mount({ fetchJson });
+    expect(root.querySelector<HTMLElement>('.lb-card--first .lb-card-img')?.style.backgroundImage).toContain('/api/maps/MP5/day/still.png');
+  });
+});
+
+describe('mount and dispose', () => {
+  it('dispose takes the page down and drops its keyboard listener', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const c = central(60);
+    const m = mountLeaderboard(host, { fetchJson: c.fetchJson, base: '/', now: () => NOW });
+    await vi.waitFor(() => expect(m.root.querySelector('[data-lb-state="ready"]')).not.toBeNull());
+    m.dispose();
+    const n = c.asked.length;
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(c.asked.length).toBe(n);
+    expect(host.childElementCount).toBe(0);
   });
 });

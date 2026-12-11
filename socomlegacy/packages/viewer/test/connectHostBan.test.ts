@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { BANNED_PERMANENT_ADAPTATION, banWords, DIALOG_EVENTS, LOGIN_FAILURE_TEXT, UiCommandHost, UiVarManager, ValveStore, type ZAnimUiCommand } from '@s2u/ui';
+import { BAN_CONTACT_ADAPTATION, BANNED_PERMANENT_ADAPTATION, banWords, DIALOG_EVENTS, LOGIN_FAILURE_TEXT, UiCommandHost, UiVarManager, ValveStore, type ZAnimUiCommand } from '@s2u/ui';
 import {
   ACCOUNT_SERVICE_ABSENT_LABEL, connectLobby, fetchAccountService, SIGNED_IN_ELSEWHERE_ADAPTATION, SIGNED_IN_ELSEWHERE_LINE_ID, signedInElsewhereLine,
 } from '../src/connectHost';
@@ -112,10 +112,10 @@ describe("OPS-A3: the page's line for a session a ban ended", () => {
     const words = banWords({ until: null, reason: 'aim #C1 bot #B\n<b>x</b> &amp; <i>y</i>' }, () => -300);
     signedInElsewhereLine(document).show(words);
     const el = document.getElementById(SIGNED_IN_ELSEWHERE_LINE_ID)!;
-    expect(el.textContent).toBe(`${ACCOUNT_SERVICE_ABSENT_LABEL}${BANNED_PERMANENT_ADAPTATION}\nReason: aim #C1 bot #B <b>x</b> &amp; <i>y</i>`);
+    expect(el.textContent).toBe(`${ACCOUNT_SERVICE_ABSENT_LABEL}This account is banned.\nReason: aim #C1 bot #B <b>x</b> &amp; <i>y</i>\n${BAN_CONTACT_ADAPTATION}`);
     expect(el.querySelectorAll('b')).toHaveLength(1);                 // the label's own
     expect(el.querySelectorAll('i')).toHaveLength(0);
-    expect(el.textContent!.split('\n')).toHaveLength(2);
+    expect(el.textContent!.split('\n')).toHaveLength(3);                // the sentence, the reason, the contact line (LATER 2017)
   });
 
   it("the original's LOGIN answered -972 with a public reason: its MP_MEDIUS_ERROR text holds no part of the reason", async () => {

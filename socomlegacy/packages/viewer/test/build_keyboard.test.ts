@@ -9,6 +9,7 @@ import { VOICE_COUNTERS_MARKER } from '../src/voice/voiceCounters';
 import { VOICE_REPORT_MARKER, VOICE_REPORT_PATH } from '../src/voice/voiceReport';
 import { CLOSE_REPORT_MARKER, CLOSE_REPORT_PATH } from '../src/net/closeReport';
 import { KILL_FEED_PREVIEW_HOOK } from '../src/killFeed';
+import { BOUND_KEYS_MARKER } from '../src/controllerInput';
 import { builtTitle, readBuiltDist, VIEWER_DIST } from './builtDist';
 
 /**
@@ -84,6 +85,28 @@ describe("OT.R62: the console's Escape ships in a release build, and the keymap 
     expect(handler).toMatch(/ctl\.press\('options'\)/);   // START through the controller, its cue with it (#400's fold)
     expect(handler).toMatch(/if \(S\.mode === 'overlay'\) return;/);
     expect(handler).not.toMatch(/KEYMAP/);
+  });
+});
+
+/**
+ * OT.R169 (the owner, 2026-11-29: keyboard binds in every build, a convenience beside a controller): the bound-key reader
+ * (`src/controllerInput.ts` `BoundKeyReader`) ships in every build, so its marker is PRESENT in a build, as no gated site's
+ * is; it sits outside any literal gate and marks no development keyboard site. The development keymap stays absent.
+ */
+describe('OT.R169: the bound-key reader ships in a release build (its marker present), outside the gate', () => {
+  const src = readFileSync(resolve(here, '../src/controllerInput.ts'), 'utf-8');
+  it('its marker is written where it attaches, with no literal gate and no keyboard site in the module', () => {
+    expect(BOUND_KEYS_MARKER).toBe('s2u-bound-keys');
+    expect(src).not.toMatch(/import\.meta\.en[v]\.DEV|keyboardSite\(/);
+    const lines = src.split(/\r?\n/);
+    const at = lines.findIndex((l) => l.includes("doc.addEventListener('keydown', this.onDown, true);"));
+    expect(at).toBeGreaterThan(0);
+    expect(lines.slice(Math.max(0, at - 6), at).some((l) => l.includes('BOUND_KEYS_MARKER')), 'the marker beside the attach').toBe(true);
+  });
+});
+describe.skipIf(!dist.built)(builtTitle('the built viewer carries the bound-key reader (OT.R169)', dist), () => {
+  it('its marker is in dist/viewer/assets/*.js', () => {
+    expect(js).toContain(BOUND_KEYS_MARKER);
   });
 });
 

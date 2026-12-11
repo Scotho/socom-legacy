@@ -10,8 +10,11 @@ import { PERSONA_TOWN_MAX_CHARS } from '../../modern/profile/cardEdits';
 import { TAUNT_MAX_CHARS } from '../../taunts';
 import {
   PERSONA_DELETE_ROW, PERSONA_EDIT_ROWS, PERSONA_GENDER_ROW, PERSONA_NEW_ROWS, PERSONA_TOWN_ROW, type Adapters, type ConsoleState, type PersonaEditorView,
-  type PhraseRow,
+  type PhraseRow, type BoardPlace, type RecordRead, type ServiceRecordView,
 } from '../state';
+import { mapLabel } from '@s2u/archive/mapNames';
+import { int } from '../../site/statFormat';
+import { browseCardHtml, browseRowHtml, stateBlockHtml, type BrowseCard, type BrowseFact, type BrowseRow, type BrowseState } from './browse';
 
 /**
  * The Profile category's screens (CX-PERSONA of the console launcher plan; OT.R60 (c)): the persona list, one persona's
@@ -85,8 +88,25 @@ export function editorRows(v: Extract<PersonaEditorView, { kind: 'ok' }>): { lab
   ];
 }
 
-/** One line of the Service record: a fact, a note, a PLAYER INFO row, a mission's loadouts, or a state (reading, refused). */
-export interface RecordRow { kind: 'fact' | 'note' | 'pinfo' | 'mission' | 'state'; title: string; value: string; adaptation?: boolean }
+/**
+ * One row of the Service record (LUI-14): an account fact, a note, a PLAYER INFO row, a leaderboard figure (`ours`), a
+ * board with its places (all time, this week, today), a weapon, a map, or a mission's loadouts.
+ */
+export interface RecordRow {
+  kind: 'fact' | 'note' | 'pinfo' | 'lb' | 'board' | 'weapon' | 'map' | 'mission';
+  title: string;
+  value: string;
+  adaptation?: boolean;
+  ours?: boolean;
+  places?: readonly BoardPlace[];
+}
+
+/** LUI-14: the record page's sections in their order, each its head, its rows, and the shared block while read or refused. */
+export type RecordSectionId = 'info' | 'account' | 'leaderboard' | 'boards' | 'weapons' | 'maps' | 'loadouts';
+export interface RecordSection { id: RecordSectionId; rows: RecordRow[]; state?: BrowseState }
+const SECTION_HEADS: Readonly<Record<RecordSectionId, string>> = {
+  info: 'Player info', account: 'Account', leaderboard: 'Leaderboard', boards: 'Board positions', weapons: 'Kills by weapon', maps: 'Maps played', loadouts: 'Loadouts',
+};
 
 /**
  * FRIENDS_EMPTY_HINT_ADAPTATION (Trello d3xR0sr2, item 3; product track): the one line the Service record adds under
@@ -100,28 +120,81 @@ export interface RecordRow { kind: 'fact' | 'note' | 'pinfo' | 'mission' | 'stat
  */
 export const FRIENDS_EMPTY_HINT_ADAPTATION = 'Add a friend with FRIENDS > ADD NEW FRIEND and the name of a player in a lobby or game; they join your list once they confirm.';
 
-/** The Service record's lines, in order: the name, the record's facts and notes and PLAYER INFO's rows, then the loadouts. */
-export function recordRows(a: Adapters): RecordRow[] {
+/**
+ * LUI-14 (the render of 6885ac6167): the note over PLAYER INFO when the record holds no counted match but Maps played
+ * lists one -- a match cut short, with bots or under the minimum ends and is listed, yet is never folded into the
+ * record -- so the page does not say "No matches recorded yet" over a map played.
+ */
+export const RECORD_UNCOUNTED_TITLE = 'No counted match yet';
+export const RECORD_UNCOUNTED_LINE = 'Maps played below lists every match that ended';
+
+/** LUI-14: a read being read or refused as the shared block (`./browse` `stateBlockHtml`); its value read, none. */
+function readBlock(r: RecordRead<unknown>, reading: string): BrowseState | undefined {
+  return r.kind === 'loading' ? { kind: 'loading', title: reading } : r.kind === 'failed' ? { kind: 'error', title: r.words } : undefined;
+}
+
+/**
+ * LUI-14 (docs/plans/2026-12-09-launcher-submenus.md, "Service record"): the record page's sections, in order -- PLAYER
+ * INFO whole as the server serves it (`statsRecord.ts` `playerInfoLines`, its captions as they are; a blank row left
+ * out) under its note; the account (friends, ignored, the ladder); then, where the standing is read (`ProfileAdapter`
+ * `standing`), the leaderboard's figures (each Ours, LCM.R12), the account's place on every board, its kills by weapon
+ * and its maps played; then the loadouts, each named by its map (`@s2u/archive` `mapLabel`, OT.R113), never its code.
+ * The name, the rank and the clan are the card's. A section the data lacks is not drawn (CX.R5): no standing (signed out
+ * of it, a 401), no leaderboard and no board.
+ */
+export function recordSections(a: Adapters): RecordSection[] {
   const v = a.profile?.record();
-  if (!v) return [];
-  if (v.kind === 'signed-out') return [{ kind: 'state', title: 'Signed out', value: v.line }];
-  const out: RecordRow[] = [{ kind: 'fact', title: 'Name', value: v.name }];
+  if (!v || v.kind === 'signed-out') return [];
+  const out: RecordSection[] = [];
   const r = v.record;
-  if (r.kind === 'loading') out.push({ kind: 'state', title: 'Reading your record', value: '' });
-  else if (r.kind === 'failed') out.push({ kind: 'state', title: r.words, value: 'Press Cross to try again.' });
+  const st = a.profile?.standing?.() ?? null;
+  // finding C: the refused block is a button, its click the Try again (`../grammar` `pfrefresh`: the page read again)
+  if (r.kind !== 'ok') out.push({ id: 'info', rows: [], state: r.kind === 'loading' ? { kind: 'loading', title: 'Reading your record' } : { kind: 'error', title: r.words, hint: { button: 'cross', label: 'Try again' }, act: 'pfrefresh' } });
   else {
-    out.push({ kind: 'fact', title: 'Clan', value: r.clan }, { kind: 'fact', title: 'Friends', value: String(r.friends) });
-    if (r.friends === 0) out.push({ kind: 'note', title: FRIENDS_EMPTY_HINT_ADAPTATION, value: '', adaptation: true });
-    out.push({ kind: 'fact', title: 'Ignored', value: String(r.ignored) }, { kind: 'fact', title: 'Ladder', value: r.ladder });
-    if (r.note) out.push({ kind: 'note', title: r.note.text, value: '', ...(r.note.adaptation ? { adaptation: true } : {}) });
-    for (const x of r.rows) out.push({ kind: 'pinfo', title: x.label, value: x.value });
+    const info: RecordRow[] = [];
+    // The render of 6885ac6167: a record never posted (central folds only a counted result into it, `modernHttp.ts`
+    // `lastResult`) beside a map played (`/maps` lists every ended match, `statsApiHttp.ts` `playerMaps`): said as what it is.
+    const played = st?.maps.kind === 'ok' && st.maps.value.length > 0;
+    if (r.note && !r.note.adaptation && played) info.push({ kind: 'note', title: RECORD_UNCOUNTED_TITLE, value: RECORD_UNCOUNTED_LINE });
+    else if (r.note) info.push({ kind: 'note', title: r.note.text, value: '', ...(r.note.adaptation ? { adaptation: true } : {}) });
+    for (const x of r.rows) if (x.label.trim() !== '') info.push({ kind: 'pinfo', title: x.label.trim(), value: x.value.trim() });
+    out.push({ id: 'info', rows: info, ...(info.length ? {} : { state: { kind: 'empty' as const, title: 'Nothing recorded yet' } }) });
+    const account: RecordRow[] = [{ kind: 'fact', title: 'Friends', value: String(r.friends) }];
+    if (r.friends === 0) account.push({ kind: 'note', title: FRIENDS_EMPTY_HINT_ADAPTATION, value: '', adaptation: true });
+    account.push({ kind: 'fact', title: 'Ignored', value: String(r.ignored) }, { kind: 'fact', title: 'Ladder', value: r.ladder });
+    out.push({ id: 'account', rows: account });
+  }
+  if (st) {
+    const c = st.career;
+    out.push(c.kind !== 'ok' ? { id: 'leaderboard', rows: [], state: readBlock(c, 'Reading your leaderboard figures')! }
+      : !c.value ? { id: 'leaderboard', rows: [], state: { kind: 'empty', title: 'Not on the leaderboard yet' } }
+      : { id: 'leaderboard', rows: c.value.figures.map((f): RecordRow => ({ kind: 'lb', title: f.label, value: f.value, ours: true })) });
+    const p = st.positions;
+    if (p.kind !== 'none') {
+      out.push(p.kind !== 'ok' ? { id: 'boards', rows: [], state: readBlock(p, 'Reading your board positions')! }
+        : !p.value.length ? { id: 'boards', rows: [], state: { kind: 'empty', title: 'Not on any board yet' } }
+        : { id: 'boards', rows: p.value.map((b): RecordRow => ({ kind: 'board', title: b.label, value: '', places: [b.all, b.week, b.day] })) });
+    }
+    const w = st.weapons;
+    out.push(w.kind !== 'ok' ? { id: 'weapons', rows: [], state: readBlock(w, 'Reading your kills by weapon')! }
+      : !w.value.length ? { id: 'weapons', rows: [], state: { kind: 'empty', title: 'No kills yet' } }
+      : { id: 'weapons', rows: w.value.map((x): RecordRow => ({ kind: 'weapon', title: x.name, value: int(x.kills) })) });
+    const m = st.maps;
+    out.push(m.kind !== 'ok' ? { id: 'maps', rows: [], state: readBlock(m, 'Reading your maps played')! }
+      : !m.value.length ? { id: 'maps', rows: [], state: { kind: 'empty', title: 'No maps yet' } }
+      : { id: 'maps', rows: m.value.map((x): RecordRow => ({ kind: 'map', title: x.name, value: int(x.matches) })) });
   }
   const l = v.loadouts;
-  if (l.kind === 'loading') out.push({ kind: 'state', title: 'Reading your loadouts', value: '' });
-  else if (l.kind === 'failed') out.push({ kind: 'state', title: l.words, value: 'Your loadouts could not be read' });
-  else if (l.missions.length === 0) out.push({ kind: 'note', title: 'No loadout saved on this account yet', value: '' });
-  else for (const m of l.missions) out.push({ kind: 'mission', title: m.mission, value: `SEAL ${m.seal} · Terrorist ${m.terrorist}` });
+  if (l.kind === 'loading') out.push({ id: 'loadouts', rows: [], state: { kind: 'loading', title: 'Reading your loadouts' } });
+  else if (l.kind === 'failed') out.push({ id: 'loadouts', rows: [], state: { kind: 'error', title: l.words, line: 'Your loadouts could not be read' } });
+  else if (l.missions.length === 0) out.push({ id: 'loadouts', rows: [], state: { kind: 'empty', title: 'No loadout saved on this account yet' } });
+  else out.push({ id: 'loadouts', rows: l.missions.map((x): RecordRow => ({ kind: 'mission', title: mapLabel(x.mission), value: `SEAL ${x.seal} · Terrorist ${x.terrorist}` })) });
   return out;
+}
+
+/** The Service record's rows, in the pad's order: every section's, as `recordSections` lists them (LUI-14). */
+export function recordRows(a: Adapters): RecordRow[] {
+  return recordSections(a).flatMap((s) => s.rows);
 }
 
 /**
@@ -138,6 +211,8 @@ export function fieldMeta(s: ConsoleState, a: Adapters): { title: string; lead: 
   if (t.kind === 'new-town') return { title: 'Home town', lead: 'Up to 20 characters; it may be empty.', cap: PERSONA_TOWN_MAX_CHARS, done: 'DONE' };
   // DSH-4: the sender's code entry (`./discShare`), over the same field.
   if (t.kind === 'share-code') return { title: SHARE_CODE_TITLE, lead: SHARE_CODE_LEAD, cap: DISCSHARE_CODE_LENGTH, done: 'DONE' };
+  // CROSSHAIR-COLOUR: a typed Settings row (the options adapter's `typed`), over the same field.
+  if (t.kind === 'option') { const m = a.options.typed?.meta(t.row) ?? null; return { title: m?.title ?? '', lead: m?.lead ?? '', cap: m?.cap ?? 0, done: 'SAVE' }; }
   const v = s.pf.id === null ? null : a.profile?.editor(s.pf.id) ?? null;
   const help = v?.kind === 'ok' ? v.help[t.phrase] : '';
   return { title: `${t.phrase === 'taunts' ? 'Taunt' : 'Message'} ${t.slot + 1}`, lead: help, cap: TAUNT_MAX_CHARS, done: 'SAVE' };
@@ -306,42 +381,84 @@ export function lxRowWith(r: Row, o: { focused: boolean; index: number; act: str
   return lxRow(r, { ...o, ...x });
 }
 
-/** LR-4: the panel head's one line under a Profile screen's title (the old aside's words). */
-const RECORD_DESC = 'Your record as the server keeps it: PLAYER INFO\'s rows in the original\'s order. The rank is your medal of merit from the ladder\'s position.';
-
-/** A record line as an LR-1 row: a fact, PLAYER INFO's row or a mission its label and value; a note or a state its line. */
-function recordRow(x: RecordRow, i: number): Row {
-  const id = `rec-${i}`;
-  return x.kind === 'note' || x.kind === 'state' ? { kind: 'list', id, label: x.title, ...(x.value ? { hint: x.value } : {}) } : { kind: 'list', id, label: x.title, value: x.value };
-}
-
 /**
- * The rank's row (`../adapters/profile` `RankView`): the artifact's "Rank" info row after the name, its value the rank's
- * name after its mark -- the design's star, the disc's medal picture, or none -- with the medal and the band as before
- * (`data-rank`). Not a record line: no act, the pad never stands on it (the artifact's info rows are not focusable).
+ * LUI-14: the panel head's one line under the title, in plain words (one line of the head's 40 characters, so the card
+ * keeps its room at 1280x720: test/console/recordBrowseFit.test.ts).
  */
-function rankRow(a: Adapters): string {
-  const c = rankCheck(a)[0];
-  if (!c) return '';
-  return `<div class="cx-r cx-r--info" data-rank-row><span class="cx-r__text"><span class="cx-r__label">Rank</span></span><span class="cx-r__value"${c.attr}>${c.mark}${esc(c.text)}</span></div>`;
+export const RECORD_DESC = 'Your record and standing on this server.';
+
+/** LUI-14: the periods of a board's places, in the leaderboard's words (`../../leaderboard/model` `PERIODS`). */
+const PERIOD_WORDS = ['All time', 'This week', 'Today'] as const;
+/** LUI-14: the words for a board the account is on in no period, and its short form in one period's figure. */
+const NOT_ON_BOARD = 'Not on this board yet';
+const placeWords = (p: BoardPlace): string => (p ? `${p.pos} of ${p.total}` : 'Not yet');
+/** LUI-14: a value this short is a figure at the row's right; a longer text (a home town, a description) the row's line. */
+const FIGURE_CHARS = 12;
+
+/**
+ * LUI-14: a record row as a Browse row (`./browse`): a note muted (Cross does nothing on it); a board its three places
+ * under their periods (a board it is on in no period says so in its line, with no figures); a mission its sides as
+ * its line; any other its value as a figure (the leaderboard's with the Ours mark), or as its line when long.
+ */
+function recordBrowseRow(x: RecordRow, i: number): BrowseRow {
+  const id = `rec-${i}`;
+  if (x.kind === 'note') return { id, title: x.title, muted: true, ...(x.value ? { sub: x.value } : {}) };
+  if (x.kind === 'mission') return { id, title: x.title, sub: x.value };
+  if (x.kind === 'board') {
+    const at = x.places ?? [];
+    if (!at.some((p) => p)) return { id, title: x.title, sub: NOT_ON_BOARD };
+    const said = PERIOD_WORDS.map((w, k) => `${w} ${at[k] ? placeWords(at[k]!) : NOT_ON_BOARD.toLowerCase()}`);
+    return { id, title: x.title, figures: PERIOD_WORDS.map((label, k) => ({ label, value: placeWords(at[k] ?? null) })), label: `${x.title}, ${said.join(', ')}` };
+  }
+  if (x.value === '') return { id, title: x.title };
+  return x.value.length <= FIGURE_CHARS ? { id, title: x.title, figures: [{ value: x.value, ...(x.ours ? { ours: true } : {}) }] } : { id, title: x.title, sub: x.value };
 }
 
 /**
- * The Service record, read only, in the artifact's drawing (LR-4): the panel head with its description, then the
- * server's lines as label and value rows -- the name, the rank's row, the record's facts and notes, PLAYER INFO's rows,
- * the mission loadouts -- each with its act (`pfrec`) and index, as `recordRows` lists them; a state its warn mark.
+ * LUI-14: the card -- no picture (the hero as tall as the name), the name its title; the rank with its mark (the
+ * design's star, the disc's medal picture, or none) and its medal and band as before (`data-rank`); the clan, the
+ * ranking (the account's place on the Score board over all time, the game's own Player Ranking, LCM.R12) and the score
+ * where they are read; and Refresh (Square reads the page again).
+ */
+function recordCard(a: Adapters, v: Extract<ServiceRecordView, { kind: 'signed-in' }>): BrowseCard {
+  const st = a.profile?.standing?.() ?? null;
+  const facts: BrowseFact[] = [];
+  if (v.record.kind === 'ok') facts.push({ label: 'Clan', value: v.record.clan });
+  const score = st?.positions.kind === 'ok' ? st.positions.value.find((b) => b.by === 'score') : undefined;
+  if (score) facts.push({ label: 'Ranking', value: score.all ? placeWords(score.all) : NOT_ON_BOARD });
+  if (st?.career.kind === 'ok' && st.career.value) facts.push({ label: 'Score', value: int(st.career.value.rating) });
+  const c = rankCheck(a)[0];
+  return {
+    label: 'Your service record', title: v.name, facts,
+    ...(c ? { html: `<p class="cx-record__rank cx-tv-name"${c.attr}>${c.mark}${esc(c.text)}</p>` } : {}),
+    actions: [{ button: 'square', label: 'Refresh', act: 'pfrefresh' }],                    // finding C: a click is its Square
+  };
+}
+
+/**
+ * LUI-14 (docs/plans/2026-12-09-launcher-submenus.md, "Service record"; was LR-4's label and value rows): the Service
+ * record on LUI-0's Browse template (`./browse`) -- the list at the left in one scroll box (OT.R232), each section under
+ * its head with its rows (the act `pfrec` and the index, as `recordRows` lists them) or the shared block while it is read
+ * or refused; the card at the right. Signed out, the block alone, Cross Sign in. Every string from the server or the
+ * card is escaped (`./browse` escapes its words; the card's rank line here). Its room: the LUI-14 block of
+ * `../console.css`. A browser adaptation: nothing of the game.
  */
 export function recordHtml(s: ConsoleState, a: Adapters): string {
-  const rows = recordRows(a);
-  const rank = rankRow(a);
-  const body = rows.map((x, i) => lxRowWith(recordRow(x, i), { focused: i === s.pf.rec, index: i, act: 'pfrec' }, {
-    attrs: `data-record="${x.kind}"${x.kind === 'pinfo' ? ' data-pinfo-row' : ''}${x.adaptation ? ' data-adaptation="browser"' : ''}`,
-    ...(x.kind === 'state' && x.value ? { icon: 'alert' as const } : {}),
-  }) + (i === 0 ? rank : '')).join('');
+  const v = a.profile?.record();
+  let body: string;
+  if (!v || v.kind === 'signed-out') {
+    // finding C: signed out, the block is a button, its click the Sign in (`../grammar` `pfsignin`, the Cross)
+    body = stateBlockHtml({ kind: 'empty', title: 'Signed out', ...(v ? { line: v.line, hint: { button: 'cross' as const, label: 'Sign in' }, act: 'pfsignin' } : {}) });
+  } else {
+    let i = 0;
+    body = recordSections(a).map((sec) => `<h2 class="cx-record__head cx-tv-cap">${esc(SECTION_HEADS[sec.id])}</h2>`
+      + sec.rows.map((x) => { const n = i++; return browseRowHtml(recordBrowseRow(x, n), n, { focused: n === s.pf.rec, act: 'pfrec', key: 'record' }); }).join('')
+      + (sec.state ? stateBlockHtml(sec.state) : '')).join('');
+  }
+  const list = `<div class="cx-browse__list" data-scroll data-key="browse-record" role="group" aria-label="Service record">${body}</div>`;
+  const card = v?.kind === 'signed-in' ? browseCardHtml(recordCard(a, v)) : '';
   return `<section class="cx-screen" aria-label="Service record" data-key="record">
     ${screenHead(`${ico('user')}Profile`, 'Service record', 'Profile', '', RECORD_DESC)}
-    <div class="cx-screen__body">
-      <div class="cx-rlist" role="group" aria-label="Service record" data-scroll data-key="pf-record">${body}</div>
-    </div>
+    <div class="cx-screen__body"><div class="cx-browse"><div class="cx-browse__main">${list}</div>${card}</div></div>
   </section>`;
 }

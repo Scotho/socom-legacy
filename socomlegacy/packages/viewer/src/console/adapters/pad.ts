@@ -1,6 +1,6 @@
 import type { PadLike, PadSource } from '../../gamepad';
 import { GamePad } from '../../setupPad';
-import { stanceBindsMissing } from '../../startupSettings';
+import { padZones, resetPadZones, setPadZone, stanceBindsMissing, type PadStickSide } from '../../startupSettings';
 import { readOverlayButton } from '../../overlayButtonSetting';   // the saved value alone: no overlay under console/ (MU2-10c)
 import type { Adapters } from '../state';
 
@@ -17,7 +17,7 @@ import type { Adapters } from '../state';
  * adaptation with no original (OT.R28).
  */
 export type LivePad = Adapters['pad'] & {
-  read(): PadLike[]; deadZone(): number; setDeadZone(v: number): void; select(key: string): void;
+  read(): PadLike[]; deadZones(): readonly [number, number]; setDeadZone(side: PadStickSide, v: number): void; resetDeadZones(): void; select(key: string): void;
   /**
    * STM.R1: SEPARATE chosen on Options' row -- the chosen pad's unbound Prone takes Triangle's button
    * (`ControllerInput.cloneTriangleToProne`); SEP-SHOW: then a touchpad pad's unbound Crouch a free touchpad
@@ -25,8 +25,10 @@ export type LivePad = Adapters['pad'] & {
    */
   enterSeparate?(): boolean;
   /**
-   * SEP-ROWS: the chosen pad's profile leaves a stance out of reach in SEPARATE (`../../startupSettings`
-   * `stanceBindsMissing`); false with no pad read (its binds unknown). Read at each draw, so it follows Button mapping.
+   * SEP-ROWS: the chosen pad's profile is short of a SEPARATE bind (`../../startupSettings` `stanceBindsMissing`) -- no
+   * stance is lost by it: with Prone unbound Triangle keeps its tap and hold (`../../stanceButton` `PAD_STANCE_SEPARATE`,
+   * :152 / :305; `../../controllerInput` `triangleOff`). False with no pad read (its binds unknown). Read at each draw,
+   * so it follows Button mapping.
    */
   stanceBindsMissing?(): boolean;
 };
@@ -59,9 +61,11 @@ export function livePad(notify: () => void, deps: PadDeps = {}): LivePad {
       if (now !== connected) { connected = now; notify(); }
       return p ? [p] : [];
     },
-    deadZone: () => pad.input.config.deadZone,
-    // Saved under the chosen pad's own profile, as the setup page's slider saves it (`ControllerInput.save`).
-    setDeadZone(v: number): void { pad.input.config.deadZone = Math.max(0, Math.min(0.4, v)); pad.input.save(); notify(); },
+    deadZones: () => padZones(pad.input.config),
+    // Saved under the chosen pad's own profile, as the setup page's slider saves it (`ControllerInput.save`). LATER 1962:
+    // one stick's field; `deadZone` left as stored (an older build reads it unchanged).
+    setDeadZone(side: PadStickSide, v: number): void { setPadZone(pad.input.config, side, v); pad.input.save(); notify(); },
+    resetDeadZones(): void { resetPadZones(pad.input.config); pad.input.save(); notify(); },
     select(key: string): void { pad = new GamePad({ wanted: key, releaseCrouch: false, ...rest }); },
     enterSeparate(): boolean {
       const cloned = pad.input.cloneTriangleToProne();

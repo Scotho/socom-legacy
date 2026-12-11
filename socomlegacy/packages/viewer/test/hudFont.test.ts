@@ -3,7 +3,7 @@ import { Zar, parseRdr, rdrGet, type RdrNode } from '@s2u/archive';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import { parseZdb } from '@s2u/archive';
 import {
-  DPAD_GLYPH, FONT_SPECIAL_01, FONT_TEXT_01, HUD_UNKNOWN_GLYPH_READING, layoutText, PEN_NUDGE, textWidth, TEXT_V,
+  DPAD_GLYPH, FONT_SPECIAL_01, FONT_TEXT_01, layoutText, PEN_NUDGE, textWidth, TEXT_V,
 } from '../src/hudFont';
 import { readTextFaces } from '@s2u/ui';
 import { readHud } from '../src/hudAssets';
@@ -120,7 +120,7 @@ describe.skipIf(readerc === null)(`FONT_TEXT_01 against READERC.ZAR/fonts.rdr${r
   });
 });
 
-describe('LATER 1030 (c): the face\'s non-ASCII glyphs and the unknown code (HUD_UNKNOWN_GLYPH_READING)', () => {
+describe("LATER 1030 (c) / LATER 1783: the face's non-ASCII glyphs and the unknown code (r0004's '?')", () => {
   const at = (code: number, scale = 1) => layoutText(String.fromCodePoint(code), 0, 0, scale);
   const glyph = (code: number) => FONT_TEXT_01.glyphs.find((g) => g[0] === code)!;
 
@@ -133,15 +133,15 @@ describe('LATER 1030 (c): the face\'s non-ASCII glyphs and the unknown code (HUD
     expect(textWidth('«', 1)).toBe(9);   // int((49 - 39 + 0 - 1) x 1 + 0.5)
   });
 
-  it('an unknown code draws the glyph of \'A\' + code % 26 and advances by it (FUN_0035a3a0 D:L255755)', () => {
-    expect(HUD_UNKNOWN_GLYPH_READING).toBe("'A' + code % 26; nothing for 0x0D");
+  // LATER 1783 (r0004; reading, pending review; atlas-s2d's L356): an unknown code draws the face's '?' (D4:L277155).
+  // Was: the glyph of 'A' + code % 26 (r0001's FUN_0035a3a0 D:L255755; HUD_UNKNOWN_GLYPH_READING, retired).
+  it("RED (LATER 1783): an unknown code draws the face's '?' and advances by it, as r0004 (D4:L277155)", () => {
+    expect(glyph(0x3f)).toBeDefined();
     for (const code of [0x2014, 0x09, 0xbe, 0x100, 0x7f]) {
-      const letter = 0x41 + (code % 26);
-      const g = at(code, 0.9).glyphs, want = at(letter, 0.9).glyphs;
+      const g = at(code, 0.9).glyphs, want = at(0x3f, 0.9).glyphs;
       expect(g, code.toString(16)).toHaveLength(1);
       expect({ ...g[0]!, char: '' }, code.toString(16)).toEqual({ ...want[0]!, char: '' });
-      expect(textWidth(String.fromCodePoint(code), 0.9)).toBe(textWidth(String.fromCharCode(letter), 0.9));
-      expect(glyph(letter)).toBeDefined();
+      expect(textWidth(String.fromCodePoint(code), 0.9)).toBe(textWidth('?', 0.9));
     }
   });
 
@@ -174,13 +174,13 @@ describe.skipIf(readerc === null)(`R4P-324: the HUD's 0xb2 is the alias the face
 
 describe('the pad glyphs (FONT_SPECIAL_01, web sprint 5 S4; research 95 §5.4)', () => {
   const R2 = String.fromCharCode(0xbe);
-  it('reads them only on a line that asks: without, 0xbe has no letter and draws the stand-in \'A\' + 190 % 26 = I (LATER 1030 c)', () => {
-    // Was: an unknown character, the advance of a space, nothing drawn. HUD_UNKNOWN_GLYPH_READING (FUN_0035a3a0
-    // D:L255755) draws the stand-in letter instead.
+  it("reads them only on a line that asks: without, 0xbe is unknown and draws the face's '?' (LATER 1783; was the stand-in 'A' + 190 % 26 = I)", () => {
+    // Was: an unknown character, the advance of a space, nothing drawn; then (LATER 1030 c) the stand-in letter I;
+    // r0004 draws '?' (LATER 1783, D4:L277155).
     const g = layoutText(R2, 0, 0, 0.9).glyphs;
     expect(g).toHaveLength(1);
-    expect(g[0]).toMatchObject({ u0: 92, v0: 0, u1: 97, v1: 25 });
-    expect(textWidth(R2, 0.9)).toBe(textWidth('I', 0.9));
+    expect({ ...g[0]!, char: '' }).toEqual({ ...layoutText('?', 0, 0, 0.9).glyphs[0]!, char: '' });
+    expect(textWidth(R2, 0.9)).toBe(textWidth('?', 0.9));
   });
 
   it('places R2 (0xbe) from font_special_01.tif in its own colour, HorScale 0.75 wide, the pen by int((int(35 x 0.75) - 1) x S + 0.5)', () => {

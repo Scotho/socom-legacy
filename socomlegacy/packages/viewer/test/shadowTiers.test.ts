@@ -232,9 +232,36 @@ describe('VS-5: the match applies the keeper\'s tier (./matchMount)', () => {
     expect(mount).toMatch(/\n {4}attached = true;[^\n]*\n {4}applyTierAndFilter\(videoV2\.get\(\)\);/);
     expect(mount).toMatch(/\n {4}offTierFilter\(\);[^\n]*\n {4}colourFilter\(canvas, 'off'\);/);   // the lane merge: VS-5's observer is offTierFilter beside VS-4's offVideoV2
   });
-  it('off: setShadows(false) and the frame line skipped, as today; else setShadows(true) and the tier', () => {
+  it("off: the character shadow cleared and its frame line skipped; else the tier -- the world's drop shadows untouched (LATER 1956)", () => {
     const mount = src('matchMount.ts');
-    expect(mount).toMatch(/view\?\.setShadows\(shadowsOn\); if \(!shadowsOn\) shadow\.shadow\.clear\(\);/);
+    expect(mount).toMatch(/if \(v\.shadows !== shadowsOn\) \{ shadowsOn = v\.shadows; if \(!shadowsOn\) shadow\.shadow\.clear\(\); \}/);
     expect(mount).toMatch(/if \(v\.shadows !== 'off'\) shadow\.shadow\.setTier\(v\.shadows\);/);
+  });
+});
+
+/**
+ * LATER 1956 SHADOWS-SETTING-PLAYER-ONLY (R375; a browser setting, a browser adaptation, no original): the Shadows row,
+ * every preset, the PS2 profile and a saved v1 `shadows: false` change only the player's own render-map shadow; no game
+ * path turns the world's drop shadows (`./world` `WorldView.setShadows`) off. The forge's own Draw switch
+ * (`./forge/page`, an inspection toggle) is not a game path and keeps its call.
+ */
+describe("LATER 1956: no game path turns the world's drop shadows off", () => {
+  it("the match (./matchMount) and the test room (./main) never call setShadows; the forge's inspection switch keeps its own", () => {
+    expect(src('matchMount.ts')).not.toMatch(/\.setShadows\(/);
+    expect(src('main.ts')).not.toMatch(/\.setShadows\(/);
+    expect(src('forge/page.ts')).toMatch(/v\.setShadows\(view\.shadows\);/);
+  });
+  it("the test room's Shadows toggle still clears the character shadow and writes the Shadows key", () => {
+    const main = src('main.ts');
+    expect(main).toMatch(/else if \(name === 'shadows'\) \{[^}]*if \(!on\) charShadow\.shadow\.clear\(\);[^}]*pageVideo\.set\(\{ shadows: on \}\);/);
+  });
+  it("the words say what it does: the row and the test room's toggle name the character's own shadow, the drop shadows always drawn", () => {
+    const settings = src('videoSettings.ts');
+    expect(settings).not.toMatch(/drop shadows; Medium/);                                   // the old effect's words
+    const setup = readFileSync(resolve(here, '../setup/index.html'), 'utf-8');
+    const toggle = /<label[^>]*title="([^"]*)"[^>]*><input type="checkbox" id="shadows"/.exec(setup);
+    expect(toggle).not.toBeNull();
+    expect(toggle![1]).toMatch(/^Your own character's shadow/);
+    expect(toggle![1]).toMatch(/drop shadows are always drawn/);
   });
 });

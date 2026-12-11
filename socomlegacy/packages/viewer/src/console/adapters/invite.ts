@@ -129,6 +129,8 @@ export interface LiveInvite {
   link(): InviteLink | null;
   /** The Disc item's line while the invite waits for its disc ('' none). */
   waiting(): string;
+  /** LATER 2047's fold (R554): the address carries an invite -- the way back from another page (`/online`) would not. */
+  pending(): boolean;
   /** Binds the page (`../app` `bootConsole`): `check` at each draw; `detach` when the page gives the window up. */
   attach(page: InvitePage): { check(): void; detach(): void };
 }
@@ -167,6 +169,7 @@ export function liveInvite(win: Window, deps: InviteDeps): LiveInvite {
   };
   return {
     link,
+    pending: () => link() !== null,
     waiting: () => (loaded && !spent && link() !== null && deps.disc.state() !== 'ready' ? INVITE_WAITING_LINE : ''),
     attach(page: InvitePage) {
       let detached = false;

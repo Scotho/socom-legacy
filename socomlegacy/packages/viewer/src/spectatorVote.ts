@@ -63,9 +63,29 @@ export const TEAM_VOTE_FORMAT = 'Voting: You have %d votes against you.';
  */
 export const VOTE_ROWS_CAMERA_GATE_READING = 'the vote rows only while the camera views the own body (or a spectator)' as const;
 
-/** VOTE_ROWS_CAMERA_GATE_READING: whether the vote rows are enabled for the page's gate now. */
-export function voteRowsOpen(gate: { cameraOnSelf: boolean; spectator: boolean }): boolean {
+/** VOTE_ROWS_CAMERA_GATE_READING, the original's record: whether r0004 enables the vote rows for the page's gate now. */
+export function voteRowsOpenByReading(gate: { cameraOnSelf: boolean; spectator: boolean }): boolean {
   return gate.cameraOnSelf || gate.spectator;
+}
+
+/**
+ * SPECTATOR_VOTE_ANY_VIEW_OWNER: the owner's departure (MISSION OT.R168, LATER 1621), not the original's. The owner,
+ * Craig, ~01:40Z 2026-11-27, verbatim: "another one, while dead, players are only able to vote other players out while
+ * on their dead body. allow that while spectating in any view with the normal permissions". The original disables both
+ * vote rows unless the camera views the own body (`VOTE_ROWS_CAMERA_GATE_READING`, r4 0x2d1710 / 0x2d15c0, research 379
+ * §1); here a dead player or a ghost keeps TEAMMATES > PLAYER n > VOTE RETAIN:REMOVE and SPECTATORS > VOTE ALL in every
+ * spectate view. Nothing else moves: who may vote (a spectator's tree still holds RADIO alone, `NetPage.toggleVote`
+ * still refuses a spectator and a non-teammate), the room's tally and the kick are unchanged; the room never gated the
+ * vote on the camera (match `room.ts` `vote` / `voteAll`). `false` restores the original.
+ */
+export const SPECTATOR_VOTE_ANY_VIEW_OWNER = true as const;
+
+/**
+ * Whether the vote rows are enabled for the page's gate now: the reading (`voteRowsOpenByReading`) or, by
+ * SPECTATOR_VOTE_ANY_VIEW_OWNER (the owner's departure, OT.R168), in any spectate view.
+ */
+export function voteRowsOpen(gate: { cameraOnSelf: boolean; spectator: boolean }): boolean {
+  return voteRowsOpenByReading(gate) || SPECTATOR_VOTE_ANY_VIEW_OWNER;
 }
 
 /** A line as `FUN_002b6530` draws it: past its leading spaces (D:L157930), colour 2, the window's own scale. */

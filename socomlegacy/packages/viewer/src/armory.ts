@@ -4,7 +4,8 @@ import {
 import type { ArmoryData } from './armoryData';
 import { equipmentLimitKit, equipmentLimitValves } from './equipmentLimit';
 import {
-  armoryModels, armoryNodes, armoryQuads, armoryTree, boundsOf, captionText, decodePopup, faceWidth, modelPartStates, placeOf, type ArmoryQuad, type PopupRecord, type ShownModel,
+  armoryModels, armoryNodes, armoryQuads, armoryTree, boundsOf, captionText, decodePopup, faceWidth, layoutFace, modelPartStates, modelSplit, opacityOf, placeOf,
+  type ArmoryQuad, type PopupRecord, type ShownModel,
 } from './armoryLayout';
 import { startTeletype, stepTeletype, teletypeDone, teletypeLines, teletypeSpec, type Teletype } from './armoryText';
 import {
@@ -14,8 +15,10 @@ import {
 } from './armoryState';
 export type { ArmoryExit } from './armoryState';
 import type { PadButton } from './gamepad';
+import { DEFAULT_BINDS, INVENTORY_TAG, QUICK_SLOT_MAX, QUICK_SLOTS_PRESET_ADAPTATION, type Binds, type InventoryMenu } from './inventoryMenu';
 import type { TipStore } from './mobileTip';
 import { ARMORY_SERVER_NAME_READING } from './net/protocol';
+import { readQuickSlots, writeQuickSlots } from './quickSlotsStore';
 import { UiRunner, type UiHost } from './uiScript';
 
 /**
@@ -82,6 +85,38 @@ export const ARMORY_KEY_LABELS: Readonly<Record<number, string>> = { 0xa6: '[ENT
 export const ARMORY_PAD: Readonly<Partial<Record<PadButton, ArmoryInput>>> = {
   Up: 'up', Down: 'down', Left: 'left', Right: 'right', Cross: 'cross', Circle: 'circle', Square: 'square', Triangle: 'triangle',
 };
+
+/** QSP.R1's two quick buttons, the shoulders of `./inventoryMenu` (`InventoryButton` 'l1' / 'l2'). */
+export type ArmoryQuickButton = 'l1' | 'l2';
+
+/**
+ * ARMORY_QUICK_PAD_ADAPTATION -- a browser adaptation on the owner's word (QSP.R1, `QUICK_SLOTS_PRESET_ADAPTATION`; plan
+ * `docs/plans/2026-12-05-quick-slots-preset.md`, task QSP-2): on an item row L1 / L2 put that row's slot on that
+ * shoulder, as the R2 menu's L1 / L2 do alive (`FUN_0021bda0` D:L72629-72660). The original's ARMORY binds neither
+ * (its controls' BUTTON bindings are `ARMORY_PAD`'s), so they collide with nothing on it (VC-9). With the switch off,
+ * or on a screen with no quick store (`ArmoryDeps.quickStore`), they do nothing.
+ */
+export const ARMORY_QUICK_PAD_ADAPTATION: Readonly<Partial<Record<PadButton, ArmoryQuickButton>>> = { L1: 'l1', L2: 'l2' };
+
+/**
+ * ARMORY_QUICK_KEYS_ADAPTATION (QSP.R1): the keys for L1 / L2 on the screen -- the R2 menu's own (`./inventoryMenu`
+ * `INVENTORY_MENU_KEYS_READING` PageUp / PageDown, the front end's `MENU_KEYS_READING` TRIGGER_L1 / TRIGGER_L2), none of
+ * `ARMORY_MENU_KEYS_READING`'s.
+ */
+export const ARMORY_QUICK_KEYS_ADAPTATION: Readonly<Record<string, ArmoryQuickButton>> = { PageUp: 'l1', PageDown: 'l2' };
+
+/**
+ * ARMORY_QUICK_BADGE_PLACE_ADAPTATION (QSP.R6, the port's choice: the original draws no quick slot on this screen): the
+ * "QUICK 1" / "QUICK 2" badge (HUDCLOC 60525 / 60526, `INVENTORY_TAG`) on the pane of the committed type's row that
+ * holds the slot, in the dialog's own face (its `FONT`), the R2 menu's teal at its alpha (`INVENTORY_TAG.rgba`) times the
+ * pane's opacity: the line's right end `right` px in from the pane's right edge, its cell's bottom `base` px below the
+ * pane's top, at `scale`. Drawn under the fader and the popups, only with the switch on and a pair stored for the map
+ * and side -- a screen with none draws as the original's (VC-11).
+ */
+export const ARMORY_QUICK_BADGE_PLACE_ADAPTATION = { right: 6, base: 17, scale: 0.6 } as const;
+
+/** The badges' quads' object names (no tap reads them). */
+export const ARMORY_QUICK_BADGE_OBJECT: Readonly<Record<ArmoryQuickButton, string>> = { l1: 'QUICK_BADGE_L1', l2: 'QUICK_BADGE_L2' };
 
 /** The screen's ONSTART animations the page runs (the layout's `ANIMATIONS`), less the one whose work is the page's. */
 export const HOST_ONSTART: ReadonlySet<string> = new Set([
@@ -180,6 +215,15 @@ export interface ArmoryDeps {
    * the owner's ruling OT.R91 (`CAMPAIGN_UNLOCKS_EARNED_RULING`); false, the original's fresh card (the tests' seam).
    */
   campaignUnlocks?: boolean;
+  /**
+   * QSP.R7: the quick slots' pair's store (`./quickSlotsStore`, the key `QUICK_SLOTS_KEY`: the page's `localStorage`);
+   * absent, the screen sets no quick slot -- the Forge's (FG.R21: nothing stored), the menu match's dormant part.
+   */
+  quickStore?: TipStore;
+  /** QSP.R3: the seat's live menu where a body exists (`./inventoryMenu`); absent or null, the pair is only stored, for the next body. */
+  quick?(): Pick<InventoryMenu, 'binds' | 'assign'> | null;
+  /** The switch (`QUICK_SLOTS_PRESET_ADAPTATION`); absent, the constant's (the tests' seam). */
+  quickOn?: boolean;
 }
 
 const DESCR = /^Char([1-8])(PrimaryWeapon|SecondaryWeapon|Equip1|Equip2|Equip3)Descr$/;
@@ -250,6 +294,58 @@ export class Armory {
   storedProfile(): ArmoryProfile | null {
     const w = this.world;
     return w && this.deps.store ? parseProfile(this.deps.store.get(profileKey(w.map, w.side))) : null;
+  }
+
+  /** QSP.R1: the quick slots' store while the switch is on and the screen has one; else null, and L1 / L2 are nothing. */
+  private quickStore(): TipStore | null {
+    return (this.deps.quickOn ?? QUICK_SLOTS_PRESET_ADAPTATION) ? this.deps.quickStore ?? null : null;
+  }
+
+  /** QSP.R7: the quick slots' pair stored for the world's map and side; null for none, the switch off or no store. */
+  storedQuick(): Binds | null { return readQuickSlots(this.quickStore(), this.world); }
+
+  /**
+   * QSP.R3 / QSP.R4 (`ARMORY_QUICK_PAD_ADAPTATION`): L1 or L2 on an item row -- rows 1-5, slots 0-4 (VC-7); not the
+   * DONE row, the character select, a popup or a suspended step -- puts the row's slot on that shoulder of the stored
+   * pair (else 0 / 1, `DEFAULT_BINDS`), stored at once and set live where a body exists. The slot the other shoulder
+   * holds is refused with the screen's refused-pick `.NEG` (the scripts' refused Choose, `ARMORY_LOCKED_TAP_READING`),
+   * never swapped, as the R2 menu refuses it (`FUN_0021bda0` D:L72629-72660; `InventoryMenu.assign`). A pair taken plays
+   * no sound: the original has none to cite here.
+   */
+  private quickInput(button: ArmoryQuickButton): void {
+    const store = this.quickStore(), w = this.world, s = this.st;
+    if (!store || !w || !s || s.screen !== 'row' || !takesInput(s, this.deps.clock())) return;
+    const slot = s.row - 1;
+    if (!Number.isInteger(slot) || slot < 0 || slot > QUICK_SLOT_MAX) return;
+    const was = readQuickSlots(store, w) ?? DEFAULT_BINDS;
+    if (slot === (button === 'l1' ? was.l2 : was.l1)) { this.deps.sound?.('.NEG'); return; }
+    const pair: Binds = button === 'l1' ? { l1: slot, l2: was.l2 } : { l1: was.l1, l2: slot };
+    writeQuickSlots(store, w.map, w.side, pair);
+    this.liveQuick(pair);
+  }
+
+  /** QSP.R3: Circle's defaults taken (S6, the type's whole kit) clear the stored pair and put 0 / 1 back live. */
+  private clearQuick(): void {
+    const store = this.quickStore(), w = this.world;
+    if (!store || !w) return;
+    if (readQuickSlots(store, w)) writeQuickSlots(store, w.map, w.side, null);
+    this.liveQuick(DEFAULT_BINDS);
+  }
+
+  /**
+   * A pair onto the live menu (`ArmoryDeps.quick`), through its own `assign`, which refuses a clash: where L2 holds L1's
+   * new slot, L2 goes first -- parked on a slot neither holds when its own new slot is L1's (a swap).
+   */
+  private liveQuick(pair: Binds): void {
+    const m = this.deps.quick?.();
+    if (!m) return;
+    const b = m.binds();
+    if (b.l2 === pair.l1 && !m.assign('l2', pair.l2)) {
+      const park = [0, 1, 2, 3, 4].find((x) => x !== b.l1 && x !== b.l2);
+      if (park !== undefined) m.assign('l2', park);
+    }
+    m.assign('l1', pair.l1);
+    m.assign('l2', pair.l2);
   }
 
   /**
@@ -375,26 +471,33 @@ export class Armory {
     if (this.st !== was) this.deps.sound?.('.METAL');           // popup 47's PopUpDialog (ARMORY_IMPLICIT_CUES)
   }
 
-  /** One input; true when the screen took it (open, it takes every input: the game's are the menu's). */
-  input(input: ArmoryInput | null): boolean {
+  /**
+   * One input; true when the screen took it (open, it takes every input: the game's are the menu's). L1 / L2 are the
+   * quick slots' (QSP.R1, `quickInput`), never a step of the state.
+   */
+  input(input: ArmoryInput | ArmoryQuickButton | null): boolean {
     if (!this.isOpen()) return false;
+    if (input === 'l1' || input === 'l2') { this.quickInput(input); return true; }
     if (!input || !this.ctx || !this.st) return true;
+    const was = this.st.screen;
     const { state, events } = stepArmory(this.ctx, this.st, input, this.deps.clock());
     this.st = state;
+    if (input === 'circle' && was !== 'defaults' && state.screen === 'defaults') this.clearQuick();   // QSP.R3
     this.apply(events);
     return true;
   }
 
-  /** A key's `code`: open, every key but Esc is the screen's (`ARMORY_MENU_KEYS_READING`). */
+  /** A key's `code`: open, every key but Esc is the screen's (`ARMORY_MENU_KEYS_READING`; `ARMORY_QUICK_KEYS_ADAPTATION`). */
   key(code: string): boolean {
     if (!this.isOpen() || code === 'Escape') return false;
+    if (Object.hasOwn(ARMORY_QUICK_KEYS_ADAPTATION, code)) return this.input(ARMORY_QUICK_KEYS_ADAPTATION[code]!);
     return this.input(Object.hasOwn(ARMORY_MENU_KEYS_READING, code) ? ARMORY_MENU_KEYS_READING[code]! : null);
   }
 
-  /** The pad's buttons pressed this frame (one step a press). */
+  /** The pad's buttons pressed this frame (one step a press; L1 / L2 `ARMORY_QUICK_PAD_ADAPTATION`). */
   pad(pressed: ReadonlySet<PadButton>): boolean {
     if (!this.isOpen()) return false;
-    for (const b of pressed) this.input(ARMORY_PAD[b] ?? null);
+    for (const b of pressed) this.input(ARMORY_PAD[b] ?? ARMORY_QUICK_PAD_ADAPTATION[b] ?? null);
     return true;
   }
 
@@ -485,13 +588,43 @@ export class Armory {
     if (!layout || !r || !s || !this.isOpen()) return [];
     const pop = popupOf(s), record = pop ? this.popups.get(pop.text) ?? null : null;
     const label = this.labels();
-    return armoryQuads({
+    const out = armoryQuads({
       layout, node: (n) => (r.has(n) ? r.node(n) : undefined), sizes, fonts: this.data?.fonts ?? [], loc: this.loc,
       uivar: (n) => this.uivar(n),
       popup: pop && record ? { record, buttons: pop.buttons.map((b) => ({ focused: b.focused })) } : null,
       ...(label ? { glyphLabel: label } : {}),
       teletype: (n) => this.typing.get(n.toLowerCase())?.run ?? null,
     });
+    const badges = this.quickBadges(layout, r, s, sizes);
+    if (badges.length) out.splice(modelSplit(out), 0, ...badges);       // QSP.R6: under the fader and the popups
+    return out;
+  }
+
+  /**
+   * QSP.R6 (`ARMORY_QUICK_BADGE_PLACE_ADAPTATION`): the "QUICK 1" / "QUICK 2" badges on the committed type's panes of
+   * the stored pair's slots; none with the switch off, no pair stored (VC-11), or on the character select.
+   */
+  private quickBadges(layout: UiLayout, r: UiRunner, s: ArmoryState, sizes: Record<string, { width: number; height: number }>): ArmoryQuad[] {
+    const pair = this.storedQuick(), ctx = this.ctx, face = this.faceOf(null);
+    if (!pair || !ctx || !face || s.committed === null || s.screen === 'select' || s.screen === 'closed') return [];
+    const tree = armoryTree(layout), node = (n: string) => (r.has(n) ? r.node(n) : undefined);
+    const prefix = `${ctx.side === 'seal' ? 'Seal' : 'Merc'}${s.committed + 1}`;
+    const place = ARMORY_QUICK_BADGE_PLACE_ADAPTATION, [cr, cg, cb, ca] = INVENTORY_TAG.rgba;
+    const out: ArmoryQuad[] = [];
+    for (const button of ['l1', 'l2'] as const) {
+      const name = PANES[pair[button]], o = name ? tree.byName.get(`${prefix}${name}`.toLowerCase()) : undefined;
+      if (!o?.size) continue;
+      const at = placeOf(o, tree, node), alpha = ca * opacityOf(o, tree, node);
+      if (!at.visible || alpha <= 0) continue;
+      const label = INVENTORY_TAG[button];
+      const pen = Math.trunc(at.x + o.size[0] - place.right - faceWidth(face, label, place.scale));
+      for (const g of layoutFace(face, label, pen, Math.trunc(at.y + place.base), place.scale).glyphs) {
+        const texture = g.texture.toLowerCase();
+        if (!sizes[texture]) continue;
+        out.push({ object: ARMORY_QUICK_BADGE_OBJECT[button], texture, x: g.x, y: g.y, w: g.w, h: g.h, u0: g.u0, v0: g.v0, u1: g.u1, v1: g.v1, rgb: [cr, cg, cb], alpha });
+      }
+    }
+    return out;
   }
 
   /**

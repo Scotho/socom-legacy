@@ -15,7 +15,12 @@ const GRENADE_BASELINE = {
   // LATER 1407 re-pin (was 19fc9733...): the script's `giveBack('M67', 3)` (`refund-exact-slot`) comes 90 frames after its
   // throw, the copy still flying -- it is now retired (`takeBackThrown`: the oldest untagged own copy of a refused hand
   // throw). With that retire switched off the trace gives 19fc9733... again, so the move is that alone.
-  hold: 'cc24d612c00cc5c0750ec5da54138aebce59e520c2e73d66254a2364d79d3788',
+  // LATER 1302 re-pin (was cc24d612...): the hold's first two game frames add no power (THROW_POWER_DEAD_FRAMES_READING,
+  // `stepHeldThrowPower`; the constant's own note in scene `projectile.ts` holds its evidence: a capture reading, one of the
+  // two frames read at the code), so each throw leaves with less power.
+  // With THROW_POWER_DEAD_FRAMES_READING set to 0, or with 727a7dcfe0's projectile.ts and grenadeCore.ts, the trace gives
+  // cc24d612... again, so the move is that alone.
+  hold: '0fe78712811af251b83e81abe7f11ce9b9ce2ed4425392204ed9afd993e5dbfe',
   fallback: '1f8d6d41473c9aab17c6012d17eae914e5f3b6a9a04085ce92d072e703347e09',
   effects: 'f558e80f4c37e1c954a82be6d75e0ca8fff9b1cbf11762c69a34411177405cec',
   'effect-fallback': '4275db9a341f602f328ee58b53375ad861a3f6f677dd4d1847a0c0163b44586d',

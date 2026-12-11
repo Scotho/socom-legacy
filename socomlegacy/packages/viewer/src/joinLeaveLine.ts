@@ -24,8 +24,12 @@ import { pageSettings } from './pageStore';
  *
  * **Who is named.** Human players other than the page's own: a CPU player's seat comes and goes with the humans' (the
  * room marks it `bot`), and the page's own join is its welcome. The players a welcome lists were there already: no
- * line. A reconnect inside the room's window keeps its seat and tells nobody (`Room.hello`, OT.R59), so it posts
- * nothing either.
+ * line. A reconnect the room resumes (OT.R59: an account's living body back inside its window) keeps its seat and its
+ * id and tells nobody, so it posts nothing either. One it takes over instead -- a seat dead or a ghost at its drop, a
+ * guest's, or one back after the body's window -- seats the same player afresh under the new connection's id: `left` of
+ * the old id, then `joined` of the new one carrying `from`, the old id (`Room.takeOver` -> `Lobby.rekey`), a pair that
+ * posts nothing (below). A leave the page itself tells the room (`bye`: a reload, a closed tab) is the room's leave at once,
+ * and the page back is a fresh join: a leave, then a join.
  *
  * **Only a join into a match that has begun.** Mike, 2026-11-23: "if people are already in the game when match starts
  * it shouldnt say they joined ONLY people who join after the game started". So a join posts only while the match is on
@@ -39,7 +43,15 @@ import { pageSettings } from './pageStore';
  * `switchTeam`, `tradeTeams`, `swapSides`; the last two send every `left` before the first `joined`). The two are sent
  * together but are two messages, so a leave's line waits `reseatHoldS` of the page's frames for a `joined` of the same
  * id under the same name: that pair posts nothing. The room hands a freed id to the next seat, so a `joined` of that id
- * under another name -- or a CPU player's -- inside the wait is another seat: the leave posts then, before it.
+ * under another name -- or a CPU player's -- inside the wait is another seat: the leave posts then, before it. A
+ * reconnect's takeover is the same pair under two ids (`Lobby.rekey`), and the room says so: its `joined` carries
+ * `from`, the old id (an additive field of this adaptation, match `src/room.ts` `broadcastChanges`). A `joined` with
+ * `from` closes the held leave of that id and posts nothing, whatever the names (the takeover may take the new hello's
+ * name, `Lobby.renameIfFree`); with no leave held (already posted) it posts nothing either -- the player never left.
+ * The takeover is told by the room, never guessed by the name (the review of #967): a name freed by a leave may be
+ * taken by another player on another id inside the wait, a real leave and a real join. An older room sends no `from`,
+ * and its takeover reads as what it told: a leave after the wait, and a join (Mike's playtest, 2026-11-28: a dropped
+ * player back within seconds read "has joined the game." at once and "has left the game." after the wait).
  *
  * **A setting of this browser, ON by default** (PRS-888, the carry of PR #888; modelled on `./rangeReadout`). The
  * original posts no such line (research 87 §14; research 266 §8.10.5, `MATCH_ABORT_OTHERS_READING`: the others see the
@@ -55,7 +67,8 @@ export const JOIN_LEAVE_LINE_ADAPTATION = {
   /** The leave's line; `%s` the name the page held for the seat. */
   left: '%s has left the game.',
   /**
-   * How long a leave's line waits for the same seat's `joined`, in seconds of the page's frames: long against the gap
+   * How long a leave's line waits for the same seat's `joined` (or, a reconnect's takeover, a `joined` `from` it), in
+   * seconds of the page's frames: long against the gap
    * between two messages the room sends together, short enough that a leave reads as posted at once.
    */
   reseatHoldS: 0.5,
@@ -100,6 +113,8 @@ export interface JoinLeaveSeat {
   self: boolean;
   /** Whether the page held this id as a seated player before the message (a join: under this same name). */
   seated: boolean;
+  /** A join only: the seat's old id when the room says this join is its takeover (the `joined` event's `from`). */
+  from?: number;
 }
 
 /**
@@ -114,10 +129,18 @@ export class JoinLeaveLines {
 
   /**
    * The room's `joined`: a line at once when the match is on (`matchOn`: its first round has started and its last has
-   * not ended), unless it closes a held leave of the same seat (a seat moved). Before the match no join posts.
+   * not ended), unless it closes a held leave of the same seat (a seat moved) or is a takeover (`from`: the room's word,
+   * whatever the names). Before the match no join posts.
    */
   joined(seat: JoinLeaveSeat, matchOn: boolean): void {
     const leave = this.held.get(seat.id);
+    if (seat.from !== undefined) {
+      // RECONNECT (Mike's playtest, 2026-11-28; the review of #967): the room's takeover -- the player never left. Its
+      // held leave is closed unposted; a leave held for the new id itself is another seat's, freed: it did leave.
+      this.held.delete(seat.from);
+      if (seat.from !== seat.id && leave) { this.held.delete(seat.id); this.post(leaveLine(leave.name)); }
+      return;
+    }
     if (leave) {
       this.held.delete(seat.id);
       if (!seat.bot && !seat.self && leave.name === seat.name) return;   // the same player, seated afresh: a move

@@ -1,26 +1,18 @@
-import { mapLabel } from '@s2u/archive/mapNames';
-import { btn, dpad, esc, ico } from '../icons';
+import { mapVariantLabel } from '@s2u/archive/mapNames';
+import { dpad, esc, ico } from '../icons';
+import { browseHtml, type BrowseAction, type BrowseCard, type BrowseFigure, type BrowseRow, type BrowseStill } from './browse';
 import { screenHead } from './head';
 import { rowHtml } from './rows';
-import { replaysTally, replayRows, replayStatus, type Adapters, type ConsoleState, type HomeItem, type ReplayRow, type ReplaysMore } from '../state';
+import { replaysTally, replayRows, replayStatus, roundRunning, type Adapters, type ConsoleState, type HomeItem, type ReplayRow, type ReplaysMore } from '../state';
 
 /**
  * The replays list (slice 2; not in the prototype, which draws only the empty Replays item): a pushed screen opened from
  * Profile's Replays item (the ActionList README: "A long collection (rooms, replays) is its own pushed
- * screen"), in the RoomTable's and RoomDrawer's parts -- a row per recorded match (map, rules, when, length, players),
- * newest first, and the focused match's drawer: what the record holds and Watch, locked "Needs disc" while the disc is
- * out. Every server string is drawn as text. The rows sit in their own scroll container (`data-scroll`, CX-11). A
- * browser adaptation with no original (OT.R28).
+ * screen") -- a row per recorded match, newest first, and the focused match's card: what the record holds and Watch,
+ * locked "Needs disc" while the disc is out. LUI-7: drawn on LUI-0's Browse template (`./browse`; was the RoomTable's
+ * and RoomDrawer's parts). Every server string is drawn as text. The rows sit in their own scroll container
+ * (`data-scroll`, CX-11). A browser adaptation with no original (OT.R28).
  */
-/**
- * RV-4 on the console (the RV-12 review): the record's result, when it holds one, in the Replays section's words
- * (`../../modern/replays/view` `resultWords`); its term the section card's field name, `result` (`data-field="result"`),
- * and how the record ended its `data-end`, as the card has them. None, nothing drawn.
- */
-function resultHtml(r: ReplayRow): string {
-  if (r.result === undefined) return '';
-  return `<dt>Result</dt><dd data-field="result"${r.end ? ` data-end="${r.end}"` : ''}>${esc(r.result)}</dd>`;
-}
 
 /**
  * RV-4 on the release path (the sprint 39 close review's item 1): the list's end while the server has a page after the
@@ -58,8 +50,9 @@ const STILL_STEM = /^MP\d{1,2}$/;
 /** The stems whose still failed to load in this page: drawn as the text from then on (no retry, no flicker). */
 const failedStills = new Set<string>();
 /** DAY-STILLS (a browser adaptation): a variant's still at `/api/maps/<STEM>/<variant>/still.png` (central falls back to the night one). */
-const stillKey = (map: string, variant?: string): string => (variant ? `${map}/${variant}` : map);
-const stillOf = (map: string, variant?: string): string | null =>
+export const stillKey = (map: string, variant?: string): string => (variant ? `${map}/${variant}` : map);
+/** LUI-19: exported for the match report's hero (`./report`), the same still and failed-still key. */
+export const stillOf = (map: string, variant?: string): string | null =>
   (STILL_STEM.test(map) && !failedStills.has(stillKey(map, variant)) ? `/api/maps/${stillKey(map, variant)}/still.png` : null);
 
 /**
@@ -80,28 +73,158 @@ export function attachMapStillFallback(doc: Document, onFail: (stem: string) => 
   return () => { doc.removeEventListener('error', heard, true); };
 }
 
-function drawerHtml(r: ReplayRow, a: Adapters): string {
+/**
+ * LUI-7 (docs/plans/2026-12-09-launcher-submenus.md, "Replays list"): a row as the live adapter hands it, with what the
+ * record holds beyond `ReplayRow` (`../adapters/replays` `rowOf`; LUI-8 owns the listing itself): `wins` the rounds each
+ * side won and `rounds` the rounds played (the record's result, `wins` and `round`), `side` the side the listing names
+ * for the signed-in account (absent: no result, or no side named for it). A hand-built row carries none of them.
+ */
+export interface ReplayListRow extends ReplayRow {
+  wins?: { seal: number; terrorist: number };
+  rounds?: number;
+  side?: 'seal' | 'terrorist';
+  /** The players' names in the listing's order (`names` split safely); absent on a hand-built row: `names` is split. */
+  roster?: readonly string[];
+  /** The signed-in account's name, when the listing names it among the players. */
+  me?: string;
+  /** LUI-19: the recording's own start (ISO 8601, `ReplayEntry.startedAt`), which joins it to its stored match. */
+  started?: string;
+}
+
+/**
+ * LUI-7 (the coordinator's clip 2: with 8 players the two-line Players fact could hide the viewer's own name): the most
+ * characters the card's Players fact draws -- the account's name first, marked "(you)", then the listing's order, then
+ * "+N more" for the rest. test/console/replaysBrowseFit.test.ts holds that two lines of the fact hold it.
+ */
+export const REPLAY_PLAYERS_CHARS = 56;
+
+/** The card's Players words: the account first when it played, then the others in order, cut to the budget with +N more. */
+function playersWords(r: ReplayListRow): string {
+  const all = r.roster ?? (r.names ? r.names.split(', ') : []);
+  if (!all.length) return String(r.players);
+  const at = r.me !== undefined ? all.indexOf(r.me) : -1;
+  const order = at < 0 ? [...all] : [`${all[at]} (you)`, ...all.slice(0, at), ...all.slice(at + 1)];
+  const shown: string[] = [];
+  for (let i = 0; i < order.length; i++) {
+    const rest = order.length - i - 1;
+    const words = [...shown, order[i]!].join(', ') + (rest > 0 ? `, +${rest} more` : '');
+    if (shown.length > 0 && words.length > REPLAY_PLAYERS_CHARS) break;
+    shown.push(order[i]!);
+  }
+  const left = order.length - shown.length;
+  return `${shown.join(', ')}${left > 0 ? `, +${left} more` : ''}`;
+}
+
+/** The sides in the Replays section words (`../../modern/replays/view` `resultWords`: research 91 names them). */
+const SIDES = { seal: 'SEALs', terrorist: 'Terrorists' } as const;
+const other = (s: 'seal' | 'terrorist'): 'seal' | 'terrorist' => (s === 'seal' ? 'terrorist' : 'seal');
+const roundsWords = (n: number): string => `${n} ${n === 1 ? 'round' : 'rounds'}`;
+
+/** The match winner when the record ended the match (GAME COMPLETE: more rounds won; equal, none), as `resultWords` says it. */
+function winnerOf(r: ReplayListRow): 'seal' | 'terrorist' | null {
+  const w = r.wins!;
+  return w.seal > w.terrorist ? 'seal' : w.terrorist > w.seal ? 'terrorist' : null;
+}
+
+/** How the match went for your side: the record ended the match, has a score and the listing names your side; else null. */
+function outcome(r: ReplayListRow): 'won' | 'lost' | 'draw' | null {
+  if (r.end !== 'match-over' || !r.wins || !r.side) return null;
+  const mine = r.wins[r.side], theirs = r.wins[other(r.side)];
+  return mine > theirs ? 'won' : mine < theirs ? 'lost' : 'draw';
+}
+
+/**
+ * LUI-7: the row result figure. With your side named and the match over, WON / LOST / DRAW with your rounds first (the
+ * good and bad tones beside the word, never colour alone); otherwise the score SEALs first, as the section says it, under
+ * a caption that says how it ended. No result, none.
+ */
+function resultFigure(r: ReplayListRow): BrowseFigure | null {
+  if (!r.wins) return null;
+  const over = r.end === 'match-over';
+  const how = outcome(r);
+  if (how && r.side) {
+    const mine = r.wins[r.side], theirs = r.wins[other(r.side)];
+    return { value: `${how.toUpperCase()} ${mine}-${theirs}`, ...(how === 'won' ? { tone: 'good' as const } : how === 'lost' ? { tone: 'bad' as const } : {}) };
+  }
+  const won = over ? winnerOf(r) : null;
+  return { value: `${r.wins.seal}-${r.wins.terrorist}`, label: !over ? 'Cut short' : won ? `${SIDES[won]} won` : 'Draw' };
+}
+
+/** A row or card still: the map's (REPLAY-STILLS, DAY-STILLS), keyed for the failed-still fallback; none, `alt` as words. */
+function stillFor(r: ReplayRow, map: string, guide: string): BrowseStill {
+  const src = stillOf(r.stem ?? r.map, r.variant);
+  return { src, alt: src ? map : guide, key: stillKey(r.stem ?? r.map, r.variant) };
+}
+
+/**
+ * LUI-7: one row of the list -- the still, the map, two lines under it, the result and the players. The coordinator's
+ * clip 1 (a render at 1280x720 cut the one line and lost the length): each line leads with what it keeps first -- the
+ * rules, then the rounds; the length, then the date alone (the time stays in the card's Recorded fact and the row's
+ * spoken label). test/console/replaysBrowseFit.test.ts holds both at 1280x720 with the longest plausible words.
+ */
+function rowOf(r: ReplayListRow): BrowseRow {
+  const map = mapVariantLabel(r.map, r.variant);                            // MN-1 (OT.R113): the map's name, never its stem
+  const sub = [r.rules, ...(r.rounds !== undefined ? [roundsWords(r.rounds)] : [])].join(' · ');
+  const sub2 = `${r.length} · ${r.when.split(' ')[0] ?? r.when}`;
+  const result = resultFigure(r);
+  return {
+    id: r.id, title: map, sub, sub2, still: stillFor(r, map, map),
+    figures: [...(result ? [result] : []), { value: String(r.players), label: 'Players' }],
+    label: `Replay on ${map}, ${r.rules}, recorded ${r.when} UTC, ${r.length}, ${r.players} players${r.result !== undefined ? `, ${r.result}` : ''}`,
+  };
+}
+
+/**
+ * LUI-7: the card's own part, the result -- the rounds as a strip by side (the record holds each side's total, not the
+ * order the rounds were won in: the strip is grouped by side and says so; the order is LUI-19's, from central's rounds),
+ * then RV-4's result line in the Replays section's words (`resultWords`; `data-field="result"`, its end in `data-end`, as
+ * the section's card has them). No result, nothing.
+ */
+function resultHtml(r: ReplayListRow): string {
+  if (r.result === undefined) return '';
+  let strip = '';
+  if (r.wins) {
+    const none = Math.max(0, (r.rounds ?? 0) - r.wins.seal - r.wins.terrorist);
+    const cells = [...Array<string>(r.wins.seal).fill('seal'), ...Array<string>(r.wins.terrorist).fill('terrorist'), ...Array<string>(none).fill('none')];
+    const said = `Rounds by side: ${SIDES.seal} won ${r.wins.seal}, ${SIDES.terrorist} won ${r.wins.terrorist}${none ? `, ${none} with no winner` : ''}`;
+    strip = `<div class="cx-replays__strip" role="img" aria-label="${esc(said)}">${cells.map((c) => `<span class="cx-replays__round" data-side="${c}"></span>`).join('')}</div>`;
+  }
+  return `<div class="cx-replays__result">${strip}<p class="cx-replays__words cx-tv-sub" data-field="result"${r.end ? ` data-end="${r.end}"` : ''}>${esc(r.result)}</p></div>`;
+}
+
+/**
+ * LUI-7: the focused match's card -- the still as its hero (no still: the map's name, or "Needs disc" while the disc is
+ * out, as the drawer said), the rules and rounds over the map's name, the facts (when and how long, the players, your
+ * side and how it went when the listing names it), the result, and Watch (Cross; locked "Needs disc to watch" while the
+ * disc is out; after the round in a running round, as the legend says). Match report is LUI-19's; Share is not offered
+ * here (Square refreshes this list, `../grammar`).
+ */
+function cardOf(r: ReplayListRow, s: ConsoleState, a: Adapters): BrowseCard {
   const ready = a.disc.state() === 'ready';
-  const map = mapLabel(r.map);                            // MN-1 (OT.R113): the map's name, never its stem
-  // REPLAY-STILL-STEM (the owner, 2026-11-22: "use the same images that other leaderboard or match cards use"): the
-  // still asked by the row's stem -- the adapter's `map` is the display name since MN-1, which the stem test never matched.
-  const still = stillOf(r.stem ?? r.map, r.variant);      // REPLAY-STILLS: the map's still, else the text; DAY-STILLS: its variant's
-  return `<aside class="cx-drawer" aria-label="Replay ${esc(map)}">
-    <div class="cx-drawer__map ${still ? '' : 'is-guide'}">${still
-      ? `<img src="${esc(still)}" alt="${esc(map)}" loading="lazy" decoding="async" data-map-still="${esc(stillKey(r.stem ?? r.map, r.variant))}">`
-      : `<span>${ready ? esc(map) : 'Needs disc'}</span>`}<span class="cx-drawer__name">${esc(map)}</span></div>
-    <div class="cx-drawer__body">
-      <dl class="cx-facts"><dt>Map</dt><dd>${esc(map)}</dd><dt>Rules</dt><dd>${esc(r.rules)}</dd><dt>Recorded</dt><dd>${esc(r.when)} UTC</dd><dt>Length</dt><dd>${esc(r.length)}</dd><dt>Players</dt><dd>${esc(r.names)}</dd>${resultHtml(r)}</dl>
-      <div class="cx-drawer__cta">${ready ? `${btn('cross')}Watch` : 'Needs disc to watch'}</div>
-    </div>
-  </aside>`;
+  const map = mapVariantLabel(r.map, r.variant);
+  const how = outcome(r);
+  const you = r.side ? [{ label: 'You', value: how ? `${SIDES[r.side]}, ${how}` : SIDES[r.side] }] : [];
+  const watch: BrowseAction = roundRunning(s) ? { button: 'cross', label: 'Watch after the round', act: 'replay', i: s.rp.row, muted: true }
+    : ready ? { button: 'cross', label: 'Watch', act: 'replay', i: s.rp.row }
+    : { button: 'cross', label: 'Needs disc to watch', act: 'replay', i: s.rp.row, muted: true };
+  // LUI-19: Match report (Triangle) only where the replay is joined to a stored match (`../adapters/matchReport`)
+  const report: BrowseAction[] = a.matchReport?.matchOf(r) ? [{ button: 'triangle', label: 'Match report', act: 'replay-report', i: s.rp.row }] : [];
+  return {
+    label: `Replay ${map}`, title: map,
+    kicker: [r.rules, ...(r.rounds !== undefined ? [roundsWords(r.rounds)] : [])].join(' · '),
+    still: stillFor(r, map, ready ? map : 'Needs disc'),
+    facts: [{ label: 'Recorded', value: `${r.when} UTC, ${r.length} long` }, { label: 'Players', value: playersWords(r) }, ...you],
+    html: resultHtml(r),
+    actions: [watch, ...report],
+  };
 }
 
 /**
  * LR-4 (the launcher redesign plan, the row "Profile"): the panel head's line under the title, as the artifact's Replays
  * panel has one -- in the launcher's truth: the server records the matches (the artifact's "on this device" is not so).
+ * LUI-7: one line at the TV sizes (the head's 48ch), so the card keeps its room at 1280x720.
  */
-export const REPLAYS_DESC = 'The matches you played on this server, as it recorded them, newest first. Choose one to watch.';
+export const REPLAYS_DESC = 'Your matches on this server, newest first.';
 
 /**
  * LR-11 (review-lr-4 F3): with no list, the status line -- signed out, reading, refused, none -- is LR-1's info row
@@ -116,22 +239,26 @@ function statusHtml(status: HomeItem, loading: boolean): string {
   });
 }
 
+/**
+ * LUI-7 (docs/plans/2026-12-09-launcher-submenus.md, "Replays list"; the owner: "approved on the replays", "give it
+ * another polish pass"): the screen called Replays (was "Your matches") on LUI-0's Browse template (`./browse`): the rows
+ * on the left (the act `replay`, the focus key `replay-<id>` as before), the focused match's card on the right, the
+ * tally under the list; the More line, or with no rows the status row, at the list's end (`after`). The card's room at
+ * 1280x720 is `../replay.css`'s LUI-7 block (the hero gives way before the facts and Watch). A browser adaptation.
+ */
 export function replaysHtml(s: ConsoleState, a: Adapters): string {
-  const rows = replayRows(a);
+  const rows = replayRows(a) as readonly ReplayListRow[];
   const focus = rows[s.rp.row];
   const v = a.replays.view?.();
   const status = replayStatus(a);
+  const after = rows.length ? moreHtml(v?.kind === 'ok' ? v.more : undefined) : status ? statusHtml(status, v?.kind === 'loading') : '';
+  const body = browseHtml(rows.map(rowOf), {
+    key: 'replay', act: 'replay', focus: s.rp.row, label: 'Recorded matches', after,
+    ...(v?.kind === 'ok' ? { foot: `${replaysTally(v)} · newest first` } : {}),
+    card: focus ? cardOf(focus, s, a) : null,
+  });
   return `<section class="cx-screen" aria-label="Replays" data-key="replays">
-    ${screenHead(`${ico('replay')}Replays`, 'Your matches', 'Profile', '', REPLAYS_DESC)}
-    <div class="cx-screen__body">
-      <div class="cx-rooms">
-        <div class="cx-rooms__head" aria-hidden="true"><span>Map</span><span>Rules</span><span>Recorded</span><span>Length</span><span>Players</span></div>
-        <div data-scroll data-key="list">${rows.length ? rows.map((r, i) => `<button type="button" class="cx-room ${i === s.rp.row ? 'is-focused' : ''}" data-act="replay" data-i="${i}" data-fk="replay-${esc(r.id)}" aria-label="Replay on ${esc(mapLabel(r.map))}, ${esc(r.rules)}, recorded ${esc(r.when)} UTC, ${esc(r.length)}, ${r.players} players">
-            <span class="cx-room__name">${esc(mapLabel(r.map))}</span><span>${esc(r.rules)}</span><span>${esc(r.when)}</span><span class="cx-room__count">${esc(r.length)}</span><span>${r.players}</span>
-          </button>`).join('') + moreHtml(v?.kind === 'ok' ? v.more : undefined) : status ? statusHtml(status, v?.kind === 'loading') : ''}</div>
-        <div class="cx-rooms__foot">${v?.kind === 'ok' ? `${replaysTally(v)} · newest first` : ''}</div>
-      </div>
-      ${focus ? drawerHtml(focus, a) : ''}
-    </div>
+    ${screenHead(`${ico('replay')}Replays`, 'Replays', 'Profile', '', REPLAYS_DESC)}
+    <div class="cx-screen__body">${body}</div>
   </section>`;
 }

@@ -1,19 +1,21 @@
 import { GAME_FRAME_DT, GameFrameAccumulator } from '@s2u/scene';
 import { pressurePad } from './pressurePad';
 import { PRESSURE_SEPARATE_TOAST, pressureDetector, recordPressureDefault, takePressureDefault } from './pressureDetect';
-import { activePadMap, PAD_BUTTON, PAD_DEAD_ZONE, type Input, type PadButton, type PadLike, type PadMap, type PadSource } from './gamepad';
+import { activePadMap, PAD_BUTTON, PAD_DEAD_ZONE, padButtonLanes, type Input, type PadButton, type PadLike, type PadMap, type PadSource } from './gamepad';
 import { knownLayout } from './padKnownLayouts';
 import { padFamily } from './padFamily';
 import { standardView, type PadLayout } from './padLayout';
-import { STANCE_FULL_PRESS_READING, STANCE_PRESS_ACTIVE_PLACEHOLDER, STANCE_PRESS_REARM_READING } from './stanceButton';
+import { STANCE_PRESS_ACTIVE_PLACEHOLDER, STANCE_PRESS_REARM_READING } from './stanceButton';
 import { readOverlayButton } from './overlayButtonSetting';
 import {
-  applyPadExtras, EMPTY_PAD_EXTRAS, PAD_EXTRAS_VERSION, PadExtrasState, padExtrasKeyOf, parsePadExtras, physicalPressed, type ComboBind, type PadExtras,
-  type PadExtrasContext,
+  applyPadBinds, bindHooks, EMPTY_PAD_BINDS, FEATURE_BINDS_KEY, PAGE_FEATURES, PadExtrasState, padBindsKeyCodes, padBindsRecord, padExtrasKeyOf, parseFeatureBinds, profileKeys,
+  parsePadBinds, physicalPressed, type FeatureBinds, type PadBinds, type PadExtrasContext,
 } from './padExtras';
+import { keyMatches } from './padExtras';
 import {
-  controllerStanceMode, defaultController, MENU_REQUIRED, PAD_BUTTON_NAMES, parseController, readPreference, savePreference,
+  controllerStanceMode, controllerStanceSplit, defaultController, MENU_REQUIRED, PAD_BUTTON_NAMES, parseController, readPreference, savePreference,
   setControllerStanceMode, SETUP_KEY, STANCE_MODE_KEY,
+  padZones,
 } from './startupSettings';
 
 /**
@@ -100,8 +102,12 @@ export function resolveConflict(bindings: readonly number[], listening: number, 
  * A cancelled frame (the WebHID reader's stall, the overlay's synthetic neutral: `stanceCancelled`) is no release: the
  * press under way is dropped undecided and the next waits for a rest (a browser adaptation, research 373 §2).
  * One `step` is one game frame (`ControllerInput.pressClock`).
+ * OT.R177 (a labelled departure): the full press's pressure is the player's split (`../startupSettings`
+ * `controllerStanceSplit`, read at each step), which defaults to the original's `STANCE_FULL_PRESS_READING`; nothing
+ * else of the press changes. `split` is injected by the tests and the setup screen's readout.
  */
 export class StancePress {
+  constructor(private readonly split: () => number = controllerStanceSplit) {}
   private armed = false;
   private peak = 0;
   /** The game frames at rest in a row -- the pad's own history (`+7`), kept through `reset`; at rest before the first. */
@@ -112,11 +118,12 @@ export class StancePress {
     this.rest = v <= STANCE_PRESS_ACTIVE_PLACEHOLDER ? this.rest + 1 : 0;
     // `+7` reads 0 on a frame at rest after the release frame (3): the release frame is the first at rest.
     if (!this.armed) { this.armed = this.rest > STANCE_PRESS_REARM_READING; return null; }
+    const full = this.split();
     let decided = false;
-    if (v > this.peak) { this.peak = v; decided = v >= STANCE_FULL_PRESS_READING; }
+    if (v > this.peak) { this.peak = v; decided = v >= full; }
     else if (v < this.peak) decided = true;
     if (!decided) return null;
-    const press = this.peak < STANCE_FULL_PRESS_READING ? 'light' : 'full';
+    const press = this.peak < full ? 'light' : 'full';
     this.reset();
     return press;
   }
@@ -146,6 +153,182 @@ export function applyPressureDefault(): string | null {
   const { prone, crouch } = input.config;
   return `Pressure controller: SEPARATE on; Prone ${prone >= 0 ? `on ${name(prone)}` : 'unbound'}, Crouch ${crouch >= 0 ? `on ${name(crouch)}` : 'unbound'}`;
 }
+
+/**
+ * BIND-COLUMN, OT.R169 (the owner, 2026-11-29, seat redotcom-53: "Allow keyboard binds to all buttons now as well", then "I
+ * was hoping to let people be able to bind things like scoreboard to tab or change weapon fire rate to a keybind if they
+ * wanted as convenience, not fully allow this"; product track, a browser adaptation): **the bound-key reader**, in every
+ * build. It holds which keys are down of those some binds name (`want`: Button mapping's slots, `../padExtras`
+ * `PadBinds`) and the unbind hold's Escape and Backspace -- nothing else is kept -- and the match's reader asks it of a
+ * bound key only while a controller is read (`ControllerInput.applyExtras`; `../padExtras` `applyPadBinds`), so a
+ * keyboard alone never plays a match, online or offline. No key drives a stick; no mouse button is bindable. A key in a
+ * text field (an input, a text area, an editable element) is not held. The round's /w text line (OT.R48) stops the keys it
+ * types on the window, before this document's capture sees them; it types only the keys its USB map reads, so Tab, the
+ * arrows, the F-keys and the modifiers still reach this reader -- the match's reader feeds no bound key at all while the
+ * player types in the line (`ControllerInput.roundLine`, `typing`; the review fold's B2, the re-review's R1). A keydown that is a page feature's chord (Ctrl, Alt or Meta held:
+ * Streamer mode's Ctrl+Shift+S) is the feature's, not held for a game slot (N4). A slot's key listen on Button mapping (`capture`, set by
+ * `../padBinding` `PadBinding`) takes the key first and stops it there. The development keymap (`./keyboardTesting`
+ * `KEYBOARD_SITES`) stays under its literal gate: this reader is not one of its sites and ships no default key.
+ */
+export const BOUND_KEYS_MARKER = 's2u-bound-keys';
+const editableTarget = (t: EventTarget | null): boolean => {
+  const el = t as { tagName?: string; isContentEditable?: boolean } | null;
+  return !!el && (el.isContentEditable === true || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT');
+};
+export class BoundKeyReader {
+  /**
+   * The keys held, each with the document it was pressed in and whether that document had the focus. A key let go out
+   * of this document's sight sends no keyup here, and the reader keeps no listener on the window (round 3, the
+   * controller's ruling: `test/xboxExchangeRelease.test.ts`, no listener outlives a match; R302 keeps it so), so:
+   * - the document hidden (Ctrl+Tab, minimised): ITS held keys are let go at its `visibilitychange` to hidden, at the
+   *   event itself (round 5, P3b: another document's stay);
+   * - the focus away while the page stays visible -- another window (alt-tab), or a child frame of this document (the
+   *   overlay's iframe, `./modern/overlay`: `hasFocus()` stays true while a child frame has the focus, and a key let go
+   *   there sends its keyup to the frame; round 6) -- a held key whose document had the focus (at its press or at any
+   *   sweep since) and has it no more is dropped at the next SWEEP. The reader sweeps on its own loop while any key is
+   *   held (round 5; never on its consumers' reads, which skip: the /w line's typing, no controller read, no match),
+   *   every `BOUND_KEY_SWEEP_MS_ADAPTATION` on a TIMER (round 6: WebKit stops requestAnimationFrame in a visible,
+   *   unfocused window; browsers throttle timers there, they do not stop them), and stops itself when nothing is held;
+   *   `isDown` sweeps first too. A key really held across a move into a child frame needs pressing again (fail-safe).
+   * The residual, named (LATER, R302): a key let go elsewhere AND the focus back inside one sweep interval -- 50 ms, or
+   * as long as the browser throttles an unfocused window's timers -- stays held until it is pressed and let go again.
+   * Only a window `blur` listener would close it; the owner's question if ever asked.
+   * Each key alone: a later press elsewhere keeps no earlier key; a repeat keeps its press's focus; a keydown with no
+   * document is not held (nothing could drop it).
+   */
+  private readonly held = new Map<string, { doc: Document | null; focused: boolean }>();
+  private readonly wanted = new Set<string>(['Escape', 'Backspace']);
+  private readonly docs = new WeakSet<object>();
+  private readonly frame: (cb: () => void) => unknown;
+  private looping = false;
+  /** `frame`: the loop's scheduler (tests); by default a timer, every `BOUND_KEY_SWEEP_MS_ADAPTATION` (round 6). */
+  constructor(o: { frame?: (cb: () => void) => unknown } = {}) {
+    this.frame = o.frame ?? ((cb) => setTimeout(cb, BOUND_KEY_SWEEP_MS_ADAPTATION));
+  }
+  /** A slot's key listen (Button mapping): sees each key first; answers whether it took it (then it goes no further). */
+  capture: ((e: KeyboardEvent) => boolean) | null = null;
+  /** The codes some binds name: only these are kept down. */
+  want(codes: Iterable<string>): void { for (const c of codes) this.wanted.add(c); }
+  isDown(code: string): boolean {
+    this.sweep();
+    return this.held.has(code);
+  }
+  clear(): void { this.held.clear(); }
+  /**
+   * Each held key: its document's own focus gone -> dropped if it had it; there -> marked (round 5, P3a). A document
+   * whose `hasFocus` throws or is missing counts as away (round 6).
+   */
+  private sweep(): void {
+    for (const [c, k] of this.held) {
+      if (ownFocus(k.doc)) k.focused = true;
+      else if (k.focused || !k.doc) this.held.delete(c);
+    }
+  }
+  /**
+   * Round 5: the reader's own loop, one sweep a tick of its scheduler (round 6: a timer), while anything is held; stops
+   * itself when nothing is. A throw in the sweep or in the scheduler ends the loop cleanly (`looping` cleared), so the
+   * next press starts it again (round 6's fold, Codex cx-bindcol-fix6).
+   */
+  private loop(): void {
+    if (this.looping || this.held.size === 0) return;
+    this.looping = true;
+    const schedule = (): void => {
+      try { this.frame(step); } catch (e) { this.looping = false; throw e; }
+    };
+    const step = (): void => {
+      try { this.sweep(); } finally {
+        if (this.held.size === 0) this.looping = false;
+        else schedule();
+      }
+    };
+    schedule();
+  }
+  /** Listens on `doc` (once a document), in the capture phase. */
+  attach(doc: Document): void {
+    if (this.docs.has(doc)) return;
+    this.docs.add(doc);
+    (globalThis as { __s2uBoundKeys?: string }).__s2uBoundKeys = BOUND_KEYS_MARKER;   // OT.R169: the reader ships (its marker present)
+    doc.addEventListener('keydown', this.onDown, true);   // OT.R169: a bound key held, or a slot's listen
+    doc.addEventListener('keyup', this.onUp, true);       // OT.R169: its release
+    doc.addEventListener('visibilitychange', this.onVisibility);   // round 4: the page hidden, its keys let go (round 5: its own)
+  }
+  readonly onDown = (ev: Event): void => {
+    const e = ev as KeyboardEvent;
+    if (typeof e.code !== 'string' || e.isComposing) return;
+    if (this.capture?.(e)) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+    if (editableTarget(e.target) || !this.wanted.has(e.code)) return;
+    if ((e.ctrlKey || e.altKey || e.metaKey) && featureChord(e)) return;   // N4: the chord is the feature's
+    const doc = (ev.currentTarget as Document | null) ?? null;   // the document the key was pressed in
+    if (!doc) return;                                              // round 6: no document, nothing could drop it
+    const now = ownFocus(doc);
+    const old = this.held.get(e.code);
+    this.held.set(e.code, { doc, focused: (old?.doc === doc && old.focused) || now });   // round 5, P3a: a repeat keeps its press's focus
+    this.loop();
+  };
+  readonly onUp = (ev: Event): void => { this.held.delete((ev as KeyboardEvent).code); };
+  /** The page hidden: its own document's held keys let go (round 5, P3b: another document's stay). */
+  readonly onVisibility = (ev: Event): void => {
+    const doc = ev.currentTarget as Document | null;
+    if (doc?.visibilityState !== 'hidden') return;
+    for (const [c, k] of this.held) if (k.doc === doc) this.held.delete(c);
+  };
+}
+/** The page's one reader. */
+export const boundKeys = new BoundKeyReader();
+
+/**
+ * BIND-COLUMN round 6 (a browser adaptation, OT.R169; no original): the bound-key reader's sweep interval while a key is
+ * held -- how soon a key let go out of the page's sight (another window, a child frame) is dropped. Chosen: short, so
+ * the named residual (a release elsewhere and the return inside one interval, longer where a browser throttles an
+ * unfocused window's timers; `BoundKeyReader`) stays small, and long enough to cost nothing.
+ */
+export const BOUND_KEY_SWEEP_MS_ADAPTATION = 50;
+
+/** `doc` has the focus itself: `hasFocus()` and not in a child frame (round 6); a throw or no `hasFocus`, no. */
+function ownFocus(doc: Document | null): boolean {
+  if (!doc) return false;
+  try {
+    if (typeof doc.hasFocus !== 'function' || !doc.hasFocus()) return false;
+    const tag = (doc as { activeElement?: { tagName?: string } | null }).activeElement?.tagName;
+    return tag !== 'IFRAME' && tag !== 'FRAME';
+  } catch { return false; }
+}
+
+/** N4: `e` is a page feature's key bind with Ctrl, Alt or Meta (`./streamerMode` acts on it). */
+function featureChord(e: KeyboardEvent): boolean {
+  const f = parseFeatureBinds(readPreference(FEATURE_BINDS_KEY));
+  return PAGE_FEATURES.some(({ id }) => f[id].some((t) => t?.kind === 'key' && (t.ctrl || t.alt || t.meta) && keyMatches(t, e)));
+}
+/** The round's /w line as the match's reader reads it (`./roundTextLine` `RoundTextLine`: its open state and its text). */
+export interface RoundLineState { readonly open: boolean; readonly text: string }
+
+/** A logical button's lanes in the active map (`./gamepad` `padButtonLanes`): what its slots hold. */
+const lanesOfRow = (row: number): readonly string[] => padButtonLanes(row);
+
+/** BIND-COLUMN: the words a not-carried extra is listed in (h59U9CLb's actions, as its rows named them). */
+export const NOT_CARRIED_ACTION_WORDS: Readonly<Record<string, string>> = {
+  jump: 'Jump', fire: 'Fire', fireMode: 'Fire mode', reload: 'Reload', swap1: 'Weapon swap 1', swap2: 'Weapon swap 2',
+  inventory: 'Item menu', scoreboard: 'Scoreboard', stance: 'Stance (a press)', crouch: 'Crouch', prone: 'Prone',
+};
+/** The migration's one toast: each extra not carried into the second column, kept in this browser. */
+export function notCarriedWords(entries: readonly unknown[]): string {
+  const name = (b: unknown): string => (typeof b === 'number' ? PAD_BUTTON_NAMES[b] ?? `Button ${b + 1}` : '?');
+  const one = (e: unknown): string => {
+    const x = (e ?? {}) as { modifier?: unknown; button?: unknown; action?: unknown };
+    const words = typeof x.action === 'string' ? NOT_CARRIED_ACTION_WORDS[x.action] : undefined;
+    if (!words || typeof x.button !== 'number') return 'an unreadable extra bind';
+    return `${x.modifier !== undefined ? `${name(x.modifier)} + ` : ''}${name(x.button)}: ${words}`;
+  };
+  return `Extra binds not carried into the second column (kept in this browser): ${entries.map(one).join(', ')}.`;
+}
+const notices: string[] = [];
+/** The migration's toast, once (the console says it, `./console/grammar` `remapFrame`); null when none is waiting. */
+export function takeBindsNotice(): string | null { return notices.shift() ?? null; }
+/** Every key code `b` names. */
+const bindCodes = (b: PadBinds, f: FeatureBinds): string[] => [
+  ...[...b.second, ...b.primaryKeys].flatMap((t) => (t?.kind === 'key' ? [t.code] : [])),
+  ...PAGE_FEATURES.flatMap(({ id }) => f[id].flatMap((t) => (t?.kind === 'key' ? [t.code] : []))),
+];
 
 export class ControllerInput {
   config = defaultController();
@@ -188,18 +371,47 @@ export class ControllerInput {
   /** The profile's stored text the config was read from (or last saved): a change to it is read again (OBF-12). */
   private stored: string | null = null;
   /**
-   * h59U9CLb (a browser adaptation, off by default): the profile's extra binds (`./padExtras`), validated at each load;
-   * empty with nothing stored. Read again whenever what is stored under `padExtrasKeyOf(profile)` changes, or what
-   * validation reads (the overlay's button, SEPARATE's held binds) does.
+   * BIND-COLUMN (a browser adaptation, OT.R169): the profile's binds (`./padExtras` `PadBinds`: each logical button's
+   * second slot, a key in either slot), h59U9CLb's extras migrated into them at the first read and written back;
+   * empty with nothing stored. Read again whenever what is stored under `padExtrasKeyOf(profile)` changes.
    */
-  extras: PadExtras = EMPTY_PAD_EXTRAS;
-  private extrasRead = '';
+  binds: PadBinds = EMPTY_PAD_BINDS;
+  private bindsRead: string | null | undefined = undefined;
   private readonly extrasState = new PadExtrasState();
-  /** The physical buttons this frame's standard read saw (before the bindings), for the extras; null with none read. */
+  /** The physical buttons this frame's standard read saw (before the bindings), for the binds; null with none read. */
   private extrasPressed: boolean[] | null = null;
+  /** BIND-COLUMN: the page features' binds (`FEATURE_BINDS_KEY`), read again on a change; their pad triggers' state. */
+  private features: FeatureBinds = parseFeatureBinds(null);
+  private featuresRead: string | null | undefined = undefined;
+  /** SF-2: the key codes the profile's binds hold (`padBindsKeyCodes`), read with them. */
+  private keyCodes: readonly string[] = [];
+  private featureLast: readonly boolean[] = [];
+  private featureFresh = true;
+  private readonly featureOn = new Set<string>();
+
+  constructor() { if (typeof document !== 'undefined') boundKeys.attach(document); }
+
+  /**
+   * BIND-COLUMN, the re-review's R1: the round's /w line the match mounted (`./matchMount`, one wiring line), or null. The
+   * player types in it -- no bound key then feeds a lane (`typing`; the pad's slots always act) while it is open. Since
+   * LATER 2020 (MISSION OT.R192) the keyboard's line is closed in every build until its bound keys open it (its page binds,
+   * `./roundTextLine` `ROUND_CHAT_BOUND_OPENERS_ADAPTATION`; a development build's tilde or ENTER as well) -- the release
+   * line is no longer "always open". Which reading applies is taken once, as it is handed over: a line is made closed, so
+   * one that reads open then is a line with no open state, typing while it holds text (`RoundTextLine.open`'s first branch).
+   */
+  set roundLine(l: RoundLineState | null) { this.line = l; this.lineOpensByKey = !!l && !l.open; }
+  get roundLine(): RoundLineState | null { return this.line; }
+  private line: RoundLineState | null = null;
+  private lineOpensByKey = false;
+  /** R1: the player is typing in the round's /w line now. */
+  typing(): boolean {
+    const l = this.line;
+    if (!l) return false;
+    return this.lineOpensByKey ? l.open : l.text !== '';
+  }
 
   select(key: string): void { this.selection = key; this.identity = ''; this.reset(); }
-  reset(): void { this.neutral = true; this.crouch = false; this.prone = false; this.press.reset(); this.extrasState.reset(); }
+  reset(): void { this.neutral = true; this.crouch = false; this.prone = false; this.press.reset(); this.extrasState.reset(); this.featureFresh = true; this.featureOn.clear(); }
   /** MOVE-S6: the game frames the stance press steps this poll (`pressClock`; without one, one). */
   private pressSteps(): number {
     if (!this.pressClock) return 1;
@@ -207,8 +419,8 @@ export class ControllerInput {
     this.pressAt = now;
     return this.pressFrames.advance(dt);
   }
-  /** h59U9CLb: the extras' modifier state reset alone -- the match's flush (`./padFlush`), where a held button is held. */
-  flushExtras(): void { this.extrasState.reset(); }
+  /** h59U9CLb: the binds' modifier state reset alone -- the match's flush (`./padFlush`), where a held button is held. */
+  flushExtras(): void { this.extrasState.reset(); this.featureFresh = true; this.featureOn.clear(); }
   /**
    * OT.R107's fold: the stance button's press under way (`StancePress`) dropped undecided, the next armed only after the
    * button's rest -- a press a menu took as Triangle is no light or full press after the menu has gone. Called by the
@@ -225,13 +437,45 @@ export class ControllerInput {
     if (this.proneDownAt !== null && this.proneDownAt <= this.takeFrom) this.press.reset();
   }
   /**
-   * h59U9CLb: this frame's `input` with the profile's extras ORed in (`./padExtras` `applyPadExtras`), off the physical
-   * buttons the last `poll` read; `menuOpen`, untouched. With no extras, or no standard pad read, `input` itself.
+   * BIND-COLUMN (h59U9CLb's place): this frame's `input` with the profile's binds ORed in (`./padExtras` `applyPadBinds`),
+   * off the physical buttons the last `poll` read and the bound keys held (`boundKeys`); `menuOpen` -- or the overlay's
+   * untouched pad (`../modern/overlay`: `stanceCancelled`) -- untouched. While the player types in the round's /w line no
+   * bound key feeds a lane (`typing`; the pad's slots still act). **With no standard pad read, `input` itself, keys
+   * and all (OT.R169: a keyboard alone never plays a match).** The page features' pad triggers fire here, once a press.
    */
   applyExtras(input: Input, menuOpen: boolean): Input {
-    if (!this.extrasPressed) { this.extrasState.reset(); return input; }
-    if (this.extras.doubles.length === 0 && this.extras.combos.length === 0) return input;
-    return applyPadExtras(this.extras, input, this.extrasPressed, this.extrasState, menuOpen);
+    const blocked = menuOpen || this.raw?.stanceCancelled === true;
+    this.featureStep(blocked);
+    const typing = this.typing();
+    return applyPadBinds(this.binds, input, this.extrasPressed, (c) => !typing && boundKeys.isDown(c), this.extrasState, blocked, lanesOfRow, this.extrasContext());
+  }
+  /**
+   * BIND-COLUMN: a page feature's pad trigger (a button, or a combo: its button pressed under its modifier) fires the
+   * feature once a press (`../padExtras` `bindHooks.runFeature`, `./streamerMode`), in a match only, never under a menu,
+   * nor for a button held through a reset; the button keeps its own action. The overlay's opening button is none.
+   */
+  private featureStep(blocked: boolean): void {
+    const pressed = this.extrasPressed;
+    if (!pressed || blocked) { this.featureFresh = true; this.featureOn.clear(); this.featureLast = pressed ?? []; return; }
+    const now = (b: number): boolean => pressed[b] === true;
+    const was = (b: number): boolean => this.featureLast[b] === true;
+    const overlay = readOverlayButton();
+    for (const { id } of PAGE_FEATURES) {
+      this.features[id].forEach((t, slot) => {
+        if (!t || t.kind === 'key' || t.button === overlay || (t.kind === 'combo' && t.modifier === overlay)) return;
+        const k = `${id}:${slot}`;
+        const on = t.kind === 'button' ? now(t.button) : now(t.modifier) && now(t.button);
+        if (!on) { this.featureOn.delete(k); return; }
+        if (this.featureOn.has(k)) return;
+        if (this.featureFresh) { this.featureOn.add(k); return; }
+        const press = !was(t.button) && (t.kind === 'button' || was(t.modifier));
+        if (!press) return;
+        this.featureOn.add(k);
+        bindHooks.runFeature?.(id);
+      });
+    }
+    this.featureLast = [...pressed];
+    this.featureFresh = false;
   }
   focus(on: boolean): void { this.focused = on; this.reset(); }
   save(): void {
@@ -332,18 +576,32 @@ export class ControllerInput {
    * pad; with two such (identical pads) nothing is guessed.
    */
   /**
-   * h59U9CLb: the extras read again when what is stored, the overlay's button or SEPARATE's held binds changed -- one
-   * string compare a frame, beside OBF-12's profile read; parsed (re-validated, `parsePadExtras`) only on a change, the
-   * modifier state reset with it. Storage is editable: a bad entry drops alone.
+   * BIND-COLUMN: the binds read again when what is stored changed -- one string compare a frame, beside OBF-12's profile
+   * read; parsed (`parsePadBinds`) only on a change, the modifier state reset with it. A version 1 record (h59U9CLb's
+   * extras) is migrated and written back as version 2 at once, and what it could not carry is said once
+   * (`takeBindsNotice`), kept in the record. The overlay's button and SEPARATE's held binds are read at each apply
+   * (`extrasContext`), so nothing stored is dropped for them. The page features' binds are read the same way.
    */
-  private readExtras(separate: boolean): void {
-    const raw = this.profile ? readPreference(padExtrasKeyOf(this.profile)) : null;
-    const { overlayButton, heldBinds } = this.extrasContext(separate);
-    const read = `${overlayButton}|${heldBinds.join(',')}|${raw ?? ''}`;
-    if (read === this.extrasRead) return;
-    this.extrasRead = read;
-    this.extras = parsePadExtras(raw, { overlayButton, heldBinds }).extras;
-    this.extrasState.reset();
+  private readExtras(): void {
+    const key = this.profile ? padExtrasKeyOf(this.profile) : '';
+    const raw = key ? readPreference(key) : null;
+    if (raw !== this.bindsRead) {
+      this.bindsRead = raw;
+      const p = parsePadBinds(raw, lanesOfRow);
+      this.binds = p.binds;
+      if (p.migrated && key) {
+        savePreference(key, padBindsRecord(p.binds));
+        this.bindsRead = readPreference(key);
+        if (p.notCarried.length) notices.push(notCarriedWords(p.notCarried));
+      }
+      this.extrasState.reset();
+      this.keyCodes = padBindsKeyCodes(this.binds);
+      this.featuresRead = undefined;                      // SF-2: the damage report's default read again against them
+    }
+    profileKeys.codes = this.keyCodes;                    // SF-2: the profile's key codes, handed to the stored binds' readers
+    const f = readPreference(FEATURE_BINDS_KEY);
+    if (f !== this.featuresRead) { this.featuresRead = f; this.features = parseFeatureBinds(f, this.keyCodes); }
+    boundKeys.want(bindCodes(this.binds, this.features));
   }
   /**
    * h59U9CLb: what validating an extra reads now -- the overlay's opening button, and in SEPARATE the Crouch and Prone
@@ -352,40 +610,17 @@ export class ControllerInput {
   extrasContext(separate = controllerStanceMode() === 'separate'): PadExtrasContext {
     return { overlayButton: readOverlayButton(), heldBinds: separate ? [this.config.crouch, this.config.prone].filter((b) => b >= 0) : [] };
   }
-  /**
-   * SEP-ROWS's settings-loss fix (the owner, 2026-11-11: "don't lose existing settings"; the loss came from h59U9CLb,
-   * 80e60d8c2f): the combos to store for the `shown` ones -- with the stored combos this reader set aside only because
-   * their modifier is a SEPARATE stance bind's button (`parsePadExtras`'s 'held-bind'; valid otherwise, read again in
-   * COMBINED), each in its stored place (the review's F1). The stored list is walked: a set-aside combo is kept; a shown
-   * one is kept while `shown` still holds it (a removed one dropped); the shown combos not stored (an added one) follow.
-   */
-  combosToStore(shown: readonly ComboBind[]): ComboBind[] {
-    const plain = ({ modifier, button, action }: ComboBind): ComboBind => ({ modifier, button, action });
-    const { heldBinds } = this.extrasContext();
-    if (!this.profile || heldBinds.length === 0) return shown.map(plain);
-    const raw = readPreference(padExtrasKeyOf(this.profile));
-    const stored = parsePadExtras(raw, { overlayButton: readOverlayButton(), heldBinds: [] }).extras.combos;
-    const same = (a: ComboBind, b: ComboBind): boolean => a.modifier === b.modifier && a.button === b.button && a.action === b.action;
-    const rest = [...shown];
-    const out: ComboBind[] = [];
-    for (const c of stored) {
-      if (heldBinds.includes(c.modifier)) { out.push(plain(c)); continue; }
-      const at = rest.findIndex((x) => same(x, c));
-      if (at >= 0) out.push(plain(rest.splice(at, 1)[0]!));
-    }
-    return [...out, ...rest.map(plain)];
-  }
   /** h59U9CLb: the profile holds an extras record (any, empty included). */
   hasStoredExtras(): boolean { return !!this.profile && readPreference(padExtrasKeyOf(this.profile)) !== null; }
-  /** h59U9CLb: `extras` kept under the profile's extras key (version 1; the warnings are the reader's, not stored), read back at once. */
-  saveExtras(x: PadExtras): void {
+  /**
+   * BIND-COLUMN: `b` kept under the profile's key (version 2; SEP-ROWS's "don't lose existing settings": every slot is
+   * kept whatever the mode, a held-bind modifier skipped only at the apply), read back at once.
+   */
+  saveBinds(b: PadBinds): void {
     if (!this.profile) return;
-    savePreference(padExtrasKeyOf(this.profile), JSON.stringify({
-      version: PAD_EXTRAS_VERSION,
-      doubles: x.doubles.map(({ button, action }) => ({ button, action })),
-      combos: x.combos.map(({ modifier, button, action }) => ({ modifier, button, action })),
-    }));
-    this.readExtras(controllerStanceMode() === 'separate');
+    savePreference(padExtrasKeyOf(this.profile), padBindsRecord(b));
+    this.bindsRead = undefined;
+    this.readExtras();
   }
   private sameId(): PadLike | undefined {
     const id = this.selection.slice(this.selection.indexOf(':') + 1);
@@ -426,7 +661,9 @@ export class ControllerInput {
     // only recorded -- never applied here, where the reader may be the match's (5d's fold, 2026-11-01: "The mode must never
     // change under the player in a match"); the front end's console applies it (`applyPressureDefault`).
     if (chosen && pressureDetector.observe(chosen) && !ambiguous && readPreference(STANCE_MODE_KEY) === null) recordPressureDefault(chosen);
-    if (!chosen) return null;
+    // The delta review's S2 (stale): no chosen pad, no profile keys -- the damage report's default D is back for the stored
+    // binds' readers (`profileKeys`; set again by `readExtras` once a pad is chosen).
+    if (!chosen) { profileKeys.codes = []; return null; }
     // LATER 380: a pad of another layout taught by press (`./padLayout`, its profile's `layout`), or else one whose layout
     // is built in (`./padKnownLayouts`), is read through it as a standard pad -- the bindings, the calibration and the
     // binds below as for any standard pad.
@@ -442,8 +679,15 @@ export class ControllerInput {
     // calibration (the bindings are written in the standard positions; the review's last round).
     if (pad.mapping !== 'standard') return chosen;
     const axes = [...pad.axes];
+    const zones = padZones(this.config);   // LATER 1962: the left stick (axes 0/1) at its zone, the right (2/3) at its own
+    // LATER 1962 (both reviews' F1): PZG leaves a stick at the default untouched here because the 0.15 adapter guards a pair
+    // read whole off it; with the two zones unequal a mixed pair is shaped at 0, so such a stick is guarded here instead
+    // (zero inside 0.15, its own push past it -- what the adapter and its inverse give a whole pair, unchanged).
+    const unequal = zones[0] !== zones[1];
     for (const start of [0, 2]) {
-      const [x, y] = calibrateStick(Number.isFinite(axes[start]) ? axes[start]! : 0, Number.isFinite(axes[start + 1]) ? axes[start + 1]! : 0, this.config.deadZone);
+      const zone = zones[start / 2]!;
+      const sx = Number.isFinite(axes[start]) ? axes[start]! : 0, sy = Number.isFinite(axes[start + 1]) ? axes[start + 1]! : 0;
+      const [x, y] = unequal && zone === PAD_DEAD_ZONE ? (Math.hypot(sx, sy) <= zone ? [0, 0] : [sx, sy]) : calibrateStick(sx, sy, zone);
       axes[start] = x; axes[start + 1] = y;
     }
     const released = { pressed: false, value: 0 };
@@ -457,7 +701,7 @@ export class ControllerInput {
     // `stancePressure`; it decides nothing there.
     const nativePressure = this.config.nativePressure ?? pad.nativePressure ?? false;
     const separate = controllerStanceMode() === 'separate';
-    this.readExtras(separate);
+    this.readExtras();
     // PS2P (the owner, 2026-11-01: "Keep our separate logic"): in SEPARATE on a pressure-capable pad the Prone bind's
     // button is read by its pressure (`StancePress`): the full press is Prone's one-frame press, the light press Crouch's --
     // as two buttons would be pressed; a Crouch on a button of its own is held as on any pad. A Crouch sharing Prone's
@@ -522,7 +766,7 @@ export class ControllerInput {
         : ownDown ? pad.buttons[own]! : proneFree ? released : buttons[PAD_BUTTON.Triangle]!;
     }
     return { ...pad, id: pad.id, index: pad.index, connected: pad.connected, mapping: pad.mapping, nativePressure, stanceCancelled: pad.stanceCancelled, axes,
-      stickZone: this.config.deadZone,   // PZG: the zone the sticks were guarded with, for `padStick` and `padRaw`
+      stickZone: zones[0], stickZones: zones,   // PZG: the zones the sticks were guarded with, for `padStick` and `padRaw` (LATER 1962: [left, right])
       ...(this.releaseCrouch && triangleOff ? { stanceOff: true } : {}),
       ...(this.releaseCrouch && triangleFromProneOnly ? { triangleFromProneOnly: true } : {}), buttons };
   }

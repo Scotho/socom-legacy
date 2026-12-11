@@ -4,7 +4,7 @@ import { LinearFilter, Mesh, NearestFilter, RepeatWrapping, ClampToEdgeWrapping,
 import { PaletteTable, parsePaletteRecord, type Rgba } from '@s2u/gs';
 import { decodeNamedTextures } from '../src/hudBitmaps';
 import { UI_SAMPLING_DEFAULTS } from '../src/experimentalUiSampling';
-import { gsSampleShift, pipCentre, Reticle, RETICLE_CORNER_TRUNCATION_READING, RETICLE_SAMPLER_WITHOUT_RECORD, reticleLayout, reticleTexture } from '../src/reticle';
+import { gsSampleShift, pipCentre, PIP_RENDER_ORDER, Reticle, RETICLE_CORNER_TRUNCATION_READING, RETICLE_SAMPLER_WITHOUT_RECORD, reticleLayout, reticleTexture } from '../src/reticle';
 
 /**
  * B-77: the reticle's filter is its texture record's own, sampled half a texel off as the GS samples it.
@@ -146,7 +146,7 @@ describe('B-77 (c), the reviews folds: the sample correction on every linear par
       r.setBitmaps({ fixed: ink(64), floating: ink(32), accuracy: ink(8), sets: {}, samplers: { 'ret_accuracy.tif': { ...linear, linear: lin } } });
       r.setVisible(true);
       for (let i = 0; i < 6; i++) r.setPip([20.25, 10.25], false);
-      return frameOf(r).find((m) => m.renderOrder === 3)!;
+      return frameOf(r).find((m) => m.renderOrder === PIP_RENDER_ORDER)!;
     };
     const a = pipAt(true), b = pipAt(false);
     expect((a.material as MeshBasicMaterial).map!.magFilter).toBe(LinearFilter);
@@ -238,7 +238,7 @@ describe('B-77 (c), the reviews folds: the sample correction on every linear par
     r.setBitmaps({ fixed: ink(64), floating: ink(32), accuracy: ink(8), sets: {} });
     r.setVisible(true);
     for (let i = 0; i < 6; i++) r.setPip([20.25, 10.75], false);
-    const pip = frameOf(r).find((m) => m.renderOrder === 3)!;
+    const pip = frameOf(r).find((m) => m.renderOrder === PIP_RENDER_ORDER)!;
     // (int)(320 + 20.25 - 4) = 336 -> its centre 340; (int)(224 + 10.75 - 4) = 230 -> 234. Point-sampled: no shift.
     expect([pip.position.x, pip.position.y]).toEqual([340, 234]);
   });

@@ -1,11 +1,16 @@
 import { EMPTY_ITEM, menuValves, pick as pickItem, replayPicks, selectable, slotLocked, type Loadout, type Pick, type Remembered } from '@s2u/scene';
 import { STICK_FIRE, STICK_REARM } from '@s2u/ui';
 import type { HudQuad, HudTri } from './hud';
+import { textWidth } from './hudFont';
 import { PAD_BUTTON, PAD_PRESS, type GamepadLike, type PadButton } from './gamepad';
+import {
+  INVENTORY_COLUMN, INVENTORY_MENU_KEYS_READING, INVENTORY_TAG, INVENTORY_WORDS, QUICK_SLOT_MAX, QUICK_SLOTS_PRESET_ADAPTATION,
+  type InventoryMenu,
+} from './inventoryMenu';
 import { LEFT_DEAD_ZONE, moveStick } from './moveStick';
 import {
-  drawWeaponSelect, exchangeFrameNarrow, LIST_LAYOUT, menuInputOfKey, menuInputOfPad, MenuPulses, PICKER_LAYOUT, promptLines, WEAPON_SELECT_KEY_READING, weaponSelectLayout,
-  type PromptInfo, type WeaponSelectLayout,
+  drawWeaponSelect, exchangeFrameNarrow, FADE_MAX, LIST_LAYOUT, menuInputOfKey, menuInputOfPad, MenuPulses, PICKER_LAYOUT, promptLines, WEAPON_SELECT_KEY_READING, weaponSelectLayout,
+  type PromptInfo, type WeaponSelectLayout, type WsText,
 } from './weaponSelect';
 import {
   canOpen, closedMenu, reset, step, stepSlot, type MenuContext, type MenuInput, type MenuState,
@@ -49,7 +54,63 @@ export interface WeaponExchangeDeps {
    * type's kit as the room replays it (scene `replayPicks`), so the page's kit and the room's agree. Absent: none.
    */
   remembered?: () => Remembered | undefined;
+  /**
+   * QSP-3 (`QUICK_SLOTS_PRESET_ADAPTATION`, a browser adaptation): the player's OWN quick slots (the R2 inventory's
+   * `binds` / `assign`), whatever the camera watches (OT.R120), read at each press and each draw; absent or null, the
+   * menu's L1 / L2 and Page Up / Page Down do nothing and no tag is drawn.
+   */
+  quick?: () => ExchangeQuickSlots | null;
+  /**
+   * QSP.R5's stale cue: the body's kit now (`PlayerLoadout.loadout`); absent, or undefined (no body yet: a late joiner
+   * before his first spawn, R832), only an emptied slot is stale.
+   */
+  body?: () => Loadout | undefined;
+  /** The switch, for a test; absent, `QUICK_SLOTS_PRESET_ADAPTATION`. */
+  quickOn?: boolean;
 }
+
+/** The player's own quick slots as WEAPON EXCHANGE reaches them: the R2 inventory's pair and its checked setter. */
+export type ExchangeQuickSlots = { binds: InventoryMenu['binds']; assign: InventoryMenu['assign'] };   // not `Pick<>`: this file's `Pick` is @s2u/scene's
+
+/**
+ * QSP-3 -- a browser adaptation on the owner's word (QSP.R1, Craig, 2026-12-05, seat redotcom-b1; plan
+ * `docs/plans/2026-12-05-quick-slots-preset.md`), behind `QUICK_SLOTS_PRESET_ADAPTATION`. The original's WEAPON
+ * EXCHANGE never reads L1 or L2 (`./weaponSelect` `WEAPON_SELECT_PAD`) and draws no quick tags; its quick slots are set
+ * only in the alive R2 menu (`FUN_0021bda0` D:L72629-72660). Here, while it is open, L1 / L2 -- and on the keys Page Up /
+ * Page Down, as the R2 menu's own (`INVENTORY_MENU_KEYS_READING`) -- put the highlighted slot (the list's row, or the
+ * slot the picker edits) on that shoulder through the player's own `assign`: the live pair (QSP.R3), the other
+ * shoulder's slot refused and never swapped (QSP.R4), silently (R94.3, `WEAPON_SELECT_SOUND_READING`). Nothing else of
+ * the menu moves for the press (VC-9). The rows draw the R2 menu's tags (QSP.R5).
+ */
+const QUICK_PAD: Readonly<Partial<Record<PadButton, 'l1' | 'l2'>>> = { L1: 'l1', L2: 'l2' };
+/** The R2 menu's Page Up / Page Down (`INVENTORY_MENU_KEYS_READING`), its L1 / L2 on the keys. */
+const QUICK_KEYS: Readonly<Record<string, 'l1' | 'l2'>> = Object.fromEntries(
+  Object.entries(INVENTORY_MENU_KEYS_READING).filter((e): e is [string, 'l1' | 'l2'] => e[1] === 'l1' || e[1] === 'l2'),
+);
+
+/**
+ * QUICK_TAG_EXCHANGE_PLACE_ADAPTATION (QSP.R5; a browser adaptation, no original -- the original never draws the tags on
+ * this list): a tag's pen on its row, right-aligned to `right` on the row's baseline (`LIST_LAYOUT.rows`). `right`
+ * stands as far inside the row's bar (x -10 .. 160, `LIST_LAYOUT.bar`) as the R2 menu's tag stands inside its column
+ * (right-aligned to x 148 in the column 0 .. 160, `INVENTORY_WORDS.right` / `INVENTORY_COLUMN`): 12 in, x 148. The
+ * names start at x 12 (`LIST_LAYOUT.rows.x`), so a name up to about 86 units wide at 0.9 is clear of a 50-unit tag.
+ * On a row that draws a tag, a longer name (the equipment rows': "DOUBLE AMMO LOAD" runs to x 146) is CUT, its glyphs
+ * past `nameGap` units short of the tag's left edge dropped, no plate under the tag: the controller's taste ruling on
+ * the product track (R824 (9), for the owner's look; review QSP-3 F2). An untagged row, or the switch off, is whole.
+ */
+export const QUICK_TAG_EXCHANGE_PLACE_ADAPTATION = {
+  right: LIST_LAYOUT.bar.x + LIST_LAYOUT.bar.w - (INVENTORY_COLUMN.x + INVENTORY_COLUMN.w - INVENTORY_WORDS.right),
+  nameGap: 4,
+} as const;
+
+/**
+ * QUICK_TAG_STALE_ADAPTATION (QSP.R5's cue for QSP.R2; a browser adaptation, no original): the alpha, on the PS2's
+ * 0-128 scale at the menu's full fade, of a tag whose slot's item at the next spawn (the kit the menu shows: the pick
+ * held, else what was confirmed) is not the item the body holds in that slot now, or is empty (`EMPTY_ITEM`) -- the
+ * quick slot will take up something else, or nothing, after the respawn (VC-1, VC-2). 32, two fifths of the tag's own
+ * 80 (`INVENTORY_TAG`): the port's choice, dim enough to read as "not what you hold".
+ */
+export const QUICK_TAG_STALE_ADAPTATION = 32;
 
 /** A pad's standard buttons that are down (the Gamepad API's `pressed`, or a value past `PAD_PRESS`), by the PS2 pad's names. */
 export function padButtonsDown(pad: GamepadLike | null | undefined): Set<PadButton> {
@@ -150,6 +211,8 @@ export class WeaponExchange {
   /** A key's `code` (`KeyboardEvent.code`): closed, only `I` is the menu's; open, `menuInputOfKey`'s map, every key taken. */
   key(code: string, gate: MatchGate): boolean {
     if (!this.isOpen()) return code === WEAPON_SELECT_KEY_READING.code && this.input('inventory', gate);
+    // QSP-3: Page Up / Page Down, the R2 menu's L1 / L2 on the keys -- taken by the open menu either way.
+    if (Object.hasOwn(QUICK_KEYS, code)) { this.quickAssign(QUICK_KEYS[code]!); return true; }
     return this.input(menuInputOfKey(code), gate);
   }
 
@@ -157,6 +220,9 @@ export class WeaponExchange {
   pad(pressed: ReadonlySet<PadButton>, gate: MatchGate): boolean {
     let taken = false;
     for (const b of pressed) {
+      // QSP-3: open, L1 / L2 put the highlighted slot on that shoulder and do nothing else (VC-9).
+      const shoulder = QUICK_PAD[b];
+      if (shoulder && this.isOpen()) { this.quickAssign(shoulder); continue; }
       const input = menuInputOfPad(b);
       if (!this.isOpen() && input !== 'inventory') continue;
       taken = this.input(input, gate) || taken;
@@ -196,13 +262,73 @@ export class WeaponExchange {
     this.pulses.change('closed', this.closedAt);
   }
 
+  /** QSP-3: the player's own quick slots, or null -- the switch off, or none handed. */
+  private quickSlots(): ExchangeQuickSlots | null {
+    return (this.deps.quickOn ?? QUICK_SLOTS_PRESET_ADAPTATION) ? this.deps.quick?.() ?? null : null;
+  }
+
+  /**
+   * QSP-3: `button`'s shoulder put on the highlighted slot -- the list's row, or the slot the picker edits (both
+   * `MenuState.slot`). A refusal (the other shoulder's slot, QSP.R4) is silent; the menu's state is not touched.
+   */
+  private quickAssign(button: 'l1' | 'l2'): void {
+    const slot = this.menu.slot;
+    if (slot < 0 || slot > QUICK_SLOT_MAX) return;
+    this.quickSlots()?.assign(button, slot);
+  }
+
+  /**
+   * QSP.R5: the rows' QUICK 1 / QUICK 2 tags (HUDCLOC 60525 / 60526, `INVENTORY_TAG`'s teal at alpha 80, the HUD
+   * font's 0.9 -- research 212 finding 7), on each row the layout draws, at `QUICK_TAG_EXCHANGE_PLACE_ADAPTATION`, faded
+   * with the row; a stale slot's (`QUICK_TAG_STALE_ADAPTATION`) dimmer. None without the player's quick slots.
+   */
+  private quickTags(rows: readonly WsText[]): WsText[] {
+    const quick = this.quickSlots();
+    if (!quick) return [];
+    const { l1, l2 } = quick.binds();
+    const next = this.menu.loadout, body = this.deps.body?.();
+    const out: WsText[] = [];
+    for (const row of rows) {
+      const slot = row.index;
+      if (slot === undefined || slot < 0 || slot > QUICK_SLOT_MAX) continue;
+      const id = next[slot];
+      const stale = id === undefined || id === EMPTY_ITEM || (body !== undefined && body[slot] !== id);
+      const alpha = ((stale ? QUICK_TAG_STALE_ADAPTATION : INVENTORY_TAG.rgba[3]) * row.alpha) / FADE_MAX;
+      for (const [bind, word] of [[l1, INVENTORY_TAG.l1], [l2, INVENTORY_TAG.l2]] as const) {
+        if (bind !== slot) continue;
+        const scale = INVENTORY_WORDS.scale;
+        out.push({
+          kind: 'text', part: 'quickTag', text: word, x: QUICK_TAG_EXCHANGE_PLACE_ADAPTATION.right - textWidth(word, scale), y: row.y,
+          scale, align: 'left', rgb: [INVENTORY_TAG.rgba[0], INVENTORY_TAG.rgba[1], INVENTORY_TAG.rgba[2]], alpha, index: slot,
+        });
+      }
+    }
+    return out;
+  }
+
   /** The menu and the prompt on the frame now (`weaponSelectLayout`); null prompt: none (alive, following, a spectator). */
   layout(prompt: PromptInfo | null): WeaponSelectLayout {
     const now = this.deps.clock();
     const ctx = this.ctx;
     const opts = { ...(prompt ? { prompt } : {}), ...(this.closedAt !== null ? { closedFor: now - this.closedAt } : {}) };
     if (!ctx) return { items: prompt ? promptLines(prompt) : [] };
-    return weaponSelectLayout(this.menu, ctx, now - this.openedAt, { ...opts, pulses: this.pulses.clocks(now) });
+    const layout = weaponSelectLayout(this.menu, ctx, now - this.openedAt, { ...opts, pulses: this.pulses.clocks(now) });
+    // QSP.R5: the tags after the layout's own parts, so the game's order (`DRAW_ORDER`) is untouched; over the rows.
+    const rows = layout.items.filter((i): i is WsText => i.kind === 'text' && i.part === 'row');
+    const tags = this.quickTags(rows);
+    if (!tags.length) return layout;
+    // R824 (9): a tagged row's name is cut short of its tag (`QUICK_TAG_EXCHANGE_PLACE_ADAPTATION.nameGap`).
+    const items = layout.items.map((i) => {
+      if (i.kind !== 'text' || i.part !== 'row' || i.align !== 'left') return i;
+      const own = tags.filter((t) => t.index === i.index);
+      if (!own.length) return i;
+      const room = Math.min(...own.map((t) => t.x)) - QUICK_TAG_EXCHANGE_PLACE_ADAPTATION.nameGap - i.x;
+      let text = i.text;
+      while (text.length && textWidth(text, i.scale) > room) text = text.slice(0, -1);
+      text = text.trimEnd();
+      return text === i.text ? i : { ...i, text };
+    });
+    return { items: [...items, ...tags] };
   }
 
   /** The HUD overlay's quads (`hud.setOverlay`): the menu, fading, and the prompt, on its own element. */

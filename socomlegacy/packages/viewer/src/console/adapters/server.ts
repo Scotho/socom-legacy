@@ -19,7 +19,8 @@ import { lobbyBase, type LiveRooms } from './rooms';
  * retired news section's (MU.R6; CX-25 retired it, this adapter's News dialog holds them now): the universe card -- name, users, description, every news chunk --
  * asked signed out too, and the server's announcement (`POST /texts/announcement`, `announcementText`'s rule: a refusal or
  * an empty one is "No server messages.") asked signed in only. CX-29 (CX.R14): the project's pages are no longer menu
- * rows (`pages` is empty; the overlay still appends Report a problem). `openPage` stays for Experiments. A browser
+ * rows (`pages` is empty; the overlay still appends Report a problem). `openPage` stays for Experiments; `openPageHere`
+ * (LATER 2047) opens Online's Leaderboard in the same tab. A browser
  * adaptation with no original (OT.R28).
  */
 export interface NewsReading {
@@ -36,6 +37,8 @@ export interface ServerDeps {
   announcement?: AnnouncementService;
   /** Opens a page; absent, `window.open`. */
   open?: (url: string, target: string, features: string) => void;
+  /** LATER 2047: navigates this tab (`openPageHere`); absent, `window.location.assign`. */
+  assign?: (url: string) => void;
   /** The site's base (Vite's `BASE_URL`); absent, the build's. */
   base?: string;
   /** The hosts' standing rooms (the anonymous `/rooms`), read signed in for Home's players; absent, the page's. */
@@ -61,6 +64,7 @@ export function liveServer(notify: () => void, deps: ServerDeps): LiveServer {
   const universe = deps.universe ?? fetchUniverseService(base);
   const announcement = deps.announcement ?? fetchAnnouncementService(base);
   const open = deps.open ?? ((u, t, f) => { win?.open(u, t, f); });
+  const assign = deps.assign ?? ((u: string) => { win?.location.assign(u); });
   const siteBase = deps.base ?? String((import.meta.env as Record<string, unknown> | undefined)?.['BASE_URL'] ?? '/');
   const news: NewsReading = { universe: { kind: 'waiting' }, announcement: { kind: 'signed-out' } };
 
@@ -159,6 +163,9 @@ export function liveServer(notify: () => void, deps: ServerDeps): LiveServer {
     // RB-5: a new tab opens only inside a user activation, and `noopener` makes `window.open` answer null either way, so
     // the grammar calls this only for a click, a tap or a key (`../grammar` `NEW_TAB_POINTER_WORDS` for a pad's press).
     openPage(name: string): void { open(`${siteBase}${name.toLowerCase()}`, '_blank', 'noopener'); },
+    // LATER 2047 (R550 (i)): the same page in this tab, as `./lobbies` `join` navigates (`location.assign`): no user
+    // activation needed. The grammar never asks it over a running game.
+    openPageHere(name: string): void { assign(`${siteBase}${name.toLowerCase()}`); },
     news: () => news,
     loadNews(): void { void askUniverse(); askAnnouncement(); },
     universeLine(): string | null {

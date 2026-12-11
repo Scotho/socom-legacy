@@ -39,11 +39,23 @@ export const VOICE_CUTOFF_LOCKOUT_READING = 10_000;
  * talk off / on). The value is the talk input's: route B's end sets the TeamCommand timer to 1.0 s (`DAT_003dcb08`,
  * `FUN_00236a50` at D:L83910), route A's to 0.3 s plus that 1.0 s (D:L84677-84690); the page's own is
  * `VOICE_TALK_LOCKOUT_READING` (viewer `voice/talkInput.ts`, research 170 C6). The server holds the smaller, so no
- * honest round page is slowed. The game lobby's CIRCLE has no lockout of its own (`LOBBY_TALK_BUTTON`): on 9 the window
- * is ours, a hardening (OT.R26) -- an honest lobby re-press inside 1.0 s of its release waits until then (research 225
- * §1, §6).
+ * honest round page is slowed. The round's only: the game lobby's channel 9, whose CIRCLE has no input timer
+ * (`LOBBY_TALK_BUTTON`), holds r0004's own wait, `VOICE_FLOOR_RELEASE_HOLD_R0004_READING` (R4P-318; research 375 §5).
  */
 export const VOICE_TALK_LOCKOUT_MS_READING = 1000;
+
+/**
+ * r0004's re-press wait after a release, ms (R4P-318; research 375 §5, §6): r0004's voice tick `FUN_0032c190`, when the
+ * talk flag clears and the client's own entry is found in the floor table, posts the release and stores local time
+ * + 950 at `voice+0x6c` (D4:L232119-232120); its idle state 1 asks again only once local time is strictly past it
+ * (D4:L232156-232159). A release that finds no own entry (still asking, never granted) writes nothing: the next ask
+ * waits on whatever window an earlier held floor left (r0004 0x32c8a8 branches past the write at 0x32c964-0x32c970;
+ * the review's F1). r0001's `FUN_0030ec10` has none (it asks from state 1 at once, D:L211108-211126). The room holds
+ * it on the game lobby's channel 9 only, where CIRCLE has no input timer (the tick runs wherever the voice object is
+ * open, inferred from research 170 R170.1); the round keeps `VOICE_TALK_LOCKOUT_MS_READING` (1000, the talk input's
+ * route-B timer, the longer). Reading, pending review: static, nothing measured running (capture C318-1 would prove it).
+ */
+export const VOICE_FLOOR_RELEASE_HOLD_R0004_READING = 950;
 
 /**
  * The radio's ACTIVE CHANNEL as the command menu sends it (C1): TEAM 0, DEFENSE 1, OFFENSE 2 (`FUN_002344e0`
@@ -155,6 +167,8 @@ export function hears(listener: number, speaker: number): boolean {
 }
 
 interface Slot { owner: number; grantedAt: number; expiry: number }
+/** A re-press window: no ask before `until` (at it, or strictly past it when `strict`, r0004's D4:L232156-232159). */
+interface Released { until: number; strict: boolean }
 interface Want { channel: number; due: number }
 
 /**
@@ -171,8 +185,13 @@ export class VoiceFloor {
   readonly #holdOff = new Map<number, number>();
   /** Each member's current channel as last set or talked on (the voice object's `voice+0x24`), for the D:L211589 guard. */
   readonly #channels = new Map<number, number>();
-  /** When each member's talk flag last ended by its release or a set (F1): its own press waits `VOICE_TALK_LOCKOUT_MS_READING` from then. */
-  readonly #released = new Map<number, number>();
+  /**
+   * When each member's talk flag last ended by its release or a set (F1), and the wait its own press keeps from then:
+   * the round's `VOICE_TALK_LOCKOUT_MS_READING` (a press at its end asks), or on the game lobby's 9 r0004's
+   * `VOICE_FLOOR_RELEASE_HOLD_R0004_READING` (strictly past, D4:L232156-232159; only after a held floor,
+   * D4:L232119-232120).
+   */
+  readonly #released = new Map<number, Released>();
 
   /**
    * Talk on (the page's press): asks at once (type 1) and, if not granted, keeps the want so the sweep re-asks every
@@ -181,7 +200,10 @@ export class VoiceFloor {
    * once the hold-off has passed. `channel` is the member's current channel, as the room computes it. On 11 the flag is
    * refused (`FUN_0030e6e0` D:L210785-210796): no ask, no want. A member holds at most one entry: an entry it holds on
    * another channel is released. A press inside `VOICE_TALK_LOCKOUT_MS_READING` of the member's own flag's end (its
-   * release, or a set that ended it) asks nothing: the want is kept, due at the window's end, for the sweep (F1).
+   * release, or a set that ended it) asks nothing: the want is kept, due at the window's end, for the sweep (F1). On
+   * the game lobby's 9 the window is `VOICE_FLOOR_RELEASE_HOLD_R0004_READING` after a held floor's end, a press at its
+   * end still inside it (strictly past, D4:L232156-232159), and a release never granted leaves an earlier window as
+   * it stands (R4P-318; the review's F1).
    */
   talkOn(member: number, channel: number, now: number): number[] {
     checkChannel(channel);
@@ -201,8 +223,8 @@ export class VoiceFloor {
     if (want && want.channel === channel) return [];
     this.#release(member, changed);
     const released = this.#released.get(member);
-    if (released !== undefined && now < released + VOICE_TALK_LOCKOUT_MS_READING) {
-      this.#wants.set(member, { channel, due: released + VOICE_TALK_LOCKOUT_MS_READING });   // the sweep's, strictly past
+    if (released !== undefined && (released.strict ? now <= released.until : now < released.until)) {
+      this.#wants.set(member, { channel, due: released.until });   // the sweep's, strictly past
       return sorted(changed);
     }
     this.#wants.set(member, { channel, due: now });
@@ -248,7 +270,7 @@ export class VoiceFloor {
       .sort((a, b) => a.at - b.at);
     for (const { member } of due) this.#ask(member, now, changed);
     for (const [member, until] of this.#holdOff) if (until < now) this.#holdOff.delete(member);
-    for (const [member, at] of this.#released) if (at + VOICE_TALK_LOCKOUT_MS_READING < now) this.#released.delete(member);
+    for (const [member, r] of this.#released) if (r.until < now) this.#released.delete(member);
     return sorted(changed);
   }
 
@@ -324,9 +346,23 @@ export class VoiceFloor {
     return this.#wants.has(member);
   }
 
-  /** The member's flag ends at `now`: if it was on (a want, or a hold), its re-press window starts (F1). */
+  /**
+   * The member's flag ends at `now`: if it was on (a want, or a hold), its re-press window starts (F1). On the game
+   * lobby's 9 the window is r0004's (R4P-318): `VOICE_FLOOR_RELEASE_HOLD_R0004_READING`, set only when the member held
+   * the floor -- r0004 writes `voice+0x6c` only on the found-entry path (`FUN_0032c190` D4:L232119-232120) -- and a
+   * release never granted writes nothing: an earlier held floor's window stands (r0004 0x32c8a8 branches past the write
+   * at 0x32c964-0x32c970; the review's F1), so a double tap keeps no floor from a waiter.
+   */
   #ended(member: number, now: number): void {
-    if (this.#wants.has(member) || this.#heldBy(member) !== null) this.#released.set(member, now);
+    const held = this.#heldBy(member);
+    const want = this.#wants.get(member);
+    if (want === undefined && held === null) return;
+    if ((held ?? want!.channel) === VOICE_CHANNEL_MAP_READING.lobby) {
+      // Not found (never granted): nothing written, an earlier window stands (r0004 0x32c8a8; the review's F1).
+      if (held !== null) this.#released.set(member, { until: now + VOICE_FLOOR_RELEASE_HOLD_R0004_READING, strict: true });
+      return;
+    }
+    this.#released.set(member, { until: now + VOICE_TALK_LOCKOUT_MS_READING, strict: false });
   }
 
   #heldBy(member: number): number | null {

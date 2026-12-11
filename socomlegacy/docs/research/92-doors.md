@@ -28,7 +28,8 @@ is 8; then the reticle's point on it (actor +0x3c0 / +0x3e0) against the SEAL's 
 distance squared under `range` squared, and when `elevation` is not -1, the height difference squared under
 `elevation` squared.
 
-**The button** (`FUN_00592d50`, the `0x2000` branch at 452002-452022): with an action picked and offered
+**The button** (`FUN_00592d50`, the `0x2000` branch at 452002-452022; r0004 `FUN_00598580` D4:L492832-493085, line for
+line: layout noise, W1 item 10): with an action picked and offered
 (`FUN_002b46f0`: no animation of it running, not locked; the team mask +0x30 against the actor's), a non-MP-bomb
 action runs `FUN_002b44e0(action, actor, FUN_005ec4e0(...))` and the branch ends -- the press goes to nothing else.
 
@@ -222,10 +223,108 @@ into the static hull the grid files once and the mover caches per cell. So the p
   The clip is loaded where it plays (`DOOR_CLIPS`): in the room's `SIM_CLIPS` (the window's keys and `motion.rdr`
   row) and both pages' asks of the worker (the pose's keys) -- found missing by the browser check of 2026-10-24, where
   the own body drew no clip and the room sized no window, which the unit tests (their own clips) could not show.
-- **Pick** (`pickDoor`): the view's segment from the eye to the aim point (`WalkMode.fireAim`), bit-18 surfaces passed
-  over [reading], the first polygon a door's (a tie within 0.05 unit with a frame's wall goes to the door:
-  `PICK_TIE_READING`, section 7), the feet within `range` on the ground plane and `elevation` in height, the door not
-  swinging (`FUN_002b46f0`). The HUD's door prompt is this pick now, not the distance to the node.
+- **Pick** (`pickDoor`): the action ray's record (`./equipment` `actionRayDetail`, the view's segment from the eye to
+  the aim point, `WalkMode.fireAim`), the doors' paths counted among the map's actions: the action record's node, else
+  the ordinary record's, when it is a door's; the feet within `range` of that record's point on the ground plane and
+  `elevation` in height; the door not swinging (`FUN_002b46f0`). The HUD's door prompt is this pick, not the distance
+  to the node.
+  *Corrected 2026-12-04 (LATER 2002, issue #1018):* this said "the first polygon a door's" -- every hit blocked, which
+  the reticle's pick does not do. *Re-corrected the same day on the first review (Codex 1-4, Fable F1-F4)*, then
+  *rebuilt on the second (Codex pass 2 findings 1 and 3, Fable F1-F3; the main controller's ruling: the original's list
+  decides, and a tolerance with no source is a port addition; reading, pending review):* `pickDoor` no longer walks
+  every crossing itself; it takes `actionRayDetail`'s pick, which walks `FUN_002d2890`'s list as the eye query makes it
+  (r0001; r0004 `FUN_002ef7a0`) and records it as `FUN_005aa6e0` does (r0004 `FUN_005b0370`):
+  - *The list.* A polygon is admitted with the side bit, without bit 19, and without a VOLUMETRIC material -- the
+    material byte taken straight into the engine's table, a byte past its end read as 0 (`DAT_0044d758` 1, set around
+    the eye query's call, D:L464117, D:L464125; D:L174845-174862; D4:L195336-195353; the port's
+    `isCameraClassSurface`, the reader the camera's casts use). Of what is admitted a model gives only a face met from
+    the front (the node's default `+0x80` leaves bit 1 clear, `FUN_00316e30` D:L215827-215828: mask 0x20,
+    D:L174831-174837; D4:L195322-195328) and only its first such face in surface order (D:L174890; D4:L195381; research
+    230 section 3.4).
+  - *The records.* A hit is kept unless its material is VOLUMETRIC, LIQUID or of PENETRATION >= 0.98 without PICKUP,
+    or its surface is `m_cameratype` 1, bit 18 alone (D:L464145-464160; D4:L505208-505223; `aimHitKept`; byte 0 the
+    map's default soil). The nearest kept hit, by a strict `<`, is the ordinary record (+0x3c0..+0x3dc;
+    D:L464162-464169; D4:L505225-505232); a hit not kept on any action's node (a door, a switch, a bomb:
+    `FUN_001821d0` / `FUN_005aa470`) strictly nearer than it is the action record (at an exact tie, the one met first in
+    the list stands: the ordered walk below) (+0x3e0..+0x3fc; D:L464171-464194;
+    D4:L505234-505258; stored D:L464304-464313, D4:L505354-505376). `FUN_005aa240` takes the action record's node before
+    the ordinary one's, whatever that node's action is, and measures the reach from that record's point (section 1;
+    D:L463856-463859, D:L463884-463887; D4:L504917-504919, D4:L504945-504947); a record on no door's node gives none.
+  - *What follows.* A kept wall any distance in front of a kept leaf takes the pick -- no tie allowance
+    (`PICK_TIE_READING` retired, section 7); a looked-through leaf any distance behind a kept wall is not picked; a
+    looked-through switch in front of a door takes the pick from it (`pickDoor`'s `actions`, the map's records); a
+    VOLUMETRIC surface is never a record (Fable F1: on an action's node it no longer hides a door); and a leaf met only
+    from behind is not in the list. Fable F2's case is settled by that rule: on Desert Glory, `cdoor1` open and
+    `okforhostages` run, the view from (1765, 60, 1195) toward (1700, 58, 1215) crosses the leaf only from behind (four
+    crossings at t 0.5336, near the hinge) and nothing else is admitted, so the record is empty and no door is offered,
+    as the original (default `+0x80`) offers none (a one-off probe, 2026-12-04, not kept). `doorPick.test.ts`, `doorPickLookThrough.test.ts`,
+    `actionRayVolumetric.test.ts`.
+  - *Desert Glory's cell.* The open `cdoor1` lies along the bar line, so from inside the cell the view crosses the bars
+    before the leaf. After `okforhostages` (INVISIBLE_DI, penetration 1, research 199 section 6) the bars are passed and
+    the door is picked; with the METAL_GRATE bars (0.4) it is not (`doorPickLookThrough.test.ts`, MP6 fixture). On that
+    test's view the leaf is the ORDINARY record (its coincident METAL_GRATE face kept beside the INVISIBLE_DI one), not
+    an action record: what matters on MP6 is passing the bars (Fable F3). Which way the ORIGINAL's leaf swings is not
+    determined (no capture; the port's pose is its reading of `singleDoor_right`).
+  - *The ordered record walk (2026-12-04, LATER 2002's third review; reading, pending review).* `FUN_005aa6e0` walks
+    the list once, in its order, with two records: a kept hit replaces the ordinary record when it is the first or
+    strictly nearer, and then clears the action record only when strictly nearer than the nearest record so far
+    (D:L464165-464169; D4:L505228-505232); a looked-through hit on an action node becomes the action record only when
+    strictly nearer than that (D:L464186-464193; D4:L505250-505257). So an action met first survives an equally
+    distant kept hit met after it, and one met after an equal kept hit is refused. `actionRayDetail` now walks the same
+    way (`actionRayRecordWalk.test.ts`, both orders); it used to give every such tie to the kept hit.
+  - *What the port still does not have, named:* (a) **the list's order** (`ACTION_RAY_LIST_ORDER_READING`, section
+    7). Two hits at one distance are decided by their order in `FUN_002d2890`'s list (the strict `<`,
+    D:L464165-464168, D:L464190-464192; D4:L505228-505231, D4:L505253-505255), and the order in which that walk meets
+    the models (`FUN_002d4780`'s node walk) is unread. The port walks `segmentHits`' order -- owners ranked by their
+    nearest admitted front face (an exact tie in the grid's cell and atom visit order), each carrying its
+    surface-order-first front face, which may lie farther -- for two
+    kept hits and for an action hit tied with a kept one (`actionRayDetail`'s `tied`: the action met after). One such tie is on the disc where a player stands: Frostfire's `wdoor_2`, whose
+    slab face shares the edge x = 897.5 with `warehouse/wintdi`'s at z 995 -- a view along that edge meets both at
+    20.0 from hud.spec's stand, so which is picked is LIST-ORDER DEPENDENT and unread; PC 1's r0004 capture flips door
+    and wall at this spot with the camera's jiggle (`hud.spec.ts`, LATER 1246). `doors.test.ts` picks the door 1 u onto
+    the leaf (x 896.5, the slab's face alone) and pins the edge's tie without a winner. Settled by reading
+    `FUN_002d4780`'s walk order, or by THE CAPTURE that would settle it: the original (r0004, PC 1's rig of LATER 1246)
+    at hud.spec's Frostfire stand (897.5, 115.4, 975; yaw 180, pitch -9.167) with the view held on the edge (the jiggle's
+    phase where door and wall flip, ~2.05 s into its 4.003 s loop), recording which record the reticle's pick takes. (b) A material slot left empty
+    (`DAT_0044f358[i]` 0: admitted, not kept) is not modelled: the port's table has none empty.
+  - *The same admission reaches C4's target* (`c4AimPick`, the opaque record; research 440). A model whose first face
+    in surface order is VOLUMETRIC no longer hides its later faces: the original's admission drops that face, so the
+    model's first admitted face is its record. On the disc (the scan below) the one such case is MP72's `planter1`: six
+    placements x two hull owners each = 12 owners, each mixing admitted VOLUMETRIC faces with admitted others (the
+    scan's count: two VOLUMETRIC faces beside five others each): its opaque record, C4's target, can now differ from the
+    port's earlier one where a VOLUMETRIC face came first -- a consequence of the original's admission, not a change of
+    its own.
+  - *The callers (done 2026-12-04; reading, pending review):* `DoorPage.setMap` takes the map's actions
+    (`MapMeta.actions`, `./mapMeta`; on the page `LoadedMap.meta.actions`, as `./actionPage` reads `world.meta.actions`)
+    and `target()` hands them to `pickDoor` (`doorPageActions.test.ts`); every page that mounts the doors passes them,
+    one argument each -- `/testroom` (`main.ts`, `map.meta?.actions`), the match (`matchMount.ts`, `m.meta?.actions`),
+    Lite's walking world (`xboxPrototype/walkingWorld.ts`, `d.map.meta?.actions`, its AI argument still none) and the
+    Forge's walk (`forge/page.ts`, a map base's `c.groundMap.meta?.actions`, none on a blank or authored base, which has
+    no disc doors); pinned by `doorPageCallersActions.test.ts`. The Forge's walk stands on its own hull
+    (`composeGround`), the doors' owner *indices* remapped onto it (`./forge/hide` `doorsAfter`); an action is matched
+    by the hit owner's *path* (`FUN_005aa470`'s parent walk, `actionForNode`), as a door is (`DoorSet.doorOf`), and the
+    remap keeps every surviving owner's path, so the base map's actions match that hull's hits as they match the
+    disc's -- a hidden prop's owners are gone and give no hit, and a placed piece's owner (`forge/piece_<i>`) is under
+    no map action's path.
+  - *Checked on the disc* (2026-12-04, `simMapFromBytes` over all 34 `RUN/*.ZDB`, one-off scripts not kept): 197 doors
+    on 17 maps; not one of their polygons lacks the side bit or has bit 18 or bit 19 set, so the query's admission
+    changes nothing on a door's own polygons, only on what stands in front of one; 35 doors have a looked-through
+    polygon (GLASS, INVISIBLE_DI: Frostfire's three, Desert Glory's `cdoor1`, and campaign doors on M53, M61, M63, M81),
+    each of which can be an action record. Of the 441 actions (doors among them) none has a VOLUMETRIC polygon on its
+    node or under its path, and no door has one: no action record changes by an action's own VOLUMETRIC face. What
+    the scan does NOT exclude: a VOLUMETRIC face that used to stand first in a non-action model now dropped, so that
+    model's later opaque face -- newly exposed -- becomes a kept hit in front of an action behind it and takes the
+    pick; the scan did not look for that (MP72's `planter1`, the only model mixing VOLUMETRIC with admitted others,
+    is the candidate; no action was checked behind it).
+    48 hull owners have an admitted VOLUMETRIC polygon; 12 of them (MP72's `planter1`, above: six placements x two
+    owners) mix it with admitted others.
+  - *An open difference in two callers (LATER 2051; outside this work).* The action prompt's own pick
+    (`actionPage.ts:131`, `actionRayDetail`) and the match's (`matchActions.ts:532`, `actionRayPick`) hand the ray a `materialOf`
+    that reads material byte 0 as UNKNOWN (`surfaceMaterial(n, '')`), while the door pick (`./doors` `pickDoor`) reads it as the map's default
+    soil, as the original's keep test does (`FUN_002dc1d0` looks byte 0 up as `DefaultMaterial`, called at
+    D:L464139). On a map whose default soil is looked through (or VOLUMETRIC), a byte-0 polygon is kept by those two
+    callers and not by the door pick, so the action and door prompts can disagree; the disc not checked. Filed as
+    LATER 2051.
 - **Button** (`WalkMode.setActionFilter`, `./doorPage`): a door picked takes the press before the traversal does, as
   the game's branch does.
 - **Draw** (`WorldView.moveNode`): every prop placement at or under the door's node path is drawn at the node's
@@ -748,6 +847,42 @@ into the static hull the grid files once and the mover caches per cell. So the p
     original on Sandstorm, X held over 0.3 s at each door from both sides (an H337-style ask; the owner's row). Under
     either reading Requiem's doors, with no markers, are never kicked. Until it is settled the port keeps 362b's kick
     with the side allowed (`KICK_SIDE_PLACEHOLDER`), the observed behaviour, and names the conflict (parity clause 7).
+  - *The kick's side, settled* (H345 / LATER 362c, v0.4.34, 2026-11-28; reading, pending review, beside a capture that
+    agrees). **The original kicks, by the side rule above.** The "never" was the export's: it lost the jump table where
+    the mission fixup binds a marker to its action (D4:L158069, D4:L158378; r0001 D:L149776, D:L150084), the binder the
+    port already carries for the hostage (`MARKER_BIND_READING`, research 428 s4). r0004 `FUN_005f3cb0`
+    (D4:L542792-542819; r0001 `FUN_005ec4e0` above) answers 1 only for a two-animation door, a press at least 0.5, a
+    player presser, the first marker bound to the action of type 1 with +8 bit 0x10 clear and state 0, and the octant
+    from the presser's AI cell (body +0xe8) to the marker's cell (`FUN_00518da0`, r0001 `FUN_00518ae0`) scored above 0
+    against the marker's direction (`FUN_00519340`, r0001 `FUN_00519080`): within one octant, no wrap. The side is the
+    presser's place, not its facing. The capture DOOR-KICK-SIDE-r0004 (one console, r0004, a PC run; Sandstorm MP73;
+    measured) agrees on every cited round: door_ft7 (marker 0:112:129, direction 2) kicked from its west side shut on a
+    hard press 3/3 and from four oblique points 4/4, opened from the east 3/3 and from two oblique points, opened on a
+    light press 6/6, and gave no kick open; door_ft1 (direction 2) kicked from the west 2/2; door_ft6 (direction 6)
+    kicked from the east 2/2 and opened from the west; door_ft3 (direction 0) opened from both sides (from the south
+    the octant is 2: score 0, not above it). Its R7 read the marker word's bit 20 set while the door is open
+    (0x00800072 -> 0x00900072; the four doors alike): r0004 `FUN_002b71d0` (D4:L166230-166246) REPLACES the marker's
+    state bits with the valve's `& 7` (the review's F2, 2026-11-28; `KICK_MARKER_GATE.valve`; `KICK_MARKER_STATE_READING`,
+    which ORed bit 20 into the disc's bits, retired). The presser's cell is the body's +0xe8, the last located cell
+    `CAiMap::IsTraversable` (r0004 `FUN_0052c910`, r0001 `FUN_0052a090` D:L394982-395013) accepts, written by
+    `CZSealBody::UpdateAiMapLoc` (r0004 `FUN_005be100` D4:L512716-512763; r0001 `FUN_005b7ba0` D:L471278-471318) -- not
+    the cell the feet fall in, which differs on a blocked cell (the review's F3: `kickPresserCell`, the room's
+    `Player.kickCell` once a tick, the page's once a frame; `KICK_PRESSER_CELL_READING`). Not built: the AI presser's
+    path (D4:L544911-544914): no AI presser kicks in the port's rooms -- a following hostage's use picks 0 without asking
+    (`HOSTAGE_DOOR_ACTION_READING`), a rule's door call runs the first animation, and the room's bots send their `door`
+    event with no press (match `bots/matchBots.ts`), the open. **Built** (`doors.ts` `doorPick`,
+    `kickOctant`, `kickScore`; the marker on `DoorSpec.marker` bound in `readDoors` through `doorMarkers.ts`, the
+    hostage's binder lifted from `match/src/hostageDoors.ts`, which re-exports it), the page's pick (`doorPage.ts`) and
+    the room's (`room.ts` `useDoor`) the same call on the presser's feet and the door's valve. Held by
+    `doorKickSide.test.ts` (the rule on the capture's cells), `doorKickSide.devdisc.test.ts` (MP73's markers as the
+    capture read them, thirteen of its rounds from the presser's (x, z); MP82's nine bound doors; MP83's and MP71's
+    doors never kick) and `roomDoorKick.test.ts`. Only Sandstorm's six bound doors and Guidance's nine can kick.
+    Open: door_ft1's east side has no capture round (the rule predicts the open). *The pressure, settled* (the review's
+    F1, 2026-11-28; a Python re-implementation over the capture's 57 trials agrees): the pick reads +0x120 after ONE
+    FALLING STEP on the release frame, as the port's `chaseActionPress` steps it; 0.507 and 0.522 (A-macro51,
+    A-hold-07) were the rig's release-row words, before that step, and the capture brackets the threshold at
+    0.4960-0.5187, consistent with `KICK_PRESS` 0.5. The tests' 0.9908 and 0.3442 are release-row words too, not the
+    pressure the pick read.
   - *The kick's clips* (LATER 362d's reading, 2026-10-27; `motion.rdr` in `READERC.ZAR` through `readMotionTable`, the keys
     through `parseMotionZar` on `RUN/MOTION_P.ZAR`; reading, pending review): both are on the disc.
     `seal_kickopendoor`: playback 1.7 s, 22 keys, `NoInterrupt` 0.38, no `NoFire`, a `seal_thud` callback at 0.32 s;
@@ -814,11 +949,14 @@ the chunk would ride the prop's moves. None is known: MP72 has no switched world
 
 | name | value | the game |
 |---|---|---|
-| `PICK_TIE_READING` (`doors.ts` `pickDoor`) | 0.05 unit along the view | a leaf flush with its frame's wall meets the view where the wall's edge does (Frostfire's `wdoor_2` and `warehouse/wintdi`, both at 20.0 along), so a hit within this of the first goes to the door; the reticle pick's own tie rule (`FUN_005aa240`) is not traced |
+| `ACTION_RAY_LIST_ORDER_READING` (`equipment.ts` `actionRayDetail`, read by `doors.ts` `pickDoor`, the action prompt and C4's opaque record; LATER 2002, 2026-12-04; reading, pending review) | `'segmentHits'` | the order `FUN_005aa6e0` walks the eye query's list in (D:L464129-464199; r0004 `FUN_005b0370` D4:L505208-505258), the order `FUN_002d4780`'s node walk meets the models: unread. It decides only exact ties -- an action met before an equal kept hit is the action record, one met after is refused (D:L464165-464169, D:L464186-464193; D4:L505228-505232, D4:L505250-505257), and of two equal kept hits the first is the record. The port walks `segmentHits`' order (nearest first, a tie in the grid's cell and atom visit order, each owner at its nearest admitted front face). Settled by reading `FUN_002d4780`'s walk, or by the capture section 4 (a) names (Frostfire's `wdoor_2` edge with `warehouse/wintdi`, r0004, PC 1's rig) | open |
+| ~~`PICK_TIE_READING`~~ (`doors.ts` `pickDoor`; RETIRED 2026-12-04, LATER 2002's second review: `pickDoor` takes the action ray's record on `FUN_002d2890`'s list, section 4) | was 0.05 unit along the view | was: a kept door hit within 0.05 of the ordinary record went to the door. The original has no allowance: a strictly nearer kept hit replaces the record (D:L464165-464166; D4:L505228-505229), and a tie goes to the earlier in the list. The case it stood for, Frostfire's `wdoor_2` beside `warehouse/wintdi`, is an exact tie on a shared edge (both at 20.0), list-order dependent and unread (section 4, (a)) | retired |
 | `NODE_OFF_MARKS_READING` (`world.ts`; LATER 277, 2026-10-24) | `'removed'` | a node switched off (`setNodeActive`) recycles the marks and scorches filed on it, both pools' room freed. The original can free a node's decals (`FUN_003b36f0` D:L306328-306347, both kinds together; `FUN_00313620` D:L213798-213827 for a node and its children; callers the round's clears and `FUN_00315e70`), but the switch (`FUN_00263aa0` D:L111355-111369) calls vtable `+0x38`, which writes only the node's `+0x5c` bit 0 (research 183 §19, `FUN_001ec450` / `FUN_00312a70` from the disassembly; OBF-22, 2026-10-30): the switch frees no decal, and whether an inactive node's list is drawn is unread -- if not, the port departs only in the pool's room and a node switched back on mid-round (LATER 589). Settles: the decal list's draw site (whether it runs for an inactive node), or a capture of a node switched off and on in one round; reading, pending review |
 | `DOOR_PREDICT_ADAPTATION` (`doors.ts` `DoorSet.predict` / `applyWire`, `doorPage.ts` `action`; P7, 2026-11-02; a network adaptation, reading, pending review) | `'predicted'` | no original value: the original runs a use on the pressing console (`FUN_002b44e0` from `FUN_00592d50`'s 0x2000 branch, §1; logged by `FUN_002bb5b0`), the port's room is the authority a round trip away. The page runs its own press at once -- the valve, the sound, the leaf drawn and its polygons in the page's hull -- in the room's order (the use between the press's command and the next; the door's step after the walker's tick, `main.ts`'s frame as `Room.step`; the presser not moved, `DOOR_MOVE_ORDER_READING`), so the page's leaf stands where the room's stands one up-link delay later (DOOR-PIN's 1.5 u disagreement in a swing was the round trip; `doorPage.test.ts` against `LoopbackMatch`'s `delayMs`, `LOOPBACK_DELAY_ADAPTATION`). The snapshot settles it: a swing begun there, or its valve changed at rest, is this run (never run again, the room's `doorUse` pick taken as this run's); a snapshot acking a command past the press's (`NetClient.acked`) with the door at rest on its old valve is a refusal, run back at once and silently (the valves the run set and the leaf's rotation as before); so is one with no own body (the review's F1: a dead seat's snapshot carries none, and `Room.useDoor` refuses a dead presser); a swing the room told (`doorUse`) with another pick than this press's is another's press, so this one is run back and that swing followed with its pick (the review's F2: an open and a kick turn a leaf different ways). The "one ordered socket" the ack rule rests on (the `door` event after its command, before the next) holds for the real transport; `NetClient`'s `simulate` injector (`?lag=` with jitter, a development instrument) can let a command overtake the event, so one snap-back is possible there (the review's F3). Costs: a refused press was heard opening; a second press while the first waits for the room is sent unpredicted. Not predicted: the presser's clip (the room's `motion`, actor `'wire'`), until the room echoes the presser's own push. Retired as a gap by P7: §6's "the client does not predict its own door" |
 | `LOOPBACK_DELAY_ADAPTATION` (`loopback.ts` `LoopbackOptions.delayMs`; P7 374b309bec, taken by DOOR-RESET 6bf6340cf6, 2026-11-02; a browser/network adaptation with no original) | `'delayMs'` | no original value: the test room's loopback match holds each up-link and down-link message `delayMs` so a page and its room disagree by a round trip as an online pair does; `doorRoundReset.test.ts` uses it to show the page's doors reset with the room's after a round start (HOTFIX DOOR-RESET). A test instrument: it adds nothing to the game's own behaviour. |
 | ~~`DOOR_MOVE_ORDER_READING`~~ (`doors.ts`; 2026-10-23; RETIRED 2026-11-19, LATER 1206, research 428 s8.4-s8.5: read and built for an AI presser -- the MOVE blocks for `CSealCtrlAi` only (a hostage; bots: LATER 1243), its point 18 u from the node's matrix applied to `pos`, not the node's origin, toward the presser's feet; a player's never blocks; the cells below as they were) | `'not run'` | the door program's `ai::MOVE` writes a goal 18 units from the door's node, facing it, on the presser's navigation object (`FUN_0056daa0` / `FUN_0056d920` on actor `+0xc0`, D:L488972-488977; §2), and blocks the sequence while that object walks when it answers (D:L488983-488989, D:L488702-488714); whether a pad-controlled SEAL's walk reads that goal, or only an AI controller does, is not read, so the port moves no body and takes no time for it. Settles it: a capture of the original's SEAL pressed at a door from off its axis |
 | `KICK_DOOR_TYPE_READING` (`doors.ts`; LATER 362, 2026-10-27; reading, pending review) | 284 | the anim type every kick program's `ai::ANIMATE` pushes, `Kick open door` (-> `seal_kickopendoor`; the pistol's pair `seal_p_kickopendoor`): past the ELF's 137 static names (0x661060) the types are `animset.rdr`'s `type_name`s numbered from 137 in first appearance, which puts it at exactly 284 (`Pistol kick open door` 285) -- the data's consistency, not the registration in `FUN_005e3ff0` (D:L495984), which settles it (section 6) |
-| `KICK_SIDE_PLACEHOLDER` (`doors.ts` `doorPick`; LATER 362, 2026-10-27) | `'allow'` | `FUN_005ec4e0` kicks only from within an octant of the door's navigation record's direction (the graph at 0x66a1b0, `FUN_0052daa0` D:L397139, kind 1; `FUN_00518ae0` D:L386202, `FUN_00519080` D:L386449 > 0); LATER 362c's reading (section 6): the door's record is an `AIMAPS` marker the load binds to no door (every id 0xffff, D:L395962), so by the decompilation the lookup never matches and the original never kicks -- against the playtester's kicks; the kick is allowed from any side meanwhile, the observed behaviour (parity clause 7), until a capture of the original on Sandstorm settles it |
+| ~~`KICK_SIDE_PLACEHOLDER`~~ (`doors.ts` `doorPick`; LATER 362, 2026-10-27; RETIRED 2026-11-28, H345 / LATER 362c: the side rule read in r0004 and matched by the capture DOOR-KICK-SIDE-r0004, section 6 "The kick's side, settled") | `'allow'` | was: a kick from any side, in any state, on a door no marker binds | retired |
+| ~~`KICK_MARKER_STATE_READING`~~ (`doors.ts` `doorPick`; H345, 2026-11-28; RETIRED 2026-11-28, the review's F2: its writer read, r0004 `FUN_002b71d0` D4:L166230-166246, replaces the marker's state bits with the valve's `& 7` -- `KICK_MARKER_GATE.valve`) | `'bit 20 of the marker word set while the door valve is non-zero'` | was: the state taken as the disc's bits with bit 20 ORed in on a valve not 0 | retired |
+| `KICK_PRESSER_CELL_READING` (`doors.ts` `kickPresserCell`, `doorPick`; match `room.ts` `Player.kickCell`; `doorPage.ts`; H345, 2026-11-28, re-read by the review's F3; reading, pending review) | `'the last traversable located cell, updated once a room tick'` | the presser's AI cell is the body's +0xe8: the last cell located under it (`locateAiCell`, `FUN_0052dc70`) that `CAiMap::IsTraversable` (r0004 `FUN_0052c910`, r0001 `FUN_0052a090` D:L394982-395013) accepts, written by `CZSealBody::UpdateAiMapLoc` (r0004 `FUN_005be100` D4:L512716-512763; r0001 `FUN_005b7ba0` D:L471278-471318) when its x or z changed; a failed locate or a blocked cell holds it. Not carried: the original runs it every body frame, the room once a tick after the tick's commands and the page once a frame; its forced rewrite on +0x1061 bit 6 (D:L471309). The page lent no AI maps (the forge, the Xbox prototype) takes the feet's cell on the marker grid, a labelled stand-in | a capture of a press made the frame the presser steps off a blocked cell |
 | `DOOR_CALL_READING` (`doors.ts` `DoorHooks.call`, `worldState.ts` `WorldState.doorCall`, `room.ts` the `DoorSet`'s hooks; DF-4, 2026-11-08; reading, its review PASS WITH FINDINGS, high, `agent-mail/evidence/dg-fishhook-readiness-2026-11-08/REVIEW-DF-4-1.md`) | `'mapSetOnWorld'` | a door program's `CALL_ANIMATION` (command 45) is the one handler every animation's call takes: `FUN_0025bc20` D:L106909 registers `FUN_0025d5c0` in the one command table (0x414bb0, its 45th registration); the handler names the callee in the running animation's names (`FUN_0026e650`, D:L107575) and, with no context flag (MP6's two calls carry flags 0: `singleDoor_right` Seq_Data +404 / +724, bytes 4-5 read off the MP6 fixture's `MZANIM.ZAR`), starts it with no context (`FUN_002734b0(anim, 0)`, D:L107763-107765) -- nothing in it is the door's: the port's `doorCall` hands the callee no caller, no context valve and no root (the DF-4 review's F1). The open's call names index 7 (`okforhostages`), the close's index 9 (`not_okforhostages`); they are the only door CALLs on the disc (the DF-4 review). The door's program is an animation of the map set started with the node and the valve as its context (`FUN_002b44e0` -> `FUN_00272bb0`, section 2). The port's door host hands the call to its `call` hook; the room runs it on its world (`WorldState.doorCall`, the same `callAnimation` path a scene program's call takes), the flags on the `EnvWire`; the page's world follows the wire (its own `DoorPage` lends no hook: a page in a match takes the state from the room). MP6's `okforhostages` / `not_okforhostages` swap the jail bars (research 175 section 5.1, 239 section 1.2; retires `BARS_SWAP_PLACEHOLDER`). Opening state: both bar sets active -- the initialisation makes a bit-31 reference's node inactive and saves a bit-28 one's state (`FUN_0026b5e0` D:L115740-115750), and neither reference carries bit 31, both bit 28; `cdoor1`'s autostart, flags 0x21, sets only its valve. The round's reset gives both back (`FUN_002ac0e0` D:L151976, `FUN_0026b430`). Not traced: the original's network path for the called animation (each console running the door's program from the logged use, `FUN_002bb5b0`); settles: a capture of the jail bars on two consoles (the pick through the bars after the open, H131's C2) |

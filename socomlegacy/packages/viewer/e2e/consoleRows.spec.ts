@@ -8,9 +8,11 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
  * (`footer#legend`), which took its click. For each row, on the live page (`/`, its five Options categories; no disc,
  * no server: the categories need neither):
  *
- * 1. the row is brought into view as a mouse user brings it, by the wheel over its own scroller (the list above the
- *    phone rule, `shared/ds/components.css` part J; the stage at it, part G), until it lies inside that scroller and
- *    above the legend;
+ * 1. the row is brought into view by a native scroll of its own scroller (the list above the phone rule,
+ *    `shared/ds/components.css` part J; the stage at it, part G) -- a scrollbar drag or a finger -- until it lies inside
+ *    that scroller and above the legend. Was: by the wheel over the scroller; since the owner's ask of 2026-12-08 the
+ *    wheel on Home's main menu steps the vertical row's focus (`src/console/input.ts`; Down stops before the community
+ *    links, so it cannot bring every row) and is no scroll there;
  * 2. `elementFromPoint` at its centre is the row or inside it -- never `#legend`, nor anything else;
  * 3. the pointer over it focuses it (the console's hover, `src/console/input.ts`), and a click lands on it (the
  *    page's click handler sees its target inside the row) and opens it: an Options row opens the Options screen on its
@@ -107,14 +109,21 @@ const fitOf = (row: Locator): Promise<Fit> => row.evaluate((el): Fit => {
   return { top: r.top, bottom: r.bottom, boxTop, limit, x: b.left + b.width / 2, y: (boxTop + limit) / 2, scrolls: s !== null };
 });
 
-/** The wheel over the row's scroller until the row lies inside it and above the legend; the last measure. */
-async function wheelIntoView(page: Page, row: Locator): Promise<Fit> {
+/**
+ * A native scroll of the row's scroller (a scrollbar drag, a finger) until the row lies inside it and above the legend; the
+ * last measure. Was `wheelIntoView`, by the wheel: on Home's main menu the wheel steps the focus since 2026-12-08.
+ */
+async function scrollIntoViewOf(page: Page, row: Locator): Promise<Fit> {
   let f = await fitOf(row);
   for (let k = 0; k < 40; k++) {
     if (f.top >= f.boxTop - 0.5 && f.bottom <= f.limit + 0.5) return f;
-    if (!f.scrolls) return f;                                             // nothing to wheel: the row stays where it is
-    await page.mouse.move(f.x, f.y);
-    await page.mouse.wheel(0, f.bottom > f.limit ? Math.ceil(f.bottom - f.limit) + 8 : -(Math.ceil(f.boxTop - f.top) + 8));
+    if (!f.scrolls) return f;                                             // nothing to scroll: the row stays where it is
+    const by = f.bottom > f.limit ? Math.ceil(f.bottom - f.limit) + 8 : -(Math.ceil(f.boxTop - f.top) + 8);
+    await row.evaluate((el, dy) => {
+      let s: HTMLElement | null = el.parentElement;
+      while (s && !(/(auto|scroll)/.test(getComputedStyle(s).overflowY) && s.scrollHeight > s.clientHeight)) s = s.parentElement;
+      s?.scrollBy({ top: dy, behavior: 'instant' });
+    }, by);
     await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
     f = await fitOf(row);
   }
@@ -122,9 +131,12 @@ async function wheelIntoView(page: Page, row: Locator): Promise<Fit> {
 }
 
 for (const [w, h] of VIEWPORTS) {
-  test(`at ${w}x${h} every Home category's every row is the pointer's: in view by the wheel, hit at its centre, clicked open`, async ({ page }) => {
+  test(`at ${w}x${h} every Home category's every row is the pointer's: in view by a scroll, hit at its centre, clicked open`, async ({ page }) => {
     await page.addInitScript(() => {
-      window.__cxClicks = [];
+      // R774 (3): the click log survives a same-tab navigation (Online's Leaderboard row opens the leaderboard in THIS tab,
+      // LATER 2047, merged at 8fa60dd806): kept in sessionStorage and read back at each page start, so the click's target is
+      // still asserted after the row has left the launcher.
+      window.__cxClicks = JSON.parse(sessionStorage.getItem('cxClicks') ?? '[]') as string[];
       // LATER 1157: a row's new tab (Experiments' Forge and Test room, `window.open(url, '_blank', 'noopener')`) is
       // recorded, never made. Made, even answered with an empty page (RC1-CONSOLE-POPUP, below: was), a same-site tab's
       // page start and teardown share the launcher's renderer in a headless SwiftShader run and stalled its main thread
@@ -140,6 +152,7 @@ for (const [w, h] of VIEWPORTS) {
       document.addEventListener('click', (e) => {
         const row = (e.target as Element | null)?.closest?.('.cx-item');
         window.__cxClicks!.push(row?.getAttribute('data-fk') ?? `(${(e.target as Element | null)?.tagName ?? 'none'})`);
+        sessionStorage.setItem('cxClicks', JSON.stringify(window.__cxClicks));
       }, true);
     });
     await page.context().route('https://discord.gg/**', (r) => r.fulfill({ status: 204, body: '' }));   // LATER 291: never Discord
@@ -181,8 +194,8 @@ for (const [w, h] of VIEWPORTS) {
         await page.evaluate(() => { for (const a of document.getAnimations()) { try { a.finish(); } catch { /* unending */ } } });
         await page.mouse.click(2, 2);                                      // the pointer's mode again (the key made it the pad's)
         await expect(page.locator('html')).toHaveAttribute('data-input', 'pointer');
-        // 1. the wheel brings it into view, above the legend
-        const f = await wheelIntoView(page, row);
+        // 1. a native scroll brings it into view, above the legend
+        const f = await scrollIntoViewOf(page, row);
         expect(f.top, `${where} (${title}): its top inside its scroller`).toBeGreaterThanOrEqual(f.boxTop - 0.5);
         expect(f.bottom, `${where} (${title}): its bottom inside its scroller and above the legend`).toBeLessThanOrEqual(f.limit + 0.5);
         // 2. the point at its centre is the row's
@@ -199,10 +212,20 @@ for (const [w, h] of VIEWPORTS) {
         // the focused row (LR.R22), so the hover there moves no focus (the mockup's rows take none) and the click focuses
         // and opens the row. LR-28 (the box's matrix-7 probe13): on the phones too (the hover's move drew the rows under
         // the pointer, the first click opened another row). Was: focused by the hover on the phone (LR-24), at every size before.
-        await page.evaluate(() => { window.__cxClicks = []; });
+        await page.evaluate(() => { window.__cxClicks = []; sessionStorage.removeItem('cxClicks'); });
         await row.click();
         last = `${where} (${title})`;
+        // R774 (3): Online's Leaderboard row opens the leaderboard in this tab (LATER 2047): the click is asserted on the page it
+        // opened (the log kept across), the address checked, and the launcher loaded again for the next row.
+        const leaves = label === 'Online' && title === 'Leaderboard';
+        if (leaves) await page.waitForURL(/\/leaderboard/, { timeout: 15_000 });
         expect(await page.evaluate(() => window.__cxClicks), `${where} (${title}): the click's target`).toContain(fk);
+        if (leaves) {
+          expect(new URL(page.url()).pathname, `${where}: the leaderboard in this tab`).toMatch(/\/leaderboard\/?$/);
+          await open(page, w, h);
+          rows++;
+          continue;
+        }
         if (label === 'Settings' && title === 'Theme') {
           // LR-13 (LR.R16 (2)): Settings' third item is a drop-up over the item, not a screen: its listbox of the seven themes; Escape closes it.
           const list = page.locator('#stage .cx-dropup[role="listbox"]');
@@ -210,7 +233,7 @@ for (const [w, h] of VIEWPORTS) {
           await expect(list.locator('[role="option"]'), `${where}: the seven themes`).toHaveCount(7);
           await page.keyboard.press('Escape');
           await expect(list, `${where}: Escape closes the drop-up`).toHaveCount(0);
-        } else if (label === 'Settings') await expect(page.locator('#stage h1.cx-title'), `${where}: its Settings screen`).toHaveText(title === 'Game' ? 'Display' : title === 'Launcher' ? 'Controller' : title);
+        } else if (label === 'Settings') await expect(page.locator('#stage h1.cx-title'), `${where}: its Settings screen`).toHaveText(title);   // LUI-2 (LUI.R7): each Settings item opens the tab of its name
         // The LR-36 fold (LR.R30): the page has no disc here, so Play's click opens the launch check on its disc row (was: the
         // disc's chooser, intercepted above and unseen).
         else if (label === 'Experiments' && /^(Forge|Test room)$/.test(title)) {

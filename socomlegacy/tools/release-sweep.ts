@@ -21,6 +21,13 @@
  *
  *   npx vite --config packages/viewer/vite.config.ts --port 5208   # another shell
  *   npx tsx tools/release-sweep.ts [url] [--maps MP2,MP6] [--looks modern,ps2] [--backends webgpu,webgl2] [--channel chrome] [--out <dir>]
+ *     [--angle d3d11|swiftshader|vulkan|gl] [--nvg-shot]
+ *
+ * `--angle` (a test-host adaptation): the ANGLE backend the browser is asked for, `d3d11` by default as before; a Linux box
+ * with no GPU asks `swiftshader` (with `--use-gl=angle --enable-unsafe-swiftshader`, `packages/viewer/e2e/renderer.ts`'s).
+ * `--nvg-shot` (R376's evidence, a test instrument): on a night map, `04-nvg.png` at the zoom's second step -- the night
+ * vision (third -> first -> the night vision -> the scope); `04-first` is first person and `04-scope` the scope, neither
+ * the goggles. A map whose second step is not the night vision takes no shot and a finding says so.
  *
  * Output: `socomlegacy/test-fixtures/screens/release-sweep/` (git-ignored): `sweep.json` and a folder of PNGs a run.
  */
@@ -51,6 +58,11 @@ const BACKENDS = (opt('--backends') ?? 'webgpu,webgl2').split(',') as ('webgpu' 
  * device (`dxil.dll` Windows Error 87), so three falls back to WebGL2 there -- every earlier playtest drew with WebGL2.
  */
 const CHANNEL = opt('--channel') ?? 'chrome';
+/** The ANGLE backend asked for (`--angle`): d3d11 by default, the playtests' flags; `swiftshader` a GPU-less Linux box's. */
+const ANGLE = opt('--angle') ?? 'd3d11';
+const ANGLE_ARGS = ANGLE === 'swiftshader' ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [`--use-angle=${ANGLE}`];
+/** R376's evidence (`--nvg-shot`): the night vision's frame, `04-nvg`, at the zoom's second step on a night map. */
+const NVG_SHOT = args.includes('--nvg-shot');
 const EYE = 15.4, INIT_PITCH = -9.167;
 const axis = (byte: number): number => (byte - 127.5) / 127.5;
 
@@ -274,6 +286,10 @@ async function sweep(browser: Browser, map: string, name: string, look: 'modern'
       await s.press(b); await p.waitForTimeout(600);
       zoomSteps.push(await p.evaluate(() => { const z = window.__viewer.zoom(); return `${z.state}:${z.view}:${z.magnification.toFixed(2)}:${window.__viewer.stats().view.kind}`; }));
       if (zoomSteps.length === 1) await s.shot('04-first');
+      if (zoomSteps.length === 2 && NVG_SHOT) {    // R376: the night vision's frame, where the second step is it
+        if (zoomSteps[1]!.includes(':nightvision:')) await s.shot('04-nvg');
+        else f.push(`--nvg-shot: the zoom's second step is not the night vision (${zoomSteps[1]}); no 04-nvg`);
+      }
       if (zoomSteps.length === 3) {                // third -> first -> the scope (night: -> the night vision -> the scope)
         await s.shot('04-scope');
         // The scope's mask on a 16:9 frame: the share of near-black in the outer 8 % columns each side (1 = masked).
@@ -391,7 +407,7 @@ const runs: Run[] = [];
 mkdirSync(OUT, { recursive: true });
 for (const backend of BACKENDS) {
   // A new browser a backend: the flags are the playtest's (the host's GPU through ANGLE on D3D11; WebGPU on by default).
-  const browser = await chromium.launch({ ...(CHANNEL === 'headless-shell' ? {} : { channel: CHANNEL }), args: ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
+  const browser = await chromium.launch({ ...(CHANNEL === 'headless-shell' ? {} : { channel: CHANNEL }), args: [...ANGLE_ARGS, '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
   try {
     for (const map of MAPS) for (const look of LOOKS) {
       const r = await sweep(browser, map, names.get(map) ?? map, look, backend);

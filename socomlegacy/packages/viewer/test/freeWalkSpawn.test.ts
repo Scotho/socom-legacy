@@ -41,4 +41,10 @@ describe('freeWalkSpawn: where the free walk stands the player on a map', () => 
     const feet: [number, number, number] = [1, 2, 3];
     expect(freeWalkSpawn(feet, yard, true)).toBe(feet);
   });
+  it("TESTROOM-SIDE (an adaptation): a Terrorist's free walk stands at the first side-1 on-floor slot, found the same way", () => {
+    expect(freeWalkSpawn(null, yard, true, 'terrorist')).toEqual([90, 0, 60]);
+    expect(freeWalkSpawn(null, yard, true, 'seal')).toEqual([-90, 0, 60]);
+    expect(freeWalkSpawn(null, [slot(1, 0, [1, 2, 3], false), slot(0, 0, [-90, 0, 60])], true, 'terrorist')).toEqual([-90, 0, 60]);
+    expect(freeWalkSpawn([5, 6, 7], yard, true, 'terrorist')).toEqual([5, 6, 7]);
+  });
 });

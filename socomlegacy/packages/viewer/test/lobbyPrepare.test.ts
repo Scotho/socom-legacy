@@ -242,7 +242,8 @@ describe('IP3 lobby prepare on the session: the game lobby\'s mission, checked i
 describe('IP3 lobby prepare: the page\'s wiring (by its source) and the slot\'s release', () => {
   it('the page\'s ports are guarded, never reject, and release only a loader already made', () => {
     const fe = src('frontEnd.ts');
-    expect(fe).toMatch(/lobbyPrepare: \(mission\) => \{ if \(!lobbyPrepareAllowed\(\)\) return;/);
+    expect(fe).toMatch(/lobbyPrepare: \(mission, variant\) => \{ if \(!lobbyPrepareAllowed\(\)\) return;/);
+    expect(fe).toMatch(/l\.prepare\(mission, variant \?\? undefined\)/);   // LATER 1614: a Day game prepares its Day match
     expect(fe).toMatch(/lobbyRelease: \(\) => \{/);
     expect(fe).toMatch(/matchLoading\?\.held\(\)/);
     expect(fe).toMatch(/this\.lobbyPrepare\.frame\(this\.gameLobby\.commands\.missionName\(\), /);
@@ -259,7 +260,8 @@ describe('IP3 lobby prepare: the page\'s wiring (by its source) and the slot\'s 
     // The prepare is the mount's own stage 1: its stage-1 inputs from the page, as the hand-off's mount is given them.
     expect(fe).toMatch(/audio: \(\) => matchSound\.audio\(\), side: \(\) => session_\?\.gameLobby\.socket\?\.link\(\)\?\.team \?\? null,/);
     expect(fe).toMatch(/lobbySide: \(\) => \{ void matchLoading\?\.held\(\)\?\.then\(\(l\) => \{ l\.reseat\(\); \}, \(\) => undefined\); \},/);
-    expect(fe).toMatch(/this\.lobbyPrepare\.frame\([^\n]*this\.gameLobby\.socket\?\.link\(\)\?\.team \?\? ''\);/);
+    // LATER 1614: and the game's variant, the welcome's (`GameSocketHost.variant`)
+    expect(fe).toMatch(/this\.lobbyPrepare\.frame\([^\n]*this\.gameLobby\.socket\?\.link\(\)\?\.team \?\? '', this\.gameLobby\.socket\?\.variant\(\) \?\? null\);/);
   });
 
   it('the slot\'s held loader: none before the first get, the same promise after, none after its release', async () => {
@@ -272,5 +274,37 @@ describe('IP3 lobby prepare: the page\'s wiring (by its source) and the slot\'s 
     expect(slot.held()).toBeNull();
     await flush();
     expect(made[0]!.disposed).toBe(1);
+  });
+});
+
+/**
+ * LATER 1614 (a browser adaptation, load time only): a Day game's lobby prepares the DAY match -- the trigger keys on the
+ * mission AND the game's variant (the welcome's, `GameSocketHost.variant`), hands the variant to `lobbyPrepare`, and a
+ * variant change on the same mission releases and prepares again; so the hand-off's own Day load finds its prepared job
+ * (`../src/matchMount` `jobOf`) instead of decoding the Day world a second time.
+ */
+describe('LATER 1614: the trigger keys on the mission and the game\'s variant', () => {
+  function vports() {
+    const calls: string[] = [];
+    return {
+      calls,
+      p: {
+        lobbyPrepare: (m: string, v?: string | null) => { calls.push(`prepare ${m}${v ? ` ${v}` : ''}`); },
+        lobbyRelease: () => { calls.push('release'); },
+        lobbySide: () => { calls.push('side'); },
+      },
+    };
+  }
+  it('a Day game prepares its Day match once; losing the variant releases and prepares the plain map; a side change re-seats only', () => {
+    const f = vports();
+    const t = new LobbyPrepareTrigger(() => f.p);
+    t.frame('mp5', false, 'seal', 'day'); t.frame('mp5', false, 'seal', 'day');
+    expect(f.calls).toEqual(['prepare mp5 day']);
+    t.frame('mp5', false, 'terrorist', 'day');
+    expect(f.calls).toEqual(['prepare mp5 day', 'side']);
+    t.frame('mp5', false, 'terrorist', null);
+    expect(f.calls).toEqual(['prepare mp5 day', 'side', 'release', 'prepare mp5']);
+    t.frame('mp5', false, 'terrorist');                                     // no variant given: the plain map, as before
+    expect(f.calls).toEqual(['prepare mp5 day', 'side', 'release', 'prepare mp5']);
   });
 });

@@ -202,6 +202,10 @@ Run 2026-11-16 over every `RUN/*.ZDB` on the disc (34 maps), the scene graph's `
   instanced draw now (MP2 628 -> 589, MP73 1315 -> 1299, M81 1376 -> 1321); over it only by the named residue -- the
   ramped parts where no `lod.rdr` named them (MP9 +170, MP64 +112, MP10 +29, MP6 +13, M82 +1) and the banded world-model
   nodes drawn apart (MP62 +44, MP6 +17, MP7 +8, M82 +5, MP11 +3, MP5 +2).
+  Since the LIBRARY-MODEL-JOIN (2026-11-29, research 436 section 4; reading, pending review) fourteen maps draw above those
+  figures by the join's library models, each placed once (`lodDrawsDisc.test.ts`, `JOIN`): M51 +40, M53 +87, M61 +237,
+  M63 +45, M71 +318, M72 +9, M82 +66, M83 +31, MP10 +40, MP11 +40, MP52 +222, MP53 +63, MP72 +24, MP82 +40. The base
+  stays the 4853eae49f measure; the join is added to the bound beside the residue.
 - The picture: an in-band instance is drawn by the base's own instanced draw (one alpha key for the draw,
   `ALPHA_INSTANCED_KEY_ADAPTATION`; lit by its first placement's rotation, as every instanced prop part is), so an unramped
   banded part that was instanced at the base looks as it did there wherever it is in its band, and is gone where it is
@@ -241,6 +245,61 @@ Run 2026-11-16 over every `RUN/*.ZDB` on the disc (34 maps), the scene graph's `
   the test now counts the six facade nodes (`facade !== 0`) and asserts `chump_house` apart: not listed, placed or
   hidden by the page or the composed lobby map, as the facades.
 
+## 4b. The held weapon (R610 / R612, 2026-12-04; simulation track)
+
+The weapon path drew every visual of every node not named `_low` (`scene/src/weapon.ts` `decodeWeapon`), so a weapon
+with two bands drew both copies at every range: WEAP_GEO's jackhammer carries a near copy (visuals 0 + 1, band 1, 0-60 u)
+and a far copy (visuals 2 + 3, band 2, 60-800 u), and nine more nodes in six models carry two bands (the AK-105, the
+Steyr AUG and the scopes of the Barrett, the McMillan, the SR-25 and the Remington 700). A GS dump of the original
+holding the jackhammer drew visuals 0 + 1 only (R602, ATLAS's JACKHAMMER-GSDUMP-r0004); two readers at the source agree
+(the controller's R610, seat-door's second read, R612). The build (agent/weapon-lod-band): `decodeWeapon` keeps each
+visual's byte 5 and its node's origin; `loadMap` resolves the band (`visualBand`) and marks the node's last band
+(`lodIsLast`: the far copy only, R612); the viewer draws a banded part only while this note's rule says so
+(`heldBand.ts`: `lodDrawn(lodOpacity(band, scaledRangeSq(...), last))` at the game camera, gated where three asks
+whether to draw it). Its two named gaps are rows of s6.
+
+The ten two-band nodes, as the disc gives them (box-wlb1, Frostfire's WEAP_GEO, a dev-disc test; meshes near / far):
+the jackhammer 7 / 3; the AK-105 13 / 10; the Steyr AUG 9 / 2; the Barrett's scope 4 / 3 and thermal scope 6 / 5; the
+McMillan's scope 5 / 4 and thermal scope 6 / 5; the SR-25's scope 4 / 2 and thermal scope 6 / 4; the Remington 700's
+thermal scope 6 / 5. Each draws its near band at 30 u and its far band at 100 u, and at the base every one drew both.
+Xbox Lite's own weapon draw takes the same rule from each actor's held matrix (R618 (3)).
+
+**The band's edge is a step, proven for the jackhammer's near edge** (the rig's capture JACKHAMMER-BAND-r0004,
+2026-12-04: PCSX2 GS dumps of r0004 on MP6, another player's held M3 seen from 30 to 400 u; seat-door's second read,
+s4, took the record's table and text and did not re-parse its dumps). The near pair (visuals 0 + 1) is drawn with the watcher's eye at <= 60.50 u, the far pair (2 + 3)
+from >= 60.75 u (horizontal, eye to the holder's feet; 3D 63.56 / 63.80, the eye 19.48 u up); no frame holds both, and
+all 383 matched draws are opaque (vertex alpha 128, ALPHA 0x44, depth written). The port's switch (`lodDrawn`, no ramp
+for bands 1 and 2) is what the original does there; the former held-band fade reading (that the original fades
+through the alpha list, `FUN_003371b0`) is withdrawn by the capture. Through a 2.5x scope at 100 u the far pair stays.
+Still open: the ANCHOR -- the capture did not read the gun node's origin, so the edge's distance from the anchor is
+bounded, not measured (`heldBandAnchor.devdisc.test.ts` prints the port's crossing in the capture's set-up for
+comparison; its first box run, box-wlb3 at 1e917b5195, a dev-disc measurement: the port's anchor for a crouched MP2
+body with the rifle mount sits at (2.59, 6.22, -4.15) u from the feet, and the port switches at 62.65 u with the eye in
+front, 54.35 behind, 61.00 to the right, 55.80 to the left -- none inside the capture's 60.50-60.75 u, the nearest
+0.25 u out; the capture's holder was a Terrorist on MP6 whose facing toward the watcher is not recorded beyond yaw 180,
+so this BOUNDS a difference of up to ~6 u in the switch distance by facing, it does not show one) -- and the 800 u end (the capture's long shots were occluded; an open 800 u line on a larger map would
+settle it).
+
+**Every held band, every map** (seat-door's PWF on 2e464a52cd, R634 (2)): the capture is one weapon on one map, so
+`heldBandEveryMap.test.ts` resolves every banded weapon node against each served map's own `LOD_Object` and refuses
+a band that ramps; the record PARITY-READING-VISUALSEL already reads bands 1 and 2 as the same steps (0-0 / 60-60 and
+60-60 / 800-800) on all 34 maps. Its printed list of two-band nodes across EVERY model (not only the seven of
+`weaponLodBand.test.ts`) and of near-only nodes is copied here from its box run.
+
+**VISUALSEL's fresh review (R632), two findings, as readings:**
+- F1 (that the FN P90 carries two bands too) is NOT borne out by the disc: the every-map test (box-wlb5 at ad67d28ee1;
+  34 maps, 2,652 weapon nodes, a disc test) lists exactly ten two-band nodes -- ak105, jackhammer, steyr_aug9 and the
+  scopes / thermal scopes of barretm82A1, mcmillanM87, stoner_sr25 and remington700 (thermal) -- no P90, no AT4,
+  AT4_Heat or RPG7; no band ramps; nothing unread. Its first run (1e917b5195) saw only the top-level models.
+- F4: in the original a weapon node with NO far copy (its banded visuals only in band 1; box-wlb5 lists 40 -- the 39
+  `*_high` nodes and remington700/scope) is not drawn past 60 u, and
+  every banded weapon visual is culled past 800 u (`DrawLOD` against band 2's far end). The port keeps a node's LAST band
+  drawn past its end (`LOD_LAST_KEPT_RULING`, the owner's H92, made for the world's props): for a held weapon it keeps a
+  near-only node past 60 u and the far copy past 800 u. That is the reading of the 800 u end the capture could not
+  settle; whether H92 should reach held weapons is the owner's (a `HUMAN_TASKS.md` question through the controller),
+  and the port follows H92 until he says. Proven-to-come: another player's jackhammer past 60 u drawing
+its far copy, captured on the original.
+
 ## 5. Owed
 
 - The look on a real GPU (PC 3 through relay-3's lock, after the HD pack run and the Crispy trial's scratch job):
@@ -262,6 +321,7 @@ Run 2026-11-16 over every `RUN/*.ZDB` on the disc (34 maps), the scene graph's `
 | `LOD_VISUAL_BAND_READING` | `vparams` byte 5, 1-based into the world root's `LOD_Object`; 0 or out of range: no band | `FUN_003c3570` D:L315511; `FUN_003374c0` D:L235400, D:L235459-235469; `FUN_003bb6b0` D:L311135-311150, D:L217238 | reading, pending review |
 | `LOD_BAND_ANCHOR_READING` | the range is to the drawn node's world origin (matrix top +0x30), scaled | `FUN_003374c0` D:L235458; `FUN_00290aa0` D:L137045 | reading, pending review |
 | `LOD_NODE_FADE_SHARED_READING` | the original fades a node's visuals through one opacity, scaled by each banded visual in turn (inside a ramp a later visual draws fainter); the port fades each part at its own band's opacity -- a gap, owed a build (one opacity per placement across its node's parts, in visual order) | `FUN_003374c0` D:L235394; `FUN_003b7b90` D:L308922, D:L308927 | reading, pending review (named, not built) |
+| `HELD_BAND_PATH_READING` | a held weapon's node takes `RenderVisual`'s band test as a world node does: the rifle re-parented under the hand (`FUN_005a70f0` D:L462214-462222), then drawn by the node draw or the delayed list (research 459 s4) | `FUN_003374c0` D:L235400, D:L235459-235470; `FUN_00337f40` D:L235708-235756 | reading, pending review (the GS dump of the jackhammer in hand agrees, R602) |
 | `LOD_FADE_FLOOR_READING` | `1 / 128`: a fading visual at or below it is not drawn (the pipe's overrides `+0x5f` bit 0, `+0x711`, `+0x714` unread, taken as unset in the world's walk) | `FUN_003374c0` D:L235424-235437 | reading, pending review |
 | `LOD_LAST_KEPT_RULING` | unchanged (H92); built per visual (section 2.2, option A, the controller's ruling); option B for the owner, H475 | HUMAN_TASKS H92, H112, H475 | ruling (a departure from the original for lone banded visuals) |
 

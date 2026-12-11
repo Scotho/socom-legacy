@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bootConsole, type ConsolePage } from '../../src/console/app';
 import { DISCORD_INVITE, DISCORD_LABEL, GITHUB_LABEL, GITHUB_REPO, GITHUB_ROW_PX, githubMark } from '../../src/console/discord';
-import { NEW_TAB_POINTER_WORDS } from '../../src/console/grammar';
+import { NEW_TAB_POINTER_WORDS, POINTER_PROMPT_WORDS } from '../../src/console/grammar';
 import { KEYMAP } from '../../src/console/input';
 import { prompts } from '../../src/console/render/legend';
 import { sampleAdapters } from '../../src/console/sampleAdapters';
@@ -118,7 +118,7 @@ describe('LATER 291: the Discord link', () => {
     expect(icon().classList.contains('is-focused')).toBe(true);
     expect(row().classList.contains('is-focused')).toBe(false);
     expect(document.activeElement).toBe(icon());
-    expect(said()).toContainEqual(['cross', 'Select']);
+    expect(said()).toContainEqual(['cross', POINTER_PROMPT_WORDS]);    // LUI-1: a pad cannot open it, so the prompt says pointer
     p.ctl.press('cross');
     expect(open).not.toHaveBeenCalled();
     expect(p.ctl.S.legendError).toBe(NEW_TAB_POINTER_WORDS);

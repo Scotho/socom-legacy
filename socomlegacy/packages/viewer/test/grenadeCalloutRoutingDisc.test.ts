@@ -37,7 +37,7 @@ describe.skipIf(!haveDisc)('grenade callouts: map and character through the actu
     let team: Team = 'seal', character = 0;
     const sound = mountSound({
       audio,
-      walk: { mode: () => 'walk', drawnFeet: () => [0, 0, 0], posture: () => 'stand', grid: () => null },
+      walk: { mode: () => 'walk', drawnFeet: () => [0, 0, 0], posture: () => 'stand', stance: () => 'stand', grid: () => null },
       fly: { groundWish: () => ({ forward: 0, right: 0, boost: false }) },
       loadouts: { type: () => 0 }, side: () => 'seal', seat: () => seat,
       others: () => ({ teamOf: () => team, playerType: () => character, feet: () => [0, 0, 0] }),

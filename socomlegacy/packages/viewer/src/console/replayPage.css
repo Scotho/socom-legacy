@@ -13,6 +13,9 @@
 :root[data-console][data-replay-public] .cx-app { position: relative; inset: auto; min-height: 100dvh; box-sizing: border-box; grid-template-rows: auto auto; align-content: start; }
 :root[data-console][data-replay-public] .cx-stage { min-height: 0; overflow: visible; }
 :root[data-console][data-replay-public] .cx-legend:empty { display: none; }
+/* LUI-20 (render/replayPublic.ts, "The pad"): the controller's hint bar, drawn while a controller is connected, held at the
+   window's foot as the document scrolls (its row is the page's last, under the board) */
+:root[data-console][data-replay-public] .cx-legend:not(:empty) { position: sticky; bottom: 0; z-index: 3; background: var(--s2u-lx-panel); }
 :root[data-console][data-replay-public] .cx-screen.cx-rp { position: static; inset: auto; padding-top: var(--s2u-space-8); min-width: 0; }
 :root[data-console][data-replay-public] .cx-rp .cx-screen__body.cx-rp-body { flex: none; display: flex; flex-direction: column; gap: var(--s2u-space-8); margin-top: var(--s2u-space-6); min-width: 0; min-height: 0; overflow: visible; }
 /* every line drawn: the console's focus-reveal of a sub line (console.css) waits for a focus this page never moves */

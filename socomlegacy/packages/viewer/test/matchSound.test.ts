@@ -38,7 +38,7 @@ vi.mock('@s2u/scene', async (original) => {
 
 const silentAudio = (): GameAudio => new GameAudio(silentOut(), () => 0.5, { inline: false });
 function parts(audio = silentAudio()) {
-  const walk = { mode: () => 'walk' as const, drawnFeet: (): [number, number, number] => [1, 2, 3], posture: () => 'stand' as const, grid: () => null };
+  const walk = { mode: () => 'walk' as const, drawnFeet: (): [number, number, number] => [1, 2, 3], posture: () => 'stand' as const, stance: () => 'stand' as const, grid: () => null };
   const fly = { groundWish: () => ({ forward: 0, right: 0, boost: false }) };
   const loadouts = { type: (side: string) => (side === 'seal' ? 1 : 2) };
   return { audio, walk, fly, loadouts, side: () => 'terrorist' as const };
@@ -126,6 +126,25 @@ describe('mountSound: the match\'s sound, once for both pages', () => {
     up = true;
     s.firearm.roundPast?.([-300, 15, 0], [300, 15, 0], [0, 0, 0]);
     expect(past).toHaveBeenCalledTimes(1);
+  });
+
+  // LATER 2025 (2): a scene program's held voice (`./worldState` `soundSlot`, FUN_0026e7c0 / FUN_002659c0) goes to
+  // GameAudio.sceneSlot -- under a round screen too (R620: kept, quiet until the screen is down; OBF-31 heard nothing).
+  it('LATER 2025 (2) / R620: every sceneSlot to GameAudio.sceneSlot, the slots quiet while a round screen is up', () => {
+    let up = false;
+    const p = { ...parts(), screenUp: () => up };
+    const slot = vi.spyOn(p.audio, 'sceneSlot').mockImplementation(() => {});
+    const quiet = vi.spyOn(p.audio, 'setSceneSlotsQuiet');
+    const s = mountSound(p);
+    s.sceneSlot('run1:hook', 'start', '~CRANE', [1, 2, 3], 1);
+    expect(slot).toHaveBeenLastCalledWith('run1:hook', 'start', '~CRANE', [1, 2, 3], 1);
+    expect(quiet).toHaveBeenLastCalledWith(false);
+    up = true;
+    s.sceneSlot('run1:hook', 'place', '~CRANE', [4, 5, 6], 1);
+    expect(quiet).toHaveBeenLastCalledWith(true);
+    expect(slot).toHaveBeenLastCalledWith('run1:hook', 'place', '~CRANE', [4, 5, 6], 1);
+    s.sceneSlot('run1:hook', 'stop', '~CRANE', null, 1);
+    expect(slot).toHaveBeenCalledTimes(3);
   });
 
   it('the sound part\'s NetPage hooks: exactly PART_DEPS.sound, each to its GameAudio call', () => {
@@ -482,5 +501,59 @@ describe('R4P-254: the escortee YES, its own group through the one-voice AI voca
     deps.escorteeVoice(240, 'yes', [0, 0, 5], 'mp_fem1');
     deps.escorteeVoice(241, 'yes', [0, 0, 5], 'mp_fem1');
     expect(stream).toHaveBeenCalledTimes(2);
+  });
+});
+
+/**
+ * SOUND-WORKER (seat-perf, 2026-11-28; OFF_THREAD_RENDER_ADAPTATION on every class, the owner's "Yes, worker on
+ * everywhere" through the main controller; a browser adaptation, product track): the match's one-shots are rendered in
+ * a worker on every page that mounts the match's sound -- D1's profile put their render at ~1.6 ms of every frame in a
+ * twelve-firing fight on the page's thread -- and where no worker starts, each play renders at its call, as before.
+ */
+describe('mountSound: the one-shots rendered off the page (SOUND-WORKER)', () => {
+  const fake = () => ({ setBanks: vi.fn(), render: vi.fn(() => true), stats: vi.fn(), dispose: vi.fn() });
+  it('sets the renderer it is given on the page\'s audio, and lets it go at the dispose', () => {
+    const p = parts(), r = fake();
+    const set = vi.spyOn(p.audio, 'setOffThreadRenderer');
+    const s = mountSound({ ...p, renderer: r as never });
+    expect(set).toHaveBeenCalledWith(r);
+    s.dispose();
+    expect(set).toHaveBeenLastCalledWith(null);
+    expect(r.dispose).toHaveBeenCalledTimes(1);
+  });
+  it('the fallback: no worker (null, or none in this environment) sets none, and every play renders at its call', () => {
+    const p = parts();
+    const set = vi.spyOn(p.audio, 'setOffThreadRenderer');
+    mountSound({ ...p, renderer: null });
+    expect(set).not.toHaveBeenCalled();
+    const q = parts();
+    const setQ = vi.spyOn(q.audio, 'setOffThreadRenderer');
+    mountSound(q);   // unset: the page's own worker -- none under vitest (no `Worker`), so none set
+    expect(setQ).not.toHaveBeenCalled();
+  });
+});
+
+/** SOUND-WORKER review F4: the page's worker starts with the map's sound data, not at the mount -- a mount that throws first starts none. */
+describe("mountSound: the worker starts with the map's data (SOUND-WORKER F4)", () => {
+  const fake = () => ({ setBanks: vi.fn(), render: vi.fn(() => true), stats: vi.fn(), dispose: vi.fn() });
+  it('no worker until the first data; one at it, kept across later data; let go at the dispose', () => {
+    const p = parts(), r = fake(), start = vi.fn(() => r as never);
+    vi.spyOn(p.audio, 'setData').mockImplementation(() => undefined);
+    const set = vi.spyOn(p.audio, 'setOffThreadRenderer');
+    const s = mountSound({ ...p, startRenderer: start });
+    expect(start).not.toHaveBeenCalled();
+    s.setData(null);
+    expect(start).not.toHaveBeenCalled();
+    s.setData({} as SoundData);
+    s.setData({} as SoundData);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(set).toHaveBeenCalledWith(r);
+    s.dispose();
+    expect(r.dispose).toHaveBeenCalledTimes(1);
+  });
+  it('a mount disposed before any data starts no worker', () => {
+    const p = parts(), start = vi.fn(() => null);
+    mountSound({ ...p, startRenderer: start }).dispose();
+    expect(start).not.toHaveBeenCalled();
   });
 });

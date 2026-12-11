@@ -89,3 +89,34 @@ describe("NCW-10: BUILT_AT_PATTERN, the build time's one format", () => {
     }
   });
 });
+
+/**
+ * LATER 2031 (an instrument with no original, the product track; additive, the version kept): the hello also carries
+ * the page's engine CHOICE, `page` -- 'lite' (the lightweight match, `../src/lightweightMatchOptIn` `pageLightweightMatch`)
+ * or 'standard' -- sent only when the page has a build (or a caller injects it, `pageKind`), so an unbuilt page's hello
+ * keeps its exact bytes (netClient.test.ts's pins, unedited). Read by nothing judged or flagged.
+ */
+describe("LATER 2031: the page's hello carries its page kind", () => {
+  it("a built page with no option: 'standard' (the engine chosen in a page with no flag, no pick, no saved choice)", () => {
+    vi.stubGlobal('__VIEWER_REV__', 'a1b2c3d');
+    expect(firstHello()['page']).toBe('standard');
+  });
+
+  it("pageKind: () => 'lite' gives 'lite', with or without a build", () => {
+    expect(firstHello({ pageKind: () => 'lite' })['page']).toBe('lite');
+    vi.stubGlobal('__VIEWER_REV__', 'a1b2c3d');
+    expect(firstHello({ pageKind: () => 'lite' })['page']).toBe('lite');
+  });
+
+  it('pageKind returning undefined sends no page key, even beside a build (the fallback is only for an absent option: a Forge NPC)', () => {
+    vi.stubGlobal('__VIEWER_REV__', 'a1b2c3d');
+    const h = firstHello({ pageKind: () => undefined });
+    expect(h['build']).toBe('a1b2c3d');
+    expect('page' in h).toBe(false);
+  });
+
+  it('no build and no option: no page key (the hello as before)', () => {
+    expect(viewerRev()).toBe('');
+    expect('page' in firstHello()).toBe(false);
+  });
+});

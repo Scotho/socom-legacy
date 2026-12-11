@@ -31,6 +31,7 @@
  * effect on any rating. No stand-in is needed; nothing here computes it.
  */
 
+import { f32 as chop } from '@s2u/scene';
 import type { Side } from './accountStats';
 
 /** The floor of a new rating (`FUN_002397f0` D:L86052-86055; ELF 0x2398f4 loads 200.0, 0x23991c `c.olt.s`). */
@@ -133,17 +134,12 @@ export type RatingRounding = 'chop' | 'nearest';
 /** The rounding of the call in progress: `ratingsAfterRound` sets it for its own duration and restores it. */
 let rounding: RatingRounding = RATING_ROUNDING_READING;
 
-const BOX = new Float32Array(1);
-const BITS = new Uint32Array(BOX.buffer);
-
-/** `x` to single precision rounded toward zero (`RATING_ROUNDING_READING`), or to nearest when the call asks it. */
+/**
+ * `x` to single precision rounded toward zero (`RATING_ROUNDING_READING`; `@s2u/scene` `f32`, LATER 1857 phase 1), or
+ * to nearest when the call asks it.
+ */
 function f32(x: number): number {
-  if (rounding === 'nearest' || !Number.isFinite(x)) return Math.fround(x);
-  const r = Math.fround(x);
-  if (r === x || Math.abs(r) <= Math.abs(x)) return r;
-  BOX[0] = r;
-  BITS[0] = BITS[0]! - 1;   // one step toward zero, either sign
-  return BOX[0]!;
+  return rounding === 'nearest' ? Math.fround(x) : chop(x);
 }
 
 /** `cvt.s.w`: a signed 32-bit integer to single precision. */

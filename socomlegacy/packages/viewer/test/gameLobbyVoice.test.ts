@@ -3,7 +3,7 @@ import { resetStreamerCache, saveStreamerRow, setSocialLookup, setStreamerMode }
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GAME_LOBBY_COMMAND_ROWS, talkerBarText, TALKER_BAR_FREE, uiCommandRowByName, UiCommandHost, UiVarManager, VALVE_TYPE, ValveStore, type GameLobbySeat, type GameLobbyView, type ZAnimUiCommand } from '@s2u/ui';
 import { pinnedMatchSocket } from '../src/connectHost';
-import { connectGameLobby, LOBBY_ARMORY_VOICE_ADAPTATION, type GameLobbyHandOff } from '../src/gameLobbyHost';
+import { connectGameLobby, LobbyTalk, LOBBY_ARMORY_VOICE_ADAPTATION, type GameLobbyHandOff } from '../src/gameLobbyHost';
 import type { WebSocketLike } from '../src/net/client';
 import type { ClientEvent, ServerEvent } from '../src/net/protocol';
 import { mountTaunts } from '../src/matchTaunts';
@@ -242,6 +242,17 @@ describe('ONL-16b: CIRCLE\'s three animations into the talk input\'s lobby phase
     r.row('CheckForcedLaunch');
     expect(r.voiceSent()).toEqual([{ type: 'voiceTalk', on: true }]);
     r.row('VCButton', '0T');
+    r.frames();
+    expect(r.voiceSent()).toEqual([{ type: 'voiceTalk', on: true }, { type: 'voiceTalk', on: false }]);
+  });
+
+  it('LATER 1777: talkFlag() is the talk flag (CZNetVoice +0x4a) as VCButton leaves it -- what the popup\'s lobby step reads (r0004 D4:L289301)', async () => {
+    const r = rig();
+    expect(r.g.voice!.talkFlag()).toBe(false);
+    await press(r);
+    expect(r.g.voice!.talkFlag()).toBe(true);
+    r.row('VCButton', '0T');                                                         // do_team_button_up, CIRCLE's or the popup's
+    expect(r.g.voice!.talkFlag()).toBe(false);
     r.frames();
     expect(r.voiceSent()).toEqual([{ type: 'voiceTalk', on: true }, { type: 'voiceTalk', on: false }]);
   });
@@ -749,5 +760,33 @@ describe('STREAMER-P1 (IQ-229 F2): a refused speaker draws no talker indicator i
     saveStreamerRow('voiceIn', 'everyone');
     r.floor(3);
     expect(r.g.voice!.holder()).toBe(3);
+  });
+});
+
+describe('TALK_HOOKS_RELEASE_ADAPTATION: the lobby\'s talk input keeps no finished match', () => {
+  const part = (talk: LobbyTalk) => mountTaunts({
+    net: () => ({ client: { id: 1, send: () => {} }, gate: () => ({ inMatch: true, alive: true, cameraOnSelf: true, spectator: false }) }) as never,
+    hud: { postMessage: () => {} }, audio: { play: () => null, playStream: () => null } as never,
+    custom: () => [], otherMenu: () => false, release: () => {}, talk,
+  });
+  const hooks = (talk: LobbyTalk): unknown => (talk as unknown as { menu: unknown }).menu;
+
+  it('the taunts part\'s dispose lets its own hooks go; the talk input is the same one after', () => {
+    const talk = new LobbyTalk(), input = talk.input;
+    const taunts = part(talk);
+    expect(taunts.talk).toBe(input);
+    expect(hooks(talk)).not.toBeNull();
+    taunts.dispose();
+    expect(hooks(talk)).toBeNull();
+    expect(talk.input).toBe(input);
+  });
+
+  it('a part disposed after the next match adopted leaves that match\'s hooks alone', () => {
+    const talk = new LobbyTalk();
+    const first = part(talk), second = part(talk), held = hooks(talk);
+    first.dispose();
+    expect(hooks(talk)).toBe(held);
+    second.dispose();
+    expect(hooks(talk)).toBeNull();
   });
 });

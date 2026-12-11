@@ -2,7 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
-import { dockOf, dockTab, expectBase, panel, showTab } from './forgeBase';
+import { dockOf, dockTab, expectBase, panel, pressMenubar, showTab } from './forgeBase';
 
 /**
  * FUI-22 (the owner, 2026-10-27: "The Asset Viewer should dissapear, but keep the object preview and add it as a tooltip
@@ -30,7 +30,7 @@ const open = async (page: Page, size: { width: number; height: number }): Promis
   await expectBase(page);                                              // OT.R112: the base named (`./forgeBase`)
   // At 760 px and under the docks are closed drawers (forge.css, LATER 176; the page opens on the viewport): the Docks button
   // opens both, the left list and the right dock's tabs with them.
-  if (size.width <= 760) await page.locator('.fx-top button[aria-label="Docks"]').click();
+  if (size.width <= 760) await pressMenubar(page, 'View', 'Toggle Docks');   // PR #6: no Docks button on the row (crispy: "put them in the dropdown")
   await expect(tiles(page).first()).toBeVisible({ timeout: 120_000 });
 };
 /**
@@ -60,7 +60,11 @@ for (const size of [{ width: 1280, height: 720 }, { width: 760, height: 720 }]) 
     await tile.locator('.fx-asset-name').hover();
     await expect(tip).toBeVisible({ timeout: 5_000 });
     await expect(tip.locator('.fx-preview-name')).not.toHaveText('', { timeout: 30_000 });
-    await expect(tip.locator('canvas')).toBeVisible({ timeout: 30_000 });
+    // LATER 2218 (the box run at 61f47e6654: two canvases in the one tip): public PR #6's alpha preview (f8cca91d5e; the
+    // Forge's owner, 2026-12-02: "an alpha background") keeps the renderer's canvas, unseen, and shows the matte of its two
+    // draws on a 2D canvas over it (`../src/forge/assetPreview.ts` `matted`, `fx-preview-matte`; `../src/creator/
+    // assetsForgePanel.ts` asks for `alpha`). The picture shown is the matte, sized to the renderer's draw when drawn.
+    await expect(tip.locator('canvas.fx-preview-matte')).toBeVisible({ timeout: 30_000 });
     const [t, r] = [await tip.boundingBox(), await tile.boundingBox()];
     if (!t || !r) throw new Error('the tooltip or the tile has no box');
     expect(apart(t, r), 'the tooltip never covers its tile').toBe(true);
@@ -89,7 +93,9 @@ for (const size of [{ width: 1280, height: 720 }, { width: 760, height: 720 }]) 
     expect(await tabsOf(right)).toEqual(['object', 'map', 'content', 'agent']);
     expect(await tabsOf(dockOf(page, 'inspector'))).toEqual(['inspector']);
     await expect(panel(page, 'inspector')).toBeVisible();
-    for (const [tab, panels] of [['object', ['outliner']], ['map', ['settings', 'environment', 'rules', 'starters']], ['agent', ['agent']], ['content', ['creator-assets']]] as const) {
+    // PR #6 (crispy, 2026-11-25): Map holds Map Settings alone (the Light rig's sections its last), and Content holds Rules,
+    // Starter experiences and the local files, in their order (36, 60, 70).
+    for (const [tab, panels] of [['object', ['outliner']], ['map', ['settings']], ['agent', ['agent']], ['content', ['rules', 'starters', 'creator-assets']]] as const) {
       const button = dockTab(page, tab);
       if (!(await button.count())) continue;
       if (size.width <= 760 && !(await button.isVisible())) continue;
@@ -101,7 +107,7 @@ for (const size of [{ width: 1280, height: 720 }, { width: 760, height: 720 }]) 
     // Found against main 600eb91bd: PF.R60's detail distance drew as the 28x14 switch pill; it is a slider wider than one.
     // Since the Overhaul (36ddf4282) it is a row of the viewport's Draw dropdown (`viewportModes`, `buildDetailDistance`),
     // not of a View panel in the right dock. At 760 px the docks are drawers over the viewport: closed first.
-    if (size.width <= 760) await page.locator('.fx-top button[aria-label="Docks"]').click();
+    if (size.width <= 760) await pressMenubar(page, 'View', 'Toggle Docks');   // PR #6: no Docks button on the row (crispy: "put them in the dropdown")
     // FC2: his Outliner's Filter is a `details.fx-viewport-modes` too (`panels/outlinerPanel.ts` `fx-outliner-filter`).
     const draw = page.locator('details.fx-viewport-modes:not(.fx-viewport-billboards):not(.fx-outliner-filter)');
     await draw.locator(':scope > summary').click();

@@ -64,8 +64,8 @@ async function toLastRow(ctl: ConsolePage['ctl']): Promise<void> {
   for (let i = 0; i < 99; i++) ctl.press('down');
   expect(ctl.S.rp.row).toBe(99);
 }
-const rowIds = (): string[] => [...document.querySelectorAll<HTMLElement>('#stage .cx-room')].map((r) => r.dataset['fk']!.replace('replay-', ''));
-const focusedId = (): string | undefined => document.querySelector<HTMLElement>('#stage .cx-room.is-focused')?.dataset['fk']?.replace('replay-', '');
+const rowIds = (): string[] => [...document.querySelectorAll<HTMLElement>('#stage .cx-browse__row')].map((r) => r.dataset['fk']!.replace('replay-', ''));
+const focusedId = (): string | undefined => document.querySelector<HTMLElement>('#stage .cx-browse__row.is-focused')?.dataset['fk']?.replace('replay-', '');
 const endRow = (): HTMLElement | null => document.querySelector<HTMLElement>('#stage [data-more]');
 
 describe("the console's replays list pages past the cap (RV-4 on the release path)", () => {
@@ -86,7 +86,7 @@ describe("the console's replays list pages past the cap (RV-4 on the release pat
     ctl.press('down');                                                        // the last page: no cursor, no `more`
     expect(src.more).toHaveBeenCalledTimes(1);
     expect(endRow()).toBeNull();
-    expect(document.querySelector('#stage .cx-rooms__foot')!.textContent).toBe('101 saved · newest first');
+    expect(document.querySelector('#stage .cx-browse__foot')!.textContent).toBe('101 saved · newest first');
   });
 
   it('while the page is read the list ends in the section\'s loading words; one ask at a time', async () => {
@@ -255,7 +255,7 @@ describe("the console's replays list pages past the cap (RV-4 on the release pat
     ctl.press('down');
     await flush();
     ctl.press('cross');
-    const foot = (): string => document.querySelector('#stage .cx-rooms__foot')!.textContent!;
+    const foot = (): string => document.querySelector('#stage .cx-browse__foot')!.textContent!;
     expect(foot()).toBe('100 loaded · newest first');
     for (let i = 0; i < 100; i++) ctl.press('down');
     await flush();

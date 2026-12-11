@@ -165,7 +165,10 @@ describe.skipIf(!HAVE_MP64)(`MP64_RESPAWN_181_READING (research 80 s7): respawn 
   // the placing (the first frame after a placing spans three ticks, `GROUND_FRAME_TICKS_READING`): the two ticks before it
   // hold (the frame end would take off), so the body takes off two ticks later than before and rests where it did.
   // A regression pin of the port's own values (research 80 s7), not a reading of the original.
-  it('placed on inv_di at 18.16, off the face at the end of the first game frame (the third tick), at rest at (1391.30, 9.321, 2438.80) under water', async () => {
+  // LATER 1713 (`AIR_WALLS_PER_TICK_READING` 'per-frame', 2026-11-29, seat-movement; traced, D:/s2u-records/AIR-WALLS-PORTLOG-hub (trace-per-tick.txt vs trace-per-frame.txt, SHA256SUMS)): the flight's walls
+  // met once a game frame (round 2, with 'frame-dt': D:/s2u-records/AIR-WALLS-PORTLOG-hub (round 2: trace2-per-tick.txt 6f43b50d... vs trace2-per-frame.txt 1b330c8d..., SHA256SUMS)), the rest moves back: (1391.296, 9.321, 2438.795) ->
+  // (1390.440, 9.321, 2438.177). The port's own values.
+  it('placed on inv_di at 18.16, off the face at the end of the first game frame (the third tick), at rest at (1390.44, 9.321, 2438.18) under water', async () => {
     const map = await loadSimMap(new FsAssetSource(DISC_DIR), 'RUN/MP64.ZDB');
     const r = map.respawns.find((q) => q.index === 181 && q.side === 0)!;
     expect(r.position[1]).toBeCloseTo(9.32, 2);
@@ -177,9 +180,9 @@ describe.skipIf(!HAVE_MP64)(`MP64_RESPAWN_181_READING (research 80 s7): respawn 
     expect(w.airborne).toBe(true);
     for (let i = 3; i < 240; i++) w.tick(STILL);
     expect(w.airborne).toBe(false);
-    expect(w.state.x).toBeCloseTo(1391.30, 1);
+    expect(w.state.x).toBeCloseTo(1390.440, 1);
     expect(w.state.y).toBeCloseTo(9.321, 2);
-    expect(w.state.z).toBeCloseTo(2438.80, 1);
+    expect(w.state.z).toBeCloseTo(2438.177, 1);
     // Wet either way: 6.42 under the water line here, on the floor the record names (y 9.32).
     expect(wadingDepth(map.grid, [w.state.x, w.state.y, w.state.z])).toBeCloseTo(6.417, 2);
   }, 120_000);
@@ -199,7 +202,16 @@ describe.skipIf(!HAVE_MP8)(`MP8_RESPAWN_326_READING (research 80 s7): respawn 0/
   // game frame the slide off the record's face leaves in frame steps (feet (1066.05, 104.26, 483.93) at tick 4, (1067.69,
   // 102.36, 481.35) at 16, (1069.04, 92.94, 477.66) at 32, falling to 19.38 by tick 68) and rests at (1068.951, 19.376,
   // 476.936), still on land36/g3344, grounded and dry -- was (1065.58, 18.965, 475.77). The port's own values.
-  it('placed at 102.86, rests on land36/g3344 at (1068.95, 19.376, 476.94), grounded and dry', async () => {
+  // LATER 690 (2026-11-28, seat-movement, agent/ditch690; traced on PC 4, the old carry against the new, the same walk): the
+  // walk-off carries the clip's velocity before the walls (`bodyVelocity_`), here (0, 0) with the stick at rest, where it
+  // took the face slide's cut drift (-0.13, -0.10). The body walks off the record's face on tick 14 as before, then falls
+  // straight down: it no longer meets the wall push the drift met on tick 31 (feet to (1069.04, 92.94, 477.66)); it lands
+  // on the record's own face lower down (land35/g3341, y 38.47, tick 61), slides off it and rests at (1067.788, 19.134,
+  // 479.988) -- still on land36/g3344, grounded and dry. The port's own values. SETTLED (atlas-parity's read
+  // w-later690-faceslide/reading.md sha256 319068fa...): the original's face slide writes only the displacement `+0xf44`
+  // (D4:L453794-453799, D4:L453834-453836), `+0x64` is written by ComputeNextPosition alone (D4:L455110-455114), so the
+  // walk-off (D4:L481283-481285) carries the clip's velocity, (0, 0) at rest -- the port's new value, not the drift.
+  it('placed at 102.86, rests on land36/g3344 at (1067.79, 19.134, 479.99), grounded and dry', async () => {
     const map = await loadSimMap(new FsAssetSource(DISC_DIR), 'RUN/MP8.ZDB');
     const r = map.respawns.find((q) => q.index === 326 && q.side === 0)!;
     expect(r.position[1]).toBeCloseTo(102.86, 2);
@@ -208,9 +220,9 @@ describe.skipIf(!HAVE_MP8)(`MP8_RESPAWN_326_READING (research 80 s7): respawn 0/
     expect(w.state.y).toBeCloseTo(102.86, 2);
     for (let i = 0; i < 240; i++) w.tick(STILL);
     expect(w.airborne).toBe(false);
-    expect(w.state.x).toBeCloseTo(1068.95, 1);
-    expect(w.state.y).toBeCloseTo(19.376, 2);
-    expect(w.state.z).toBeCloseTo(476.94, 1);
+    expect(w.state.x).toBeCloseTo(1067.788, 1);
+    expect(w.state.y).toBeCloseTo(19.134, 2);
+    expect(w.state.z).toBeCloseTo(479.988, 1);
     expect(probeGround(map.grid, w.state.x, w.state.z).some((h) => h.poly.path === 'worldmodel/land36/g3344' && Math.abs(h.y - w.state.y) < 0.01)).toBe(true);
     expect(wadingDepth(map.grid, [w.state.x, w.state.y, w.state.z])).toBe(0);
   }, 120_000);

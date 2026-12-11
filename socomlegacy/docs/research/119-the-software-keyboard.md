@@ -96,8 +96,8 @@ characters that are neither a space nor a lower-case letter (lower case comes fr
 | `PlayerChatSkb2` | 77 | as `KEYBOARD2` | (1,7) | pieces of `SKB_Euro_Set2.tif` | as `PlayerChatSkb`; at (15,210) | `PlayerChatSkb` |
 | `ClanSkb` | 76 | as `KEYBOARD` without Recip (`null`) | (1,7) | pieces of `SKB_English_Set2.tif` (3 + 3 shift; **no two-edit sets**, though `TwoEditsGrowUp` 32 is set -- only `ChatSkb`/`ChatSkb2` carry `TwoEditsBgPieces`/`TwoEditsShiftBgPieces`, 4 each) | as `ChatSkb` | `ClanSkb2` |
 | `ClanSkb2` | 76 | as `ClanSkb`, four cells `null` | (1,7) | pieces of `SKB_Euro_Set2.tif` | as `ChatSkb2` | `ClanSkb` |
-| `MPPLAYERNAME` | 76 | as `KEYBOARD` without Recip | (1,7) | `Skbbg_LC.tif` / `Skbbg.tif` | one line, **190 px** | `MPPLAYERNAME2` |
-| `MPPLAYERNAME2` | 76 | as `MPPLAYERNAME`, four cells `null` | (1,7) | `SkbEuro_LC.tif` / `SkbEuro.tif` | one line, 190 px | `MPPLAYERNAME` |
+| `MPPLAYERNAME` | 76 | as `KEYBOARD` without Recip | (1,7) | `Skbbg_LC.tif` / `Skbbg.tif` | one line, **190 px in the file, 310 px in r0004's parser** (2026-11-29 below) | `MPPLAYERNAME2` |
+| `MPPLAYERNAME2` | 76 | as `MPPLAYERNAME`, four cells `null` | (1,7) | `SkbEuro_LC.tif` / `SkbEuro.tif` | one line, 190 px in the file, 310 px in r0004's parser | `MPPLAYERNAME` |
 | `CREATEPLAYERNAME` | 76 | as `KEYBOARD` without Recip | (1,7) | `Skbbg_LC.tif` / `Skbbg.tif` | one line, 310 px | `CREATEPLAYERNAME2` |
 | `CREATEPLAYERNAME2` | 76 | as `MPPLAYERNAME2` | (1,7) | `SkbEuro_LC.tif` / `SkbEuro.tif` | one line, 310 px | `CREATEPLAYERNAME` |
 
@@ -377,7 +377,7 @@ layout anyway).
   `SkbLegend.tif`); the TEAM/ALL state 0 image, which no archive holds.
 - **What settles it**: PLAT-17's acceptance runs -- each layout opened on PCSX2 or the recomp (a `ChatSkb` capture is
   owed: none survives), a close recorded with sound, a two-line chat line typed and read back, a name of wide
-  characters typed to the 190 px `MPPLAYERNAME` field.
+  characters typed to the `MPPLAYERNAME` field (310 px in r0004's parser, 190 in the file).
 
 ## 13. Placeholders and readings
 
@@ -470,3 +470,5 @@ unit-tested against the decompilation and the disc's files, and none of it is me
   by taps. The plan's default 2 says "drivable by pad, keys and touch". Mapping a non-typing key to CROSS would be a
   page choice the original does not make, so the owner decides: keep it, overturn to "on-screen keys only", or name a
   key.
+
+2026-11-29 (LATER 1790, reading, pending review): r0004's look parser (`ParseLook`, `r0004:0x003b6840`, D4:L313619-313637; cited as the controller read it, D4 not on this host) sets `UserStringWidth` (stored at +0xc0, the offset r0001 stores it to, D:L289391-289392; SkbWidth goes to +0x6c, D:L289388-289389; the atlas's three r0004 reads: `docs/atlas/data/r0004/labels/changed-025.jsonl:8`, `changed-025.check.md:55-56`, `changed-025.codex-check.md:40-42`, and LEADS L111) to 310 for exactly the names `MPPLAYERNAME` and `MPPLAYERNAME2` (a case-sensitive `strcmp`), over the file's 190; r0001's record parser (`FUN_003963f0`, D:L289238-289464) has no such test. Built: `NAME_KEYBOARD_NAMES` / `NAME_KEYBOARD_WIDTH` in `packages/ui/src/keyboard/params.ts` (`readSoftKeyboard`), `params.test.ts`, `keyboardDisc.test.ts`.

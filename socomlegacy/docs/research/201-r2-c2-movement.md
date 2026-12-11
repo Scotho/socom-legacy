@@ -134,6 +134,13 @@ Not re-opened, because round 1 did research them: `AIM_WEIGHT_PLACEHOLDER`, `PEE
   term stands, and a reload in the air is still refused. Extended on 2026-11-25 to the standing jump's `Jump` action (the
   owner: "add it to the standing jump as well"): `FUN_005b4340`'s code-4 refusal of that action playing is overridden
   under the same constant, the swap taken as the overlay (research 211 §11).
+- **Capture-scored on r0004 (SEAT-CAPTESTS, 2026-11-29; fresh Fable reviews: captests-M-turnair FAIL on F1, folded at aac8897876; its delta re-read PASS WITH FINDINGS, mega-2026-11-28-reviews/captests-fold-aac8897876-REVIEW.md; the record-backed run of the fold's assertions owed at the box): two of the gates.** In
+  RIFLE-RANGE-M-r0004's M2 cells (`viewer/test/rifleRangeM.capture.test.ts`; EXTERNAL, `S2U_RIFLE_RANGE_M_RECORD`): scoped
+  (view state 5 on every row), neither of the two L2 presses switches -- the `FUN_005c4fd0` gate at view state 4 and up,
+  PROVEN for the press after a scoped update; the port's room mover refuses it the same (`Walker.swapRefused`'s scope;
+  dropping it reds the test). And a press while the swap plays changes nothing, as `FUN_005a7980`'s "a swap playing"
+  says -- consistent, not discriminating here, since that press also asks the slot already taken (the same-slot guard
+  holds it too). The press mid-throw (this section's owed one-shot) is not in these records.
 
 ## 2. The zoom readings A31-A34 (`zoom.ts:181-193, 364-365`)
 
@@ -221,7 +228,7 @@ Not re-opened, because round 1 did research them: `AIM_WEIGHT_PLACEHOLDER`, `PEE
     (D:L413602-413611). The exit landing is `FUN_005af590` without `FUN_005af930`'s 0.4 s jump lock. The stick half of
     its soft clip is the rest test already in `idle` (research 80 §2.4, research 230); no wider small-stick threshold
     is transcribed. `SLIDE_SPAN_MEASURE_READING` (research 86 §7.2) is the one unpinned measure. `seal_slide` is
-    flagged, not pushed. Reading, pending review; the capture below is still owed.
+    flagged, not pushed. Now reading (reviewed at r0004, W5 B1 2026-11-28): r0004 keeps the rule -- on every body tick but `Climb over` the slide overwrites the tick's root displacement, and a resolved y in [0, 0.01) clears the speed (r0004 D4:L455153-455155, D4:L455757-455758, D4:L454149-454153; the speed now at `+0x1344`); the r0001 cites above stand. The capture below is still owed.
   - Replace `slideAcceleration` with a `SlideState` that carries the speed, the entry projection, the (1 − n_y)g gain,
     the n_y-scaled move, the 4-unit span rule, the `Slide` clip at 58.75 and the exit landing over 40.
   - Test first: on a 60° ramp at least 4 tall, after 0.5 s from rest the speed is 58.75 and `Slide` starts; a 3-tall
@@ -650,7 +657,7 @@ cited at the `ref/desktop` pin.
 ## 20. The character colour and "lit" (`U-R78-COLOUR-LIT`)
 
 - Not static: data quadword 338 is an EE upload (research 78 §6.2).
-- **Owed:** a PCSX2 GS dump of one frame with a SEAL on screen in MP8 (day). Read the skinned draw's vertex-colour
+- **Owed:** a PCSX2 GS dump of one frame with a SEAL on screen in MP8 as SOCOM II ships it (its night map; the old label "MP8 (day)", written 2026-10-04, predates the browser variant Rat's Nest (Day) (first built 2026-11-24, NNN-map-variants section 8), and the original has no MP8 day map). Read the skinned draw's vertex-colour
   quadword and whether the light command precedes it.
 
 ## 21. The gamepad's "assumed" rows (`gamepad.ts:213`)

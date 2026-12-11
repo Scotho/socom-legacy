@@ -8,13 +8,14 @@ import { livePad } from '../../src/console/adapters/pad';
 import { liveOptions } from '../../src/console/adapters/options';
 import { remapAdapter } from '../../src/console/adapters/remap';
 import {
-  PAD_DEAD_ZONE_LABEL, REMAP_CROUCH_ROW, REMAP_PRONE_ROW, REMAP_STANCE_ROW, remapActionRow, remapDeadRow, remapOwnRows,
+  PAD_DEAD_ZONE_LABELS, REMAP_CROUCH_ROW, REMAP_PRONE_ROW, REMAP_STANCE_ROW, remapActionRow, remapDeadRightRow, remapDeadRow, remapOwnRows,
 } from '../../src/console/render/remap';
 import { sampleAdapters } from '../../src/console/sampleAdapters';
 import { REMAP_ROW, type Adapters } from '../../src/console/state';
 import { TOUCHPAD_CROUCH_TOAST } from '../../src/controllerInput';
 import { CROUCH_BIND, PadBinding } from '../../src/padBinding';
 import { padExtrasKeyOf, parsePadExtras } from '../../src/padExtras';
+import { PAGE_FEATURES } from '../../src/padExtras';
 import {
   SETUP_KEY, STANCE_MODE_KEY, STANCE_SEPARATE_BINDS_TIP, controllerStanceMode, defaultController, parseController, setControllerStanceMode,
   stanceBindsMissing,
@@ -79,26 +80,29 @@ const rows = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#s
 const titles = (): string[] => rows().map((r) => r.querySelector('.cx-item__title, .cx-roller__label')!.textContent!);
 const focusedTitle = (): string => document.querySelector('#stage [data-act="remaprow"].is-focused')!.querySelector('.cx-item__title, .cx-roller__label')!.textContent!;
 const sep = (): HTMLElement => document.querySelector<HTMLElement>('#stage [data-key="remap-sep"]')!;
+// LATER 1962: the dead zone is two rows, the left stick's then the right's
+const DEAD = [PAD_DEAD_ZONE_LABELS.left, PAD_DEAD_ZONE_LABELS.right];
 const ACTIONS = ['Cross', 'Circle', 'Square', 'Triangle', 'L1', 'R1', 'L2', 'R2', 'Select', 'Start', 'L3', 'R3', 'Up', 'Down', 'Left', 'Right'];
 
 describe('SEP-ROWS: SEPARATE\'s Crouch and Prone directly under the Stance mode, the dead zone under them', () => {
-  it('the row numbers by mode: Stance 0; SEPARATE Crouch 1, Prone 2, dead zone 3, actions 4-19; COMBINED dead zone 1, actions 2-17; own rows 20 / 18', () => {
+  it('the row numbers by mode: Stance 0; SEPARATE Crouch 1, Prone 2, dead zones 3-4, actions 5-20; COMBINED dead zones 1-2, actions 3-18; own rows 21 / 19', () => {
+    // LATER 1962: a left and a right dead-zone row, every row past them one further (was dead zone 3 / 1, own rows 20 / 18)
     expect([REMAP_STANCE_ROW, REMAP_CROUCH_ROW, REMAP_PRONE_ROW]).toEqual([0, 1, 2]);
-    expect([remapDeadRow('separate'), remapActionRow('separate')]).toEqual([3, 4]);
-    expect([remapDeadRow('pop'), remapActionRow('pop')]).toEqual([1, 2]);
-    expect([remapOwnRows('separate'), remapOwnRows('pop')]).toEqual([20, 18]);
+    expect([remapDeadRow('separate'), remapDeadRightRow('separate'), remapActionRow('separate')]).toEqual([3, 4, 5]);
+    expect([remapDeadRow('pop'), remapDeadRightRow('pop'), remapActionRow('pop')]).toEqual([1, 2, 3]);
+    expect([remapOwnRows('separate'), remapOwnRows('pop')]).toEqual([21, 19]);
   });
 
   it('SEPARATE draws Stance mode, Crouch, Prone, then the dead zone, the actions and the extras', () => {
     openMapping({ mode: 'separate' });
-    expect(titles()).toEqual(['Stance mode', 'Crouch', 'Prone', PAD_DEAD_ZONE_LABEL, ...ACTIONS, 'Extra binds', 'Finish']);
+    expect(titles()).toEqual(['Stance mode', 'Crouch', 'Prone', ...DEAD, ...ACTIONS, ...PAGE_FEATURES.map((f) => f.name), 'Pressure controller', 'Finish']);   // BIND-COLUMN: the Page features
     // The DOM's order is the row numbers' (a click's `data-i`, the frame's focus key).
     expect(rows().map((r) => Number(r.dataset.i))).toEqual(rows().map((_, i) => i));
   });
 
   it('COMBINED draws no Crouch and no Prone row: the dead zone directly under the Stance mode', () => {
     openMapping({ mode: 'pop' });
-    expect(titles()).toEqual(['Stance mode', PAD_DEAD_ZONE_LABEL, ...ACTIONS, 'Extra binds', 'Finish']);
+    expect(titles()).toEqual(['Stance mode', ...DEAD, ...ACTIONS, ...PAGE_FEATURES.map((f) => f.name), 'Pressure controller', 'Finish']);
     // The folded group is out of every reach: inert, hidden from a reader, its rows no row of the screen's.
     expect(sep().classList.contains('is-open')).toBe(false);
     expect(sep().hasAttribute('inert')).toBe(true);
@@ -134,7 +138,7 @@ describe('SEP-ROWS: SEPARATE\'s Crouch and Prone directly under the Stance mode,
 describe('SEP-ROWS: the focus across the toggle', () => {
   it('Right on the Stance mode opens the rows under it, the focus kept on the switch; Down walks Crouch, Prone, the dead zone, Cross', () => {
     const { ctl, p } = openMapping({ p: plainPad() });
-    ctl.press('up'); ctl.press('up');
+    ctl.press('up'); ctl.press('up'); ctl.press('up');               // LATER 1962: past both dead-zone rows
     expect(ctl.S.rm.row).toBe(REMAP_STANCE_ROW);
     ctl.press('right');
     ctl.remapFrame(t += 16);
@@ -143,9 +147,9 @@ describe('SEP-ROWS: the focus across the toggle', () => {
     expect(ctl.S.rm.row).toBe(REMAP_STANCE_ROW);
     expect(focusedTitle()).toBe('Stance mode');
     const walk: string[] = [];
-    for (let k = 0; k < 4; k++) { ctl.press('down'); walk.push(focusedTitle()); }
-    expect(walk).toEqual(['Crouch', 'Prone', PAD_DEAD_ZONE_LABEL, 'Cross']);
-    for (let k = 0; k < 4; k++) ctl.press('up');
+    for (let k = 0; k < 5; k++) { ctl.press('down'); walk.push(focusedTitle()); }
+    expect(walk).toEqual(['Crouch', 'Prone', ...DEAD, 'Cross']);     // LATER 1962: both dead-zone rows
+    for (let k = 0; k < 5; k++) ctl.press('up');
     expect(focusedTitle()).toBe('Stance mode');
   });
 
@@ -157,7 +161,7 @@ describe('SEP-ROWS: the focus across the toggle', () => {
     expect(controllerStanceMode()).toBe('pop');
     expect(focusedTitle()).toBe('Stance mode');
     ctl.press('down');
-    expect(focusedTitle()).toBe(PAD_DEAD_ZONE_LABEL);
+    expect(focusedTitle()).toBe(PAD_DEAD_ZONE_LABELS.left);           // LATER 1962: the left stick's row first
   });
 
   it('a mode changed under the screen keeps the focus on the same row: an action stays itself, a hidden bind falls to the switch', () => {
@@ -287,20 +291,26 @@ describe('SEP-ROWS: every saved setting kept across the change (the owner: "don\
     expect(parseController(CONFIG)).not.toEqual(defaultController());
   });
 
-  it('the new screen reads the mode, both binds, the dead zone, the swapped buttons and the extras; walking and toggling writes nothing new', () => {
+  // BIND-COLUMN: the extras are migrated into the second column at the first read (written once, as version 2, both
+  // kept: a SEPARATE held bind as modifier is skipped only at the apply); from then on nothing is written.
+  it('the new screen reads the mode, both binds, the dead zone, the swapped buttons and the extras (migrated once); walking and toggling writes nothing new', () => {
     seed();
-    const before = snapshot();
+    const seeded = snapshot();
     const { ctl, remap } = openMapping({ p });
+    const before = snapshot();
+    expect({ ...before, [padExtrasKeyOf(profileKey(p))]: null }).toEqual({ ...seeded, [padExtrasKeyOf(profileKey(p))]: null });
     expect(controllerStanceMode()).toBe('separate');
     const m = remap.current()!;
-    expect([m.crouch(), m.prone(), m.deadZone()]).toEqual([13, 3, 0.22]);
-    expect(m.extraList()).toHaveLength(2);
-    expect(titles().slice(0, 4)).toEqual(['Stance mode', 'Crouch', 'Prone', PAD_DEAD_ZONE_LABEL]);
+    expect([m.crouch(), m.prone(), m.deadZones()]).toEqual([13, 3, [0.22, 0.22]]);   // LATER 1962: one zone per stick
+    expect(m.input.binds.second.filter(Boolean)).toEqual(expect.arrayContaining([{ kind: 'button', button: 6 }, { kind: 'combo', modifier: 7, button: 0 }]));
+    expect(m.input.binds.notCarried).toEqual([]);
+    expect(titles().slice(0, 5)).toEqual(['Stance mode', 'Crouch', 'Prone', ...DEAD]);   // LATER 1962: both sticks' rows
     expect(rows()[remapDeadRow()]!.querySelector('.cx-roller__value')!.textContent).toBe('22%');
+    expect(rows()[remapDeadRightRow()]!.querySelector('.cx-roller__value')!.textContent).toBe('22%');   // LATER 1962: an old profile's one zone on both
     expect(rows()[REMAP_CROUCH_ROW]!.getAttribute('aria-label')).toBe('Crouch: Down');
     expect(rows()[REMAP_PRONE_ROW]!.getAttribute('aria-label')).toBe('Prone: Triangle');
-    expect(rows()[remapActionRow() + 4]!.getAttribute('aria-label')).toBe('L1: R1');
-    expect(rows()[remapActionRow() + 5]!.getAttribute('aria-label')).toBe('R1: L1');
+    expect(rows()[remapActionRow() + 4]!.getAttribute('aria-label')).toBe('L1: R1; second: None');   // BIND-COLUMN: two slots
+    expect(rows()[remapActionRow() + 5]!.getAttribute('aria-label')).toBe('R1: L1; second: None');
     for (let k = 0; k < 30; k++) ctl.press('down');
     for (let k = 0; k < 30; k++) ctl.press('up');
     ctl.press('left'); ctl.remapFrame(t += 16);                       // COMBINED: the binds kept, hidden (STM.R1a)

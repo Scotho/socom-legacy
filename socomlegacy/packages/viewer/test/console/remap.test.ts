@@ -8,13 +8,15 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PAD_ART } from '../../src/console/render/padArt';
-import { remapActionRow, REMAP_ASKING_WORDS, REMAP_CROUCH_ROW, remapDeadRow, REMAP_PRONE_ROW, REMAP_STANCE_ROW, padTeachMarks, remapOwnRows, type PadTeachMark } from '../../src/console/render/remap';
+import { TEACH_CANCELLED_WORDS, TEACH_SKIPPED_WORDS, draftMissingLine, remapLock, remapActionRow, REMAP_ASKING_WORDS, REMAP_CROUCH_ROW, remapDeadRightRow, remapDeadRow, REMAP_PRONE_ROW, REMAP_STANCE_ROW, padTeachMarks, remapOwnRows, type PadTeachMark } from '../../src/console/render/remap';
 import { TEACH_STEPS } from '../../src/padLayout';
 import { sampleAdapters } from '../../src/console/sampleAdapters';
 import { HOME_CATEGORY, REMAP_ROW, type Adapters } from '../../src/console/state';
 import { captureLauncher } from '../../src/console/history';
 import { pageList } from '../../src/console/grammar';
-import { PadBinding } from '../../src/padBinding';
+import { PadBinding, resetPadVisit, teachDeclinedKey, teachDraftKey } from '../../src/padBinding';
+import { ControllerInput } from '../../src/controllerInput';
+import { PAGE_FEATURES } from '../../src/padExtras';
 import { PAD_SELECTION_KEY } from '../../src/setupPad';
 import { SETUP_KEY, controllerStanceMode, defaultController, parseController, setControllerStanceMode } from '../../src/startupSettings';
 import { mountShell } from './shell';
@@ -64,6 +66,7 @@ afterEach(() => {
   window.requestAnimationFrame = realRaf;
   window.cancelAnimationFrame = realCaf;
   localStorage.clear();
+  resetPadVisit();                                                      // S1: the page load's visit store, per test
   vi.useRealTimers();
 });
 
@@ -157,9 +160,9 @@ describe('Cross listens, and the pad walker stands down', () => {
     expect(rowSub(A(0))).toBe('Release all buttons… 12 s');
     expect(said(ctl)).toEqual([['L1 R1', 'Cancel']]);
     hold(p); tick();
-    expect(rowSub(A(0))).toBe('Hold a button… 12 s');                  // LATER 380: a binding is a hold
+    expect(rowSub(A(0))).toBe('Hold a button or press a key… 12 s');   // LATER 380: a binding is a hold; BIND-COLUMN: or a key
     t += 4000; tick();
-    expect(rowSub(A(0))).toBe('Hold a button… 8 s');
+    expect(rowSub(A(0))).toBe('Hold a button or press a key… 8 s');
     // Down and Circle together: not a binding (two at once), and neither moves the focus nor closes the screen.
     hold(p, 13, 1); tick(); tick();
     expect(ctl.S.rm.row).toBe(A(0));
@@ -243,13 +246,13 @@ describe('a conflict reaches the Confirm, each answer stored', () => {
     ctl.S.rm.row = A(4);
     ctl.press('cross');
     hold(p); ctl.remapFrame(t += 16);
-    expect(rowSub(A(4))).toMatch(/^Hold a button… \d+ s$/);
+    expect(rowSub(A(4))).toMatch(/^Hold a button or press a key… \d+ s$/);
     hold(p, 7); ctl.remapFrame(t += 16);                 // L1 to R2's button: the question
     hold(p);
     expect(ctl.S.confirmKind).toBe('conflict');
     for (let i = 0; i < 5; i++) { t += 1000; ctl.remapFrame(t); }
     expect(rowSub(A(4))).toBe(REMAP_ASKING_WORDS);
-    expect(document.getElementById('stage')!.textContent).not.toMatch(/Hold a button…|Release all buttons…|\d+ s/);
+    expect(document.getElementById('stage')!.textContent).not.toMatch(/Hold a button|Release all buttons…|\d+ s/);
     ctl.press('cross');                                  // Cancel
     expect(ctl.S.overlay).toBeNull();
     expect(rowSub(A(4))).not.toBe(REMAP_ASKING_WORDS);
@@ -331,7 +334,8 @@ describe('Triangle restores the defaults, behind a Confirm', () => {
     ctl.remapFrame(t += 16);
     ctl.S.rm.row = remapDeadRow();
     ctl.press('right');
-    expect(stored()!.deadZone).toBe(0.06);                      // WM-PAD-DEADZONE: one step up from the default, 5 percent
+    // LATER 1962: the left stick's row writes the left stick's field only; `deadZone` stays as stored
+    expect([stored()!.deadZoneLeft, stored()!.deadZoneRight, stored()!.deadZone]).toEqual([0.06, undefined, 0.05]);   // WM-PAD-DEADZONE: one step up from the default, 5 percent
     ctl.press('triangle');
     expect(ctl.S.overlay).toBe('confirm');
     expect(ctl.S.confirmKind).toBe('restore');
@@ -339,7 +343,7 @@ describe('Triangle restores the defaults, behind a Confirm', () => {
     expect(document.querySelector('#overlay .cx-dialog__title')!.textContent).toBe('Restore the defaults?');
     ctl.press('cross');                                  // No
     expect(ctl.S.overlay).toBeNull();
-    expect(stored()!.deadZone).toBe(0.06);
+    expect(stored()!.deadZoneLeft).toBe(0.06);                  // LATER 1962: the left stick's field
     ctl.press('triangle');
     ctl.press('down');
     ctl.press('cross');                                  // Yes
@@ -403,7 +407,7 @@ describe('the live adapter', () => {
     window.dispatchEvent(new Event('blur'));
     expect(b.listening()).toBe(-1);
     window.dispatchEvent(new Event('focus'));
-    b.setDeadZone(0.2);
+    b.setDeadZone('left', 0.2);   // LATER 1962: one zone per stick
     expect(selected).toEqual(['auto']);
     remap.close();
     expect(remap.current()).toBeNull();
@@ -422,10 +426,10 @@ describe('the render: the rows and their glyphs', () => {
     const { ctl, p } = boot();
     openScreen(ctl);
     ctl.remapFrame(t += 16);
-    expect(rows()).toHaveLength(remapOwnRows('separate') + 2); // h59U9CLb: Extra binds; OBF-13: Finish, the last row
-    expect(remapOwnRows('separate')).toBe(20);
-    expect([REMAP_STANCE_ROW, REMAP_CROUCH_ROW, REMAP_PRONE_ROW, remapDeadRow(), remapActionRow()]).toEqual([0, 1, 2, 3, 4]);
-    expect([0, 1, 2, 3, 4].map(rowTitle)).toEqual(['Stance mode', 'Crouch', 'Prone', 'Pad dead zone (this browser)', 'Cross']);
+    expect(rows()).toHaveLength(remapOwnRows('separate') + PAGE_FEATURES.length + 2); // BIND-COLUMN: the Page features; DS3-SXS: Pressure controller setup; OBF-13: Finish, the last row
+    expect(remapOwnRows('separate')).toBe(21);                    // LATER 1962: two dead-zone rows (was 20)
+    expect([REMAP_STANCE_ROW, REMAP_CROUCH_ROW, REMAP_PRONE_ROW, remapDeadRow(), remapDeadRightRow(), remapActionRow()]).toEqual([0, 1, 2, 3, 4, 5]);
+    expect([0, 1, 2, 3, 4, 5].map(rowTitle)).toEqual(['Stance mode', 'Crouch', 'Prone', 'Left stick dead zone (this browser)', 'Right stick dead zone (this browser)', 'Cross']);   // LATER 1962: left then right
     expect(rowTitle(REMAP_STANCE_ROW)).toBe('Stance mode');
     expect(rows().slice(A(0), A(16)).map((_, i) => rowTitle(A(i)))).toEqual(['Cross', 'Circle', 'Square', 'Triangle', 'L1', 'R1', 'L2', 'R2', 'Select', 'Start', 'L3', 'R3', 'Up', 'Down', 'Left', 'Right']);
     for (const [i, k] of [[0, 'cross'], [1, 'circle'], [2, 'square'], [3, 'triangle']] as const) expect(glyph(A(i)).querySelector(`.cx-btn--${k}`)).not.toBeNull();
@@ -433,7 +437,8 @@ describe('the render: the rows and their glyphs', () => {
     expect(glyph(A(7)).querySelector('.cx-shoulder.is-trigger')!.textContent).toBe('R2');
     expect(glyph(A(9)).textContent).toBe('Options');                // OBF-10: the PlayStation pad's own print (the action stays Start)
     expect(rows()[A(0)]!.classList.contains('is-focused')).toBe(true);   // STANCE-TOP: it opens on Cross
-    expect([rowTitle(remapDeadRow()), rowValue(remapDeadRow())]).toEqual(['Pad dead zone (this browser)', '5%']);   // WM-PAD-DEADZONE: the default
+    expect([rowTitle(remapDeadRow()), rowValue(remapDeadRow())]).toEqual(['Left stick dead zone (this browser)', '5%']);   // WM-PAD-DEADZONE: the default
+    expect([rowTitle(remapDeadRightRow()), rowValue(remapDeadRightRow())]).toEqual(['Right stick dead zone (this browser)', '5%']);   // LATER 1962: the right stick's row
     expect([rowTitle(REMAP_CROUCH_ROW), glyph(REMAP_CROUCH_ROW).textContent]).toEqual(['Crouch', 'Unbound']);
     // The review's F1 (a): a SEPARATE reached through storage (saved, not stepped on the row) clones nothing -- Prone shows
     // Unbound, and Triangle keeps its stance until Prone is bound (`ControllerInput.poll`; `../stanceModes.test.ts`).
@@ -463,11 +468,22 @@ describe('the render: the rows and their glyphs', () => {
     ctl.S.rm.row = remapDeadRow();
     ctl.press('right'); ctl.press('right');
     expect(rowValue(remapDeadRow())).toBe('7%');
-    expect(stored()!.deadZone).toBe(0.07);
-    ctl.press('square');
-    expect(stored()!.deadZone).toBe(0.05);                      // WM-PAD-DEADZONE: Square writes the default, 5 percent
+    // LATER 1962: the left row steps the left stick only; the right row its own
+    expect([rowValue(remapDeadRightRow()), stored()!.deadZoneLeft, stored()!.deadZoneRight]).toEqual(['5%', 0.07, undefined]);
+    // Codex cx-pad-deadzone finding 2: each dead-zone row is a tuner in the legend (Left / Right change it, Square resets).
+    const leftLegend = said(ctl);
     ctl.press('down');
-    expect(ctl.S.rm.row).toBe(A(0));                            // DEAD-UP: Cross under the dead zone
+    expect(ctl.S.rm.row).toBe(remapDeadRightRow());             // LATER 1962: the right stick's row under the left's
+    expect(said(ctl)).toEqual(leftLegend);
+    expect(said(ctl).map(([, w]) => w)).not.toContain('Unbind');
+    ctl.press('left');
+    expect([rowValue(remapDeadRow()), rowValue(remapDeadRightRow()), stored()!.deadZoneLeft, stored()!.deadZoneRight]).toEqual(['7%', '4%', 0.07, 0.04]);
+    ctl.press('square');
+    // WM-PAD-DEADZONE: Square writes the default, 5 percent; LATER 1962: to both sticks, from either row
+    expect([stored()!.deadZoneLeft, stored()!.deadZoneRight]).toEqual([0.05, 0.05]);
+    expect(ctl.S.toast).toBe('Both sticks’ dead zones reset to 5%');
+    ctl.press('down');
+    expect(ctl.S.rm.row).toBe(A(0));                            // DEAD-UP: Cross under the dead zone (LATER 1962: the right row)
     ctl.S.rm.row = REMAP_STANCE_ROW;                            // SEP-ROWS: Crouch directly under the Stance mode
     ctl.press('down');
     expect(ctl.S.rm.row).toBe(REMAP_CROUCH_ROW);
@@ -496,8 +512,9 @@ describe('the render: the rows and their glyphs', () => {
     ctl.S.rm.row = A(15);                                       // Right, the last of the screen's own; OBF-13: Finish is
     ctl.press('down');
     expect(ctl.S.rm.row).toBe(remapOwnRows());
-    expect(rowTitle(remapOwnRows())).toBe('Extra binds');       // h59U9CLb: the extras' row, then Finish
-    expect(rowTitle(remapOwnRows() + 1)).toBe('Finish');
+    expect(rowTitle(remapOwnRows())).toBe('Streamer mode');     // BIND-COLUMN: the Page features first (h59U9CLb's Extra binds' place), then Finish
+    expect(rowTitle(remapOwnRows() + PAGE_FEATURES.length)).toBe('Pressure controller');        // DS3-SXS: always present, before Finish
+    expect(rowTitle(remapOwnRows() + PAGE_FEATURES.length + 1)).toBe('Finish');
     expect(controllerStanceMode()).toBe('separate');
   });
 
@@ -612,8 +629,8 @@ describe('CX-12: the mapping\'s rows are a paged list', () => {
     const { ctl, remap } = boot();
     openScreen(ctl);
     const list = pageList(ctl.S, ctl.A)!;
-    expect([list.at, list.count]).toEqual([A(0), remapOwnRows('pop') + 2]);   // STANCE-TOP: open on Cross; h59U9CLb: Extra binds; OBF-13: and Finish (STM-1: COMBINED's rows)
-    expect(rows()).toHaveLength(remapOwnRows('pop') + 2);
+    expect([list.at, list.count]).toEqual([A(0), remapOwnRows('pop') + PAGE_FEATURES.length + 2]);   // STANCE-TOP: open on Cross; BIND-COLUMN: the Page features; DS3-SXS: the setup row; OBF-13: and Finish (STM-1: COMBINED's rows)
+    expect(rows()).toHaveLength(remapOwnRows('pop') + PAGE_FEATURES.length + 2);
     list.set(4);
     expect(ctl.S.rm.row).toBe(4);
     ctl.S.rm.row = A(0);
@@ -682,7 +699,7 @@ describe('LATER 380: the screen drawn round the controller', () => {
     expect(document.querySelector('#stage [data-pad-key="10"] .cx-pad__bind')!.textContent).toBe('C');   // the bind it carries
   });
 
-  it('first connect of a pad of another layout: the screen opens, its first press begins the pass, Not now is the panel\'s', () => {
+  it('first connect of a pad of another layout: the screen opens, its first press begins the pass, Skip is the panel\'s', () => {
     const { ctl } = boot({ withPad: null });
     const odd = pad('Twin USB Joystick (Vendor: 0810 Product: 0001)', '');
     pads = [odd];
@@ -697,19 +714,22 @@ describe('LATER 380: the screen drawn round the controller', () => {
     expect(key(0).classList.contains('is-lit')).toBe(true);           // the step's button glows on the drawing
     // #491's review, 3: a required step has no prompt (Circle on the pad would be the step's own input), and its line says
     // the ways out; 5: Escape is not the pass's (the page's keydown never reaches a pad being taught).
-    expect(said(ctl)).toEqual([]);
-    expect(document.querySelector('#stage .cx-teach__line')!.textContent).toBe('Hold it until the ring fills. The menus need it. To stop, choose Not now, or leave the controller for 20 seconds.');
+    // LATER 2019: Skip on any step, a required one too -- the legend's Circle, the panel's Skip; "Not now" is gone (one action).
+    expect(said(ctl)).toEqual([['circle', 'Skip']]);
+    expect(document.querySelector('#stage .cx-teach__line')!.textContent).toBe('Hold it until the ring fills. The menus need it. To stop, choose Skip, or leave the controller for 20 seconds.');
+    expect(document.querySelector('#stage [data-act="teachcancel"]')).toBeNull();
     expect(ctl.capturing()).toBe(true);
     expect(ctl.escape()).toBe(false);
-    click(document.querySelector('#stage [data-act="teachcancel"]')!);  // the panel's Not now
-    expect(document.querySelector('#stage .cx-teach__count')!.textContent).toBe('Another layout');
-    expect(document.querySelector('#stage .cx-teach__go')!.textContent).toBe('Choose Start to begin.');
-    hold(odd, 2); ctl.remapFrame(t += 16);                             // Not now: a press does not begin it again
-    expect(document.querySelector('#stage .cx-teach__count')!.textContent).toBe('Another layout');
-    expect(said(ctl)).toEqual([['cross', 'Start'], ['circle', 'Back']]);
+    click(document.querySelector('#stage [data-act="teachskip"]')!);   // the panel's Skip: the whole pass left
+    expect(document.querySelector('#stage [data-key="teach"]')).toBeNull();
+    expect(document.querySelector('#stage [data-key="remap-rows"]')).not.toBeNull();   // the Button mapping list
+    expect(document.querySelector('#stage [data-extra="teach"] .cx-item__title')!.textContent).toBe('Teach this controller');
+    hold(odd, 2); ctl.remapFrame(t += 16);                             // Skipped: a press does not begin it again
+    expect(document.querySelector('#stage [data-key="teach"]')).toBeNull();
+    expect(ctl.A.remap!.current()!.teachState()).toBeNull();
   });
 
-  it("a step that may be skipped: the legend's one prompt is Circle's Skip, as the taught Circle's tap does on the pad", () => {
+  it("a step that may be skipped: the legend's Cross is Next and its Circle Skip, which ends the pass keeping what is taught", () => {
     const { ctl } = boot({ withPad: null });
     const odd = pad('Twin USB Joystick (Vendor: 0810 Product: 0001)', '');
     pads = [odd];
@@ -726,16 +746,23 @@ describe('LATER 380: the screen drawn round the controller', () => {
     for (const [axis, v] of [[0, 1], [1, 1], [2, 1], [3, 1]] as const) step(() => { hold(odd); odd.axes = [0, 0, 0, 0].map((x, i) => (i === axis ? v : x)); });
     hold(odd); odd.axes = [0, 0, 0, 0]; ctl.remapFrame(t += 16);
     expect(count()).toBe('Step 12 of 20');
-    expect(said(ctl)).toEqual([['circle', 'Skip']]);
-    expect(document.querySelector('#stage .cx-teach__line')!.textContent).toBe('Hold it until the ring fills, or tap Circle to skip it.');
-    ctl.press('circle');                                                // the prompt's Circle: Skip, never Not now
+    expect(said(ctl)).toEqual([['cross', 'Next'], ['circle', 'Skip']]);
+    expect(document.querySelector('#stage .cx-teach__line')!.textContent).toBe('Hold it until the ring fills, or tap Cross for the next one. Tap Circle to finish here.');
+    expect(document.querySelector('#stage [data-act="teachnext"]')!.textContent).toBe('Next');
+    ctl.press('cross');                                                 // the prompt's Cross: Next
     ctl.remapFrame(t += 16);
     expect(count()).toBe('Step 13 of 20');
+    ctl.press('circle');                                                // the prompt's Circle: Skip -- the required eleven kept
+    ctl.remapFrame(t += 16);
+    expect(ctl.A.remap!.current()!.teachState()).toBeNull();
+    expect(ctl.S.toast).toBe('Controller taught. Its buttons now work in the menus and in a match.');
+    expect(document.querySelector('#stage [data-key="remap-rows"]')).not.toBeNull();
+    expect(document.querySelector('#stage [data-extra="teach"] .cx-item__title')!.textContent).toBe('Teach again');
   });
 
   // #491's re-read, 1: the screen's Back (and the overlay's close) send Circle, which is Skip during the pass -- so on this
   // screen during the pass they are Not now, never a Skip and never nothing.
-  it("the screen's Back during the pass is Not now", () => {
+  it("the screen's Back during the pass is Skip", () => {
     const { ctl } = boot({ withPad: null });
     const odd = pad('Twin USB Joystick (Vendor: 0810 Product: 0001)', '');
     pads = [odd];
@@ -745,8 +772,9 @@ describe('LATER 380: the screen drawn round the controller', () => {
     hold(odd); ctl.remapFrame(t += 16);
     expect(document.querySelector('#stage .cx-teach__count')!.textContent).toBe('Step 1 of 20');
     click(document.querySelector('#stage [data-act="press"][data-b="circle"]')!);   // the header's Back
-    expect(document.querySelector('#stage .cx-teach__count')!.textContent).toBe('Another layout');
-    expect(ctl.S.toast).toBe('Not now. Teach it later in Settings · Controller.');
+    expect(document.querySelector('#stage [data-key="teach"]')).toBeNull();
+    expect(document.querySelector('#stage [data-key="remap-rows"]')).not.toBeNull();
+    expect(ctl.S.toast).toBe(TEACH_SKIPPED_WORDS);
     expect(ctl.S.screen).toBe('remap');
   });
 
@@ -983,15 +1011,15 @@ describe('WM-9: a rebind onto a menu button, and a listen asked of an untaught p
     expect(stored()!.bindings[9]).toBe(9);
   });
 
-  it('an untaught pad of another layout, Not now chosen: a button clicked on the drawing says to teach it, and begins the pass', () => {
+  it('an untaught pad of another layout, Skip chosen: a button clicked on the drawing says to teach it, and begins the pass', () => {
     const { ctl } = boot({ withPad: null });
     const odd = pad('Twin USB Joystick (Vendor: 0810 Product: 0001)', '');
     pads = [odd];
     window.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: odd }));
     ctl.remapFrame(t += 16);
     click(document.querySelector('#stage [data-act="teachstart"]')!);
-    click(document.querySelector('#stage [data-act="teachcancel"]')!);  // Not now
-    expect(document.querySelector('#stage .cx-teach__count')!.textContent).toBe('Another layout');
+    click(document.querySelector('#stage [data-act="teachskip"]')!);   // Skip
+    expect(document.querySelector('#stage [data-key="teach"]')).toBeNull();
     click(document.querySelector('#stage [data-pad-key="9"]')!);       // START on the drawing
     expect(ctl.S.toast).toBe('This controller uses another layout: teach it its buttons first.');
     expect(remapTeaching(ctl)).toBe(true);
@@ -1031,8 +1059,281 @@ describe('WM-9: a rebind onto a menu button, and a listen asked of an untaught p
     vi.spyOn(remap.current()!, 'listen').mockReturnValue(false);
     ctl.S.rm.row = A(9);
     ctl.press('cross');
-    expect(ctl.S.legendError).toBe('Finish teaching this controller first, or choose Not now.');
+    expect(ctl.S.legendError).toBe('Finish teaching this controller first, or choose Skip.');
   });
 
   const remapTeaching = (ctl: ConsolePage['ctl']): boolean => ctl.A.remap!.current()!.teachState() !== null;
+});
+
+/**
+ * LATER 2019 (R509 part B, half 1; product track, a browser adaptation, OT.R28): an unrecognised pad's pass is a one-time
+ * wizard -- Skip on any step leaves it for the Button mapping list, "declined" is kept per pad, so a later visit (a fresh
+ * page) neither opens the screen at its connect nor begins the pass at its first press; the Teach this controller row
+ * re-enters it. Another pad is offered its own pass.
+ */
+describe('LATER 2019: the unrecognised pad\'s one-time wizard', () => {
+  const click = (el: Element): void => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); };
+  const ODD = 'Twin USB Joystick (Vendor: 0810 Product: 0001)';
+  const connect = (p: Pad): void => { pads = [p]; window.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: p })); };
+  const skipOnce = (): void => {
+    const { ctl } = boot({ withPad: null });
+    const odd = pad(ODD, '');
+    connect(odd);
+    expect(ctl.S.screen).toBe('remap');
+    ctl.remapFrame(t += 16);
+    hold(odd, 2); ctl.remapFrame(t += 16);
+    hold(odd); ctl.remapFrame(t += 16);
+    ctl.press('circle');                                                // Circle on a required step: Skip
+    expect(ctl.A.remap!.current()!.teachState()).toBeNull();
+    expect(ctl.S.toast).toBe(TEACH_SKIPPED_WORDS);
+    page!.dispose(); page = null;
+  };
+
+  it('declined is kept: a fresh page opens nothing at the same pad\'s connect, and its screen is the list, the pass not begun by a press', () => {
+    skipOnce();
+    const { ctl } = boot({ withPad: null });
+    const odd = pad(ODD, '');
+    connect(odd);
+    expect(ctl.S.screen).not.toBe('remap');
+    expect(ctl.S.toast).toBe('Controller connected');
+    openScreen(ctl);
+    ctl.remapFrame(t += 16);
+    expect(document.querySelector('#stage [data-key="teach"]')).toBeNull();
+    expect(document.querySelector('#stage [data-key="remap-rows"]')).not.toBeNull();
+    hold(odd, 2); ctl.remapFrame(t += 16);
+    hold(odd); ctl.remapFrame(t += 16);
+    expect(ctl.A.remap!.current()!.teachState()).toBeNull();
+    // the walk reaches the Teach this controller row, whose Cross begins the pass again
+    const at = [...document.querySelectorAll<HTMLElement>('#stage [data-act="remaprow"]')].findIndex((e) => e.dataset['extra'] === 'teach');
+    expect(at).toBeGreaterThan(0);
+    ctl.S.rm.row = at;
+    ctl.press('cross');
+    expect(ctl.A.remap!.current()!.teachState()).toMatchObject({ step: 0 });
+  });
+
+  // The fresh review of e8dcf57e84, SF-4: with storage refusing every write (blocked site data), Skip still sticks for this
+  // page load -- the screen keeps its own mark (`S.rm.teachDeclined`) beside the machine's -- so the next press does not
+  // begin the pass again, and the list's rows are open for drafting.
+  it('SF-4: storage refusing every write -- after Skip the next press does not begin the pass again; the rows draft', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('denied', 'QuotaExceededError'); });
+    try {
+      const { ctl } = boot({ withPad: null });
+      const odd = pad(ODD, '');
+      connect(odd);
+      ctl.remapFrame(t += 16);
+      hold(odd, 2); ctl.remapFrame(t += 16);
+      hold(odd); ctl.remapFrame(t += 16);
+      expect(ctl.A.remap!.current()!.teachState()).toMatchObject({ step: 0 });
+      ctl.press('circle');                                              // Skip
+      expect(ctl.S.toast).toBe(TEACH_SKIPPED_WORDS);
+      expect(ctl.S.rm.teachDeclined, 'the screen\'s own mark for this visit').toBe(true);
+      expect(localStorage.length).toBe(0);
+      hold(odd, 2); ctl.remapFrame(t += 16);
+      hold(odd); ctl.remapFrame(t += 16);
+      expect(ctl.A.remap!.current()!.teachState(), 'not begun again').toBeNull();
+      expect(document.querySelector('#stage [data-key="teach"]')).toBeNull();
+      expect(ctl.A.remap!.current()!.drafting(), 'the rows draft in memory').toBe(true);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  // The delta review of aa57ac6f9b, S1: the visit's marks hold for the page load, not only while Button mapping stays open
+  // -- the screen closed and opened again (a new PadBinding) neither begins the pass again nor loses the drafted rows.
+  it('S1: storage refusing every write -- Skip, two rows drafted, the screen closed and opened again: no pass, the rows kept', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('denied', 'QuotaExceededError'); });
+    try {
+      const { ctl } = boot({ withPad: null });
+      const odd = pad(ODD, '');
+      connect(odd);
+      ctl.remapFrame(t += 16);
+      hold(odd, 2); ctl.remapFrame(t += 16);
+      hold(odd); ctl.remapFrame(t += 16);
+      ctl.press('circle');                                              // Skip
+      ctl.remapFrame(t += 16);
+      const draftRow = (row: number, button: number): void => {
+        ctl.S.rm.row = row; ctl.press('cross');
+        ctl.remapFrame(t += 16);
+        hold(odd, button); ctl.remapFrame(t += 16);
+        hold(odd); ctl.remapFrame(t += 16);
+      };
+      draftRow(A(0), 2);
+      draftRow(A(1), 1);
+      const before = ctl.A.remap!.current()!;
+      expect(before.draft().buttons.slice(0, 2)).toEqual([{ button: 2 }, { button: 1 }]);
+      ctl.closeRemap();
+      expect(ctl.S.screen).not.toBe('remap');
+      openScreen(ctl);
+      const m = ctl.A.remap!.current()!;
+      expect(m, 'a new machine').not.toBe(before);
+      ctl.remapFrame(t += 16);
+      hold(odd, 2); ctl.remapFrame(t += 16);
+      hold(odd); ctl.remapFrame(t += 16);
+      expect(m.teachState(), 'the pass not begun again').toBeNull();
+      expect(m.teachDeclined()).toBe(true);
+      expect(m.drafting(), 'the rows still draft').toBe(true);
+      expect(m.draft().buttons.slice(0, 2), 'the drafted rows kept').toEqual([{ button: 2 }, { button: 1 }]);
+      expect(localStorage.length).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  // The delta review of aa57ac6f9b, S3: Skip on a re-teach (the pad already has a layout) only cancels -- the toast says the
+  // controller keeps its buttons, not "teach it later"; an untaught pad's Skip keeps TEACH_SKIPPED_WORDS (skipOnce above).
+  it('S3: Skip on a re-teach toasts TEACH_CANCELLED_WORDS; the pad keeps its layout', () => {
+    const GAMESIR = 'GameSir-G7 HE Controller for Xbox (Vendor: 3537 Product: 1082)';
+    const gs: Pad = { ...pad(GAMESIR, ''), axes: Array.from({ length: 10 }, () => 0), buttons: Array.from({ length: 15 }, () => ({ pressed: false, touched: false, value: 0 })) };
+    const { ctl } = boot({ withPad: gs });
+    openScreen(ctl);
+    ctl.remapFrame(t += 16);
+    const m = ctl.A.remap!.current()!;
+    expect(m.usable()).toBe(true);
+    const at = rows().findIndex((e) => e.dataset['extra'] === 'teach');
+    expect(at).toBeGreaterThan(0);
+    ctl.S.rm.row = at;
+    ctl.press('cross');
+    expect(m.teachState()).toMatchObject({ step: 0 });
+    ctl.press('circle');                                                // Skip
+    expect(m.teachState()).toBeNull();
+    expect(m.usable(), 'the layout kept').toBe(true);
+    expect(TEACH_CANCELLED_WORDS).toBe('Teaching cancelled. The controller keeps the buttons it had.');
+    expect(ctl.S.toast).toBe(TEACH_CANCELLED_WORDS);
+  });
+
+  it('declined is per pad: another unrecognised pad is offered its own pass', () => {
+    skipOnce();
+    const { ctl } = boot({ withPad: null });
+    connect(pad('Generic USB Gamepad (Vendor: 0079 Product: 0006)', ''));
+    expect(ctl.S.screen).toBe('remap');
+    ctl.remapFrame(t += 16);
+    expect(document.querySelector('#stage [data-key="teach"]')).not.toBeNull();
+  });
+
+  it('the list after Skip: the rows are not locked (LATER 2019 half 2), the Teach this controller row\'s Cross begins the pass', () => {
+    const { ctl } = boot({ withPad: null });
+    const odd = pad(ODD, '');
+    connect(odd);
+    ctl.remapFrame(t += 16);
+    click(document.querySelector('#stage [data-act="teachstart"]')!);
+    click(document.querySelector('#stage [data-act="teachskip"]')!);
+    ctl.remapFrame(t += 16);
+    const list = [...document.querySelectorAll<HTMLElement>('#stage [data-act="remaprow"]')];
+    const action = list[A(9)]!;
+    expect(action.classList.contains('is-disabled')).toBe(false);
+    expect(remapLock(ctl.A.remap!.current()!)).toBeNull();
+    ctl.press('down');                                                  // the list walks (no Start / Back short-cut)
+    expect(ctl.S.rm.row).toBe(A(1));
+    const at = list.findIndex((e) => e.dataset['extra'] === 'teach');
+    click(list[at]!);
+    expect(ctl.A.remap!.current()!.teachState()).toMatchObject({ step: 0 });
+  });
+
+  /**
+   * LATER 2019 half 2 (the owner's "bind rows directly"; R523's draft): after Skip each row's primary binds the pad's RAW
+   * button, the stick directions have rows of their own, a line names what the menus still need, and the eleven set make
+   * the draft the pad's layout.
+   */
+  const skipped = () => {
+    const r = boot({ withPad: null });
+    const odd = pad(ODD, '');
+    connect(odd);
+    r.ctl.remapFrame(t += 16);
+    click(document.querySelector('#stage [data-act="teachstart"]')!);
+    click(document.querySelector('#stage [data-act="teachskip"]')!);
+    r.ctl.remapFrame(t += 16);
+    return { ...r, odd };
+  };
+  const missingLine = (): string => document.querySelector('#stage [data-draft-missing]')?.textContent ?? '';
+  const REQUIRED = TEACH_STEPS.filter((s) => s.required).map((s) => s.name);
+
+  it('a row\'s primary captures the raw press into the draft: said, drawn, and struck from the missing line', () => {
+    const { ctl, odd } = skipped();
+    expect(missingLine()).toBe(draftMissingLine(REQUIRED));
+    ctl.S.rm.row = A(0);
+    ctl.press('cross');
+    expect(ctl.A.remap!.current()!.listening()).toBe(0);
+    ctl.remapFrame(t += 16);
+    hold(odd, 2); ctl.remapFrame(t += 16);
+    hold(odd); ctl.remapFrame(t += 16);
+    expect(ctl.A.remap!.current()!.listening()).toBe(-1);
+    expect(ctl.S.toast).toBe('Cross set to Button 3.');
+    expect(rows()[A(0)]!.querySelector('.cx-remap__slot')!.textContent).toBe('Button 3');
+    expect(missingLine()).toBe(draftMissingLine(REQUIRED.slice(1)));
+    expect(stored()?.layout ?? null, 'no layout written half-made').toBeNull();
+  });
+
+  it('the stick directions have rows of their own for the drafting pad, which bind a stick axis', () => {
+    const { ctl, odd } = skipped();
+    const sticks = rows().filter((e) => e.dataset['extra']?.startsWith('stick:'));
+    expect(sticks.map((e) => e.querySelector('.cx-item__title')!.textContent)).toEqual(TEACH_STEPS.filter((s) => s.kind === 'axis').map((s) => s.name));
+    ctl.S.rm.row = rows().indexOf(sticks[0]!);
+    ctl.press('cross');
+    ctl.remapFrame(t += 16);
+    odd.axes[0] = 1; ctl.remapFrame(t += 16);
+    odd.axes[0] = 0; ctl.remapFrame(t += 16);
+    expect(ctl.A.remap!.current()!.draft().axes[0]).toEqual({ axis: 0, invert: false });
+  });
+
+  it('the eleven set: the draft becomes the layout, the pad taught, the stick rows and the missing line gone', () => {
+    const { ctl, odd } = skipped();
+    const m = ctl.A.remap!.current()!;
+    const press = (row: number, input: () => void): void => {
+      ctl.S.rm.row = row; ctl.press('cross');
+      ctl.remapFrame(t += 16);
+      input(); ctl.remapFrame(t += 16);
+      hold(odd); odd.axes = [0, 0, 0, 0]; ctl.remapFrame(t += 16);
+    };
+    press(A(0), () => hold(odd, 2));
+    press(A(1), () => hold(odd, 1));
+    press(A(9), () => hold(odd, 9));
+    press(A(12), () => hold(odd, 12));
+    press(A(13), () => hold(odd, 13));
+    press(A(14), () => hold(odd, 14));
+    press(A(15), () => hold(odd, 15));
+    const stickRow = (k: number): number => rows().findIndex((e) => e.dataset['extra'] === `stick:${k}`);
+    press(stickRow(0), () => { odd.axes[0] = 1; });
+    press(stickRow(1), () => { odd.axes[1] = 1; });
+    press(stickRow(2), () => { odd.axes[2] = 1; });
+    expect(stored()?.layout ?? null).toBeNull();
+    press(stickRow(3), () => { odd.axes[3] = 1; });
+    expect(ctl.S.toast).toBe('Controller taught. Its buttons now work in the menus and in a match.');
+    expect(m.usable()).toBe(true);
+    expect(stored()!.layout!.buttons[0]).toEqual({ button: 2 });
+    expect(rows().some((e) => e.dataset['extra']?.startsWith('stick:'))).toBe(false);
+    expect(missingLine()).toBe('');
+  });
+});
+
+/**
+ * LATER 2019: a recognised pad -- one of the standard layout, or one whose layout is built in (`padKnownLayouts`) -- is
+ * untouched by the one-time wizard: a "declined" record stored under its own key changes nothing the screen draws, the
+ * legend says, the rows offered, or what its reader (`ControllerInput`, what the match reads) gives.
+ */
+describe('LATER 2019: a recognised pad is unchanged', () => {
+  const GAMESIR = 'GameSir-G7 HE Controller for Xbox (Vendor: 3537 Product: 1082)';
+  const gamesir = (): Pad => ({ ...pad(GAMESIR, ''), axes: Array.from({ length: 10 }, () => 0), buttons: Array.from({ length: 15 }, () => ({ pressed: false, touched: false, value: 0 })) });
+  for (const [name, make] of [['a standard pad', () => pad()], ['a pad with a built-in layout', gamesir]] as const) {
+    it(`${name}: the screen, the legend, the rows and the reader's view are the same with a declined record stored`, () => {
+      const p = make();
+      const look = (): { html: string; said: [string, string][]; rows: number; view: string } => {
+        const { ctl } = boot({ withPad: p });
+        openScreen(ctl);
+        hold(p, 0); ctl.remapFrame(t += 16);
+        const html = document.querySelector('#stage section')!.outerHTML;
+        const out = { html, said: said(ctl), rows: rows().length, view: '' };
+        const input = new ControllerInput();
+        input.waitForRest = false;
+        out.view = JSON.stringify(input.poll({ getGamepads: () => [p] }));
+        hold(p);
+        page!.dispose(); page = null;
+        return out;
+      };
+      const before = look();
+      localStorage.setItem(teachDeclinedKey(p), '1');
+      // LATER 2019 half 2: a draft stored under the pad's key changes nothing for a recognised pad either.
+      localStorage.setItem(teachDraftKey(p), JSON.stringify({ version: 1, buttons: [{ button: 5 }, ...Array.from({ length: 16 }, () => null)], axes: [null, null, null, null] }));
+      const after = look();
+      expect(after).toEqual(before);
+      expect(before.html).not.toContain('Teach this controller');
+      expect(before.html).not.toContain('data-extra="stick:');
+      expect(before.html).not.toContain('data-draft-missing');
+    });
+  }
 });

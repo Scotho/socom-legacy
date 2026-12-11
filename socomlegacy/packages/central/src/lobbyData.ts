@@ -1,4 +1,5 @@
-import { mapDisplayName } from '@s2u/archive/mapNames';
+import { MAP_TABLE, mapDisplayName, mapVariantLabel } from '@s2u/archive/mapNames';
+import { playedGameType } from '@s2u/archive/respawnMaps';   // DGR A2 (OT.R137): a plain module, loadable natively (vite.config)
 /**
  * The public lobby's data and its page head (LINK-3..5; product track, OT.R53), apart from the lobby card's drawing
  * (`./lobbyCard`, which re-exports all of this): it imports no card kit, asset reader or service, so the viewer's
@@ -77,10 +78,25 @@ export function mapName(level: number): string {
   return mapDisplayName(level);
 }
 
-/** The mode word, or MEDLEY when the playlist's types differ (GAME DETAILS, `gameDetails`). */
-export function modeWord(level: number, playlist: readonly number[]): string {
+/**
+ * LATER 1799 (b) (an adaptation: the original has no Day maps): a room's map as its people read it -- the plain public
+ * name (`mapName`'s) with the room's variant (`@s2u/archive` `mapVariantLabel`: a `MAP_VARIANTS` pair's title, `Abandoned
+ * (Day)`; no variant, a Night one or a name off the table the name as it is). The summary's `map` stays the plain name (the
+ * card's still is found by it); only what is drawn or titled is named by this.
+ */
+export function variantMapName(plainName: string, variant: string | null | undefined): string {
+  const row = MAP_TABLE.find((r) => r.title === plainName);
+  return row ? mapVariantLabel(row.stem, variant) : plainName;
+}
+
+/**
+ * The mode word, or MEDLEY when the playlist's types differ (GAME DETAILS, `gameDetails`). DGR A2 (MISSION OT.R137):
+ * `respawn` the game's RulesSet respawn bit -- each map takes the type its room plays (`playedGameType`), so a respawn
+ * Desert Glory game says SUPPRESSION (`DESERT_GLORY_RESPAWN_ADAPTATION`), never EXTRACTION; absent or false, the map's.
+ */
+export function modeWord(level: number, playlist: readonly number[], respawn = false): string {
   const levels = playlist.length > 0 ? playlist : (level > 0 ? [level] : []);
-  const types = levels.map((n) => MAP_TYPES[n] ?? 0);
+  const types = levels.map((n) => playedGameType(respawn ? 'respawn' : 'classic', MAP_TYPES[n] ?? 0, `MP${n}`));
   if (types.length === 0) return 'UNKNOWN';
   if (types.some((t) => t !== types[0])) return 'MEDLEY';
   return TYPE_WORDS[types[0]!] ?? 'UNKNOWN';
@@ -119,6 +135,8 @@ export interface LobbyLinkSource {
   maxPlayers: number;
   /** The watchers, apart from `players` (`RoomService.lobbyLink`); absent, none. */
   watching?: number;
+  /** DGR A2 (OT.R137): the game's respawn bit as the room plays it (`modeWord`'s `respawn`); absent, off. */
+  respawn?: boolean;
 }
 
 export type LobbyBody = Omit<PublicLobby, 'stateHash'>;
@@ -159,7 +177,7 @@ export function describeLobby(source: LobbyLinkSource | null): LobbyBody {
     name: isPrivate ? 'Private match' : capName(cutDrawn(source.gameName)),
     private: isPrivate,
     map: mapName(level),
-    mode: modeWord(level, source.playlist),
+    mode: modeWord(level, source.playlist, source.respawn === true),   // DGR A2 (OT.R137)
     players: Math.max(0, Math.trunc(source.players)),
     maxPlayers: Math.max(0, Math.trunc(source.maxPlayers)),
     ...(watching > 0 ? { watching } : {}),

@@ -1,4 +1,5 @@
-import { mapLabel } from '@s2u/archive/mapNames';
+import { mapLabel, variantTitle, type MapVariant } from '@s2u/archive/mapNames';
+import { ownerRespawnMap } from '@s2u/archive/respawnMaps';
 import {
   GAME_LIST_QUERY, MEDIUS_STATUS, ROOM_LIST_QUERY, gameDetails, gameListRow, gameStatsD, roomEligibleRanks, roomOrder,
   type ChannelListEntry, type GameDetails, type GameListEntry, type MissionRecord,
@@ -108,6 +109,8 @@ export interface LobbyRoom {
   ranks: number[];
   /** The players' names; [] for none or withheld; null when the members route did not answer. */
   names: string[] | null;
+  /** LUI-11 (a browser adaptation): how many are in it when its names are withheld, as the members route counts them. */
+  withheld?: number;
   /** GAME-PING / LATER 455 (a browser adaptation): its host's door origin for the page's ping probe, when central names one. */
   door?: string;
 }
@@ -126,8 +129,16 @@ export interface LobbyGame {
   ranks: number[];
   /** The map's archive stem (`MP<level>`), or null for none named. */
   map: string | null;
+  /**
+   * LATER 1799 (b) (a browser adaptation: the original has no Day maps): the variant the game plays, as the members route's
+   * entry says it (`day` or `night`); absent for a plain game, an older server, or any other word. Names the map
+   * (`gameMapName`); never read by the game itself.
+   */
+  variant?: MapVariant;
   private: boolean;
   names: string[] | null;
+  /** LUI-11 (a browser adaptation): its seats with sides and spectator flags, when the members route listed the game. */
+  seats?: MemberSeat[];
   /** Its round is under way: the server reports its world active (`MU_LOBBY_WORLD_ACTIVE`); else it is in its game lobby. */
   inProgress: boolean;
   /** The list's entry as it came (MU-13d: GAME DETAILS reads its GameStats and RulesSet, `lobbyGameDetails`). */
@@ -143,7 +154,19 @@ export interface LobbyGame {
 
 export interface LobbyView { rooms: LobbyRoom[]; games: LobbyGame[]; /** Whether the members route answered. */ names: boolean }
 
-export interface MembersEntry { mediusWorldId: number; name: string; private: boolean; players: string[]; room?: number | null }
+/**
+ * LUI-11 (a browser adaptation): one game seat as the members route gives it -- its name, its side (null: none named,
+ * or an older central that sends none) and whether it watches (false when absent).
+ */
+export interface MemberSeat { name: string; side: 'seal' | 'terrorist' | null; spectator: boolean }
+
+export interface MembersEntry {
+  mediusWorldId: number; name: string; private: boolean; players: string[]; room?: number | null; variant?: MapVariant;
+  /** LUI-11: a game's seats with their sides and flags, in the route's order (the names of `players`). */
+  seats?: MemberSeat[];
+  /** LUI-11: a password room's head count when its names are withheld from this caller; absent from an older central. */
+  count?: number;
+}
 export interface MembersAnswer { rooms: MembersEntry[]; games: MembersEntry[] }
 
 const isInt = (v: unknown): v is number => Number.isSafeInteger(v);
@@ -157,12 +180,21 @@ function membersEntry(raw: unknown, game: boolean): MembersEntry {
   const e = obj(raw);
   const players = e['players'];
   if (!isInt(e['mediusWorldId']) || !isStr(e['name']) || !Array.isArray(players)) throw new Error('members: not the shape');
-  const names = players.map((p) => { const n = obj(p)['name']; if (!isStr(n)) throw new Error('members: not the shape'); return n; });
+  // LUI-12 (the review F2): a seat with an empty name is no seat -- dropped from the names and the seats alike, never counted.
+  const kept = players.map((p) => { const s = obj(p); if (!isStr(s['name'])) throw new Error('members: not the shape'); return s; }).filter((s) => s['name'] !== '');
+  const names = kept.map((s) => s['name'] as string);
   const out: MembersEntry = { mediusWorldId: e['mediusWorldId'], name: e['name'], private: e['private'] === true, players: names };
   if (game) {
     const room = e['room'];
     if (room !== null && room !== undefined && !isInt(room)) throw new Error('members: not the shape');
     out.room = room ?? null;
+    if (e['variant'] === 'day' || e['variant'] === 'night') out.variant = e['variant'];   // LATER 1799 (b): any other word is dropped
+    // LUI-11: a side other than the two words, or a flag other than true, is none -- dropped, never refused (an older or newer central).
+    out.seats = kept.map((s, i): MemberSeat => {
+      return { name: names[i]!, side: s['side'] === 'seal' || s['side'] === 'terrorist' ? s['side'] : null, spectator: s['spectator'] === true };
+    });
+  } else if (isInt(e['count']) && e['count'] >= 0) {
+    out.count = e['count'];   // LUI-11: a withheld room's count; anything else is none
   }
   return out;
 }
@@ -227,7 +259,7 @@ export function lobbyViewOf(channels: readonly ChannelListEntry[], games: readon
     const priv = locked || m?.private === true;
     return {
       id: e.mediusWorldId, name: e.lobbyName, players: e.playerCount & 0xffff, max: e.maxPlayers & 0xffff, locked, private: priv,
-      ranks: roomEligibleRanks(e.genericField1), names: namesOf(m, priv), ...(doorById.has(e.mediusWorldId) ? { door: doorById.get(e.mediusWorldId)! } : {}),
+      ranks: roomEligibleRanks(e.genericField1), names: namesOf(m, priv), ...(m?.count !== undefined ? { withheld: m.count } : {}), ...(doorById.has(e.mediusWorldId) ? { door: doorById.get(e.mediusWorldId)! } : {}),
     };
   });
   const list = games.filter((e) => e.status === MEDIUS_STATUS.Success).map((e): LobbyGame => {
@@ -241,7 +273,8 @@ export function lobbyViewOf(channels: readonly ChannelListEntry[], games: readon
     return {
       id: e.mediusWorldId, name: String(c[0]), room, ...(door !== undefined ? { door } : {}),
       inPlayers: Number(c[1]), maxIn: Number(c[2]), spectators: Number(c[3]), maxSpectators: Number(c[4]), ping: Number(c[5]),
-      locked, clan: c[7] === 0, ranks: c.slice(8).map(Number), map: mapOf(e), private: priv, names: namesOf(m, priv),
+      locked, clan: c[7] === 0, ranks: c.slice(8).map(Number), map: mapOf(e), ...(m?.variant ? { variant: m.variant } : {}), private: priv, names: namesOf(m, priv),
+      ...(m?.seats ? { seats: m.seats.map((s) => ({ ...s })) } : {}),
       inProgress: e.worldStatus === MU_LOBBY_WORLD_ACTIVE, entry: e,
     };
   });
@@ -254,7 +287,7 @@ export function lobbyViewOf(channels: readonly ChannelListEntry[], games: readon
  * (`missions`, `missionlist.rdr`) also the availability, the map's name and the type word. No second decoding.
  */
 export function lobbyGameDetails(g: LobbyGame, missions: readonly MissionRecord[] | null): GameDetails {
-  return gameDetails(g.entry, missions);
+  return gameDetails(g.entry, missions, (n: number, type: number) => ownerRespawnMap(`MP${n}`, type));   // DGR A2 (OT.R137): respawn Desert Glory SUPPRESSION
 }
 
 // ---- the source ----
@@ -420,6 +453,15 @@ export function fetchCustomMatchSource(base: string, fetchFn: typeof fetch = (..
       }
     },
   };
+}
+
+/**
+ * LATER 1799 (b) (a browser adaptation): a game's map name with its variant -- `@s2u/archive`'s `variantTitle` of the game's
+ * stem and the members route's variant (`Rat's Nest (Day)`) when that pair is on the variant table, else `plain`, the name
+ * the caller read as before (the disc's, or the name table's). A plain or Night room never reads "(Day)".
+ */
+export function gameMapName(g: Pick<LobbyGame, 'map' | 'variant'>, plain: string): string {
+  return g.map !== null && g.variant ? variantTitle(g.map, g.variant) ?? plain : plain;
 }
 
 /**

@@ -56,7 +56,7 @@ async function rig(seat: 'replay' | 'live' = 'replay') {
   const live = { id: 1, role: 'spectator', team: null };
   const s = mountSound({
     audio,
-    walk: { mode: () => 'walk' as const, drawnFeet: (): [number, number, number] => [0, 0, 0], posture: () => 'stand' as const, grid: () => null },
+    walk: { mode: () => 'walk' as const, drawnFeet: (): [number, number, number] => [0, 0, 0], posture: () => 'stand' as const, stance: () => 'stand' as const, grid: () => null },
     fly: { groundWish: () => ({ forward: 0, right: 0, boost: false }) },
     loadouts: { type: () => 1 }, side: () => 'seal' as const,
     seat: () => (seat === 'replay' ? asNetClient(replay) : live),

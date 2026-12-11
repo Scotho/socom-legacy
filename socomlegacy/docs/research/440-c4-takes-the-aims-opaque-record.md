@@ -368,3 +368,51 @@ at 19.5 u that the clip's travel would carry past 19.9 is still taken.
   not; a plant within that of 19.9 may be judged otherwise than the original. The capture's own 19.8 / 20.0 pair was
   crouched on the 4.7070 idle: the port, crouched, stands that hip 0.80 higher.
 - **MP6 `beer4`'s gap is 19.9** (19.9^2 = 396.01): refused by a 0.01 margin, on the gap, which is a lower bound.
+
+## 9. No wall refusal (LATER 2063, R611)
+
+**The original plants C4 through a wall. Captured on r0004 (proven for these two cases).** Both captures ran r0004 on
+MP6: rig pcsx2_l2, PINE reads of guest memory, pad input. The records are `C4-THROUGH-WALL-r0004` (IQ-261) and
+`C4-THROUGH-WALL-OTHER-r0004`. In each, the charge was placed (action 62, C4 4 -> 3) while the line from the head to
+the struck point was blocked:
+
+- **IQ-261 W2.** Standing, feet (1257.54, 0, 1625.11). The opaque record was crate05's inner floor at
+  (1249.30, 1.60, 1611.68), behind the target's **own** 13 u wall. The control, on the rim top with a clear line, planted
+  too.
+- **OTHER W2.** Crouched, feet (1432.455, 0, 1667.710). The opaque record was crate_small's low west face at
+  (1443.310, 6.020, 1670.624), behind a **different** object's solid wall: crate07's west wall, WOOD_THICK, 0 to 10.5.
+  The head line is blocked for every eye height from 6 to 30 over the feet. The control, above the rim, planted too.
+
+**So a line of sight from the head does not bound a plant.** In the room, a C4 plant is bounded by three checks:
+- the target: the destructible at the struck node takes the charge (`c4TargetAt`);
+- the reach: the hip gate (`c4InReach`, section 8);
+- `missed`: the point is the named node's first hit from an eye (LATER 121).
+
+On the page, the aim pick (`c4AimPick`, the first hit from the camera) decides what is offered. `plantPickFrom` is the
+bomb's re-pick and plays no part in C4. (Corrected at seat-door's review of cf4905a9c9; that commit's message says
+"the reach and the aim pick", which is wrong in the same way.)
+
+**The change (simulation track; reading, pending review).**
+- `c4Line` passes the faces of other nodes and never answers `walled`. The named face's material is read from that
+  face itself, so the `INVISIBLE_DI` name refusal ('c4 surface') still reads it.
+- `missed` stays: the point must be the named node's first hit from an eye (LATER 121, the aim's first-hit rule). The
+  captures do not touch it: in both, the camera's ray reached the struck face.
+- `actionLine` (the SWITCH press) keeps its walls.
+- `startRefused` (the claymore's and the PMN's hand, and a round's start) is unchanged.
+- The room's refusal reads `c4 ${why}` as before; only `walled` no longer occurs.
+- The tests that encoded the invented rule are re-pointed, each named in the commit.
+- The captured cases are `central/test/c4ThroughWall.devdisc.test.ts`, on MP6's own faces.
+
+**Limits, said.**
+- The head height is from geometry, not a read bone: the head bone was not readable in either capture, so the test
+  covers eye heights 6 to 30 over the feet.
+- The charge's landing point in W2 is unread.
+- Whether r0004's own line test counts `INVISIBLE_DI` is untested. It bears only on calling the control "clear".
+
+**What a player notices:** C4 can be set through a thin wall, as in the original; the port refused it until now.
+
+**Its level, said exactly (2026-12-05T00:56:45Z; the main controller's R654 and R662).** Both captures behind this section were made
+OFFLINE with one player (ATLAS's one-console rig, the one-player byte written; the C4 placed by Cross held and d-pad
+Right). It is not captured online. The two-console rig's online attempt stood on open ground; ACTIONLIST-ONLINE-r0004
+(reading, pending review) reads that C4 is offered only on a node carrying a destructible's object, online or offline,
+so that attempt was not a valid case and is no evidence either way. No online, host or one-player term on C4 was read.

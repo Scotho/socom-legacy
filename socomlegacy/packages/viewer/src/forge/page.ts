@@ -19,7 +19,7 @@ import { GeometryEditor, type GeometrySelectionState, type GeometrySnapshot } fr
 import { decodeGeometry, encodeGeometry, gunzip, gzip } from './geometry/geometryFile';
 import { getGeometry, putGeometry, sweepGeometry } from './geometryStore';
 import { floorLookOf } from './geometry/blank';
-import { findLadders, materialTable, HOSTAGE_START_LIFT_READING, probeGround, spawnsFor, zonesOfKind, type GlobalLighting, type Grid, type Ladder, type SpawnSlot, type WorldPoly, type EffectProgram } from '@s2u/scene';
+import { CLUTTER_PATH_ROOT, findLadders, materialTable, HOSTAGE_START_LIFT_READING, probeGround, spawnsFor, zonesOfKind, type GlobalLighting, type Grid, type Ladder, type SpawnSlot, type WorldPoly, type EffectProgram, type ClutterPrototype } from '@s2u/scene';
 import { ACTION_TYPE_CODES } from '../mapActions';
 import { placeRefs } from '../sceneHealth';
 import { PLAY_CLIPS } from '../animator';
@@ -70,7 +70,7 @@ import {
   canPickDiscFolder, canPickDiscImage, discRequestFromHandle, pickDiscFolder, pickDiscImage, readStartState, rememberedDisc, requestDisc,
 } from '../discMemory';
 import { assetsShown, readFavourites, readObjectFavourites, toggleFavourite, writeFavourites, writeObjectFavourites, type AssetFilter } from './favourites';
-import { floorGround, layoutGround, prototypePolygons, standingSpot, type ContentMiss, type ContentPiece, type PieceHull } from './ground';
+import { clutterPieceOwner, floorGround, layoutGround, prototypePolygons, standingSpot, type ClutterPieceHull, type ContentMiss, type ContentPiece, type PieceHull } from './ground';
 import type { AssetDefinition } from '../packs/content/assets';
 import { CONTENT_METRES_PER_UNIT_ADAPTATION, contentPieceHull, type ContentResolver } from '../packs/content/collision';
 import type { ContentLoadStage } from '../packs/content/map';
@@ -78,11 +78,14 @@ import { FORGE_DOCK_LAYOUT_KEY, FORGE_PANELS_KEY, FORGE_VIEW_KEY, pageIndexedDb,
 import { agentChangedRefs, agentStepCount, decodeHistoryStep, encodeHistoryStep, History, historyCaption, foldGeometryEdit, recordEdit, recordGeometryEdit, recordSelection, redoMeta, stampSelection, undoAgentRun, undoMeta, undoWhile,
   type AgentRunUndo, type HistoryMeta } from './history';
 import { doorsAfter, groundWithout, linesWithout, placementOf, placementOwners, placementsOf, propsWithout, type Placement } from './hide';
+import { addAll, others, QuickHideKeys, quickHideNotice } from './quickHide';
 import { FORGE_MATCHING_CLASS } from './matchState';
 import { contentPropsGroup, forgeLoadingScreen, lobbyArmoryData, matchExtras, startForgeLobbyMatch, startForgeMatch, type ForgeMatch } from './match';
 import type { ForgeLobbyEnd, ForgeLobbyKick, ForgeLobbyPassword, ForgeLobbyVisibility } from './lobby/deps';
 import { mountForgeLobby, type ForgeLobby } from './lobby/lobby';
 import { armoryViewPaint } from './lobby/lobbyArmory';
+import { openPlayLobby, type PlayLobby, type PlayLobbyChoice } from './playLobby';
+import { armoryWithLayout } from './lobbyArmoryRoster';
 import { joinPackRefusal, type HeldPack } from './lobby/packCheck';        // CMV-7 (ours)
 import {
   addressWithLobby, askForgeSeat, askGuest, closeLobby, createLobby, enterLocked, fetchLobby, ForgeLobbySession, LOBBY_PASSWORD_MAX, lobbyEndWords, lobbyIdOf, missingArchives,
@@ -91,7 +94,7 @@ import {
 import { defaultLobbyName, forgetStaleHost, joinLockedLobby, leaveLobbyInOrder, lobbyHostProof, lobbyMenuItems, lobbyPasswordField, lobbySocketOf, lobbyVisibilityToggle, typingTarget, type LobbyHostProof } from './lobbyPage';
 import { BLANK_LIBRARY, blankLibraryMap, composeMatchMap, floorMesh } from './matchMap';
 import { mapWithArsenal } from './arsenalSetting';
-import { rosterChoices, rosterStems, withRoster, type RosterMap } from './rosterSetting';
+import { rosterChoices, rosterColumns, rosterStems, withRoster, type RosterMap } from './rosterSetting';
 import { withExtrasSettings, withLoadingTitle } from './worldSettings';
 import { composeLayoutFinish, composeLayoutObjects, layoutOwnSites } from './composeLayout';
 import { LoadingPanel } from '../loadingPanel';
@@ -115,10 +118,11 @@ import { buildHullView, drawHullLegend, HULL_FAINT_OPACITY, hullFaceMaterial, hu
 import {
   archiveStem, assetId, DEFAULT_SETTINGS, emptyLayout, newLayout, originalTimeOf, FORGE_GAME_TYPE_NAME, LAYOUT_NAME_MAX, layoutDownloadName, layoutIds, modeCaption, NPC_BEHAVIOURS, parseAssetId, parseCamera,
   serializeLayout, settingsOf, withIds, placementKey, type LightRigSetting, type BombObjectives, type Piece, type ForgeGameType, type Layout, type LayoutBase, type LayoutCamera, type LayoutSettings,
-  type NpcBehaviour, BOMB_SITE_REACH, } from './layout';
+  type NpcBehaviour, BOMB_SITE_REACH, clutterTargetRefusal, evenlyScaled, } from './layout';
 import { blankFloorOf, bombMarkerPlaysIn, breachReady, forgeTypeUnplayable, usesBaseBomb, type ObjectiveMap } from './objectives';
 import { under as mapUnder } from '../mapMeta';
-import type { WeaponSoundEntry } from '../soundData';
+import type { SoundBankKind, WeaponSoundEntry } from '../soundData';
+import { SOUND_CATEGORIES, SOUND_CATEGORY_WORDS, soundCategoryOf, type SoundCategory } from './soundCategory';
 import { COMMON_SCRIPT_EFFECTS, commonScriptNames, lentAccessAssets, lentScriptAssets, mergeLent, scriptEffectsOf, scriptSoundsOf, scriptSteps, type LentScriptAssets } from './scriptAssets';
 import { ambientProgramsOf, programRepeatOf, programWorkOf, EFFECT_ASSET_PREFIX, effectOfAssetName, FORGE_SCRIPT_LOOP_WAIT_ADAPTATION, FORGE_SCRIPT_OBJECT, forgeAmbientEmitters, isScriptObject, withMapScript, scriptOfProgram, SOUND_ASSET_PREFIX, scriptObjectData, soundOfAssetName, withForgeObjects, type AmbientProgram } from './forgeObjects';
 import { ambientPreview, playAmbientSounds, previewSounds } from './previewAssets';
@@ -127,7 +131,7 @@ import { censusOfCopies, censusOptions, copiesOf, DEFAULT_LADDER, ladderPropsOf,
 import { turnFacade } from '../facade';
 import { flareModelMap, flareTemplates, type FlareTemplate } from './placedFlares';
 import { SITE_OUTLINE_DONOR } from './siteOutlines';
-import { skyDomeFor } from './skyDome';
+import { skyDomeFor, skyPartsOf } from './skyDome';
 import { environmentOf } from './environmentCopy';
 import { hiddenDataKeyOf, withoutHiddenData } from './mapDataHide';
 import { movedDataKeyOf, withMovedData, type MovedMapData } from './mapDataMove';
@@ -140,7 +144,7 @@ import {
   AI_LINK_COLOUR, aiGoalAt, aiMapZoneGoals, buildAiLinks, buildAiMapOverlay, buildAiRoutes,
   describeAiCellAt, drawAiMapLegend, drawAiRouteLegend, type AiRouteGoal, type AiRouteStart,
 } from './aiMapOverlay';
-import type { TextureCatalogEntry, TextureInfo } from '../mapTextures';
+import type { TextureCatalogEntry, TextureInfo, TextureKind } from '../mapTextures';
 import { aiBrushCells, aiCellKey, aiSoilAt, withAiSoil } from './aiSoil';
 import { AiPaintTool } from './aiPaint';
 import { sampleCursor } from './paintCursor';
@@ -173,8 +177,16 @@ import { CARD_SAFE_ATTR, createCardStack, type CardHandle } from './shell/cards'
 import { PAD_FOCUS_INPUT } from './shell/padFocus';
 import { holdEarlyPresses } from './shell/earlyPress';
 import { agentModeOf, FORGE_REFUSALS, forgeBusyRefusal, forgeEditRefusal, forgeSurfaceState, type ForgeBusyCause, type ForgeShellState, type ForgeSurfaceState } from './shell/state';
+import { markSvg } from './markIcons';
+import { installTooltips } from './tooltip';
+import { installLegendFolds } from './legendFold';
+import { closeToolMenus, toolMenu, type ToolMenu } from './toolMenu';
+import { onToolsPlaceChange, setToolsPanelExpanded, toolsPanelExpanded, toolsPlace } from './toolsPanel';
+import { createToolSettingsDock, TOOL_SETTINGS_PANEL } from './toolSettingsDock';
 import { buildInspector, inspectorPanel, dataRows, showInspectorData, type InspectorEditor } from './panels/inspectorPanel';
-import { buildTextureInspector } from './panels/textureInspector';
+import { buildTextureInspector, type TextureInspectorHooks } from './panels/textureInspector';
+import { buildUvEditor, UV_EDITOR_PANEL, type UvEditor } from './panels/uvEditor';
+import { ScatterBrush } from './scatterBrush';
 import { buildSurfaceInspector } from './panels/surfaceInspector';
 import { buildScriptGraph, type FlagUse, type GraphStep, type LegendFlag, type LegendSequence, type ScriptView } from './panels/scriptGraph';
 import { FORGE_TRANSFORM_STUBS_HIDDEN_ADAPTATION } from './transformStubs';
@@ -186,12 +198,12 @@ import { mapDataGroups, type MapDataSource } from './mapData';
 import { aimPointOf, linkSegments, linkTargets, programEffects } from './actionSummary';
 import { FORGE_SWITCH_REACH, leverLook, SCRIPT_BLAST_DAMAGE, SCRIPT_BLAST_RADIUS, lookModelMap, mapActionTargets, radioLook, type SwitchLook, type SwitchLookId } from './placedAccess';
 import type { ScriptFlagTest, ScriptGameValue, ScriptLogic, ScriptSequence, ScriptStep, ScriptSteps, ScriptTarget, ScriptTerm } from '@s2u/creator-contracts';
-import { AUDIO_LOOP_MAX, AUDIO_VOLUME_MAX, SCRIPT_BRACKETS_MAX, SCRIPT_FLAG_TESTS, SCRIPT_GAME_VALUES, SCRIPT_SEQUENCE_NAME, SCRIPT_SEQUENCES_MAX, SCRIPT_TERMS_MAX, SWITCH_WAIT_MAX } from '@s2u/creator-contracts';
+import { ROSTER_COLUMNS_MAX, AUDIO_LOOP_MAX, AUDIO_VOLUME_MAX, SCRIPT_BRACKETS_MAX, SCRIPT_FLAG_TESTS, SCRIPT_GAME_VALUES, SCRIPT_SEQUENCE_NAME, SCRIPT_SEQUENCES_MAX, SCRIPT_TERMS_MAX, SWITCH_WAIT_MAX } from '@s2u/creator-contracts';
 import { ACTION_ICONS } from '../hud';
 import { bitmapWords } from './actionSummary';
 import { environmentSections } from './environment';
 import { buildEnvironment, drawEnvironment, environmentPanel } from './panels/environmentPanel';
-import { buildLightRigEditor, directionOf, type Atmosphere } from './panels/lightRigEditor';
+import { buildLightRigEditor, directionOf, type Atmosphere, type AtmospherePart } from './panels/lightRigEditor';
 import { LightArrows } from './lightArrows';
 import {
   billboardRows, billboardSpecs, isUserMarkKind, MAP_DATA_KIND_TOGGLES, MAP_DATA_MARKS, MapDataBillboards, placementOfMark, propMarkKey, userMarkKind,
@@ -230,8 +242,10 @@ import { libraryProps, palette, type PaletteEntry } from './library';
 import { standingPose } from './figure';
 import { ASSET_DRAG_MIME } from './assetDrag';
 import { forgeKeyAction, forgeLeaseExit, forgeToolKeyHelp, forgeToolKeyLabel, type ForgeKeyState } from './keys';
-import { isShortcut, keyLabel, keysLabel, keysOf, keysPaused, loadKeyboardLayout, onShortcutsChange, SHORTCUT_COMMANDS } from './shortcuts';
+import { commandKeyEvent, isShortcut, keyLabel, keysLabel, keysOf, keysPaused, loadKeyboardLayout, onShortcutsChange, SHORTCUT_COMMANDS, shortcutCommand } from './shortcuts';
 import { openShortcutEditor } from './shortcutEditor';
+import { applyForgeTheme } from './theme';
+import { propRow } from './panels/propGrid';
 import { servedTreeFallsBackToDisc } from './servedFallback';
 import {
   blockPiece, bombMarker, extractionZoneMarker, ghostRing, hostageMarker, pointMarker, respawnMarker, zoneOutlines, FORGE_BLOCK, forgeRootOf, missingPiece, npcMarker, PieceLibrary, setSlotCellsShown, spawnMarker, type BombMarkerKind,
@@ -407,6 +421,12 @@ const OBJECT_TABS: readonly (readonly [ObjectTab, string])[] = [
   // texture is dropped on the world in Object mode ("move the textures button ... to the last item").
   ['texture', 'Textures'],
 ];
+/**
+ * The object kinds the asset browser groups under one Objects tab (the Forge's owner (OT.R112), 2026-12-02: "make this area in the asset
+ * browser nicer and more compact ... when the width is small it wraps too much"): the toolbar's OBJECTS group -- each
+ * picked from the tab's menu; Props, Sounds, Effects and Textures stay tabs of their own.
+ */
+const OBJECT_GROUP: ReadonlySet<ObjectTab> = new Set<ObjectTab>(['door', 'ladder', 'turret', 'barrier', 'switch', 'gate', 'flare', 'ambient']);
 /** A tab's things, plural, as the list's words say them ("doors", "sounds", "programs"). */
 const tabWords = (word: string): string => { const w = word.toLowerCase(); return w.endsWith('s') ? w : /(ch|sh|x)$/.test(w) ? `${w}es` : `${w}s`; };
 
@@ -439,6 +459,9 @@ const SWITCH_LOOK_TILES: readonly (readonly [SwitchLookId, string])[] = [['lever
 type Mode = 'select' | 'spawnA' | 'spawnB' | 'respawnA' | 'respawnB' | 'npc' | 'hostage' | 'zone' | 'point' | 'view' | 'turret' | 'door' | 'ladder' | 'gate' | 'barrier' | 'flare' | 'bomb' | 'siteSeal' | 'siteTerrorist' | 'switch' | 'ambient';
 /** An object of the objects' row (and the asset browser's object tiles) that spawns (`spawnAtCentre`). */
 type SpawnKind = Exclude<Mode, 'select'>;
+/** A browser adaptation (an agent instrument): how often, and how long apart, `assets.browse` reads a tab still reading (5 s in all). */
+const AGENT_TILES_TRIES = 50;
+const AGENT_TILES_WAIT_MS = 100;
 
 /**
  * The placing tools a game type alone plays (a browser adaptation, FG.R2; the owner, 2026-11-06): the bomb's start and
@@ -487,9 +510,9 @@ const VIEW_TOGGLES = [
   { id: 'spawns', label: 'Gizmos', group: 'Overlays', on: true },
   // The map's AI grid (`./aiMapOverlay`; the Forge's owner (crispy, OT.R112), 2026-11-12): every walkable cell, coloured by its soil.
   { id: 'aimap', label: 'AI Navigation', group: 'Overlays', on: false },
-  // The selected faces' texture repeats drawn over them on Geometry mode's Texture layer (the Forge's owner (crispy, OT.R112), 2026-11-17; a UV
-  // checker's overlay, `GeometryEditor.setTextureGrid`).
-  { id: 'texgrid', label: 'Texture grid', group: 'Draw', on: false },
+  // Every textured surface a checker laid by its own texture coordinates (`../uvChecker`, `WorldView.setUvChecker`; the
+  // owner, 2026-12-01): a Forge view, mirrored on the Texture layer (`GeometryEditorDeps.textureView`).
+  { id: 'uvchecker', label: 'UV Checkerboard', group: 'Draw', on: false },
   { id: 'fog', label: 'Fog', group: 'World', on: true },
   { id: 'shadows', label: 'Drop shadows', group: 'World', on: true },
   { id: 'detail', label: 'Detail textures', group: 'World', on: true },
@@ -507,6 +530,12 @@ type ViewToggle = (typeof VIEW_TOGGLES)[number]['id'];
  * fog and clear, the World group's others the draw order, and the picture the renderer: those stay every view's. The
  * Gizmos (`spawns`) are the Overlays menu's, shared by every view as its other switches are (the Forge's owner (crispy, OT.R112), 2026-11-13).
  */
+/**
+ * The view switches never put back from what was kept (the Forge's owner (OT.R112), 2026-12-01: "don't make the uv checker on by default,
+ * it should always be off by default everywhere. even the texture layer mode"): off at every start and every layout
+ * opened, on only while turned on by hand.
+ */
+export const VIEW_NOT_KEPT: ReadonlySet<ViewToggle> = new Set<ViewToggle>(['uvchecker']);
 const VIEW_DRAW_OWN = ['geometry', 'wireframe', 'collision', 'grid', 'aimap', 'shadows', 'detail', 'alternate'] as const satisfies readonly ViewToggle[];
 
 /**
@@ -568,6 +597,9 @@ const ICON: Record<string, string> = {
   folder: '<path d="M3 6h6l2 2h10v11H3z"/>',
   folderAdd: '<path d="M3 6h6l2 2h10v11H3z"/><path d="M12 11v6M9 14h6"/>',
   eyeOff: '<path d="M2 12s4-7 10-7c2 0 3.7.7 5.1 1.6M22 12s-4 7-10 7c-2 0-3.7-.7-5.1-1.6"/><path d="M4 20L20 4"/>',
+  // The quick hide's mark (the Forge's owner (crispy, OT.R112), 2026-11-24: "don't use the same icons as the visibility toggle"): an object's
+  // outline dashed -- out of the editor's view for now, not the game's visibility (the eye).
+  quickHidden: '<rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="3.2 2.6"/>',
   scale: '<path d="M4 10V4h6M20 14v6h-6M4 4l7 7M20 20l-7-7"/><rect x="10" y="10" width="4" height="4"/>',
   snap: '<path d="M4 4h4v4H4zM16 4h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4zM8 6h8M8 18h8M6 8v8M18 8v8"/>',
   gridSnap: '<rect x="3" y="3" width="18" height="18" rx="1"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>',
@@ -584,14 +616,13 @@ const ICON: Record<string, string> = {
   // An ambient tile's badges: its particles (a burst of sparks), its sound (a speaker and its waves).
   particles: '<circle cx="12" cy="12" r="2.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
   sound: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.5a7.8 7.8 0 0 1 0 11"/>',
-  // A placement's lock (the Inspector's and the Outliner's rows): shut while it is locked, open while it is not.
-  locked: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
-  unlocked: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/>',
   // The docks' tabs and the Window menu's panels (the owner, 2026-11-11: "give each tab a nice icon").
   panelViewport: '<rect x="3" y="4" width="18" height="13" rx="1"/><path d="M8 21h8M12 17v4"/>',
   panelAssets: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>',
   panelObject: '<rect x="3" y="4" width="7" height="5" rx="1"/><path d="M6.5 9v9h5M6.5 13.5h5"/><rect x="11.5" y="11" width="9" height="5" rx="1"/><rect x="11.5" y="16" width="9" height="4" rx="1"/>',
   panelOutliner: '<path d="M4 5h4M4 5v14M4 12h4M4 19h4"/><path d="M11 5h9M11 12h9M11 19h9"/>',
+  // The Tool panel's: three upright sliders, each its knob at another height (the Forge's owner (OT.R112), 2026-12-04).
+  panelTool: '<path d="M6 4v16M12 4v16M18 4v16"/><rect x="4" y="13" width="4" height="3" rx="1"/><rect x="10" y="7" width="4" height="3" rx="1"/><rect x="16" y="10" width="4" height="3" rx="1"/>',
   panelInspector: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
   panelMap: '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/>',
   panelLight: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
@@ -645,13 +676,24 @@ const key = (k: string): string => ` · ${k}`;
 const keyOf = (id: string): string => { const k = keyLabel(id); return k ? key(k) : ''; };
 const icon = (name: string): string => `<svg class="fx-ico" viewBox="0 0 24 24" aria-hidden="true">${ICON[name] ?? ''}</svg>`;
 /**
- * A kind's billboard as an icon (`./mapDataBillboards` `MAP_DATA_MARKS`): its letter on its colour, round for the map's
- * own data and square for the user's placements -- the mark the viewport draws, in the toolbar and the Outliner too.
+ * A kind's billboard as an icon (`./mapDataBillboards` `MAP_DATA_MARKS`, `./markIcons`): its picture in its colour on
+ * a disc of its colour, in dark bold strokes -- the mark the viewport draws, in the toolbar and the Outliner too. Kinds of
+ * two sides (spawns, respawns: SEALs | Terrorists) split the disc down the middle.
  */
-const markBadge = (kind: string): string => {
-  const m = MAP_DATA_MARKS[kind];
+const markBadgeOf = (kinds: readonly string[]): string => {
+  const marks = kinds.map((k) => MAP_DATA_MARKS[k]).filter((m): m is NonNullable<typeof m> => !!m);
+  const m = marks[0];
   if (!m) return icon('place');
-  return `<span class="fx-billboard-icon" aria-hidden="true" style="background:${m.colour}">${m.glyph}</span>`;
+  const colours = [...new Set(marks.map((x) => x.colour))];
+  const ring = colours.length === 2 ? `linear-gradient(90deg, ${colours[0]} 50%, ${colours[1]} 50%)` : colours[0]!;
+  return `<span class="fx-billboard-icon" aria-hidden="true" style="--mark-fill:${ring}">${markSvg(m.icon)}</span>`;
+};
+const markBadge = (kind: string): string => markBadgeOf([kind]);
+/** `markBadgeOf` as an element. */
+const markBadgeEl = (doc: Document, kinds: readonly string[]): HTMLElement => {
+  const t = doc.createElement('template');
+  t.innerHTML = markBadgeOf(kinds);
+  return t.content.firstElementChild as HTMLElement;
 };
 
 function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
@@ -918,6 +960,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   doc.title = 'Forge -- SOCOM II Legacy (experiment)';
   for (const e of Array.from(doc.body.children)) e.remove();
   doc.body.className = 'forge-page';
+  applyForgeTheme(doc);                                      // the look this browser chose (`./theme`: SOCOM or Dark)
+  const offTooltips = installTooltips(doc);                  // every tooltip in three lines: name, words, keys (`./tooltip`); undone at teardown (LATER 2197)
+  const offLegendFolds = installLegendFolds(doc);            // the viewport's panels fold to their heads (`./legendFold`); undone at teardown (LATER 2197's review F3)
   scrubAllNumbers(doc.body);                                 // every number field drags to change (`./scrub`), as the transform's
   wheelAllNumbers(doc.body);                                 // and steps under the wheel, the pointer on it (`./scrub`)
 
@@ -981,7 +1026,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     turret: tool('npc', 'Turret', "Place a turret: a copy of a disc map's own (the palette's, or Crossroads'), facing the way you look"),
     point: tool('npc', 'Point', 'Place a tactical point (Charlie, Delta...): a nav point on the compass, beside the map\'s own'),
     view: tool('npc', 'View', 'Place a spectator view: a click takes the camera\'s place and look, beside the map\'s own'),
-    zone: tool('npc', 'Zone', 'Place an extraction zone (Safety, Safety2...): Extraction plays them, beside the map\'s own'),
+    zone: tool('npc', 'Extraction Zone', 'Place an extraction zone (Safety, Safety2...): Extraction plays them, beside the map\'s own'),
     hostage: tool('npc', 'Hostage', 'Place a hostage: Escort and Extraction play them, beside the map\'s own'),
     bomb: tool('bomb', 'Bomb', "Place the bomb's start", 'fx-bomb'),
     siteSeal: tool('bomb', 'Site SEAL', 'Place the site the SEALs plant at', 'fx-side-seal'),
@@ -1003,43 +1048,31 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     modeBtns[mode].querySelector('svg.fx-ico')?.remove();
   }
   /**
-   * The Select tool's settings (a browser adaptation, FG.R2): a gear inside the Select button opens them (as does the
-   * button's context menu -- a right-click, or the keyboard's menu key), in a popup under the button. A body-level popup:
-   * the toolbar scrolls sideways and would clip it.
+   * The Select tool's settings (a browser adaptation, FG.R2), in Tool Properties (the Forge's owner (OT.R112), 2026-12-04: "move
+   * the select gear settings into the tool properties panel and remove the gear icon"): a section of its own, shown while
+   * Object mode's Select is the tool in use (`frame` keeps it so), a row each -- the word, then its switch.
    */
-  const selectGear = el(doc, 'span', 'fx-tool-gear');
-  selectGear.innerHTML = icon('gear');
-  selectGear.title = 'Select settings';
-  selectGear.setAttribute('aria-hidden', 'true');
-  modeBtns.select.append(selectGear);
-  keyTitled(modeBtns.select, () => { const k = forgeToolKeyLabel('select'); return `Select${k ? key(k) : ''} · the gear (or a right-click): its settings`; });
-  const selectSettings = el(doc, 'div', 'fx-tool-popup');
-  selectSettings.id = 'fx-select-settings';
-  selectSettings.setAttribute('role', 'dialog');
-  selectSettings.setAttribute('aria-label', 'Select settings');
-  selectSettings.hidden = true;
-  /** A switch row as the View panel draws its toggles (`.fx-toggle`): the input and its word. */
+  keyTitled(modeBtns.select, () => { const k = forgeToolKeyLabel('select'); return `Select${k ? key(k) : ''} · its settings in Tool Properties`; });
+  const selectPanel = el(doc, 'div', 'fx-create-panel fx-tool-panel fx-brush-panel fx-select-panel');
+  selectPanel.dataset['toolName'] = 'Select';
+  selectPanel.setAttribute('role', 'group');
+  selectPanel.setAttribute('aria-label', 'Select settings');
+  selectPanel.hidden = true;                                   // no title of its own: the section's heading names it (2026-12-04)
   const selectToggle = (setting: string, label: string, title: string): HTMLInputElement => {
-    const row = el(doc, 'label', 'fx-toggle');
+    const row = el(doc, 'label', 'fx-tool-popup-row fx-shape-setting');
     const i = el(doc, 'input');
     i.type = 'checkbox';
     i.dataset['forgeSetting'] = setting;
+    i.setAttribute('aria-label', label);
     row.title = title;
-    row.append(i, el(doc, 'span', '', label));
-    selectSettings.append(row);
+    row.append(el(doc, 'span', '', label), i);
+    selectPanel.append(row);
     return i;
   };
-  selectSettings.append(el(doc, 'div', 'fx-tool-popup-title', 'Select'));
   const selectMapPropsIn = selectToggle('selectMapProps', 'Select map data',
-    'A click or a selection box picks the base map’s own props and data (spawns, hostages, sites, zones, doors...); off, they are passed over (the Outliner still selects them)');
+    'A click or a selection box picks the base map’s own props and data (spawns, hostages, sites, zones, doors...); off, they are passed over -- a click looks through them (the Outliner still selects them)');
   const selectUserPropsIn = selectToggle('selectUserProps', 'Select user data',
-    'A click or a selection box picks your placements (props, spawns, objectives, objects...); off, they are passed over (the Outliner still selects them)');
-  const selectGeometryIn = selectToggle('selectGeometry', 'Select geometry',
-    'A click picks a whole geometry object (a map section, or a shape made in Geometry mode) to move with the gizmo, its collision with it; Ctrl-click adds it to the selection. Double-click opens it in Geometry mode. Off, geometry is passed over');
-  const selectHiddenIn = selectToggle('selectHidden', 'Select hidden overlays',
-    'A kind whose billboards are switched off in the Overlays dropdown can still be clicked or boxed: a door, turret or prop by its model, a spawn or zone where its mark would be. Off, a hidden kind is passed over');
-  selectSettings.append(el(doc, 'div', 'fx-tool-popup-note',
-    'Off, a click looks through them to what is behind. With Select hidden overlays off, a kind switched off in the Overlays dropdown is passed over too; props always follow the first two. The Outliner selects any.'));
+    'A click or a selection box picks your placements (props, spawns, objectives, objects...); off, they are passed over -- a click looks through them (the Outliner still selects them)');
   const moveBtn = tool('move', 'Move', '');
   const turnBtn = tool('turn', 'Rotate', '');
   const scaleBtn = tool('scale', 'Scale', '');   // FX-9: a piece's scale, an axis or whole
@@ -1106,17 +1139,24 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     [['auto', 'Auto (from the NPCs)'], ['seal', 'SEAL'], ['terrorist', 'Terrorist'], ['spectator', 'Spectator (watch)']]);
   // The original's loading screen over the match's load (research 125; the layout's Loading screen setting picks it).
   const playLoadingIn = playChoice('playLoading', 'Start', 'Straight into the match, or through the original’s loading screen while it loads',
-    [['direct', 'Straight in'], ['loading', 'Loading screen']]);
+    [['direct', 'Straight in'], ['loading', 'Loading screen'], ['lobby', 'Simulate Lobby']]);
   playSettings.append(el(doc, 'div', 'fx-tool-popup-note', 'Random draws from your placed spawns, or the map’s spawn slots where you placed none.'));
-  const layoutNameIn = el(doc, 'input', 'fx-search fx-name');
-  layoutNameIn.type = 'text';
-  layoutNameIn.maxLength = LAYOUT_NAME_MAX;
-  layoutNameIn.placeholder = 'Untitled layout';
-  layoutNameIn.setAttribute('aria-label', 'Layout name');
-  // The layout's name, shown not typed (the owner, 2026-11-06): Saves' Save as names it, and a file opened brings its own.
-  layoutNameIn.readOnly = true;
-  layoutNameIn.tabIndex = -1;
-  layoutNameIn.title = 'The layout’s name: Saves › Save as names it';
+  // The layout's name, shown not typed (the owner, 2026-11-06: Save as names it, and a file opened brings its own) -- plain
+  // text, no field (the Forge's owner (crispy, OT.R112), 2026-11-25: "don't show an editable textbox. just make it a readonly text"). `value` reads
+  // and writes it as the field's did; none shows "Untitled layout", dimmed.
+  const layoutNameText = el(doc, 'span', 'fx-name fx-name-text');
+  layoutNameText.setAttribute('aria-label', 'Layout name');
+  layoutNameText.title = 'The layout’s name: File › Save as names it';
+  let layoutNameShown = '';
+  const layoutNameIn = {
+    get value(): string { return layoutNameShown; },
+    set value(v: string) {
+      layoutNameShown = v;
+      layoutNameText.textContent = v || 'Untitled layout';
+      layoutNameText.classList.toggle('is-untitled', !v);
+    },
+  };
+  layoutNameIn.value = '';
   const baseAsk = el(doc, 'span', 'fx-base-ask');
   baseAsk.hidden = true;
   const baseApply = el(doc, 'button', 'fx-tool fx-primary', 'Apply');
@@ -1128,7 +1168,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   // `display: contents`), and Walk sits with Check and Create lobby -- the row's natural width at most 1260 px.
   // No base list on the toolbar (the owner, 2026-11-06): New asks for the base (`chooseNewBase`). `baseSel` stays, off
   // the page, the list of bases New offers and the row the current base answers to (`baseValue`).
-  const baseGroup = group(newBtn, openBtn, saveBtn, layoutNameIn, file);   // Saves beside Open (the owner, 2026-11-06)
+  const baseGroup = group(newBtn, openBtn, saveBtn, layoutNameText, file);   // Saves beside Open (the owner, 2026-11-06)
   // The editor's modes (the Forge's owner (crispy, OT.R112), 2026-11-15), picked on the toolbar, each setting both bars up: Object mode, Select and
   // Place on the toolbar and the objects to place on the object bar; Modelling mode (`./geometry/editor`), the selection
   // modes (Object, Vertex, Edge, Face) on the toolbar and the modelling tools (Create, Edit, Texture, ...) on the object bar.
@@ -1152,14 +1192,30 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   }
   /** The mode picker's value for the editor as it stands: Object, Geometry, or Collision mode (Geometry's on the collision). */
   /** The editor as it stands: Object mode, or Geometry mode on its Geometry or its Collision layer (`isCollision`). */
-  const editModeNow = (): 'object' | 'modelling' | 'collision' | 'texture' | 'navigation' => (navOn ? 'navigation' : !geometry?.isActive() ? 'object'
-    : geometry.isCollision() ? 'collision' : geometry.isTexturing() ? 'texture' : 'modelling');
+  const editModeNow = (): 'object' | 'modelling' | 'collision' | 'texture' | 'vertex' | 'navigation' => (navOn ? 'navigation' : !geometry?.isActive() ? 'object'
+    : geometry.isCollision() ? 'collision' : geometry.isTexturing() ? 'texture' : geometry.isVertexPainting() ? 'vertex' : 'modelling');
   /** The mode picker's value: Geometry mode on either layer, AI Navigation mode, or Object mode. */
   const editModePicked = (): 'object' | 'modelling' | 'navigation' => (navOn ? 'navigation' : geometry?.isActive() ? 'modelling' : 'object');
   /** AI Navigation mode on (`setNavigation`). */
   let navOn = false;
   // "Tools" before Select (the Forge's owner (crispy, OT.R112), 2026-11-16), as Geometry mode's "Select" and "Layer" label theirs.
-  const placeGroup = group(el(doc, 'span', 'fx-mode-section__label fx-bar-label', 'Tools'), modeBtns.select);
+  // Select as its word, no icon (the Forge's owner (OT.R112), 2026-12-01: "show the select button as text ... similar to all the other
+  // modes"): Geometry and AI Navigation mode's Tools are words (`./paintTools` `PaintToolBar`), and a bare word is never
+  // folded to an icon by the compact toolbar (`.fx-tool span { display: none }`).
+  modeBtns.select.replaceChildren(doc.createTextNode('Select'));   // its settings in Tool Properties (2026-12-04), no gear
+  // Laid out as theirs too (the Forge's owner (OT.R112), 2026-12-01: "the spacing and padding should be the same as the geometry mode"):
+  // the shared tool row's tab strip (`.fx-paint-tools` > `.fx-asset-tabs`), the tool in use lit -- Select, or the
+  // Scatter brush while it is on (`scatter.onToggle`).
+  modeBtns.select.className = 'fx-asset-tab is-on';
+  modeBtns.select.setAttribute('role', 'tab');
+  modeBtns.select.setAttribute('aria-selected', 'true');
+  const objectToolTabs = el(doc, 'div', 'fx-asset-tabs fx-geo-layer-tabs');
+  objectToolTabs.setAttribute('role', 'tablist');
+  objectToolTabs.setAttribute('aria-label', 'Tool');
+  objectToolTabs.append(modeBtns.select);
+  const objectToolRow = el(doc, 'div', 'fx-paint-tools');
+  objectToolRow.append(objectToolTabs);
+  const placeGroup = group(el(doc, 'span', 'fx-mode-section__label fx-bar-label', 'Tools'), objectToolRow);
   placeGroup.classList.add('fx-group--modes');
   const geometryModeTools = el(doc, 'div', 'fx-group--modes fx-geo-mode-tools');
   const geometryTools = el(doc, 'div', 'fx-geo-tools');
@@ -1173,6 +1229,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   navModeTools.hidden = true;
   /** Made with the page's gizmo, below; null until then (the toolbar and `setMode` run first). */
   let geometry: GeometryEditor | null = null;
+  /** The clutter brush turned off (Geometry mode taken up); a no-op until the brush is made, below (`clutter`). */
+  let scatterOff = (): void => {};
   /**
    * Each editor mode's own dock layout (the Forge's owner (crispy, OT.R112), 2026-11-15: "everytime we switch modes, save the current layout for
    * that mode, so that when we come back it restores the layout the user had"): the one left kept, the one entered put
@@ -1207,9 +1265,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   baseGroup.classList.add('fx-group--base');
   top.append(
     home, brand,
-    // The left (the owner, 2026-11-11): Controls and Docks where the menu button was -- the menu button and Reset layout
-    // off the page (M and START open the menu; Window › Reset layout restores the docks), the File menu before them.
-    (() => { const g = group(helpBtn, docksBtn); g.classList.add('fx-group--help'); return g; })(),
+    // Controls and Docks no buttons of the bar (the Forge's owner (crispy, OT.R112), 2026-11-25: "remove these two buttons, put them in the dropdown
+    // menu View ... See Controls, and Toggle Docks"): View's rows press them (`helpBtn`, `docksBtn`, kept off the page).
     baseGroup,
     group(undoBtn, redoBtn),                                    // left of Select (the owner, 2026-11-11)
     (() => { const g = group(editModeLabel, editModeSel); g.classList.add('fx-group--edit-mode'); return g; })(),
@@ -1229,8 +1286,27 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const assetBrowserSettingsKey = 's2u-forge-assets-browser';
   let assetViewMode: 'list' | 'grid' = 'grid';
   let assetTileSize = 112;
+  /**
+   * Each asset type's own filters (the Forge's owner (OT.R112), 2026-12-01: "each asset type to have another gui element(s) that can only be
+   * used for that asset type ... keep it for the common settings"): the bar under the search shows the tab's own
+   * (`drawTabBar`); kept with the view. A browser adaptation: what each reads is the disc's (the census's words, the
+   * hull's walks, the texture records' headers).
+   */
+  const tabFilters = {
+    propShow: 'all' as 'all' | 'props' | 'clutter', propCollision: 'all' as 'all' | 'solid' | 'none', propLadders: false, propSort: 'name' as 'name' | 'placed',
+    texKind: 'environment' as TextureKind | 'all', texAlpha: 'all' as 'all' | 'opaque' | 'alpha', texSize: 'all' as 'all' | 'small' | 'medium' | 'large',
+    charSide: 'all' as 'all' | 'seal' | 'terrorist', soundKind: 'all' as 'all' | 'loops' | 'once', soundCategory: 'all' as SoundCategory | 'all', emitterHas: 'all' as 'all' | 'sound' | 'particles' | 'light',
+    turretWeapon: '',
+  };
+  type TabFilters = typeof tabFilters;
   try {
-    const saved = JSON.parse(readKey(assetBrowserSettingsKey) ?? '{}') as { mode?: unknown; size?: unknown };
+    const saved = JSON.parse(readKey(assetBrowserSettingsKey) ?? '{}') as { mode?: unknown; size?: unknown; hideClutter?: unknown; tabs?: Partial<Record<keyof TabFilters, unknown>> };
+    // The earlier Hide clutter switch: its props alone.
+    if (saved.hideClutter === true) tabFilters.propShow = 'props';
+    for (const [k, v] of Object.entries(saved.tabs ?? {})) {
+      const key = k as keyof TabFilters;
+      if (key in tabFilters && typeof v === typeof tabFilters[key]) (tabFilters as Record<string, unknown>)[key] = v;
+    }
     if (saved.mode === 'list' || saved.mode === 'grid') assetViewMode = saved.mode;
     if (typeof saved.size === 'number' && Number.isFinite(saved.size)) assetTileSize = Math.round(Math.max(72, Math.min(200, saved.size)));
   } catch { /* Invalid saved presentation preferences use the browser defaults. */ }
@@ -1310,7 +1386,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   assetHoverSoundToggle.setAttribute('aria-label', 'Sound on hover');
   assetHoverSoundLabel.title = "An emitter's sounds play while its preview shows";
   assetHoverSoundLabel.append(assetHoverSoundToggle, el(doc, 'span', '', 'Sound on hover'));
-  assetViewPopup.append(assetHoverSoundLabel);
+  // Its tabs' bar's (`drawTabBar`: Sounds, Effects, Emitters), not the popup's.
   // Loop sounds (the owner, 2026-11-11): a previewed effect's sounds round again until stopped; off, played once.
   const assetLoopSoundsLabel = el(doc, 'label', 'fx-asset-preview-toggle');
   const assetLoopSoundsToggle = el(doc, 'input');
@@ -1319,7 +1395,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   assetLoopSoundsLabel.title = "Previewed sounds, effects and emitters play round again until stopped; off, once";
   // Its effects too (the Forge's owner (crispy, OT.R112), 2026-11-14: "make the loop setting affect the effect as well"): a previewed effect plays again at its end.
   assetLoopSoundsLabel.append(assetLoopSoundsToggle, el(doc, 'span', '', 'Loop sounds & effects'));
-  assetViewPopup.append(assetLoopSoundsLabel);
   // Preview volume (the Forge's owner (crispy, OT.R112), 2026-11-14: "a slider to control the sound preview volume ... some assets are really
   // loud"): every sound the asset browser and the Inspector's previews play, 0 to 100 %; kept with the view.
   const assetVolumeLabel = el(doc, 'label', 'fx-asset-preview-toggle fx-asset-preview-volume');
@@ -1338,13 +1413,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const TEXTURE_SORT_KEY = 's2u-forge-texture-sort';
   const textureSortLabel = el(doc, 'label', 'fx-asset-preview-toggle fx-asset-sort');
   const textureSortSel = el(doc, 'select', 'fx-select') as HTMLSelectElement;
-  for (const [v, w] of [['name', 'Name'], ['used', 'Most used on this map']] as const) { const o = el(doc, 'option', '', w) as HTMLOptionElement; o.value = v; textureSortSel.append(o); }
-  textureSortSel.value = readKey(TEXTURE_SORT_KEY) === 'used' ? 'used' : 'name';
+  for (const [v, w] of [['name', 'Name'], ['used', 'Most used on this map'], ['size', 'Largest first']] as const) { const o = el(doc, 'option', '', w) as HTMLOptionElement; o.value = v; textureSortSel.append(o); }
+  textureSortSel.value = ((v) => (v === 'used' || v === 'size' ? v : 'name'))(readKey(TEXTURE_SORT_KEY));
   textureSortSel.setAttribute('aria-label', 'Sort textures');
   textureSortLabel.title = 'The Textures tab\'s order: by name, or the textures the map uses most first';
-  textureSortLabel.append(el(doc, 'span', '', 'Sort textures'), textureSortSel);
+  textureSortLabel.append(el(doc, 'span', 'fx-dim', 'Sort'), textureSortSel);
   textureSortSel.addEventListener('change', () => { writeKey(TEXTURE_SORT_KEY, textureSortSel.value); drawAssets(); });
-  assetViewPopup.append(textureSortLabel);
+  // The Textures tab's bar's (`drawTabBar`).
   chipChars.hidden = true;                                     // a tab now (the Forge's owner (crispy, OT.R112), 2026-11-13): Characters
   chips.append(chipFav, chipChars, assetViewPopupButton, assetViewPopup);
   filters.append(search, chips);
@@ -1355,10 +1430,51 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * map. Add an internal tab system to switch between all the object types. From Door -- Flare"): Props, then each
    * object that spawns, in the toolbar's order -- each tab the chosen map's own of that kind (`drawObjects`).
    */
-  const objectTabsRow = el(doc, 'div', 'fx-asset-tabs');
+  const objectTabsRow = el(doc, 'div', 'fx-asset-tabs fx-asset-kinds');
   objectTabsRow.setAttribute('role', 'tablist');
   objectTabsRow.setAttribute('aria-label', 'Asset kinds');
   const objectTabButtons = new Map<string, HTMLButtonElement>();
+  /**
+   * The Objects tab (`OBJECT_GROUP`): one tab for the eight object kinds, its menu listing them; lit while one of them is
+   * shown, its words naming it ("Objects: Door"). Narrow, every tab shows its icon alone (forge.css `.fx-asset-kinds`).
+   */
+  const objectsTab = el(doc, 'button', 'fx-asset-tab fx-asset-objects');
+  objectsTab.type = 'button';
+  objectsTab.setAttribute('role', 'tab');
+  objectsTab.setAttribute('aria-haspopup', 'menu');
+  const objectKindMenu = el(doc, 'div', 'fx-asset-kind-menu');
+  objectKindMenu.setAttribute('role', 'menu');
+  objectKindMenu.setAttribute('aria-label', 'Object kinds');
+  objectKindMenu.hidden = true;
+  objectsTab.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (objectsTab.disabled) return;
+    objectKindMenu.hidden = !objectKindMenu.hidden;
+    if (!objectKindMenu.hidden) {
+      const r = objectsTab.getBoundingClientRect(), host = objectTabsRow.getBoundingClientRect();
+      objectKindMenu.style.left = `${Math.round(r.left - host.left)}px`;
+      objectKindMenu.style.top = `${Math.round(r.bottom - host.top + 2)}px`;
+    }
+  });
+  // LATER 2197 (OT.R207): both on the page's own abort signal, taken off at its teardown (`assetViewEvents`).
+  doc.addEventListener('pointerdown', (e) => { if (!objectKindMenu.hidden && !objectKindMenu.contains(e.target as Node) && e.target !== objectsTab && !objectsTab.contains(e.target as Node)) objectKindMenu.hidden = true; }, { capture: true, signal: assetViewEvents.signal });
+  doc.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || objectKindMenu.hidden) return;
+    objectKindMenu.hidden = true;
+  }, { signal: assetViewEvents.signal });
+  /** The Objects tab as the shown kind stands: its icon and word while one of its kinds is shown, else the group's. */
+  const drawObjectsTab = (): void => {
+    const shown = !showChars && OBJECT_GROUP.has(objectTab) ? objectTab : null;
+    const word = shown ? OBJECT_TABS.find(([k]) => k === shown)?.[1] ?? '' : '';
+    const own = shown ? objectTabButtons.get(shown)?.querySelector('.fx-billboard-icon, svg.fx-ico')?.outerHTML ?? '' : icon('place');
+    objectsTab.innerHTML = `${own}<span class="fx-asset-tab-word">${shown ? `Objects: ${word}` : 'Objects'}</span><i class="fx-asset-caret" aria-hidden="true"></i>`;
+    objectsTab.classList.toggle('is-on', shown !== null);
+    objectsTab.setAttribute('aria-selected', String(shown !== null));
+    objectsTab.title = shown ? `Objects: the map's ${tabWords(word)} shown. Click to choose another kind (Door, Ladder, Turret, Damage trigger, Switch, Gate, Flare, Emitters)`
+      : "The map's objects: click to choose a kind (Door, Ladder, Turret, Damage trigger, Switch, Gate, Flare, Emitters)";
+    objectsTab.disabled = !!geometry?.isActive();
+    if (objectsTab.disabled) objectKindMenu.hidden = true;
+  };
   for (const [key, word] of OBJECT_TABS) {
     const b = el(doc, 'button', 'fx-asset-tab');
     b.type = 'button';
@@ -1366,7 +1482,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // (`markBadge`, the placement's billboard), the props' their mark.
     const own = key === 'props' ? markBadge('userProps') : key === 'texture' ? icon('texture') : key === 'characters' ? icon('npc') : key === 'sound' ? icon('sound') : key === 'effect' ? icon('particles')
       : key === 'ambient' ? markBadge('userEmitters') : modeBtns[key].querySelector('.fx-billboard-icon, svg.fx-ico')?.outerHTML ?? '';
-    b.innerHTML = `${own}<span>${word}</span>`;
+    b.innerHTML = `${own}<span class="fx-asset-tab-word">${word}</span>`;   // its word apart from its badge (a span too)
     b.setAttribute('role', 'tab');
     b.title = key === 'props' ? "The map's props" : key === 'texture' ? "The map's textures, from its asset libraries: chosen for Geometry mode's Texture (Apply, a new shape)" : key === 'characters' ? "The base map's own player models, placed as NPCs"
       : key === 'sound' ? "The map's sounds: each placed as an emitter that plays it (its program yours to change)"
@@ -1377,17 +1493,30 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     b.addEventListener('click', () => {
       if (key === 'characters') showChars = true; else { objectTab = key; showChars = false; }
       search.value = '';
+      objectKindMenu.hidden = true;
       drawAssets();
     });
     objectTabButtons.set(key, b);
-    objectTabsRow.append(b);
+    if (OBJECT_GROUP.has(key)) {
+      b.classList.add('fx-asset-kind-item');
+      b.setAttribute('role', 'menuitemradio');
+      objectKindMenu.append(b);
+    } else objectTabsRow.append(b);
+    // The Objects tab right after Props, as the toolbar orders them.
+    if (key === 'props') objectTabsRow.append(objectsTab);
   }
   const assetsSurface = el(doc, 'div', 'fx-assets-pane');
-  assetsSurface.append(assetsHead, paletteSel, objectTabsRow, filters, list, assetsFoot);
+  // Each tab's own filters, under the search (`drawTabBar`).
+  const tabBar = el(doc, 'div', 'fx-asset-tab-bar');
+  tabBar.setAttribute('role', 'group');
+  objectTabsRow.append(objectKindMenu);
+  assetsSurface.append(assetsHead, paletteSel, objectTabsRow, filters, tabBar, list, assetsFoot);
   const applyAssetDisplay = (): void => {
     list.dataset['view'] = assetViewMode;
     list.style.setProperty('--fx-asset-tile-size', `${assetTileSize}px`);
-    list.style.setProperty('--fx-asset-row-height', `${Math.round(48 + (assetTileSize - 72) * 36 / 128)}px`);
+    // The list's row height from the size control: 24 px at its smallest (the Forge's owner (crispy, OT.R112), 2026-11-25: "make the smallest list
+    // mode row height even smaller"; was 48), 84 px at its largest as before, in a straight line between.
+    list.style.setProperty('--fx-asset-row-height', `${Math.round(24 + (assetTileSize - 72) * 60 / 128)}px`);
     sizeSlider.value = String(assetTileSize);
     sizeValue.textContent = `${assetTileSize}px`;
     listModeBtn.classList.toggle('is-on', assetViewMode === 'list');
@@ -1406,7 +1535,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    */
   const workbench = el(doc, 'main', 'fx-workbench');
   const inspectorDom = buildInspector(doc, icon('reset'));
-  const { name: inspectName, kind: inspectKind, fields, x: fx, y: fy, z: fz, yaw: fyaw, lock: lockBtn,
+  const { name: inspectName, kind: inspectKind, fields, x: fx, y: fy, z: fz, yaw: fyaw, vis: visBtn,
     pitch: fpitch, roll: froll, sx: fsx, sy: fsy, sz: fsz, resetPosition, resetRotation, resetScale } = inspectorDom;
   const outlinerDom = buildOutliner(doc);
   const { list: outliner, search: outlinerSearch, filter: outlinerFilter, filterSummary: outlinerFilterSummary, filterList: outlinerFilterList } = outlinerDom;
@@ -1550,9 +1679,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // Each a tab (`./shell/dockShell` `dockTabKeyOf`: a panel's `tab`, else its id), its sections stacked as before.
     { kind: 'group', id: 'g-assets', tabs: ['assets'], active: 'assets' },
     { kind: 'group', id: 'g-viewport', tabs: ['viewport'], active: 'viewport' },
-    { kind: 'split', dir: 'column', sizes: [0.45, 0.55], children: [
+    { kind: 'split', dir: 'column', sizes: [0.38, 0.37, 0.25], children: [
       { kind: 'group', id: 'g-outliner', tabs: ['object', 'map', 'content', 'agent'], active: 'object' },
       { kind: 'group', id: 'g-inspector', tabs: ['inspector'], active: 'inspector' },
+      // The active tool's settings (`./toolSettingsDock`; the Forge's owner (OT.R112), 2026-12-04), under the Inspector.
+      { kind: 'group', id: 'g-tool', tabs: ['tool'], active: 'tool' },
     ] },
   ] };
   /**
@@ -1564,10 +1695,52 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     inspector: 'panelInspector', map: 'panelMap', view: 'view', settings: 'gear', environment: 'panelLight', rules: 'panelRules',
     starters: 'panelStarters', content: 'panelContent', 'creator-assets': 'panelContent', agent: 'panelAgent',
     script: 'panelScript', 'script-editor': 'panelScript', 'program-editor': 'panelScript',
+    tool: 'panelTool', [TOOL_SETTINGS_PANEL]: 'panelTool',
   };
   const panelIcon = (key: string): string => { const name = PANEL_ICONS[key]; return name ? icon(name) : ''; };
+  /*
+   * LATER 2197's review F4: declared before the dock shell, whose popped-out window's `forward` reads them -- declared after
+   * the renderer's await, a key in that window while the renderer started threw a ReferenceError there. `rendererMade`:
+   * nothing is forwarded before the renderer exists (the editor is not drawn yet), as nothing was then.
+   */
+  let busy = false;
+  /** LATER 819: what set `busy` last (set beside it), so a press refused meanwhile says why (`forgeBusyRefusal`). */
+  let busyCause: ForgeBusyCause = 'open';
+  let rendererMade = false;
   const shell: ForgeShellPage = createDockShell({
     doc, workbench, workspace: workspaceDock, tabIcon: panelIcon,
+    // The site's own empty page for it (`public/forge-window.html`), so its address bar shows the site, not about:blank.
+    popOutUrl: `${import.meta.env.BASE_URL}forge-window.html`,
+    // A float popped out into a window of its own (`./shell/dockShell` `popOut`; the Forge's owner (OT.R112), 2026-12-01): the page's
+    // number fields' drag and wheel there too, and its keys heard as the page's (Ctrl+Z, the editor's own) -- a key typed
+    // into a field, or one the window's panel took, stays there. R1003: none while a match or Walk runs -- a match reads the
+    // window's keys, so a pop-out still open at its start feeds it nothing (each match start refreshes the shell, closing it).
+    // LATER 2197: nor while one is starting -- the page busy with its Play, a lobby's match or Walk, the ~3 s load before the
+    // match's class (or Walk's) is on the body.
+    popOut: (win) => {
+      const pd = win.document;
+      const offScrub = scrubAllNumbers(pd.body);
+      const offWheel = wheelAllNumbers(pd.body);
+      const typing = (t: EventTarget | null): boolean => {
+        const el = t as HTMLElement | null;
+        return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
+      };
+      const forward = (e: KeyboardEvent): void => {
+        if (doc.body.classList.contains(FORGE_MATCHING_CLASS) || doc.body.classList.contains('is-playing')) return;
+        if (!rendererMade) return;
+        if (busy && (busyCause === 'play' || busyCause === 'lobbyMatch' || busyCause === 'walk')) return;
+        if (e.defaultPrevented || typing(e.target)) return;
+        const again = new KeyboardEvent(e.type, {
+          key: e.key, code: e.code, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey,
+          repeat: e.repeat, bubbles: true, cancelable: true,
+        });
+        doc.body.dispatchEvent(again);
+        if (again.defaultPrevented) e.preventDefault();
+      };
+      pd.addEventListener('keydown', forward);
+      pd.addEventListener('keyup', forward);
+      return () => { offScrub(); offWheel(); pd.removeEventListener('keydown', forward); pd.removeEventListener('keyup', forward); };
+    },
     store: pageSettings, storeKey: FORGE_DOCK_LAYOUT_KEY,
     defaults: { root: DEFAULT_DOCK, homes: { left: 'g-assets', right: 'g-outliner', top: 'g-outliner', bottom: 'g-outliner', center: 'g-viewport' } },
     viewportId: 'viewport',
@@ -1605,6 +1778,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     resetFog: () => { personEdit('settings.set', { settings: { fogFar: null } }, () => { settings = { ...settings, fogFar: null }; applySettings(); edit(); }); },
     resetLighting: () => resetLighting(), locked: () => editsLocked(),
   }));
+  // The Map Settings panel has no heading of its own (the Forge's owner (crispy, OT.R112), 2026-11-25: its groups are the sections), so it is never
+  // folded shut: a fold (a kept dock state, a script's) is undone at once.
+  doc.addEventListener('toggle', (e) => {
+    const d = e.target;
+    if (d instanceof HTMLDetailsElement && !d.open && d.matches('.fx-panel[data-forge-panel="settings"]')) d.open = true;
+  }, true);
   // The Environment panel (World): the layout's lighting rows (Settings' controls, mounted here, wired as before) and
   // the disc's own lighting and atmosphere, read only (`drawEnvironmentPanel`).
   const environmentDom = buildEnvironment(doc, settingsDom.lightingRows);
@@ -1613,61 +1792,113 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * the Environment panel (`./panels/lightRigEditor`) on a blank base only -- a disc map keeps its own. Absent, the rig of
    * the map it is built from (its library's `GlobalLighting`); a library with none, `FALLBACK_RIG`.
    */
+  /**
+   * The settings each of the light rig's groups holds (the Forge's owner (crispy, OT.R112), 2026-11-25: a Preset and a Reset a group): Lighting's
+   * lights, shadows and night; Sky & fog's sky, fog colour, fog and its distance.
+   */
+  const ATMOSPHERE_KEYS = {
+    lighting: ['lightRig', 'shadowVector', 'night'],
+    skyFog: ['skyFrom', 'cloudSpeed', 'fogColor', 'fog', 'fogFar'],
+  } as const satisfies Record<AtmospherePart, readonly (keyof typeof settings)[]>;
+  const ATMOSPHERE_WORDS: Record<AtmospherePart, string> = { lighting: 'lights, shadows and night', skyFog: 'sky and fog' };
+  /** A disc MP map picked for a Preset (`heading` the card's), or null on Cancel or none. */
+  /** Whether the layout's Night / day is the map's original (its legacy dimmer off). */
+  const lightingIsOriginal = (): boolean => settings.timeOfDay === originalTimeOf(base) && settings.light === 1;
+  // A disc map's read-only Lighting and Fog groups: their Resets put back the layout's Night / day and Fog distance.
+  environmentDom.resets.lighting.addEventListener('click', () => { if (!refuseEdit()) resetLighting(); });
+  environmentDom.resets.fog.addEventListener('click', () => { if (!refuseEdit()) settingsEdit(() => { settings = { ...settings, fogFar: null }; applySettings(); edit(); }); });
+  /**
+   * A disc map picked for a Preset: the multiplayer maps, then the campaign's missions (the Forge's owner (crispy, OT.R112), 2026-11-25: "every
+   * where else in the app where you can use a map"); `campaign` false for the characters, which a mission has none of.
+   */
+  const askPresetMap = async (heading: string, body: string, current: string, campaign = true): Promise<string | null> => {
+    if (refuseUnderCard() || refuseEdit()) return null;
+    const row = (e: ArchiveEntry): readonly [string, string] => [e.stem, `${e.label} · ${e.stem}`] as const;
+    const mp = entries.filter((e) => !e.campaign && !absent.has(e.stem)).map(row);
+    const camp = campaign ? entries.filter((e) => e.campaign && !absent.has(e.stem)).map(row) : [];
+    const all = [...mp, ...camp];
+    if (!all.length) { notifier.refused('No disc map to copy from'); return null; }
+    return askChoice(heading, body, [['Multiplayer', mp], ['Campaign', camp]], all.some(([v]) => v === current) ? current : all[0]![0], 'Copy');
+  };
+  /**
+   * Of an environment, the settings that differ from those playing now: an edit makes only what it changed the map's own,
+   * so the other group's Reset stays off (the Forge's owner (crispy, OT.R112), 2026-11-25: a Reset a group).
+   */
+  const atmosphereChanged = (a: Atmosphere): Partial<typeof settings> => {
+    const next = atmosphereSettings(a), was = atmosphereSettings(atmosphereNow());
+    return Object.fromEntries(Object.entries(next).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(was[k as keyof typeof was])));
+  };
   const rigEditor = buildLightRigEditor(doc, {
     get: () => atmosphereNow(),
-    own: () => !!(settings.lightRig || settings.fogColor || settings.shadowVector || settings.skyFrom || settings.fog || settings.night),
+    // Lighting's own takes in the layout's Night / day too (its row is in the group, its inline reset gone).
+    own: (part) => ATMOSPHERE_KEYS[part].some((k) => settings[k] !== null && settings[k] !== undefined) || (part === 'lighting' && !lightingIsOriginal()),
     from: () => (base?.kind === 'blank' ? base.library : base?.kind === 'map' ? base.archive : ''),
     // Its sky: a disc map's own dome copied over the floor (`./skyDome`), or none.
     // An official map keeps its own sky (its world's): the copied dome is a new empty map's alone.
-    skyChoices: () => base?.kind !== 'blank' ? [] : entries.filter((e) => !e.campaign && !absent.has(e.stem)).map((e) => [e.stem, `${e.label} · ${e.stem}`] as const),
-    flares: () => roots.filter((r) => r.userData['forgeFlare']).length,
-    preview: (a) => { if (editsLocked()) return; settings = { ...settings, ...atmosphereSettings(a) }; applySettings(); },
-    commit: (a) => { if (refuseEdit()) { applySettings(); return; } settings = { ...settings, ...atmosphereSettings(a) }; applySettings(); settingsEdit(() => edit()); },
-    reset: () => {
+    skyScrolls: () => (skyView ?? baseView)?.skyScrolls() ?? false,
+    // Every map listed; one read with no sky dome greyed (the Forge's owner (crispy, OT.R112), 2026-11-25: "show it in the list, but make it disabled
+    // so users know which ones have one"), by the census (`askCensus`, the `sky` count).
+    // LATER 1978 (R449): the census is asked when the Sky list is opened (`skyOpened`), not here: the editor draws at the
+    // page's boot, and asking here decoded every map in the background at a blank-floor start (PR #6; R437).
+    skyOpened: () => { if (base?.kind === 'blank') askCensus(); },
+    skyChoices: () => {
+      if (base?.kind !== 'blank') return [];
+      // The multiplayer maps, then the campaign's missions, each under its header.
+      return entries.filter((e) => !absent.has(e.stem)).map((e) => {
+        const none = (censusKnown.get(e.stem)?.sky?.length ?? -1) === 0;
+        return [e.stem, `${e.label} · ${e.stem}${none ? ' · no sky' : ''}`, none && e.stem !== settings.skyFrom, e.campaign ? 'Campaign' : 'Multiplayer'] as const;
+      });
+    },
+    preview: (a) => { if (editsLocked()) return; settings = { ...settings, ...atmosphereChanged(a) }; applySettings(); },
+    commit: (a) => { if (refuseEdit()) { applySettings(); return; } settings = { ...settings, ...atmosphereChanged(a) }; applySettings(); settingsEdit(() => edit()); },
+    // Reset: the group back to the map's own values (the Forge's owner (crispy, OT.R112), 2026-11-25: "reset should reset to the maps default
+    // values"), the other group kept.
+    reset: (part) => {
       if (refuseEdit()) return;
-      settings = { ...settings, lightRig: null, fogColor: null, shadowVector: null, skyFrom: null, fog: null, night: null };
+      settings = { ...settings, ...Object.fromEntries(ATMOSPHERE_KEYS[part].map((k) => [k, null])) };
+      if (part === 'lighting') settings = timeSetting(settings, originalTimeOf(base));
       applySettings();
       rigEditor.draw(true);                                    // every field, the focused one too
       settingsEdit(() => edit());
     },
-    // Preset (the owner, 2026-11-06): a disc map's whole environment copied in (`./environmentCopy`), as a new empty map
-    // built from it starts; what that map lacks goes back to the built-from map's. One edit.
-    preset: () => { void (async () => {
-      if (refuseUnderCard() || refuseEdit()) return;
-      const maps = entries.filter((e) => !e.campaign && !absent.has(e.stem)).map((e) => [e.stem, `${e.label} · ${e.stem}`] as const);
-      if (!maps.length) { notifier.refused('No disc map to copy a light rig from'); return; }
+    // Preset (the owner, 2026-11-06; a group each, 2026-11-25): a disc map's values for the group copied in
+    // (`./environmentCopy`); the other group kept. One edit.
+    preset: (part) => { void (async () => {
       const current = settings.skyFrom ?? (base?.kind === 'blank' ? base.library : '');
-      const stem = await askChoice('Light rig preset', 'Copy this map’s light rig, fog, night, shadows and sky into your map. Your own values are replaced.',
-        [['Multiplayer', maps]], maps.some(([v]) => v === current) ? current : maps[0]![0], 'Copy');
+      const stem = await askPresetMap(part === 'lighting' ? 'Lighting preset' : 'Sky & fog preset',
+        `Copy this map’s ${ATMOSPHERE_WORDS[part]} into your map. Your own values are replaced.`, current);
       if (!stem) return;
       const from = await hostageLibOf(stem);
       if (!from) { notifier.refused(`${stem} would not load`); return; }
       if (refuseEdit()) return;
-      // Every field the preset's: what the map lacks (a shadow vector) is the value now shown, kept as this map's own.
-      const now = atmosphereNow();
-      settings = { ...settings, ...atmosphereSettings(now), ...environmentOf(from) };
+      // The group's fields the preset's: what the map lacks (a shadow vector) is the value now shown, kept as this map's own.
+      const now = atmosphereSettings(atmosphereNow()), copied = environmentOf(from);
+      const pick = (o: Partial<typeof settings>): Partial<typeof settings> =>
+        Object.fromEntries(ATMOSPHERE_KEYS[part].filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
+      settings = { ...settings, ...pick(now), ...pick(copied) };
       applySettings();
       rigEditor.draw(true);                                    // every field, the focused one too
       settingsEdit(() => edit());
-      say(`Light rig copied from ${stem}`);
+      say(`${part === 'lighting' ? 'Lighting' : 'Sky & fog'} copied from ${stem}`);
     })(); },
   });
   environmentDom.info.before(rigEditor.body);
-  environmentDom.body.prepend(rigEditor.top);                // Preset and Reset at the panel's top (the owner, 2026-11-06)
+  // Preset and Reset in the Light rig sub-section's heading (the Forge's owner (crispy, OT.R112), 2026-11-25: "move these light rig buttons into the
+  // sub section"; `./panels/lightRigEditor` puts them there).
   /**
    * The layout lighting's two rows where they belong (the owner, 2026-11-06): on a new empty map, Day / night under the
-   * light rig and Fog distance under the fog (`rigEditor.slots`), the Layout lighting heading hidden; on a disc map, back
-   * under that heading (its own rig and fog are read only below).
+   * light rig and Fog distance under the fog (`rigEditor.slots`); on a disc map, in its read-only Lighting and Fog groups
+   * (`environmentDom.slots`).
    */
   const placeLightingRows = (): void => {
     const [dayNightRow, fogRow] = settingsDom.lightingRows;
     const blank = envEditable();
-    if (dayNightRow) (blank ? rigEditor.slots.dayNight : environmentDom.layout).append(dayNightRow);
-    if (fogRow) (blank ? rigEditor.slots.fogDistance : environmentDom.layout).append(fogRow);
-    environmentDom.layout.hidden = blank;
-    rigEditor.top.hidden = !blank;
+    if (dayNightRow) (blank ? rigEditor.slots.dayNight : environmentDom.slots.dayNight).append(dayNightRow);
+    if (fogRow) (blank ? rigEditor.slots.fogDistance : environmentDom.slots.fogDistance).append(fogRow);
   };
-  shell.register(environmentPanel(environmentDom));
+  // The light rig no top-level section of its own (the Forge's owner (crispy, OT.R112), 2026-11-25: "remove the top level light rig section, and just
+  // move all the items into the map settings section"): its sub-sections the Map Settings' last.
+  settingsDom.body.append(environmentDom.body);
 
   // The viewport and the status bar.
   const viewport = el(doc, 'main', 'fx-viewport');
@@ -1676,6 +1907,32 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * mode on, the legends overlap, please make them stack"): the AI map's and the collision's, each shown as its own is.
    */
   const legendStack = el(doc, 'div', 'fx-legend-stack');
+  /**
+   * The Tool panel (`./toolSettingsDock`; the Forge's owner (OT.R112), 2026-12-04: "a new docked panel, that shows these settings for the
+   * current active tool ... unify all the tool settings here"): every tool's settings -- Create's, an edit tool's last
+   * run, Clip and Mirror, the Vertex brush, the Scatter brush -- docked here, none floating in the viewport any more. A
+   * tool's settings shown bring the panel forward where it is shut or behind another tab.
+   */
+  // Brought forward only while the docks are drawn: with the docks off (or Walk, a match) a tool starting never turns them on.
+  const toolDock = createToolSettingsDock(doc, () => {
+    const docksOff = doc.body.classList.contains('fx-docks-off') || doc.body.classList.contains('is-playing') || doc.body.classList.contains(FORGE_MATCHING_CLASS);
+    if (!docksOff && !shell.isShown(TOOL_SETTINGS_PANEL)) shell.reveal(TOOL_SETTINGS_PANEL);
+  });
+  shell.register({
+    id: TOOL_SETTINGS_PANEL, title: 'Tool', tab: 'Tool', dock: 'right', order: 25, defaultOpen: true, padLegend: [],
+    mount(host) {
+      host.append(toolDock.root);
+      return { dispose: () => { toolDock.root.remove(); } };
+    },
+  });
+  /**
+   * The quick hide's line (the Forge's owner (crispy, OT.R112), 2026-11-24: "some small text in the viewport indicates that something is hidden";
+   * then "on the bottom left of the viewport, make it bigger and more visible"): in the lower left's legend stack, under
+   * the legends, while anything is quick-hidden -- how many and the key that shows them; a click shows them.
+   */
+  const quickHideLine = el(doc, 'button', 'fx-quickhide-notice');
+  quickHideLine.type = 'button';
+  quickHideLine.hidden = true;
   const canvas = el(doc, 'canvas', 'fx-canvas');
   const input = el(doc, 'div', 'fx-input');
   let gizmo!: TransformControls;
@@ -1715,6 +1972,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const texturedInput = modeToggle('Textured');
   const wireframeInput = addViewportToggle('wireframe', 'Wireframe');
   const litInput = modeToggle('Lit');
+  litInput.closest('label')!.title = 'Lit: the baked vertex lighting and the light rig, as the game draws them. Off: unbaked -- every vertex at 128 (the texture as it is), no rig, the baked alpha kept (a Forge view)';
   const untexturedInput = addViewportToggle('untextured', 'Untextured highlight');
   /** Textured, Lit and Untextured highlight are the solid draws' own: with Geometry off they stand greyed, kept as set. */
   const syncGeometryDependents = (): void => {
@@ -1727,7 +1985,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   addViewportToggle('collision', 'Collision hull');
   addViewportToggle('grid', 'Workplane');
   addViewportToggle('aimap', 'AI Navigation');                       // the map's AI grid (`./aiMapOverlay`; the Forge's owner (crispy, OT.R112), 2026-11-12)
-  addViewportToggle('texgrid', 'Texture grid');                      // the selected faces' texture repeats, on the Texture layer (2026-11-17)
+  addViewportToggle('uvchecker', 'UV Checkerboard');                      // every textured surface a checker by its coordinates (2026-12-01)
   modeGroup('World');
   addViewportToggle('fog', 'Fog');
   addViewportToggle('shadows', 'Drop shadows');
@@ -1952,6 +2210,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   });
   litInput.addEventListener('change', () => {
     litOn = litInput.checked;
+    geometry?.litChanged();
     applyView();
   });
   for (const [id, checkbox] of viewportToggleInputs) {
@@ -2020,11 +2279,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const onlyUserIn = billboardToggle('Only user data');
   onlyUserIn.closest('label')!.title = "Hide the map's own data (its spawns, doors, actions...), keeping your own placements' marks";
   onlyUserIn.addEventListener('change', () => { onlyUserData = onlyUserIn.checked; applyView(); });
-  // The Select tool's Select hidden overlays (the Forge's owner (crispy, OT.R112), 2026-11-13: "also add this select option in the overlays
-  // menu"): the same one setting, here beside the switches that hide the kinds.
-  const overlaySelectHiddenIn = billboardToggle('Select hidden overlays');
-  overlaySelectHiddenIn.closest('label')!.title = 'A kind switched off here can still be clicked or boxed: a door, turret or prop by its model, a spawn or zone where its mark would be. Off, a hidden kind is passed over';
-  overlaySelectHiddenIn.addEventListener('change', () => setSelectHidden(overlaySelectHiddenIn.checked));
   // The kinds: one list, its All first -- every kind on or off at once; part of them on, it shows mixed (`indeterminate`).
   billboardsCol = billboardsCols[1];
   billboardsCol.append(el(doc, 'h3', 'fx-viewport-modes-heading', 'Overlay'));    // the owner, 2026-11-11: was Billboards
@@ -2038,13 +2292,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /** A kind's switch (`billboardRows`): its mark before its word, as the viewport draws it. */
   const kindSwitch = (t: (typeof MAP_DATA_KIND_TOGGLES)[number]): void => {
     const input = billboardToggle(t.label);
-    // Its letter on its colour, split down the middle for a two-sided kind (spawns, respawns: SEALs | Terrorists).
-    const marks = t.kinds.map((k) => MAP_DATA_MARKS[k]!);
-    const colours = [...new Set(marks.map((m) => m.colour))];
-    const badge = el(doc, 'span', 'fx-billboard-icon', marks[0]!.glyph);
-    badge.setAttribute('aria-hidden', 'true');
-    badge.style.background = colours.length === 2 ? `linear-gradient(90deg, ${colours[0]} 50%, ${colours[1]} 50%)` : colours[0]!;
-    input.after(badge);
+    // Its picture in its colour, the ring split down the middle for a two-sided kind (spawns, respawns: SEALs | Terrorists).
+    input.after(markBadgeEl(doc, t.kinds));
     billboardKindIns.set(t.id, input);
   };
   for (const row of billboardRows()) {
@@ -2081,7 +2330,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     flareGlowsIn.checked = flareGlows;
     lightDirectionsIn.checked = lightDirections;
     onlyUserIn.checked = onlyUserData;
-    overlaySelectHiddenIn.checked = selectHidden;
     for (const [id, input] of billboardKindIns) { input.checked = !billboardsOff.has(id); input.disabled = !billboardsOn; }
     const offCount = MAP_DATA_KIND_TOGGLES.filter((t) => billboardsOff.has(t.id)).length;
     billboardsAllIn.checked = offCount === 0;
@@ -2245,7 +2493,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       moved: false,
       axis: target ? `${target.getAttribute('data-axis')}:${target.getAttribute('data-sign')}` : null,
     };
-    axisWidget.setPointerCapture(event.pointerId);
+    try { axisWidget.setPointerCapture(event.pointerId); } catch { /* not captured: the drag ends at its own release */ }
   });
   axisWidget.addEventListener('pointermove', (event) => {
     if (!axisDrag || axisDrag.pointerId !== event.pointerId) return;
@@ -2422,6 +2670,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const sFps = el(doc, 'span', 'fx-cell fx-cell--fps');
   const notifier = createNotifier({ doc, status, toast, onChange: () => statusChips.update() });
   notifier.onPulse(forgePulse(() => padActuator()));        // FUI-4, R4: the haptics listen on the one pulse path
+  // No mode word and no counts shown (the Forge's owner (crispy, OT.R112), 2026-11-25: "it is old and does not reflect the current active tool
+  // usage"): `sMode` and `sCounts` stay in the bar, hidden, kept up to date (the specs read the cells by their order).
+  sMode.hidden = true;
+  sCounts.hidden = true;
+  // No camera position or fly speed shown either (the Forge's owner (OT.R112), 2026-12-04: "remove the camera speed and cam position in the
+  // bottom toolbar"): hidden alike, kept in their places.
+  sCam.hidden = true;
+  sSpeed.hidden = true;
   statusBar.append(status, notifier.logButton, statusChips.element, sMode, sCounts, sCam, sSpeed, sFps, notifier.log, notifier.live);
   // The loading veil over the viewport, the in-page dialog, the controls card.
   const loading = el(doc, 'div', 'fx-loading');
@@ -2535,19 +2791,185 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     sec.append(el(doc, 'span', 'fx-mode-section__label', label), ...groups);
     return sec;
   };
+  /**
+   * A section's tools in one list (the Forge's owner (OT.R112), 2026-12-03: "Move all the types into a dropdown for their section. so a
+   * dropdown for spawn section, Another for objects, etc"; `./toolMenu`): its button the section's name and its first
+   * tool's badge; the section's own caption hidden (the button says it). Greyed while every tool in it is
+   * (`refreshModeTools`).
+   */
+  const modeMenus: ToolMenu[] = [];
+  const modeMenuSection = (label: string, key: string, title: string, ...modes: Mode[]): HTMLDivElement => {
+    const items = modes.map((m) => modeBtns[m]);
+    const picture = items[0]?.querySelector('.fx-billboard-icon, svg.fx-ico')?.outerHTML ?? '';
+    const m = toolMenu(doc, { id: key, picture, label, title, items });
+    modeMenus.push(m);
+    const sec = modeSection(label, key, group(m.btn));
+    sec.classList.add('is-menu');
+    return sec;
+  };
   toolsRow.append(
-    modeSection('Spawn', 'spawn', group(modeBtns.spawnA, modeBtns.spawnB), group(modeBtns.respawnA, modeBtns.respawnB)),
+    // Spawns and respawns one group, no divider between them (the Forge's owner (OT.R112), 2026-12-02).
+    modeMenuSection('Spawn', 'spawn', 'Spawn: place a spawn or a respawn point, SEALs or Terrorists', 'spawnA', 'spawnB', 'respawnA', 'respawnB'),
     // Ambient with the objects (the owner, 2026-11-11).
-    modeSection('Objects', 'objects', group(modeBtns.door, modeBtns.ladder, modeBtns.turret, modeBtns.barrier, modeBtns.switch, modeBtns.gate, modeBtns.flare, modeBtns.ambient)),
-    // Breach plays the bomb's start and the SEALs' site too (`./objectives` `breachReady`): one section, both modes named.
-    modeSection(`${FORGE_GAME_TYPE_NAME[2]} · ${FORGE_GAME_TYPE_NAME[1]}`, 'demolition', group(modeBtns.bomb, modeBtns.siteSeal, modeBtns.siteTerrorist)),
-    modeSection(`${FORGE_GAME_TYPE_NAME[3]} · ${FORGE_GAME_TYPE_NAME[4]}`, 'escort', group(modeBtns.hostage, modeBtns.zone)),
-    modeSection('Info', 'info', group(modeBtns.point, modeBtns.view)),
+    modeMenuSection('Objects', 'objects', 'Objects: place a door, ladder, turret, damage trigger, switch, gate, flare or emitter', 'door', 'ladder', 'turret', 'barrier', 'switch', 'gate', 'flare', 'ambient'),
+    // The game types' objectives in one list (the Forge's owner (OT.R112), 2026-12-03: "Move the demolition and breach into a single
+    // dropdown called Objectives"): Demolition's and Breach's bomb and sites (`./objectives` `breachReady`), Escort's and
+    // Extraction's hostages and zones; each greyed where the layout's game type does not play it (`refreshModeTools`).
+    modeMenuSection('Objectives', 'objectives', `Objectives: the bomb’s start and the plant sites (${FORGE_GAME_TYPE_NAME[2]}, ${FORGE_GAME_TYPE_NAME[1]}), hostages and extraction zones (${FORGE_GAME_TYPE_NAME[3]}, ${FORGE_GAME_TYPE_NAME[4]})`, 'bomb', 'siteSeal', 'siteTerrorist', 'hostage', 'zone'),
+    modeMenuSection('Info', 'info', 'Info: place a tactical point or a spectator view', 'point', 'view'),
     modeSection('Other', 'other', group(modeBtns.npc)),
     geometryTools,
     navTools,
   );
-  doc.body.append(top, toolsRow, workbench, statusBar, checkSheet, modal, help, workspaceDock, selectSettings, playSettings);
+  /**
+   * LATER 1986 FORGE-TOOLBAR-OLD-ROW-FLASH (#1013; R456; a browser adaptation): the menu bar is built and placed before the
+   * header joins the page -- built after the renderer's await, it left the old row (New, Open, Saves) on screen for about half
+   * a second. Its titles show at once; a menu opens only once the mount has declared what its rows read (`menusReady`).
+   */
+  let menusReady = false;
+  /** LATER 1986 (Codex): a title pressed before the menus are ready, pressed again once they are (as `holdEarlyPresses` does a button's). */
+  let menuEarly: HTMLElement | null = null;
+  /** The menu bar, marked `data-ready` once its menus open (the e2e specs wait for it). */
+  const menubarEl = el(doc, 'nav', 'fx-menubar');
+  /*
+   * The toolbar's menu bar (the owner, 2026-11-11: "a top level Menu ... File, Edit, Window"; a browser adaptation, FG.R2):
+   * File's New, Open and Saves (their toolbar buttons gone, each row pressing its button); Edit's undo and redo, cut,
+   * copy, paste, duplicate and delete; Window's every panel, ticked while it is in the docks (a press closes or opens it
+   * again), and Reset layout. The toolbar scrolls sideways and clips, so an open menu's list stands in the page's body,
+   * under its title, as Snap's panel does.
+   */
+  {
+    type MenuRow = { label: string; keys?: string; icon?: string; act: () => void; enabled?: () => boolean; checked?: () => boolean } | 'rule';
+    const menubar = menubarEl;
+    menubar.setAttribute('role', 'menubar');
+    menubar.setAttribute('aria-label', 'Forge menu bar');
+    const menus: { d: HTMLDetailsElement; list: HTMLElement }[] = [];
+    const shut = (m: { d: HTMLDetailsElement; list: HTMLElement }): void => {
+      m.d.open = false;
+      m.list.classList.remove('fx-menubar-floating');
+      if (m.list.parentElement !== m.d) m.d.append(m.list);
+    };
+    const topMenu = (title: string, rows: () => MenuRow[]): void => {
+      const d = doc.createElement('details');
+      d.className = 'fx-menubar-menu';
+      const summary = doc.createElement('summary');
+      summary.className = 'fx-menubar-title';
+      summary.textContent = title;
+      summary.setAttribute('role', 'menuitem');
+      const list = el(doc, 'div', 'fx-menubar-list');
+      list.setAttribute('role', 'menu');
+      list.setAttribute('aria-label', title);
+      d.append(summary, list);
+      const m = { d, list };
+      menus.push(m);
+      const draw = (): void => {
+        const all = rows();
+        // A tick column only in a menu that ticks (Window); File and Edit start at their icons (the owner, 2026-11-11).
+        const ticks = all.some((r) => r !== 'rule' && r.checked !== undefined);
+        list.classList.toggle('has-ticks', ticks);
+        list.replaceChildren(...all.map((r) => {
+          if (r === 'rule') { const hr = el(doc, 'div', 'fx-menubar-rule'); hr.setAttribute('role', 'separator'); return hr; }
+          const b = el(doc, 'button', 'fx-menubar-row');
+          b.type = 'button';
+          const ticked = r.checked?.();
+          b.setAttribute('role', ticked === undefined ? 'menuitem' : 'menuitemcheckbox');
+          if (ticked !== undefined) b.setAttribute('aria-checked', String(ticked));
+          b.disabled = r.enabled ? !r.enabled() : false;
+          const words = el(doc, 'span', 'fx-menubar-label', r.label);
+          if (r.icon) words.insertAdjacentHTML('afterbegin', r.icon);   // a panel's icon before its name (Window)
+          if (ticks) b.append(el(doc, 'span', 'fx-menubar-tick', ticked ? '✓' : ''));
+          b.append(words, el(doc, 'span', 'fx-menubar-keys', r.keys ?? ''));
+          b.addEventListener('click', () => { shut(m); r.act(); });
+          return b;
+        }));
+      };
+      summary.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (!menusReady) { menuEarly = summary; return; }          // LATER 1986: its rows read the page's later state; held till ready
+        const opening = !d.open;
+        for (const other of menus) shut(other);
+        if (!opening) return;
+        d.open = true;
+        draw();
+        list.classList.add('fx-menubar-floating');
+        doc.body.append(list);
+        const r = summary.getBoundingClientRect();
+        list.style.top = `${Math.round(r.bottom + 2)}px`;
+        list.style.left = `${Math.round(Math.max(4, Math.min(r.left, (doc.defaultView?.innerWidth ?? r.right) - list.offsetWidth - 4)))}px`;
+      });
+      // One menu open: moving onto another title opens that one, as a desktop menu bar does.
+      summary.addEventListener('pointerenter', () => { if (menus.some((o) => o !== m && o.d.open)) summary.click(); });
+      menubar.append(d);
+    };
+    doc.addEventListener('pointerdown', (e) => {
+      const t = e.target as Node | null;
+      for (const m of menus) if (m.d.open && !(t && (m.d.contains(t) || m.list.contains(t)))) shut(m);
+    }, true);
+    doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') for (const m of menus) if (m.d.open) shut(m); });
+    top.addEventListener('scroll', () => { for (const m of menus) shut(m); }, { passive: true });
+    doc.defaultView?.addEventListener('resize', () => { for (const m of menus) shut(m); });
+    const unlocked = (): boolean => picks.size > 0 || geoPicks.size > 0;   // something to copy or cut
+    /** Geometry mode is on: the Edit menu's rows are the geometry editor's. */
+    const geoEdits = (): boolean => geometry?.isActive() === true;
+    topMenu('File', () => [
+      { label: 'New…', icon: icon('file'), act: () => newBtn.click() },
+      { label: 'Open…', icon: icon('open'), keys: keyLabel('app.open'), act: () => openBtn.click() },
+      'rule',
+      { label: 'Save', keys: keyLabel('app.saves'), act: () => { void saveLayout(); }, enabled: () => !playing },
+      { label: 'Save as…', keys: keyLabel('app.saveAs'), act: () => { void saveLayoutAs(); }, enabled: () => !playing },
+      // The layout as a file on this computer (the Forge's owner (crispy, OT.R112), 2026-11-25): Saves stay this browser's; Open › Open from file reads it back.
+      { label: 'Download', act: () => { if (!refuseUnderCard()) downloadLayout(); }, enabled: () => !playing },
+      'rule',
+      { label: 'Close', keys: keyLabel('app.close'), act: () => { void closeLayout(); }, enabled: () => !playing },
+    ]);
+    topMenu('Edit', () => [
+      { label: 'Undo', icon: icon('undo'), keys: keyLabel('app.undo'), act: undo, enabled: () => !undoBtn.disabled },
+      { label: 'Redo', icon: icon('redo'), keys: keyLabel('app.redo'), act: redo, enabled: () => !redoBtn.disabled },
+      'rule',
+      // Geometry mode (the Forge's owner (crispy, OT.R112), 2026-11-16): the rows are the geometry's own (`GeometryEditor.command`), as their keys are.
+      { label: 'Cut', icon: icon('cut'), keys: keyLabel('app.cut'), act: () => (geoEdits() ? geometry!.command('cut') : cutSelection()), enabled: () => (geoEdits() ? geometry!.canCommand('cut') : unlocked()) },
+      { label: 'Copy', icon: icon('copy'), keys: keyLabel('app.copy'), act: () => (geoEdits() ? geometry!.command('copy') : copySelection()), enabled: () => (geoEdits() ? geometry!.canCommand('copy') : unlocked()) },
+      { label: 'Paste', icon: icon('paste'), keys: keyLabel('app.paste'), act: () => (geoEdits() ? geometry!.command('paste') : pasteClipboard()), enabled: () => (geoEdits() ? geometry!.canCommand('paste') : clipboard.length > 0 || !!geometry?.hasClip()) },
+      // Duplicate (the owner, 2026-11-22: "Restore the menu row, no key"): Object mode's only; off while Geometry mode edits.
+      { label: 'Duplicate', icon: icon('duplicate'), act: () => { if (!geoEdits()) duplicate(); }, enabled: () => !geoEdits() && picks.size > 0 },
+      'rule',
+      { label: 'Delete', icon: icon('trash'), keys: keyLabel(geoEdits() ? 'geo.delete' : 'forge.delete'), act: () => (geoEdits() ? geometry!.command('delete') : remove()), enabled: () => (geoEdits() ? geometry!.canCommand('delete') : !delBtn.disabled) },
+      'rule',
+      // Select All and Invert (the Forge's owner (crispy, OT.R112), 2026-11-20): Geometry mode's own there, the placements' elsewhere.
+      { label: 'Select All', keys: keyLabel(geoEdits() ? 'geo.selectAll' : 'forge.selectAll'), act: () => (geoEdits() ? geometry!.selectAll(false) : selectAllPlaced(false)), enabled: () => !playing },
+      { label: 'Invert Selection', keys: keyLabel(geoEdits() ? 'geo.invert' : 'forge.invert'), act: () => (geoEdits() ? geometry!.selectAll(true) : selectAllPlaced(true)), enabled: () => !playing },
+      'rule',
+      // Edit > Preferences (the Forge's owner (crispy, OT.R112), 2026-11-20): the shortcut editor (`./shortcutEditor`).
+      { label: 'Preferences…', icon: icon('gear'), act: () => openShortcutEditor(doc) },
+    ]);
+    // View (the Forge's owner (crispy, OT.R112), 2026-11-24): what the editor shows, never the map -- the quick hide (moved out of Edit, so Edit
+    // holds the map's own changes), framing the selection and the docks.
+    topMenu('View', () => [
+      { label: 'Hide Selected', icon: icon('quickHidden'), keys: keyLabel('app.hide'), act: () => quickHideSelection('selected'), enabled: () => !playing },
+      { label: 'Hide Unselected', keys: keyLabel('app.hideOthers'), act: () => quickHideSelection('others'), enabled: () => !playing },
+      { label: 'Unhide All', keys: keyLabel('app.unhideAll'), act: () => quickUnhideAll(), enabled: () => !playing && !quickHideLine.hidden },
+      'rule',
+      { label: 'Frame Selection', keys: keyLabel(geometry?.isActive() ? 'geo.frame' : 'forge.frame'), act: () => frameSelection(), enabled: () => !playing },
+      'rule',
+      { label: 'Toggle Docks', icon: icon('dock'), keys: keyLabel('app.docks'), checked: () => !doc.body.classList.contains('fx-docks-off'), act: () => setDocks(doc.body.classList.contains('fx-docks-off')) },
+      { label: 'See Controls', icon: icon('help'), act: () => helpBtn.click() },
+    ]);
+    // The AI Navigation menu is gone (the Forge's owner (crispy, OT.R112), 2026-11-16: "add the ai navigation menu settings into the mode's toolbar
+    // settings"): its layer switches are AI Navigation mode's View (`navToggle`); the map's switch the Overlays menu's.
+    topMenu('Window', () => [
+      ...(shell.windowItems?.() ?? []).map((p): MenuRow => ({
+        label: p.title, icon: panelIcon(p.key), checked: () => p.docked,
+        // A tab closed whole (every section it holds), or opened again where it was.
+        act: () => { if (p.docked) { if (shell.closeTabOf) shell.closeTabOf(p.id); else shell.collapse(p.id); } else shell.reveal(p.id); leaseCheck(); },
+      })),
+      'rule',
+      { label: 'Reset layout', icon: icon('reset'), act: () => resetLayoutBtn.click() },
+    ]);
+    top.querySelector('.fx-brand')?.after(menubar);
+    // New, Open and Saves now in File: their toolbar buttons off the page (the rows press them; their hooks kept).
+    for (const b of [newBtn, openBtn, saveBtn]) b.remove();
+  }
+  doc.body.append(top, toolsRow, workbench, statusBar, checkSheet, modal, help, workspaceDock, playSettings);
   /*
    * The early tap (product track, a browser adaptation with no original; shadow's GPU trace at 1da70bdac): the shell is on
    * the page from here while the renderer starts below (WebGPU's start, slow on a real GPU), its listeners wired only
@@ -2562,15 +2984,135 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const earlyPresses = holdEarlyPresses(top, [helpBtn, resetLayoutBtn]);
   const untilWired: HTMLElement[] = [toolsRow, viewport, openBtn, modeBtns.select, delBtn, undoBtn, redoBtn, walkBtn, checkBtn, lobbyBtn, saveMapBtn, playBtn];
   for (const c of untilWired) c.toggleAttribute('inert', true);
+  /** Whether the tools stand in the viewport's panel (`placeTools`), not on their row under the toolbar. */
+  let toolsInPanel = false;
   // The wrapped toolbar's height, so the docks and the viewport (top: var(--fx-top)) follow it.
   const fitToolbar = (): void => {
     const h = top.offsetHeight;
     if (h <= 0) return;
     // The tools' row under it (`--fx-top-bar` the toolbar's own), and the docks under both.
     doc.body.style.setProperty('--fx-top-bar', `${h}px`);
+    // The row's height as drawn: none where it is hidden, or empty with its commands in the viewport's palette (CSS).
     doc.body.style.setProperty('--fx-top', `${h + (toolsRow.hidden ? 0 : toolsRow.offsetHeight)}px`);
   };
-  fitToolbar();
+  /**
+   * The tools' place (`./toolsPanel`; the Forge's owner (OT.R112), 2026-12-02/03): all on the row under the toolbar, or the single-button
+   * commands in a palette floating at the viewport's top left -- every mode's and layer's ("for these picker items, keep
+   * them in the top toolbar: only move the single button commands into the viewport pallete ... do the same for the
+   * other layers and modes"). A section is a command section when its groups hold buttons alone, none opening a picker
+   * (`isCommandSection`); a picker's, a dropdown's, a tab row's or a switch's section stays on the row. A section moved
+   * leaves a marker where it stood, so it goes back to its place; a section of a mode's own tools (Geometry's, the AI
+   * map's: `.fx-geo-tools`) moves into a stand-in that wears that wrapper's `hidden`, and the palette wears the row's mode
+   * classes (`is-geometry`, `is-navigation`), so each mode shows its own commands as the row does.
+   */
+  const toolsPalette = el(doc, 'nav', 'fx-tools-row fx-tools-palette');
+  toolsPalette.setAttribute('aria-label', 'Tools');
+  const paletteMoves: { sec: HTMLElement; mark: Comment }[] = [];
+  const paletteWrappers = new Map<HTMLElement, HTMLElement>();
+  /**
+   * The mode's own settings in the Tool panel's Mode section (`./toolSettingsDock` `modeHost`; the Forge's owner (OT.R112), 2026-12-04:
+   * "move these Mode/Layer properties into the tool panel ... Mode properties, this is the stuff in the second toolbar
+   * ... Do this for all of our mode/tools"): every section of the row that is not a command's -- Geometry's Surface,
+   * Texture, Vertex Paint, View; the AI map's -- moved there always, whatever the palette's place; its stand-ins wear
+   * their wrappers' `hidden` and the host the row's mode classes, as the palette's do. The row is left the commands
+   * alone (none, with the palette on), and goes where it has nothing to show.
+   */
+  const modeHost = toolDock.modeHost();
+  const modeWrappers = new Map<HTMLElement, HTMLElement>();
+  const wrapperWatch = new MutationObserver(() => {
+    for (const [from, stand] of paletteWrappers) if (stand.hidden !== from.hidden) stand.hidden = from.hidden;
+    for (const [from, stand] of modeWrappers) if (stand.hidden !== from.hidden) stand.hidden = from.hidden;
+    for (const c of ['is-geometry', 'is-navigation']) for (const h of [toolsPalette, modeHost]) h.classList.toggle(c, toolsRow.classList.contains(c));
+  });
+  /** A section of buttons alone, none a picker (`aria-haspopup`): its commands, the palette's. */
+  const isCommandSection = (sec: HTMLElement): boolean => {
+    // A layer's own row marked so (`data-mode-property`: Mesh from Selection, Open UV Editor) is Mode Properties', a button or not.
+    if (sec.dataset['modeProperty'] !== undefined) return false;
+    const groups = Array.from(sec.children).filter((c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains('fx-group'));
+    if (!groups.length) return false;
+    const items = groups.flatMap((g) => Array.from(g.children));
+    // A list of commands (Geometry's Snap, Selection: `data-command-menu`) is a command's, not a picker's.
+    return items.length > 0 && items.every((c) => c instanceof HTMLButtonElement && c.classList.contains('fx-tool') && (!c.hasAttribute('aria-haspopup') || c.dataset['commandMenu'] !== undefined));
+  };
+  function placeTools(): void {
+    toolsInPanel = toolsPlace() === 'left';
+    doc.body.classList.toggle('fx-tools-panel', toolsInPanel);
+    drawToolsFold();
+    // Every section back on the row first, then (in the palette's place) the commands moved out again.
+    for (const { sec, mark } of paletteMoves.splice(0)) { mark.replaceWith(sec); }
+    for (const stand of [...paletteWrappers.values(), ...modeWrappers.values()]) stand.remove();
+    paletteWrappers.clear();
+    modeWrappers.clear();
+    wrapperWatch.disconnect();
+    rowWatch.disconnect();
+    adoptCommands();
+    wrapperWatch.observe(toolsRow, { attributes: true, attributeFilter: ['class'] });
+    wrapperWatch.takeRecords();
+    for (const c of ['is-geometry', 'is-navigation']) for (const h of [toolsPalette, modeHost]) h.classList.toggle(c, toolsRow.classList.contains(c));
+    if (toolsInPanel) { if (toolsPalette.parentElement !== viewport) viewport.append(toolsPalette); } else toolsPalette.remove();
+    rowWatch.observe(toolsRow, { childList: true, subtree: true });
+    toolsPalette.hidden = !toolsInPanel;
+    fitToolbar();
+  }
+  /**
+   * The command sections still on the row moved into the palette -- every time one appears, not only when the place is
+   * set (the Forge's owner (OT.R112), 2026-12-04: "sometimes I noticed even if the toggle is on, the tools still show in the toolbar"):
+   * a mode's tools built on its first opening (Geometry's), or a section rebuilt, came onto the row after `placeTools`
+   * and stayed there. A section already moved is left where it is.
+   */
+  function adoptCommands(): void {
+    // A wrapper's stand-in in `into` (made once, kept by `stands`), wearing the wrapper's `hidden`.
+    const standIn = (wrapper: HTMLElement, stands: Map<HTMLElement, HTMLElement>, into: HTMLElement): HTMLElement => {
+      let stand = stands.get(wrapper);
+      if (!stand) {
+        stand = el(doc, 'div', wrapper.className);
+        stand.hidden = wrapper.hidden;
+        stands.set(wrapper, stand);
+        into.append(stand);
+        wrapperWatch.observe(wrapper, { attributes: true, attributeFilter: ['hidden'] });
+      }
+      return stand;
+    };
+    for (const child of Array.from(toolsRow.children)) {
+      if (!(child instanceof HTMLElement)) continue;
+      const wrapped = child.classList.contains('fx-geo-tools');
+      const sections = child.classList.contains('fx-mode-section') ? [child]
+        : wrapped ? Array.from(child.querySelectorAll<HTMLElement>(':scope > .fx-mode-section')) : [];
+      for (const sec of sections) {
+        const command = isCommandSection(sec);
+        if (command && !toolsInPanel) continue;                  // a command on the row, the palette off
+        const host = command ? (wrapped ? standIn(child, paletteWrappers, toolsPalette) : toolsPalette)
+          : (wrapped ? standIn(child, modeWrappers, modeHost) : modeHost);
+        const mark = doc.createComment(command ? 'tools palette' : 'tool panel mode');
+        sec.replaceWith(mark);
+        host.append(sec);
+        paletteMoves.push({ sec, mark });
+      }
+    }
+  }
+  /** The row watched while the tools are in the palette: a command section come onto it, moved (`adoptCommands`). */
+  const rowWatch = new MutationObserver(() => {
+    adoptCommands();
+    rowWatch.takeRecords();                                     // its own moves, not news
+    fitToolbar();
+  });
+  /**
+   * The palette's fold (`./toolsPanel` `toolsPanelExpanded`; the Forge's owner (OT.R112), 2026-12-02): collapsed -- each tool its
+   * picture alone, its name its tooltip -- or expanded, its names beside them; expanded until the user first collapses it (2026-12-04).
+   */
+  function drawToolsFold(): void {
+    const open = toolsPanelExpanded();
+    toolsPalette.classList.toggle('is-collapsed', !open);
+    toolsFold.setAttribute('aria-expanded', String(open));
+    toolsFold.title = open ? 'Collapse the tools to their icons' : 'Show the tools\u2019 names';
+    toolsFold.innerHTML = `<svg class="fx-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${open ? 'M11 6l-6 6 6 6 M19 6l-6 6 6 6' : 'M13 6l6 6-6 6 M5 6l6 6-6 6'}"/></svg>`;
+  }
+  const toolsFold = el(doc, 'button', 'fx-tool fx-tools-fold') as HTMLButtonElement;
+  toolsFold.type = 'button';
+  toolsFold.addEventListener('click', () => { setToolsPanelExpanded(!toolsPanelExpanded()); drawToolsFold(); toolsFold.blur(); });
+  toolsPalette.append(toolsFold);
+  placeTools();
+  onToolsPlaceChange(placeTools);
   new ResizeObserver(fitToolbar).observe(top);
   new ResizeObserver(fitToolbar).observe(toolsRow);
   /** FUI-2: a card's buttons the pad walks (`./shell/padFocus`). */
@@ -2724,6 +3266,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     say(`the renderer did not start: ${e instanceof Error ? e.message : String(e)}`, true);
     throw e;
   });
+  rendererMade = true;                                        // LATER 2197's review F4: a pop-out's keys forwarded from here
   showLoading(null);
   /*
    * R7-2 (owed by FCW-07b-2; product track, a browser adaptation with no original): the extension host, composed here
@@ -3027,8 +3570,16 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     for (const g of mapAccessGuides) { scene.remove(g); disposeGuide(g); }
     mapAccessGuides = [];
     if (!baseMap) return;
+    // A quick-hidden item's guides go with its mark (the Forge's owner (crispy, OT.R112), 2026-11-24: "when we hide all the objects, their gizmo's
+    // are still shown"): each kind by its mark's key (`./mapData`), a gate's or a barrier's by its node, a link by its
+    // mark's place. The editor's view alone, as the quick hide is.
+    const quick = (key: string): boolean => quickHide.data.has(key);
+    const quickPaths = [...quickHide.data].flatMap((k) => { const path = quickNodePathOf(mapDataAll.get(k)); return path ? [path] : []; });
+    const quickUnder = (root: string): boolean => quickPaths.some((path) => root === path || root.startsWith(`${path}/`) || path.startsWith(`${root}/`));
+    const quickAts = [...quickHide.data].flatMap((k) => { const at = mapDataAll.get(k)?.at; return at ? [at] : []; });
+    const quickAt = (p: readonly number[]): boolean => quickAts.some((q) => Math.hypot(q[0]! - p[0]!, q[1]! - p[1]!, q[2]! - p[2]!) < 1);
     const polys = baseMap.ground ? groundPolygons(baseMap.ground) : [];
-    const swings = (baseMap.doors ?? []).flatMap((d) => {
+    const swings = (baseMap.doors ?? []).filter((d) => !quick(`door:${d.index}`)).flatMap((d) => {
       const leaf = d.owners.flatMap((o) => { const w = baseMap!.ground?.owners[o]; return w ? polys.slice(w.first, w.first + w.count).map((q) => q.points) : []; });
       const sw = swingOf(d, leaf);
       return sw ? [sw] : [];
@@ -3037,20 +3588,22 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       mapDoorGuides = guideIn(swings.flatMap(swingSegments), swings.flatMap(swingTriangles), null, DOOR_SWING_COLOUR, 'doors');
       scene.add(mapDoorGuides);
     }
-    if (mapLadders.length) {
-      mapLadderGuides = guideIn(mapLadders.flatMap(ladderSegments), mapLadders.flatMap(ladderTriangles), null, LADDER_CLIMB_COLOUR, 'ladders');
+    const ladders = mapLadders.filter((_, i) => !quick(`ladder:${i}`));
+    if (ladders.length) {
+      mapLadderGuides = guideIn(ladders.flatMap(ladderSegments), ladders.flatMap(ladderTriangles), null, LADDER_CLIMB_COLOUR, 'ladders');
       scene.add(mapLadderGuides);
     }
     // Its turrets' facings and arcs, its hostages' facings (the reading's yaw, `HOSTAGE_FACING_READING`).
-    const turrets = (baseMap.turrets ?? []).map((t) => turretGuide(t));
+    const turrets = (baseMap.turrets ?? []).filter((t) => !quick(`turret:${t.id}`)).map((t) => turretGuide(t));
     if (turrets.length) {
       mapTurretGuides = guideIn(turrets.flatMap((s) => s.segments), turrets.flatMap((s) => s.triangles), null, TURRET_GUIDE_COLOUR, 'turrets');
       scene.add(mapTurretGuides);
     }
     // The map's hostages as the placed ones: a spawn's box alone at each start (`../overlays` `slotBoxSegments`).
-    const hostageSlots = (mapDataShown(baseMap).escortees ?? []).map((e): SpawnSlot => ({ side: 0, index: 0, position: [e.at[0], e.at[1] - HOSTAGE_START_LIFT_READING + 0.5, e.at[2]], onFloor: true, step: 0, facing: yawWay(e.yaw), loc: e.loc }));
+    const hostageSlots = (mapDataShown(baseMap).escortees ?? []).filter((_, i) => !quick(`hostage:${i}`)).map((e): SpawnSlot => ({ side: 0, index: 0, position: [e.at[0], e.at[1] - HOSTAGE_START_LIFT_READING + 0.5, e.at[2]], onFloor: true, step: 0, facing: yawWay(e.yaw), loc: e.loc }));
     // Its gates' and C4 barriers' gizmos (`./placedAccess` `accessGizmo`): each lever at its own place.
     for (const t of accessTemplates(baseMap, baseMap.archive)) {
+      if (quickUnder(t.root)) continue;
       const g = accessGizmo(t, 'disc');
       if (!g.segments.length) continue;
       const guide = guideIn(g.segments, g.triangles, null, t.kind === 'gate' ? GATE_GUIDE_COLOUR : BARRIER_GUIDE_COLOUR, t.kind === 'gate' ? 'gates' : 'damage');
@@ -3059,8 +3612,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     }
     // Its plant sites' reach (MPBOMB context actions): each action's own `actions.rdr` range and elevation (`../mapActions`);
     // a site this layout takes out (`./mapDataHide`) has none.
-    for (const a of mapDataShown(baseMap).actions ?? []) {
+    // Each context action by its mark's key: `action:<i>` counts the non-door actions in order, as `./mapData` does.
+    const nonDoor = (mapDataShown(baseMap).actions ?? []).filter((a) => a.type.toUpperCase() !== 'DOOR');
+    for (const [i, a] of nonDoor.entries()) {
       if (a.type.toUpperCase() !== 'MPBOMB') continue;
+      if (quick(`action:${i}`)) continue;
       const g = bombSiteShapes(a.at, a.range, a.elevation, 32, true);
       if (!g.segments.length) continue;
       const guide = guideIn(g.segments, g.triangles, null, BOMB_SITE_GUIDE_COLOUR, 'actions');
@@ -3071,14 +3627,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // programs turn on, off or move, placed as the world places them (`../sceneHealth` `placeRefs`) -- Crossroads'
     // switches to their arches, Sujo's radios to the ladder and the coop. An editor guide; the match runs nothing here.
     for (const link of mapActionLinks(baseMap, polys)) {
-      if (!link.to.length) continue;
+      if (!link.to.length || quickAt(link.from)) continue;
       const guide = guideIn(linkSegments(link.from, link.to), [], null, link.kind === 'damage' ? DAMAGE_LINK_COLOUR : ACTION_LINK_COLOUR, link.kind);
       mapAccessGuides.push(guide);
       scene.add(guide);
     }
     // Its spectator views' looks: an arrow from each along its yaw and pitch (`SCENIC_VIEWS_READING`).
     // Where this layout has them (`mapDataShown`: a view moved, `Layout.movedData`), as their V marks are.
-    const looks = (mapDataShown(baseMap).scenicViews ?? []).map((v) => viewShapes(v.at, v.yaw, v.pitch, VIEW_ARROW_LENGTH));
+    const looks = (mapDataShown(baseMap).scenicViews ?? []).filter((_, i) => !quick(`view:${i}`)).map((v) => viewShapes(v.at, v.yaw, v.pitch, VIEW_ARROW_LENGTH));
     if (looks.length) {
       mapViewGuides = guideIn(looks.flatMap((s) => s.segments), looks.flatMap((s) => s.triangles), null, VIEW_GUIDE_COLOUR, 'scenicViews');
       scene.add(mapViewGuides);
@@ -3146,7 +3702,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const geoInspector = buildInspector(doc, icon('reset'));
   geoInspector.body.classList.add('fx-geo-inspector');
   geoInspector.body.hidden = true;
-  geoInspector.lock.hidden = true;
   geoInspector.kind.textContent = 'Geometry';
   const geoProps = geoInspector.body.querySelector<HTMLElement>('[data-inspect-section="properties"]');
   if (geoProps) geoProps.hidden = true;
@@ -3155,7 +3710,20 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * The Texture layer's Texture State and Modify Texture (a level editor's face edit; the Forge's owner (crispy, OT.R112), 2026-11-17), in the
    * Transform's place while the layer is on: every press one edit on the selected faces (`./panels/textureInspector`).
    */
-  const textureInspector = buildTextureInspector(doc, {
+  /**
+   * The UV Editor (`./panels/uvEditor`; the Forge's owner (OT.R112), 2026-12-01: "a mini 2d uv editor ... a button that opens a new texture
+   * tool panel"): a window of its own over the page, so the viewport stays in sight; opened from the Texture layer's
+   * toolbar or the Inspector's Texture State, drawn again whenever the Inspector is (the selection or the geometry changed).
+   */
+  let uvEditorUi: UvEditor | null = null;
+  /** The UV Editor opened: its panel revealed (floating where it last was, or docked where it was docked), framed. */
+  const openUvEditor = (): void => {
+    shell.reveal(UV_EDITOR_PANEL);
+    const ui = uvEditorUi;
+    if (ui) requestAnimationFrame(() => ui.frame());
+  };
+  /** The Texture State's and Modify Texture's hooks: the Inspector's copy and the UV Editor's alike. */
+  const textureHooks: TextureInspectorHooks = {
     state: () => geometry?.textureStateNow() ?? null,
     steps: () => geometry?.textureSteps() ?? { shift: 1, rotate: 15 },
     change: (c, label) => { geometry?.modifyTexture(c, label); drawGeoInspector(); },
@@ -3165,8 +3733,56 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     justify: (how, together, repeat) => { geometry?.justifyTexture(how, together, repeat); drawGeoInspector(); },
     detail: (c, label) => { geometry?.setTextureDetail(c, label); drawGeoInspector(); },
     previewDetail: (c) => { geometry?.previewDetail(c); if (!c) drawGeoInspector(); },
+    browse: (anchor) => geometry?.browseTextures(anchor),
+    browseIcon: icon('panelAssets'),
+    swatch: (canvas, name) => { if (geometry) geometry.drawSwatch(canvas, name); else canvas.hidden = true; },
+  };
+  // No UV Editor row in Modify Texture: Mode Properties' UV Editor row opens it (the Forge's owner (OT.R112), 2026-12-04: "remove the uv
+  // editor button in the tool properties").
+  const textureInspector = buildTextureInspector(doc, textureHooks);
+  // Texture State the selection's, in the Inspector; Modify Texture the tool's, in the Tool panel (the Forge's owner (OT.R112), 2026-12-04:
+  // "move the modify texture section into the tool panel instead of the inspector"), shown while the Texture layer is on.
+  const [textureStateSection, modifyTextureSection] = textureInspector.sections as [HTMLElement, HTMLElement];
+  geoInspector.body.append(textureStateSection);
+  modifyTextureSection.hidden = true;
+  modifyTextureSection.dataset['toolName'] = 'Modify Texture';
+  // No heading in the Tool panel (CSS), so never folded shut: a kept fold undone, and any fold after it.
+  if (modifyTextureSection instanceof HTMLDetailsElement) {
+    const keepOpen = modifyTextureSection;
+    keepOpen.open = true;
+    keepOpen.addEventListener('toggle', () => { if (!keepOpen.open) keepOpen.open = true; });
+  }
+  toolDock.host().append(modifyTextureSection);
+  // The UV Editor's own copy (the Forge's owner (OT.R112), 2026-12-01: "add all the modify texture fields inside the uv editor as well").
+  const uvTextureInspector = buildTextureInspector(doc, textureHooks);
+  const uvUi = buildUvEditor(doc, {
+    view: () => geometry?.uvView() ?? null,
+    image: (name) => geometry?.textureRgba(name) ?? null,
+    fit: (rect, together) => { geometry?.fitUvRect(rect, together); drawGeoInspector(); },
+    previewFit: (rect, together) => geometry?.previewUvRect(rect, together),
+    move: (du, dv) => { geometry?.moveUv(du, dv); drawGeoInspector(); },
+    previewMove: (d) => geometry?.previewMoveUv(d),
+    transform: (A, t, label) => { geometry?.transformUv(A, t, label); drawGeoInspector(); },
+    previewTransform: (x) => geometry?.previewTransformUv(x),
+  }, uvTextureInspector.sections, () => uvTextureInspector.refresh());
+  uvEditorUi = uvUi;
+  /**
+   * The UV Editor as a panel of the docks (the Forge's owner (OT.R112), 2026-12-01: "make this window dockable into the pallete system and
+   * vice versa"): shut till its button opens it, then floating at its own size -- dragged by its tab onto a dock guide it
+   * docks as any panel does, and any panel floats as it does (`./shell/dockShell`).
+   */
+  shell.register({
+    id: UV_EDITOR_PANEL, title: 'UV Editor', tab: 'UV Editor', dock: 'right', order: 70, defaultOpen: true, padLegend: [],
+    float: { width: 820, height: 560 }, startsClosed: true,
+    mount(host) {
+      host.append(uvUi.root);
+      return {
+        dispose: () => { uvUi.root.remove(); },
+        update: () => { if (shell.isShown(UV_EDITOR_PANEL)) uvUi.refresh(); },   // shut, nothing to draw (its opening draws it)
+        visibility: (shown) => { if (shown) requestAnimationFrame(() => uvUi.refresh()); },
+      };
+    },
   });
-  geoInspector.body.append(...textureInspector.sections);
   /**
    * The Collision layer's Surface (the Forge's owner (crispy, OT.R112), 2026-11-20): the selected faces' material, indoors, reverb zone, camera
    * pass-through and region (`./panels/surfaceInspector`), under the Transform while the layer is on; each change one edit.
@@ -3184,22 +3800,38 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     ['scale', [geoInspector.sx, geoInspector.sy, geoInspector.sz]],
   ] as const;
   const drawGeoInspector = (): void => {
+    // Drawn only while its panel is shown (performance, 2026-12-05: its size read forced the page's layout on every
+    // selection and edit, the panel shut); opened, it draws itself (`visibility`).
+    if (shell.isShown(UV_EDITOR_PANEL)) uvEditorUi?.refresh();
     const on = !!geometry?.isActive();
     if (on && !geoInspector.body.isConnected && inspectorDom.body.parentElement) inspectorDom.body.after(geoInspector.body);
-    inspectorDom.body.hidden = on;
-    geoInspector.body.hidden = !on;
-    if (!on) return;
+    // The selection alone, never the mode, the layer or the tool (the Forge's owner (OT.R112), 2026-12-04: "the inspector should not
+    // mention anything about the current mode/tool. if nothing is selected, then showing nothing in the inspector. it
+    // always should reflect the current object selection"), and in every mode (the same day: "the inspector should still
+    // show the data for selected objects, even if we are in other modes/layers. it is universal"): Geometry mode's own
+    // selection drawn by its inspector; else the placements' Inspector shows what it holds (a piece, a prop, map data,
+    // picked in the Outliner or before), empty where nothing is.
+    const picked = on ? geometry!.selectionName() : null;
+    // Modify Texture (in the Tool panel) with the Texture layer, a selection or none: its presses greyed with none.
+    const texturingNow = on && geometry!.isTexturing();
+    if (modifyTextureSection.hidden !== !texturingNow) modifyTextureSection.hidden = !texturingNow;
+    if (texturingNow) textureInspector.refresh();
+    inspectorDom.body.hidden = picked !== null;
+    geoInspector.body.hidden = !on || picked === null;
+    if (!on || picked === null) return;
     // The Texture layer: its texturing in the Transform's place (the geometry is painted there, not moved).
     const texturing = geometry!.isTexturing();
-    if (geoTransform) geoTransform.hidden = texturing;
-    for (const sec of textureInspector.sections) sec.hidden = !texturing;
+    const vertexing = geometry!.isVertexPainting();
+    // The selection's transform on every layer where whole objects are selected (the Forge's owner (OT.R112), 2026-12-04: "When geometry
+    // is selected in geo mode, I should see it's transform in the inspector"): on the Texture and Vertex Paint layers,
+    // which edit no faces, shown for whole objects alone.
+    const t = geometry!.objectTransform();
+    if (geoTransform) geoTransform.hidden = (texturing || vertexing) && !t;
+    textureStateSection.hidden = !texturing;
     const surfacing = geometry!.isCollision();
     surfaceInspector.section.hidden = !surfacing;
     if (surfacing) surfaceInspector.refresh();
-    if (texturing) { geoInspector.name.textContent = 'Texture'; textureInspector.refresh(); return; }
-    const t = geometry!.objectTransform();
-    geoInspector.name.textContent = t ? (t.count > 1 ? `${t.count} objects` : t.name)
-      : geometry!.isTexturing() ? 'Texture layer: the geometry is painted here, not moved' : 'Select an object (Object selection) to edit its transform';
+    geoInspector.name.textContent = picked;
     for (const [part, ins] of geoRows) ins.forEach((i, k) => {
       i.disabled = !t;
       if (doc.activeElement === i || geoScrubbed === i) return; // not under the typing, nor under a drag
@@ -3241,10 +3873,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     drawGeoInspector();
   });
   geometry = new GeometryEditor({
-    doc, scene, input, modeTools: geometryModeTools, tools: geometryTools, statusHost: viewport, legendHost: () => { if (!legendStack.isConnected) viewport.append(legendStack); return legendStack; }, camera: () => fly.viewportCamera(), say,
+    doc, scene, input, modeTools: geometryModeTools, tools: geometryTools, statusHost: viewport, settingsHost: () => toolDock.host(), camera: () => fly.viewportCamera(), say,
     navigating: () => fly.navigating(),
     matchHeld: () => match !== null,                             // OT.R68: a match started in Geometry mode reads no editor key
     onHistory: () => refreshUndo(),
+    lit: { get: () => litOn, set: (on) => { litOn = on; litInput.checked = on; applyView(); } },   // the vertex panel's Lit: the Display menu's
+    // The Texture layer's UV checker: the Display menu's, set from either place.
+    textureView: {
+      uvChecker: { get: () => view.uvchecker, set: (on) => { view.uvchecker = on; viewportToggleInputs.get('uvchecker')!.checked = on; applyView(); } },
+    },
     // A tool run again with a setting changed (`amend`): folded into its own step, never a new one.
     onEdit: (label, amend) => { if (amend) foldGeometryNext = true; recordGeometryStep(label); drawGeoInspector(); },
     onSelect: () => { noteSelectionSoon(); drawGeoInspector(); },
@@ -3256,10 +3893,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     workplane: () => workplane,                                  // the block tool drags its shapes out on it
     workplaneShown: () => view.grid,                             // shown: the block tool's plane; hidden, the surface pressed
     prepareView: (v) => { applyWorld(v); v.setLighting(lighting); },
-    baseWorldShown: (on) => { for (const o of baseView?.worldObjects ?? []) o.visible = on; if (base?.kind === 'blank') floor.visible = on; },
+    // The base view's world as a state of the view (`WorldView.setWorldShown`): a bare `visible` on its objects was put
+    // back by its next visibility refresh -- a quick hide's prop or node switch -- and the native map's world drew again
+    // under the editor's own view (the Forge's owner (crispy, OT.R112), 2026-11-24).
+    baseWorldShown: (on) => { baseView?.setWorldShown(on); if (base?.kind === 'blank') floor.visible = on; },
     onActive: (on) => {
       if (on && navOn) setNavigation(false);                   // Geometry mode taken up (an Outliner row): navigation left
-      if (on) select(null);
+      if (on) { select(null); scatterOff(); }                  // the clutter brush is Object mode's
       toolsRow.classList.toggle('is-geometry', on);
       placeGroup.hidden = on;
       drawGeoInspector();
@@ -3280,7 +3920,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       applyView();                                             // the Wireframe: the faces' edges in the mode, the triangles out of it
     },
     // A Build: the hull the placements rest on too (Place, the gizmo's snap), not only the collision view.
-    onBuilt: () => { refreshPlacementGround(); scheduleHull(); },
+    // The collision view made again only while something shows it (performance, 2026-12-05: every edit's Build rebuilt
+    // it, hidden); hidden, the stale one let go, and `applyView` makes it afresh when Draw's Collision comes on.
+    onBuilt: () => {
+      refreshPlacementGround();
+      if (hullWanted() || geometry?.collisionPolys()) scheduleHull();
+      else if (hullView) { if (hullTimer) { clearTimeout(hullTimer); hullTimer = null; } scene.remove(hullView.group); hullView.dispose(); hullView = null; }
+    },
     // A drag's collision drawn as it goes (the Forge's owner (crispy, OT.R112), 2026-11-15: "see the colors move as i edit the geometry"): at once,
     // the placed pieces' composed over it as the view has them; the drag over, the edit's own rebuild draws it.
     onCollisionPreview: (ground) => {
@@ -3309,8 +3955,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     },
     propsShown: (on) => setPropsShown(on),
     // A Layer turned (Geometry, Collision, Texture): the view's locks as the layer wants them (Wireframe free on Texture).
-    onLayer: () => { editModeSel.value = editModePicked(); syncViewLocks(); applyView(); drawGeoInspector(); },
+    // A layer switched (the Forge's owner (crispy, OT.R112), 2026-11-24: "anything we switch layers just unhide everything"): the quick hide let go
+    // first -- one Unhide all step, none when nothing was hidden -- then the view as the layer has it.
+    onLayer: () => { quickUnhideAll(); geometryAssets(geometry?.isActive() ?? false); editModeSel.value = editModePicked(); syncViewLocks(); applyView(); drawGeoInspector(); },
     // The Texture button (the Forge's owner (crispy, OT.R112), 2026-11-16): the mini asset browser on Textures, the base's own map its Source.
+    openUvEditor: () => openUvEditor(),
     browseTextures: (anchor) => openAssetPicker(null, 'texture', textureHome(), anchor,
       (asset) => (parseTextureAsset(asset) ? () => { void chooseTexture(asset); } : null)),
     // The edited world takes the base world's place for what the page keeps on a world: its texture pack (ML-3), the
@@ -3336,6 +3985,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    */
   const aiPaint = new AiPaintTool({
     doc, input, scene, say,
+    settingsHost: () => toolDock.host(),                         // its brush's settings in Tool Properties (2026-12-04)
     active: () => navOn && match === null,                       // OT.R68: a match started in AI Navigation mode reads no editor key
     cellAt: (ndc) => {
       const ai = paintedAiNow();
@@ -3364,6 +4014,134 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       }, true);
     },
   });
+  /**
+   * The scatter brush (`./scatterBrush`; first called the clutter brush, the Forge's owner (OT.R112), 2026-12-01: "add a paint clutter brush, it is a new tool in object
+   * mode ... scatter props/clutter"): Object mode's Tools, beside Select; its settings a section of the second toolbar.
+   * What it places is ordinary placed props, as a drop from the asset browser makes them; a stroke one edit.
+   */
+  const surfaceOf = (h: Intersection, from: Vector3): { point: Vector3; normal: Vector3 } => {
+    const n = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld).normalize() : new Vector3(0, 1, 0);
+    if (n.dot(from) > 0) n.negate();                           // toward where the ray came from
+    return { point: h.point.clone(), normal: n };
+  };
+  const scatterRootAsset = (o: Object3D): string | null => {
+    for (const r of roots) if (isUnder(o, r)) { const a = r.userData['forgePiece']; return typeof a === 'string' ? a : null; }
+    return null;
+  };
+  const scatterDown = new Raycaster();
+  /** The props a stroke placed as props though Clutter was asked (not a disc prop), said at its end. */
+  let scatterAsProps = 0;
+  /** The brush's pictures made one after another (`thumbnail`), as the asset browser's own queue does. */
+  let scatterThumbs: Promise<void> = Promise.resolve();
+  const scatter = new ScatterBrush({
+    doc, input, scene, say,
+    active: () => !navOn && !geometry?.isActive() && !playing && match === null && !editsLocked(),
+    surfaceAt: (ndc, skip) => {
+      const h = pickSurface(ndc, skip);
+      return h ? surfaceOf(h, ray.ray.direction) : null;
+    },
+    surfaceBelow: (x, y, z, reach, isClutter) => {
+      scatterDown.set(new Vector3(x, y, z), new Vector3(0, -1, 0));
+      scatterDown.far = reach;
+      const h = scatterDown.intersectObjects([...roots, ...worldTargets()], true).find((x2) => {
+        if (!shown(x2.object)) return false;
+        const a = scatterRootAsset(x2.object);
+        return !(a && isClutter(a));                           // the brush's own props never a ground for more
+      });
+      return h ? surfaceOf(h, scatterDown.ray.direction) : null;
+    },
+    nearby: (at, radius, assets) => roots.flatMap((r) => {
+      const a = r.userData['forgePiece'];
+      if (typeof a !== 'string' || (assets && !assets.has(a))) return [];
+      const dx = r.position.x - at.x, dz = r.position.z - at.z;
+      return Math.hypot(dx, dz) <= radius && Math.abs(r.position.y - at.y) <= radius ? [{ r, at: r.position.clone() }] : [];
+    }),
+    place: async (asset, at, q, scale, asClutter, fits) => {
+      const r = await newPiece(asset);
+      if (!r) return null;
+      // As clutter where it can be (`clutterRefusal`'s first word: a disc prop -- a pack piece or a block has no model on
+      // the disc), its model's collision read ahead (`clutterProtoOf`) for the hull; else a prop, said once a stroke.
+      const discProp = !r.userData['forgeContent'] && !r.userData['forgeContentKey'] && asset !== FORGE_BLOCK && !!parseAssetId(asset);
+      if (asClutter && discProp) { r.userData['forgeClutter'] = true; void clutterProtoOf(asset); }
+      else if (asClutter) scatterAsProps++;
+      r.quaternion.copy(q);
+      r.scale.setScalar(scale);
+      r.updateMatrixWorld(true);
+      const pose = poseOn(r);                                  // on the record's lattice, as every placed piece
+      r.quaternion.copy(pose.q);
+      r.scale.set(...pose.s);
+      seatOn(r, at);
+      r.updateMatrixWorld(true);
+      if (fits && !fits(r)) { if (asClutter && !discProp) scatterAsProps--; return null; }   // No overlap: not placed
+      freshName(r);
+      addRoot(r);
+      parentOf.set(r, scatterFolder());                        // every scattered prop in the Outliner's Scatter folder
+      return r;
+    },
+    erase: (rs) => { for (const r of rs) removeRoot(r); refreshBox(); },
+    commit: (placed, erased) => {
+      const asProps = scatterAsProps;
+      scatterAsProps = 0;
+      personEdit('scatter.paint', { placed, erased }, (step) => {
+        edit(selectionIds(), step);
+        scheduleHull();                                        // clutter collides as its model does: the hull made again
+        drawOutliner();
+        say([placed ? `${placed} painted` : '', erased ? `${erased} erased` : '',
+          asProps ? `${asProps} placed as props (only a disc prop can be clutter)` : ''].filter(Boolean).join(' · '));
+      }, true);
+    },
+    panelHost: () => toolDock.host(),                         // the Tool panel (`./toolSettingsDock`, 2026-12-04)
+    // The record's own limit (`RECORD_LIMITS.pieces`): a layout past it is never written (`checkRecord`).
+    pieces: () => ({ used: roots.filter((r) => r.userData['forgePiece']).length, limit: RECORD_LIMITS.pieces }),
+    // A prop's picture: the asset browser's thumbnail, made if it is not yet (one at a time, as the browser's own).
+    thumbnail: (asset) => {
+      const had = assetThumbnailCache.get(asset);
+      if (had) return Promise.resolve(had);
+      const run = scatterThumbs.then(async () => {
+        const again = assetThumbnailCache.get(asset);
+        if (again) return again;
+        const url = assetTiles ? await assetTiles.thumbnail(asset, 160, 120).catch(() => null) : null;
+        if (url) assetThumbnailCache.set(asset, url);
+        return url;
+      });
+      scatterThumbs = run.then(() => undefined, () => undefined);
+      return run;
+    },
+    // The mini browser on the Props tab, as the Inspector's browse buttons open it: a pick one of the brush's props.
+    browse: (anchor, take) => openAssetPicker(null, 'props', paletteSel.value, anchor, (asset) => (parseObjectAsset(asset) || parseTextureAsset(asset) ? null : () => take(asset))),
+    // A prop tile's drag (the props list's own pointer drag), dropped on the brush's props area (2026-12-04).
+    dragAsset: () => { const a = tileDragAsset(); return a && !parseObjectAsset(a) && !parseTextureAsset(a) ? a : null; },
+    read: (k) => pageSettings.get(k),
+    write: (k, v) => { pageSettings.set(k, v); },
+  });
+  /**
+   * The Outliner's folder the brush's props go into (the Forge's owner (OT.R112), 2026-12-01: "put all the clutter/props in a folder"):
+   * the layout's folder named Scatter, made the first time a prop is scattered.
+   */
+  const SCATTER_FOLDER_NAME = 'Scatter';
+  const scatterFolder = (): Object3D => {
+    const had = folders.find((f) => folderName(f) === SCATTER_FOLDER_NAME);
+    if (had) return had;
+    const f = newFolder(SCATTER_FOLDER_NAME);
+    folders.push(f);
+    if (outlineOrdered) outlineOrder = [...outlineOrder, f];
+    return f;
+  };
+  // A tab of Object mode's Tools, beside Select, as Geometry mode's Create beside its Select.
+  scatter.button.className = 'fx-asset-tab';
+  scatter.button.setAttribute('role', 'tab');
+  scatter.button.setAttribute('aria-selected', 'false');
+  objectToolTabs.append(scatter.button);
+  scatterOff = () => scatter.setOn(false);
+  scatter.onToggle = (on) => {
+    if (on) select(null);
+    // The tool in use lit: Scatter while it is on, else Select.
+    modeBtns.select.classList.toggle('is-on', !on);
+    modeBtns.select.setAttribute('aria-selected', String(!on));
+    scatter.button.setAttribute('aria-selected', String(on));
+    drawOutliner();
+  };
+  modeBtns.select.addEventListener('click', () => scatter.setOn(false));
   const navSection = (label: string, ...kids: HTMLElement[]): HTMLDivElement => {
     const sec = el(doc, 'div', 'fx-mode-section fx-geo-section');
     sec.setAttribute('role', 'group');
@@ -3381,20 +4159,22 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const box = el(doc, 'input', '');
     box.type = 'checkbox';
     box.addEventListener('change', () => setAiNav(key, box.checked));
-    row.append(box, el(doc, 'span', '', label));
+    // The switch alone: its row names it (2026-12-04, as Show Props).
+    box.setAttribute('aria-label', label);
+    row.append(box);
     navToggles.set(key, box);
     return row;
   };
+  /** A mode property's row: kept in Mode Properties whatever it holds (`data-mode-property`, `isCommandSection`). */
+  const navRow = (label: string, ...kids: HTMLElement[]): HTMLElement => { const sec = navSection(label, ...kids); sec.dataset['modeProperty'] = ''; return sec; };
   const drawNavToggles = (): void => { for (const [k, box] of navToggles) box.checked = aiNav[k]; };
+  // As the other modes' rows (the Forge's owner (OT.R112), 2026-12-04: "fix the ai navigation to match the rest: Call it Active Soil Type.
+  // Brush Size. Split view row into multiple rows, one for each toggle"): a row each, its name in the first column.
   navTools.append(
-    navSection('Soil', aiPaint.soilRow),
-    navSection('Size', aiPaint.sizeRow),
-    navSection('View',
-      navToggle('Cells', 'cells', 'The AI cells, coloured by their soil'),
-      navToggle('Links', 'links', 'The links between sub-maps'),
-      navToggle('Routes', 'routes', 'The hostage routes to the extraction zones'),
-      navToggle('Legend', 'legend', 'The AI map legend in the viewport'),
-    ),
+    navRow('Active Soil Type', aiPaint.soilRow),
+    navRow('Show Cells', navToggle('Show Cells', 'cells', 'The AI cells, coloured by their soil')),
+    navRow('Show Links', navToggle('Show Links', 'links', 'The links between sub-maps')),
+    navRow('Show Routes', navToggle('Show Routes', 'routes', 'The hostage routes to the extraction zones')),
   );
   // Select, Paint, Sample and Apply on the top toolbar, first, called Tools (the Forge's owner (crispy, OT.R112), 2026-11-17: "for all the tools
   // section in geometry and ai nav mode, move it to the top toolbar like the object mode, and call it Tools").
@@ -3403,12 +4183,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   function setNavigation(on: boolean): void {
     if (on === navOn) return;
     if (on && !discAiNow()) { say('No AI map to edit on this base', true); editModeSel.value = editModePicked(); return; }
-    if (on) geometry?.setActive(false);
+    if (on) { geometry?.setActive(false); scatter.setOn(false); }
     navOn = on;
-    if (!on) aiPaint.leave();
-    // Its overlays off on entering, as Geometry mode's (the Forge's owner (crispy, OT.R112), 2026-11-17: "allow overlays in geometry and ai nav
-    // mode, but have it off by default"): the Overlays menu free to turn them on; Object mode's put back on leaving.
-    if (on) enterOverlaysOffView(); else leaveModellingView();
+    if (!on) aiPaint.leave(); else aiPaint.enter();          // its Tool Properties (the AI brush) drawn with the mode
+    // The overlays left as they are (the Forge's owner (crispy, OT.R112), 2026-11-25: "the same for the ai nav mode" -- no overlay turned off on
+    // entering); the AI map the mode holds on is `syncViewLocks`' own, put back by it on leaving.
     select(null);
     toolsRow.classList.toggle('is-navigation', on);
     navTools.hidden = !on;
@@ -3587,7 +4366,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       return;
     }
     const r = selected;
-    if (!r || o !== r || lockedOf(r) || isGroup()) return;
+    if (!r || o !== r || isGroup()) return;
     const hit = dragSurface(dragNdc, [r, ...(dragFollow ?? []).map((f) => f.r)]);
     if (!hit) return;
     seatPiece(r, hit);
@@ -3787,6 +4566,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (gizmo.mode === 'scale' && gizmo.object && gizmo.object === selected) {
       const sc = gizmo.object.scale;
       sc.set(...([sc.x, sc.y, sc.z].map((v) => Math.min(RECORD_SCALE_MAX_ADAPTATION, Math.max(RECORD_SCALE_MIN_ADAPTATION, v))) as [number, number, number]));
+      // Clutter (`Piece.clutter`): its record holds one scale (`scale_inverse`), so an axis dragged scales all three.
+      if (isClutterPiece(gizmo.object)) sc.setScalar(uniformFactor([sc.x, sc.y, sc.z]));
     }
     // FX-9: a group scales uniformly -- the axis dragged furthest is the factor -- and stops, whole, where its first piece
     // would leave the record's bounds (`./group` `uniformFactor`, `clampedFactor`).
@@ -3949,7 +4730,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         const feet = [...picks.items.map((r) => objectBox(r).min.y), ...[...geoPicks].map((id) => geoBox(id)?.min.y ?? NaN)].filter((y) => Number.isFinite(y));
         groupDragLow = feet.length ? Math.min(...feet) : null;
         if (duplicateModifierOnPointerDown && isGroup()) {
-          const sources = picks.items.filter((r) => !lockedOf(r));
+          const sources = [...picks.items];
           pendingGroupPropDrag = {
             sources, poses: sources.map(poseOf), scales: sources.map((r) => r.scale.clone()), centre, before: selectionIds(), started: false, ended: false,
           };
@@ -4166,6 +4947,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (mode !== wireframeLock.mode) {
       if (mode === 'modelling') view.wireframe = true;
       else if (mode === 'collision') view.wireframe = false;
+      else if (mode === 'vertex') view.wireframe = true;      // the Vertex Paint layer: its edges over every view (the Forge's owner (crispy, OT.R112), 2026-11-28)
       wireframeLock.mode = mode;
     }
     lockInput('wireframe', mode === 'modelling', 'Always on in Geometry mode');
@@ -4188,9 +4970,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (hullView) { scene.remove(hullView.group); hullView.dispose(); }
     hullView = buildHullView(polys, hullFaces, hullMaterial, hullFaintFaces, hullColourBy);
     scene.add(hullView.group);
+    // No legend in the viewport (the Forge's owner (OT.R112), 2026-12-04: "just remove the whole floating legend panel completely from all modes/layers"): it is drawn, never put on the page -- the
+    // Collision layer's Surface Type in Mode Properties is its Colour by.
     if (!hullLegend) hullLegend = el(doc, 'div', 'fx-ai-legend');
-    if (!hullLegend.isConnected) legendStack.append(hullLegend);
-    if (!legendStack.isConnected) viewport.append(legendStack);
     drawHullLegend(hullLegend, hullView.counts, geometry?.collisionPolys() ? 'Collision (editing)' : 'Collision', {
       by: hullColourBy, ...hullLegendWords(),
       onBy: (by) => { hullColourBy = by; geometry?.setSurfaceProperty(by, true); scheduleHull(); },
@@ -4223,10 +5005,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const line = status.textContent ?? '';
     if (line.startsWith(`${stem}: `) && /\d+%$/.test(line)) say('');
   };
+  // LATER 1978 (R449): a load settled -- its progress line gives the status line back to the lasting word it covered.
+  archives.onSettled = (stem) => { notifier.settled(stem); };
   archives.onProgress = (stem, stage, done, total) => {
     if (absent.has(stem)) return;
     const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-    notifier.notify(`${stem}: ${STAGE[stage] ?? stage} ${pct}%`, { progress: true });   // FUI-4: the line only
+    notifier.notify(`${stem}: ${STAGE[stage] ?? stage} ${pct}%`, { progress: true, load: stem });   // FUI-4: the line only; LATER 1978: its load named
     if (!loading.hidden) { loadingFill.style.width = `${pct}%`; loadingBar.setAttribute('aria-valuenow', String(pct)); loadingLine.textContent = `${stem} · ${STAGE[stage] ?? stage}`; }
   };
   const pieces = new PieceLibrary();
@@ -4242,12 +5026,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   collectOnHint(pageHintFlags, hdTextures);
   const packFrames = new ApplyFrames();
   packFrames.setUploader(rendererUploader(created.renderer));   // after ML-9 (ML.R10): each upload timed in its frame
-  // ML-9's F1: the strip while the Forge's Play walks or its match runs (`match`, read at each refresh, never before it is set).
+  // WM-PACKS-CHIP: the corner chip, "LOADING HD TEXTURES" for the HD pack (its `update`'s 'hd', as `../matchMount`'s; LATER
+  // 1082), drawn by the page on the editor, its Play and its match alike (no `hudDraws`); `match` read at each refresh.
   const packOverlay = new PackApplyOverlay(doc, () => pagePlayLive(playing || match !== null, true, false));
   let forgeHd: HdServedPack | null = null;
   const forgePacks = new PackApplier<TexturePackTarget>({
     choice: pageTextureChoice(), registry: hdTextures,
-    hd: () => forgeHd = new HdServedPack(undefined, () => { packOverlay.update(forgeHd?.progress() ?? null); }, undefined, pageHdStore(),
+    hd: () => forgeHd = new HdServedPack(undefined, () => { packOverlay.update(forgeHd?.progress() ?? null, 'hd'); }, undefined, pageHdStore(),
       // After ML-9 (ML.R10) and GM-13d: the pack's decodes, keys and alpha rescale in the decode worker, as the match's.
       lazyHdPackDecoders(() => import('../hdMenuTextures').then((m) => new m.HdMenuDecoder())),
       // PR #729's Codex P1: the editor's own textures only -- never its Play's or lobby match's (`enterMatchScope`), so the
@@ -4550,16 +5335,74 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * `m_active`, `OBJECT_ACTIVE_STATE`). The editor's view alone: never written to the layout, never in a match.
    */
   const editorHidden = new Set<Object3D>();
+  /**
+   * A placed piece's node off at the map's load (`Piece.active` false; the Forge's owner (crispy, OT.R112), 2026-11-24: the Outliner's eye, saved
+   * with the map): its `m_active` clear (research 318 section 1.2) -- the game draws none of it and passes its hull over
+   * until a script turns it on. The editor shows it as the game opens: undrawn, unpicked, unmarked, its row's eye shut.
+   */
+  const inactiveOf = (r: Object3D): boolean => r.userData['forgeInactive'] === true;
   /** Whether a placement is hidden here: it, or one above it in the tree. */
   const editorHiddenNow = (r: Object3D): boolean => { for (let a: Object3D | undefined = r; a; a = parentOf.get(a)) if (editorHidden.has(a)) return true; return false; };
+  /** Whether a placement is out of the editor's view: quick-hidden (it or one above it), or its node off (`inactiveOf`). */
+  const outOfView = (r: Object3D): boolean => inactiveOf(r) || editorHiddenNow(r);
   /** Each placement drawn or not by the editor's hiding (`editorHidden`), its billboard with it. */
-  let editorHiddenKey = '';
+  /** Each placement's shown state as last applied, in `roots` order (a frame's compare; it was a string of them a frame). */
+  const editorShownWas: boolean[] = [];
   const applyEditorHidden = (): void => {
-    for (const r of roots) r.visible = !editorHiddenNow(r) && !(userPropsOff && r.userData['forgePiece']);
-    const key = roots.map((r) => (r.visible ? '1' : '0')).join('');
+    let changed = roots.length !== editorShownWas.length;
+    editorShownWas.length = roots.length;
+    for (let i = 0; i < roots.length; i++) {
+      const r = roots[i]!;
+      const shown = !outOfView(r) && !(userPropsOff && r.userData['forgePiece']);
+      r.visible = shown;
+      if (editorShownWas[i] !== shown) { editorShownWas[i] = shown; changed = true; }
+    }
     // The user billboards rebuilt without them: flagged, not by emptying `userMarksOf` -- with every placement deleted
     // that matched the empty `roots`, so the last ones' marks stayed drawn.
-    if (key !== editorHiddenKey) { editorHiddenKey = key; userMarksStale = true; }
+    if (changed) { userMarksStale = true; drawQuickHideNotice(); }
+  };
+  /**
+   * The quick hide's map props and map data (`./quickHide`; the Forge's owner (crispy, OT.R112), 2026-11-24: H, Shift+H, U, "editor only(temp)"):
+   * the placements' is `editorHidden`, the geometry's the geometry editor's own. Never in the layout or a match.
+   */
+  const quickHide = new QuickHideKeys();
+  /** Every map data mark as last drawn, the quick-hidden ones too (`drawMapBillboards`). */
+  let mapDataAll = new Map<string, BillboardSpec>();
+  /**
+   * A map item's drawn scene node, by its record's path (the Forge's owner (crispy, OT.R112), 2026-11-24: the quick hide "should work the same" on
+   * the native maps): a door's, a gate's, a crane's (`path`), a turret's (`root`), a destructible's target
+   * (`targetPath`). Null for an item the map draws no node of its own for (a spawn, a zone, a view: its mark is all).
+   */
+  const quickNodePathOf = (spec: BillboardSpec | undefined): string | null => {
+    const d = (spec?.data ?? {}) as { path?: unknown; root?: unknown; targetPath?: unknown };
+    const path = typeof d.path === 'string' ? d.path : typeof d.root === 'string' ? d.root : typeof d.targetPath === 'string' ? d.targetPath : null;
+    return path && path.length ? path : null;
+  };
+  /** The scene paths of the quick-hidden world sections (`world:<name>#<n>` under the world model's root), on a disc map. */
+  const quickSectionPaths = (): string[] => {
+    if (!baseMap || base?.kind !== 'map') return [];
+    const root = baseMap.ground?.owners.find((o) => o.path.includes('/'))?.path.split('/')[0] ?? 'worldmodel';
+    return (geometry?.quickHiddenIds() ?? []).flatMap((id) => { const m = /^world:(.+)#\d+$/.exec(id); return m ? [`${root}/${m[1]}`] : []; });
+  };
+  /** The node paths the base view has cut for the quick hide now (`WorldView.setNodeCut`: the view's alone). */
+  let quickCutDrawn = new Set<string>();
+  /**
+   * The quick-hidden map items' drawn nodes cut from the base view and the shown ones' drawn again -- the view's own
+   * switch beside the world's state (`setNodeCut`), so neither the map's data nor a match sees it.
+   */
+  const syncQuickCuts = (): void => {
+    if (!baseView) { quickCutDrawn = new Set(); return; }
+    const want = new Set([...quickHide.data].flatMap((k) => { const path = quickNodePathOf(mapDataAll.get(k)); return path ? [path] : []; }));
+    // A quick-hidden world section's node (`world:<name>#<n>`, a direct child of the world model): its subtree cut from
+    // the base view -- the lamps' glows and any prop placed under it -- as an inactive node takes its subtree with it
+    // (research 318 section 1.2). Its own faces are the geometry editor's view's to leave out.
+    for (const path of quickSectionPaths()) want.add(path);
+    // The facade props (lamps' glows) an isolate hid: each placement's own node.
+    if (quickHide.facades) for (const p of baseMap?.props ?? []) if (p.facade !== 0) for (const path of p.paths ?? []) if (path) want.add(path);
+    baseView.setLineStripsCut(quickHide.facades);              // and its ropes and wires, owned by no one object
+    for (const path of quickCutDrawn) if (!want.has(path)) baseView.setNodeCut(path, false);
+    for (const path of want) if (!quickCutDrawn.has(path)) baseView.setNodeCut(path, true);
+    quickCutDrawn = want;
   };
   const forgeLighting = createForgeLighting();
   /**
@@ -4569,12 +5412,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    */
   const picks = new Selection<Object3D>();
   let selected: Object3D | null = null;
-  /**
-   * The placements the Inspector's Lock just locked (a browser adaptation, FG.R2): still shown in the Inspector, not
-   * selected -- a locked placement takes no edit -- so the same button reads Unlock and gives them back. Dropped by any
-   * other selection or a deselect.
-   */
-  let lockHeld: Object3D[] = [];
   /**
    * The base map's own data selected (a browser adaptation, FG.R2): a spawn slot, a door, a view... picked from its
    * Outliner row or its billboard -- shown, framed, never edited. Another selection lets it go. `mapDataIndex`: every
@@ -4589,6 +5426,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   let mapLadders: Ladder[] = [];
   let chosen: string | null = null;
   let entriesOfPalette: PaletteEntry[] = [];
+  /** The palette as the props' lists show it: its clutter left out under Hide clutter. */
+  const paletteShown = (): PaletteEntry[] => {
+    const f = tabFilters;
+    const kept = entriesOfPalette.filter((e) => (f.propShow === 'all' || (f.propShow === 'clutter') === !!e.clutter)
+      && (f.propCollision === 'all' || (f.propCollision === 'solid') === !!e.solid));   // no Ladders filter (the Forge's owner (OT.R112), 2026-12-01)
+    return f.propSort === 'placed' ? [...kept].sort((a, b) => b.placed - a.placed || a.model.localeCompare(b.model)) : kept;
+  };
   let favs = readFavourites();
   /** The other tabs' starred tiles (`readObjectFavourites`): each tab's Favourites, starred first under All. */
   let objectFavs = readObjectFavourites();
@@ -4623,7 +5467,25 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * accessible"): shown, on its Textures tab, the base's own map its Source, the other tabs not pressable (`drawAssetList`);
    * leaving the mode, the tab it was on again.
    */
+  /** Whether the asset browser was shown as Geometry mode was entered (put back on leaving it), or null outside the mode. */
+  let assetsShownBeforeGeometry: boolean | null = null;
+  /**
+   * Called on entering or leaving Geometry mode and on each of its layer turns (the Forge's owner (crispy, OT.R112), 2026-11-25: the Textures tab
+   * "only for the texture layer, for the other layers hide the asset browser"): on the Texture layer, shown on its
+   * Textures tab as below; on the Geometry and Surface/Collision layers, hidden; out of the mode, as it was before.
+   */
   const geometryAssets = (on: boolean): void => {
+    if (on && assetsShownBeforeGeometry === null) assetsShownBeforeGeometry = shell.isShown('asset-browser');
+    if (on && editModeNow() !== 'texture' && editModeNow() !== 'vertex') {   // the Vertex Paint layer's blend layers take a texture too
+      if (shell.isShown('asset-browser')) shell.collapse('asset-browser');
+      return;
+    }
+    if (!on && assetsShownBeforeGeometry !== null) {
+      const was = assetsShownBeforeGeometry;
+      assetsShownBeforeGeometry = null;
+      if (was && !shell.isShown('asset-browser')) shell.reveal('asset-browser');
+      else if (!was && shell.isShown('asset-browser')) shell.collapse('asset-browser');
+    }
     if (on) {
       if (objectTab !== 'texture') tabBeforeGeometry = objectTab;
       objectTab = 'texture'; showChars = false; search.value = '';
@@ -4682,31 +5544,25 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   let playSpawn: 'camera' | 'random' = 'camera';
   let playSide: 'auto' | 'seal' | 'terrorist' | 'spectator' = 'auto';
   /** Whether Play starts through the original's loading screen (`./match` `forgeLoadingScreen`; a browser adaptation). */
-  let playLoading: 'direct' | 'loading' = 'direct';
+  let playLoading: 'direct' | 'loading' | 'lobby' = 'direct';
   let selectUserProps = true;
   /**
    * The Select tool's Geometry (the Forge's owner (crispy, OT.R112), 2026-11-16: "allow to select meshes when in normal object mode ... should be on
    * by default"): a click or Ctrl-click picks a whole geometry object -- the map's world sections and the objects made in
    * Geometry mode -- beside the placements, for the gizmo to move (`geoPicks`); off, geometry is passed over.
    */
-  let selectGeometry = true;
+  /**
+   * Geometry is never selected in Object mode (the Forge's owner (OT.R112), 2026-12-02: "dont allow selection of geometry in object mode"):
+   * a click, a box, an Outliner row and a paste pass it over; Geometry mode selects it (a double-click opens it there).
+   */
+  const selectGeometry = false;
   /** The geometry objects picked in Object mode, by id (the drawn layer's: `GeometryEditor.objectAt`). */
   const geoPicks = new Set<string>();
   /**
-   * Select hidden overlays (the Forge's owner (crispy, OT.R112), 2026-11-13: "allow objects to be selectable ... even when their billboards are
-   * hidden"; on by default; a browser adaptation, FG.R2): a kind whose billboards are switched off (or every billboard
-   * off) is still picked -- its object by a click on it, a mark-only one where its mark would be. Off, as before: a kind
-   * switched off is passed over.
+   * Hidden overlays are never selected (the Forge's owner (OT.R112), 2026-12-02: "remove the select hidden overlays toggle and never allow
+   * selecting of hidden overlays"): a kind whose billboards are switched off is passed over by a click and a box.
    */
-  let selectHidden = true;
-  /** Select hidden overlays set from either of its switches (the Select settings', the Overlays dropdown's), both kept in step. */
-  function setSelectHidden(on: boolean): void {
-    selectHidden = on;
-    selectHiddenIn.checked = on;
-    overlaySelectHiddenIn.checked = on;
-    writeView();
-    say(on ? 'Select: hidden overlays can be selected' : 'Select: hidden overlays are passed over');
-  }
+  const selectHidden = false;
   /**
    * The map data billboards' settings (the viewport's Billboards dropdown; `./mapDataBillboards`), kept with the view:
    * shown at all, drawn over all the geometry, and the kinds of map data switched off (`MAP_DATA_KIND_TOGGLES` ids).
@@ -4886,8 +5742,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         aiMapLegend = el(doc, 'div', 'fx-ai-legend');
         aiMapLegend.append(aiLegendKinds, aiLegendHover, aiLegendRoutes);
       }
-      if (!aiMapLegend.isConnected) legendStack.prepend(aiMapLegend);
-      if (!legendStack.isConnected) viewport.append(legendStack);
+      // Kept up to date, never put on the page (the Forge's owner (OT.R112), 2026-12-04: "just remove the whole floating legend panel completely from all modes/layers").
       drawAiLegendKinds();
       void refreshAiRoutes();
     }
@@ -4955,9 +5810,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const hullWanted = (): boolean => view.collision || !!split?.record().views.some((v) => v.look?.draw?.['collision']);
   /** The split as the view key kept it, until the split is made and reads it (`writeView` keeps it meanwhile). */
   let keptSplit: unknown = null;
-  let busy = false;
-  /** LATER 819: what set `busy` last (set beside it), so a press refused meanwhile says why (`forgeBusyRefusal`). */
-  let busyCause: ForgeBusyCause = 'open';
+  // `busy` and `busyCause` are declared before the dock shell (LATER 2197's review F4).
   /**
    * Browser adaptation: the agent's revisions (`./agent/editorFacade` `createForgeAgentRevisions`, LATER 422): the LAYOUT
    * revision -- monotonic across human/agent edits, undo, selection, settings, saves and every base replacement, never an
@@ -5005,7 +5858,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   try {
     const raw = JSON.parse(readKey(VIEW_KEY) ?? '{}') as Record<string, unknown>;
     if (raw && typeof raw === 'object') {
-      for (const t of VIEW_TOGGLES) { const value = raw[t.id]; if (typeof value === 'boolean') view[t.id] = value; }
+      for (const t of VIEW_TOGGLES) { const value = raw[t.id]; if (typeof value === 'boolean' && !VIEW_NOT_KEPT.has(t.id)) view[t.id] = value; }
       // The map's facing props (`billboards`: trees and flares turned to the camera) have no switch in the viewport any
       // more, so a view kept with them off would keep them off for good: they are drawn, as the game draws them.
       view.billboards = true;
@@ -5036,11 +5889,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (typeof raw['assetPreviewVolume'] === 'number' && Number.isFinite(raw['assetPreviewVolume'])) assetPreviewVolume = Math.max(0, Math.min(1, raw['assetPreviewVolume']));
       if (raw['selectMapProps'] === false) selectMapProps = false;
       if (raw['selectUserProps'] === false) selectUserProps = false;
-      if (raw['selectGeometry'] === false) selectGeometry = false;
-      if (raw['selectHidden'] === false) selectHidden = false;
       if (raw['playSpawn'] === 'random') playSpawn = 'random';
       if (raw['playSide'] === 'seal' || raw['playSide'] === 'terrorist' || raw['playSide'] === 'spectator') playSide = raw['playSide'];
-      if (raw['playLoading'] === 'loading') playLoading = 'loading';
+      if (raw['playLoading'] === 'loading' || raw['playLoading'] === 'lobby') playLoading = raw['playLoading'];
       if (raw['space'] === 'local') gizmoSpace = 'local';
       keptSplit = raw['split'] ?? null;
       const bb = raw['billboards'];
@@ -5070,7 +5921,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const main = lookNow();                                    // the overlays: one setting for every view
     // The Draw switches kept at the top are the first view's too (its own, `VIEW_DRAW_OWN`, while another has the menus).
     const mainDraw = splitNow && split!.active() !== 0 ? splitNow.views[0]?.look?.draw ?? {} : {};
-    writeKey(VIEW_KEY, JSON.stringify({ ...(splitNow ? { split: splitNow } : keptSplit ? { split: keptSplit } : {}), ...view, ...mainDraw, textured: texturedOn, lit: litOn, gridStep, turnStep, snap, turnSnap, ...(surfaceSnap ? {} : { surfaceSnap: false }), ...(surfaceOffset ? { surfaceOffset } : {}), ...(isDefaultWorkplane(perspectiveWorkplane) ? {} : { workplane: perspectiveWorkplane }), ...(workplaneSnap ? { workplaneSnap: true } : {}), ...(snapByObject !== 'pivot' ? { snapByObject } : {}), ...(snapByGeometry !== 'bounds' ? { snapByGeometry } : {}), ...(surfaceNormal ? { surfaceNormal: true } : {}), ...(assetTips ? {} : { assetTips: false }), ...(assetHoverSound ? {} : { assetHoverSound: false }), ...(assetLoopSounds ? {} : { assetLoopSounds: false }), ...(assetPreviewVolume === 1 ? {} : { assetPreviewVolume }), ...(selectMapProps ? {} : { selectMapProps: false }), ...(selectUserProps ? {} : { selectUserProps: false }), ...(selectGeometry ? {} : { selectGeometry: false }),...(selectHidden ? {} : { selectHidden: false }), ...(playSpawn === 'camera' ? {} : { playSpawn }), ...(playSide === 'auto' ? {} : { playSide }), ...(playLoading === 'loading' ? { playLoading } : {}), ...(gizmoSpace === 'local' ? { space: 'local' } : {}), billboards: { on: main.on, top: billboardsOnTop, glows: main.glows, arrows: main.arrows, ...(main.onlyUser ? { onlyUser: true } : {}), off: [...main.off], kinds: MAP_DATA_KIND_TOGGLES.map((t) => t.id) }, ...(viewCamera ? { camera: viewCamera } : {}) }));
+    writeKey(VIEW_KEY, JSON.stringify({ ...(splitNow ? { split: splitNow } : keptSplit ? { split: keptSplit } : {}), ...view, ...mainDraw, textured: texturedOn, lit: litOn, gridStep, turnStep, snap, turnSnap, ...(surfaceSnap ? {} : { surfaceSnap: false }), ...(surfaceOffset ? { surfaceOffset } : {}), ...(isDefaultWorkplane(perspectiveWorkplane) ? {} : { workplane: perspectiveWorkplane }), ...(workplaneSnap ? { workplaneSnap: true } : {}), ...(snapByObject !== 'pivot' ? { snapByObject } : {}), ...(snapByGeometry !== 'bounds' ? { snapByGeometry } : {}), ...(surfaceNormal ? { surfaceNormal: true } : {}), ...(assetTips ? {} : { assetTips: false }), ...(assetHoverSound ? {} : { assetHoverSound: false }), ...(assetLoopSounds ? {} : { assetLoopSounds: false }), ...(assetPreviewVolume === 1 ? {} : { assetPreviewVolume }), ...(selectMapProps ? {} : { selectMapProps: false }), ...(selectUserProps ? {} : { selectUserProps: false }), ...(playSpawn === 'camera' ? {} : { playSpawn }), ...(playSide === 'auto' ? {} : { playSide }), ...(playLoading !== 'direct' ? { playLoading } : {}), ...(gizmoSpace === 'local' ? { space: 'local' } : {}), billboards: { on: main.on, top: billboardsOnTop, glows: main.glows, arrows: main.arrows, ...(main.onlyUser ? { onlyUser: true } : {}), off: [...main.off], kinds: MAP_DATA_KIND_TOGGLES.map((t) => t.id) }, ...(viewCamera ? { camera: viewCamera } : {}) }));
   };
   const drawPlacement = (): void => {
     viewportGridIn.value = String(gridStep);
@@ -5109,6 +5960,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     v.setWireframe(view.wireframe && !(geometry?.isActive() && !geometry.isCollision()));
     v.setGeometry(view.geometry);
     v.setTextured(texturedOn);
+    v.setUvChecker(view.uvchecker);
     v.setUnlit(!litOn);
     v.setUntexturedHighlight(view.untextured);
     v.setShadows(view.shadows);
@@ -5180,7 +6032,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const applyView = (): void => {
     for (const v of [baseView, ...pieces.views(), geometry?.view() ?? null]) if (v) applyWorld(v);
     geometry?.setWireframe(view.wireframe);
-    geometry?.setTextureGrid(view.texgrid);
+    geometry?.textureViewChanged();                           // the Texture layer's UV checker box
     geometry?.applyProps();                                    // Geometry mode's View > Props over what the switches drew
     mapGrid.setVisible(view.grid);
     applyGuides();
@@ -5190,7 +6042,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // A map's fog on as the view has it, unless the layout turns it off (its own environment); an empty map's as its own.
     fog.enabled = view.fog && (base?.kind === 'map' ? settings.fog?.on ?? true : base?.kind === 'blank' && (settings.fog?.on ?? discFog.enabled));
     // A new empty map's own fog colour is kept over Day / night's tint (`lightingFog` `keepColour`).
-    liftForgeFog(scene, fog, lighting, null, created.setClearColor, settings.timeOfDay, envEditable() && !!settings.fogColor);
+    liftForgeFog(scene, fog, lighting, created.setClearColor, settings.timeOfDay, envEditable() && !!settings.fogColor);
     if (base?.kind === 'blank' && settings.timeOfDay === null) created.setClearColor([12, 20, 24]);
     created.setPresentation(view.ps2 ? 'ps2' : 'native');
     fit();
@@ -5202,6 +6054,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     syncWorkplaneSnapRow();
     texturedInput.checked = texturedOn;
     litInput.checked = litOn;
+    geometry?.litChanged();                                    // the vertex panel's Lit box
     syncGeometryDependents();
     drawShown = drawKey(lookNow());                            // the scene holds the menus' Draw switches now
     viewportDetailDom.sync();
@@ -5223,43 +6076,38 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * Modelling opens with them again (it opens in Object mode).
    */
   const FORGE_OBJECT_VIEW_KEY = 's2u-forge-object-view';
-  type KeptView = { view: Record<string, boolean>; textured: boolean; lit: boolean; on: boolean; top: boolean; glows: boolean; arrows: boolean; onlyUser: boolean; off: string[]; selectHidden: boolean };
+  type KeptView = { view: Record<string, boolean>; textured: boolean; lit: boolean; on: boolean; top: boolean; glows: boolean; arrows: boolean; onlyUser: boolean; off: string[] };
   const keepObjectView = (): KeptView => ({
     view: { ...view }, textured: texturedOn, lit: litOn, on: billboardsOn, top: billboardsOnTop, glows: flareGlows,
-    arrows: lightDirections, onlyUser: onlyUserData, off: [...billboardsOff], selectHidden,
+    arrows: lightDirections, onlyUser: onlyUserData, off: [...billboardsOff],
   });
   const putObjectView = (k: KeptView): void => {
-    for (const t of VIEW_TOGGLES) if (typeof k.view[t.id] === 'boolean') view[t.id] = k.view[t.id]!;
+    for (const t of VIEW_TOGGLES) if (typeof k.view[t.id] === 'boolean' && !VIEW_NOT_KEPT.has(t.id)) view[t.id] = k.view[t.id]!;
     texturedOn = k.textured; litOn = k.lit;
     billboardsOn = k.on; billboardsOnTop = k.top; flareGlows = k.glows; lightDirections = k.arrows; onlyUserData = k.onlyUser;
     billboardsOff.clear();
     for (const id of k.off) billboardsOff.add(id);
-    selectHidden = k.selectHidden;
     drawBillboardSwitches();
   };
   let objectViewKept: KeptView | null = null;
   /**
-   * A mode's view with every overlay off (Geometry's and AI Navigation's, entered): Object mode's kept first (put back
-   * by `leaveModellingView`), then the Gizmos, the billboards, the flare glows and the light rig's arrows off -- each
-   * free to turn on again in the Overlays menu (the Forge's owner (crispy, OT.R112), 2026-11-17: "allow overlays ... but have it off by default").
+   * Geometry mode's view: the overlays left as they are (the Forge's owner (crispy, OT.R112), 2026-11-25: "don't default hide ... the overlays");
+   * only what the mode itself holds -- the Wireframe on, the AI map off -- with Object mode's kept to put those two back.
    */
-  const enterOverlaysOffView = (): void => {
+  const enterModellingView = (): void => {
     objectViewKept ??= keepObjectView();
     try { writeKey(FORGE_OBJECT_VIEW_KEY, JSON.stringify(objectViewKept)); } catch { /* this visit's alone */ }
-    view.spawns = false;
-    billboardsOn = false;
-    flareGlows = false;
-    lightDirections = false;
-    drawBillboardSwitches();
-  };
-  const enterModellingView = (): void => {
-    enterOverlaysOffView();
     view.wireframe = true;
     view.aimap = false;
     drawBillboardSwitches();
   };
+  /** Geometry mode left: Object mode's Wireframe and AI map back; the overlays stay as they were set in the mode. */
   const leaveModellingView = (): void => {
-    if (objectViewKept) putObjectView(objectViewKept);
+    if (objectViewKept) {
+      if (typeof objectViewKept.view['wireframe'] === 'boolean') view.wireframe = objectViewKept.view['wireframe'];
+      if (typeof objectViewKept.view['aimap'] === 'boolean') view.aimap = objectViewKept.view['aimap'];
+      drawBillboardSwitches();
+    }
     objectViewKept = null;
     try { pageSettings.remove(FORGE_OBJECT_VIEW_KEY); } catch { /* none kept */ }
   };
@@ -5385,6 +6233,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     }
     return rosterMapList;
   };
+  /** The disc's campaign missions, stem and words: the Ambience and the Loading screen lists' second group. */
+  let campaignMapsOf: readonly ArchiveEntry[] | null = null;
+  let campaignMapRows: (readonly [string, string])[] = [];
+  const campaignMapList = (): (readonly [string, string])[] => {
+    if (campaignMapsOf !== entries) { campaignMapsOf = entries; campaignMapRows = entries.filter((e) => e.campaign && !absent.has(e.stem)).map((e) => [e.stem, `${e.label} · ${e.stem}`] as const); }
+    return campaignMapRows;
+  };
   const rosterChoicesOf = (stem: string, side: 'seal' | 'terrorist'): { index: number; label: string }[] | null => {
     const home = baseMap ?? charMap;
     if (home && stem === home.archive) return rosterChoices(home, side);
@@ -5405,7 +6260,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const active = doc.activeElement;
     lightIn.value = String(settings.timeOfDay ?? 1);
     lightOut.textContent = formatSetting('timeOfDay', settings, discFog.far);
-    lightReset.disabled = editsLocked() || (settings.timeOfDay === originalTimeOf(base) && settings.light === 1);
+    lightReset.disabled = editsLocked() || lightingIsOriginal();
+    environmentDom.resets.lighting.disabled = lightReset.disabled;
+    environmentDom.resets.fog.disabled = settings.fogFar === null || editsLocked();
+    rigEditor.draw();                                          // its groups' Resets follow Night / day and Fog distance
     const far = settings.fogFar ?? Math.round(discFog.far);
     fogIn.value = String(sliderOfFog(far));
     fogOut.textContent = formatSetting('fogFar', settings, discFog.far);
@@ -5421,7 +6279,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // The map's own surface, reverb, view and title (a blank floor's: its library's), and the layout's over them.
     const home = baseMap ?? charMap;
     settingsDom.world.draw({
-      settings, locked: editsLocked(), maps: rosterMaps(),
+      settings, locked: editsLocked(), maps: rosterMaps(), campaignMaps: campaignMapList(),
       own: { material: home?.grenade?.defaultMaterial ?? null, reverb: home?.reverb ?? null,
         fov: home?.camera ? { hfov: home.camera.hfov, vfov: home.camera.vfov } : null, title: home?.name ?? null },
     });
@@ -5464,12 +6322,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (token !== skyToken || !lib) return;
     const dome = skyDomeFor(lib, null);
     if (!dome.world.length) { say(`${want} has no sky to copy (none of its world is textured as a sky)`, true); return; }
-    const view = buildWorld({ ...lib, world: dome.world, props: [], lines: null });
+    const view = buildWorld({ ...lib, world: dome.world, props: [], lines: null }, { editorLight: true });
     view.setLighting({ ...DEFAULT_LIGHTING, rig: lib.lightRig, brighten: lighting.brighten });
     for (const task of view.revealWorld) task();
     if (token !== skyToken) { view.dispose(); return; }
     skyView = view;
+    view.setSkyScrollScale(settings.cloudSpeed ?? 1);
     scene.add(view.group);
+    rigEditor.draw();                                          // its Cloud speed follows the copied sky's drift
   }
   /**
    * A new empty map's environment as it plays (`./panels/lightRigEditor` `Atmosphere`): each value the layout's own
@@ -5483,6 +6343,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     return {
       rig: (settings.lightRig ?? libraryRig() ?? FALLBACK_RIG) as LightRigSetting,
       sky: settings.skyFrom ?? '',
+      clouds: settings.cloudSpeed ?? 1,
       fog: {
         on: own?.on ?? discFog.enabled,
         colour: (settings.fogColor ?? [discFog.color[0], discFog.color[1], discFog.color[2]]) as [number, number, number],
@@ -5498,13 +6359,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   /** An environment as the layout keeps it: every part its own (a change makes the whole environment the map's). */
   const atmosphereSettings = (a: Atmosphere): Partial<typeof settings> => ({
-    lightRig: a.rig, skyFrom: a.sky || null, fogColor: a.fog.colour, shadowVector: a.shadow,
+    lightRig: a.rig, skyFrom: a.sky || null, cloudSpeed: a.clouds === 1 ? null : a.clouds, fogColor: a.fog.colour, shadowVector: a.shadow,
     fogFar: boundSetting('fogFar', a.fog.far),
     fog: { on: a.fog.on, near: Math.max(0, Math.min(a.fog.near, a.fog.far - 1)), height: a.fog.height.on ? { top: a.fog.height.top, bottom: a.fog.height.bottom } : null },
     night: { mission: a.night.mission, lens: a.night.lens },
   });
   const applySettings = (): void => {
     agentMark();                                              // browser adaptation: the agent's layout revision
+    // The clouds' drift (`LayoutSettings.cloudSpeed`): the map's own sky and a copied one alike.
+    for (const v of [baseView, skyView]) v?.setSkyScrollScale(settings.cloudSpeed ?? 1);
     Object.assign(fog, fogWithFar(discFog, settings.fogFar));
     // A new empty map's own fog colour over the one it is built from (a blank base only).
     if (envEditable() && settings.fogColor) fog.color = [settings.fogColor[0], settings.fogColor[1], settings.fogColor[2]];
@@ -5575,6 +6438,32 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   settingsDom.arsenal.onChange((next) => settingsEdit(() => { settings = { ...settings, arsenal: next }; edit(); drawSettings(); }));
   settingsDom.roster.onChange((next) => settingsEdit(() => { settings = { ...settings, characters: next }; edit(); drawSettings(); }));
   settingsDom.world.onChange((patch) => settingsEdit(() => { settings = { ...settings, ...patch }; edit(); drawSettings(); }));
+  // Presets (the Forge's owner (crispy, OT.R112), 2026-11-25): a disc map's reverb zones, or its ARMORY characters, copied in; one edit each.
+  settingsDom.world.onPreset(() => { void (async () => {
+    const home = (baseMap ?? charMap)?.archive ?? '';
+    const stem = await askPresetMap('Sound preset', 'Use this map’s ambience and reverb zones in your map. Your own values are replaced.', home);
+    if (!stem) return;
+    const from = await hostageLibOf(stem);
+    if (!from?.reverb) { notifier.refused(`${stem} has no reverb zones to copy`); return; }
+    if (refuseEdit()) return;
+    const reverb = { indoor: from.reverb.indoor.map((z) => [z[0], z[1]] as [number, number]), outdoor: from.reverb.outdoor.map((z) => [z[0], z[1]] as [number, number]) };
+    // The map's own ambience is no setting (Reset's); another map's, by its name.
+    settingsEdit(() => { settings = { ...settings, reverb, ambience: stem === home ? null : stem }; edit(); drawSettings(); });
+    say(`Sound copied from ${stem}`);
+  })(); });
+  settingsDom.roster.onPreset(() => { void (async () => {
+    const home = baseMap ?? charMap;
+    const stem = await askPresetMap('Characters preset', 'Use this map’s ARMORY characters in your map. Your own picks are replaced.', home?.archive ?? '', false);
+    if (!stem) return;
+    const from = stem === home?.archive ? home : await hostageLibOf(stem);
+    if (!from) { notifier.refused(`${stem} would not load`); return; }
+    if (refuseEdit()) return;
+    // The map's own characters are no setting (Reset's); another map's, its types a column each, at most four a side.
+    const picks = (side: 'seal' | 'terrorist') => rosterChoices(from, side).slice(0, ROSTER_COLUMNS_MAX).map((c) => ({ map: stem, index: c.index }));
+    const characters = stem === home?.archive ? null : { seal: picks('seal'), terrorist: picks('terrorist') };
+    settingsEdit(() => { settings = { ...settings, characters }; edit(); drawSettings(); });
+    say(`Characters copied from ${stem}`);
+  })(); });
   npcSel.addEventListener('change', () => settingsEdit(() => {
     const v = (NPC_BEHAVIOURS as readonly string[]).includes(npcSel.value) ? npcSel.value as NpcBehaviour : DEFAULT_SETTINGS.npcBehaviour;
     settings = { ...settings, npcBehaviour: v };
@@ -5692,6 +6581,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (off && !b.dataset['forgeTitle']) b.dataset['forgeTitle'] = b.title;
       b.title = off ? `${b.dataset['forgeTitle']} · ${modeToolWhy(types)}` : b.dataset['forgeTitle'] ?? b.title;
     }
+    // A section's list greyed while every tool in it is (its tools in the list, not the section).
+    for (const m of modeMenus) m.draw();
     for (const sec of toolsRow.querySelectorAll<HTMLElement>('.fx-mode-section')) {
       const tools = [...sec.querySelectorAll<HTMLButtonElement>('.fx-tool')];
       sec.classList.toggle('is-off', tools.length > 0 && tools.every((t) => t.disabled));
@@ -5810,11 +6701,19 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     agentMark();                                              // browser adaptation: the agent's layout revision
     refreshPlacementGround();
     if (!baseView || !baseMap) { hiddenDrawn = new Set(); return; }
-    const want = placementsOf(baseMap, hiddenKeys);
+    syncHiddenDrawn();
+    drawMapBillboards();                                       // a hidden map prop's mark goes, a shown one's comes back
+  };
+  /**
+   * The base view's switches set to the props hidden: the layout's (`hiddenKeys`) and the quick hide's (`quickHide.props`,
+   * the view's alone -- the hull and Play never read it).
+   */
+  const syncHiddenDrawn = (): void => {
+    if (!baseView || !baseMap) { hiddenDrawn = new Set(); return; }
+    const want = placementsOf(baseMap, [...hiddenKeys, ...quickHide.props]);
     for (const k of hiddenDrawn) if (!want.has(k)) baseView.setPlacementActive(k, true);
     for (const k of want) if (!hiddenDrawn.has(k)) baseView.setPlacementActive(k, false);
     hiddenDrawn = want;
-    drawMapBillboards();                                       // a hidden map prop's mark goes, a shown one's comes back
   };
   const bombKindOf = (r: Object3D): BombMarkerKind | null => {
     const k = r.userData['forgeBomb'];
@@ -5822,13 +6721,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   /**
    * The bomb markers placed, as the layout's bomb (`./bombMarkers`: an opened block's kept keys, a file's own reach and
-   * keys per site, each marker's lock), or undefined with none.
+   * keys per site), or undefined with none.
    */
   const bombOfMarkers = (): BombObjectives | undefined => bombOfMarkerStates(roots.flatMap((r): BombMarkerState[] => {
     const kind = bombKindOf(r);
     if (!kind) return [];
     const file = r.userData['forgeBombFile'] as Pick<BombMarkerState, 'range' | 'elevation' | 'rest'> | undefined;
-    return [{ kind, at: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y, locked: r.userData['forgeLock'] === true, ...(file ?? {}) }];
+    return [{ kind, at: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y, locked: false, ...(file ?? {}) }];
   }), bombRest);
   const restOf = (o: object, drop: readonly string[]): Record<string, unknown> => {
     const out: Record<string, unknown> = {};
@@ -6004,15 +6903,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const gateRoots = roots.filter((r) => r.userData['forgeGate']);
     for (const r of roots) {
       r.updateMatrix();
-      const locked = r.userData['forgeLock'] === true;
       if (r.userData['forgePiece']) {
         const content = r.userData['forgeContent'] as Piece['content'] | undefined;
-        l.pieces.push({ asset: r.userData['forgePiece'] as string, m: Array.from(r.matrix.elements), ...(locked ? { locked: true } : {}), ...idOf(r), ...(content ? { content } : {}) });
-      } else if (r.userData['forgeRespawn']) (l.respawns ??= []).push({ team: r.userData['forgeRespawn'] as 'A' | 'B', p: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y, ...(locked ? { locked: true } : {}) });
-      else if (r.userData['forgeSpawn']) l.spawns.push({ team: r.userData['forgeSpawn'] as 'A' | 'B', p: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y, ...(locked ? { locked: true } : {}), ...idOf(r) });
+        l.pieces.push({ asset: r.userData['forgePiece'] as string, m: Array.from(r.matrix.elements), ...(inactiveOf(r) ? { active: false as const } : {}), ...(r.userData['forgeNoCollision'] === true ? { collision: false as const } : {}), ...(isClutterPiece(r) ? { clutter: true as const } : {}), ...idOf(r), ...(content ? { content } : {}) });
+      } else if (r.userData['forgeRespawn']) (l.respawns ??= []).push({ team: r.userData['forgeRespawn'] as 'A' | 'B', p: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y });
+      else if (r.userData['forgeSpawn']) l.spawns.push({ team: r.userData['forgeSpawn'] as 'A' | 'B', p: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y, ...idOf(r) });
       else if (r.userData['forgeNpc']) {
         const n = r.userData['forgeNpc'] as { side: 'seal' | 'terrorist'; type: number };
-        (l.npcs ??= []).push({ side: n.side, type: n.type, p: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y, ...(locked ? { locked: true } : {}), ...idOf(r) });
+        (l.npcs ??= []).push({ side: n.side, type: n.type, p: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y, ...idOf(r) });
       } else if (r.userData['forgeTrigger']) {
         // A custom damage trigger: its place, its link (a prop of yours by its place among the pieces, or a map object's
         // path; a prop since deleted, none), its numbers and its death's steps.
@@ -6031,36 +6929,36 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         const link = switchPropMode.has(r) ? switchLink.get(r) : undefined;
         const piece = link && typeof link !== 'string' ? ownLists().pieces.indexOf(link) : -1;
         (l.switches ??= []).push({ ...(gate >= 0 ? { gate } : {}), ...(action ? { action } : {}), ...(sc ? { script: scriptToFile(sc) } : {}), ...(switchOpts.get(r) ?? {}),
-          ...(typeof link === 'string' ? { node: link } : piece >= 0 ? { piece } : {}), at: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y, ...(locked ? { locked: true } : {}) });
+          ...(typeof link === 'string' ? { node: link } : piece >= 0 ? { piece } : {}), at: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y });
       } else if (r.userData['forgeGate'] || r.userData['forgeBarrier']) {
         const a = accessOwnOf(r)!;
-        (l[a.kind === 'gate' ? 'gates' : 'barriers'] ??= []).push({ source: a.source, name: a.name, at: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y, ...(locked ? { locked: true } : {}) });
+        (l[a.kind === 'gate' ? 'gates' : 'barriers'] ??= []).push({ source: a.source, name: a.name, at: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y });
       } else if (r.userData['forgeDoor']) {
         const t = r.userData['forgeDoor'] as { source: string; name: string };
-        (l.doors ??= []).push({ source: t.source, name: t.name, at: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y, ...(locked ? { locked: true } : {}) });
+        (l.doors ??= []).push({ source: t.source, name: t.name, at: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y });
       } else if (r.userData['forgeTurret']) {
         const t = r.userData['forgeTurret'] as { source: string; name: string };
-        (l.turrets ??= []).push({ source: t.source, name: t.name, at: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y, ...(locked ? { locked: true } : {}) });
+        (l.turrets ??= []).push({ source: t.source, name: t.name, at: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y });
       } else if (r.userData['forgeFlare']) {
         const f = r.userData['forgeFlare'] as { source: string; name: string };
-        (l.flares ??= []).push({ source: f.source, name: f.name, at: [r.position.x, r.position.y, r.position.z], ...(locked ? { locked: true } : {}) });
+        (l.flares ??= []).push({ source: f.source, name: f.name, at: [r.position.x, r.position.y, r.position.z] });
       } else if (objectOf(r)) {
         // A Forge object (`Layout.objects`): its kind, its map (an ambient's), its name, its place and turn.
         const o = objectOf(r)!;
-        (l.objects ??= []).push({ kind: o.kind, source: o.source, name: o.name, at: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y, ...(locked ? { locked: true } : {}),
+        (l.objects ??= []).push({ kind: o.kind, source: o.source, name: o.name, at: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y,
           ...(objectScript.get(r) ? { script: scriptToFile(objectScript.get(r)!) } : {}) });
       } else if (r.userData['forgePoint']) {
         const t = r.userData['forgePoint'] as { name: string; kind: number };
-        (l.tacPoints ??= []).push({ name: t.name, kind: t.kind, at: [r.position.x, r.position.y, r.position.z], ...(locked ? { locked: true } : {}) });
+        (l.tacPoints ??= []).push({ name: t.name, kind: t.kind, at: [r.position.x, r.position.y, r.position.z] });
       } else if (r.userData['forgeView']) {
         const v = r.userData['forgeView'] as { name: string; yaw: number; pitch: number };
-        (l.scenicViews ??= []).push({ name: v.name, at: [r.position.x, r.position.y, r.position.z], yaw: v.yaw, pitch: v.pitch, ...(locked ? { locked: true } : {}) });
+        (l.scenicViews ??= []).push({ name: v.name, at: [r.position.x, r.position.y, r.position.z], yaw: v.yaw, pitch: v.pitch });
       } else if (r.userData['forgeZone']) {
         const z = r.userData['forgeZone'] as { w: number; d: number; name: string };
-        (l.extractionZones ??= []).push({ name: z.name, at: [r.position.x, r.position.y, r.position.z], size: [z.w, z.d], ...(locked ? { locked: true } : {}) });
+        (l.extractionZones ??= []).push({ name: z.name, at: [r.position.x, r.position.y, r.position.z], size: [z.w, z.d] });
       } else if (r.userData['forgeHostage']) {
         const own = hostageOf(r);
-        (l.hostages ??= []).push({ p: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y, ...(locked ? { locked: true } : {}),
+        (l.hostages ??= []).push({ p: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y,
           ...(own.name ? { name: own.name } : {}), ...(own.character ? { character: own.character } : {}), ...(own.source ? { source: own.source } : {}) });
       } else {                                                  // a bomb marker: `bombOfMarkers` below
         const kind = bombKindOf(r);
@@ -6240,7 +7138,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * over (no pointer held) and only when it differs from the step's; an edit's step keeps the selection after it
    * (`stampSel`). An undo or a redo puts the step's selection back (`applySel`).
    */
-  type SelRecord = { p: string[]; b: string[]; d: string[]; m: string | null; e: string | null; g: GeometrySelectionState | null };
+  type SelRecord = { p: string[]; b: string[]; d: string[]; m: string | null; e: string | null; g: GeometrySelectionState | null;
+    /**
+     * The quick hide (the Forge's owner (crispy, OT.R112), 2026-11-24: "make the hide/unhide commands part of the undo/redo"): the placements
+     * (`editorHidden`, by identity), map props and map items (`quickHide`, by key) and geometry objects (by id) out of the
+     * view. The editor's view alone, never the layout's -- so it rides with the selection, as a view state. Absent: none.
+     */
+    h?: { p: string[]; b: string[]; d: string[]; g: string[]; f?: 1 } };
   /** The map's props a step names, by key: the same props while the base stands (a new base, a new set). */
   let baseKept = new Map<string, BaseProp>();
   let selApplying = false;
@@ -6253,15 +7157,42 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // The geometry's: nothing selected is no selection, whatever the mode (a mode alone is not a step).
     const g = geometry?.selectionState() ?? null;
     if (g && g.objects.length) r.g = g;
+    const h = quickHideRecord();
+    if (h) r.h = h;
     return JSON.stringify(r);
+  };
+  /** The quick hide as a step records it (`SelRecord.h`), or undefined with nothing hidden. */
+  const quickHideRecord = (): SelRecord['h'] => {
+    const byObject = new Map([...placementIds()].map(([id, r]) => [r, id]));
+    const p = [...editorHidden].flatMap((r) => { const id = byObject.get(r); return id ? [id] : []; }).sort();
+    const g = geometry?.quickHiddenIds() ?? [];
+    if (!p.length && !quickHide.props.size && !quickHide.data.size && !g.length && !quickHide.facades) return undefined;
+    return { p, b: [...quickHide.props].sort(), d: [...quickHide.data].sort(), g, ...(quickHide.facades ? { f: 1 as const } : {}) };
+  };
+  /** A step's quick hide put back whole (none when it records none), before its selection (whose map items it decides). */
+  const applyQuickHide = (h: SelRecord['h']): void => {
+    const byId = placementIds();
+    editorHidden.clear();
+    for (const id of h?.p ?? []) { const r = byId.get(id); if (r) editorHidden.add(r); }
+    quickHide.clear();
+    for (const k of h?.b ?? []) quickHide.props.add(k);
+    for (const k of h?.d ?? []) quickHide.data.add(k);
+    quickHide.facades = h?.f === 1;
+    geometry?.setQuickHidden(h?.g ?? []);
+    applyEditorHidden();
+    syncHiddenDrawn();
+    drawMapBillboards();                                       // the map items' marks (and `mapDataIndex`) as the step has them
+    syncQuickCuts();
+    drawQuickHideNotice();
   };
   const stampSel = (): void => { if (decodeHistoryStep(history.current()).text) stampSelection(history, selectionIds(), selRecord()); };
   const applySel = (raw: string | undefined, picked: readonly string[]): void => {
     let r: SelRecord | null = null;
     try { r = raw ? JSON.parse(raw) as SelRecord : null; } catch { r = null; }
-    if (!r) { applyPicked(picked); return; }
+    if (!r) { applyQuickHide(undefined); applyPicked(picked); return; }
     selApplying = true;
     try {
+      applyQuickHide(r.h);
       const byId = placementIds();
       picks.clear();
       basePicks.clear();
@@ -6889,7 +7820,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const lib = baseMap ? scriptLibOf(baseMap) : { objects: [] as { path: string; label: string }[] };
     const modelOfPiece = (x: Object3D): string => parseAssetId(String(x.userData['forgePiece'] ?? ''))?.model ?? 'prop';
     return [['', 'Not linked yet'] as const,
-      ...own.pieces.flatMap((x, i) => (taken.includes(x) ? [] : [[`piece:${i}`, `Your prop ${i + 1} \u00b7 ${modelOfPiece(x)}`, false, OWN_OBJECTS_GROUP] as const])),
+      ...own.pieces.flatMap((x, i) => (taken.includes(x) ? [] : [[`piece:${i}`, `Your prop ${i + 1} \u00b7 ${modelOfPiece(x)}${isClutterPiece(x) ? ' \u00b7 clutter (no node)' : ''}`, isClutterPiece(x), OWN_OBJECTS_GROUP] as const])),
       ...lib.objects.filter((o) => !taken.includes(o.path) && !refused(o.path)).map((o) => [`map:${o.path}`, o.label, false, MAP_OBJECTS_GROUP] as const)];
   };
   const propLinkValue = (link: Object3D | string | undefined): string => {
@@ -6924,7 +7855,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (!t) return null;
     if ('map' in t) return { map: t.map };
     const at = (list: Object3D[]): number => list.indexOf(t.obj);
-    if (t.obj.userData['forgePiece']) return at(own.pieces) >= 0 ? { piece: at(own.pieces) } : null;
+    if (t.obj.userData['forgePiece']) return at(own.pieces) >= 0 && !isClutterPiece(t.obj) ? { piece: at(own.pieces) } : null;   // clutter: no node
     if (t.obj.userData['forgeBarrier']) return at(own.barriers) >= 0 ? { barrier: at(own.barriers) } : null;
     if (t.obj.userData['forgeGate']) return at(own.gates) >= 0 ? { gate: at(own.gates) } : null;
     if (t.obj.userData['forgeObject']) return at(own.objects) >= 0 ? { object: at(own.objects) } : null;   // an empty's place
@@ -7128,6 +8059,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   switchLinks.userData['forgeGuideKind'] = 'userSwitches';
   scene.add(switchLinks);
   let switchLinksKey = '';
+  /** The link lines' and the reach's numbers as last drawn (`syncSwitchLinks`). */
+  let switchLinksPts: number[] = [];
+  let switchPropReachSegs: number[] = [];
+  const sameNumbers = (a: readonly number[], b: readonly number[]): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
   /**
    * A switch on a prop's reach (the Forge's owner (crispy, OT.R112), 2026-11-14: "why do custom switches not draw the blue gizmo like the other
    * switches"): its reach and height reach round the prop's middle, drawn as `addSwitchGuide` draws a switch's own --
@@ -7141,6 +8076,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // No explosion step's radius drawn (the Forge's owner (crispy, OT.R112), 2026-11-13: "remove the mpbomb explosion gizmo": its spheres filled the view).
     const here = (r: Object3D): number[] => [r.position.x, r.position.y, r.position.z];
     for (const r of roots) {
+      // A placement out of the view (quick-hidden, or its node off) draws no link nor reach (the Forge's owner (crispy, OT.R112), 2026-11-24).
+      if (outOfView(r)) continue;
       // A custom damage trigger's line to its prop (`triggerLinkPlace`).
       if (r.userData['forgeTrigger']) {
         const end = triggerLinkPlace(r);
@@ -7182,16 +8119,18 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       }
       for (const end of ends) pts.push(r.position.x, r.position.y + SWITCH_LINK_LIFT, r.position.z, end[0]!, end[1]!, end[2]!);
     }
-    const key = pts.map((v) => v.toFixed(1)).join(',');
-    if (key !== switchLinksKey) {
-      switchLinksKey = key;
+    // Compared number for number with the lines as drawn (it was every number made a string, every frame); a key of ''
+    // still asks for a redraw.
+    if (switchLinksKey === '' || !sameNumbers(pts, switchLinksPts)) {
+      switchLinksKey = 'drawn';
+      switchLinksPts = pts;
       switchLinks.geometry.setAttribute('position', new BufferAttribute(new Float32Array(pts), 3));
       switchLinks.geometry.computeBoundingSphere();
     }
     switchLinks.visible = pts.length > 0 && view.spawns && !playing && guideShown('userSwitches');
-    const reachKey = reachSegs.map((v) => v.toFixed(1)).join(',');
-    if (reachKey !== switchPropReachKey) {
-      switchPropReachKey = reachKey;
+    if (switchPropReachKey === '' || !sameNumbers(reachSegs, switchPropReachSegs)) {
+      switchPropReachKey = 'drawn';
+      switchPropReachSegs = reachSegs;
       if (switchPropReach) { scene.remove(switchPropReach); disposeGuide(switchPropReach); switchPropReach = null; }
       if (reachSegs.length) { switchPropReach = guideIn(reachSegs, reachTris, null, SWITCH_REACH_COLOUR, 'userSwitches'); scene.add(switchPropReach); }
     }
@@ -7354,7 +8293,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     return (r.userData['forgePiece'] as string | undefined) ?? `Spawn ${r.userData['forgeSpawn'] as string}`;
   };
   /** FUI-22 (D2): the Inspector head's kind word for a placement. */
-  const kindOf = (r: Object3D): string => (objectOf(r) ? 'Emitter' : bombKindOf(r) ? 'Objective' : r.userData['forgeHostage'] ? 'Hostage' : r.userData['forgeZone'] ? 'Zone' : r.userData['forgePoint'] ? 'Tactical point' : r.userData['forgeView'] ? 'Spectator view' : r.userData['forgeTurret'] ? 'Turret' : r.userData['forgeDoor'] ? 'Door' : r.userData['forgeGate'] ? 'Gate' : r.userData['forgeBarrier'] || r.userData['forgeTrigger'] ? 'Damage trigger' : r.userData['forgeSwitch'] ? 'Switch' : npcOf(r) ? 'NPC' : r.userData['forgeFlare'] !== undefined ? 'Flare' : r.userData['forgeRespawn'] ? 'Respawn point' : r.userData['forgeSpawn'] ? 'Spawn' : 'Piece');
+  const kindOf = (r: Object3D): string => (objectOf(r) ? 'Emitter' : bombKindOf(r) ? 'Objective' : r.userData['forgeHostage'] ? 'Hostage' : r.userData['forgeZone'] ? 'Extraction Zone' : r.userData['forgePoint'] ? 'Tactical point' : r.userData['forgeView'] ? 'Spectator view' : r.userData['forgeTurret'] ? 'Turret' : r.userData['forgeDoor'] ? 'Door' : r.userData['forgeGate'] ? 'Gate' : r.userData['forgeBarrier'] || r.userData['forgeTrigger'] ? 'Damage trigger' : r.userData['forgeSwitch'] ? 'Switch' : npcOf(r) ? 'NPC' : r.userData['forgeFlare'] !== undefined ? 'Flare' : r.userData['forgeRespawn'] ? 'Respawn point' : r.userData['forgeSpawn'] ? 'Spawn' : 'Piece');
   /**
    * The Inspector's pitch, roll and scale (a browser adaptation, FG.R2; FX-9, FX.R3: made real). A single piece shows its
    * own values, read in the `YXZ` order (`./transformStubs` `turnOf`, so yaw stays the turn about Y) -- FN-4: off its turn
@@ -7438,7 +8377,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (piece && packPiece(piece)) { notifier.refused(PACK_PIECE_POSE_REFUSAL); fillStubFields(true); return; }
     if (!piece || f.disabled || f.value.trim() === '' || !Number.isFinite(v)) { fillStubFields(true); return; }
     const axis = f === fsx ? 0 : f === fsy ? 1 : f === fsz ? 2 : -1;
-    const scale = [piece.scale.x, piece.scale.y, piece.scale.z].map((s, i) => (i === axis ? v : s));
+    // Clutter (`Piece.clutter`): one scale on every axis (its record's `scale_inverse`), so a typed axis sets all three.
+    const scale = [piece.scale.x, piece.scale.y, piece.scale.z].map((s, i) => (i === axis || (axis >= 0 && isClutterPiece(piece)) ? v : s));
     const pose = poseOn(piece, f === fpitch ? { pitch: v } : f === froll ? { roll: v } : {}, scale);
     // The value it has, typed again: no step (a scrub's release is one: its preview moved the piece already).
     if (scrubOrigin?.r !== piece && poseKept(piece, pose)) { fillStubFields(true); return; }
@@ -7475,6 +8415,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   let placeScrubbed: HTMLInputElement | null = null;
   const refreshInspectorFields = (): void => {
     const s = selected;
+    // The Transform section is shown only for a selection (the Forge's owner (crispy, OT.R112), 2026-11-25: "remove the transform from the
+    // inspector if there is no object selected"): marked empty below, on the one path where nothing is selected.
+    delete fields.dataset['empty'];
     fillStubFields();
     fyaw.disabled = isGroup() || editsLocked();             // FG-47 (the review's F1): the lobby's lock holds the yaw too
     inspectKind.textContent = isGroup() ? 'Group' : baseSelected ? 'Map prop' : s ? kindOf(s) : '';
@@ -7506,9 +8449,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       return;
     }
     if (baseSelected) {
+      // Read only, but shown (the Forge's owner (crispy, OT.R112), 2026-11-25: "it should still show for all the map/read only objects"): the
+      // disc's placement's own place and turn.
       fields.classList.add('is-off');
-      inspectName.textContent = `Map prop \u00b7 ${baseSelected.model} \u2014 drag it to make it yours, Delete hides it`;
-      for (const f of [fx, fy, fz, fyaw]) f.value = '';
+      // Its name alone (the Forge's owner (OT.R112), 2026-12-02: "remove this helper text ... only show the object name"); the kind says Map prop.
+      inspectName.textContent = baseSelected.model;
+      const pos = new Vector3(), q = new Quaternion(), sc = new Vector3();
+      baseSelected.matrix.decompose(pos, q, sc);
+      fx.value = String(Math.round(pos.x)); fy.value = String(Math.round(pos.y)); fz.value = String(Math.round(pos.z));
+      fyaw.value = String(deg(new Euler().setFromQuaternion(q, 'YXZ').y));
       return;
     }
     if (!s && mapDataSelected) {
@@ -7530,16 +8479,28 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       fyaw.value = item.view ? String(Math.round(item.view.yaw)) : '';
       return;
     }
-    if (!s && lockHeld.length > 0) {
-      // Just locked from the Inspector: shown, read-only, until its Unlock or another selection.
+    // Geometry picked in Object mode, or several of the map's items picked together: shown read only, at their middle.
+    if (!s && (geoPicks.size || dataPicks.size)) {
       fields.classList.add('is-off');
-      inspectKind.textContent = 'Locked';
-      inspectName.textContent = lockHeld.length === 1 ? nameOf(lockHeld[0]!) : `${lockHeld.length} locked`;
-      for (const f of [fx, fy, fz, fyaw]) f.value = '';
+      fyaw.value = '';
+      const centres: number[][] = [];
+      if (geoPicks.size) {
+        const rows = new Map((geometry?.outlineObjects('geometry') ?? []).map((o) => [o.id, o]));
+        const one = geoPicks.size === 1 ? rows.get([...geoPicks][0]!) : undefined;
+        inspectKind.textContent = 'Geometry';
+        inspectName.textContent = one ? one.name : `${geoPicks.size} geometry objects`;
+        for (const id of geoPicks) { const b = geoBox(id); if (b) centres.push(b.getCenter(new Vector3()).toArray()); }
+      } else {
+        inspectKind.textContent = 'Map data';
+        inspectName.textContent = `${dataPicks.size} map items`;
+        for (const item of dataPicks.values()) centres.push([...item.at]);
+      }
+      const c = centres.length ? [0, 1, 2].map((k) => centres.reduce((t, p) => t + p[k]!, 0) / centres.length) : null;
+      fx.value = c ? String(Math.round(c[0]!)) : ''; fy.value = c ? String(Math.round(c[1]!)) : ''; fz.value = c ? String(Math.round(c[2]!)) : '';
       return;
     }
     fields.classList.toggle('is-off', !s);
-    if (!s) { inspectName.textContent = 'Nothing selected'; for (const f of [fx, fy, fz, fyaw]) f.value = ''; return; }
+    if (!s) { inspectName.textContent = ''; fields.dataset['empty'] = '1'; for (const f of [fx, fy, fz, fyaw]) f.value = ''; return; }   // nothing selected: nothing shown (2026-12-04)
     // Local to its parent (the owner, 2026-11-10: "in the inspector show the local transform"), as engines show it.
     const parent = parentOf.get(s);
     inspectName.textContent = parent ? `${nameOf(s)} \u00b7 in ${placedLabel(parent)}` : nameOf(s);
@@ -7560,16 +8521,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * only (a group's centre is not a value of its own); none under the lobby's lock.
    */
   const RESET_EPSILON = 1e-6;
-  /**
-   * A locked selection (the owner, 2026-11-11: locked ones "selectable, but not deletable or editable"): one locked
-   * placement, or a group of nothing but locked ones -- inspected, its transform fields greyed, its resets hidden (its
-   * Properties' own editors are greyed by `inspectorEditors`).
-   */
-  const lockedSelection = (): boolean => (selected ? lockedOf(selected) : isGroup() && picks.size > 0 && basePicks.size === 0 && picks.items.every(lockedOf));
   const showResets = (): void => {
     const s = isGroup() || baseSelected ? null : selected;
     const entity = inspectedEntity();
-    const open = !editsLocked() && !lockedSelection();
+    const open = !editsLocked();
     const away = (v: number, d: number): boolean => Math.abs(v - d) > RESET_EPSILON;
     const turned = (a: number): boolean => away(Math.cos(a), 1);   // a whole turn is home
     const local = s ? (() => { const pos = new Vector3(), q = new Quaternion(), sc = new Vector3(); localMatrixOf(s).decompose(pos, q, sc); return { pos, q }; })() : null;
@@ -7586,16 +8541,64 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * transform -- a map data item's as the map gives it, a map prop's placement, a placement's editor data (each
    * `forge*` field it carries, a hostage's, a zone's and a bomb site's too); a group or nothing, none.
    */
+  /**
+   * Every property of a placement (the Forge's owner (crispy, OT.R112), 2026-11-25: "expose all the properties for each object", every kind from a
+   * spawn to a view): its saved record in the layout (`Layout`'s list of its kind, at its place in it: `placementIds`),
+   * so each kind shows the whole of what it keeps. Null for none (a bomb marker's record is the objectives' own).
+   */
+  const LAYOUT_LIST_OF: Record<string, string> = {
+    piece: 'pieces', spawn: 'spawns', respawn: 'respawns', flare: 'flares', npc: 'npcs', hostage: 'hostages', xzone: 'extractionZones',
+    turret: 'turrets', door: 'doors', gate: 'gates', barrier: 'barriers', switch: 'switches', point: 'tacPoints', object: 'objects',
+    view: 'scenicViews', trigger: 'triggers',
+  };
+  const layoutRecordOf = (r: Object3D): Record<string, unknown> | null => {
+    const ref = [...placementIds()].find(([, o]) => o === r)?.[0];
+    const l = ref ? layoutNow(false) : null;
+    if (!ref || !l) return null;
+    const one = /^([a-z]+):(\d+)$/.exec(ref);
+    if (one) {
+      const list = (l as unknown as Record<string, unknown>)[LAYOUT_LIST_OF[one[1]!] ?? ''];
+      const rec = Array.isArray(list) ? list[Number(one[2])] : undefined;
+      return rec && typeof rec === 'object' ? rec as Record<string, unknown> : null;
+    }
+    const bomb = /^bomb:(start|seal|terrorist):(\d+)$/.exec(ref);
+    const b = bomb ? l.objectives?.bomb : undefined;
+    if (!bomb || !b) return null;
+    if (bomb[1] === 'start') return { ...(b.start ? { start: b.start } : {}) };
+    const site = b.sites.filter((x) => x.team === (bomb[1] === 'seal' ? 0 : 1))[Number(bomb[2])];
+    return site ? { ...site } as unknown as Record<string, unknown> : null;
+  };
+  /** A placement's fields no Properties row shows: drawn by the Transform and the lock, edited elsewhere, or the engine's. */
+  const PROPERTY_SKIP = new Set(['m', 'p', 'at', 'yaw', 'pitch', 'locked', 'lock', 'parent', 'hull', 'paths', 'owners', 'polys',
+    'script', 'steps', 'sequences', 'matrix',
+    // A prop's collision is its Collision switch's (`setPieceCollision`), not listed again.
+    'noCollision', 'collision',
+    // Placed as clutter is its Placed as row's (`setPieceClutter`).
+    'clutter']);
   const inspectorData = (): unknown => {
     if (isGroup()) return null;
-    if (baseSelected) return { model: baseSelected.model, key: baseSelected.key };
+    if (baseSelected) return { model: baseSelected.model, key: baseSelected.key, ...(isClutterKey(baseSelected.key) ? { kind: 'clutter' } : {}) };
     const s = selected;
     if (!s && mapDataSelected) return mapDataSelected.data ?? null;
+    // A geometry object picked in Object mode: what it is, read only.
+    if (!s && geoPicks.size === 1) {
+      const o = (geometry?.outlineObjects('geometry') ?? []).find((x) => x.id === [...geoPicks][0]);
+      return o ? { name: o.name, kind: o.kind === 'world' ? 'map section' : o.kind, id: o.id } : null;
+    }
     if (!s) return null;
     const own: Record<string, unknown> = {};
+    // A long list of numbers (a polygon's points, a matrix) is the engine's, not a property to read.
+    const engineList = (v: unknown): boolean => Array.isArray(v) && v.length > 4 && v.every((x) => typeof x === 'number');
     for (const [k, v] of Object.entries(s.userData)) {
       if (!k.startsWith('forge') || typeof v === 'function') continue;
-      own[k.slice(5, 6).toLowerCase() + k.slice(6)] = v;
+      const key = k.slice(5, 6).toLowerCase() + k.slice(6);
+      if (PROPERTY_SKIP.has(key) || engineList(v)) continue;
+      own[key] = v;
+    }
+    // Then every field of its saved record not shown already.
+    for (const [k, v] of Object.entries(layoutRecordOf(s) ?? {})) {
+      if (k in own || PROPERTY_SKIP.has(k) || v === undefined || engineList(v)) continue;
+      own[k] = v;
     }
     return own;
   };
@@ -7610,7 +8613,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * lists every multiplayer map on this disc; its doors or turrets are read when it is first chosen (`doorsOf`,
    * `turretsOf`: its archive loaded once) and listed by name with their model and swing, or weapon. Until read, none.
    */
-  const copyLists = { door: new Map<string, (readonly [string, string])[]>(), turret: new Map<string, (readonly [string, string])[]>(), hostage: new Map<string, (readonly [string, string])[]>(), ladder: new Map<string, (readonly [string, string])[]>(), flare: new Map<string, (readonly [string, string])[]>(), gate: new Map<string, (readonly [string, string])[]>(), barrier: new Map<string, (readonly [string, string])[]>(), sound: new Map<string, (readonly [string, string])[]>(), effect: new Map<string, (readonly [string, string])[]>(), ambient: new Map<string, (readonly [string, string])[]>() };
+  const copyLists = { door: new Map<string, (readonly [string, string])[]>(), turret: new Map<string, (readonly [string, string])[]>(), hostage: new Map<string, (readonly [string, string])[]>(), ladder: new Map<string, (readonly [string, string])[]>(), flare: new Map<string, (readonly [string, string])[]>(), gate: new Map<string, (readonly [string, string])[]>(), barrier: new Map<string, (readonly [string, string])[]>(), sound: new Map<string, (readonly [string, string])[]>(), effect: new Map<string, (readonly [string, string])[]>(), ambient: new Map<string, (readonly [string, string])[]>(), sky: new Map<string, (readonly [string, string])[]>() };
   const copyList = (kind: CopyKind, stem: string): (readonly [string, string])[] | null => {
     // A sound or an effect: every one the map has (`scriptNamesOf`), not the census's few its programs name.
     if (kind === 'sound' || kind === 'effect') {
@@ -7659,7 +8662,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const askCensus = (): void => {
     if (censusAsked) return;
     censusAsked = true;
-    const none: MapCopies = { door: [], turret: [], hostage: [], ladder: [], gate: [], barrier: [], flare: [], sound: [], effect: [], ambient: [] };
+    const none: MapCopies = { door: [], turret: [], hostage: [], ladder: [], gate: [], barrier: [], flare: [], sound: [], effect: [], ambient: [], sky: [] };
     for (const [stem] of copyMaps()) {
       if (absent.has(stem)) { censusKnown.set(stem, none); continue; }
       void archives.census(stem).then(async (c) => {
@@ -7669,6 +8672,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         ownPropCounts.set(stem, (props ?? []).filter((x) => !x.shared).length);
         if (props) mapPropLists.set(stem, props);
         refreshInspector();
+        rigEditor.draw();                                      // the Sky choice greys a map once it is read with no dome
         drawPaletteCounts();
         if (paletteSel.value === PALETTE_ALL && objectTab !== 'props') drawAssets();   // All's object tabs fill as maps are read
       });
@@ -7679,7 +8683,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * sound/effects in my switch"; `./archives` `scriptNames`: its banks' sounds and its programs' streams, every effect
    * of its two sets) -- the maps read one after another in the background once a sound or effect step is shown.
    */
-  const scriptNameLists = new Map<string, { sounds: string[]; effects: string[] }>();
+  const scriptNameLists = new Map<string, { sounds: string[]; effects: string[]; soundBanks?: Record<string, SoundBankKind> }>();
   let scriptNamesAsked = false;
   const scriptNamesOf = (stem: string): { sounds: string[]; effects: string[] } | null => {
     const got = scriptNameLists.get(stem);
@@ -7765,7 +8769,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (!script) return c ? censusOfCopies(c) : null;
       // A sound's or an effect's count: the map's whole list once read (`scriptNamesOf`), "counting..." till then.
       const n = scriptNamesOf(stem);
-      return n ? { ...(c ? censusOfCopies(c) : { door: 0, turret: 0, hostage: 0, ladder: 0, gate: 0, barrier: 0, flare: 0, ambient: 0 }), sound: ownScriptNames(n, 'sound').length, effect: ownScriptNames(n, 'effect').length } : null;
+      return n ? { ...(c ? censusOfCopies(c) : { door: 0, turret: 0, hostage: 0, ladder: 0, gate: 0, barrier: 0, flare: 0, ambient: 0, sky: 0 }), sound: ownScriptNames(n, 'sound').length, effect: ownScriptNames(n, 'effect').length } : null;
     };
     // A current map the list lacks shown first; none (a Custom one's: '' or a `*` choice) adds no row.
     const listed = !current || current.startsWith('*') || maps.some(([m]) => m === current);
@@ -7859,7 +8863,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     mp_max_rounds: { label: 'Rounds in the match (mp_max_rounds)', group: 'Clock and rounds' },
     mp_score00: { label: 'SEAL round wins (mp_score00)', group: 'Score and result' },
     mp_score08: { label: 'Terrorist round wins (mp_score08)', group: 'Score and result' },
-    mp_winner: { label: 'Round winner (mp_winner)', group: 'Score and result', states: [[0, 'SEALs'], [8, 'Terrorists'], [99, 'Draw']] },
+    mp_winner: { label: 'Round winner (mp_winner)', group: 'Score and result', states: [[0, 'SEALs'], [8, 'Terrorists'], [99, 'Draw'], [64, 'None yet (a round begun)']] },
     mp_game_over: { label: 'Match over (mp_game_over)', group: 'Score and result', states: YES_NO },
     mp_game_type: { label: 'Game type (mp_game_type)', group: 'Settings', states: [[1, 'Breach'], [2, 'Demolition'], [3, 'Escort'], [4, 'Extraction'], [5, 'Suppression']] },
     mp_allow_respawn: { label: 'Respawn (mp_allow_respawn)', group: 'Settings', states: [[0, 'Off'], [1, 'On']] },
@@ -7929,7 +8933,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const modelOf = (r: Object3D): string => { const id = parseAssetId(String(r.userData['forgePiece'] ?? '')); return id ? id.model : 'piece'; };
     // In two headed sections (the Forge's owner (crispy, OT.R112), 2026-11-14): Your objects, then Map objects.
     const objectOptions: (readonly [string, string, boolean, string])[] = [
-      ...own.pieces.map((r, i) => [`piece:${i}`, `Your prop ${i + 1} \u00b7 ${modelOf(r)}`, false, OWN_OBJECTS_GROUP] as const),
+      ...own.pieces.map((r, i) => [`piece:${i}`, `Your prop ${i + 1} \u00b7 ${modelOf(r)}${isClutterPiece(r) ? ' \u00b7 clutter (no node)' : ''}`, isClutterPiece(r), OWN_OBJECTS_GROUP] as const),
       ...own.barriers.map((r, i) => [`barrier:${i}`, `Your damage trigger ${i + 1} \u00b7 ${accessLabel(r)}`, false, OWN_OBJECTS_GROUP] as const),
       ...own.gates.map((r, i) => [`gate:${i}`, `Your gate ${i + 1} \u00b7 ${accessLabel(r)}`, false, OWN_OBJECTS_GROUP] as const),
       ...own.objects.map((r, i) => [`object:${i}`, `Your ${objectLabel(r)}`, false, OWN_OBJECTS_GROUP] as const),
@@ -8312,13 +9316,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   /** A hit trigger's numbers (Any hit): health 0, a plank's rule (`FUN_00273a50`: any hit whose rating reaches its shield). */
   const HIT_TRIGGER_STATS = { health: 0, armor: 0, shield: 0 } as const;
-  /** `next` in `old`'s place among the placements (its place, turn, scale and lock kept): drawn, published and selected. */
+  /** `next` in `old`'s place among the placements (its place, turn and scale kept): drawn, published and selected. */
   const swapRoot = (old: Object3D, next: Object3D): void => {
     next.position.copy(old.position);
     next.quaternion.copy(old.quaternion);
     if (old.userData['forgePiece'] && next.userData['forgePiece']) next.scale.copy(old.scale);
     yawOnly(next);                                               // FC2 (ours; FC2-6): a marker swapped in keeps its yaw (`rotation.y`, which the writer saves)
-    if (old.userData['forgeLock']) next.userData['forgeLock'] = true;
+    if (old.userData['forgeNoCollision'] && next.userData['forgePiece']) next.userData['forgeNoCollision'] = true;   // its collision off kept
+    // Placed as clutter kept -- a disc prop's only (`Piece.clutter`: no pack piece is a record of CLUTTER.ZAR).
+    if (isClutterPiece(old) && next.userData['forgePiece'] && !next.userData['forgeContentKey'] && !next.userData['forgeContent']) next.userData['forgeClutter'] = true;
     const at = roots.indexOf(old);
     if (at >= 0) roots[at] = next; else roots.push(next);
     scene.remove(old);
@@ -8395,7 +9401,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const linkValue = typeof link === 'string' ? `map:${link}` : link && own.pieces.includes(link) ? `piece:${own.pieces.indexOf(link)}` : '';
     out.push({ label: 'Prop', kind: 'select', value: linkValue, disabled: off,
       options: [['', 'Not linked yet'] as const,
-        ...own.pieces.flatMap((x, i) => (others.includes(x) ? [] : [[`piece:${i}`, `Your prop ${i + 1} \u00b7 ${modelOfPiece(x)}`, false, OWN_OBJECTS_GROUP] as const])),
+        ...own.pieces.flatMap((x, i) => (others.includes(x) ? [] : [[`piece:${i}`, `Your prop ${i + 1} \u00b7 ${modelOfPiece(x)}${isClutterPiece(x) ? ' \u00b7 clutter (no node)' : ''}`, isClutterPiece(x), OWN_OBJECTS_GROUP] as const])),
         ...lib.objects.filter((o) => !others.includes(o.path) && !discTargets.some((d) => mapUnder(d, o.path) || mapUnder(o.path, d)))
           .map((o) => [`map:${o.path}`, o.label, false, MAP_OBJECTS_GROUP] as const)],
       title: "The prop it is on, left as it is: its collision takes the satchel or the hit, and its death hides it. It must be solid to be struck",
@@ -8444,7 +9450,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    */
   const assetDropPlan = (s: Object3D, asset: string): (() => void) | null => {
     const ref = selectionIds()[0];
-    if (!ref || editsLocked() || lockedOf(s)) return null;
+    if (!ref || editsLocked()) return null;
     const copy = (stem: string, name: string): void => {
       copyPending.set(ref, stem);
       refreshInspector();
@@ -8572,6 +9578,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   const openAssetPicker = (s: Object3D | null, tab: ObjectTab, source: string, anchor: HTMLElement, take?: (asset: string) => (() => void) | null): void => {
     closeAssetPicker();
+    // In the window its anchor is in: the page's, or a panel's popped out (`./shell/dockShell` `popOut`).
+    const pdoc = anchor.ownerDocument;
     const popup = el(doc, 'div', 'fx-asset-picker');
     popup.setAttribute('role', 'dialog');
     const word = OBJECT_TABS.find(([k]) => k === tab)?.[1] ?? 'Assets';
@@ -8591,12 +9599,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (ghostList) ghostList.scrollTop = scroll;
     assetsSurface.classList.add('is-picking');
     if (assetPickSize) { popup.style.width = `${assetPickSize.w}px`; popup.style.height = `${assetPickSize.h}px`; }
-    doc.body.append(popup);
+    pdoc.body.append(popup);
     // At the Inspector's left (the Forge's owner (crispy, OT.R112), 2026-11-13: "place it the left side of the inspector"), level with the row;
     // inside the window (its right where the Inspector is docked left).
     const r = anchor.getBoundingClientRect();
     const panel = (anchor.closest('.fx-inspector') ?? anchor).getBoundingClientRect();
-    const win = doc.defaultView;
+    const win = pdoc.defaultView;
     const vw = win?.innerWidth ?? 1280, vh = win?.innerHeight ?? 800;
     const w = popup.offsetWidth, h = popup.offsetHeight;
     if (anchor.closest('.fx-inspector')) {
@@ -8612,7 +9620,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     head.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
       e.preventDefault();
-      head.setPointerCapture(e.pointerId);
+      try { head.setPointerCapture(e.pointerId); } catch { return; /* the pointer is gone: no drag begins, as when the call threw (no release would come) */ }
       const sx = e.clientX - popup.offsetLeft, sy = e.clientY - popup.offsetTop;
       const move = (m: PointerEvent): void => {
         const vw2 = win?.innerWidth ?? 1280, vh2 = win?.innerHeight ?? 800;
@@ -8631,12 +9639,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (t && (popup.contains(t) || anchor.contains(t))) return;
       closeAssetPicker();
     };
-    doc.addEventListener('keydown', onKey, true);
-    doc.addEventListener('pointerdown', onDown, true);
+    pdoc.addEventListener('keydown', onKey, true);
+    pdoc.addEventListener('pointerdown', onDown, true);
     close.addEventListener('click', () => closeAssetPicker());
     assetPick = {
       s, popup, home, ghost, scroll, take: take ?? ((asset) => (s ? assetDropPlan(s, asset) : null)), tab: objectTab, source: paletteSel.value, query: search.value, filter, chars: showChars,
-      off: () => { doc.removeEventListener('keydown', onKey, true); doc.removeEventListener('pointerdown', onDown, true); },
+      off: () => { pdoc.removeEventListener('keydown', onKey, true); pdoc.removeEventListener('pointerdown', onDown, true); },
     };
     objectTab = tab; showChars = false; search.value = ''; filter = 'all';
     // Its Source the object's own map where the browser lists it (Custom, or a map not listed: as it is).
@@ -8671,7 +9679,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const source = String(editors.find((e) => e.label === 'Source')?.value ?? '');
     const word = OBJECT_TABS.find(([k]) => k === tab)?.[1] ?? 'asset';
     // The browse button on the object row (the Forge's owner (crispy, OT.R112), 2026-11-13: "not on the source row ... on the second row").
-    const browse = tab ? { icon: icon('panelAssets'), title: `Browse ${tabWords(word)}`, disabled: editsLocked() || lockedOf(s),
+    const browse = tab ? { icon: icon('panelAssets'), title: `Browse ${tabWords(word)}`, disabled: editsLocked(),
       open: (anchor: HTMLElement) => openAssetPicker(s, tab, source, anchor) } : undefined;
     return editors.map((e, i) => {
       if (e.kind !== 'select') return e;
@@ -8804,10 +9812,25 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       nativeRepeatRow(rows, baseMap.archive, program);
       return rows;
     }
+    // A map's own prop: its Collision shown as a placed prop's, greyed (the Forge's owner (OT.R112), 2026-12-01: "for
+    // read only props, still show the no collision toggle but have it disabled for now").
+    if (!s && baseSelected && !isGroup()) {
+      // Clutter (research 422 s3): it collides exactly when its model owns polygons -- the engine works that out at the
+      // load, and no instance has a node or a switch of its own -- so its collision is said, never a switch.
+      if (isClutterKey(baseSelected.key)) {
+        // Its model's instances own polygons in the map's hull (`@s2u/scene` `clutterCollision`: owners `clutter/<model>#<n>`).
+        const solid = !!baseMap?.ground?.owners.some((o) => o.count > 0 && o.path.startsWith(`${CLUTTER_PATH_ROOT}${baseSelected!.model}#`));
+        return [{ label: 'Collision', kind: 'select', value: 'model', disabled: true, covers: ['piece.collision'],
+          options: [['model', solid ? 'On: its model has collision' : 'None: its model has no collision'] as const],
+          title: "Clutter collides exactly when its model has collision polygons: the engine decides it from the model, for every instance, and nothing turns it off one by one", set: () => undefined }];
+      }
+      return [{ label: 'Collision', kind: 'check', value: true, covers: ['piece.collision'], disabled: true,
+        title: "The map's own prop: its collision cannot be turned off yet (a prop of yours can: its Collision switch)", set: () => undefined }];
+    }
     if (!s) return [];
     const ref = selectionIds()[0];
     if (!ref) return [];
-    const off = editsLocked() || lockedOf(s);
+    const off = editsLocked();
     const set = (field: string) => (value: string | number | boolean): void => { void entityEdit('placement.set', { ref, field, value }); };
     const out: InspectorEditor[] = [];
     const zone = s.userData['forgeZone'] as { w: number; d: number; name: string } | undefined;
@@ -8893,6 +9916,33 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         options: pending ? [['', 'Loading\u2026']] : models ? (models.some(([m]) => m === propAsset.model) ? models : [...models, [propAsset.model, propAsset.model] as const]) : [[propAsset.model, 'Loading\u2026']],
         title: "The disc prop it is: its model and its collision",
         set: (v) => { void setModel(`${propAsset.archive}:${String(v)}`); } });
+      // Collision (the Forge's owner (OT.R112), 2026-12-01: "make props have no collision ... only if this is native
+      // to the engine"): off, the prop placed with no collision polygons (`Piece.collision`), as the disc's drawn-only
+      // geometry is: drawn, never walked on, shot or met by the camera.
+      // Placed as (the Forge's owner (OT.R112), 2026-12-01; research 422 section 3): a prop, a node of the scene graph, or clutter, an
+      // instance of its model in the grid's cells (`Piece.clutter`), as the disc places its trees, rocks and ground cover.
+      const clutterNow = isClutterPiece(s);
+      const packOrBlock = !!s.userData['forgeContent'] || !!s.userData['forgeContentKey'] || s.userData['forgePiece'] === FORGE_BLOCK;
+      out.push({ label: 'Placed as', kind: 'select', value: clutterNow ? 'clutter' : 'prop', covers: ['piece.clutter'], disabled: off || packOrBlock,
+        options: [['prop', 'Prop (a node)'], ['clutter', 'Clutter (an instance)']] as const,
+        title: packOrBlock ? 'Only a disc prop can be placed as clutter'
+          : 'Prop: a node of its own, which scripts, switches and triggers can reach, hide or link. Clutter: an instance of its model with no node, as the disc places its trees, rocks and ground cover: always drawn, colliding exactly when its model has collision, scaled evenly, and out of reach of scripts',
+        set: (v) => setPieceClutter(s, ref, v === 'clutter') });
+      if (clutterNow) {
+        // Its collision is its model's (`FUN_002d7b00`): said, never a switch, as the map's own clutter's.
+        const asset = String(s.userData['forgePiece'] ?? '');
+        const id = parseAssetId(asset);
+        const proto = clutterProtos.get(asset);
+        if (proto === undefined) void clutterProtoOf(asset).then(() => refreshInspector());
+        const solid = !!proto && proto.owners.some((o) => o.polys.length > 0);
+        out.push({ label: 'Collision', kind: 'select', value: 'model', disabled: true, covers: ['piece.collision'],
+          options: [['model', proto === undefined ? 'Reading\u2026' : solid ? 'On: its model has collision' : 'None: its model has no collision'] as const],
+          title: `Clutter collides exactly when its model${id ? ` (${id.model})` : ''} has collision polygons: the engine decides it from the model, and nothing turns it off one by one`, set: () => undefined });
+      } else {
+        out.push({ label: 'Collision', kind: 'check', value: s.userData['forgeNoCollision'] !== true, covers: ['piece.collision'], disabled: off,
+          title: 'On: players, shots, grenades and the camera collide with it. Off: it is still drawn, but placed with no collision polygons, so nothing collides with it (as the disc\u2019s drawn-only geometry)',
+          set: (v) => setPieceCollision(s, ref, v === true) });
+      }
     }
     if (s.userData['forgeSwitch']) {
       // Its look and its record's own fields (the owner, 2026-11-08): each its action's own until set.
@@ -8911,7 +9961,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
             r.position.copy(s.position);
             r.quaternion.copy(s.quaternion);
             yawOnly(r);                                          // FC2 (ours; FC2-6): the rebuilt switch keeps its yaw (`rotation.y`, which the writer saves)
-            if (s.userData['forgeLock']) r.userData['forgeLock'] = true;
             const at = roots.indexOf(s);
             if (at >= 0) roots[at] = r; else roots.push(r);
             scene.remove(s);
@@ -9029,7 +10078,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       };
       num('Reach', 'range', ownRec?.range, 'How near along the ground the player stands to use it, world units');
       num('Height reach', 'elevation', ownRec?.elevation, 'How near in height (-1: no height test)');
-      num('Points', 'points', ownRec?.points, 'Points for the player who uses it, once a round');
+      // LATER 1038's review F1 (the main controller's ruling): the clamp kept, and said here -- r0004 awards exactly 2 as 1.
+      num('Points', 'points', ownRec?.points, 'Points for the player who uses it, once a round (an action worth exactly 2 scores 1, as in the original)');
       // Its steps last (the Forge's owner (crispy, OT.R112), 2026-11-13: "move the reach, height reach, points ... above the steps").
       if (ownScript) scriptEditors(s, ref, ownScript, off, out);
     }
@@ -9131,7 +10181,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const point = s.userData['forgePoint'] as { name: string; kind: number } | undefined;
     if (point) {
       out.push({ label: 'Name', kind: 'text', value: point.name, covers: ['point.name'], disabled: off, title: 'Its first letter (C..Z) is its compass badge', set: set('name') });
-      out.push({ label: 'Kind', kind: 'number', value: point.kind, covers: ['point.kind'], disabled: off, title: '0-31; 1 a nav point the compass marks', set: set('kind') });
+      // The kinds by what carries them on the disc (research 75 s5.1, all 206 named points): 0 every spectator and
+      // StartBomb, 1 every NATO letter (the compass's nav mark: `../hudState` `setNavPoints`), 2 the hostage and player
+      // starts. Only 1 is read in a match; 0 and 2 are named by their disc use, their reader in the original untraced.
+      // A kind outside these (3-31, a layout's own) is kept, shown by its number.
+      const kinds: [string, string][] = [['0', '0 · Spectator / Bomb Start'], ['1', '1 · Nav Point (Compass)'], ['2', '2 · Start Point']];
+      if (!kinds.some(([k]) => Number(k) === point.kind)) kinds.push([String(point.kind), `${point.kind} · Unknown`]);
+      out.push({ label: 'Kind', kind: 'select', value: String(point.kind), options: kinds, covers: ['point.kind'], disabled: off,
+        title: 'Only Nav Point (1) does anything in a match: the compass marks it by its name’s first letter. The others are the kinds the disc’s spectator, bomb and start points carry',
+        set: (v) => set('kind')(Number(v)) });
     }
     const view = s.userData['forgeView'] as { name: string; yaw: number; pitch: number } | undefined;
     if (view) {
@@ -9153,7 +10211,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       out.push({ label: 'Range', kind: 'number', value: file?.range ?? BOMB_SITE_REACH, covers: ['bombFile.range'], disabled: off, title: 'How near a planter must stand', set: set('range'), preview: reach('range') });
       out.push({ label: 'Elevation', kind: 'number', value: file?.elevation ?? BOMB_SITE_REACH, covers: ['bombFile.elevation'], disabled: off, title: 'How far above or below', set: set('elevation'), preview: reach('elevation') });
     }
-    // No Parent or Locked rows (the owner, 2026-11-11): the Outliner's drag sets the parent, the head's lock icon the lock.
+    // No Parent row (the owner, 2026-11-11): the Outliner's drag sets the parent.
     return out;
   };
   /** Whether the one map data object selected moves (`./mapDataMove`: a data object, not the scene's own; no lobby hold). */
@@ -9216,12 +10274,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   }
   const refreshInspector = (): void => {
     refreshInspectorFields();
-    if (lockedSelection()) for (const f of [fx, fy, fz, fyaw, ...stubFields]) f.disabled = true;
-    else for (const f of [fx, fy, fz]) f.disabled = false;
-    fields.classList.toggle('is-locked', lockedSelection());
+    drawGeoInspector();                                        // which of the two Inspectors the selection is (2026-12-04)
+    for (const f of [fx, fy, fz]) f.disabled = false;
     showResets();
-    // The record's lock and parent are the head's lock icon and the Outliner's tree: not listed again under Properties.
-    const rows = dataRows(inspectorData()).filter(([k]) => k !== 'lock' && k !== 'parent' && !k.startsWith('parent.'));
+    // The record's parent is the Outliner's tree, and a lock an old file carries is not the editor's any more: neither listed under Properties.
+    // A prop's Piece and Asset readouts neither (the Forge's owner (OT.R112), 2026-12-02: "remove the piece and asset rows in the prop ... we
+    // dont need it"): its Source and Prop rows name it already.
+    const propPicked = !!selected?.userData['forgePiece'];
+    const rows = dataRows(inspectorData()).filter(([k]) => k !== 'lock' && k !== 'parent' && !k.startsWith('parent.') && !/^(hull|paths)(\.|$)/.test(k)
+      && !(propPicked && (k === 'piece' || k === 'asset')));
     showInspectorData(inspectorDom, rows, withAssetDrop(inspectorEditors()));
     drawScriptGraph();
   };
@@ -9308,13 +10369,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (scriptSeq !== null && !got.sc.sequences?.[scriptSeq]) scriptSeq = null;
     const list = scriptSeq === null ? got.sc.steps : got.sc.sequences![scriptSeq]!.steps;
     if (scriptFocus && (scriptFocus.ref !== ref || (scriptFocus.seq ?? null) !== scriptSeq || scriptFocus.k >= list.length)) scriptFocus = null;
-    const locked = editsLocked() || (got.s !== mapScriptOwner && lockedOf(got.s));
+    const locked = editsLocked();
     scriptGraph.setSequences({ names: (got.sc.sequences ?? []).map((q) => q.name), at: scriptSeq, locked }, sequenceHooks(got, ref));
     const steps: GraphStep[] = list.map((st) => ({ do: st.do, detail: stepDetail(st) }));
     const seqName = scriptSeq === null ? null : got.sc.sequences![scriptSeq]!.name;
     scriptGraph.draw({
       owner: got.s === mapScriptOwner ? 'Map' : placedLabel(got.s), event: seqName === null ? got.event : `Sequence \u201c${seqName}\u201d \u00b7 runs when a Call sequence command calls it`, steps, selected: scriptFocus?.k ?? null,
-      locked: editsLocked() || (got.s !== mapScriptOwner && lockedOf(got.s)), addKinds: ADD_KINDS,
+      locked: editsLocked(), addKinds: ADD_KINDS,
     }, scriptGraphHooks(got), '');
   };
   /** The node view's changes, each one the Inspector's own row's (`scriptEditors`), so both views edit the one script. */
@@ -9529,7 +10590,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const rowsOf = (insertAt?: number, withOtherwise = false): InspectorEditor[] => {
       if (!got) return [];
       const tmp: InspectorEditor[] = [];
-      scriptEditors(got.s, ref, got.sc, editsLocked() || (got.s !== mapScriptOwner && lockedOf(got.s)), tmp,
+      scriptEditors(got.s, ref, got.sc, editsLocked(), tmp,
         { ...got.opts, ...(insertAt !== undefined ? { insertAt } : {}), ...(withOtherwise ? { withOtherwise } : {}), ...(scriptSeq !== null ? { seq: scriptSeq } : {}) });
       return tmp;
     };
@@ -9556,8 +10617,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * easily"): the map script in the Script editor, with its count of steps.
    */
   {
-    const row = el(doc, 'div', 'fx-map-script-row');
-    const label = el(doc, 'span', 'fx-dim', 'Program');
     const open = el(doc, 'button', 'fx-tool fx-map-script-open');
     open.type = 'button';
     open.title = "The map's own program, in the Program editor: run from the round's start, reacting to the game's own valves (the bomb ...) and yours";
@@ -9566,9 +10625,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     open.innerHTML = icon('nodes');
     open.append(words, count);
     open.addEventListener('click', () => { showScriptView('map'); shellUi.reveal('script'); });
-    row.append(label, open);
-    const heading = settingsDom.body.querySelector('h3');
-    if (heading) heading.after(row); else settingsDom.body.prepend(row);
+    // The Map sub-section's first row (`./panels/propGrid`), as every other setting.
+    const row = propRow(doc, 'Program', open);
+    settingsDom.mapTable.prepend(row);
     // Its count kept with the script: each redraw of the graph (every edit's) says it again.
     mapScriptCount = (): void => { const n = mapScriptNow().steps.length; count.textContent = n ? `${n} command${n === 1 ? '' : 's'}` : 'empty'; };
   }
@@ -9925,7 +10984,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   /**
    * The selected folders deleted with everything under them (the Forge's owner (crispy, OT.R112), 2026-11-12: "It should delete the folder and all
-   * the children objects"), and any other placement picked with them -- one edit. A locked placement in them refuses it.
+   * the children objects"), and any other placement picked with them -- one edit.
    */
   const deleteFolders = (): void => {
     const gone = new Set<Object3D>();
@@ -9933,11 +10992,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     for (const r of picks.items) gone.add(r);
     const placements = roots.filter((r) => gone.has(r));
     const emptied = folders.filter((f) => gone.has(f));
-    const locked = placements.filter(lockedOf);
-    if (locked.length) {
-      notifier.refused(locked.length === 1 ? `${placedLabel(locked[0]!)} is locked: unlock it to delete the folder` : `${locked.length} locked in the folder: unlock them to delete it`);
-      return;
-    }
     if (placements.length && refuseEdit()) return;
     const byObject = new Map([...placementIds()].map(([id, r]) => [r, id]));
     const refs = placements.flatMap((r) => { const id = byObject.get(r); return id ? [id] : []; });
@@ -10039,26 +11093,16 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (r.userData['forgeSwitch'] && r.userData['forgePiece'] === undefined) return switchPropLabel(r);
     return bomb ? bombLabel(bomb) : npc ? `NPC · ${npc.side === 'seal' ? 'SEAL' : 'Terrorist'} ${npc.type + 1}` : team ? `Spawn ${team}` : (parseAssetId(nameOf(r))?.model ?? nameOf(r));
   };
-  /** Lock a placement, or unlock it (the outliner's Lock button; FUI-3: the menu's Square on its row). */
-  const lockToggle = (r: Object3D): void => {
-    const locked = lockedOf(r);
-    personEdit(locked ? 'piece.unlock' : 'piece.lock', {}, () => {
-      if (locked) { delete r.userData['forgeLock']; lockHeld = lockHeld.filter((h) => h !== r); }
-      else { r.userData['forgeLock'] = true; picks.remove(r); }
-      showSelection();
-      edit();
-    });
-  };
   /** A map prop hidden in this layout shown again (the outliner's hidden row; FUI-3: the menu's Cross or Triangle on it). */
   const showHiddenProp = (k: string): void => {
-    personEdit('piece.restore', { keys: [k] }, () => { hiddenKeys.delete(k); drawHidden(); edit(); say(`${k.split('@')[0]} shown again`); });
+    personEdit('piece.restore', { keys: [k] }, () => { hiddenKeys.delete(k); drawHidden(); edit(); say(`${k.split('@')[0]} made visible in the game (saved with the map)`); });
   };
-  /** FCW-32 step 4 (FUI.R23 D4): the rules entities as the Outliner lists them -- the planner's reference, words, kind, lock, place. */
-  const rulesEntityRefs = (): { ref: string; label: string; kind: RulesEntityKind; locked: boolean; at: [number, number, number]; yaw: number | null }[] => [
-    ...(layoutEntities.zones ?? []).map((z) => ({ ref: `zone:${z.id}`, label: `Zone · ${z.id}`, kind: 'zone' as const, locked: z.locked === true, at: z.at,
+  /** FCW-32 step 4 (FUI.R23 D4): the rules entities as the Outliner lists them -- the planner's reference, words, kind, place. */
+  const rulesEntityRefs = (): { ref: string; label: string; kind: RulesEntityKind; at: [number, number, number]; yaw: number | null }[] => [
+    ...(layoutEntities.zones ?? []).map((z) => ({ ref: `zone:${z.id}`, label: `Zone · ${z.id}`, kind: 'zone' as const, at: z.at,
       yaw: z.shape === 'box' ? z.yaw : null })),
-    ...(layoutEntities.markers ?? []).map((m) => ({ ref: `marker:${m.id}`, label: `Marker · ${m.id}`, kind: 'marker' as const, locked: m.locked === true, at: m.at, yaw: m.yaw })),
-    ...(layoutEntities.spawners ?? []).map((s) => ({ ref: `spawner:${s.id}`, label: `Spawner · ${s.id}`, kind: 'spawner' as const, locked: s.locked === true, at: s.at, yaw: s.yaw })),
+    ...(layoutEntities.markers ?? []).map((m) => ({ ref: `marker:${m.id}`, label: `Marker · ${m.id}`, kind: 'marker' as const, at: m.at, yaw: m.yaw })),
+    ...(layoutEntities.spawners ?? []).map((s) => ({ ref: `spawner:${s.id}`, label: `Spawner · ${s.id}`, kind: 'spawner' as const, at: s.at, yaw: s.yaw })),
   ];
   const entityAt = (ref: string): [number, number, number] | null => rulesEntityRefs().find((e) => e.ref === ref)?.at ?? null;
   /** FCW-32 step 4 (D4): one of the planner's edits on a rules entity by its reference, through the person's facade; a refusal said. */
@@ -10081,21 +11125,28 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const outlinerExpanded: Record<OutlinerBranch, boolean> = { mapProps: true, rules: true, missing: true, hidden: true };
   let mapRangeAnchor: string | null = null;
   let userRangeAnchor: Object3D | null = null;
-  const mapPropPlacements = (): { placement: Placement; model: string }[] => {
+  /**
+   * The map's own placements, each with whether it is clutter (2026-12-01; research 422 section 3): an instance of
+   * `CLUTTER.ZAR` -- the library's master model and a matrix, filed in the grid's cells, no scene node of its own (its
+   * path `clutter/<model>#<record>`, `@s2u/scene` `CLUTTER_PATH_ROOT`) -- not a prop, a node of the scene graph.
+   */
+  const mapPropPlacements = (): { placement: Placement; model: string; clutter: boolean }[] => {
     if (!baseMap) return [];
     const seen = new Set<string>();
-    const result: { placement: Placement; model: string }[] = [];
+    const result: { placement: Placement; model: string; clutter: boolean }[] = [];
     for (const prop of baseMap.props) {
       if (prop.facade !== 0) continue;
       for (let index = 0; index < prop.matrices.length / 16; index++) {
         const placement = placementOf(baseMap, prop.modelName, prop.matrices.subarray(index * 16, index * 16 + 16));
         if (!placement || seen.has(placement.key)) continue;
         seen.add(placement.key);
-        result.push({ placement, model: prop.modelName });
+        result.push({ placement, model: prop.modelName, clutter: prop.paths?.[index]?.startsWith(CLUTTER_PATH_ROOT) ?? false });
       }
     }
     return result;
   };
+  /** Whether a map placement's key is a clutter instance's (`mapPropPlacements`). */
+  const isClutterKey = (key: string): boolean => mapPropPlacements().some((p) => p.clutter && p.placement.key === key);
   const outlinerItemCount = (): number => {
     const placements = mapPropPlacements();
     const keys = new Set(placements.map(({ placement }) => placement.key));
@@ -10154,10 +11205,182 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * pieces or the hidden map props; a search shows its matches flat.
    */
   /**
-   * Whether the Outliner's rows carry their eye (the editor's hiding, `editorHidden`): put away for now (the owner,
-   * 2026-11-11: "hide the hide button"); the hiding itself kept for its return.
+   * The Outliner's eye (the Forge's owner (crispy, OT.R112), 2026-11-24: "toggle visibility objects in the outliner ... persistent across saves",
+   * on the engine's own state): a node's `m_active` at the map's load, saved with the layout -- a placed piece's
+   * (`Piece.active`), a map prop's (`Layout.hidden`), a geometry object's (`GeoObject.hidden`). Only on the rows of
+   * scene nodes: a spawn, a hostage, a zone has no node flag, so no eye (the quick hide, H, still hides them for now).
    */
-  const OUTLINER_EYE_SHOWN = false;
+  const OUTLINER_EYE_SHOWN = true;
+  /** The Inspector head's eye: off (the Forge's owner (OT.R112), 2026-12-02); `drawVisButton` keeps it wired, so true brings it back. */
+  const INSPECTOR_EYE_SHOWN = false;
+  /** An eye button: open while shown, shut while the node is off; `act` turns it. */
+  const eyeButton = (off: boolean, label: string, act: () => void): HTMLButtonElement => {
+    const eye = el(doc, 'button', 'fx-eye', '');
+    eye.type = 'button';
+    eye.innerHTML = icon(off ? 'eyeOff' : 'eye');
+    // Its words are visible / invisible in the game (the Forge's owner (crispy, OT.R112), 2026-11-24: "don't mention the word hide/unhide ... I
+    // want these to be distinct concepts"): hide and unhide are the quick hide's, the editor's view alone.
+    eye.title = off ? 'Invisible in the game: it starts switched off when the map loads, so the match neither draws it nor collides with it. Saved with the map. Click to make it visible.'
+      : 'Visible in the game. Click to make it invisible: it starts switched off when the map loads, so the match neither draws it nor collides with it. Saved with the map.';
+    eye.setAttribute('aria-label', off ? `Make ${label} visible` : `Make ${label} invisible`);
+    eye.setAttribute('aria-pressed', String(off));
+    eye.classList.toggle('is-off', off);
+    eye.addEventListener('click', (e) => { e.stopPropagation(); act(); });
+    eye.addEventListener('dblclick', (e) => e.stopPropagation());
+    return eye;
+  };
+  /**
+   * The Inspector's eye (the Forge's owner (crispy, OT.R112), 2026-11-24: "add the hide toggle in the inspector, similar to the lock icon"): the
+   * selection's nodes off or on at the map's load, as the Outliner's eye -- its placed pieces (`Piece.active`), its map
+   * props (`Layout.hidden`), its geometry objects (`GeoObject.hidden`). Shut and red while every one of them is off; a
+   * click shows them, else hides them all. Absent while nothing selected has a node of its own (a spawn, a zone).
+   */
+  const visTargets = (): { pieces: Object3D[]; props: string[]; geo: string[] } => ({
+    pieces: picks.items.filter((r) => !!r.userData['forgePiece']),
+    props: basePicks.items.map((b) => b.key),
+    geo: geometry && !geometry.isActive() ? [...geoPicks] : geometry?.selectedObjectIds() ?? [],
+  });
+  const visAllOff = (t: ReturnType<typeof visTargets>): boolean => {
+    const geoRows = t.geo.length ? new Map((geometry?.outlineObjects('geometry') ?? []).map((o) => [o.id, o])) : null;
+    return t.pieces.every(inactiveOf) && t.props.every((k) => hiddenKeys.has(k)) && t.geo.every((id) => !!geoRows?.get(id)?.hidden);
+  };
+  function drawVisButton(): void {                             // a declaration: `showSelection` may run before this line
+    const t = visTargets();
+    const any = t.pieces.length + t.props.length + t.geo.length > 0;
+    // No eye in the Inspector's head (the Forge's owner (OT.R112), 2026-12-02: "remove the eye icon here"): the Outliner's eyes turn them.
+    visBtn.hidden = !INSPECTOR_EYE_SHOWN || !OUTLINER_EYE_SHOWN || !any;
+    if (visBtn.hidden) return;
+    const off = visAllOff(t);
+    visBtn.disabled = editsLocked();
+    visBtn.innerHTML = icon(off ? 'eyeOff' : 'eye');
+    visBtn.classList.toggle('is-off', off);
+    visBtn.setAttribute('aria-label', off ? 'Make visible' : 'Make invisible');
+    visBtn.setAttribute('aria-pressed', String(off));
+    visBtn.title = off ? 'Invisible in the game: it starts switched off when the map loads, so the match neither draws it nor collides with it. Saved with the map. Click to make it visible.'
+      : 'Visible in the game. Click to make it invisible: it starts switched off when the map loads, so the match neither draws it nor collides with it. Saved with the map.';
+  }
+  visBtn.addEventListener('click', () => {
+    const t = visTargets();
+    const show = visAllOff(t);
+    if (t.pieces.length) setPiecesActive(t.pieces, show);
+    if (t.props.length && !show) hideMapProps(t.props);
+    if (t.geo.length && geometry && !refuseEdit() && geometry.setObjectsHidden(t.geo, !show)) { showSelection(); drawOutliner(); }
+    drawVisButton();
+  });
+  /** Whether a placed prop is placed as clutter (`Piece.clutter`: a `CLUTTER.ZAR` instance of its model, no node). */
+  const isClutterPiece = (r: Object3D): boolean => r.userData['forgeClutter'] === true;
+  /**
+   * A placed piece's name in the hull and on its drawn placements: `forge/piece_<n>` for a node; for a clutter piece its
+   * instance's root, `clutter/<model>#piece_<n>` (`./ground` `clutterPieceOwner`), as the map's own records are named.
+   */
+  const pieceOwnerOf = (r: Object3D, n: number): string => (isClutterPiece(r)
+    ? clutterPieceOwner(parseAssetId(String(r.userData['forgePiece'] ?? ''))?.model ?? 'piece', n) : `forge/piece_${n}`);
+  /**
+   * Each disc prop's clutter walk (`../loadMap` `LoadedMap.clutterPrototypes`: `@s2u/scene` `clutterPrototype` over its
+   * library's hull models), read once; null when its model owns no polygons (or its library is not on this disc).
+   */
+  const clutterProtos = new Map<string, ClutterPrototype | null>();
+  const clutterProtoOf = async (asset: string): Promise<ClutterPrototype | null> => {
+    if (!clutterProtos.has(asset)) {
+      const id = parseAssetId(asset);
+      const map = id && !absent.has(id.archive) ? await archives.load(id.archive).catch(() => null) : null;
+      clutterProtos.set(asset, id ? map?.clutterPrototypes?.[id.model] ?? null : null);
+    }
+    return clutterProtos.get(asset) ?? null;
+  };
+  /** A clutter prop's polygons in its model space (`ClutterPrototype`'s owners'), for the Check sheet. */
+  const clutterPolysOf = (proto: ClutterPrototype | null): WorldPoly[] => proto?.owners.flatMap((o) => o.polys) ?? [];
+  /**
+   * Why a placed prop cannot be placed as clutter, or null (`Piece.clutter`): a pack piece or a block is no disc
+   * prototype; a record holds one scale; and no switch, trigger or script may name what has no node.
+   */
+  const clutterRefusal = (r: Object3D): string | null => {
+    if (r.userData['forgeContent'] || r.userData['forgeContentKey'] || r.userData['forgePiece'] === FORGE_BLOCK || !parseAssetId(String(r.userData['forgePiece'] ?? ''))) {
+      return 'Only a disc prop can be placed as clutter: clutter is an instance of a model the disc holds';
+    }
+    r.updateMatrix();
+    if (!evenlyScaled(Array.from(r.matrix.elements))) return 'Clutter has one scale on every axis (its record holds one): scale it evenly first';
+    const l = layoutNow(false);
+    const at = roots.filter((x) => x.userData['forgePiece']).indexOf(r);
+    if (l && at >= 0 && l.pieces[at]) {
+      l.pieces[at] = { ...l.pieces[at]!, clutter: true };
+      if (clutterTargetRefusal(l)) return 'A switch, a damage trigger or a script names this prop: clutter has no node for them to reach. Unlink it first';
+    }
+    return null;
+  };
+  /**
+   * A placed prop placed as clutter or as a prop (`Piece.clutter`; the Forge's owner (OT.R112), 2026-12-01:
+   * "make clutter work the same way it works in the original game/engine"): one step of the history. As clutter its
+   * collision is its model's and its node's load state is gone (an instance has neither), so both are put back on.
+   */
+  const setPieceClutter = (r: Object3D, ref: string, on: boolean): void => {
+    if (isClutterPiece(r) === on || refuseEdit()) return;
+    const why = on ? clutterRefusal(r) : null;
+    if (why) { notifier.refused(why); refreshInspector(); return; }
+    personEdit('placement.set', { ref, field: 'clutter', value: on }, (step) => {
+      const before = selectionIds();
+      const wasOff = inactiveOf(r);
+      if (on) {
+        r.userData['forgeClutter'] = true;
+        delete r.userData['forgeNoCollision'];
+        delete r.userData['forgeInactive'];
+      } else delete r.userData['forgeClutter'];
+      if (wasOff && on) applyEditorHidden();
+      refreshPlacementGround();
+      scheduleHull();
+      edit(before, step);
+      refreshInspector();
+      drawOutliner();
+      say(on ? 'Placed as clutter: an instance of its model with no node, colliding as its model does, out of reach of scripts (saved with the map)'
+        : 'Placed as a prop: a node of its own again (saved with the map)');
+    }, true);
+  };
+  /** A placed prop's collision on or off (`Piece.collision`: placed with or without its polygons): one step of the history. */
+  const setPieceCollision = (r: Object3D, ref: string, on: boolean): void => {
+    if ((r.userData['forgeNoCollision'] !== true) === on || refuseEdit()) return;
+    personEdit('placement.set', { ref, field: 'collision', value: on }, (step) => {
+      const before = selectionIds();
+      if (on) delete r.userData['forgeNoCollision']; else r.userData['forgeNoCollision'] = true;
+      refreshPlacementGround();
+      scheduleHull();
+      edit(before, step);
+      refreshInspector();
+      say(on ? 'Collision on: players, shots and the camera collide with it' : 'Collision off: still drawn, but nothing collides with it (saved with the map)');
+    }, true);
+  };
+  /** Placed pieces' nodes turned off or on at the map's load (`Piece.active`): one step of the history. */
+  const setPiecesActive = (rs: readonly Object3D[], on: boolean): void => {
+    const turn = rs.filter((r) => r.userData['forgePiece'] && !isClutterPiece(r) && inactiveOf(r) === on);
+    // Clutter (`Piece.clutter`) has no node to turn off at the load: passed over, said.
+    if (!on && rs.some((r) => isClutterPiece(r))) say('Clutter has no node to turn off: it is always drawn (place it as a prop to hide it)');
+    if (!turn.length || refuseEdit()) return;
+    const before = selectionIds();
+    personEdit(on ? 'piece.restore' : 'piece.hide', { refs: before }, () => {
+      // The selection kept (the Inspector's eye turns it back): hidden, it is undrawn and unpicked in the viewport only.
+      for (const r of turn) { if (on) delete r.userData['forgeInactive']; else r.userData['forgeInactive'] = true; }
+      applyEditorHidden();
+      syncUserBillboards();
+      showSelection();
+      drawOutliner();
+      edit(before);
+      say(`${turn.length} prop${turn.length === 1 ? '' : 's'} made ${on ? 'visible' : 'invisible'} in the game (saved with the map)`);
+    }, true);
+  };
+  /** Map props' nodes off at the load (`Layout.hidden`, FG-17's) by the eye: one step. */
+  const hideMapProps = (keys: readonly string[]): void => {
+    const take = keys.filter((k) => !hiddenKeys.has(k));
+    if (!take.length || refuseEdit()) return;
+    personEdit('piece.hide', { keys: take }, () => {
+      for (const k of take) hiddenKeys.add(k);
+      for (const b of [...basePicks.items]) if (hiddenKeys.has(b.key)) basePicks.remove(b);
+      drawHidden();
+      showSelection();
+      drawOutliner();
+      edit();
+      say(`${take.length} map prop${take.length === 1 ? '' : 's'} made invisible in the game (saved with the map)`);
+      warnBakedCollision(take);
+    }, true);
+  };
   /**
    * A level's indent: one caret's width (20px; the Forge's owner (crispy, OT.R112), 2026-11-13: "the same as c4d's"), so a child's caret sits where
    * its parent's caret ends and its icon one caret further in.
@@ -10206,13 +11429,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // Its billboard before its word, as the View's switch draws it (two sides split down the middle).
     const kind = MAP_DATA_KIND_TOGGLES.find((t) => t.id === id);
     let badge: HTMLElement | null = null;
-    if (kind) {
-      const marks = kind.kinds.map((k) => MAP_DATA_MARKS[k]!);
-      const colours = [...new Set(marks.map((m) => m.colour))];
-      badge = el(doc, 'span', 'fx-billboard-icon', marks[0]!.glyph);
-      badge.setAttribute('aria-hidden', 'true');
-      badge.style.background = colours.length === 2 ? `linear-gradient(90deg, ${colours[0]} 50%, ${colours[1]} 50%)` : colours[0]!;
-    }
+    if (kind) badge = markBadgeEl(doc, kind.kinds);
     const input = outlinerFilterRow(label, badge);
     input.addEventListener('change', () => { if (input.checked) outlinerOff.delete(id); else outlinerOff.add(id); drawOutlinerFilter(); drawOutliner(); });
     outlinerKindIns.set(id, input);
@@ -10407,27 +11624,27 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       caret.addEventListener('dblclick', (e) => e.stopPropagation());
       li.prepend(caret);
     };
-    /** A row's eye (the editor's hiding, `editorHidden`): shown or hidden here, everything under it with it. */
+    /**
+     * A row's eye (`OUTLINER_EYE_SHOWN`): a placed piece's node on or off at the load (`setPiecesActive`; picked with
+     * others, all of them turn with it). Every row is dimmed while it is out of the view (the quick hide too).
+     */
     const addEye = (li: HTMLLIElement, o: Object3D, label: string, before: Element | null): void => {
-      if (!OUTLINER_EYE_SHOWN) return;                         // put away for now (the owner, 2026-11-11)
-      const hiddenHere = editorHidden.has(o), hiddenAbove = !hiddenHere && editorHiddenNow(o);
-      li.classList.toggle('is-hidden-here', hiddenHere || hiddenAbove);
-      const eye = el(doc, 'button', 'fx-chip fx-eye', '');
-      eye.type = 'button';
-      eye.innerHTML = icon(hiddenHere || hiddenAbove ? 'eyeOff' : 'eye');
-      eye.title = hiddenAbove ? 'Hidden with its parent (show the parent to show it)' : hiddenHere ? 'Show it (and what is under it) in the editor' : 'Hide it (and what is under it) in the editor; a match still has it';
-      eye.setAttribute('aria-label', hiddenHere ? `Show ${label}` : `Hide ${label}`);
-      eye.setAttribute('aria-pressed', String(hiddenHere));
-      eye.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (editorHidden.has(o)) editorHidden.delete(o); else { editorHidden.add(o); for (const x of [o, ...descendantsOf(o)]) picks.remove(x); }
-        applyEditorHidden();
-        syncUserBillboards();
-        showSelection();
-        drawOutliner();
-      });
-      eye.addEventListener('dblclick', (e) => e.stopPropagation());
-      li.insertBefore(eye, before);
+      // A folder's eye (the Forge's owner (OT.R112), 2026-12-02: "add the eye/visibility toggle to folders as well, it should automatically
+      // hide all children"): every placed piece under it, at any depth, turned with it -- shut while all of them are off,
+      // a click making them all visible, else all invisible. A folder has no node of its own: its eye is its pieces'
+      // (clutter, a spawn or a zone has no node to turn off, so none of them counts). No piece under it, no eye.
+      if (isFolder(o)) {
+        const pieces = descendantsOf(o).filter((c) => roots.includes(c) && !!c.userData['forgePiece'] && !isClutterPiece(c));
+        const off = pieces.length > 0 && pieces.every(inactiveOf);
+        li.classList.toggle('is-hidden-here', off || editorHiddenNow(o));
+        if (!OUTLINER_EYE_SHOWN || !pieces.length) return;
+        li.insertBefore(eyeButton(off, label, () => setPiecesActive(pieces, off)), before);
+        return;
+      }
+      li.classList.toggle('is-hidden-here', outOfView(o));
+      if (!OUTLINER_EYE_SHOWN || !o.userData['forgePiece']) return;   // a node's state: a piece's alone among the placements
+      const off = inactiveOf(o);
+      li.insertBefore(eyeButton(off, label, () => setPiecesActive(picks.has(o) ? picks.items : [o], off)), before);
     };
     /**
      * A row's drag (the owner, 2026-11-11): it carries its own (or, picked with others, every selected one); over another
@@ -10436,10 +11653,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
      */
     const wireRowDrag = (li: HTMLLIElement, o: Object3D): void => {
       rowObjectOf.set(li, o);
-      if (!(roots.includes(o) && lockedOf(o))) {
+      {
         li.draggable = true;
         li.addEventListener('dragstart', (e) => {
-          const many = !isFolder(o) && picks.has(o) && picks.size > 1 ? picks.items.filter((x) => roots.includes(x) && !lockedOf(x)) : [o];
+          const many = !isFolder(o) && picks.has(o) && picks.size > 1 ? picks.items.filter((x) => roots.includes(x)) : [o];
           outlinerDrag = many;
           e.dataTransfer?.setData('text/plain', many.length > 1 ? `${many.length} objects` : isFolder(o) ? folderName(o) : placedLabel(o));
           if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
@@ -10522,7 +11739,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       li.classList.toggle('fx-side-seal', npc?.side === 'seal' || bomb === 'seal');
       li.classList.toggle('fx-side-terrorist', npc?.side === 'terrorist' || bomb === 'terrorist');
       li.classList.toggle('fx-missing', missing);
-      const locked = lockedOf(r);
       // Its words: a double-click on them frames it (the owner, 2026-11-11: "only frame if I double click the text").
       const words = el(doc, 'span', 'fx-row-label', label);
       words.addEventListener('dblclick', () => focusOn(r));
@@ -10531,23 +11747,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       li.classList.toggle('is-on', picks.has(r));
       // Something under it selected: its row highlighted (`holdsPicked`), so a folded parent shows where the selection is.
       li.classList.toggle('is-implicit', !picks.has(r) && holdsPicked(r));
-      li.classList.toggle('is-locked', locked);
-      // A lock icon (the owner, 2026-11-11): shown under the pointer, always while locked (`.fx-lock-icon`).
-      const lock = el(doc, 'button', 'fx-lock fx-lock-icon', '');
-      lock.type = 'button';
-      lock.innerHTML = icon(locked ? 'locked' : 'unlocked');
-      lock.classList.toggle('is-on', locked);
-      lock.setAttribute('aria-label', locked ? `Unlock ${label}` : `Lock ${label}`);
-      lock.setAttribute('aria-pressed', String(locked));
-      lock.title = locked ? 'Unlock this placement' : 'Lock this placement: still selectable, but it cannot be moved, edited or deleted';
-      lock.addEventListener('click', (e) => {
-        e.stopPropagation();
-        lockToggle(r);
-      });
-      lock.addEventListener('dblclick', (e) => e.stopPropagation());
-      li.append(lock);
       // Shift selects a contiguous range; Ctrl / Meta toggles one placement.
-      // A locked placement is selected from its row too (the owner, 2026-11-11), its edits refused.
       li.addEventListener('click', (e) => {
         const toggle = e.ctrlKey || e.metaKey;
         if (e.shiftKey) {
@@ -10575,7 +11775,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         }
       });
       addCaret(li, r);
-      addEye(li, r, label, lock);
+      addEye(li, r, label, null);
       wireRowDrag(li, r);
       userRowEls.push(li);
       return li;
@@ -10637,39 +11837,34 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     /** A placement's row and its children's under it (`depth` deeper each, unless folded), in the layout's order. */
     const subtree = (r: Object3D, depth: number): HTMLLIElement[] =>
       [userRow(r, depth), ...(foldedRows.has(r) ? [] : childrenOf(r).flatMap((c) => subtree(c, depth + 1)))];
-    // FCW-32 step 4 (FUI.R23 D4): the rules entities, a row each by its authored id -- picked from its row, locked and
+    // FCW-32 step 4 (FUI.R23 D4): the rules entities, a row each by its authored id -- picked from its row and
     // deleted by it, each the planner's edit by its reference (`zone:<id>`) through the person's facade.
-    const entityRows = want === 'all' || want === 'rules' ? rulesEntityRefs().flatMap(({ ref, label, kind, locked }) => {
+    const entityRows = want === 'all' || want === 'rules' ? rulesEntityRefs().flatMap(({ ref, label, kind }) => {
       if (q && !label.toLowerCase().includes(q)) return [];
       const li = el(doc, 'li', 'fx-rules-entity');
       li.dataset['rulesEntity'] = ref;
       li.innerHTML = icon(kind === 'spawner' ? 'spawn' : 'place');
-      li.append(el(doc, 'span', '', label), el(doc, 'span', 'fx-dim', locked ? 'locked' : 'rules'));
+      li.append(el(doc, 'span', '', label));                    // the name alone (2026-12-04)
       li.classList.toggle('is-on', entityPicked === ref);
-      li.classList.toggle('is-locked', locked);
-      const lock = el(doc, 'button', 'fx-lock fx-lock-icon', '');
-      lock.type = 'button';
-      lock.innerHTML = icon(locked ? 'locked' : 'unlocked');
-      lock.classList.toggle('is-on', locked);
-      lock.setAttribute('aria-label', locked ? `Unlock ${label}` : `Lock ${label}`);
-      lock.title = locked ? `Unlock ${label}` : `Lock ${label} so it cannot be moved or deleted`;
-      lock.addEventListener('click', (e) => { e.stopPropagation(); entityEdit(locked ? 'piece.unlock' : 'piece.lock', { refs: [ref] }); });
       const del = el(doc, 'button', 'fx-chip', 'Delete');
       del.type = 'button';
       del.dataset['rulesEntityDelete'] = ref;
       del.title = `Delete ${label} (refused while a rule names it)`;
       del.addEventListener('click', (e) => { e.stopPropagation(); entityEdit('piece.delete', { refs: [ref] }); });
-      li.append(lock, del);
-      li.addEventListener('click', () => { pickEntity(locked ? null : ref); });
+      li.append(del);
+      li.addEventListener('click', () => { pickEntity(ref); });
       li.addEventListener('dblclick', () => { const at = entityAt(ref); if (at) lookAtPoint(at); });
       return [li];
     }) : [];
     const mapRows: HTMLLIElement[] = [];
+    /** The map's clutter (`mapPropPlacements`' `clutter`): a folder of its own, beside its props. */
+    const clutterRows: HTMLLIElement[] = [];
     const mapPlacements = mapPropPlacements();
     const seenMapProps = new Set(mapPlacements.map(({ placement }) => placement.key));
     if (baseMap && baseView && (want === 'all' || want === 'mapProps' || want === 'hidden')) {
       const modelOrdinals = new Map<string, number>();
-      for (const { placement, model } of mapPlacements) {
+      for (const { placement, model, clutter } of mapPlacements) {
+        const rowsHere = clutter ? clutterRows : mapRows;      // a Shift range runs within its own folder
         const ordinal = (modelOrdinals.get(model) ?? 0) + 1;
         modelOrdinals.set(model, ordinal);
         const hidden = hiddenKeys.has(placement.key);
@@ -10678,14 +11873,24 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         const li = el(doc, 'li', hidden ? 'fx-hidden-prop' : '');
         li.dataset['mapProp'] = placement.key;
         li.innerHTML = hidden ? icon('trash') : markBadge('mapProps');   // a map prop's billboard (M); hidden, the bin
-        li.append(el(doc, 'span', '', model), el(doc, 'span', 'fx-dim', hidden ? 'hidden \u00b7 show' : `#${ordinal}`));
-        li.title = hidden ? `${placement.key}: hidden in this layout; click to show it again` : `${model} · ${placement.key}`;
+        li.append(el(doc, 'span', '', model));                  // the name alone (2026-12-04); hidden, the bin and its title say so
+        li.title = hidden ? `${placement.key}: invisible in the game (saved with the map); click to make it visible`
+          : clutter ? `${model} · ${placement.key} · clutter: the map's ground cover, an instance of its model (no node of its own)` : `${model} · ${placement.key}`;
         li.classList.toggle('is-on', basePicks.items.some((picked) => picked.key === placement.key));
+        li.classList.toggle('is-hidden-here', quickHide.props.has(placement.key));
+        // The eye (`OUTLINER_EYE_SHOWN`): the prop's node off or on at the load, saved (`Layout.hidden`, FG-17's).
+        if (OUTLINER_EYE_SHOWN) {
+          li.append(eyeButton(hidden, model, () => {
+            if (hidden) { showHiddenProp(placement.key); return; }
+            const picked = basePicks.items.some((b) => b.key === placement.key) ? basePicks.items.map((b) => b.key) : [placement.key];
+            hideMapProps(picked);
+          }));
+        }
         li.addEventListener('click', (e) => {
           if (hidden) { showHiddenProp(placement.key); return; }
           const toggle = e.ctrlKey || e.metaKey;
           if (e.shiftKey) {
-            const visible = mapRows.flatMap((row) => {
+            const visible = rowsHere.flatMap((row) => {
               const key = row.dataset['mapProp'];
               if (!key || hiddenKeys.has(key)) return [];
               const item = mapPlacements.find(({ placement: candidate }) => candidate.key === key);
@@ -10717,7 +11922,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
           const prop = selectMapProp(placement, model);
           if (prop) focusOnBounds(prop.box);
         });
-        mapRows.push(li);
+        rowsHere.push(li);
       }
     }
     const authoredMapRows = (baseContentProps?.children ?? []).flatMap((object) => {
@@ -10726,7 +11931,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if ((want !== 'all' && want !== 'mapProps') || (q && !label.toLowerCase().includes(q))) return [];
       const li = el(doc, 'li', 'fx-content-map-prop');
       li.innerHTML = icon('place');
-      li.append(el(doc, 'span', '', label), el(doc, 'span', 'fx-dim', 'map'));
+      li.append(el(doc, 'span', '', label));                    // the name alone (2026-12-04)
       li.title = 'Authored map prop; its placement belongs to the map';
       li.addEventListener('click', () => focusOn(object));
       li.addEventListener('dblclick', () => focusOn(object));
@@ -10738,7 +11943,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         if (seenMapProps.has(key) || (q && !key.toLowerCase().includes(q))) continue;
         const li = el(doc, 'li', 'fx-hidden-prop');
         li.innerHTML = icon('trash');
-        li.append(el(doc, 'span', '', key.split('@')[0]!), el(doc, 'span', 'fx-dim', 'hidden \u00b7 show'));
+        li.append(el(doc, 'span', '', key.split('@')[0]!));     // the name alone (2026-12-04); the bin and its title say hidden
         li.title = `${key}: a map prop hidden in this layout; click to show it again`;
         li.addEventListener('click', () => showHiddenProp(key));
         mapRows.push(li);
@@ -10867,7 +12072,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const li = el(doc, 'li', 'fx-geometry-row');
       li.dataset['geometryObject'] = o.id;
       li.insertAdjacentHTML('beforeend', icon('geometry'));
-      li.append(el(doc, 'span', 'fx-row-label', o.name), el(doc, 'span', 'fx-dim', o.kind === 'world' ? 'section' : o.kind));
+      // The name alone (the Forge's owner (OT.R112), 2026-12-04: "remove the box/mesh sub text in the outliner items: it should just be
+      // the object name and count for folders"); its kind in its title.
+      li.append(el(doc, 'span', 'fx-row-label', o.name));
+      if (!li.title) li.title = `${o.name} \u00b7 ${o.kind === 'world' ? 'section' : o.kind}`;
       // Object mode (the Forge's owner (crispy, OT.R112), 2026-11-16: "when I click on the geometry object in the outliner it should not switch to
       // geometry mode. it should just be a normal select like I did in the viewport"): a drawn object's row picks it as a
       // click in the viewport does (`geoPicks`), beside the placements; its double-click opens Geometry mode on it. A
@@ -10875,6 +12083,21 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const drawnRow = list === madeGeo || list === mapGeo;
       const objectMode = drawnRow && !geometry?.isActive();
       li.classList.toggle('is-on', objectMode ? geoPicks.has(o.id) : o.selected);
+      li.classList.toggle('is-hidden-here', !!o.hidden || !!o.quickHidden);
+      // The eye (`OUTLINER_EYE_SHOWN`): its node off or on at the load, saved (`GeoObject.hidden`); picked with others,
+      // all of them turn with it. The Collision layer's rows follow their nodes: no eye.
+      if (OUTLINER_EYE_SHOWN && drawnRow && geometry) {
+        const picked = geoPicks.has(o.id) ? [...geoPicks] : o.selected ? geometry.selectedObjectIds() : [o.id];
+        li.append(eyeButton(!!o.hidden, o.name, () => {
+          if (refuseEdit()) return;
+          if (geometry!.setObjectsHidden(picked, !o.hidden)) {
+            if (!o.hidden) for (const id of picked) geoPicks.delete(id);
+            showSelection();
+            drawOutliner();
+            say(`${picked.length} geometry object${picked.length === 1 ? '' : 's'} made ${o.hidden ? 'visible' : 'invisible'} in the game (saved with the map)`);
+          }
+        }));
+      }
       li.title = objectMode
         ? `${o.name}: click to select it (Shift selects the rows from the last one clicked, Ctrl adds or takes it out); double-click to open it in Geometry mode`
         : `${o.name}: click to select it in Geometry mode${list === madeCol || list === mapCol ? ', on the Collision layer' : ''} (Shift selects the rows from the last one clicked, Ctrl adds or takes it out); double-click to frame it`;
@@ -10882,7 +12105,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       // this one in or out; else this one alone.
       li.addEventListener('click', (e) => {
         if (drawnRow && !geometry?.isActive()) {
-          if (!selectGeometry) { say('Select geometry is off (the Select tool\'s settings): double-click to open it in Geometry mode', true); return; }
+          if (!selectGeometry) { say('Geometry is selected in Geometry mode: double-click the row to open it there', true); return; }
           const ids = list.map((x) => x.id);
           if (e.shiftKey) {
             const to = ids.indexOf(o.id), from = geoAnchor === null ? -1 : ids.indexOf(geoAnchor);
@@ -10961,10 +12184,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       + (geoShown && (!!q ? false : geoMadeFolded) ? madeGeo.length : 0) + (geoShown && (!!q ? false : colMadeFolded) ? madeCol.length : 0);
     treeRoots.push(sectionRow('user', 'User Objects', userCount, picks.size > 0 || entityPicked !== null || madeGeo.some((o) => o.selected) || madeCol.some((o) => o.selected)));
     if (!foldedSections.has('user')) {
-      const empty = indented(el(doc, 'li', 'fx-empty',
-        q ? 'No matches' : roots.length ? 'Nothing the Filter shows' : 'Nothing placed yet: click an asset or an object button to spawn it'));
-      empty.dataset['userEmpty'] = '';                         // an asset tile dropped here is placed (`dropAssetInOutline`)
-      treeRoots.push(...(userCount > 0 ? userRows : [empty, ...userRows]));   // the hint beside his empty folder rows (the owner, 2026-11-22: "Show it when only folders exist")
+      // Nothing placed: no row at all (the Forge's owner (OT.R112), 2026-12-02: "remove this text from the outliner. keep it clean", then
+      // "remove this empty space"); a tile dropped on the User Objects heading or the list's empty foot is still placed
+      // (`dropAssetInOutline`). A search's or the Filter's emptiness is still said.
+      const why = q ? 'No matches' : roots.length ? 'Nothing the Filter shows' : '';
+      const empty = why ? indented(el(doc, 'li', 'fx-empty', why)) : null;
+      if (empty) empty.dataset['userEmpty'] = '';             // an asset tile dropped here is placed (`dropAssetInOutline`)
+      treeRoots.push(...(userCount > 0 || !empty ? userRows : [empty, ...userRows]));   // the hint beside his empty folder rows (the Forge's owner (OT.R112), 2026-11-22: "Show it when only folders exist")
     }
     // Map Objects: the base map's own, read only, by kind as the Overlays menu lists them.
     if (baseMap) {
@@ -10974,6 +12200,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         const rows = mapRowsOf(row.toggle.id);
         return rows.length ? [{ id: row.toggle.id, label: row.toggle.label, rows }] : [];
       }) : [];
+      // The map's clutter (the the Forge's owner (OT.R112), 2026-12-01: "a new folder in the outliner"; research 422 s3): a kind of its own,
+      // after its Props -- an instance of a model, not a node, so none of a prop's switches.
+      if (outlinerShowMap && clutterRows.length && !outlinerOff.has('mapProps')) {
+        const at = kinds.findIndex((k) => k.id === 'mapProps');
+        kinds.splice(at < 0 ? kinds.length : at + 1, 0, { id: 'clutter', label: 'Clutter', rows: clutterRows });
+      }
       // The map's own world geometry, its sections (bug 18), and their collision: two kinds of their own, first, shown
       // empty too (a custom map's).
       if (outlinerShowMap && geoShown) kinds.unshift(
@@ -11048,9 +12280,18 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /** The legend's context; FUI-3: set in full once the menu and the match exist (below), the editor's tool until then. */
   let legendNow = (): LegendContext => ({ kind: 'build', selection: 0 });
   let legendStamp = '';
+  /**
+   * Whether the controller is the device in use (the Forge's owner (crispy, OT.R112), 2026-11-25: the legend bar "only show it if the user is using
+   * a controller, not using keyboard mouse"): a press or a stick's move on the pad makes it so (`padInUse`, set by the
+   * pad's read), a key or a pointer press takes it back to the keyboard and mouse.
+   */
+  let padInUse = false;
+  const usingKeysMouse = (): void => { if (padInUse) { padInUse = false; doc.body.classList.remove('fx-pad-in-use'); drawLegendNow(); } };
+  globalThis.addEventListener?.('keydown', usingKeysMouse, true);
+  globalThis.addEventListener?.('pointerdown', usingKeysMouse, true);
   /** The legend redrawn when what it says changed (each frame and each tool change ask; a stamp keeps the DOM still). */
   const drawLegendNow = (): void => {
-    const pad = padConnected();
+    const pad = padConnected() && padInUse;
     const ctx = legendNow();
     const note = undefined;
     const prompts = legendFor(ctx, pad ? 'pad' : 'keys');
@@ -11058,7 +12299,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (stamp === legendStamp) return;
     legendStamp = stamp;
     drawLegend(doc, legend, prompts, { pad, note, onPress: (a) => legendPress(a) });
-    legend.hidden = prompts.length === 0;
+    legend.hidden = prompts.length === 0 || !pad;             // the keyboard and mouse's own: none (their keys are the menus')
   };
   /** A legend prompt's tap: the press it stands for (`padAction`, below). */
   let legendPress = (_a: PadAction): void => undefined;
@@ -11076,7 +12317,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (entityPicked !== null && picks.size + basePicks.size > 0) { entityPicked = null; drawRulesScene(); }
     // Any other selection lets a selected map data item go.
     if (mapDataSelected && (picks.size + basePicks.size > 0 || entityPicked !== null)) mapDataSelected = null;
-    if (picks.size + basePicks.size > 0 || entityPicked !== null) lockHeld = [];   // another selection lets the just-locked go
     // A selected folder stays selected while every shown placement it holds is picked and no map prop, map item or rules
     // entity is (a plain selection elsewhere, `select`, lets it go).
     if (folderPicks.size) {
@@ -11093,11 +12333,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     selected = picks.size === 1 && basePicks.size === 0 && geoPicks.size === 0 ? picks.items[0]! : null;
     baseSelected = basePicks.size === 1 && picks.size === 0 && geoPicks.size === 0 ? basePicks.items[0]! : null;
     // A prop being re-placed follows the cursor: no gizmo on it meanwhile.
-    // A locked placement is selected and inspected, never moved (the owner, 2026-11-11): no gizmo on it, nor on a group
-    // of locked ones alone (a group with some unlocked moves those: `sources` below).
-    const anyMovable = picks.items.some((r) => !lockedOf(r));
-    const on = selected ? (lockedOf(selected) ? null : selected)
-      : (baseSelected ? mapPropProxy : (isGroup() && (anyMovable || basePicks.size > 0)) || geoPicks.size > 0 ? pivot : mapDataMoving().length ? mapDataProxy
+    const on = selected ? selected
+      : (baseSelected ? mapPropProxy : (isGroup() && (picks.size > 0 || basePicks.size > 0)) || geoPicks.size > 0 ? pivot : mapDataMoving().length ? mapDataProxy
         : inspectedEntity() && !editsLocked() ? entityProxy : null);
     if (on === entityProxy) {
       const entity = inspectedEntity();
@@ -11125,20 +12362,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       gizmo.showX = tilts || gizmo.mode !== 'rotate';
       gizmo.showZ = tilts || gizmo.mode !== 'rotate';
     } else gizmo.detach();
-    // A locked placement is never deleted: Delete greyed while only locked ones are picked.
-    delBtn.disabled = picks.items.filter((r) => !lockedOf(r)).length + basePicks.size + dataPicks.size + folderPicks.size + geoPicks.size === 0 && entityPicked === null && !(mapDataSelected && hiddenDataKeyOf(mapDataSelected));   // FCW-32 step 4: an entity's row too
-    const unlocking = picks.size === 0 && lockHeld.length > 0;
-    lockBtn.disabled = (picks.size === 0 && !unlocking) || editsLocked();
-    // A lock's icon, not its word (the owner, 2026-11-11): shut while the placement is locked, open while not.
-    lockBtn.innerHTML = icon(unlocking ? 'locked' : 'unlocked');
-    lockBtn.setAttribute('aria-label', unlocking ? 'Unlock' : 'Lock');
-    lockBtn.setAttribute('aria-pressed', String(unlocking));
-    lockBtn.classList.toggle('is-on', unlocking);
-    // Nothing to lock or unlock: no lock drawn in the head at all.
-    lockBtn.hidden = picks.size === 0 && !unlocking;
-    lockBtn.title = unlocking
-      ? 'Unlock: it can be moved, edited and deleted again'
-      : 'Lock the selection: still selectable and inspected, but it cannot be moved, edited or deleted until it is unlocked';
+    delBtn.disabled = picks.size + basePicks.size + dataPicks.size + folderPicks.size + geoPicks.size === 0 && entityPicked === null && !(mapDataSelected && hiddenDataKeyOf(mapDataSelected));   // FCW-32 step 4: an entity's row too
+    drawVisButton();
     refreshBox();
     refreshInspector();
     drawOutliner();
@@ -11146,9 +12371,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     noteSelectionSoon();                                       // a selection step, when it changed (the Forge's owner (crispy, OT.R112), 2026-11-15)
   };
   /** That one alone (a plain click), or nothing selected (Circle's tap, Esc): the group cleared. */
-  const lockedOf = (r: Object3D): boolean => r.userData['forgeLock'] === true;
-  // A locked placement is selectable (the owner, 2026-11-11: "selectable, but not deletable or editable"): its Inspector
-  // shows it, every edit of it refused (no gizmo, its fields greyed, Delete and Cut pass it over).
   /**
    * Select All / Invert Selection in the Forge editor (the Forge's owner (crispy, OT.R112), 2026-11-20: "we probably need it to work with normal
    * non geometry objects, for like props, doors, etc"): every placement of the layout that is shown (its User Objects:
@@ -11164,7 +12386,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     say(`${invert ? 'Inverted' : 'Selected all'}: ${next.length} placement${next.length === 1 ? '' : 's'}`);
   };
   const select = (o: Object3D | null): void => {
-    if (o === null) lockHeld = [];                            // a deselect lets the just-locked go
     if (o === null && mapDataSelected) { mapDataSelected = null; mapBillboards.highlight(null); }   // and a map data item
     dataPicks.clear();                                       // and the map objectives a box picked
     // FCW-32 step 4 fold F3: nothing selected drops a picked rules entity too (Circle, Escape, a click on empty ground).
@@ -11214,7 +12435,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const item = mapDataIndex.get(key);
     if (!item) return;
     dataPicks.clear();
-    lockHeld = [];
     picks.clear();
     basePicks.clear();
     if (entityPicked !== null) { entityPicked = null; drawRulesScene(); }
@@ -11532,6 +12752,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     for (const c of characters()) {
       const label = charLabel(c.side, c.type);
       if (q && !label.toLowerCase().includes(q)) continue;
+      if (tabFilters.charSide !== 'all' && c.side !== tabFilters.charSide) continue;   // the Side filter (`drawTabBar`)
       if (last !== c.side) { items.push(el(doc, 'li', 'fx-group-head', c.side === 'seal' ? 'SEALs' : 'Terrorists')); last = c.side; }
       const li = el(doc, 'li', `fx-char fx-side-${c.side}`);
       const preview = el(doc, 'span', 'fx-asset-thumbnail fx-char-thumbnail');
@@ -11703,8 +12924,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         // `./objectives` `bombMarkerPlaysIn`, the agent's `bomb.place` alike): another type, the player is told to change it.
         if (!bombMarkerPlaysIn(bk, authoredType)) { notifier.refused('The bomb plays in Demolition (and its start and the SEALs\' site in Breach): set the game type first (World tab, Settings)'); return null; }
         // One start, and one site a planting team: keeping a new one replaces every marker of its kind (a file may name two).
-        // A lock means "don't change this" (the merge controller's call, 2026-10-22): never a silent removal.
-        if (roots.some((x) => bombKindOf(x) === bk && lockedOf(x))) { notifier.refused(`the locked ${bk === 'start' ? 'start' : 'site'} stays: unlock it first`); return null; }
         const r = yawed(bombMarker(bk), kind);
         addSiteGuide(r);
         let replaced = 0;
@@ -11734,17 +12953,19 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     refreshBox();
   };
   /** A spawn begun at `ndc` (its object made, then seated there); false: refused (Play, a held layout, a tool its game type does not play). */
+  /** An object its game type does not play (`refreshModeTools`): its refusal's words (said), else null. */
+  const spawnRefusal = (what: SpawnWhat): string | null => {
+    if (!('kind' in what)) return null;
+    const b = modeBtns[what.kind];
+    if (!(b.disabled && b.dataset['forgeModeOff'] === 'true')) return null;
+    const types = MODE_TOOL_TYPES[what.kind];
+    const why = types ? modeToolWhy(types) : 'This object is off for this game type';
+    notifier.refused(why);
+    return why;
+  };
   const dropStart = (what: SpawnWhat, ndc: Vector2): boolean => {
     if (spawnDrop || playing || editsLocked() || refuseEdit()) return false;
-    if ('kind' in what) {
-      // An object its game type does not play (`refreshModeTools`): refused, and said.
-      const b = modeBtns[what.kind];
-      if (b.disabled && b.dataset['forgeModeOff'] === 'true') {
-        const types = MODE_TOOL_TYPES[what.kind];
-        notifier.refused(types ? modeToolWhy(types) : 'This object is off for this game type');
-        return false;
-      }
-    }
+    if (spawnRefusal(what)) return false;
     const d: Drop = { what, s: null, before: selectionIds(), ndc: ndc.clone(), seated: false, done: null };
     spawnDrop = d;
     void makeSpawn(what).then((s) => {
@@ -11783,6 +13004,71 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   /** A prop tile's click (the pad's pick, the agent's choose): the prop spawned at the view's centre, selected. */
   const placePropAtCentre = (asset: string): void => spawnAtCentre({ prop: asset });
+  /**
+   * A browser adaptation (FG.R2; an agent instrument, `asset.place`): an asset browser tile's asset placed at the world
+   * point `at` facing `yaw` -- the same spawn a drop makes (`makeSpawn`), refused as a drop is (`spawnRefusal`), seated on
+   * `at` as the drop seats it and kept as the drop keeps it (one person-shaped edit, selected). `tab` 'ladder' takes the
+   * Ladder tab's prop as a ladder, as that tab's tile does.
+   */
+  const agentPlaceAsset = async (asset: string, at: readonly [number, number, number], yaw: number, tab?: string): Promise<{ said: string }> => {
+    if (playing || editsLocked() || spawnDrop) throw new ForgeAgentError('BLOCKED', 'Placing waits while Play, a lobby hold or a drag is under way');
+    if (refuseEdit()) throw new ForgeAgentError('BLOCKED', 'The editor refused the edit (a held layout)');
+    const what: SpawnWhat = tab === 'ladder' ? ((objectChoice.ladder = asset), { kind: 'ladder' })
+      : parseObjectAsset(asset) ? spawnOfAsset(asset) : { prop: asset };
+    const why = spawnRefusal(what);
+    if (why) throw new ForgeAgentError('REFUSED', why);
+    const before = selectionIds();
+    const s = await makeSpawn(what);
+    if (!s) throw new ForgeAgentError('REFUSED', status.textContent || `${asset} could not be made here`);
+    addRoot(s.r);
+    if (!s.fixed) { seatOn(s.r, new Vector3(at[0], at[1], at[2])); s.r.rotation.y = yaw; s.r.updateMatrixWorld(true); }
+    refreshBox();
+    let said = '';
+    const kept = personEdit(s.record, s.payload, (step) => { s.commit?.(); select(s.r); said = s.said(); say(said); edit(before, step); }, true);
+    if (!kept) { removeRoot(s.r); refreshBox(); throw new ForgeAgentError('REFUSED', status.textContent || 'The edit was refused'); }
+    return { said };
+  };
+  /**
+   * A browser adaptation (an agent instrument, `editor.mode`): the mode picker's choice (`editModeSel`'s change: Object,
+   * Geometry, AI Navigation) made, then Geometry mode's layer (Geometry, Collision, Texture, Vertex Paint) as its picker sets it.
+   */
+  const agentEditMode = (mode: 'object' | 'geometry' | 'navigation', layer?: 'geometry' | 'collision' | 'texture' | 'vertex'): { mode: string; layer: string | null } => {
+    if (playing || match) throw new ForgeAgentError('PLAYING', 'Stop Play before changing modes');
+    const to = mode === 'geometry' ? 'modelling' : mode;
+    if (to !== 'navigation') setNavigation(false);
+    geometry?.setActive(to === 'modelling');
+    if (to === 'navigation') setNavigation(true);
+    if (to === 'modelling' && !geometry?.isActive()) throw new ForgeAgentError('REFUSED', status.textContent || 'Geometry mode would not open on this base');
+    if (layer) {
+      if (to !== 'modelling') throw new ForgeAgentError('INVALID_ARGUMENT', 'A layer is Geometry mode\'s: mode "geometry"');
+      geometry!.setLayer(layer);
+    }
+    editModeSel.value = editModePicked();
+    const now = editModeNow();
+    return { mode: now === 'object' || now === 'navigation' ? now : 'geometry', layer: now === 'object' || now === 'navigation' ? null : now === 'modelling' ? 'geometry' : now };
+  };
+  /**
+   * A browser adaptation (an agent instrument, `editor.command`): command `id` of the shortcut list run as a press of its
+   * key runs it -- every handler that answers a key (the page's, Geometry mode's, a running tool's) hears it, in that
+   * order, whatever key it is bound to (`./shortcuts` `commandKeyEvent`). Handled when one of them took it.
+   */
+  const agentCommand = (id: string): { id: string; handled: boolean } => {
+    const cmd = shortcutCommand(id);
+    if (!cmd) throw new ForgeAgentError('NOT_FOUND', `No command ${id} (editor.commands lists them)`);
+    const e = commandKeyEvent(id);
+    doc.body.dispatchEvent(e);
+    return { id, handled: e.defaultPrevented };
+  };
+  /** The asset browser tab's tiles as an agent reads them: read again until its map's lists are (null while they read). */
+  const agentTiles = async (tab: ObjectTab): Promise<{ id: string; name: string; meta: string }[]> => {
+    for (let tries = 0; tries < AGENT_TILES_TRIES; tries++) {
+      const got = tab === 'props' ? entriesOfPalette.map((e) => ({ id: e.asset, name: e.model, meta: `placed ${e.placed}` }))
+        : tab === 'characters' ? [] : objectTiles(tab);
+      if (got) return got;
+      await new Promise((r) => setTimeout(r, AGENT_TILES_WAIT_MS));
+    }
+    throw new ForgeAgentError('NOT_READY', `The ${tab} tab's list is still reading: retry`);
+  };
   /** An asset's object (or a prop) as a spawn: an object tile's choice taken up (`objectChoice`), the ladders' tab's prop a ladder. */
   const spawnOfAsset = (asset: string): SpawnWhat => {
     const o = parseObjectAsset(asset);
@@ -11958,6 +13244,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const choosePaletteRow = (asset: string): void => {
     // FUI-22 review F2: the list is redrawn, so a pick made from a tile's button hands focus to the redrawn one.
     const refocus = !!doc.activeElement && list.contains(doc.activeElement) && !!doc.activeElement.closest('.fx-asset-pick');
+    // The clutter brush on: the tile one of the props it paints (or taken out), none placed (the Forge's owner (OT.R112), 2026-12-01).
+    if (scatter.isOn()) { chosen = asset; scatter.toggleAsset(asset); drawAssets(); return; }
     chosen = asset; drawAssets(); placePropAtCentre(asset);
     if (refocus) {
       for (const li of Array.from(list.children) as HTMLElement[]) if (li.dataset['asset'] === asset) li.querySelector<HTMLElement>('.fx-asset-pick')?.focus();
@@ -12037,6 +13325,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   ambientGuides.userData['forgeGuideKind'] = 'userEmitters';
   scene.add(ambientGuides);
   let ambientGuideKey = '';
+  /** The guide's points as last drawn (`syncAmbientGuides`). */
+  let ambientGuidePts: number[] = [];
   /**
    * Taken out (the Forge's owner (crispy, OT.R112), 2026-11-13: "remove the sphere gizmo from effects ... it clogs up the viewport"): no effect
    * draws its hearing; the switch kept off so a guide drawn before stays unseen. The drawing below is kept for a return.
@@ -12055,9 +13345,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (max > 0) pts.push(...sphereSegments(at, max, 3, 6, 48));
       if (min > 0 && min < max) pts.push(...bombSiteShapes(at, min, -1).segments);
     }
-    const key = pts.length ? `${pts.length}:${pts[0]!.toFixed(1)}:${pts[pts.length - 1]!.toFixed(1)}` : '';
-    if (key !== ambientGuideKey) {
-      ambientGuideKey = key;
+    // Every number compared (it was the count and the first and last alone, so a guide moved in the middle stayed where it
+    // was drawn); `ambientGuideKey` '' still asks for a redraw.
+    const same = ambientGuideKey !== '' && pts.length === ambientGuidePts.length && pts.every((v, i) => v === ambientGuidePts[i]);
+    if (!same) {
+      ambientGuideKey = 'drawn';
+      ambientGuidePts = pts;
       ambientGuides.geometry.setAttribute('position', new BufferAttribute(new Float32Array(pts), 3));
       ambientGuides.geometry.computeBoundingSphere();
     }
@@ -12315,20 +13608,26 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * then) and less the guns' (`weaponSoundsNow`); Common what every map has, the guns' with it; All both, each once. A
    * sound every map has is placed from the match's own map (it is in every map's banks).
    */
-  const soundTiles = (): { id: string; name: string; meta: string }[] | null => {
+  const soundTiles = (): { id: string; name: string; meta: string; cat?: SoundCategory }[] | null => {
     const stem = paletteStem();
-    const tile = (m: string, n: string, meta: string) => ({ id: objectAssetId('ambient', m, `${SOUND_ASSET_PREFIX}${n}`), name: n.trim(), meta });
+    // Its category (`soundCategoryOf`): its bank's in map `m`'s banks, else in any map's read (a sound every map has).
+    const bankOf = (m: string, n: string): SoundBankKind | undefined => scriptNameLists.get(m)?.soundBanks?.[n.trim()]
+      ?? [...scriptNameLists.values()].map((l) => l.soundBanks?.[n.trim()]).find((b) => !!b);
+    const tile = (m: string, n: string, meta: string, weapon = false) => {
+      const cat = weapon ? 'weapons' as const : soundCategoryOf(n, bankOf(m, n));
+      return { id: objectAssetId('ambient', m, `${SOUND_ASSET_PREFIX}${n}`), name: n.trim(), meta: `${meta} \u00b7 ${SOUND_CATEGORY_WORDS[cat].toLowerCase()}`, cat };
+    };
     const guns = weaponSoundsNow();
     const common = scriptCommonNow();
     // Every map's own and what every map has wait on every map being read, and on the guns' list.
     if (!common || !guns) return null;
     const anyMap = stem || scriptHome() || copyMaps()[0]?.[0] || '';
     const gunNames = new Set(guns.map((g) => g.name));
-    const commonTiles = (): { id: string; name: string; meta: string }[] => [
+    const commonTiles = (): { id: string; name: string; meta: string; cat?: SoundCategory }[] => [
       ...common.sounds.filter((n) => !gunNames.has(n)).map((n) => tile(anyMap, n, 'every map')),
-      ...guns.map((g) => tile(anyMap, g.name, `every map \u00b7 ${g.weapon} ${g.kind}`)),
+      ...guns.map((g) => tile(anyMap, g.name, `every map \u00b7 ${g.weapon} ${g.kind}`, true)),
     ];
-    const own = (m: string, n: { sounds: string[] }): { id: string; name: string; meta: string }[] =>
+    const own = (m: string, n: { sounds: string[] }): { id: string; name: string; meta: string; cat?: SoundCategory }[] =>
       ownScriptNames({ sounds: n.sounds, effects: [] }, 'sound').filter((x) => !gunNames.has(x)).map((x) => tile(m, x, m));
     if (paletteSel.value === PALETTE_COMMON) return commonTiles();
     if (paletteSel.value === PALETTE_ALL) return [...commonTiles(), ...copyMaps().map(([m]) => m).filter((m) => scriptNameLists.has(m)).flatMap((m) => own(m, scriptNameLists.get(m)!))];
@@ -12351,24 +13650,29 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     for (const d of baseMap?.world ?? []) if (d.textureName) out.set(d.textureName.toLowerCase(), (out.get(d.textureName.toLowerCase()) ?? 0) + d.indices.length / 3);
     return out;
   };
-  const textureTiles = (): { id: string; name: string; meta: string }[] | null => {
+  const textureTiles = (): { id: string; name: string; meta: string; tex?: TextureCatalogEntry }[] | null => {
     const got = textureTilesByName();
+    if (got && textureSortSel.value === 'size') {
+      const area = (t: { tex?: TextureCatalogEntry }): number => (t.tex?.width ?? 0) * (t.tex?.height ?? 0);
+      return [...got].sort((a, b) => area(b) - area(a) || a.name.localeCompare(b.name));
+    }
     if (!got || textureSortSel.value !== 'used') return got;
     const uses = textureUseCounts();
     const n = (t: { name: string }): number => uses.get(t.name.toLowerCase()) ?? 0;
     return got.map((t) => (n(t) ? { ...t, meta: `${t.meta} \u00b7 used ${n(t)}\u00d7` } : t)).sort((a, b) => n(b) - n(a) || a.name.localeCompare(b.name));
   };
-  const textureTilesByName = (): { id: string; name: string; meta: string }[] | null => {
+  const textureTilesByName = (): { id: string; name: string; meta: string; tex?: TextureCatalogEntry }[] | null => {
     const stem = paletteStem();
     const home = textureHome();
-    const tile = (m: string, e: TextureCatalogEntry, meta: string) => ({ id: textureAssetId(m, e.name), name: e.name, meta });
-    const own = (m: string): { id: string; name: string; meta: string }[] =>
+    const tile = (m: string, e: TextureCatalogEntry, meta: string) => ({ id: textureAssetId(m, e.name), name: e.name,
+      meta: e.width && e.height ? `${meta} \u00b7 ${e.width}\u00d7${e.height}` : meta, tex: e });
+    const own = (m: string): { id: string; name: string; meta: string; tex?: TextureCatalogEntry }[] =>
       (textureCatalogs.get(m) ?? []).filter((e) => e.scope === 'own').map((e) => tile(m, e, `${m} \u00b7 ${e.library}`));
     // The maps read so far, the base's first.
     const read = (): string[] => [...new Set([home, ...copyMaps().map(([m]) => m)])].filter((m) => !!m && textureCatalogs.has(m));
-    const common = (): { id: string; name: string; meta: string }[] => {
+    const common = (): { id: string; name: string; meta: string; tex?: TextureCatalogEntry }[] => {
       const seen = new Set<string>();
-      const out: { id: string; name: string; meta: string }[] = [];
+      const out: { id: string; name: string; meta: string; tex?: TextureCatalogEntry }[] = [];
       for (const m of read()) for (const e of textureCatalogs.get(m)!) {
         if (e.scope === 'own' || seen.has(`${e.library}:${e.name}`)) continue;
         seen.add(`${e.library}:${e.name}`);
@@ -12500,9 +13804,126 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     geometry.dropTexture(n, name, !inGeometry);
     drawAssets();
   };
+  /** A filter of the tab's bar changed: kept with the view, the list drawn again. */
+  const setTabFilter = <K extends keyof TabFilters>(key: K, value: TabFilters[K]): void => {
+    tabFilters[key] = value;
+    saveAssetBrowserSettings();
+    drawAssets();
+  };
+  /** A turret tile's gun: its census words' last (`./mapCensus`: `<name> \u00b7 <weapon>`). */
+  const turretWeaponOf = (t: { meta: string }): string => t.meta.split(' \u00b7 ').pop()?.trim() ?? '';
+  /** An emitter tile's kinds, its census's words (`./mapCensus`: "particles + sound + light"). */
+  const emitterDoes = (t: { meta: string }): string => t.meta.split(' \u00b7 ').find((s) => /\b(particles|sound|light)\b/.test(s)) ?? '';
+  /** A tab's tiles through its own filters (`tabFilters`); null (still reading) as it is. */
+  const tabFiltered = <T extends { name: string; meta: string; tex?: TextureCatalogEntry; cat?: SoundCategory }>(kind: Exclude<ObjectTab, 'props' | 'characters'>, tiles: T[] | null): T[] | null => {
+    if (!tiles) return tiles;
+    const f = tabFilters;
+    switch (kind) {
+      case 'texture': {
+        // Sizes by the longer edge: small up to 64, medium 128, large 256 and over.
+        const edge = (t: T): number => Math.max(t.tex?.width ?? 0, t.tex?.height ?? 0);
+        return tiles.filter((t) => (f.texKind === 'all' || t.tex?.kind === f.texKind)
+          && (f.texAlpha === 'all' || (t.tex?.alpha !== undefined && t.tex.alpha === (f.texAlpha === 'alpha')))
+          && (f.texSize === 'all' || (edge(t) > 0 && (f.texSize === 'small' ? edge(t) <= 64 : f.texSize === 'medium' ? edge(t) === 128 : edge(t) >= 256))));
+      }
+      // The game's looping sounds are named with a `~` (`SCRIPT_SOUND_NAME`).
+      case 'sound': return tiles.filter((t) => (f.soundKind === 'all' || t.name.startsWith('~') === (f.soundKind === 'loops'))
+        && (f.soundCategory === 'all' || t.cat === f.soundCategory));
+      case 'ambient': return f.emitterHas === 'all' ? tiles : tiles.filter((t) => emitterDoes(t).includes(f.emitterHas));
+      case 'turret': return f.turretWeapon ? tiles.filter((t) => turretWeaponOf(t) === f.turretWeapon) : tiles;
+      default: return tiles;
+    }
+  };
+  /** A row of the bar: its word, then its choices as chips, the one in force lit. */
+  const tabChoice = <K extends keyof TabFilters>(word: string, title: string, key: K, choices: readonly (readonly [TabFilters[K], string])[]): HTMLElement => {
+    const row = el(doc, 'div', 'fx-asset-tab-field');
+    row.title = title;
+    const group = el(doc, 'div', 'fx-chip-group');
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', word);
+    for (const [value, label] of choices) {
+      const b = el(doc, 'button', 'fx-chip', label);
+      b.type = 'button';
+      const on = tabFilters[key] === value;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.addEventListener('click', () => setTabFilter(key, value));
+      group.append(b);
+    }
+    row.append(el(doc, 'span', 'fx-dim', word), group);
+    return row;
+  };
+  /** A dropdown row of the bar: its word, then its choices. */
+  const tabSelect = <K extends keyof TabFilters>(word: string, title: string, key: K, choices: readonly (readonly [TabFilters[K], string])[]): HTMLElement => {
+    const row = el(doc, 'label', 'fx-asset-tab-field');
+    row.title = title;
+    const sel = el(doc, 'select', 'fx-select') as HTMLSelectElement;
+    for (const [v, w] of choices) { const o = el(doc, 'option', '', w) as HTMLOptionElement; o.value = String(v); sel.append(o); }
+    sel.value = String(tabFilters[key]);
+    sel.setAttribute('aria-label', word);
+    sel.addEventListener('change', () => { const hit = choices.find(([v]) => String(v) === sel.value); if (hit) setTabFilter(key, hit[0]); });
+    row.append(el(doc, 'span', 'fx-dim', word), sel);
+    return row;
+  };
+  /**
+   * The tab's own filters under the search (the Forge's owner (OT.R112), 2026-12-01): Props -- props or clutter, collision,
+   * order (its Ladders chip taken out: the Forge's owner (OT.R112), 2026-12-01, "remove the ladder collision tag"); Textures -- used on this map, alpha, size, order; Characters -- side; Sounds -- loops or one-shots, with the
+   * sound switches; Effects -- the loop switch; Emitters -- what it does, with the sound switches; Turrets -- the gun.
+   * The other tabs have none: the bar is hidden.
+   */
+  const drawTabBar = (): void => {
+    const tab: ObjectTab = showChars ? 'characters' : objectTab;
+    const parts: HTMLElement[] = [];
+    if (tab === 'props') {
+      parts.push(
+        tabChoice('Show', 'Props, or the models a map places as clutter (its trees, rocks and ground cover), or both', 'propShow', [['all', 'All'], ['props', 'Props'], ['clutter', 'Clutter']]),
+        tabChoice('Collision', 'Whether the model has collision polygons (players, shots and the camera meet it)', 'propCollision', [['all', 'All'], ['solid', 'Solid'], ['none', 'None']]),
+        tabChoice('Sort', 'By name, or the most placed on its map first', 'propSort', [['name', 'Name'], ['placed', 'Most placed']]),
+      );
+    } else if (tab === 'texture') {
+      parts.push(
+        tabSelect('Category', 'What the texture is for, by the library the disc files it in: the environment\u2019s (the map\u2019s world and props), its characters\u2019, the guns\u2019, the particle effects\u2019 or the interface\u2019s', 'texKind',
+          [['environment', 'Environment'], ['characters', 'Characters'], ['weapons', 'Weapons'], ['effects', 'Effects'], ['hud', 'HUD'], ['all', 'All']]),
+        tabChoice('Alpha', 'Opaque textures, or those with alpha (see-through or cut-out: fences, foliage, glass)', 'texAlpha', [['all', 'All'], ['opaque', 'Opaque'], ['alpha', 'Alpha']]),
+        tabChoice('Size', 'By the longer edge: up to 64, 128, or 256 and over', 'texSize', [['all', 'All'], ['small', '\u226464'], ['medium', '128'], ['large', '\u2265256']]),
+        textureSortLabel,
+      );
+    } else if (tab === 'characters') {
+      parts.push(tabChoice('Side', 'SEALs, terrorists, or both', 'charSide', [['all', 'All'], ['seal', 'SEAL'], ['terrorist', 'Terrorist']]));
+    } else if (tab === 'sound') {
+      parts.push(tabSelect('Category', 'Where the sound comes from: the map\u2019s ambience, effects or voice bank, its music or spoken lines (streams), the guns\u2019, or a name only its scripts play', 'soundCategory',
+          [['all', 'All'], ...SOUND_CATEGORIES.map((c) => [c, SOUND_CATEGORY_WORDS[c]] as const)]),
+        tabChoice('Kind', 'The game\u2019s looping sounds (named with ~), or the one-shots', 'soundKind', [['all', 'All'], ['loops', 'Loops'], ['once', 'One-shots']]),
+        assetHoverSoundLabel, assetLoopSoundsLabel);
+    } else if (tab === 'effect') {
+      parts.push(assetLoopSoundsLabel);
+    } else if (tab === 'ambient') {
+      parts.push(tabChoice('Has', 'What the emitter does: plays a sound, draws particles, or lights', 'emitterHas', [['all', 'All'], ['sound', 'Sound'], ['particles', 'Particles'], ['light', 'Light']]),
+        assetHoverSoundLabel, assetLoopSoundsLabel);
+    } else if (tab === 'turret') {
+      // Its guns, as the tiles name them (the census's words), each once.
+      const guns = [...new Set((objectTiles('turret') ?? []).map(turretWeaponOf).filter(Boolean))].sort();
+      if (tabFilters.turretWeapon && !guns.includes(tabFilters.turretWeapon)) guns.unshift(tabFilters.turretWeapon);
+      if (guns.length > 1 || tabFilters.turretWeapon) {
+        const row = el(doc, 'label', 'fx-asset-tab-field');
+        row.title = 'The turret\u2019s gun';
+        const sel = el(doc, 'select', 'fx-select') as HTMLSelectElement;
+        for (const [v, w] of [['', 'Any'], ...guns.map((g) => [g, g])] as const) { const o = el(doc, 'option', '', w) as HTMLOptionElement; o.value = v; sel.append(o); }
+        sel.value = tabFilters.turretWeapon;
+        sel.setAttribute('aria-label', 'Turret gun');
+        sel.addEventListener('change', () => setTabFilter('turretWeapon', sel.value));
+        row.append(el(doc, 'span', 'fx-dim', 'Gun'), sel);
+        parts.push(row);
+      }
+    }
+    tabBar.setAttribute('aria-label', `${tab === 'props' ? 'Props' : tabWords(OBJECT_TABS.find(([k]) => k === tab)?.[1] ?? tab)} filters`);
+    tabBar.replaceChildren(...parts);
+    tabBar.hidden = parts.length === 0;
+  };
   const drawObjects = (kind: Exclude<ObjectTab, 'props' | 'characters'>): void => {
     const q = search.value.trim().toLowerCase();
-    const tiles = objectTiles(kind);
+    const unfiltered = objectTiles(kind);
+    const tiles = tabFiltered(kind, unfiltered);
     const word = OBJECT_TABS.find(([k]) => k === kind)?.[1] ?? kind;
     const items: HTMLElement[] = [];
     const matched = (tiles ?? []).filter((x) => !q || `${x.name} ${x.meta}`.toLowerCase().includes(q));
@@ -12597,7 +14018,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       // A map's own sounds wait on every map (what they all have is left out): said so.
       items.push(el(doc, 'li', 'fx-empty', filter === 'favs' && tiles !== null && !q ? `No favourite ${tabWords(word)} here yet: star one to keep it here` : tiles === null ? ((kind === 'sound' || kind === 'effect') && !scriptCommon
         ? `Reading every map's ${tabWords(word)}, to tell each map's own from what every map has…` : `Reading ${paletteStem() || 'every map'}'s ${tabWords(word)}…`)
-        : q ? `No ${tabWords(word)} match` : paletteStem() ? `No ${tabWords(word)} on ${paletteStem()}: choose another map above`
+        : q ? `No ${tabWords(word)} match` : unfiltered?.length ? `No ${tabWords(word)} match the filters above` : paletteStem() ? `No ${tabWords(word)} on ${paletteStem()}: choose another map above`
         : paletteSel.value === PALETTE_COMMON ? `A ${word.toLowerCase()} is one map's own: choose a map above for its ${tabWords(word)}` : `Choose a map above for its ${tabWords(word)}`));
     }
     list.replaceChildren(...items);
@@ -12632,7 +14053,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /** R6: the words the assets list shows when no prop does. */
   const paletteEmptyReason = (): string => (filter === 'favs' ? 'No favourites yet: star a prop to keep it here' : 'No props match: clear the search or choose another filter');
   /** R6 (the palette seam, `./shell/context` `ForgePalette`): the list's rows as the page draws them, its sections named. */
-  const paletteRows = (): PaletteRow[] => assetsShown(entriesOfPalette, favs, filter, search.value).map((a) => ({
+  const paletteRows = (): PaletteRow[] => assetsShown(paletteShown(), favs, filter, search.value).map((a) => ({
     assetId: a.asset, name: a.model, archive: a.archive, group: filter === 'all' && a.fav ? 'Favourites' : null, placed: a.placed,
     favourite: a.fav, chosen: chosen === a.asset,
   }));
@@ -12712,6 +14133,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   const drawAssetList = (): void => {
     drawPaletteCounts();
+    drawTabBar();
     applyAssetDisplay();
     chipFav.classList.toggle('is-on', !showChars && filter === 'favs');
     chipFav.setAttribute('aria-pressed', String(!showChars && filter === 'favs'));
@@ -12722,12 +14144,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       // Geometry mode: Textures alone (nothing else is placed in it).
       b.disabled = !!geometry?.isActive() && k !== 'texture';
     }
+    drawObjectsTab();
     // Favourites (on or off) every tab's (the Forge's owner (crispy, OT.R112), 2026-11-13); the program filter Programs'.
     chipFav.hidden = showChars;
     search.placeholder = showChars ? 'Search characters…' : objectTab === 'props' ? 'Search props…' : `Search ${tabWords(OBJECT_TABS.find(([k]) => k === objectTab)?.[1] ?? '')}…`;
     if (showChars) { drawCharacters(); return; }
     if (objectTab !== 'props' && objectTab !== 'characters') { drawObjects(objectTab); return; }
-    const shown = assetsShown(entriesOfPalette, favs, filter, search.value);
+    const shown = assetsShown(paletteShown(), favs, filter, search.value);
     let favsEnded = false;
     const items: HTMLElement[] = [];
     for (const a of shown) {
@@ -12784,7 +14207,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     assetTiles?.redrawn();
     updateAssetThumbnailObservations();
   };
-  const saveAssetBrowserSettings = (): void => writeKey(assetBrowserSettingsKey, JSON.stringify({ mode: assetViewMode, size: assetTileSize }));
+  const saveAssetBrowserSettings = (): void => writeKey(assetBrowserSettingsKey, JSON.stringify({ mode: assetViewMode, size: assetTileSize, tabs: tabFilters }));
   const setAssetViewMode = (mode: 'list' | 'grid'): void => {
     if (assetViewMode === mode) return;
     assetViewMode = mode;
@@ -12877,8 +14300,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
           const key = `${p.lib.toUpperCase()}:${p.model}`;
           if (seenShared.has(key)) continue;
           seenShared.add(key);
-          out.push({ asset: assetId(stem, p.model), model: p.model, placed: p.placed });
-        } else out.push({ asset: assetId(stem, p.model), model: p.model, placed: p.placed });
+          out.push({ asset: assetId(stem, p.model), model: p.model, placed: p.placed, ...(p.clutter ? { clutter: true } : {}), ...(p.solid ? { solid: true } : {}), ...(p.ladder ? { ladder: true } : {}) });
+        } else out.push({ asset: assetId(stem, p.model), model: p.model, placed: p.placed, ...(p.clutter ? { clutter: true } : {}), ...(p.solid ? { solid: true } : {}), ...(p.ladder ? { ladder: true } : {}) });
       }
       entriesOfPalette = [...out].sort((a, b) => a.model.localeCompare(b.model));
       drawAssets();
@@ -13118,15 +14541,26 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     } catch { mapLadders = []; }
     // The map's props, each at its placement's place (its matrix's translation, column-major), but a hidden one.
     const props = baseMap ? mapPropPlacements().flatMap(({ placement, model }): PropMark[] => {
-      if (hiddenKeys.has(placement.key)) return [];
+      if (hiddenKeys.has(placement.key) || quickHide.props.has(placement.key)) return [];   // the quick hide's too
       const m = baseMap!.props[placement.prop]?.matrices;
       const at = placement.index * 16;
       return m && m.length >= at + 16 ? [{ key: placement.key, model, at: [m[at + 12]!, m[at + 13]!, m[at + 14]!] }] : [];
     }) : [];
     // The spawn slots this map still has (one deleted from it, `./mapDataHide`, no billboard and no cell).
     const slotsNow = baseMap ? mapDataShown(baseMap).slots : [];
-    if (baseMap && base?.kind === 'map') overlays.placeSpawns(spawnsFor(baseMap.name) ?? null, slotsNow);
-    const specs = baseMap ? billboardSpecs(mapDataGroups(mapDataSource(baseMap), floorUnder), slotsNow, props) : [];
+    // A quick-hidden slot's cell goes with its mark (`slot:A1`).
+    if (baseMap && base?.kind === 'map') {
+      const slotKey = (sl: SpawnSlot): string => `slot:${sl.side === 0 ? 'A' : 'B'}${sl.index + 1}`;
+      const kept = slotsNow.filter((sl) => !quickHide.data.has(slotKey(sl)));
+      // A side's measured spawn marker goes once every one of its slots is quick-hidden (an isolate's, a whole side's).
+      const sideShown = (side: number): boolean => kept.some((sl) => sl.side === side) || !slotsNow.some((sl) => sl.side === side);
+      overlays.placeSpawns(spawnsFor(baseMap.name) ?? null, kept, { a: sideShown(0), b: sideShown(1) });
+    }
+    // A quick-hidden item (`quickHide.data`) has no mark: unseen and unpicked, until U. Every mark kept beside
+    // (`mapDataAll`): a hidden item's drawn node is found by it (`syncQuickCuts`).
+    const allSpecs = baseMap ? billboardSpecs(mapDataGroups(mapDataSource(baseMap), floorUnder), slotsNow, props) : [];
+    mapDataAll = new Map(allSpecs.map((s) => [s.key, s]));
+    const specs = allSpecs.filter((s) => !quickHide.data.has(s.key));
     mapDataIndex = new Map(specs.map((s) => [s.key, s]));
     // A selected item the marks no longer have (hidden since) goes; a new base clears it before (`door:0` is another door).
     if (mapDataSelected && !mapDataIndex.has(mapDataSelected.key)) mapDataSelected = null;
@@ -13143,7 +14577,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // The map's tactical zones' rectangles, each at the floor under its middle (the file places them on the ground plane only).
     if (mapZoneLines) { scene.remove(mapZoneLines); mapZoneLines.geometry.dispose(); (mapZoneLines.material as Material).dispose(); mapZoneLines = null; }
     // The zones this map still has: one deleted from it (`./mapDataHide`) leaves no rectangle behind.
-    const tacZones = baseMap ? mapDataShown(baseMap).tac?.zones ?? [] : [];
+    const tacZones = (baseMap ? mapDataShown(baseMap).tac?.zones ?? [] : []).filter((_, i) => !quickHide.data.has(`taczone:${i}`));   // a quick-hidden one's too
     if (tacZones.length) {
       mapZoneLines = zoneOutlines(tacZones.map((z) => ({ ...z, y: floorUnder((z.minX + z.maxX) / 2, (z.minZ + z.maxZ) / 2) })));
       scene.add(mapZoneLines);
@@ -13167,8 +14601,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       camera: map.camera,
       ...(map.night ? { night: map.night } : {}),
       ...(map.shadowVector ? { shadowVector: map.shadowVector } : {}),
-      ...(map.envMaterials ? { envMaterials: map.envMaterials } : {}),
-      flares: baseView?.flares?.().length ?? 0,
       legacyLight: settings.timeOfDay === null && settings.light < 1 ? settings.light : null,
     }) : []);
   }
@@ -13229,7 +14661,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    */
   const propMarksShown = (): boolean => billboardsOn && !billboardsOff.has('mapProps');
   /** A placement a click or a box may pick: its kind shown (`kindSelectable`). */
-  const rootSelectable = (r: Object3D): boolean => !editorHiddenNow(r) && kindSelectable(userKindOfRoot(r));
+  const rootSelectable = (r: Object3D): boolean => !outOfView(r) && kindSelectable(userKindOfRoot(r));
   function syncUserBillboards(): void {
     applyEditorHidden();                                       // the editor's hiding first: a hidden one has no mark
     if (userMarksStale || roots.length !== userMarksOf.length || roots.some((r, i) => r !== userMarksOf[i])) {
@@ -13241,7 +14673,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
           ...(r.userData['forgeSpawn'] === 'A' || r.userData['forgeSpawn'] === 'B' ? { team: r.userData['forgeSpawn'] as 'A' | 'B' } : {}),
           ...(r.userData['forgeRespawn'] === 'A' || r.userData['forgeRespawn'] === 'B' ? { respawn: r.userData['forgeRespawn'] as 'A' | 'B' } : {}),
         });
-        return kind && !editorHiddenNow(r) ? [{ key: userMarkKeyOf(r), kind, label: placedLabel(r), object: r }] : [];
+        return kind && !outOfView(r) ? [{ key: userMarkKeyOf(r), kind, label: placedLabel(r), object: r }] : [];
       }));
       highlightSelectionMark();
     }
@@ -13261,15 +14693,23 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const refreshPlacementGround = (): void => {
     const baseGround = editedBaseGround();
     if (!baseGround) { placementGrid = null; return; }
-    const placed: (PieceHull | ContentPiece)[] = [];
+    const placed: (PieceHull | ContentPiece | ClutterPieceHull)[] = [];
     for (const [i, r] of roots.entries()) {
+      // A clutter piece (`Piece.clutter`): its model's walk, read once (then the grid again), composed as a record.
+      if (r.userData['forgePiece'] && isClutterPiece(r)) {
+        const asset = String(r.userData['forgePiece']);
+        if (!clutterProtos.has(asset)) { void clutterProtoOf(asset).then(() => refreshPlacementGround()); continue; }
+        r.updateMatrix();
+        placed.push({ owner: pieceOwnerOf(r, i), clutter: clutterProtos.get(asset) ?? null, modelName: parseAssetId(asset)?.model ?? '', m: Array.from(r.matrix.elements) });
+        continue;
+      }
       // R6 (3): a pack piece's hull is the content provider's, through the page's resolver (`layoutGround`).
       const content = r.userData['forgePiece'] ? r.userData['forgeContent'] as ContentRef | undefined : undefined;
       if (content) { r.updateMatrix(); placed.push({ owner: `forge/piece_${i}`, content, m: Array.from(r.matrix.elements) }); continue; }
       const polys = r.userData['forgeHull'] as WorldPoly[] | undefined;
       if (!polys || polys.length === 0) continue;
       r.updateMatrix();
-      placed.push({ owner: `forge/piece_${i}`, polys, m: Array.from(r.matrix.elements) });
+      placed.push({ owner: `forge/piece_${i}`, polys, m: Array.from(r.matrix.elements), ...(r.userData['forgeNoCollision'] === true ? { noCollision: true as const } : {}) });
     }
     placementGrid = placementGridOf(baseGround, placed, resolveContent);
   };
@@ -13299,13 +14739,20 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       // A blank base's edited geometry's last Build (`./geometry/editor` `editedBlank`), else the floor's own hull.
       : preview ?? geometry?.editedBlank()?.ground ?? floorGround(FLOOR_SIZE);
     if (!baseGround) return null;
-    const entries: (PieceHull | ContentPiece)[] = [];
+    const entries: (PieceHull | ContentPiece | ClutterPieceHull)[] = [];
     let solid = 0;
     for (const [i, r] of roots.entries()) {
       const asset = r.userData['forgePiece'] as string | undefined;
       if (!asset) continue;
       r.updateMatrix();
-      const owner = `forge/piece_${i}`, m = Array.from(r.matrix.elements);
+      const owner = pieceOwnerOf(r, i), m = Array.from(r.matrix.elements);
+      // A clutter piece (`Piece.clutter`): its model's walk composed as a CLUTTER.ZAR record (`./ground` `ClutterPieceHull`).
+      if (isClutterPiece(r)) {
+        const proto = await clutterProtoOf(asset);
+        entries.push({ owner, clutter: proto, modelName: parseAssetId(asset)?.model ?? '', m });
+        if (proto?.owners.some((o) => o.polys.length > 0)) solid++;
+        continue;
+      }
       // R6 (3, FCW-09): a pack piece goes to `layoutGround` as its reference; the content provider gives its hull, or
       // its miss (unresolved, or placed other than by a turn about +Y).
       const content = r.userData['forgeContent'] as ContentRef | undefined;
@@ -13316,7 +14763,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         continue;
       }
       const polys = await hullOf(asset);
-      if (polys) { entries.push({ owner, polys, m }); solid++; }
+      // Its collision off (`Piece.collision`): placed with no polygons, a node with no `di` (`./ground` `PieceHull.noCollision`).
+      const noCollision = r.userData['forgeNoCollision'] === true;
+      if (polys) { entries.push({ owner, polys, m, ...(noCollision ? { noCollision: true as const } : {}) }); if (!noCollision) solid++; }
     }
     const misses: ContentMiss[] = [];
     return { ground: layoutGround(baseGround, entries, resolveContent, misses), solid, groundMap, misses };
@@ -13464,6 +14913,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     baseMap = null;
     charMap = null;
     hiddenDrawn = new Set();
+    quickHide.clear();                                         // the quick hide is this base's view's (the geometry's: its reset)
+    quickCutDrawn = new Set();                                 // the view that held the cuts is gone with it
+    drawQuickHideNotice();
     scene.remove(floor);
   };
   /**
@@ -13544,7 +14996,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // R6 (7): a content base's world is its authored map; its library (`map`) fills the palette and gives its characters.
     const loaded = b.kind === 'content' ? await loadContentWorld(b, known ? map : null) : null;
     const authored = loaded?.world ?? null;
-    const v = b.kind === 'map' ? buildWorld(map) : authored ? buildWorld(authored) : null;
+    const v = b.kind === 'map' ? buildWorld(map, { editorLight: true }) : authored ? buildWorld(authored, { editorLight: true }) : null;
     if (v) { for (const task of v.revealWorld) task(); for (const task of v.revealProps) task(); }
     // R7-3: the authored map's own props, drawn before the swap as the rest of its world is.
     const ownProps = loaded && loaded.props.length ? await newContentBaseProps(loaded.props) : null;
@@ -13654,7 +15106,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (!r) { if (strict && !p.content) throw new ForgeAgentError('ABSENT_ASSET', `${p.asset} has no geometry on this disc`); r = missingPiece(p.asset); missing++; }
       r.matrix.fromArray(p.m);
       r.matrix.decompose(r.position, r.quaternion, r.scale);
-      if (p.locked) r.userData['forgeLock'] = true;
+      if (p.active === false) r.userData['forgeInactive'] = true;   // its node off at the load (`Piece.active`)
+      if (p.collision === false) r.userData['forgeNoCollision'] = true;   // its collision off (`Piece.collision`: placed with no polygons)
+      if (p.clutter) r.userData['forgeClutter'] = true;                    // placed as clutter (`Piece.clutter`: an instance, no node)
       r.userData['forgeId'] = ids.pieces[i];
       if (p.content) r.userData['forgeContent'] = JSON.parse(JSON.stringify(p.content)) as Piece['content'];   // a pack's piece: its reference kept
       staged.push(r);
@@ -13663,7 +15117,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const r = spawnMarker(sp.team);
       r.position.set(...sp.p);
       r.rotation.y = sp.yaw;
-      if (sp.locked) r.userData['forgeLock'] = true;
       r.userData['forgeId'] = ids.spawns[i];
       staged.push(r);
     }
@@ -13673,7 +15126,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const r = newNpc(n.side, n.type, stagedBase?.map ?? charMap);
       r.position.set(...n.p);
       r.rotation.y = n.yaw;
-      if (n.locked) r.userData['forgeLock'] = true;
       r.userData['forgeId'] = ids.npcs?.[npcAt++];
       staged.push(r);
     }
@@ -13683,7 +15135,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         const r = await newAccess(kind, t.source, t.name);
         r.position.set(...t.at);
         r.rotation.y = t.yaw;
-        if (t.locked) r.userData['forgeLock'] = true;
         staged.push(r);
         if (kind === 'gate') stagedGates.push(r);
       }
@@ -13695,7 +15146,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const r = newForgeObject({ kind: o.kind, source: o.source, name: o.name });
       r.position.set(o.at[0], o.at[1], o.at[2]);
       r.rotation.y = o.yaw;
-      if (o.locked) r.userData['forgeLock'] = true;
       staged.push(r);
       stagedObjects.push(r);
     }
@@ -13725,52 +15175,44 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (t.script) switchScript.set(r, scriptFromFile(t.script, stagedOwn));
       r.position.set(...t.at);
       r.rotation.y = t.yaw;
-      if (t.locked) r.userData['forgeLock'] = true;
       staged.push(r);
     }
     for (const t of l.doors ?? []) {
       const r = await newDoor(t.source, t.name);
       r.position.set(...t.at);
       r.rotation.y = t.yaw;
-      if (t.locked) r.userData['forgeLock'] = true;
       staged.push(r);
     }
     for (const t of l.turrets ?? []) {
       const r = await newTurret(t.source, t.name);
       r.position.set(...t.at);
       r.rotation.y = t.yaw;
-      if (t.locked) r.userData['forgeLock'] = true;
       staged.push(r);
     }
     for (const f of l.flares ?? []) {
       const r = await newFlare(f.source, f.name);
       r.position.set(...f.at);
-      if (f.locked) r.userData['forgeLock'] = true;
       staged.push(r);
     }
     for (const s of l.respawns ?? []) {
       const r = respawnMarker(s.team);
       r.position.set(...s.p);
       r.rotation.y = s.yaw;
-      if (s.locked) r.userData['forgeLock'] = true;
       staged.push(r);
     }
     for (const t of l.tacPoints ?? []) {
       const r = newPoint(t.name, t.kind);
       r.position.set(...t.at);
-      if (t.locked) r.userData['forgeLock'] = true;
       staged.push(r);
     }
     for (const v of l.scenicViews ?? []) {
       const r = newView(v.name, v.yaw, v.pitch);
       r.position.set(...v.at);
-      if (v.locked) r.userData['forgeLock'] = true;
       staged.push(r);
     }
     for (const z of l.extractionZones ?? []) {
       const r = newZone(z.name, z.size[0], z.size[1]);
       r.position.set(...z.at);
-      if (z.locked) r.userData['forgeLock'] = true;
       staged.push(r);
     }
     for (const h of l.hostages ?? []) {
@@ -13778,7 +15220,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       r.userData['forgeHostage'] = { ...(h.name ? { name: h.name } : {}), ...(h.character ? { character: h.character } : {}), ...(h.source ? { source: h.source } : {}) };
       r.position.set(...h.p);
       r.rotation.y = h.yaw;
-      if (h.locked) r.userData['forgeLock'] = true;
       staged.push(r);
     }
     for (const m of markersOfBomb(l.objectives?.bomb)) {
@@ -13787,7 +15228,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (markId !== undefined) r.userData['forgeId'] = markId;
       r.position.set(...m.at);
       r.rotation.y = m.yaw;
-      if (m.locked) r.userData['forgeLock'] = true;           // FG-49's lock, as a piece's
       // A site's file values (its reach, its own keys) ride the marker, so a save keeps them (the forge seat's low 2).
       if (m.kind !== 'start') r.userData['forgeBombFile'] = { range: m.range, elevation: m.elevation, ...(m.rest ? { rest: m.rest } : {}) };
       addSiteGuide(r);
@@ -13815,8 +15255,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     layoutMode = l.mode ? JSON.parse(JSON.stringify(l.mode)) as RecordMode : null;
     // FCW-32: the rules entities and the rules, kept as they were
     layoutEntities = JSON.parse(JSON.stringify({ zones: l.zones, markers: l.markers, spawners: l.spawners })) as typeof layoutEntities;
+    // No lock in the editor (the Forge's owner (OT.R112), 2026-12-02: "remove the whole locking/lock mechanism and icon"): a lock an older
+    // file carries on a rules entity is let go here, so nothing it names refuses an edit; the next save writes none.
+    for (const e of [...(layoutEntities.zones ?? []), ...(layoutEntities.markers ?? []), ...(layoutEntities.spawners ?? [])]) delete (e as { locked?: unknown }).locked;
     layoutRules = (l as ForgeLayout).rules ? JSON.parse(JSON.stringify((l as ForgeLayout).rules)) as ForgeRulesDraft : null;
-    bombRest = bombRestOf(l.objectives?.bomb);              // never the start's lock: an unlock sticks (the review's medium)
+    bombRest = bombRestOf(l.objectives?.bomb);              // never the start's lock (`./bombMarkers`)
     parentOf.clear();
     for (const r of [...roots]) removeRoot(r);
     layoutName = l.name ?? '';
@@ -13914,6 +15357,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   const openLayoutNow = async (l: Layout): Promise<void> => {
     const opening = bundleOfLayout.get(l) ?? null;                 // FP-6 item 3: this open's own bundle, or none
+    // A layout opens with the switches never kept off (`VIEW_NOT_KEPT`: the UV checker), whatever the last one had.
+    let notKept = false;
+    for (const id of VIEW_NOT_KEPT) if (view[id]) { view[id] = false; const box = viewportToggleInputs.get(id); if (box) box.checked = false; notKept = true; }
+    if (notKept) applyView();
     busy = true;
     busyCause = 'open';
     const stem = l.base.kind === 'map' ? l.base.archive : null;
@@ -14089,6 +15536,68 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       },
     };
   }
+  // The quick hide's test instrument (a development build's only; no game behaviour): what the viewport draws while
+  // H, Shift+H and U run -- the base view's world and props, the editor's own view and its wireframe, the collision
+  // view, the user placements, the marks and the notice -- and the geometry objects' ids, to pick from the Outliner.
+  if (import.meta.env.DEV) {
+    (globalThis as { __forgeQuickHide?: unknown }).__forgeQuickHide = {
+      state: () => ({
+        base: base?.kind ?? null,
+        library: base?.kind === 'blank' ? !!charMap : null,
+        notice: quickHideLine.hidden ? null : quickHideLine.textContent,
+        baseWorldVisible: baseView ? baseView.worldObjects.filter((o) => o.visible).length : null,
+        basePropsVisible: baseView ? baseView.propObjects.filter((o) => o.visible).length : null,
+        editor: geometry?.quickHideDebug() ?? null,
+        hullView: hullView ? { visible: hullView.group.visible, counts: Object.fromEntries(hullView.counts ?? []) } : null,
+        roots: roots.length, rootsVisible: roots.filter((r) => r.visible).length,
+        marks: mapDataIndex.size, quickData: quickHide.data.size, quickProps: quickHide.props.size,
+        placementsHidden: [...editorHidden].length, picks: picks.size, geoPicks: [...geoPicks],
+        undo: undoMeta(history)?.label ?? null,
+      }),
+      geoIds: (): string[] => (geometry?.outlineObjects('geometry') ?? []).map((o) => o.id),
+      /** A geometry object selected as its Outliner row's click does: Geometry mode's own, else Object mode's `geoPicks`. */
+      selectGeo: (id: string, add = false): void => {
+        if (geometry?.isActive()) { geometry.selectObject(id, add); noteSelectionSoon(); return; }
+        if (!selectGeometry) return;                            // Object mode selects no geometry (2026-12-02)
+        if (!add) select(null);
+        geometry?.openBase();
+        geoPicks.add(id);
+        showSelection();
+      },
+      /** What the scene draws now, by kind: wireframe overlays, flare glows, other meshes (visible to the root). */
+      drawn: (): { wireframe: number; flares: number; meshes: number } => {
+        const out = { wireframe: 0, flares: 0, meshes: 0 };
+        scene.traverseVisible((o) => {
+          if (o.name.endsWith(' wireframe')) out.wireframe++;
+          else if (o.name.endsWith('(flare)') && o.layers.isEnabled(0)) out.flares++;
+          else if (o instanceof Mesh) out.meshes++;
+        });
+        return out;
+      },
+      /** Geometry mode turned on or off directly (the mode picker's own call), its outcome or the error it threw. */
+      geoMode: (on: boolean): string => {
+        try { geometry?.setActive(on); return `active=${geometry?.isActive() ?? 'no editor'}`; }
+        catch (e) { return `threw: ${e instanceof Error ? e.message : String(e)}`; }
+      },
+      /** The layout's placement `i` selected, as its Outliner row's click does. */
+      selectRoot: (i: number, add = false): void => { const r = roots[i]; if (!r) return; if (add) { picks.add(r); showSelection(); } else select(r); },
+      /** Everything the scene still draws outside the geometry editor's own view: each visible leaf's path of names. */
+      visibleLeaves: (): string[] => {
+        const own = geometry?.view()?.group ?? null;
+        const out: string[] = [];
+        const walk = (o: Object3D, trail: string): void => {
+          if (!o.visible || o === own) return;
+          const here = `${trail}/${o.name || o.type}`;
+          if (!o.children.length) { if ((o as Mesh).isMesh || (o as LineSegments).isLineSegments || o.type === 'Sprite' || o.type === 'Line' || o.type === 'Points') out.push(here); return; }
+          for (const c of o.children) walk(c, here);
+        };
+        for (const c of scene.children) walk(c, '');
+        return out;
+      },
+      /** The base view's props still drawn: each one's name (what a hide left behind). */
+      propsVisible: (): string[] => (baseView?.propObjects ?? []).filter((o) => o.visible).map((o) => o.name || o.type),
+    };
+  }
   // LATER 141 (a test instrument, a development build's only; no game behaviour): `e2e/forgeHide.spec.ts` opens a map,
   // hides and shows a map prop's placement by its key as Hide and the outliner's Show do (FG-17), and reads the base
   // view's drawn line strips -- their summed segment length; a hidden placement's strips collapse onto a point
@@ -14097,6 +15606,26 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     (globalThis as { __forgeHide?: unknown }).__forgeHide = {
       /** The page's own first map open and nothing loading: the spec opens its map after, never beside, the page's. */
       ready: (): boolean => base !== null && !busy,
+      /** Each disc MP map's sky parts (`./skyDome` `skyPartsOf`): their count, textures and whether any scrolls. */
+      skyProbe: async () => {
+        const out: Record<string, { label: string; parts: number; textures: string[]; scrolls: boolean }> = {};
+        for (const e of entries.filter((x) => !x.campaign && !absent.has(x.stem))) {
+          const lib = await hostageLibOf(e.stem);
+          if (!lib) continue;
+          const parts = skyPartsOf(lib);
+          out[e.stem] = { label: e.label, parts: parts.length, textures: [...new Set(parts.map((p) => p.textureName ?? ''))], scrolls: parts.some((p) => !!p.scroll) };
+        }
+        return out;
+      },
+      /** The match's sound data over the open map with `stem`'s ambience (`LayoutSettings.ambience`): its beds, first banks. */
+      ambienceProbe: async (stem: string | null) => {
+        const e = stem ? entries.find((x) => x.stem === stem) : undefined;
+        const map = baseMap ?? charMap;
+        if (!map) return null;
+        const r = await matchExtras(archives.sourceRequest(), map, undefined, undefined, undefined, e ? { path: e.path, archive: e.stem } : undefined);
+        const d = r.sound?.data;
+        return d ? { beds: d.beds, first: d.banks.slice(0, 3).map((b) => [b.file, b.only ?? null]), missing: d.missing.filter((m) => /ambience/.test(m)), loops: r.sound?.loops.length } : null;
+      },
       open: async (stem: string): Promise<void> => {
         for (let i = 0; busy && i < 100; i++) await new Promise((r) => setTimeout(r, 100));   // a load under way finishes first
         await openLayout(emptyLayout({ kind: 'map', archive: stem }));
@@ -14190,7 +15719,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     }
     if (only === 'map') return baseView ? ray.intersectObjects([baseView.group], true).find((h) => shown(h.object)) ?? null : null;
     const targets: Object3D[] = [...roots, ...worldTargets()];
-    // A locked placement is struck as any is (the owner, 2026-11-11: locked ones selectable); its edits are refused.
     return ray.intersectObjects(targets, true).find((h) => {
       return shown(h.object);
     }) ?? null;
@@ -14315,6 +15843,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const selectTargetAt = (ndc: Vector2): SelectTarget | null => {
     const hit = pick(ndc);
     const chose = selectMapProps && selectUserProps ? hit : selectUserProps ? pick(ndc, 'placed') : selectMapProps ? pick(ndc, 'map') : null;
+    // The geometry under the cursor (Object mode): a wall even while geometry is not selected here (the Forge's owner (OT.R112), 2026-12-02:
+    // "now you can select objects behind the geometry in object mode. don't do that") -- nothing behind it is taken.
+    const wall = geometry && !geometry.isActive() ? geometry.objectAt(ndc) : null;
     ray.setFromCamera(ndc, fly.viewportCamera());
     // A map data billboard, when it is the nearest thing under the cursor (one behind a wall is not drawn, so not picked).
     const mark = mapBillboards.pick(ray, selectHidden);
@@ -14325,7 +15856,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const propKey = placementOfMark(mark.key);
       const allowed = userRoot ? selectUserProps && rootSelectable(userRoot)
         : selectMapProps && (propKey ? propMarksShown() : kindSelectable(mapDataIndex.get(mark.key)?.kind ?? null));
-      if (allowed && mark.distance <= (chose?.distance ?? Infinity)) {
+      // A billboard drawn on top is taken through geometry, as it is seen (the Forge's owner (OT.R112), 2026-12-02: "we should still be able
+      // to select billboards through geometry, but not the object box"): its `distance` 0. A mark found where it is not
+      // drawn on top -- a hidden one's box (Select hidden overlays), or Always on top off -- stands at its true distance,
+      // walled by the geometry in front as an object is.
+      const walled = !!wall && mark.distance > wall.distance + 1e-3;
+      if (allowed && !walled && mark.distance <= (chose?.distance ?? Infinity)) {
         if (userRoot) return { kind: 'root', r: userRoot };
         const found = propKey ? mapPropPlacements().find(({ placement }) => placement.key === propKey) : undefined;
         if (found) return { kind: 'mapProp', placement: found.placement, model: found.model };
@@ -14336,6 +15872,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // A geometry object, when it is the nearest thing struck (`geoAt`).
     const geoId = geoAt(ndc, chose);
     if (geoId) return { kind: 'geo', id: geoId };
+    // Geometry nearer than what was struck (or nothing struck at all): it hides what is behind it, so nothing is taken.
+    if (wall && (!chose || wall.distance < chose.distance - 1e-3)) return null;
     // A placement of a kind its View switch hides is passed over, as nothing there.
     const struck = forgeRootOf(chose?.object ?? null);
     if (struck) return rootSelectable(struck) ? { kind: 'root', r: struck } : null;
@@ -14578,12 +16116,18 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       case 'cut': if (!playing) cutSelection(); break;
       // The File menu's keys (the owner, 2026-11-11): each presses its row's button, as the menu does.
       case 'openLayout': if (!playing) openBtn.click(); break;
-      case 'saves': if (!playing) saveBtn.click(); break;
+      case 'saves': if (!playing) void saveLayout(); break;
+      case 'saveAs': if (!playing) void saveLayoutAs(); break;
+      case 'closeLayout': if (!playing) void closeLayout(); break;
       case 'walk': toggleWalk(); break;                          // FG-50: Walk and Edit, the camera kept
       case 'play': togglePlay(); break;
       case 'stopWalk': stopPlay(); break;
       case 'door': walk.action(); break;                        // the test room's action key (a door)
       case 'docks': setDocks(doc.body.classList.contains('fx-docks-off')); break;
+      // The quick hide (the Forge's owner (crispy, OT.R112), 2026-11-24): H the selection, Shift+H everything else, U all back -- the view's alone.
+      case 'hide': if (!playing) quickHideSelection('selected'); break;
+      case 'hideOthers': if (!playing) quickHideSelection('others'); break;
+      case 'unhideAll': if (!playing) quickUnhideAll(); break;
       case 'frame': frameSelection(); break;
       // Not mid-drag: a gizmo drag keeps the mode it began in (the camera keeps W / E / R itself while it navigates).
       case 'translate': case 'rotate': case 'scale':
@@ -14658,7 +16202,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /** When the placements' clipboard was last filled (`performance.now()`): Paste takes the latest copy (`pasteClipboard`). */
   let clipAt = -Infinity;
   const copySelection = (): void => {
-    const from = picks.items.filter((r) => !lockedOf(r));
+    const from = [...picks.items];
     const geoIds = [...geoPicks];
     if (from.length === 0 && geoIds.length === 0) { say('nothing to copy', true); return; }
     // The geometry objects picked in Object mode to the geometry's clipboard, stamped as this copy (both pasted together).
@@ -14685,7 +16229,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   /** Cut (the Edit menu, Ctrl+X): the placements and geometry objects copied (`copySelection`), then deleted -- one step to undo. */
   const cutSelection = (): void => {
-    if (!picks.items.some((r) => !lockedOf(r)) && geoPicks.size === 0) { say('nothing to cut', true); return; }
+    if (picks.size === 0 && geoPicks.size === 0) { say('nothing to cut', true); return; }
     copySelection();
     basePicks.clear();                                          // a map prop's hiding is not a cut: yours alone
     dataPicks.clear();
@@ -14706,9 +16250,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const made = geometry.pasteObjects();
       if (made.length) {
         picks.clear(); basePicks.clear(); dataPicks.clear(); geoPicks.clear();
-        for (const id of made) geoPicks.add(id);
+        if (selectGeometry) for (const id of made) geoPicks.add(id);   // never in Object mode (2026-12-02)
         showSelection();
-        if (!placePaste) say(`pasted ${made.length} geometry object${made.length === 1 ? '' : 's'} in place: drag it off with the gizmo`);
+        if (!placePaste) say(`pasted ${made.length} geometry object${made.length === 1 ? '' : 's'} in place: move it in Geometry mode`);
       }
     }
     if (placePaste) { if (!geoPaste) geoPicks.clear(); pastePlacements(); }
@@ -14800,7 +16344,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (!cloneable(s)) return null;
     const c = s.clone(true);
     delete c.userData['forgeId'];
-    delete c.userData['forgeLock'];
     c.traverse((o) => {
       const kind = o.userData['forgeGuideKind'] as string | undefined;
       if (kind === 'userScenicViews' || (u['forgeHostage'] && o.parent === c && (o as LineSegments).isLineSegments)) keepWorldTurn(o);
@@ -14915,6 +16458,111 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const named = models.length <= 3 ? models.join(', ') : `${models.slice(0, 3).join(', ')} and ${models.length - 3} more`;
     notifier.refused(`Hidden, but no collision of its own was found for ${named}: if it is solid in the game, its collision is part of the map and stays (an invisible wall)`);
   };
+  /* ---------- the quick hide (`./quickHide`: the editor's view alone) ---------- */
+
+  /** The quick hide's line drawn again from what is hidden now (a declaration: the editor's hiding may run before it). */
+  function drawQuickHideNotice(): void {
+    const text = quickHideNotice({
+      placements: roots.filter((r) => editorHidden.has(r)).length,
+      props: quickHide.props.size,
+      data: quickHide.data.size,
+      geometry: geometry?.quickHiddenCount() ?? 0,
+    }, keyLabel('app.unhideAll'));
+    quickHideLine.hidden = text === null;
+    quickHideLine.innerHTML = text === null ? '' : icon('quickHidden');   // never the visibility toggle's eye
+    if (text !== null) quickHideLine.append(el(doc, 'span', '', text));
+    if (text !== null && quickHideLine.parentElement !== legendStack) legendStack.append(quickHideLine);
+    if (text !== null && !legendStack.isConnected) viewport.append(legendStack);
+    quickHideLine.title = 'Hidden in the editor for now (not saved, never in a match). Click to unhide all.';
+  }
+  quickHideLine.addEventListener('click', () => { quickUnhideAll(); quickHideLine.blur(); });
+  /** What the views and the selection show after the quick hide changed: hidden ones let go, the marks drawn again. */
+  const quickHideRedraw = (): void => {
+    for (const r of [...picks.items]) if (editorHiddenNow(r)) picks.remove(r);
+    for (const b of [...basePicks.items]) if (quickHide.props.has(b.key)) basePicks.remove(b);
+    for (const k of [...dataPicks.keys()]) if (quickHide.data.has(k)) dataPicks.delete(k);
+    if (mapDataSelected && quickHide.data.has(mapDataSelected.key)) mapDataSelected = null;
+    for (const id of [...geoPicks]) if (geometry?.isQuickHidden(id)) geoPicks.delete(id);
+    applyEditorHidden();
+    syncHiddenDrawn();
+    drawMapBillboards();
+    syncQuickCuts();                                           // a native map's own doors, gates, cranes, turrets
+    showSelection();
+    drawOutliner();
+    drawQuickHideNotice();
+  };
+  /**
+   * H (`selected`): the selection quick-hidden -- the placements (each with everything under it), the map props, the map
+   * items, the geometry objects. Shift+H (`others`): everything shown but the selection (isolate) -- a kept placement's
+   * parents and children stay with it. In Geometry mode, its own selection's objects.
+   */
+  const quickHideSelection = (how: 'selected' | 'others'): void => {
+    const isolate = how === 'others';
+    // Geometry mode's H hides its own selection's objects; its isolate (Shift+H, Ctrl+H) is the page's below, the
+    // geometry kept being Geometry mode's selection -- every other object, prop and map item hidden too (the owner,
+    // 2026-11-24: "all the world geometry, props, and other objects to be hidden except for my object selected").
+    if (geometry?.isActive() && !isolate) {
+      const ids = geometry.selectedObjectIds();
+      if (!ids.length) { notifier.refused('Select something to hide'); return; }
+      const n = geometry.quickHide(ids);
+      syncQuickCuts();                                         // its sections' lamps and the props under them
+      drawQuickHideNotice();
+      drawOutliner();
+      noteQuickHideStep(isolate ? 'Hide unselected' : 'Hide selected');
+      say(n ? `${n} geometry object${n === 1 ? '' : 's'} hidden for now · ${keyLabel('app.unhideAll') || 'Unhide all'} to show` : 'Nothing more to hide');
+      return;
+    }
+    const placements = [...picks.items];
+    const props = basePicks.items.map((b) => b.key);
+    const data = [...dataPicks.keys(), ...(mapDataSelected && !dataPicks.has(mapDataSelected.key) ? [mapDataSelected.key] : [])];
+    const geo = geometry?.isActive() ? geometry.selectedObjectIds() : [...geoPicks];
+    if (placements.length + props.length + data.length + geo.length === 0) { notifier.refused(isolate ? 'Select something to keep shown' : 'Select something to hide'); return; }
+    let n = 0;
+    if (!isolate) {
+      n += addAll(editorHidden, placements);
+      n += addAll(quickHide.props, props);
+      n += addAll(quickHide.data, data);
+      if (geo.length && geometry) n += geometry.quickHide(geo);
+    } else {
+      // A kept placement's parents and children kept too: hiding a parent would hide it with its subtree.
+      const kept = new Set<Object3D>();
+      for (const r of placements) {
+        kept.add(r);
+        for (const d of descendantsOf(r)) kept.add(d);
+        for (let a = parentOf.get(r); a; a = parentOf.get(a)) kept.add(a);
+      }
+      n += addAll(editorHidden, others(roots.filter((r) => !editorHiddenNow(r)), kept));
+      n += addAll(quickHide.props, others(mapPropPlacements().map((p) => p.placement.key).filter((k) => !hiddenKeys.has(k)), props));
+      const dataShown = [...mapDataIndex.values()].filter((spec) => spec.kind !== 'mapProps').map((spec) => spec.key);
+      n += addAll(quickHide.data, others(dataShown, data));
+      // The facade props (lamps' glows): never selectable, so never kept.
+      if (!quickHide.facades && ((baseMap?.props ?? []).some((p) => p.facade !== 0) || (baseMap?.lines?.length ?? 0) > 0)) { quickHide.facades = true; n++; }
+      if (geometry && geometry.openBase()) n += geometry.quickHideOthers(geo);
+    }
+    quickHideRedraw();
+    noteQuickHideStep(isolate ? 'Hide unselected' : 'Hide selected');
+    say(n ? `${n} hidden for now · ${keyLabel('app.unhideAll') || 'Unhide all'} to show` : 'Nothing more to hide');
+  };
+  /**
+   * A quick hide's step (the Forge's owner (crispy, OT.R112), 2026-11-24: "make the hide/unhide commands part of the undo/redo"): the view as it
+   * stands now, quick hide and selection, named `label`; none when nothing changed.
+   */
+  const noteQuickHideStep = (label: string): void => {
+    if (busy || !decodeHistoryStep(history.current()).text) return;
+    if (recordSelection(history, selectionIds(), selRecord(), label)) refreshUndo();
+  };
+  /** U: everything the quick hide has out shown again. */
+  const quickUnhideAll = (): void => {
+    const n = roots.filter((r) => editorHidden.has(r)).length + quickHide.size + (geometry?.quickHiddenCount() ?? 0);
+    // Nothing out of the view (every layer's geometry ids counted): no redraw, no step -- a layer switch's common case.
+    if (!editorHidden.size && !quickHide.size && !(geometry?.quickHiddenIds().length)) return;
+    editorHidden.clear();
+    quickHide.clear();
+    geometry?.quickUnhideAll();
+    quickHideRedraw();
+    noteQuickHideStep('Unhide all');
+    if (n) say(`${n} shown again`);
+  };
   const remove = (): void => {
     // The geometry objects picked in Object mode (the Forge's owner (crispy, OT.R112), 2026-11-16): deleted with the rest -- after it, and folded
     // into its step when the rest made one, so one undo puts all of it back.
@@ -14935,18 +16583,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // FCW-32 step 4 (D4): a rules entity picked from its row is deleted by its reference (refused while a rule names it).
     if (entityPicked !== null && picks.size + basePicks.size === 0) { entityEdit('piece.delete', { refs: [entityPicked] }); return; }
     if ((picks.size || basePicks.size) && refuseEdit()) return;
-    // A locked placement is never deleted, selected or not (the owner, 2026-11-11): picked alone, refused and said; picked
-    // with others, left out of the selection first -- the rest deleted, the locked ones kept and named in the line.
-    const lockedPicked = picks.items.filter(lockedOf);
-    if (lockedPicked.length) {
-      if (lockedPicked.length === picks.size && basePicks.size === 0 && dataPicks.size === 0) {
-        notifier.refused(lockedPicked.length === 1 ? 'Locked: unlock it to delete it' : `${lockedPicked.length} locked: unlock them to delete them`);
-        return;
-      }
-      for (const r of lockedPicked) picks.remove(r);
-      showSelection();
-      say(`${lockedPicked.length} locked kept`);
-    }
     const before = selectionIds();
     // A box's map objectives (the owner, 2026-11-06), with whatever else it picked: every placement deleted, every map
     // prop hidden, every objective taken out of this map -- one step.
@@ -14958,7 +16594,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     }
     if (dataKeys.length) {
       if (refuseEdit()) return;
-      const gone = [...picks.items].filter((r) => !lockedOf(r));
+      const gone = [...picks.items];
       const props = [...basePicks.items];
       personEdit(gone.length ? 'piece.delete' : 'piece.hide', gone.length ? { refs: before } : { keys: [...props.map((b) => b.key), ...dataKeys] }, () => {
         for (const k of dataKeys) hiddenData.add(k);
@@ -15143,7 +16779,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       }
       // Shut, as the disc has them; FG-31: their owners remapped onto the walk's hull, a hidden prop's gone (`./hide` `doorsAfter`).
       const mapDoors = base.kind === 'map' ? c.groundMap.doors : undefined;
-      doors.setMap(mapDoors && c.groundMap.ground ? doorsAfter(c.groundMap.ground, c.ground, mapDoors) : mapDoors, c.ground);
+      doors.setMap(mapDoors && c.groundMap.ground ? doorsAfter(c.groundMap.ground, c.ground, mapDoors) : mapDoors, c.ground, undefined, base.kind === 'map' ? c.groundMap.meta?.actions : undefined);
       // The SEAL is the map's own; a campaign mission carries no multiplayer SEAL, so the first multiplayer map's stands
       // in (its textures with it), as the test room's player is a multiplayer body.
       if (!bodyFor(c.groundMap)) {
@@ -15331,7 +16967,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const fit = npcsThatFit(markers, playerSide, own.players);
     // Each piece's name in the hull (`composeGround`'s `forge/piece_<its place among the roots>`): its drawn placements
     // take it too, so a switch's script hides or shows both (`./composeLayout`, `./matchMap`, `./placedAccess`).
-    const pieceOwners = roots.flatMap((r, i) => (r.userData['forgePiece'] ? [`forge/piece_${i}`] : []));
+    const pieceOwners = roots.flatMap((r, i) => (r.userData['forgePiece'] ? [pieceOwnerOf(r, i)] : []));
     const type = layout.objectives?.gameType;
     // The pure chain (`./composeLayout`, its steps in their order; FP-1b, and the contributor's steps in his order, FC2-2):
     // the page loads what it reads -- the hostages' lent bodies, the placed copies' templates, the switches' looks, the
@@ -15437,10 +17073,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const id = content ? null : parseAssetId(asset);
       const map = id ? await archives.load(id.archive).catch(() => null) : null;
       const held = got ? !('missing' in got) : !!id && !!map && map.props.some((q) => q.modelName === id.model);
-      const hull = got ? (!('missing' in got) && got.hull ? [...got.hull.polys] : []) : held ? await hullOf(asset) : null;
+      const hull = got ? (!('missing' in got) && got.hull ? [...got.hull.polys] : []) : held ? (isClutterPiece(r) ? clutterPolysOf(await clutterProtoOf(asset)) : await hullOf(asset)) : null;
       const polys = held ? (hull ?? []) : null;
       if (polys) polyCount += polys.length;
-      pieces.push({ index, asset, m: Array.from(r.matrix.elements), polys, owner: `forge/piece_${rootIndex}` });
+      pieces.push({ index, asset, m: Array.from(r.matrix.elements), polys, owner: pieceOwnerOf(r, rootIndex) });
       index++;
     }
     const disc = l.base.kind === 'map' && baseMap ? mapDataShown(baseMap).slots.map((s) => ({ side: s.side, at: s.position })) : undefined;
@@ -15575,6 +17211,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * the intro, the bomb's and the hostages' lines, the win and loss and their voices and music its script's. Undefined
    * where the map's own already is that type, or no map of it is on this disc (its own then, as before).
    */
+  /**
+   * The map whose ambience a match plays (`LayoutSettings.ambience`, `../soundData` `ambienceFrom`); undefined, the map's own.
+   * FC2.R8: `stem` is the composed match's (`composeForMatch`'s `own`): a lobby's is stripped of the held settings, never the editor's.
+   */
+  const ambienceDonor = (stem: string | null | undefined): { path: string; archive: string } | undefined => {
+    const e = stem ? entries.find((x) => x.stem === stem && !absent.has(x.stem)) : undefined;
+    return e ? { path: e.path, archive: e.stem } : undefined;
+  };
   const cueDonorFor = async (archive: string): Promise<{ path: string; archive: string } | undefined> => {
     const type = layoutMode ? null : authoredType;
     if (type === null) return undefined;
@@ -15583,15 +17227,74 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const donor = entries.find((e) => !e.campaign && !absent.has(e.stem) && kitGameType(missionKits, e.stem) === type);
     return donor ? { path: donor.path, archive: donor.stem } : undefined;
   };
+  /** The Play settings' local lobby while it shows (`./playLobby`), else null: framed and given the pad by the page. */
+  let playLobbyNow: PlayLobby | null = null;
+  /** The ARMORY's data for the simulated lobby: the map's read with the layout's Characters and spawn kits over it. */
+  const layoutArmory = async (own: LoadedMap): Promise<ArmoryData> => {
+    const source = archives.sourceRequest();
+    const donors = new Map<string, LoadedMap>();
+    for (const stem of rosterStems(settings.characters)) {
+      if (stem === own.archive) continue;
+      const lib = await hostageLibOf(stem);
+      if (lib) donors.set(stem, lib);
+    }
+    const lent = withRoster(own, settings.characters, (stem) => donors.get(stem) ?? null).map;
+    const played = mapWithArsenal(lent, settings.arsenal).map;
+    const [data, ...donorData] = await Promise.all([
+      lobbyArmoryData(source, played),
+      ...[...donors.values()].map((lib) => lobbyArmoryData(source, lib).catch(() => null)),
+    ]);
+    const donorOf = new Map([...donors.keys()].map((stem, i) => [stem, donorData[i] ?? null] as const));
+    const home = own.archive;
+    const count = (side: 'seal' | 'terrorist'): number => rosterChoices(own, side).length;
+    return armoryWithLayout(data, home,
+      { seal: rosterColumns(settings.characters, 'seal', home, count('seal')), terrorist: rosterColumns(settings.characters, 'terrorist', home, count('terrorist')) },
+      (side, i) => played.arsenal?.map?.kits[side][i]?.loadout ?? null,
+      (stem) => donorOf.get(stem) ?? null);
+  };
+  /** The local lobby opened over the editor; its LAUNCH's choice, or null for LEAVE. */
+  const runPlayLobby = async (): Promise<PlayLobbyChoice | null> => {
+    const own = baseMap ?? charMap;
+    const l = layoutNow(false);
+    if (!l) return null;
+    const stem = lobbyMapStem(l);
+    const npcs = (l.npcs ?? []).map((n, i) => ({ name: `NPC ${i + 1}`, team: n.side === 'terrorist' ? 'terrorist' as const : 'seal' as const }));
+    // Spectator: a watcher's seat (no side, no ARMORY); else the Play settings' side, Auto the one the NPCs leave.
+    const side = playSide === 'spectator' ? null : playSide === 'seal' || playSide === 'terrorist' ? playSide : playerSideOf(l.npcs ?? []);
+    let armory: Promise<ArmoryData> | null = null;
+    const painter = armoryPainter();
+    const pl = openPlayLobby({
+      doc, name: `Simulate Lobby · ${layoutNameIn.value.trim() || 'Untitled layout'}`, map: stem, players: settings.players, side, player: 'You', npcs,
+      // The ARMORY as Play's match plays it: the layout's Characters (`./rosterSetting`) and then its arsenal
+      // (`./arsenalSetting`) over the map's -- the composed map's world and kits, the columns, portraits and kits put over
+      // the disc's read (`./lobbyArmoryRoster`), a lent type's from its own map's read.
+      armory: () => (own?.arsenal ? (armory ??= layoutArmory(own)) : null),
+      paint: painter.paint,
+    });
+    playLobbyNow = pl;
+    try { return await pl.done; } finally { playLobbyNow = null; painter.dispose(); }
+  };
   const startMatch = async (agentGuard?: () => void): Promise<void> => {
     if (match || playing || busy || !base) return;
     if (editsLocked()) { notifier.refused('Play waits while a lobby is open: the lobby\'s host launches its match'); return; }
     if (refuseMissingPacks('Play')) return;
+    // The Play settings' Start: Simulate Lobby (`./playLobby`): the side, the character and the kit chosen there, LAUNCH
+    // going on with the match; LEAVE stays in the editor. A spectator has no seat: no lobby.
+    let lobbyChoice: PlayLobbyChoice | null = null;
+    if (playLoading === 'lobby' && !agentGuard) {
+      if (playLobbyNow) return;
+      lobbyChoice = await runPlayLobby();
+      if (!lobbyChoice || match || playing || busy || !base) return;
+    }
+    const sideKept = playSide;
+    if (lobbyChoice?.side) playSide = lobbyChoice.side;           // the lobby's side, for this match only (none: Spectator kept)
     busy = true;
     busyCause = 'play';
     showLoading('Starting the match');
     // The Play settings' Start: the original's loading screen over the load, the layout's map and words (`showPlayLoading`).
-    if (playLoading === 'loading') await showPlayLoading();
+    // Simulate Lobby's LAUNCH goes through it too (the Forge's owner (crispy, OT.R112), 2026-11-25: "have the loading screen right before we go into
+    // the match. I also want to simulate that"), as the lobby's launch does.
+    if (playLoading === 'loading' || lobbyChoice) await showPlayLoading();
     // Taken at the press, before the loads: the camera can still be gliding, and Play stands where the maker was.
     rememberPlace();
     const stand = viewForStand();
@@ -15600,7 +17303,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // (the review's leak); once `startForgeMatch` resolves, its close disposes it, so this is cleared and never freed twice.
     let unownedProps: Object3D | null = null;
     try {
-      const m = await composeForMatch(true);
+      const m = await composeForMatch(true).finally(() => { playSide = sideKept; });   // the lobby's side for this compose only
       if (!m) { editPlace = null; say('this base has no hull to play on', true); return; }
       const { c, own, fit, playerSide, composed } = m;
       // FCW-32 round 2 (FORGE_PLAY_RULES_ADAPTATION): a rules mode plays its rules on the room's host; none, as before.
@@ -15620,7 +17323,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         say('nowhere to stand: place a spawn marker on a floor', true);
         return;
       }
-      const [clips, rawExtras] = await Promise.all([archives.clips(MATCH_CLIPS), matchExtras(archives.sourceRequest(), c.groundMap, await cueDonorFor(c.groundMap.archive), m.lentAssets, layoutSurfaces(c.ground))]);
+      const [clips, rawExtras] = await Promise.all([archives.clips(MATCH_CLIPS), matchExtras(archives.sourceRequest(), c.groundMap, await cueDonorFor(c.groundMap.archive), m.lentAssets, layoutSurfaces(c.ground), ambienceDonor(own.ambience))]);
       const extras = withExtrasSettings(rawExtras, own).extras;          // the layout's surface and reverb (`./worldSettings`)
       // LATER 456 (H336; FORGE_PLAY_CONTENT_PROPS_ADAPTATION, on by the owner's answer): with the flag on, the composed content
       // props drawn by the editor's own draw, each at its placement; a piece that fails is left out and counted.
@@ -15631,6 +17334,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       held = true;
       doc.body.classList.add(FORGE_MATCHING_CLASS);
       holdEditor(true);
+      shell.refresh();                                         // R1003: the viewport alone now, so a popped-out window closes
       matchHost.hidden = false;
       drawMatchBack();
       matchHost.replaceChildren(matchBack, statusChips.matchElement);   // FUI-4: the agent's chip beside Back
@@ -15639,6 +17343,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         normalInput: agentPlay.port,
         map: mapForMatch, clips, effects: extras.effects, sound: extras.sound, name: 'FORGE', npcs: fit.kept, npcBehaviour: own.npcBehaviour, side: playerSide,
         ...(playSide === 'spectator' ? { watch: true } : {}),                         // Play's Spectator: a watcher's hello
+        ...(lobbyChoice?.kit ? { kit: lobbyChoice.kit } : {}),                         // Start: Simulate Lobby -- its ARMORY's type and kit
         room: { ...roomOptionsOf(own), onRoundStart: (round) => { if (round === 1) opening?.restore(); } },
         forgeLighting: forgeLightingOptions(own, baseMap, (base?.kind === 'blank' || base?.kind === 'map') && !!own.fogColor), brighten: matchBrightenOf(own), ...(m.gameMode ? { gameMode: m.gameMode } : {}), source: archives.sourceRequest(),   // F7 (a): the overlay's cues read from it
         ...(props ? { extraWorld: props.group } : {}),                                // LATER 456: only with the flag on
@@ -15697,7 +17402,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     playLoadingPanel ??= new LoadingPanel(doc);
     playLoadingPanel.cover();
     const screen = await forgeLoadingScreen(archives.sourceRequest(), path);
-    if (screen?.layout) playLoadingPanel.show(withLoadingTitle(screen, settings.loading));
+    // A campaign mission's words are its own locale's, which this screen does not read: an id it could not resolve
+    // (`_60883_SeedingChaos_MSG`) is shown as the mission's name, its description none -- the layout's own words first.
+    const raw = (t: unknown): boolean => typeof t === 'string' && /^_\d+_\w+$/.test(t);
+    const entry = stem ? entries.find((e) => e.stem === stem) : undefined;
+    const own = settings.loading ?? { from: null, title: null, description: null };
+    const words = screen?.binding && entry?.campaign
+      ? { ...own, title: own.title ?? (raw(screen.binding.title) ? entry.label : null), description: own.description ?? (raw(screen.binding.description) ? '' : null) }
+      : settings.loading;
+    if (screen?.layout) playLoadingPanel.show(withLoadingTitle(screen, words));
     else { playLoadingPanel.hide(); say(`no loading screen to show for ${stem ?? path}${screen?.missing.length ? `: ${screen.missing[0]}` : ''}`, true); }
   };
   const togglePlay = (): void => {
@@ -15735,9 +17448,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       : `Play: you spawn as ${playSide === 'seal' ? 'a SEAL' : 'a Terrorist'}`);
   });
   playLoadingIn.addEventListener('change', () => {
-    playLoading = playLoadingIn.value === 'loading' ? 'loading' : 'direct';
+    playLoading = playLoadingIn.value === 'loading' || playLoadingIn.value === 'lobby' ? playLoadingIn.value : 'direct';
     writeView();
-    say(playLoading === 'loading' ? 'Play: through the loading screen' : 'Play: straight into the match');
+    say(playLoading === 'loading' ? 'Play: through the loading screen' : playLoading === 'lobby' ? 'Play: Simulate Lobby first (the ARMORY, the sides); LAUNCH goes through the loading screen into Play' : 'Play: straight into the match');
   });
   doc.addEventListener('pointerdown', (e) => {
     const t = e.target as Node;
@@ -15956,7 +17669,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       try {
         const m = await composeForMatch(false);
         if (!m) throw new Error('this base has no hull to play on');
-        const [clips, rawExtras] = await Promise.all([archives.clips(MATCH_CLIPS), matchExtras(archives.sourceRequest(), m.c.groundMap, await cueDonorFor(m.c.groundMap.archive), m.lentAssets, layoutSurfaces(m.c.ground))]);
+        const [clips, rawExtras] = await Promise.all([archives.clips(MATCH_CLIPS), matchExtras(archives.sourceRequest(), m.c.groundMap, await cueDonorFor(m.c.groundMap.archive), m.lentAssets, layoutSurfaces(m.c.ground), ambienceDonor(m.own.ambience))]);
         const extras = withExtrasSettings(rawExtras, m.own).extras;        // the layout's surface and reverb (`./worldSettings`)
         if (lobby !== l) return;
         // H460 fix round 2, the slow page: the room played its match to a full game and came back to its lobby while this
@@ -15976,6 +17689,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         select(null);
         doc.body.classList.add(FORGE_MATCHING_CLASS);
         holdEditor(true);
+        shell.refresh();                                       // R1003: the viewport alone now, so a popped-out window closes
         matchHost.hidden = false;
         drawMatchBack();
         matchHost.replaceChildren(matchBack, statusChips.matchElement);   // FUI-4: the agent's chip beside Back
@@ -16266,36 +17980,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   docksBtn.addEventListener('click', () => setDocks(doc.body.classList.contains('fx-docks-off')));
   // A button of the objects' row spawns its object at the view's centre, selected (`spawnAtCentre`): no tool left armed.
   for (const [k, b] of Object.entries(modeBtns)) b.addEventListener('click', () => { geometry?.setActive(false); if (k !== 'select') spawnAtCentre({ kind: k as SpawnKind }); });
-  /* The Select tool's settings: the gear (a click on it also takes the Select tool, as the button would) or the
-     button's context menu opens them under the button; a press elsewhere or Escape closes them. */
-  const placeSelectSettings = (): void => {
-    const r = modeBtns.select.getBoundingClientRect();
-    selectSettings.style.left = `${Math.max(8, r.left)}px`;
-    selectSettings.style.top = `${r.bottom + 6}px`;
-  };
-  const setSelectSettingsOpen = (open: boolean): void => {
-    selectSettings.hidden = !open;
-    modeBtns.select.classList.toggle('has-popup', open);
-    if (!open) return;
-    selectMapPropsIn.checked = selectMapProps;
-    selectUserPropsIn.checked = selectUserProps;
-    selectGeometryIn.checked = selectGeometry;
-    selectHiddenIn.checked = selectHidden;
-    placeSelectSettings();
-    selectMapPropsIn.focus();
-  };
-  selectGear.addEventListener('click', () => setSelectSettingsOpen(selectSettings.hidden));
-  modeBtns.select.addEventListener('contextmenu', (e) => { e.preventDefault(); setSelectSettingsOpen(true); });
-  doc.addEventListener('pointerdown', (e) => {
-    const t = e.target as Node;
-    if (!selectSettings.hidden && !selectSettings.contains(t) && !selectGear.contains(t)) setSelectSettingsOpen(false);
-  });
-  doc.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || selectSettings.hidden) return;
-    e.stopPropagation();
-    setSelectSettingsOpen(false);
-    modeBtns.select.focus();
-  }, true);
+  // The Select tool's settings on the Tool panel's body (the Tool panel shows the section in use).
+  toolDock.host().append(selectPanel);
   selectMapPropsIn.addEventListener('change', () => {
     selectMapProps = selectMapPropsIn.checked;
     writeView();
@@ -16306,40 +17992,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     writeView();
     say(selectUserProps ? 'Select: user data can be selected' : 'Select: user data is passed over');
   });
-  selectGeometryIn.addEventListener('change', () => {
-    selectGeometry = selectGeometryIn.checked;
-    if (!selectGeometry && geoPicks.size) { geoPicks.clear(); showSelection(); }
-    writeView();
-    say(selectGeometry ? 'Select: geometry objects can be selected' : 'Select: geometry is passed over');
-  });
-  selectHiddenIn.addEventListener('change', () => setSelectHidden(selectHiddenIn.checked));
   moveBtn.addEventListener('click', () => setGizmo('translate'));
   spaceBtn.addEventListener('click', () => setGizmoSpace(gizmoSpace === 'world' ? 'local' : 'world'));
   turnBtn.addEventListener('click', () => setGizmo('rotate'));
   scaleBtn.addEventListener('click', () => setGizmo('scale'));
-  lockBtn.addEventListener('click', () => {
-    if (picks.size === 0 && lockHeld.length > 0) {
-      // The same button, now Unlock: the just-locked unlocked and selected again (the outliner's unlock, `lockToggle`).
-      const held = lockHeld.filter((r) => roots.includes(r));
-      personEdit('piece.unlock', {}, () => {
-        lockHeld = [];
-        for (const r of held) { delete r.userData['forgeLock']; picks.add(r); }
-        showSelection();
-        edit();
-        say('unlocked');
-      });
-      return;
-    }
-    personEdit('piece.lock', { refs: selectionIds() }, () => {
-      if (picks.size === 0) return;
-      for (const r of picks.items) r.userData['forgeLock'] = true;
-      lockHeld = [...picks.items];                            // kept in the Inspector, so its button can unlock them
-      picks.clear();
-      showSelection();
-      edit();
-      say('locked');
-    });
-  });
   delBtn.addEventListener('click', remove);
   search.addEventListener('input', drawAssets);
   // The Source's counts (`drawPaletteCounts`): asked for the first time it is opened, by the pointer or the keys.
@@ -16477,10 +18133,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     layoutName = next;
     edit();
   });
-  layoutNameIn.addEventListener('change', () => {
-    const next = layoutNameIn.value.trim().slice(0, LAYOUT_NAME_MAX);
-    if (!renameLayout(next)) layoutNameIn.value = layoutName;
-  });
   outlinerSearch.addEventListener('input', drawOutliner);
   outlinerFilter.addEventListener('toggle', () => { if (outlinerFilter.open) drawOutlinerFilter(); });
   /** The layout a save writes. A joiner's is the lobby's copy: the server's layout, including a piece this disc could not draw. */
@@ -16559,6 +18211,17 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * window, so a phone's browser downloads it -- its address let go after a minute, as a phone's download sheet may
    * read it late.
    */
+  /** A named save as a layout file, as Download writes the open one (its rules beside its record where it has them). */
+  const downloadSave = (s: NamedSave): void => {
+    if ((s.record as { geometry?: unknown }).geometry) say(GEOMETRY_NOT_CARRIED, true);
+    const kept = s.rules ? { schema: FORGE_AUTHORING_SCHEMA, version: FORGE_AUTHORING_VERSION, record: s.record, rules: s.rules } : s.record;
+    const a = el(doc, 'a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(kept, null, 1)], { type: 'application/json' }));
+    a.download = layoutDownloadName(s.name, layoutOfAuthoring(s).base);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    pop(`Saved ${a.download}`);
+  };
   const downloadKept = (k: KeptAside): void => {
     const a = el(doc, 'a');
     a.href = URL.createObjectURL(new Blob([k.text], { type: 'text/plain' }));
@@ -16581,8 +18244,53 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     savesHandle?.close();
     savesHandle = null;
   };
-  const openSaves = (): void => {
+  /**
+   * File > Save, Save as, Open and Close (the Forge's owner (crispy, OT.R112), 2026-11-25: "Save; Save as; Open (this should do what saves did before,
+   * but also have a button where we can open from file); Close (asks to save first). For save it should save to the
+   * current file if there is an existing one, if not, it should work as save as"). The current file is the named save of
+   * the layout's name (`savedAsIs`'s): Save writes it again; none, Save as asks the name.
+   */
+  const saveNamedAs = async (name: string): Promise<boolean> => {
+    const l = layoutToSave();
+    if (!l) return false;
+    // LATER 804: the rename is the page's own edit (`renameLayout`), never a bare assignment. A joiner's save names only
+    // its copy, as before; a rename refused (said) keeps the layout's name, and the copy is still saved by it.
+    if (!(lobby && lobby.role === 'joiner' && !lobby.ended) && name !== layoutName) renameLayout(name);
+    const saved = await withGeometry(layoutForSave() ?? l);   // bug 1: its geometry's asset named
+    const next = saveNamedRules(named, name, recordOfLayout(saved, name), (saved as ForgeLayout).rules);   // FCW-32: its rules beside it
+    if (next.error) { say(next.error, true); return false; }
+    if ((await persistNamed(next.saves)) !== 'written') return false;
+    pop(`Saved ${name}`);
+    return true;
+  };
+  const saveLayoutAs = async (): Promise<boolean> => {
+    if (refuseUnderCard()) return false;
+    if (bundleOpen) { void saveBundleAs(); return false; }   // FP-6 3: an open bundle saves as a bundle
+    // Saves are this browser's in every browser (the Forge's owner (crispy, OT.R112), 2026-11-25: "always save to browser, then a separate download
+    // button in the file menu"): File > Download writes a file.
+    const name = await askText('Save as', 'A save with this name is replaced. It stays in this browser.', layoutName, RECORD_LIMITS.name, 'Save');
+    return name ? saveNamedAs(name) : false;
+  };
+  const saveLayout = async (): Promise<boolean> => {
+    if (refuseUnderCard()) return false;
+    if (bundleOpen) { void saveBundleAs(); return false; }
+    const name = layoutName.trim();
+    return name && named.some((x) => x.name === name) ? saveNamedAs(name) : saveLayoutAs();
+  };
+  /** File > Close: asked to save first, then a new empty layout on the same base (the map stays loaded). */
+  const closeLayout = async (): Promise<void> => {
+    if (refuseUnderCard() || refuseEdit() || !base) return;
+    if (!(await saveFirstOrStay())) return;
+    const was = layoutName.trim();
+    await openLayout(newLayout({ ...base }), 'player').then(() => pop(was ? `Closed ${was}` : 'Closed'))
+      .catch((e: unknown) => say(e instanceof Error ? e.message : String(e), true));
+  };
+  /** File > Open: the browser's saves (the card that was Saves), with Open from file. */
+  let savesAsOpen = false;
+  const openSaves = (asOpen = savesAsOpen): void => {
+    savesAsOpen = asOpen;
     const card = savesCard(doc, {
+      ...(asOpen ? { title: 'Open', onOpenFile: () => { closeSaves(); if (!refuseEdit()) file.click(); } } : {}),
       saves: named,
       unreadable: unreadableSaves,
       kept: keptAside(forgeSaves.view()),
@@ -16619,6 +18327,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         if (layoutName === s.name) { layoutName = name; layoutNameIn.value = name; }
         openSaves();
       })(); },
+      onDownloadSave: (id) => { const s = named.find((x) => x.id === id); if (s) downloadSave(s); },
       onDelete: (id) => { void (async () => {
         const s = named.find((x) => x.id === id);
         if (!s) return;
@@ -16627,17 +18336,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         openSaves();
       })(); },
       onSaveAs: () => { void (async () => {
-        const l = layoutToSave();
-        if (!l) return;
-        const name = await askText('Save this layout', 'A save with this name is replaced. It stays in this browser.', layoutName, RECORD_LIMITS.name, 'Save');
-        if (!name) { openSaves(); return; }
-        // LATER 804: the rename is the page's own edit (`renameLayout`), never a bare assignment. A joiner's save names
-        // only its copy, as before; a rename refused (said) keeps the layout's name, and the copy is still saved by it.
-        if (!(lobby && lobby.role === 'joiner' && !lobby.ended) && name !== layoutName) renameLayout(name);
-        const saved = await withGeometry(layoutForSave() ?? l);   // bug 1: its geometry's asset named
-        const next = saveNamedRules(named, name, recordOfLayout(saved, name), (saved as ForgeLayout).rules);   // FCW-32: its rules beside it
-        if (next.error) { say(next.error, true); openSaves(); return; }
-        if ((await persistNamed(next.saves)) === 'written') pop(`Saved ${name}`);
+        // LATER 1961: an open bundle's Save as is File > Save as's own (`saveBundleAs`: the copy saved and opened)
+        if (bundleOpen) { await saveBundleAs(); return; }
+        if (!layoutToSave()) return;
+        const name = await askText('Save as', 'A save with this name is replaced. It stays in this browser.', layoutName, RECORD_LIMITS.name, 'Save');
+        if (name) await saveNamedAs(name);
         openSaves();
       })(); },
       onSetAside: () => { void (async () => {
@@ -16691,128 +18394,18 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (next.error) { say(next.error, true); return; }
     if ((await persistNamed(next.saves)) === 'written') pop(`Saved ${name}`);
   };
-  saveBtn.addEventListener('click', () => { if (refuseUnderCard()) return; if (bundleOpen) void saveBundleAs(); else openSaves(); });   // FP-6 3   // FUI-2 (IA-1): never over another card
+  saveBtn.addEventListener('click', () => { if (refuseUnderCard()) return; if (bundleOpen) void saveBundleAs(); else openSaves(false); });   // FP-6 3   // FUI-2 (IA-1): never over another card
   saveMapBtn.addEventListener('click', () => { void saveLobbyMap(); });
-  openBtn.addEventListener('click', () => { if (!refuseUnderCard() && !refuseEdit()) file.click(); });
-  /*
-   * The toolbar's menu bar (the owner, 2026-11-11: "a top level Menu ... File, Edit, Window"; a browser adaptation, FG.R2):
-   * File's New, Open and Saves (their toolbar buttons gone, each row pressing its button); Edit's undo and redo, cut,
-   * copy, paste, duplicate and delete; Window's every panel, ticked while it is in the docks (a press closes or opens it
-   * again), and Reset layout. The toolbar scrolls sideways and clips, so an open menu's list stands in the page's body,
-   * under its title, as Snap's panel does.
-   */
-  {
-    type MenuRow = { label: string; keys?: string; icon?: string; act: () => void; enabled?: () => boolean; checked?: () => boolean } | 'rule';
-    const menubar = el(doc, 'nav', 'fx-menubar');
-    menubar.setAttribute('role', 'menubar');
-    menubar.setAttribute('aria-label', 'Forge menu bar');
-    const menus: { d: HTMLDetailsElement; list: HTMLElement }[] = [];
-    const shut = (m: { d: HTMLDetailsElement; list: HTMLElement }): void => {
-      m.d.open = false;
-      m.list.classList.remove('fx-menubar-floating');
-      if (m.list.parentElement !== m.d) m.d.append(m.list);
-    };
-    const topMenu = (title: string, rows: () => MenuRow[]): void => {
-      const d = doc.createElement('details');
-      d.className = 'fx-menubar-menu';
-      const summary = doc.createElement('summary');
-      summary.className = 'fx-menubar-title';
-      summary.textContent = title;
-      summary.setAttribute('role', 'menuitem');
-      const list = el(doc, 'div', 'fx-menubar-list');
-      list.setAttribute('role', 'menu');
-      list.setAttribute('aria-label', title);
-      d.append(summary, list);
-      const m = { d, list };
-      menus.push(m);
-      const draw = (): void => {
-        const all = rows();
-        // A tick column only in a menu that ticks (Window); File and Edit start at their icons (the owner, 2026-11-11).
-        const ticks = all.some((r) => r !== 'rule' && r.checked !== undefined);
-        list.classList.toggle('has-ticks', ticks);
-        list.replaceChildren(...all.map((r) => {
-          if (r === 'rule') { const hr = el(doc, 'div', 'fx-menubar-rule'); hr.setAttribute('role', 'separator'); return hr; }
-          const b = el(doc, 'button', 'fx-menubar-row');
-          b.type = 'button';
-          const ticked = r.checked?.();
-          b.setAttribute('role', ticked === undefined ? 'menuitem' : 'menuitemcheckbox');
-          if (ticked !== undefined) b.setAttribute('aria-checked', String(ticked));
-          b.disabled = r.enabled ? !r.enabled() : false;
-          const words = el(doc, 'span', 'fx-menubar-label', r.label);
-          if (r.icon) words.insertAdjacentHTML('afterbegin', r.icon);   // a panel's icon before its name (Window)
-          if (ticks) b.append(el(doc, 'span', 'fx-menubar-tick', ticked ? '✓' : ''));
-          b.append(words, el(doc, 'span', 'fx-menubar-keys', r.keys ?? ''));
-          b.addEventListener('click', () => { shut(m); r.act(); });
-          return b;
-        }));
-      };
-      summary.addEventListener('click', (e) => {
-        e.preventDefault();
-        const opening = !d.open;
-        for (const other of menus) shut(other);
-        if (!opening) return;
-        d.open = true;
-        draw();
-        list.classList.add('fx-menubar-floating');
-        doc.body.append(list);
-        const r = summary.getBoundingClientRect();
-        list.style.top = `${Math.round(r.bottom + 2)}px`;
-        list.style.left = `${Math.round(Math.max(4, Math.min(r.left, (doc.defaultView?.innerWidth ?? r.right) - list.offsetWidth - 4)))}px`;
-      });
-      // One menu open: moving onto another title opens that one, as a desktop menu bar does.
-      summary.addEventListener('pointerenter', () => { if (menus.some((o) => o !== m && o.d.open)) summary.click(); });
-      menubar.append(d);
-    };
-    doc.addEventListener('pointerdown', (e) => {
-      const t = e.target as Node | null;
-      for (const m of menus) if (m.d.open && !(t && (m.d.contains(t) || m.list.contains(t)))) shut(m);
-    }, true);
-    doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') for (const m of menus) if (m.d.open) shut(m); });
-    top.addEventListener('scroll', () => { for (const m of menus) shut(m); }, { passive: true });
-    doc.defaultView?.addEventListener('resize', () => { for (const m of menus) shut(m); });
-    const unlocked = (): boolean => picks.items.some((r) => !lockedOf(r)) || geoPicks.size > 0;   // or geometry picked in Object mode
-    /** Geometry mode is on: the Edit menu's rows are the geometry editor's. */
-    const geoEdits = (): boolean => geometry?.isActive() === true;
-    topMenu('File', () => [
-      { label: 'New…', icon: icon('file'), act: () => newBtn.click() },
-      { label: 'Open…', icon: icon('open'), keys: keyLabel('app.open'), act: () => openBtn.click() },
-      { label: 'Saves…', icon: icon('save'), keys: keyLabel('app.saves'), act: () => saveBtn.click() },
-    ]);
-    topMenu('Edit', () => [
-      { label: 'Undo', icon: icon('undo'), keys: keyLabel('app.undo'), act: undo, enabled: () => !undoBtn.disabled },
-      { label: 'Redo', icon: icon('redo'), keys: keyLabel('app.redo'), act: redo, enabled: () => !redoBtn.disabled },
-      'rule',
-      // Geometry mode (the Forge's owner (crispy, OT.R112), 2026-11-16): the rows are the geometry's own (`GeometryEditor.command`), as their keys are.
-      { label: 'Cut', icon: icon('cut'), keys: keyLabel('app.cut'), act: () => (geoEdits() ? geometry!.command('cut') : cutSelection()), enabled: () => (geoEdits() ? geometry!.canCommand('cut') : unlocked()) },
-      { label: 'Copy', icon: icon('copy'), keys: keyLabel('app.copy'), act: () => (geoEdits() ? geometry!.command('copy') : copySelection()), enabled: () => (geoEdits() ? geometry!.canCommand('copy') : unlocked()) },
-      { label: 'Paste', icon: icon('paste'), keys: keyLabel('app.paste'), act: () => (geoEdits() ? geometry!.command('paste') : pasteClipboard()), enabled: () => (geoEdits() ? geometry!.canCommand('paste') : clipboard.length > 0 || !!geometry?.hasClip()) },
-      // Duplicate (the owner, 2026-11-22: "Restore the menu row, no key"): Object mode's only; off while Geometry mode edits.
-      { label: 'Duplicate', icon: icon('duplicate'), act: () => { if (!geoEdits()) duplicate(); }, enabled: () => !geoEdits() && picks.size > 0 },
-      'rule',
-      { label: 'Delete', icon: icon('trash'), keys: keyLabel(geoEdits() ? 'geo.delete' : 'forge.delete'), act: () => (geoEdits() ? geometry!.command('delete') : remove()), enabled: () => (geoEdits() ? geometry!.canCommand('delete') : !delBtn.disabled) },
-      'rule',
-      // Select All and Invert (the Forge's owner (crispy, OT.R112), 2026-11-20): Geometry mode's own there, the placements' elsewhere.
-      { label: 'Select All', keys: keyLabel(geoEdits() ? 'geo.selectAll' : 'forge.selectAll'), act: () => (geoEdits() ? geometry!.selectAll(false) : selectAllPlaced(false)), enabled: () => !playing },
-      { label: 'Invert Selection', keys: keyLabel(geoEdits() ? 'geo.invert' : 'forge.invert'), act: () => (geoEdits() ? geometry!.selectAll(true) : selectAllPlaced(true)), enabled: () => !playing },
-      'rule',
-      // Edit > Preferences (the Forge's owner (crispy, OT.R112), 2026-11-20): the shortcut editor (`./shortcutEditor`).
-      { label: 'Preferences…', icon: icon('gear'), act: () => openShortcutEditor(doc) },
-    ]);
-    // The AI Navigation menu is gone (the Forge's owner (crispy, OT.R112), 2026-11-16: "add the ai navigation menu settings into the mode's toolbar
-    // settings"): its layer switches are AI Navigation mode's View (`navToggle`); the map's switch the Overlays menu's.
-    topMenu('Window', () => [
-      ...(shell.windowItems?.() ?? []).map((p): MenuRow => ({
-        label: p.title, icon: panelIcon(p.key), checked: () => p.docked,
-        // A tab closed whole (every section it holds), or opened again where it was.
-        act: () => { if (p.docked) { if (shell.closeTabOf) shell.closeTabOf(p.id); else shell.collapse(p.id); } else shell.reveal(p.id); leaseCheck(); },
-      })),
-      'rule',
-      { label: 'Reset layout', icon: icon('reset'), act: () => resetLayoutBtn.click() },
-    ]);
-    top.querySelector('.fx-brand')?.after(menubar);
-    // New, Open and Saves now in File: their toolbar buttons off the page (the rows press them; their hooks kept).
-    for (const b of [newBtn, openBtn, saveBtn]) b.remove();
-  }
+  // File > Open (the Forge's owner (crispy, OT.R112), 2026-11-25): the browser's saves, with Open from file (`openSaves`'s Open card).
+  openBtn.addEventListener('click', () => { if (!refuseUnderCard()) openSaves(true); });
+  // LATER 1986 (#1013): the menu bar was built here, after the renderer's await -- moved up to the header's build (see
+  // `menusReady`); its menus open from here on.
+  menusReady = true;
+  menubarEl.dataset['ready'] = 'true';
+  // set only in a title's click (a callback), so TypeScript narrows the variable to null here: its type said (TS2339, box-36bg)
+  const early = menuEarly as HTMLElement | null;
+  menuEarly = null;
+  if (early?.isConnected) early.click();                         // Codex: an early press works as a later one does
   /*
    * A dropdown's value stepped by the wheel (the owner, 2026-11-11: "when it is focused, and the mouse is over it and I
    * press scroll, it should scroll the value"; a browser adaptation, FG.R2): every `<select>` of the page, while it has the
@@ -16877,28 +18470,26 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   const optionLabel = (sel: HTMLSelectElement): string => sel.options[sel.selectedIndex]?.textContent ?? '';
   /* ---------- FUI-3: the menu's sub-screens (the Outliner, the Props grid, the check) and its new rows ---------- */
-  /** FUI-3 (PAD-7): the Outliner as a sub-screen -- Cross selects and looks, Square locks, Triangle deletes; a hidden map prop shows again. */
+  /** FUI-3 (PAD-7): the Outliner as a sub-screen -- Cross selects and looks, Triangle deletes; a hidden map prop shows again. */
   const outlinerScreen = (): MenuItem[] => {
     const placed: MenuItem[] = roots.map((r, i) => {
-      const locked = lockedOf(r), missing = r.userData['forgeMissing'] === true;
+      const missing = r.userData['forgeMissing'] === true;
       return {
-        id: `outliner-${i}`, label: placedLabel(r), value: locked ? 'Locked' : picks.has(r) ? 'Selected' : missing ? 'Missing' : `#${i + 1}`,
-        note: locked ? 'Locked: Cross selects and looks (no edits) · Square unlocks it' : 'Cross selects it and looks at it',
+        id: `outliner-${i}`, label: placedLabel(r), value: picks.has(r) ? 'Selected' : missing ? 'Missing' : `#${i + 1}`,
+        note: 'Cross selects it and looks at it',
         act: () => { select(r); focusOn(r); },
-        secondary: { label: locked ? 'Unlock' : 'Lock', keepOpen: true, act: () => lockToggle(r) },
-        remove: { label: 'Delete', keepOpen: true, act: () => { if (lockedOf(r)) { notifier.refused('Locked: Square unlocks it'); return; } select(r); remove(); } },
+        remove: { label: 'Delete', keepOpen: true, act: () => { select(r); remove(); } },
       };
     });
     const hidden: MenuItem[] = [...hiddenKeys].sort().map((k) => ({
       id: `outliner-hidden-${k}`, label: k.split('@')[0]!, value: 'Hidden', note: 'A map prop hidden in this layout: Cross or Triangle shows it',
       keepOpen: true, act: () => showHiddenProp(k), remove: { label: 'Show', keepOpen: true, act: () => showHiddenProp(k) },
     }));
-    // FCW-32 step 4 (FUI.R23 D4): the rules entities -- Cross picks and looks, Square locks, Triangle deletes, by their ids.
+    // FCW-32 step 4 (FUI.R23 D4): the rules entities -- Cross picks and looks, Triangle deletes, by their ids.
     const entities: MenuItem[] = rulesEntityRefs().map((e) => ({
-      id: `outliner-${e.ref}`, label: e.label, value: e.locked ? 'Locked' : entityPicked === e.ref ? 'Selected' : 'Rules',
-      note: e.locked ? 'Locked: Square unlocks it' : 'Cross picks it and looks at it',
-      act: () => { if (e.locked) { notifier.refused('Locked: Square unlocks it'); return; } lookAtPoint(e.at); pickEntity(e.ref); },
-      secondary: { label: e.locked ? 'Unlock' : 'Lock', keepOpen: true, act: () => entityEdit(e.locked ? 'piece.unlock' : 'piece.lock', { refs: [e.ref] }) },
+      id: `outliner-${e.ref}`, label: e.label, value: entityPicked === e.ref ? 'Selected' : 'Rules',
+      note: 'Cross picks it and looks at it',
+      act: () => { lookAtPoint(e.at); pickEntity(e.ref); },
       remove: { label: 'Delete', keepOpen: true, act: () => entityEdit('piece.delete', { refs: [e.ref] }) },
     }));
     if (placed.length === 0 && hidden.length === 0 && entities.length === 0) return [{ id: 'outliner-empty', label: 'Nothing placed yet', disabled: true }];
@@ -16915,6 +18506,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     chosen = asset;
     showChars = false;
     drawAssets();
+    if (scatter.isOn()) { scatter.toggleAsset(asset); return; }   // the clutter brush's props (2026-12-01)
     placePropAtCentre(asset);
   };
   /** FUI-3 (PAD-11): the Props screen -- the palette, the filter's tabs, then the props as a grid in pages (L1 / R1 a page). */
@@ -16922,7 +18514,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const known = new Map(entriesOfPalette.map((e) => [e.asset, e]));
     const shown = propsTab === 'recent'
       ? recentProps.flatMap((asset) => { const id = parseAssetId(asset); return id ? [{ asset, model: known.get(asset)?.model ?? id.model, archive: id.archive }] : []; })
-      : assetsShown(entriesOfPalette, favs, propsTab === 'favs' ? 'favs' : 'all', '');
+      : assetsShown(paletteShown(), favs, propsTab === 'favs' ? 'favs' : 'all', '');
     const cells: MenuItem[] = shown.map((a) => {
       const fav = favs.has(a.asset);
       return {
@@ -17013,10 +18605,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         { id: 'fav', label: chosen ? `Favourite: ${parseAssetId(chosen)?.model ?? chosen}` : 'Favourite', value: chosen ? (fav ? '★' : '☆') : '', disabled: chosen === null, keepOpen: true,
           act: () => { if (chosen) { favs = toggleFavourite(favs, chosen); writeFavourites(favs); drawAssets(); } } },
         { id: 'outliner-screen', label: 'Outliner', value: `${outlinerItemCount()}`,
-          note: 'Every placement: Cross selects and looks · Square locks · Triangle deletes or shows', page: outlinerScreen },
-        picks.size === 0 && lockHeld.length > 0
-          ? { id: 'lock-selection', label: 'Unlock', note: 'The placement just locked can be selected and moved again', act: () => lockBtn.click() }
-          : { id: 'lock-selection', label: 'Lock selection', note: 'It cannot be selected or moved until unlocked (Outliner, Square)', disabled: picks.size === 0, act: () => lockBtn.click() },
+          note: 'Every placement: Cross selects and looks · Triangle deletes or shows', page: outlinerScreen },
         { id: 'frame-selection', label: 'Frame selection', note: 'The camera looks at the selected objects', disabled: picks.size + basePicks.size === 0 && !mapDataSelected, act: frameSelection },
         { id: 'snap', label: 'Snap', value: snap && turnSnap ? 'On' : snap ? 'Workplane' : turnSnap ? 'Turn' : 'Off', keepOpen: true, act: () => setSnap(!snapAny()), left: () => setSnap(!snapAny()), right: () => setSnap(!snapAny()) },
         { id: 'grid-step', label: 'Workplane step', value: `${gridStep}`, keepOpen: true,
@@ -17098,7 +18687,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const stems = copyMaps().map(([stem]) => stem).filter((stem) => !absent.has(stem));
     const typed = (t: number): string[] => stems.filter((stem) => kitGameType(missionKits, stem) === t);
     // The map chosen to lend the empty map first: its own hostages where it has some.
-    for (const stem of [...new Set([...(absent.has(library) ? [] : [library]), ...typed(type), ...typed(3), ...typed(4)])]) {
+    for (const stem of [...new Set([...(absent.has(library) || library === BLANK_LIBRARY ? [] : [library]), ...typed(type), ...typed(3), ...typed(4)])]) {
       const character = hostageCharactersOf(await hostageLibOf(stem))[0];
       if (character) return { source: stem, character };
     }
@@ -17150,21 +18739,27 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (custom !== undefined) return custom;
     const preset = blankPresetOf(v);
     if (!preset) return newLayout(baseOfSelect(v, library));
-    const row = (e: ArchiveEntry): readonly [string, string] => [e.stem, `${e.label} · ${e.stem}`] as const;
-    // The preset's own mode's maps: their TYPE in `missionlist.rdr` (`kitGameType`), read first if it is not yet. Where
-    // the disc names none of that mode (or has no list), every multiplayer map, and said so.
+    // Every multiplayer map, whatever its mode (the Forge's owner (crispy, OT.R112), 2026-11-25: "allow all the maps to be chosen regardless of their
+    // game mode type"), each with its mode's name (`missionlist.rdr` TYPE, `kitGameType`), the preset's own first. No "none":
+    // every empty map takes its props, characters, weapons and sounds from one (the Forge's owner (crispy, OT.R112), 2026-11-25, after trying it).
     if (!missionKitsRead) { try { missionKits = await loadKitSource(assetSourceFor(archives.sourceRequest())); } catch { missionKits = null; } missionKitsRead = true; }
+    // The campaign's missions too, under their own header (the Forge's owner (crispy, OT.R112), 2026-11-25): a mission lends its props and its
+    // environment; its characters and kits the match takes from a multiplayer map, as a campaign base's Play does.
     const mp = entries.filter((e) => !e.campaign && !absent.has(e.stem));
-    const same = mp.filter((e) => kitGameType(missionKits, e.stem) === preset.type);
-    const offered = same.length ? same : mp;
+    const camp = entries.filter((e) => e.campaign && !absent.has(e.stem));
+    const typeOf = (e: ArchiveEntry): number | null => kitGameType(missionKits, e.stem) ?? null;
+    const modeWords = (e: ArchiveEntry): string => { const t = typeOf(e); return t !== null ? ` · ${FORGE_GAME_TYPE_NAME[t as keyof typeof FORGE_GAME_TYPE_NAME] ?? ''}` : ''; };
+    const row = (e: ArchiveEntry): readonly [string, string] => [e.stem, `${e.label} · ${e.stem}${modeWords(e)}`] as const;
+    const same = mp.filter((e) => typeOf(e) === preset.type);
+    const others = mp.filter((e) => typeOf(e) !== preset.type);
     const modeName = FORGE_GAME_TYPE_NAME[preset.type];
-    const chosen = offered.length ? await askChoice(
+    const first = mp.some((e) => e.stem === library) ? library : same[0]?.stem ?? mp[0]?.stem ?? library;
+    const chosen = !mp.length ? library : await askChoice(
       `${preset.label}: built from which map?`,
-      `${same.length ? `The ${modeName} maps on this disc.` : `No ${modeName} map on this disc: every multiplayer map.`} `
-        + 'The one chosen fills the palette with its props, and the match takes its characters and weapons. Its world is not drawn: the empty map is a flat floor.',
-      [[modeName, offered.map(row)]],
-      offered.some((e) => e.stem === library) ? library : offered[0]!.stem, 'Create',
-    ) : library;
+      'The one chosen fills the palette with its props, and the match takes its characters, weapons and environment. Its world is not drawn: the empty map is a flat floor.',
+      [[`${modeName} maps`, same.map(row)], ['Other maps', others.map(row)], ['Campaign', camp.map((e) => [e.stem, `${e.label} · ${e.stem}`] as const)]],
+      first, 'Create',
+    );
     if (chosen === null) return null;
     const lender = preset.type === 3 || preset.type === 4 ? await presetHostage(preset.type, chosen) : null;
     if ((preset.type === 3 || preset.type === 4) && !lender) say('No disc map with hostages to lend their character: the hostages are placed bare', true);
@@ -17224,7 +18819,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /** The next or previous asset of the list as shown, chosen (its tile's click spawns it). */
   const stepAsset = (by: number): void => {
     if (showChars) { stepCharacter(by); return; }
-    const shown = assetsShown(entriesOfPalette, favs, filter, search.value);
+    const shown = assetsShown(paletteShown(), favs, filter, search.value);
     if (shown.length === 0) return;
     const at = shown.findIndex((a) => a.asset === chosen);
     const next = shown[(at < 0 ? (by > 0 ? 0 : shown.length - 1) : (at + by + shown.length) % shown.length)]!;
@@ -17235,8 +18830,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     assetTiles?.activate(next.asset);                             // FUI-22 (D1): the pad's pick, its tooltip at once
   };
   const turnSelected = (deg: number): void => {
-    // A locked placement is never turned (selectable, not editable: the owner, 2026-11-11).
-    if (picks.items.some(lockedOf)) { notifier.refused('Locked: unlock it to turn it'); return; }
     if (isGroup()) {
       // FG-47: the group turned about its centre's vertical axis (`./group` `turnedAbout`); one step.
       const c = groupCentre();
@@ -17336,6 +18929,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const f = forgePad.frame(snapshot, now);
     // FG-26 (FG.R22): the lobby's window, while it shows, takes the pad (its d-pad, Cross, Circle's talk; the ARMORY's
     // presses); START hides it (the forge's menu then shows it again), SELECT is nobody's; the camera holds still.
+    if (playLobbyNow && modal.hidden && help.hidden && !padMenu.isOpen()) {
+      playLobbyNow.pad(snapshot);                              // the local lobby's window takes the pad as the online one's
+      fly.setStick(0, 0); fly.setLook(0, 0); fly.setLift(0); fly.setStickBoost(false);
+      return;
+    }
     if (lobby?.popup && lobby.shown && modal.hidden && help.hidden && !padMenu.isOpen()) {
       lobby.popup.pad(snapshot);
       if (f.actions.includes('menu')) setLobbyShown(false);
@@ -17343,7 +18941,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       return;
     }
     const moved = f.move[0] || f.move[1] || f.look[0] || f.look[1] || f.lift;
-    if (f.actions.length || moved) padSeen = now;
+    if (f.actions.length || moved) { padSeen = now; if (!padInUse) { padInUse = true; doc.body.classList.add('fx-pad-in-use'); drawLegendNow(); } }
     for (const a of f.actions) padAction(a);
     // AM-1: nor under the menu -- Circle held there is its close, and the sticks move nothing behind it.
     const grab = f.grab && !playing && picks.size > 0 && modal.hidden && help.hidden && !padMenu.isOpen() && !editsLocked() && !leased;
@@ -17356,7 +18954,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const speed = 320 * dt;
       const step = new Vector3().addScaledVector(right, f.move[0] * speed).addScaledVector(fwd, -f.move[1] * speed);
       step.y -= f.look[1] * speed;
-      for (const r of picks.items) if (!lockedOf(r)) r.position.add(step);   // a locked one stays (selectable, not editable)
+      for (const r of picks.items) r.position.add(step);
       if (moved) {
         agentMark();                                            // browser adaptation: an agent's queued transform conflicts with a live grab
         if (!grabbing) passOver('moved');
@@ -17413,6 +19011,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (cameraSpeedFeedbackTimer !== null) clearTimeout(cameraSpeedFeedbackTimer);
     keysGone = true;                                          // R3-A: a torn-down page's keys answer nothing
     globalThis.removeEventListener('keydown', onLeaseKey);
+    globalThis.removeEventListener?.('keydown', usingKeysMouse, true);      // PR #6: the legend's device switch, off with the page
+    globalThis.removeEventListener?.('pointerdown', usingKeysMouse, true);
     viewWin?.removeEventListener('pagehide', onPageHide);
     viewWin?.removeEventListener('beforeunload', onBeforeUnload);
     viewWin?.removeEventListener('pageshow', onPageShow);
@@ -17429,6 +19029,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     void closeStore();                                        // R3-B: once the last write (the close's own flush) is done
     forgeLighting.dispose();
     offVideoSettings();                                       // FP-2: the render scale no longer heard
+    // LATER 2197 (OT.R207 (1): a Forge key listener lives only while the page is mounted): the tooltip's undo, every open
+    // tool list closed (its Escape and outside press), the scatter brush's Shift / Escape; the Objects menu's go with
+    // `assetViewEvents` above. The review's F3: the viewport panels' fold (its document click) too.
+    offTooltips();
+    offLegendFolds();
+    closeToolMenus();
+    scatter.dispose();
   }
   /**
    * The review of R3-B: the store is closed once every write this page asked is done -- the pagehide's flushes
@@ -17523,7 +19130,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const agentFacade = createForgeEditorFacade({
     revisions: agentRevisions, play: agentPlay, operations, shotDriver: shot.driver, mapBounds: shotBounds, savedElsewhereWords: SAVED_ELSEWHERE,
     mode: agentMode, picks: () => picks.items, base: () => base, busy: () => busy, checking: () => checking, layoutName: () => layoutName,
-    layoutNow: () => layoutNow(), selectionIds, placementIds, npcOf, bombKindOf, lockedOf, entries: () => entries, palette: () => entriesOfPalette,
+    layoutNow: () => layoutNow(), selectionIds, placementIds, npcOf, bombKindOf,
+    lockedOf: () => false,                                     // no lock in the editor (the Forge's owner (OT.R112), 2026-12-02): nothing refuses LOCKED
+    entries: () => entries, palette: () => entriesOfPalette,
     characters, charLabel, absent: () => absent, paletteArchive: () => paletteStem(), chosen: () => chosen, npcChoice: () => npcChoice,
     favourites: () => favs, filter: () => filter, showChars: () => showChars, query: () => search.value, hiddenKeys: () => hiddenKeys,
     baseMap: () => baseMap, charMap: () => charMap, view: () => view, snap: () => snap, gridStep: () => gridStep, turnStep: () => turnStep,
@@ -17532,6 +19141,56 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     clipboard: () => clipboard,
     queryAssets: (query, cursor) => creatorCatalogue.queryCreatorAssets(query, cursor),
     checkPlacement: (ref, transform) => creatorCatalogue.checkPlacement(ref, transform),
+    // A browser adaptation (FG.R2): the editor's modes, commands and asset placing as the agent drives them (`./agent/editorOps`).
+    editorOps: () => ({
+      mode: agentEditMode, command: agentCommand, tiles: agentTiles, paletteMap: () => paletteStem(), place: agentPlaceAsset,
+      pointer: () => ({
+        input,
+        project: (p) => {
+          const v = new Vector3(p[0], p[1], p[2]).project(fly.viewportCamera());
+          if (v.z < -1 || v.z > 1 || Math.abs(v.x) > 1 || Math.abs(v.y) > 1) return null;
+          const r = input.getBoundingClientRect();
+          return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
+        },
+        frame: () => new Promise<void>((res) => { requestAnimationFrame(() => res()); }),
+      }),
+      controlRoots: () => ({ toolbar: top, tools: toolsRow, palette: toolsPalette, panel: toolDock.root }),
+      where: () => {
+        const now = editModeNow();
+        return now === 'object' || now === 'navigation' ? { mode: now, layer: null } : { mode: 'geometry', layer: now === 'modelling' ? 'geometry' : now };
+      },
+    }),
+    // A browser adaptation (FG.R2): Geometry mode as the agent drives it -- the editor's own buttons (`./agent/geometry`).
+    geometry: () => {
+      const g = geometry;
+      if (!g) return null;
+      return {
+        state: () => g.agentState(), mesh: (id) => g.agentMesh(id),
+        setMode: (on, layer) => { const out = g.agentSetMode(on, layer); editModeSel.value = editModePicked(); return out; },
+        create: (shape, from, to, y, height, settings) => g.agentCreate(shape, from, to, y, height, settings),
+        select: (mode, picks) => g.agentSelect(mode, picks), tool: (tool, settings) => g.agentTool(tool, settings),
+        move: (delta) => g.agentMove(delta), transform: (part, value) => g.agentTransform(part, value),
+        // The Textures tab's own catalog (`archives.textureCatalog`), kept as the tab keeps it.
+        textures: async (map) => {
+          const stem = map ?? textureHome();
+          if (!stem || absent.has(stem)) throw new ForgeAgentError('NOT_FOUND', `No map ${stem || '(none: open a base)'} to read textures from`);
+          const kept = textureCatalogs.get(stem);
+          const got: TextureCatalogEntry[] = kept ?? (await archives.textureCatalog(stem)) ?? [];
+          textureCatalogs.set(stem, got);
+          textureCatalogAsked.add(stem);
+          return { map: stem, items: got.map((e) => ({ asset: textureAssetId(stem, e.name), name: e.name, library: e.library, scope: e.scope, kind: e.kind,
+            ...(e.width ? { width: e.width } : {}), ...(e.height ? { height: e.height } : {}) })) };
+        },
+        // As the Textures tab's choice: lent to this map where it is another's (`lendTexture`), then laid on the selection.
+        texture: async (asset) => {
+          const name = await lendTexture(asset, true);
+          if (!name) throw new ForgeAgentError('NOT_FOUND', `${asset} would not read (forge.textures lists a map's textures)`);
+          const out = g.agentTexture(name);
+          drawAssets();
+          return out;
+        },
+      };
+    },
     // AX-17 (a browser adaptation): forge.probe reads the placement check's own grid and the pieces' bounds, by ref.
     probeWorld: () => {
       refreshPlacementGround();
@@ -17542,7 +19201,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         return b.isEmpty() ? [] : [{ ref, bounds: { min: b.min.toArray(), max: b.max.toArray() } }];
       });
       return { grid: placementGrid, obstacles, refOfOwner: (path: string) => {
-        const m = /^forge\/piece_(\d+)$/.exec(path), r = m ? roots[Number(m[1])] : undefined;
+        // A node's `forge/piece_<n>`; a clutter piece's `clutter/<model>#piece_<n>` and its nodes below it (`pieceOwnerOf`).
+        const m = /^forge\/piece_(\d+)$/.exec(path) ?? /^clutter\/[^#]+#piece_(\d+)(?:\/|$)/.exec(path), r = m ? roots[Number(m[1])] : undefined;
         return r ? refOf.get(r) ?? null : null;
       } };
     },
@@ -17862,7 +19522,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   pageChip('lobby', () => lobbyChip({ open: editsLocked(), ...(lobby ? { role: lobby.role } : {}) }));
   pageChip('issues', () => issuesChip(lastIssues));
   // FUI.R5's tabs; FUI-22 (D2, ruled): the starters under World -- "they are world content, not an edit tool".
-  shell.register(asPerson({ ...examplesForgePanel(() => starterContext()), tab: 'Map' }));
+  shell.register(asPerson({ ...examplesForgePanel(() => starterContext()), tab: 'Content' }));   // beside Rules and the local files (2026-11-25)
   /**
    * FCW-32 step 4 (FUI-18's rules half, FUI.R23 D1, D3, D4; RULES_PANEL_ADAPTATION): the Rules panel under Edit, after the
    * Outliner -- the person's, every edit the planner's through this facade -- and its START section while the layout has
@@ -17913,7 +19573,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const g = c.getContext('2d');
     g?.setTransform(1, 0, 0, -1, 0, c.height);
     g?.drawImage(raw, 0, 0);
-    return c.toDataURL();
+    // Encoded off the page's thread (performance, 2026-12-05: `toDataURL`'s PNG encode held the page 90-120 ms as the
+    // Textures dock opened): a blob's address, an image's `src` as the data URL was. `toDataURL` where `toBlob` is not.
+    if (typeof c.toBlob !== 'function' || typeof URL.createObjectURL !== 'function') return c.toDataURL();
+    const blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, 'image/png'));
+    return blob ? URL.createObjectURL(blob) : c.toDataURL();
   };
   const assetThumbnailQueue: string[] = [];
   const assetThumbnailQueued = new Set<string>();
@@ -18037,7 +19701,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   let shellStateStamp = '';
   let fpsAt = last, frames = 0;
   const frame = (now: number): void => {
-    packOverlay.refresh();                                   // ML-9's F1 / F2: the strip as the Play or a load starts and ends
+    packOverlay.refresh();                                   // ML-9's F2: the chip over the loading screen while it is up
+    // The Select tool's section in Tool Properties: shown while Object mode's Select is the tool in use, its switches as the
+    // view holds them; written only on a change (the Tool panel's observer hears every write).
+    const selectShown = !navOn && !geometry?.isActive() && !scatter.isOn() && !playing && match === null;
+    if (selectPanel.hidden === selectShown) selectPanel.hidden = !selectShown;
+    if (selectMapPropsIn.checked !== selectMapProps) selectMapPropsIn.checked = selectMapProps;
+    if (selectUserPropsIn.checked !== selectUserProps) selectUserPropsIn.checked = selectUserProps;
     const realDt = (now - last) / 1000, dt = Math.min(realDt, 0.1);   // AQ-17: the render scale counts the real frame
     last = now;
     // FUI-22: the list's tiles told when their dock is drawn or not (Docks, Walk, a match); their tooltip's frame.
@@ -18077,7 +19747,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     syncSwitchLinks();                                       // each placed switch's line to its gate
     syncAmbientGuides();                                     // each placed ambient effect's hearing
     leaseCheck();                                            // FUI-2: a lease let go once its panel is hidden
-    if (lobby) { lobby.session.poll(); lobby?.popup?.frame(dt); }   // FG-26: the window's clocks and voice; a close seen
+    if (lobby) { lobby.session.poll(); lobby?.popup?.frame(dt); }
+    playLobbyNow?.frame(dt);                                 // the Play settings' local lobby (`./playLobby`)   // FG-26: the window's clocks and voice; a close seen
     // R5-B: while the agent's shot runs it places the camera, the fly update only its takeover test (`PageShot.frame`).
     shot.frame(dt, () => fly.update(dt));
     if (cameraReady && !playing && !shot.driver.active()) {    // R5-B: a shot frame never settles a save

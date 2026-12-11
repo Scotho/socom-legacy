@@ -63,8 +63,9 @@ describe('the throw\'s power (FUN_00594cf0)', () => {
   it('a digital button held: 1 - (1 - 3G)^(t / G) at any step -- how long it was held is how hard it goes', () => {
     const K = 1 - 3 * GAME_FRAME_DT;                                       // 0.89989831
     expect(heldPower(0)).toBe(0);
-    expect(heldPower(1)).toBeCloseTo(1 - K ** (1 / GAME_FRAME_DT), 9);      // 0.9576 (was 1 - 0.95^60 = 0.9539)
-    expect(heldPower(0.25)).toBeCloseTo(1 - K ** (0.25 / GAME_FRAME_DT), 9);   // 0.5463 (was 1 - 0.95^15 = 0.5367)
+    // LATER 1302 re-pin: the first two game frames from the press add nothing (THROW_POWER_DEAD_FRAMES_READING).
+    expect(heldPower(1)).toBeCloseTo(1 - K ** (1 / GAME_FRAME_DT - 2), 9);      // 0.9477 (was 0.9576 before LATER 1302)
+    expect(heldPower(0.25)).toBeCloseTo(1 - K ** (0.25 / GAME_FRAME_DT - 2), 9);   // 0.4392 (was 0.5463)
     expect(heldPower(1, 1 / 60)).toBeCloseTo(heldPower(1), 12);
     expect(heldPower(1, 1 / 144)).toBeCloseTo(heldPower(1), 12);
     expect(heldPower(3)).toBeGreaterThan(0.999);
@@ -481,19 +482,17 @@ describe('B-46 (b): the throw\'s power ramp against IQ-160 3A (an unscored captu
    * proxy (the power under abort_threshold); the fix adds a viewer test that a release at N = 3 throws nothing
    * (`throwCommit.ts` releasePowerClears).
    */
-  const held = (n: number): number => {
-    let power = 0;
-    for (let i = 0; i < n; i++) power = stepThrowPower(power, 1, GAME_FRAME_DT).power;
-    return power;
-  };
+  // LATER 1302's fix: `held` re-pointed at the hold (`heldPower`, the dead frames `THROW_POWER_DEAD_FRAMES_READING`
+  // counted from the press), as review F1 asked -- the single step `stepThrowPower` stays the per-frame chase.
+  const held = (n: number): number => heldPower(n * GAME_FRAME_DT);
 
-  it.fails('LATER 1302: N held game frames give the original\'s 1 - 0.9^(N-2) at release (IQ-160 3A, unscored capture)', () => {
+  it('LATER 1302: N held game frames give the original\'s 1 - 0.9^(N-2) at release (IQ-160 3A, unscored capture)', () => {
     for (const [n, original] of [[4, 0.1900], [5, 0.2710], [6, 0.3439], [8, 0.4686], [12, 0.6513]] as const) {
       expect(Math.abs(held(n) - original), `N = ${n}`).toBeLessThanOrEqual(0.001);
     }
   });
 
-  it.fails('LATER 1302: a release at the third held frame throws nothing -- the power under abort_threshold (IQ-160 3A, unscored capture)', () => {
+  it('LATER 1302: a release at the third held frame throws nothing -- the power under abort_threshold (IQ-160 3A, unscored capture)', () => {
     // The original at N = 3: power 0.1001, 3/3 trials, nothing thrown (the clearance ran, no hand-open); a tap under
     // `abort_threshold` throws nothing (FUN_005be9a0 D:L475497-475498; THROW_PARAMS.abortThreshold, the page's
     // THROW_ABORT_POWER). The port's three steps give 0.271, over it: thrown.

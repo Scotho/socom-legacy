@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path';
 import { JSDOM } from 'jsdom';
 import {
   BRIGHTNESS_OFF, BRIGHTNESS_SCALE, brightnessAlpha, brightnessFactor, brightnessFilter, frameCanvas, setBrightness,
-  brightnessOfVars,
+  brightnessOfVars, BRIGHTNESS_MAX_FACTOR, composedBrightnessFactor, composedBrightnessFilter, setMapBrightnessScale,
 } from '../src/brightness';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -83,5 +83,55 @@ describe('OPT-11 BRIGHTNESS (research 358): CBrightnessTuner and the full-screen
     // RB-16 (RB-3's inline reads moved): the card's BRIGHTNESS at the read and at each map change, `./playerSettings` `pageCardReads`
     expect(src('main.ts')).toContain('const cardReads = pageCardReads(');
     expect(src('playerSettings.ts').match(/setBrightness\(brightnessOfVars\(tuners\)\)/g)?.length).toBe(2);
+  });
+});
+
+/**
+ * LATER 1666 BRIGHTNESS-PER-MAP (product track, a browser adaptation; the owner, 2026-11-23): a per-map value layered over
+ * the one BRIGHTNESS factor -- the applied picture factor is the original's factor times the map's value; the map's
+ * neutral value (1) leaves the original's filter exactly as it was, and the original's own functions are not changed.
+ */
+describe('LATER 1666: the per-map value composed over the one BRIGHTNESS factor', () => {
+  it('the applied factor is the global factor times the map’s value; neutral is the global factor unchanged', () => {
+    for (const b of [0, 0.25, 0.5, 0.75, 1]) {
+      expect(composedBrightnessFactor(b, 1)).toBe(brightnessFactor(b));
+      expect(composedBrightnessFilter(b, 1)).toBe(brightnessFilter(b));
+    }
+    expect(composedBrightnessFactor(0.5, 1.2)).toBeCloseTo(1.2, 9);
+    expect(composedBrightnessFactor(0.75, 1.2)).toBeCloseTo((1 + 51 / 128) * 1.2, 9);
+    expect(composedBrightnessFactor(0, 0.5)).toBeCloseTo((1 - 102 / 128) * 0.5, 9);
+    expect(composedBrightnessFilter(0.5, 1.2)).toBe('brightness(1.2)');
+  });
+
+  it('tops out at the original slider’s maximum, 1 + 102/128 of the picture (the owner, 2026-11-29: "Cap at the original’s maximum")', () => {
+    expect(BRIGHTNESS_MAX_FACTOR).toBe(1 + 102 / 128);
+    expect(BRIGHTNESS_MAX_FACTOR).toBe(brightnessFactor(1));
+    expect(composedBrightnessFactor(1, 1.2)).toBe(BRIGHTNESS_MAX_FACTOR);
+    expect(composedBrightnessFactor(0.75, 1.5)).toBe(BRIGHTNESS_MAX_FACTOR);
+    expect(composedBrightnessFactor(0.5, 1.5)).toBeCloseTo(1.5, 9);
+    expect(composedBrightnessFilter(1, 1.5)).toBe(brightnessFilter(1));
+    expect(composedBrightnessFactor(0, 0.5)).toBeCloseTo((1 - 102 / 128) * 0.5, 9);   // the bottom is not the row's
+  });
+
+  it('a map value that is not a positive number reads as neutral', () => {
+    for (const k of [Number.NaN, 0, -1, Number.POSITIVE_INFINITY]) expect(composedBrightnessFactor(0.75, k)).toBe(brightnessFactor(0.75));
+  });
+
+  it('the screens take the composed filter; the map’s value back at neutral leaves the global filter as before', () => {
+    const doc = new JSDOM('<body></body>').window.document;
+    const a = doc.createElement('canvas');
+    doc.body.append(a);
+    setBrightness(0.5);
+    setMapBrightnessScale(1);
+    frameCanvas(a);
+    expect(a.getAttribute('style')).toBeNull();
+    setMapBrightnessScale(1.2);
+    expect(a.style.filter).toBe('brightness(1.2)');                 // the global default, the map lit
+    setBrightness(1);
+    expect(a.style.filter).toBe(composedBrightnessFilter(1, 1.2));   // a global change keeps the map's value over it
+    setMapBrightnessScale(1);
+    expect(a.style.filter).toBe(`brightness(${1 + 102 / 128})`);    // neutral: the original's filter alone
+    setBrightness(0.5);
+    expect(a.style.filter).toBe('');
   });
 });

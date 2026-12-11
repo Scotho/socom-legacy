@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { PROTOCOL_VERSION, TICK_HZ, type ServerEvent } from '../../viewer/src/sim';
+import type { Team } from '../../viewer/src/net/protocol';
 import { eliminatedHoldS, eliminationWatchS, modeRules, timeoutHoldS } from '../../viewer/src/net/rules';
 import { resultHoldS } from '../../viewer/src/net/objective';
 import * as roomModule from '../src/room';
 import { ENGINE_READ_S, ROUND_COMPLETE_S } from '../src/room';
-import { Client, isReport, isReportFrame, seatedRoom, type DamageReport } from './helpers/damageReportRoom';
+import { Client, isReport, isReportFrame, seatedRoom, withoutShots, type DamageReport } from './helpers/damageReportRoom';
 import { dmgTrack } from './helpers/dmgTrack';
 
 /**
@@ -62,13 +63,14 @@ function game(o: { silent?: boolean; gameType?: number; roundSeconds?: number; r
   const tap = (c: Client): void => {
     const list: Seen[] = [];
     seen.set(c, list);
-    c.onText = (frame) => { list.push({ step: stepNo, tick: room.tick, phase: r.state.phase, ev: JSON.parse(frame) as ServerEvent, frame }); };
+    c.onText = (frame) => { list.push({ step: stepNo, tick: room.tick, phase: r.state.phase, ev: withoutShots(JSON.parse(frame) as ServerEvent), frame }); };
   };
   [...cs, watcher].forEach(tap);
-  const join = (id: number): Client => {
+  // `side`: a forced side, only where given (the original's seating under JOIN_TIE_SIDE_ADAPTATION).
+  const join = (id: number, side?: Team): Client => {
     const c = new Client();
     tap(c);
-    room.hello(id, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${id}`, map: 'MP99', session: tok(id) }, `10.0.0.${id}`);
+    room.hello(id, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${id}`, map: 'MP99', session: tok(id) }, `10.0.0.${id}`, side ? { side } : {});
     return c;
   };
   const phase = (): string => r.state.phase;
@@ -119,7 +121,8 @@ const extractionWin = (reason: 'rescue' | 'hostageKills'): Win => {
     name: `EXTRACTION's '${reason}'`, reason, winner, hold: 23, event: { type: 'eliminated', winner, reason } as ServerEvent,
     play: (g) => {
       g.steps(() => g.room.tick >= watchEnd(g) - 1);
-      g.r.extraction = standIn({ result: () => ({ winner, hold: 23, reason }), startStopped: () => false, takePenalties: () => 0, hostages: [], bodies: () => [], wire: () => ({}) });
+      // `seatPushBodies`: `Room.seatBodies` spreads it into a seat's push-apart (HOSTAGE-SOLID); the proxy's `() => undefined` would throw there.
+      g.r.extraction = standIn({ result: () => ({ winner, hold: 23, reason }), startStopped: () => false, takePenalties: () => 0, hostages: [], bodies: () => [], seatPushBodies: () => [], wire: () => ({}) });
       g.steps(() => g.phase() === 'decided', 2);
       g.r.extraction = null;
     },
@@ -149,11 +152,13 @@ const WINS: Win[] = [
 /** A won round played from its ledger through its decision and its hold to the next round's start. */
 function wonRound(win: Win, o: { silent?: boolean; reasons?: string[]; midRound?: boolean; inHold?: boolean } = {}) {
   const g = game({ ...win.opts, silent: o.silent, reasons: o.reasons });
-  const late = o.midRound ? g.join(5) : null;                   // seated after the round's start, before the decision
+  // The original's sides for a fifth and sixth joiner (5 a SEAL, 6 a Terrorist), forced: the port's ties to the
+  // Terrorists (JOIN_TIE_SIDE_ADAPTATION) would seat 5 a Terrorist, off the side the elimination empties.
+  const late = o.midRound ? g.join(5, 'seal') : null;           // seated after the round's start, before the decision
   ledger(g);
   win.play(g);
   expect(g.decision.state, win.name).toMatchObject({ phase: 'decided', reason: win.reason, winner: win.winner });
-  const hold = o.inHold ? g.join(6) : null;                     // seated in the hold, after the decision
+  const hold = o.inHold ? g.join(6, 'terrorist') : null;        // seated in the hold, after the decision
   g.steps(() => g.told('roundOver'));
   const over = { ...g.r.state };
   const starts = (): number => g.of(g.watcher).filter((s) => s.ev.type === 'roundStart').length;

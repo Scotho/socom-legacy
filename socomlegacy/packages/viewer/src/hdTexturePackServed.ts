@@ -1,8 +1,9 @@
 import type {Rgba} from '@s2u/gs';
 import {decodeDds} from './dds';
 import {decodeKtx2} from './hdPackBlocks';
-import {HdPackRuntime,HdRefusal,HD_LIMITS,hdTextures,validateHdManifest,type HdAlphaStep,type HdEntry,type HdManifest,type HdRuntimeOptions,type HdTextureRegistry} from './hdTexturePack';
+import {HdPackRuntime,HdPayloadMissing,HdRefusal,HD_LIMITS,hdTextures,validateHdManifest,type HdAlphaStep,type HdEntry,type HdManifest,type HdRuntimeOptions,type HdTextureRegistry} from './hdTexturePack';
 import {HdDownloadFailed,HdNotServed,type HdPackSource,type HdStore} from './hdTexturePackStore';
+import type {PackApplyEnd,PackLiveCounts,PackReportSink} from './packs/packReport';
 import {decodePngAsync} from './png';
 import {boundedBytes,hashString,sha256} from './texturePack';
 
@@ -64,7 +65,12 @@ export function lazyHdPackDecoders(make:()=>Promise<Required<Omit<HdPackDecoders
  * words and nothing is fetched (the served path stays for ML-12's temporary button only). `runtime`: the runtime's
  * online guard and frame budget (`HdRuntimeOptions`; its `alpha` is the decoders' when they name one).
  */
-export interface HdServedOptions {storeOnly?:boolean;runtime?:HdRuntimeOptions}
+export interface HdServedOptions {storeOnly?:boolean;runtime?:HdRuntimeOptions;
+  /**
+   * HD-DIAG (the owner, 2026-12-08; a playtest instrument, a browser adaptation): told each apply's start and end, a
+   * refusal and the pack off (`./packs/packReport`); absent, nothing is told. It reads counts only: the apply is as before.
+   */
+  report?:PackReportSink}
 /** ML-4's overlay: the pack's name, the textures replaced of those it names here, done, or refused with its words. */
 export interface HdApplyProgress {name:string;applied:number;total:number;done:boolean;refused:string|null}
 const reasonOf=(e:unknown)=>e instanceof HdRefusal?e.reason:e instanceof Error?e.message:String(e);
@@ -206,11 +212,34 @@ export class HdServedPack {
     const m=this.menus===null?'':`, ${this.menus} in the menus`;
     return `${this.name}${this.imported?' (imported)':''}: ${n} texture${n===1?'':'s'} replaced in this scene${m}${k?`, ${k} kept original`:''}.`;
   }
-  private say():void{this.status(this.statusText());}
+  private say():void{this.status(this.statusText());this.watch();}
+  /** HD-DIAG: an apply begun (`applyStart` told) since the pack went on. */
+  private applying=false;
+  /** HD-DIAG: the report was told of this pack being on (an apply begun), so its going off is told too. */
+  private told=false;
+  /**
+   * HD-DIAG: an apply's start (textures in flight while the pack is on) and its end (none left), told to the report; read at
+   * each status change (the runtime's `changed`, once a texture's outcome), so nothing runs a frame.
+   */
+  private watch():void{
+    const r=this.options.report;if(!r||this.state!=='on')return;
+    const idle=this.runtime.idle;
+    if(!this.applying&&!idle){this.applying=true;this.told=true;r.applyStart({packId:this.id??'',name:this.name},()=>this.live());}
+    else if(this.applying&&idle){this.applying=false;r.applyEnd('done',this.live());}
+  }
+  private live():PackLiveCounts{return {matched:this.runtime.matched,applied:this.runtime.applied,pending:this.runtime.pendingCount,outcomes:this.runtime.outcomes()};}
+  /** HD-DIAG: the pack going off (`how`): an apply in flight ended unfinished, and the report told the pack is off. */
+  private stop(how:PackApplyEnd):void{
+    const r=this.options.report;if(!r||!this.told)return;
+    const last=this.live();this.told=false;
+    if(this.applying){this.applying=false;r.applyEnd(how,last);}
+    r.packOff(last);
+  }
   /** HD-3 (the owner, 2026-11-01): the menus' count on the status line; null takes it off. */
   setMenuCount(n:number|null):void{if(n===this.menus)return;this.menus=n;this.say();}
   setEnabled(on:boolean):Promise<void>{
     if(on===this.enabled)return this.ready;
+    this.stop('cancelled');                           // HD-DIAG: an apply in flight ends unfinished; the report told the pack is off
     this.enabled=on;this.abort?.abort();this.abort=null;void this.runtime.setPack(null);this.id=null;this.current=null;
     if(!on){this.state='off';this.say();return this.ready=Promise.resolve();}
     const abort=new AbortController();this.abort=abort;this.state='loading';this.say();
@@ -232,8 +261,9 @@ export class HdServedPack {
         const manifest=validateHdManifest(JSON.parse(new TextDecoder().decode(bytes)));
         if(abort.signal.aborted)return;
         this.id=packId;this.current=manifest;this.imported=stored!==null;this.name=manifest.name;this.state='on';this.say();
-        await this.runtime.setPack(manifest);
-      }catch(e){if(!abort.signal.aborted){this.state='refused';this.refused=reasonOf(e);this.say();}}
+        const applying=this.runtime.setPack(manifest);this.watch();   // HD-DIAG: the apply's start told (its textures now in flight)
+        await applying;
+      }catch(e){if(!abort.signal.aborted){this.state='refused';this.refused=reasonOf(e);this.say();this.options.report?.packRefused(this.refused);}}
     })();
   }
   /**
@@ -241,7 +271,7 @@ export class HdServedPack {
    * `HdMenuDecoder`'s worker terminated -- for a page's pack that ends with its page's world (the match's teardown,
    * `PackApplier.dispose`). A later `setEnabled(true)` still works: the next payload starts the decoder again.
    */
-  async dispose():Promise<void>{await this.setEnabled(false);this.closeDecoders?.();}
+  async dispose():Promise<void>{this.stop('disposed');await this.setEnabled(false);this.closeDecoders?.();}
   /** A served file (`servedBytes`): `cache` 'no-store' for the pointer, 'default' for what its hash names. */
   private bytes(url:string,max:number,signal:AbortSignal,cache:RequestCache='no-store'):Promise<Uint8Array>{
     return servedBytes(this.fetcher,url,max,signal,cache,name=>new HdRefusal(`${name} is missing`));
@@ -254,7 +284,8 @@ export class HdServedPack {
     const max=payloadBound(e.bytes);
     let bytes:Uint8Array;
     if(this.imported){
-      const b=await this.store!.file(e.file);if(!b)throw new Error(`${e.file} is not in the imported pack`);
+      // HD-DIAG: its own class (`HdPayloadMissing`, the same message) so the report counts it as missing.
+      const b=await this.store!.file(e.file);if(!b)throw new HdPayloadMissing(`${e.file} is not in the imported pack`);
       if(b.length>e.bytes+1024)throw new Error(`${e.file} is over its entry's size`);bytes=b;
     }else bytes=await this.bytes(`${HD_ROOT}${id}/${e.file}`,max,signal,'default');
     // WM-PACK-2 RUNTIME: a KTX2 is decoded for the same check (size, sha256, alpha) and carries its blocks beside it.

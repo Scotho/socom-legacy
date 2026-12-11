@@ -36,10 +36,11 @@ const ONE: Readonly<Record<string, Partial<LayoutSettings>>> = {
   reverb: { reverb: { indoor: [[0.5, 1]], outdoor: [] } },
   fov: { fov: { h: 0.6109, v: 0.4276 } },
   loading: { loading: { from: "MP2", title: "Night", description: null } },
+  ambience: { ambience: "MP2" },
   eqLimit: { eqLimit: 2 },
   respawn: { respawn: true },
 };
-const STILL_HELD = ["defaultMaterial", "reverb", "fov", "loading"] as const;
+const STILL_HELD = ["defaultMaterial", "reverb", "fov", "loading", "ambience"] as const;
 const LIFTED = ["arsenal", "eqLimit", "respawn", "characters"] as const;
 const frozen = <T>(v: T): T => {
   if (v && typeof v === "object") { Object.freeze(v); for (const k of Object.keys(v)) frozen((v as Record<string, unknown>)[k]); }
@@ -48,7 +49,7 @@ const frozen = <T>(v: T): T => {
 const withSettings = (settings: Partial<LayoutSettings>): Layout => frozen({ ...retail, settings: JSON.parse(JSON.stringify(settings)) as Partial<LayoutSettings> });
 
 describe("FC2.R8: the Map Settings held back from an online lobby", () => {
-  it("RED: the list is the four the match server does not apply yet (FN-1a lifted arsenal, eqLimit, respawn; FN-1b characters), in order, and frozen", () => {
+  it("RED: the list is the five the match server does not apply yet (FN-1a lifted arsenal, eqLimit, respawn; FN-1b characters; PR #6 adds ambience), in order, and frozen", () => {
     expect([...ONLINE_HELD_SETTINGS_ADAPTATION]).toEqual([...STILL_HELD]);
     expect(Object.isFrozen(ONLINE_HELD_SETTINGS_ADAPTATION)).toBe(true);
   });
@@ -81,9 +82,9 @@ describe("FC2.R8: the Map Settings held back from an online lobby", () => {
     });
   }
 
-  it("RED: all eight set at once: exactly the four still held named, in the list's order, one refusal naming each, those stripped and the lifted four kept", () => {
+  it("RED: all nine set at once (PR #6 adds ambience): exactly the five still held named, in the list's order, one refusal naming each, those stripped and the lifted four kept", () => {
     const l = withSettings(Object.assign({}, ...Object.values(ONE)) as Partial<LayoutSettings>);
-    expect(heldSettingsOf(l)).toEqual(["defaultMaterial", "reverb", "fov", "loading"]);
+    expect(heldSettingsOf(l)).toEqual([...STILL_HELD]);
     const [d] = onlineCreatorLayoutRefusal(l);
     for (const name of STILL_HELD) expect(d!.text).toContain(name);
     for (const name of LIFTED) expect(d!.actual!.split(", ")).not.toContain(name);
@@ -102,7 +103,7 @@ describe("FC2.R8: the Map Settings held back from an online lobby", () => {
   });
 
   it("CONTROL: eqLimit 0, respawn false and a null are unset: none named, none refused, the same layout back", () => {
-    const l = withSettings({ eqLimit: 0, respawn: false, arsenal: null, characters: null, defaultMaterial: null, reverb: null, fov: null, loading: null });
+    const l = withSettings({ eqLimit: 0, respawn: false, arsenal: null, characters: null, defaultMaterial: null, reverb: null, fov: null, loading: null, ambience: null });
     expect(heldSettingsOf(l)).toEqual([]);
     expect(onlineCreatorLayoutRefusal(l)).toEqual([]);
     expect(onlineRecordRefusal(recordOfLayout(l, "Unset"))).toEqual([]);

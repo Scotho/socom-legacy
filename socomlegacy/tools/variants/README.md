@@ -153,6 +153,7 @@ at its native size; a missing texture is refused by name. 2026-11-25: the owner'
 nest day: accepted, using 5. Sky MP2, foc current[17,18,23] option") replaced the candidate built before it, MP82's
 `mp82_skycap.tif` (128 x 128), picked from the sheet `next-sprint/day-stills/sky-sheet-ratsnest`; the fog stays
 `settings.json`'s. Changing the pick is one line, then a rebuild. MP5 has no sky swap: its output is unchanged.
+MP8-day's `fogFar` is the owner's 720 override (2026-11-28, refining OT.R158), written by the builder from `DAY_STEMS.MP8.settingsOverrides` -- not SOCOM 1's 599.
 
 ### Measured (PC 5, 2026-11-24, base `17546a885c`; reading the study's package)
 

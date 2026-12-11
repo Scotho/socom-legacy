@@ -65,6 +65,10 @@ const map = (): LoadedMap => ({
 
 /** What moves, by name: the facade, the turned strip, and the placements under a node path. */
 const MOVERS = ['lamp (flare)', 'line strips (flare.tif)', 'leaf', 'tree (lod)'];
+/** LANE P L1: of the movers, what keeps auto-updating -- the facade and the turned strip (their pose written without a compose). */
+const LIVE = ['lamp (flare)', 'line strips (flare.tif)'];
+/** LANE P L1: the placements under a node path, frozen: `Movable.set` composes at each move (`moveNode`, `spinLocalX`). */
+const PATHED = ['leaf', 'tree (lod)'];
 /** What never moves: the world's parts and their passes, the plain strip, the pathless placements, the instanced draw. */
 const STATIC = [
   'ground.tif', 'ground.tif (detail)', 'water.tif', 'water.tif (env)', 'line strips (rope.tif)', 'rock', 'bush (lod)', 'crate',
@@ -120,7 +124,7 @@ describe('buildWorld: the static matrices (CPS H9 step 1, a CPU-side browser ada
       const ground = named('ground.tif') as Mesh;
       expect((named('ground.tif (detail)') as Mesh).geometry).toBe(ground.geometry);
       expect(named('line strips (rope.tif)').frustumCulled).toBe(false);
-      expect(named('leaf').matrixAutoUpdate).toBe(true);
+      expect(named('leaf').matrixAutoUpdate).toBe(false);   // LANE P L1: frozen, composed at each move
     } finally { view.dispose(); }
   });
 
@@ -137,7 +141,9 @@ describe('buildWorld: the static matrices (CPS H9 step 1, a CPU-side browser ada
     const { view, named } = setUp();
     for (const name of STATIC) expect(named(name).matrixAutoUpdate, name).toBe(false);
     expect(view.group.matrixAutoUpdate).toBe(false);
-    for (const name of MOVERS) expect(named(name).matrixAutoUpdate, name).toBe(true);
+    for (const name of LIVE) expect(named(name).matrixAutoUpdate, name).toBe(true);
+    // LANE P L1: a pathed placement is frozen too -- its matrix is composed by `Movable.set` at each move, never per frame
+    for (const name of PATHED) expect(named(name).matrixAutoUpdate, name).toBe(false);
     // Only the local recompose is skipped: three's walk still reaches every child (`matrixWorldAutoUpdate` untouched).
     view.group.traverse((o) => expect(o.matrixWorldAutoUpdate, o.name).toBe(true));
   });
@@ -167,9 +173,32 @@ describe('buildWorld: the static matrices (CPS H9 step 1, a CPU-side browser ada
     view.frame(camera, 1 / 60);
     scene.updateMatrixWorld();
     expectAutoUpdatingMatch(scene, all);
+    // LANE P L1: a spin (`spinLocalX`: delta x base x Rx x inverse(base)) composes the frozen leaf the same way
+    expect(view.spinLocalX('worldmodel/door_a/door1', 0.37)).toBe(1);
+    view.frame(camera, 1 / 60);
+    scene.updateMatrixWorld();
+    expectAutoUpdatingMatch(scene, all);
     view.setBillboards(false);                         // the facade's pose on disc put back
     for (const path of ['worldmodel/door_a', 'worldmodel/tree1', 'worldmodel/door_b']) view.moveNode(path, new Matrix4().toArray());
     scene.updateMatrixWorld();
     expectAutoUpdatingMatch(scene, all);
+  });
+
+  it("a pathed placement's wireframe overlay follows it as it moves (LANE P L1, the first reader's W1)", () => {
+    const { view, camera, named } = setUp();
+    view.setWireframe(true);
+    view.frame(camera, 1 / 60);
+    const leaf = named('leaf');
+    const overlay = view.group.getObjectByName('leaf wireframe');
+    expect(overlay, "the leaf's overlay").toBeDefined();
+    const same = (why: string): void => leaf.matrix.elements.forEach((e, k) => expect(Object.is(overlay!.matrix.elements[k], e), `${why} [${k}]`).toBe(true));
+    same('revealed');
+    const swing = new Matrix4().makeTranslation(12, 0, -4).multiply(new Matrix4().makeRotationY(Math.PI / 2)).multiply(new Matrix4().makeTranslation(-12, 0, 4));
+    expect(view.moveNode('worldmodel/door_a', swing.toArray())).toBe(1);
+    view.frame(camera, 1 / 60);
+    same('after the swing');
+    expect(view.spinLocalX('worldmodel/door_a/door1', 0.37)).toBe(1);
+    view.frame(camera, 1 / 60);
+    same('after the spin');
   });
 });

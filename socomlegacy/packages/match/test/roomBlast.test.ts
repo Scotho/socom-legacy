@@ -6,7 +6,9 @@ import {
   type SimMap,
 } from '../../viewer/src/sim';
 import { BLAST_ON_FACE_START_READING, FLASH_FRIENDLY_FIRE_READING } from '../../viewer/src/net/blast';
+import type { Team } from '../../viewer/src/net/protocol';
 import { Room, type Conn } from '../src/room';
+import { originalSeating } from './helpers/originalSeating';
 
 /**
  * The room's blasts (web research 85 section 7, 91 section 5; `../../viewer/src/net/blast`) and its single-player match
@@ -59,9 +61,10 @@ function setup(opts: ConstructorParameters<typeof Room>[2] = {}, m: SimMap = map
     return seed / 2147483647;
   };
   const room = new Room(m, null, { now: () => now, random, ...opts });
-  const join = (id: number): Client => {
+  // `side`: a forced side, only where given (the original's seating under JOIN_TIE_SIDE_ADAPTATION, `originalSeating`).
+  const join = (id: number, side?: Team): Client => {
     const c = new Client();
-    room.hello(id, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${id}`, map: 'MP99' }, `10.0.0.${id}`);
+    room.hello(id, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${id}`, map: 'MP99' }, `10.0.0.${id}`, side ? { side } : {});
     return c;
   };
   /**
@@ -245,7 +248,8 @@ describe('the room\'s blast (FUN_005a0e70)', () => {
   it('P2: friendly fire off, a teammate\'s Mark141 in the open sends nothing (the PF-22 gate; FLASH_FRIENDLY_FIRE_READING)', () => {
     expect(FLASH_FRIENDLY_FIRE_READING).toBe('spared');
     const { room, join } = setup();
-    join(1); const enemy = join(2); join(3); const mate = join(4);  // T, S, S, T (the join rule)
+    const sides = originalSeating(4);                             // T, S, S, T: the original's join rule, forced (JOIN_TIE_SIDE_ADAPTATION)
+    join(1, sides[0]); const enemy = join(2, sides[1]); join(3, sides[2]); const mate = join(4, sides[3]);
     room.step();
     room.player(1)!.sim.walker.place(-600, 20, 0);
     room.player(2)!.sim.walker.place(60, 20, 20);
@@ -266,7 +270,8 @@ describe('the room\'s blast (FUN_005a0e70)', () => {
   // apply and his former teammate is hurt as anyone (review 2's "spared" was the room's convenience, not the original).
   it('the thrower leaves before the fuse: the gate finds no live owner, so its teammate is hurt as anyone; the enemy it kills pays nothing; the line names it', () => {
     const { room, join, settle, drop } = setup();
-    join(1); const enemy = join(2); join(3); const mate = join(4);  // T, S, S, T (the join rule)
+    const sides = originalSeating(4);                             // T, S, S, T: the original's join rule, forced (JOIN_TIE_SIDE_ADAPTATION)
+    join(1, sides[0]); const enemy = join(2, sides[1]); join(3, sides[2]); const mate = join(4, sides[3]);
     expect([1, 2, 3, 4].map((id) => room.player(id)!.team)).toEqual(['terrorist', 'seal', 'seal', 'terrorist']);
     room.step();
     room.player(1)!.sim.walker.place(0, 20, 0);
@@ -388,7 +393,8 @@ function c4Kits(c4: ThrowableRecord): SimKits {
 }
 
 /**
- * The players of `at` joined in order (the join rule: T, S, S, T), each placed at its point; player 2 (a SEAL) plants.
+ * The players of `at` joined in order (the original's join rule: T, S, S, T, forced -- `originalSeating`, as the port's
+ * own ties to the Terrorists under JOIN_TIE_SIDE_ADAPTATION), each placed at its point; player 2 (a SEAL) plants.
  * `charge`: the kit table's C4. `plantC4`: the page's plant 2 ahead of the planter's feet, naming the wall (PF-13's
  * `target`/`surface`); `dropM67`: an M67 let go at the planter's feet. After either the planter walks off.
  */
@@ -397,9 +403,11 @@ function c4Setup(charge: ThrowableRecord, at: Record<number, [number, number, nu
   const random = (): number => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const room = new Room(c4Map(faces), null, { now: () => 0, random, roundSeconds: 60 }, null, c4Kits(charge));
   const clients = new Map<number, Client>();
-  for (const id of Object.keys(at).map(Number)) {
+  const ids = Object.keys(at).map(Number);
+  const sides = originalSeating(ids.length);
+  for (const [i, id] of ids.entries()) {
     const c = new Client();
-    room.hello(id, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${id}`, map: 'MP99', session: `tab${id}`.padEnd(22, '_') }, `10.0.0.${id}`);
+    room.hello(id, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${id}`, map: 'MP99', session: `tab${id}`.padEnd(22, '_') }, `10.0.0.${id}`, { side: sides[i] });
     clients.set(id, c);
   }
   room.step();

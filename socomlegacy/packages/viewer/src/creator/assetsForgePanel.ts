@@ -219,6 +219,8 @@ export function createAssetTiles(list: HTMLElement, ctx: ForgePanelContext, opti
   const tooltip = createAssetTooltip(doc, {
     ...(options.renderer ? { renderer: options.renderer } : {}),
     clearColor: [64, 64, 64],
+    // No background (the Forge's owner (OT.R112), 2026-12-02: "is it at all possible to have an alpha background"): the model on the tooltip's card.
+    alpha: true,
     allowed: () => !blockReason() && (options.tips?.() ?? true),
     // Its hover sound (an ambient effect's, the owner 2026-11-11): played while its preview shows, stopped when it goes.
     onShown: (asset) => { editor?.hoverSound?.(asset); },
@@ -259,6 +261,8 @@ export function createAssetTiles(list: HTMLElement, ctx: ForgePanelContext, opti
   const thumbnailPreview = createAssetPreview(thumbnailHost, {
     ...(options.renderer ? { renderer: options.renderer } : {}),
     clearColor: [64, 64, 64],
+    // No background (the Forge's owner (OT.R112), 2026-12-02): the picture clear round the model, on a tile, a stripe or a hover alike.
+    alpha: true,
     resolve: resolveThumbnail,
   });
   const offTips = tooltip.attach(list);

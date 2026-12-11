@@ -1,6 +1,5 @@
 import { HOSTAGE_TEAM_READING, type AiLoc } from '@s2u/scene';
-import type { ActionPrompt } from './hud';
-import { ACTION_ICONS } from './hud';
+import { ACTION_ICONS, type ActionPrompt } from './hudLayout';   // (the layout's own table: the Xbox fork mounts this page without the GPU HUD)
 import {
   commandFor, crosshairPick, orderTestRefusal, ORDER_PICK_REACH_READING, PLAYER_TEAM_MASKS, type HostageCommand, type PickBody, type PickSurface,
 } from './net/hostageOrder';

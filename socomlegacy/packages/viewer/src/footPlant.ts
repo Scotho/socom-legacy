@@ -124,6 +124,12 @@ export const STEP_START_PHASE_READING = 'idle-clock' as const;
  * row (`stepSpeedStanding`), pinned equal to it by `test/turnSlide.test.ts` (an import would close a module cycle:
  * the animator imports the mover).
  */
+/** `DAT_003f3420` (r0004 0x41eb00): past it on the turn axis a still body turns in place and sets the memory; within it
+ * (`FUN_0052eb60`, inclusive, D:L397713-397722; r0004 `FUN_00531c80` D4:L435981-435991) the idle holds -- the animator's turn clip gates on it (TURN-CLIP-GATE), and so does the plant's Step push
+ * (LATER 1881: r0001 `FUN_00586570` gate D:L444863 / r0004 `FUN_0058bba0` D4:L485525 push StandTurning only past it). Here,
+ * not in `./mover`, because the mover imports this module; `./mover` re-exports it. */
+export const TURN_IN_PLACE = Math.fround(0.025);                // the float 0.025f (0x3ccccccd, r0004 0x41eb00; cx-turn-clip), not the double
+
 export const TURN_STEP_STAND_SHARE = 0.6;
 export function stepSpeedStanding(turn: number): number {
   const axis = turn / SEAL_TUNING.turnMaxRate, speed = Math.min(TURN_STEP_STAND_SHARE, Math.abs(2 * axis) * TURN_STEP_STAND_SHARE);
@@ -304,7 +310,10 @@ export class FootPlant {
     this.raise.frame(i.dt, this.feed.input({ hold: null }, false, { trigger: false, aiming: false, raised: i.raised }, null));
     if (!i.standingStill) { this.stepping = false; this.wasStill = false; this.phase = 0; return null; }
     if (!this.wasStill) { this.wasStill = true; this.phase = 0; }      // STEP_START_PHASE_READING: the idle from 0
-    if (i.turn === 0) {
+    // LATER 1881: the turn word within the 0.025f gate, inclusive, keeps the idle (r0001 `FUN_00586570` D:L444863 ->
+    // `FUN_00586240`; r0004 `FUN_0058bba0` D4:L485525 -> `FUN_0058b870`); past it StandTurning pushes the Step. Was
+    // `i.turn === 0`: a Step for any non-zero turn, where the animator already held the idle.
+    if (Math.abs(i.turn / SEAL_TUNING.turnMaxRate) <= TURN_IN_PLACE) {
       this.stepping = false;                                        // the return to stand clears bit 4
       this.phase = wrap(this.phase + TURN_STEP_CLIPS_READING.standRate * i.dt);   // one play: the Fire idle an overlay
       return null;

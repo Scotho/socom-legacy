@@ -9,6 +9,7 @@ import { missionSoundBlocks, parseStreamEntries, streamFile, streamFor } from '.
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import type { StreamPlay } from '../src/audio';
 import type { Team } from '../src/net/protocol';
+import { ownerRespawnRoom } from '../src/net/rules';
 import { RoundAudio } from '../src/roundAudio';
 import { readTacticalSoundGroups } from '../src/tacticalSounds';
 import { cueNames, roundCuesFromArchive, withObjectiveTexts, type BombStep, type CueStep, type RoundCues } from '../src/roundCues';
@@ -183,7 +184,11 @@ describe('RoundAudio driven by the pinned cues, every map (research 124 §6)', (
       a.setCues(c);
       a.roundStart('terrorist', true, 0);
       run(a, now, 0, 12);
-      expect(calls, `${map} intro`).toEqual(expected((c.introRespawn ?? c.intro)[8]!, 0));
+      // DGR A2 (MISSION OT.R137, DESERT_GLORY_RESPAWN_ADAPTATION): the original never plays a respawn round on Desert Glory
+      // (FUN_002a7560 D:L149405-149431), its script has no start2 and its start is EXTRACTION's -- the owner's respawn room
+      // there plays no intro (none invented). Its classic round's intro is the case above's, unchanged.
+      const owners = !c.introRespawn && ownerRespawnRoom(c.map, 'respawn');
+      expect(calls, `${map} intro`).toEqual(owners ? [] : expected((c.introRespawn ?? c.intro)[8]!, 0));
       calls.length = 0;
       now.t = 300;
       a.timeExpired(300);

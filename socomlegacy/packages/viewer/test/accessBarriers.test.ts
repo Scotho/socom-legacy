@@ -374,7 +374,9 @@ describe('the access barriers on a synthetic Vigilance twin (SUP-03; data none)'
     // The room: the page's node and point, the line from the head clear to it, the material the polygon's.
     expect(c4Line(grid, [feet[0], 12, 0], { path: B[0]!.di, point: aim!.point })).toEqual({ clear: true, material: aim!.material });
     expect(c4Line(grid, [B[1]!.x - 20, 12, 0], { path: B[1]!.di, point: [B[1]!.x, 12, 0] })).toEqual({ clear: true, material: aim!.material });
-    expect(c4Line(grid, [feet[0], 12, 0], { path: B[1]!.di, point: [B[1]!.x, 12, 0] })).toEqual({ clear: false, why: 'walled' });   // access1 between
+    // LATER 2063 (R611; re-pointed): access1 between is no wall -- the original plants through another node's wall; the
+    // second barrier's own face found, its material read. Was: walled.
+    expect(c4Line(grid, [feet[0], 12, 0], { path: B[1]!.di, point: [B[1]!.x, 12, 0] })).toEqual({ clear: true, material: aim!.material });
     expect(c4Line(grid, [feet[0], 12, 0], { path: B[0]!.di, point: [B[0]!.x, 12, 30] })).toEqual({ clear: false, why: 'missed' });  // off its face
     // INVISIBLE_DI (005c1970 D:L476975-476977): the same barrier's polygons named so refuse the plant, settled or not.
     const byte = aim!.poly.material;

@@ -18,10 +18,11 @@ import { readPreference, savePreference } from './startupSettings';
  *   before CPS-4a exactly (`pixelRatioCap`: the device's ratio, at most 2 on a desktop and 1.5 on a touch device);
  *   Balanced draws at most CSS pixels and at most 1440 px tall (a 4K screen at ratio 1 draws 2560 x 1440); Performance
  *   0.75 of Balanced and at most 1080 px tall. The PS2 picture is untouched: it holds its 640 x 448 frame.
- * - **Shadows** (`shadows`; on by default, as before): a player's switch over the shadows the port draws -- the
- *   characters' render-map shadow (`./charShadow`, which the original casts while its shadows global `DAT_003df138` is
- *   on) and the world's drop-shadow decals (`./world` `WorldView.setShadows`). Off skips their work; the original's
- *   global and every value read for them are not changed.
+ * - **Shadows** (`shadows`; on by default, as before): a player's switch over the player's own render-map shadow
+ *   alone (`./charShadow`, which the original casts while its shadows global `DAT_003df138` is on). Off skips its work;
+ *   the original's global and every value read for it are not changed. LATER 1956 (R375, the owner, 2026-12-01): the
+ *   world's drop-shadow decals (`./world` `WorldView.setShadows`) are always drawn -- no row, preset, profile or saved
+ *   value turns them off, in any mode or device class.
  * - **Show FPS** (`showFps`; off by default): the match's SHOW FPS readout (`./matchFps`, cq41E0VR; toggled from the
  *   native VIDEO OPTIONS, no START menu row since WM-LAUNCHER), kept under its own key `FPS_SHOWN_KEY` and read through
  *   here, so the launcher's row and the native one are one setting.
@@ -201,7 +202,7 @@ const LIVE = ['launcher', 'overlay'] as const;
  */
 export const VIDEO_SCHEMA: readonly VideoRow[] = [
   { key: 'preset', kind: 'choice', values: words(PRESETS, (p) => PRESET_WORDS[p]), group: 'quality', surfaces: LIVE, apply: 'live', customOnly: false,
-    effect: 'Automatic picks for this device; Custom appears when any row below differs from the preset. Restore defaults returns to Automatic. Lite: For consoles and low-power devices: 720p at 75 %, at most 30 frames a second, no shadows, antialias off. Lite also draws PS2 pixels unless you choose a Sharpness.' },
+    effect: 'Automatic picks for this device; Custom appears when any row below differs from the preset. Restore defaults returns to Automatic. Lite: For consoles and low-power devices: 720p at 75 %, at most 30 frames a second, no character shadow, antialias off. Lite also draws PS2 pixels unless you choose a Sharpness.' },
   { key: 'renderScalePct', kind: 'percent', values: words(PCTS, (p) => `${p}%`), group: 'display', surfaces: ['launcher', 'overlay', 'native'], apply: 'live', customOnly: false,
     effect: 'A share of the preset\'s pixel ratio: fewer pixels drawn, faster frames, a softer picture.' },
   { key: 'ceiling', kind: 'choice', values: words(CEILINGS, (c) => (c === 0 ? 'Native' : c === CEILING_DEVICE ? 'Device' : `${c}p`)), group: 'display', surfaces: LIVE, apply: 'live', customOnly: false,
@@ -211,7 +212,7 @@ export const VIDEO_SCHEMA: readonly VideoRow[] = [
   { key: 'overlay', kind: 'choice', values: words(OVERLAYS, (o) => ({ off: 'Off', fps: 'FPS', full: 'FPS + frame time + ping' })[o]), group: 'display', surfaces: ['launcher', 'overlay', 'native'], apply: 'live', customOnly: false,
     effect: 'A readout of frames a second, and with the full readout the frame time and the ping; SHOW FPS in the START menu.' },
   { key: 'shadows', kind: 'choice', values: words(SHADOW_TIERS, (s) => s[0]!.toUpperCase() + s.slice(1)), group: 'detail', surfaces: ['launcher', 'overlay', 'native'], apply: 'live', customOnly: false,
-    effect: 'Your own character\'s shadow and the world\'s drop shadows; Medium is the original\'s, Off the largest saving.' },
+    effect: 'Your own character\'s shadow only: Medium is the original\'s, Off draws none. The world\'s drop shadows are always drawn.' },
   { key: 'detailDistance', kind: 'choice', values: words(DETAILS, formatDetailDistance), group: 'detail', surfaces: LIVE, apply: 'live', customOnly: false,
     effect: 'How far the detail textures reach, times the original\'s; the PS2 picture keeps the original.' },
   { key: 'antialias', kind: 'toggle', values: [{ value: false, word: 'Off' }, { value: true, word: 'On' }], group: 'detail', surfaces: LIVE, apply: 'nextMatch', customOnly: false,
@@ -284,7 +285,19 @@ export function isCustom(v: VideoSettingsV2): boolean { return deviates(v, v.pre
  * Lite (absent otherwise; v0.4.22 had no Lite and ignores the field), so such a Custom keeps Lite's PS2 picture without
  * the picture being written (`litePictureLaid`).
  */
-interface Stored { v: VideoSettingsV2; mode: 'fps' | 'full'; fromLite?: boolean }
+interface Stored { v: VideoSettingsV2; mode: 'fps' | 'full'; fromLite?: boolean; dynamic?: boolean }
+
+/**
+ * RENDER-SCALE-CLIMB (the owner, 2026-12-09; a browser adaptation, product track, no original -- the console drew one fixed
+ * frame): Options > Video's "Dynamic resolution". On (the default, the trade as before) lets the match's governor
+ * (`./matchViewport` `AdaptiveRatio`) trade pixels for frames; Off holds the cap (`AdaptiveRatio.setDynamic`). Kept in the
+ * v2 value as `dynamicResolution: false` while Off, absent while On (so every value saved before reads On, and v0.4.40's
+ * keeper ignores the field); not a row of `Rows`: no preset sets it and it never makes Custom; Restore defaults turns it
+ * On; the settings file carries it inside the v2 value (`./settingsTransfer`). It changes nothing the game does.
+ */
+export const DYNAMIC_RESOLUTION_DEFAULT_ADAPTATION = true;
+/** RENDER-SCALE-CLIMB: the stored v2 value's switch -- Off only where it says `false`. */
+const dynamicOf = (v2: Record<string, unknown> | null): boolean => (v2?.dynamicResolution === false ? false : DYNAMIC_RESOLUTION_DEFAULT_ADAPTATION);
 
 const parseObject = (raw: string | null): Record<string, unknown> | null => {
   if (!raw) return null;
@@ -330,7 +343,7 @@ function readStored(read: (key: string) => string | null): Stored {
   const savedGraphics = graphicsOf(read(GRAPHICS_BACKEND_KEY));
   rows.graphics = preset === 'auto' && savedGraphics === 'auto' ? rows.graphics : savedGraphics;
   rows.overlay = read(FPS_SHOWN_KEY) === '1' ? mode : 'off';
-  return { v: { preset, ...rows }, mode, fromLite: preset === 'custom' && v2?.from === 'lite' };
+  return { v: { preset, ...rows }, mode, fromLite: preset === 'custom' && v2?.from === 'lite', dynamic: dynamicOf(v2) };
 }
 
 /** The stored v2 settings: v2, else the v1 value migrated, else Automatic; a field out of range reads its preset's value alone. */
@@ -338,13 +351,16 @@ export function readVideoSettingsV2(read: (key: string) => string | null = readP
   return readStored(read).v;
 }
 
-const serialize = ({ v, mode, fromLite }: Stored): string => {
+const serialize = ({ v, mode, fromLite, dynamic }: Stored): string => {
+  // RENDER-SCALE-CLIMB: the Dynamic resolution switch, written only while Off
+  const off = dynamic === false ? { dynamicResolution: false } : {};
   // WM-R20-FOLDS item 3: Automatic's rows are never stored, but a colour filter on is the player's (absent while Off, as before).
-  if (v.preset === 'auto') return JSON.stringify(v.colourFilter === 'off' ? { preset: 'auto', overlay: mode } : { preset: 'auto', overlay: mode, colourFilter: v.colourFilter });
+  if (v.preset === 'auto') return JSON.stringify(v.colourFilter === 'off' ? { preset: 'auto', overlay: mode, ...off } : { preset: 'auto', overlay: mode, colourFilter: v.colourFilter, ...off });
   const out: Record<string, unknown> = { preset: v.preset };
   for (const k of JSON_ROWS) out[k] = v[k];
   out.overlay = mode;
   if (v.preset === 'custom' && fromLite) out.from = 'lite';                          // WM-R20-FOLDS item 2: a Custom made from Lite
+  if (dynamic === false) out.dynamicResolution = false;
   return JSON.stringify(out);
 };
 
@@ -401,14 +417,16 @@ function videoStore(read: (key: string) => string | null, write: (key: string, v
   // device class, whose WebGL probe the front end's start must not make -- the native rows' keeper is built there).
   let cached: Stored | null = shared ? null : readStored(read);
   if (shared) hearPageDetail();   // a store of its own (a test's) has no other writer of its detail key
-  const now = (): Stored => (shared || !cached ? readStored(read) : { v: { ...cached.v }, mode: cached.mode, fromLite: cached.fromLite });
+  const now = (): Stored => (shared || !cached ? readStored(read) : { v: { ...cached.v }, mode: cached.mode, fromLite: cached.fromLite, dynamic: cached.dynamic });
   // `was`: what the change was made from (VS-7: a cleared Xbox pick changes what `now` reads before the commit).
   const commit = (change: Stored, was: Stored = now()): void => {
     const from = was;
     // WM-R20-FOLDS item 2: a Custom made from Lite (from Lite itself, or from such a Custom) stays one; anything else is not.
-    const to: Stored = { ...change, fromLite: change.v.preset === 'custom' && (from.v.preset === 'lite' || !!from.fromLite) };
-    if (from.mode === to.mode && (Object.keys(to.v) as (keyof VideoSettingsV2)[]).every((k) => from.v[k] === to.v[k])) return;
-    cached = { v: { ...to.v }, mode: to.mode, fromLite: to.fromLite };
+    // RENDER-SCALE-CLIMB: the Dynamic resolution switch kept unless the change names it (a row's set, a preset, v1's set do not)
+    const to: Stored = { ...change, fromLite: change.v.preset === 'custom' && (from.v.preset === 'lite' || !!from.fromLite), dynamic: change.dynamic ?? from.dynamic ?? DYNAMIC_RESOLUTION_DEFAULT_ADAPTATION };
+    const sameDynamic = (from.dynamic ?? DYNAMIC_RESOLUTION_DEFAULT_ADAPTATION) === to.dynamic;
+    if (from.mode === to.mode && sameDynamic && (Object.keys(to.v) as (keyof VideoSettingsV2)[]).every((k) => from.v[k] === to.v[k])) return;
+    cached = { v: { ...to.v }, mode: to.mode, fromLite: to.fromLite, dynamic: to.dynamic };
     const wasV1 = toV1(from.v), is = toV1(to.v);
     const v1Moved = wasV1.renderScale !== is.renderScale || wasV1.shadows !== is.shadows;
     // v2 written whenever v1 is, so a v1 value never stands alone to be migrated over Automatic (VS-7: a class change moves v1 under 'auto')
@@ -472,8 +490,19 @@ export function videoSettingsKeeperV2(read: (key: string) => string | null = rea
       if (v.preset !== 'custom' && deviates(v, v.preset)) v.preset = 'custom';
       store.commit({ v, mode: v.overlay === 'off' ? from.mode : v.overlay }, from);
     },
-    /** Restore defaults: Automatic, the readout off; the first-match probe's result let go (VS-7: the next match probes again). */
-    restoreDefaults(): void { const was = store.now(); clearAutoResolved(write); store.commit({ v: { preset: 'auto', ...resolveAutomatic(), overlay: 'off' }, mode: 'fps' }, was); },
+    /**
+     * Restore defaults: Automatic, the readout off; the first-match probe's result let go (VS-7: the next match probes again);
+     * RENDER-SCALE-CLIMB: Dynamic resolution On.
+     */
+    restoreDefaults(): void { const was = store.now(); clearAutoResolved(write); store.commit({ v: { preset: 'auto', ...resolveAutomatic(), overlay: 'off' }, mode: 'fps', dynamic: DYNAMIC_RESOLUTION_DEFAULT_ADAPTATION }, was); },
+    /** RENDER-SCALE-CLIMB: Options > Video's Dynamic resolution (`DYNAMIC_RESOLUTION_DEFAULT_ADAPTATION`): On lets the match trade pixels for frames, Off holds the cap. */
+    dynamicResolution: (): boolean => store.now().dynamic ?? DYNAMIC_RESOLUTION_DEFAULT_ADAPTATION,
+    /** RENDER-SCALE-CLIMB: the switch set -- stored with the v2 value, heard by every keeper of the page; the rows and the preset are kept. */
+    setDynamicResolution(on: boolean): void {
+      if (typeof on !== 'boolean') return;
+      const from = store.now();
+      store.commit({ v: { ...from.v }, mode: from.mode, fromLite: from.fromLite, dynamic: on }, from);
+    },
     /** Called at each change; the returned function stops it. */
     observe: (f: (v: VideoSettingsV2) => void): (() => void) => store.observeV2(f),
     /** What is drawn: under Automatic what it chose (VS-7: `./autoQuality` `autoResolved`, the read rows), else the settings themselves. */

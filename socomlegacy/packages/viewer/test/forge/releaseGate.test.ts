@@ -49,6 +49,10 @@ const OT_R68: readonly [string, string][] = [
   // shortcut table's Geometry commands), an editor key; `onKey` opens on `!this.active || this.deps.matchHeld()` (fbe25ad323),
   // held by the OT.R68 case below, so a Play match reads none of them.
   ['geometry/editor.ts', "doc.addEventListener('keydown', (e) => this.onKey(e), true);"],
+  // PR #6 (crispy's Simulate Lobby, OT.R112): the lobby's screens shown in the editor before Play, its ARMORY's keys
+  // (`playLobby.ts` `onKey`) -- creation UI under OT.R68: attached while the simulated lobby is up and removed when it
+  // ends (`done`), before LAUNCH starts the Play match, so no started match reads them.
+  ['playLobby.ts', "o.doc.addEventListener('keydown', onKey, true);"],
 ];
 const listed = (file: string, l: string): boolean => OT_R68.some(([f, frag]) => f === file && l.includes(frag));
 /** Native browser field accessibility (FDL-1), separate from OT.R68's editor input map.
@@ -103,8 +107,32 @@ const OPEN_MATCH_UNGUARDED: readonly [string, string][] = [
   ['geometry/editor.ts', "doc.addEventListener('keydown', (e) => { if (e.key === 'Shift') this.setShiftHeld(true); if (e.key === 'Control' || e.key === 'Meta') this.setCtrlHeld(true); }, true);"],
   ['geometry/editor.ts', "doc.addEventListener('keyup', (e) => { if (e.key === 'Shift') this.setShiftHeld(false); if (e.key === 'Control' || e.key === 'Meta') this.setCtrlHeld(false); }, true);"],
 ];
+/**
+ * R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): PR #6's editor keys, exempt from
+ * OT.R29 only because each is sandboxed in the Forge -- on an element the Forge makes or on the Forge page's own document
+ * (its own route), its handler touching the Forge's own state alone (no walker, no match input, no game action). Each its
+ * whole live line (and its handler's next line where listed), as `../keyboardGate.test.ts`'s `R1003_FORGE_SANDBOXED`, whose
+ * comments give each one's proof; a changed handler or a new unlisted listener stays red. Line numbers at 7b94f25bea.
+ */
+const R1003_FORGE_SANDBOXED: readonly (readonly [string, string, string?])[] = [
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): geometry/editor.ts:6363, Create's shape button (the editor's own): Enter / Space open or close its shape menu.
+  ['geometry/editor.ts', "btn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); if (menu.hidden) open(); else close(); } });"],
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): page.ts:1723-1724, a popped-out float's window: its keys re-sent to the Forge page's body, none while a match or Walk runs (`forward`'s first line; the case below); removed at pop-in, at a match's start (the shell refreshed there closes the window), at dispose.
+  ['page.ts', "pd.addEventListener('keydown', forward);"],
+  ['page.ts', "pd.addEventListener('keyup', forward);"],
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): panels/uvEditor.ts:208 and :531, the UV editor's own sash (arrows: its column's width) and canvas (Escape: its drag; F: its frame).
+  ['panels/uvEditor.ts', "sash.addEventListener('keydown', (e) => {", "if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;"],
+  ['panels/uvEditor.ts', "canvas.addEventListener('keydown', (e) => {", "if (e.key === 'Escape' && drag) { e.preventDefault(); e.stopPropagation(); cancel(); return; }"],
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): scatterBrush.ts:260 and :264, the Forge page's document: Shift recolours the brush ring; Escape ends the brush only while `active()` (no match); both on the brush's own signal, aborted at the page's teardown (`ScatterBrush.dispose`, LATER 2197).
+  ['scatterBrush.ts', "doc.addEventListener('keydown', (e) => {", "if (e.key === 'Shift') this.setShift(true);"],
+  ['scatterBrush.ts', "doc.addEventListener('keyup', (e) => { if (e.key === 'Shift') this.setShift(false); }, { capture: true, signal: this.listening.signal });"],
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): toolMenu.ts:60, only while its tool list is open (removed at close, :46): Escape closes it.
+  ['toolMenu.ts', "doc.addEventListener('keydown', key, true);"],
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): tooltip.ts:133, installed by `mountForge` (page.ts:964), removed by its undo (:140): a key hides the Forge's tooltip.
+  ['tooltip.ts', "doc.addEventListener('keydown', hide, true);"],
+];
 /** PR #5's review: a named popup handler's whole body one Escape-guarded close (`const key = ...`, before its listener). */
-const ESCAPE_ONLY_KEY = /^\s*const key = \(e: KeyboardEvent\): void => \{ if \(e\.key === 'Escape'\) \{ [^{}]* \} \};$/;
+const ESCAPE_ONLY_KEY =/^\s*const key = \(e: KeyboardEvent\): void => \{ if \(e\.key === 'Escape'\) \{ [^{}]* \} \};$/;
 /** PR #5's review: the climb menu's `away` -- its one statement a close on Escape (a key) or a press outside (a pointer). */
 const ESCAPE_ONLY_AWAY = /const away = \(e: Event\): void => \{\n\s*if \(e instanceof KeyboardEvent \? e\.key === 'Escape' : [^\n?]*\) \{\n\s*this\.closeClimbMenu\(\);\n\s*if \(e instanceof KeyboardEvent\) e\.stopPropagation\(\);\n\s*\}\n\s*\};\n/;
 
@@ -121,7 +149,9 @@ const FORGE_PAGE_EXEMPT_LINES: Readonly<Record<string, number>> = {
   // bar's (page.ts:12202): Escape shuts an open File / Edit / Window menu, no other key, on one line.
   // PR #5: five -- those three (page.ts:15691, 16238, 16715) and his workplane pick's and tile drag's Escape (page.ts:11483,
   // 11906), each an Escape-only guard. His Ctrl snap line opens with the same words but is OT_R68's (listed there, so
-  // not counted here).
+  // not counted here). PR #6: the Select settings popup and its Escape gone, the asset browser's Objects menu's Escape
+  // added (page.ts:1460, `ESCAPE_ONLY_HIDE_INLINE`, R1003): five still (page.ts:1460, 2889, 12707, 13196, 17440). LATER 2197:
+  // the Objects menu's handler is the two-line form now (`ESCAPE_ONLY` on its next line), so it can take the page's signal.
   "doc.addEventListener('keydown', (e) => {": 5,
   // PR #5: the asset picker's and the asset preview card's (page.ts:8613, 12180), each `onKey` an Escape-only close.
   "doc.addEventListener('keydown', onKey, true);": 2,
@@ -134,6 +164,11 @@ const ESCAPE_ONLY_STATE = /^\s*if \((?:!\w+ \|\| )?e\.key !== 'Escape'(?: \|\| !
 const ESCAPE_ONLY_ONKEY = /^\s*const onKey = \(e: KeyboardEvent\): void => \{ if \(e\.key === 'Escape'\) \{ [^{}]* \} \};$/;
 /** FC2-4: the one-line form -- the handler's whole body one Escape-guarded shut of the menu bar's open menus. */
 const ESCAPE_ONLY_INLINE = /=> \{ if \((?:e|event)\.key === 'Escape'\) for \(const m of menus\) if \(m\.d\.open\) shut\(m\); \}\);\s*$/;
+/**
+ * PR #6, R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): page.ts:1460, the asset
+ * browser's Objects menu (`objectKindMenu`, the page's own): Escape hides it while shown, no other key, nothing prevented.
+ */
+const ESCAPE_ONLY_HIDE_INLINE = /=> \{ if \(e\.key === 'Escape' && !(\w+)\.hidden\) \1\.hidden = true; \}\);\s*$/;
 
 describe('FORGE: the release gate', () => {
   it('is loaded in every build (no DEV gate on its loader)', () => {
@@ -145,7 +180,7 @@ describe('FORGE: the release gate', () => {
     for (const { file, lines } of sources) {
       lines.forEach((l, i) => {
         if (listed(file, l)) return;
-        if (/addEventListener\('key(down|up)'/.test(l) && !gated(lines, i) && ![...NATIVE_FIELD_KEYS, ...ACCESSIBILITY_KEYS, ...OPEN_MATCH_UNGUARDED].some(([f, frag]) => file === f && l.includes(frag))) bad.push(`${file}:${i + 1} key listener`);
+        if (/addEventListener\('key(down|up)'/.test(l) && !gated(lines, i) && ![...NATIVE_FIELD_KEYS, ...ACCESSIBILITY_KEYS, ...OPEN_MATCH_UNGUARDED, ...R1003_FORGE_SANDBOXED].some(([f, frag]) => file === f && l.includes(frag))) bad.push(`${file}:${i + 1} key listener`);
         if (/requestLock\(|requestPointerLock|pointerlockchange|\.movementX/.test(l) && !gated(lines, i)) bad.push(`${file}:${i + 1} pointer lock`);
       });
     }
@@ -224,11 +259,41 @@ describe('FORGE: the release gate', () => {
         for (const i of at) {
           const onKeyAt = frag.includes('onKey') ? lines.slice(0, i).map((l) => l.includes('const onKey = ')).lastIndexOf(true) : -1;
           expect(ESCAPE_ONLY.test(lines[i + 1]!) || ESCAPE_ONLY_STATE.test(lines[i + 1]!) || ESCAPE_ONLY_INLINE.test(lines[i]!)
+            || ESCAPE_ONLY_HIDE_INLINE.test(lines[i]!)
             || (onKeyAt >= 0 && ESCAPE_ONLY_ONKEY.test(lines[onKeyAt]!)), `page.ts:${i + 1}`).toBe(true);
         }
       }
     }
     expect(ACCESSIBILITY_KEYS.filter(([f]) => f === 'page.ts').map(([, x]) => x).sort()).toEqual(Object.keys(FORGE_PAGE_EXEMPT_LINES).sort());
+  });
+  it("R1003: each sandboxed editor key names one live key listener line, its handler's next line as listed", () => {
+    expect(R1003_FORGE_SANDBOXED).toHaveLength(9);
+    for (const [file, frag, next] of R1003_FORGE_SANDBOXED) {
+      const lines = sources.find((s) => s.file === file)!.lines;
+      const at = lines.flatMap((l, i) => (l.includes(frag) && /addEventListener\('key(down|up)'/.test(l) ? [i] : []));
+      expect(at, `${file}: ${frag}`).toHaveLength(1);
+      if (next !== undefined) expect(lines[at[0]! + 1]!.trim(), `${file}:${at[0]! + 2}`).toBe(next);
+      expect([...OT_R68, ...ACCESSIBILITY_KEYS, ...OPEN_MATCH_UNGUARDED].some(([f, x]) => f === file && x === frag), `${file}: one group`).toBe(false);
+    }
+  });
+  it("R1003 (the 941801b98a re-review's finding 1): a pop-out's keys reach no match -- `forward` sends nothing while a match or Walk runs, and every match start closes the pop-outs at once", () => {
+    const lines = sources.find((s) => s.file === 'page.ts')!.lines.map((l) => l.replace(/\r$/, ''));
+    // (1) The guard is `forward`'s first statement, before its re-dispatch to the page's body: the page's own match and
+    // Walk classes (`./matchState` `FORGE_MATCHING_CLASS`, Walk's 'is-playing'), the ones the dock shell's `maximized` reads.
+    const head = lines.flatMap((l, i) => (l.trim() === 'const forward = (e: KeyboardEvent): void => {' ? [i] : []));
+    expect(head, 'one `forward`').toHaveLength(1);
+    const end = lines.findIndex((l, i) => i > head[0]! && l.trim() === '};');
+    const body = lines.slice(head[0]! + 1, end).map((l) => l.trim());
+    expect(body[0]).toBe("if (doc.body.classList.contains(FORGE_MATCHING_CLASS) || doc.body.classList.contains('is-playing')) return;");
+    expect(body.findIndex((l) => l.startsWith('doc.body.dispatchEvent('))).toBeGreaterThan(0);
+    // (2) Every match start (the class added) refreshes the dock shell in the same synchronous run -- `render` closes each
+    // popped window once `maximized` holds -- on the line after the camera's hold (`../forgeKbm.test.ts` pins that line).
+    const adds = lines.flatMap((l, i) => (/classList\.add\(FORGE_MATCHING_CLASS\)/.test(l) ? [i] : []));
+    expect(adds.length).toBeGreaterThanOrEqual(2);
+    for (const i of adds) {
+      expect(lines[i + 1]!.trim(), `page.ts:${i + 2}`).toBe('holdEditor(true);');
+      expect(lines[i + 2]!.trim(), `page.ts:${i + 3}`).toMatch(/^shell\.refresh\(\);(\s*\/\/.*)?$/);   // the call, then at most its own comment
+    }
   });
   it('asks nothing through a browser dialog (confirm, alert, prompt): its own cards answer a pad', () => {
     const bad = sources.flatMap(({ file, lines }) => lines.flatMap((l, i) => (/\b(confirm|alert|prompt)\(/.test(l) && /globalThis\.|window\./.test(l) ? [`${file}:${i + 1}`] : [])));

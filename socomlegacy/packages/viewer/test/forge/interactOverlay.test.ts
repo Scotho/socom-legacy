@@ -112,7 +112,8 @@ describe("a hostage's gizmo", () => {
     const g = hostageMarker();
     const lines = g.children.find((c): c is InstanceType<typeof LineSegments> => c instanceof LineSegments)!;
     expect(lines).toBeDefined();
-    expect((lines.material as unknown as { color: { getHex(): number } }).color.getHex()).toBe(0xf2d14b);
+    // PR #6 (the Forge's owner, OT.R112), 2026-12-06: the hostages' orange (interactOverlay.ts HOSTAGE_GUIDE_COLOUR; was yellow, now the doors').
+    expect((lines.material as unknown as { color: { getHex(): number } }).color.getHex()).toBe(0xe08a3c);
     expect(lines.geometry.getAttribute('position').count).toBe(8);           // four sides, no arrow
     g.rotation.y = Math.PI / 4;
     g.position.set(5, 0, 7);

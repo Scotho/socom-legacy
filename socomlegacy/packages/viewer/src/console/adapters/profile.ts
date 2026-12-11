@@ -1,6 +1,9 @@
 import { MP_NAME_KEY, PERSONA_NAME_MAX, type PersonaRecord } from '@s2u/card';
 import type { Rgba } from '@s2u/gs';
 import { PERSONA_LIST_ROWS, ladderMedal } from '@s2u/ui';
+import { mapVariantLabel } from '@s2u/archive/mapNames';
+import { MORE, TABS } from '../../leaderboard/model';
+import { hsText, int, kdText } from '../../site/statFormat';
 import { accountServiceBase } from '../../connectHost';
 import { LADDER_SESSION_LOST, fetchLadderService } from '../../ladderLobbyHost';
 import { buildMultiplayerEnabled } from '../../multiplayer';
@@ -19,6 +22,7 @@ import { rgbaPngUrl } from '../rgbaPng';
 import {
   OVERLAY_LOCK_WORDS, type PersonaCreate, type PersonaEditorView, type PersonaListView, type PersonaLock, type PersonaOutcome, type PersonaRow,
   type PhraseKind, type PhraseRow, type ProfileAdapter, type RankView, type RecordMission, type ServiceRecordView,
+  type BoardPlace, type RecordRead, type RecordStanding,
 } from '../state';
 import { readUniverseHost, universeFailureDetail, universeFailureWords, type UniverseHost } from '../universe';
 
@@ -174,6 +178,96 @@ function parseLoadouts(v: unknown): Loadout[] | null {
 }
 /** A side's cell as the retired section said it: Set, Saved (the record's valid byte clear), Not set. */
 const sideWord = (s: Side | null): string => (!s ? 'Not set' : s.valid ? 'Set' : 'Saved');
+
+/**
+ * LUI-14 (docs/plans/2026-12-09-launcher-submenus.md, "Service record"; product track, a browser adaptation with no
+ * original): beside the record, the record page reads, once a page open (and again on Refresh), never per row:
+ * - the account's place on every board and period, central's signed-in `GET /api/ladder/mine` (LUI-13,
+ *   `central/src/leaderboardHttp.ts`: `{ at, boards: { <by>: { <period>: { pos, total } | null } } }`) with the bearer.
+ *   Unsigned, a 401 or a central without the route (404): no places and no error drawn -- the account read says a lost
+ *   session, this one ends none;
+ * - the leaderboard's figures for the account, its kills by weapon and its maps played: the public routes the player
+ *   page reads (`../../playerPage`: `/api/stats/player/<name>`, `/weapons`, `/maps`), without the bearer; a 404 is no
+ *   public record yet, not a failure.
+ * The boards are named and ordered as the leaderboard's rail (`../../leaderboard/model`), the figures written as it
+ * writes them (`../../site/statFormat`), the maps by the public names table (`@s2u/archive/mapNames`), never a code.
+ */
+export const RECORD_STANDING_ADAPTATION = 'the record page reads /api/ladder/mine and the public player routes once a page open' as const;
+
+/**
+ * LUI-14, the review finding A: the words for a read that could not be made or answered -- signed in with no name to ask
+ * the public routes by (the session's types pair a signed-in state with an account, `../../modern/session` `set`; only
+ * an empty name could reach here), so nothing was asked and nothing may read as an empty record.
+ */
+export const RECORD_UNREAD_WORDS = 'Your record could not be read';
+
+/** LUI-14: the most weapons and maps the record lists, most first (the player page's sheets' eight). */
+export const RECORD_BARS_MAX_ADAPTATION = 8;
+
+const PERIODS = ['all', 'week', 'day'] as const;
+
+/** `/api/ladder/mine`'s answer: each board the leaderboard names, in its rail's order; null when it is not of the shape. */
+function parsePlaces(v: unknown): { by: string; label: string; all: BoardPlace; week: BoardPlace; day: BoardPlace }[] | null {
+  if (!isObj(v) || !isObj(v['boards'])) return null;
+  const boards = v['boards'];
+  const out: { by: string; label: string; all: BoardPlace; week: BoardPlace; day: BoardPlace }[] = [];
+  for (const b of [...TABS, ...MORE]) {
+    const row = boards[b.by];
+    if (row === undefined) continue;                                   // a board this central does not serve: left out
+    if (!isObj(row)) return null;
+    const at: BoardPlace[] = [];
+    for (const p of PERIODS) {
+      const x = row[p];
+      if (x === null || x === undefined) { at.push(null); continue; }
+      // the review finding B: a place is 1..total of a board that has one (no "5 of 3", no place on an empty board)
+      if (!isObj(x) || !isCount(x['pos']) || !isCount(x['total']) || x['pos'] < 1 || x['pos'] > x['total']) return null;
+      at.push({ pos: x['pos'], total: x['total'] });
+    }
+    out.push({ by: b.by, label: b.label, all: at[0]!, week: at[1]!, day: at[2]! });
+  }
+  return out;
+}
+
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/**
+ * The public career (`/api/stats/player/<name>`, `publicPlayer`) as the leaderboard's figures: W, L and W/L first where
+ * central serves them (the player page's grid), then K/D, Headshot % and Respawn kills; the score for the card.
+ */
+function parseCareer(v: unknown): { rating: number; figures: { label: string; value: string }[] } | null {
+  if (!isObj(v) || !isNum(v['kd']) || !isNum(v['hsPct']) || !isCount(v['respawnKills']) || !isNum(v['rating'])) return null;
+  const figures: { label: string; value: string }[] = [];
+  if (isCount(v['wins']) && isCount(v['losses'])) {
+    figures.push({ label: 'Wins', value: int(v['wins']) }, { label: 'Losses', value: int(v['losses']) });
+    if (isNum(v['wl'])) figures.push({ label: 'W/L', value: v['wl'].toFixed(2) });
+  }
+  figures.push({ label: 'K/D', value: kdText(v['kd']) }, { label: 'Headshot %', value: hsText(v['hsPct']) }, { label: 'Respawn kills', value: int(v['respawnKills']) });
+  return { rating: v['rating'], figures };
+}
+
+/** `/weapons`: the kills summed by weapon (a blank name Unknown, as the player page), none of 0, most first. */
+function parseWeapons(v: unknown): { name: string; kills: number }[] | null {
+  if (!isObj(v) || !Array.isArray(v['weapons'])) return null;
+  const sums = new Map<string, number>();
+  for (const w of v['weapons'] as unknown[]) {
+    if (!isObj(w) || typeof w['weapon'] !== 'string' || !isCount(w['kills'])) return null;
+    const name = w['weapon'] || 'Unknown';
+    sums.set(name, (sums.get(name) ?? 0) + w['kills']);
+  }
+  return [...sums].filter(([, n]) => n > 0).sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1))
+    .slice(0, RECORD_BARS_MAX_ADAPTATION).map(([name, kills]) => ({ name, kills }));
+}
+
+/** `/maps`: each map named by the public names table (a variant with its time of day), none of 0, most first. */
+function parseMaps(v: unknown): { name: string; matches: number }[] | null {
+  if (!isObj(v) || !Array.isArray(v['maps'])) return null;
+  const out: { name: string; matches: number }[] = [];
+  for (const m of v['maps'] as unknown[]) {
+    if (!isObj(m) || typeof m['map'] !== 'string' || !isCount(m['matches'])) return null;
+    if (m['matches'] > 0) out.push({ name: mapVariantLabel(m['map'], typeof m['variant'] === 'string' ? m['variant'] : null), matches: m['matches'] });
+  }
+  return out.sort((x, y) => y.matches - x.matches || (x.name < y.name ? -1 : 1)).slice(0, RECORD_BARS_MAX_ADAPTATION);
+}
 
 /**
  * A refusal in words (MU-P1c 18): 401 the session lost; 403 the origin gate (no Sec-Fetch-Site, Safari < 16.4), not a
@@ -334,6 +428,8 @@ export function liveProfile(notify: () => void, deps: ProfileDeps = {}): LivePro
   let active = false;
   let account: Load<Account> = { kind: 'idle' };
   let loadouts: Load<Loadout[]> = { kind: 'idle' };
+  /** LUI-14 (`RECORD_STANDING_ADAPTATION`): the record page's standing, read with the record; null before any read. */
+  let standing: RecordStanding | null = null;
   /** My medal of merit 0-5; 0 until the position answers, and kept through a failed answer. */
   let medal = 0;
   let generation = 0;
@@ -366,11 +462,53 @@ export function liveProfile(notify: () => void, deps: ProfileDeps = {}): LivePro
     }
   }
 
+  /**
+   * LUI-14 (`RECORD_STANDING_ADAPTATION`): the standing's four reads, each landing when it lands (the record never waits
+   * for them). `/api/ladder/mine` with the bearer, the public routes without; a 404 is none (no route, no record yet).
+   */
+  function loadStanding(ticket: string, gen: number): void {
+    const name = session.account()?.name ?? '';
+    // No name to ask the public routes by (finding A): those three unknown, never an empty record; the places still asked.
+    const unread = { kind: 'failed' as const, words: RECORD_UNREAD_WORDS };
+    standing = name
+      ? { positions: { kind: 'loading' }, career: { kind: 'loading' }, weapons: { kind: 'loading' }, maps: { kind: 'loading' } }
+      : { positions: { kind: 'loading' }, career: unread, weapons: unread, maps: unread };
+    const read = async <T,>(path: string, bearer: boolean, parse: (v: unknown) => T | null, none: T | 'none'): Promise<RecordRead<T> | { kind: 'none' }> => {
+      try {
+        const res = await fetchFn(`${base}${path}`, { method: 'GET', ...(bearer ? { headers: { authorization: `Bearer ${ticket}` } } : {}), credentials: 'omit', cache: 'no-store' });
+        if (res.status === 404 || (bearer && res.status === 401)) return none === 'none' ? { kind: 'none' } : { kind: 'ok', value: none };
+        if (res.status !== 200) return { kind: 'failed', words: WORDS(res.status) };
+        let body: unknown = null;
+        try { body = await res.json(); } catch { /* not JSON */ }
+        const v = parse(body);
+        return v === null ? { kind: 'failed', words: UNEXPECTED } : { kind: 'ok', value: v };
+      } catch {
+        return { kind: 'failed', words: `${SERVER_OFFLINE}.` };
+      }
+    };
+    const land = <K extends keyof RecordStanding>(key: K, p: Promise<RecordStanding[K]>): void => {
+      void p.then((v) => {
+        if (gen !== generation || disposed || !standing) return;           // signed out (or in again) meanwhile: not taken
+        const next: RecordStanding = { ...standing };
+        next[key] = v;
+        standing = next;
+        ping();
+      });
+    };
+    const player = `/api/stats/player/${encodeURIComponent(name)}`;
+    land('positions', read('/api/ladder/mine', true, parsePlaces, 'none'));
+    if (!name) return;
+    land('career', read<ReturnType<typeof parseCareer>>(player, false, parseCareer, null) as Promise<RecordStanding['career']>);
+    land('weapons', read(`${player}/weapons`, false, parseWeapons, []) as Promise<RecordStanding['weapons']>);
+    land('maps', read(`${player}/maps`, false, parseMaps, []) as Promise<RecordStanding['maps']>);
+  }
+
   async function load(): Promise<void> {
     const ticket = session.ticket();
-    if (session.state() !== 'signed-in' || !ticket) { account = { kind: 'idle' }; loadouts = { kind: 'idle' }; medal = 0; return; }
+    if (session.state() !== 'signed-in' || !ticket) { account = { kind: 'idle' }; loadouts = { kind: 'idle' }; medal = 0; standing = null; return; }
     const gen = ++generation;
     account = { kind: 'loading' }; loadouts = { kind: 'loading' };
+    loadStanding(ticket, gen);
     const settle = async <T,>(path: string, parse: (v: unknown) => T | null): Promise<Load<T>> => {
       try {
         const r = await get(path, ticket);
@@ -424,7 +562,7 @@ export function liveProfile(notify: () => void, deps: ProfileDeps = {}): LivePro
 
   const offSession = session.onChange(() => {
     generation++;
-    account = { kind: 'idle' }; loadouts = { kind: 'idle' }; medal = 0;
+    account = { kind: 'idle' }; loadouts = { kind: 'idle' }; medal = 0; standing = null;
     if (active) void load();
     ping();
   });
@@ -539,6 +677,7 @@ export function liveProfile(notify: () => void, deps: ProfileDeps = {}): LivePro
         : loadouts.kind === 'error' ? { kind: 'failed' as const, words: loadouts.message } : { kind: 'loading' as const };
       return { kind: 'signed-in', name, rank: rankOf(), record: rec, loadouts: lo };
     },
+    standing: (): RecordStanding | null => (session.state() === 'signed-in' ? standing : null),
     retry(): void { void load(); },
     follow(l): void { lockOf = l; },
     locked: lockLine,

@@ -112,10 +112,11 @@ describe("GetGameInfo('CurrentGame'): the own game from the valves (FUN_002e24d0
     expect(r.text()).toBe('SUPPRESSION\nROUND COUNT:11\nROUND TIME:6 min.\nFRIENDLY FIRE\nRESPAWN\n');
   });
 
-  it('EQlimit 1, 2, 3: PISTOLS ONLY, SHOTGUNS ONLY, SNIPERS ONLY; 0 no line; any other value the line\'s ending alone (D:L184211-184225)', () => {
+  it('EQlimit 1-4: PISTOLS ONLY, SHOTGUNS ONLY, SNIPERS ONLY, NO BOMBS (r0004, OT.R97); 0 no line; any other value the line\'s ending alone', () => {
+    // r0001 D:L184211-184225 has 1-3; r0004's twin 0x002ff360 adds 4, "NO BOMBS" (D4:L204827-204829; lead L381, R4-LOB-NOBOMBS)
     const text = (eq: number): string => currentGameDetails(rigValves({ mp_max_rounds: 1, mp_max_round_time: 600, EQlimit: eq }), { playList: [51], mission: 'mp51' }, MISSIONS);
     const head = 'SUPPRESSION\nROUND COUNT:1\nROUND TIME:10 min.\n';
-    expect([0, 1, 2, 3, 4].map(text)).toEqual([head, `${head}PISTOLS ONLY\n`, `${head}SHOTGUNS ONLY\n`, `${head}SNIPERS ONLY\n`, `${head}\n`]);
+    expect([0, 1, 2, 3, 4, 5].map(text)).toEqual([head, `${head}PISTOLS ONLY\n`, `${head}SHOTGUNS ONLY\n`, `${head}SNIPERS ONLY\n`, `${head}NO BOMBS\n`, `${head}\n`]);
   });
 
   it('with no game held (the lobby\'s play list zeroed, FUN_002e0710 D:L182874-182885; no mission): UNKNOWN and the valves as they stand', () => {

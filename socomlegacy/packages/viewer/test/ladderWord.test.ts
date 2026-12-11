@@ -91,7 +91,7 @@ describe("R4P-R1 (AS-01): r0004's pending-climb word -- MoverSim's ladder mount 
   });
 
   // Jump and Action on one command: `MoverSim.prepare` lays the jump first (`../src/net/moverSim.ts` :197-198, the player
-  // update's order D:L453208 then D:L453218), so the tick's mount sees what the jump left. Pinned as the port does today.
+  // update's order D:L453208 then D:L453218; r0004 D4:L494132-494145), so the tick's mount sees what the jump left.
   const jumpAndAction = (z: number, forward: number) => {
     const p = end(ladderGround(), z);
     let seq = 0;
@@ -114,12 +114,22 @@ describe("R4P-R1 (AS-01): r0004's pending-climb word -- MoverSim's ladder mount 
     expect(p.heard).toEqual([]);
   });
 
-  it('at rest at the foot, Jump + Action on one command: the jump is counted, the body stays grounded and mounts on that command', () => {
-    const { p, both, out } = jumpAndAction(20, 0);
+  // LATER 1671 (2026-11-29; reading, pending review -- atlas-parity's read, ATLAS v0435-reads/later1671-jump-action-order.md
+  // sha256 58c53d3b...): at rest r0004 mounts nothing on that command either. Its player update FUN_0059a6e0 lays the jump
+  // request (FUN_0054b520, +0x105e bit 0x04, D4:L494132-494137 / D4:L452510-452514) before the Action's (D4:L494143-494145),
+  // both requests only; the body's Tick FUN_00556050 takes the JUMP request first (D4:L456840-456842: TryJump FUN_00583490
+  // pushes the standing jump, D4:L481378), the climb start FUN_005baf80 only its else (D4:L456843-456848). So the jump is
+  // counted, nothing mounts, and from the next sample the offer is dropped (CanStartAction kind 2, D4:L510912-510914, on the
+  // standing jump on top). Was pinned as the port did before 1671: jumped and mounted on that command.
+  it('at rest at the foot, Jump + Action on one command: the jump is counted and takes the frame -- nothing mounts, the offer dropped', () => {
+    const { p, out } = jumpAndAction(20, 0);
     expect(out.jumped).toBe(true);
     expect(p.sim.jumps).toBe(1);
+    // The Fable review's F3: the STANDING jump (pushed at D4:L481378 under the speed test D4:L481373-481375), so the body
+    // stays grounded -- the capture shows it never leaves the ground; without this the case passes a running take-off too.
     expect(p.sim.walker.airborne).toBe(false);
-    expect(p.t.state().kind).toBe('ladderMount');
-    expect(p.heard.map((h) => [h.seq, h.e.type])).toEqual([[both.seq, 'ladderMount']]);
+    expect(p.t.state().kind).toBe('none');
+    expect(p.heard.some((h) => h.e.type === 'ladderMount')).toBe(false);
+    expect(p.t.climbPrompt()).toBeNull();
   });
 });

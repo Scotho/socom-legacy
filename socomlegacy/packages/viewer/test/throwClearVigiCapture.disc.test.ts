@@ -201,10 +201,9 @@ describe.skipIf(!HAVE_MP51)(`IQ-084 at MP51 (keyjob-vigi-nearwall-read s3, Step 
       // :537-547 (`chaseShare`, `stepThrowPower`; LATER 1027), scene src/gameFrame.ts:29 (525 / 15734): 1 - 0.8999^8.991 = 0.6126 -- over the
       // 0.6 toss line, so the page picks the THROW where the original, which steps N - 2 of N polls
       // (agent-mail pilot/kill/keyjob-r1-throw-read.md section 4: 9 polls, 7 steps, 0.52), picks the toss. That is
-      // LATER 1302 (open: the port chases from the press, the original from the third poll). The cell goes green when
-      // LATER 1302 lands, and `it.fails` then turns red: drop it there.
-      // A plain `it.fails(` call (not a chosen callee), so tools/test/itFailsRegister.test.ts sees and registers it.
-      it.fails(`IQ-084 MAIN facing +x, the Mark141 ${latchName(latch)}, a 300 ms hold: the toss, refused (the original threw nothing) -- FAILS today: LATER 1302, the page power at a true 300 ms is 0.6126, over the toss line`,
+      // LATER 1302 -- LANDED 2026-11-27 (`THROW_POWER_DEAD_FRAMES_READING`: the hold's first two game frames add nothing,
+      // so a true 300 ms is 7 steps, 0.52, under the toss line): the cell is green and the `it.fails` dropped.
+      it(`IQ-084 MAIN facing +x, the Mark141 ${latchName(latch)}, a 300 ms hold: the toss, refused (the original threw nothing)`,
         mainToss('300 ms', HOLD.ms300), 60_000);
     }
     for (const item of ['M67', 'Mark141'] as const) {
@@ -279,20 +278,20 @@ describe.skipIf(!HAVE_MP51)(`IQ-084 at MP51 (keyjob-vigi-nearwall-read s3, Step 
 
   // The 300 ms holds: the original TOSSES (power about 0.47-0.55) and refuses at every spot-yaw. The port's power at a
   // true 300 ms is 0.6126, a THROW (LATER 1302: the port chases from the press, the original from the third poll).
-  // Where the throw start is clear the port launches: `it.fails` until LATER 1302 lands, then drop it.
-  it.fails('IQ-152 capture 1 B facing +x, the Mark141 selected standing, a 300 ms hold: the toss, refused (the original REFUSED 3/3 as a toss, power 0.469-0.522) -- FAILS today: LATER 1302, the page power at 300 ms is 0.6126, a throw',
+  // Where the throw start is clear the port launched: `it.fails` until LATER 1302 landed (2026-11-27), now plain cells.
+  it('IQ-152 capture 1 B facing +x, the Mark141 selected standing, a 300 ms hold: the toss, refused (the original REFUSED 3/3 as a toss, power 0.469-0.522)',
     capCell('B +x', 'stand', '300 ms', HOLD.ms300, 'refused', 'REFUSED 3/3, a toss, 0.469-0.522'), 60_000);
-  it.fails('IQ-152 capture 1 A facing -x, the Mark141 selected standing, a 300 ms hold: the toss, refused (the original REFUSED 3/3 as a toss, hit x 961.43-961.80) -- FAILS today: LATER 1302, the page power at 300 ms is 0.6126, a throw',
+  it('IQ-152 capture 1 A facing -x, the Mark141 selected standing, a 300 ms hold: the toss, refused (the original REFUSED 3/3 as a toss, hit x 961.43-961.80)',
     capCell('A -x', 'stand', '300 ms', HOLD.ms300, 'refused', 'REFUSED 3/3, a toss, hit x 961.43-961.80'), 60_000);
-  it.fails('IQ-152 capture 1 MAIN facing +x, the Mark141 selected standing, a 300 ms hold: the toss, refused (the original REFUSED 3/3 as a toss) -- FAILS today: LATER 1302, the page power at 300 ms is 0.6126, a throw',
+  it('IQ-152 capture 1 MAIN facing +x, the Mark141 selected standing, a 300 ms hold: the toss, refused (the original REFUSED 3/3 as a toss)',
     capCell('MAIN +x', 'stand', '300 ms', HOLD.ms300, 'refused', 'REFUSED 3/3, a toss'), 60_000);
-  // Where the throw start is refused anyway the cell passes today FOR THE WRONG REASON until LATER 1302: the port
-  // refuses its THROW, the original refused the TOSS. The toss class is therefore not asked here; when LATER 1302 lands
-  // the port's clip becomes the toss -- then ask the toss class too (drop `wrongReason`).
-  it('IQ-152 capture 1 B facing -x, the Mark141 selected standing, a 300 ms hold: refused (the original REFUSED 3/3 as a toss; the port refuses its throw -- the wrong reason until LATER 1302)',
-    capCell('B -x', 'stand', '300 ms', HOLD.ms300, 'refused', 'REFUSED 3/3, a toss', true), 60_000);
-  it('IQ-152 capture 1 A facing +x, the Mark141 selected standing, a 300 ms hold: refused (the original REFUSED 3/3 as a toss; the port refuses its throw -- the wrong reason until LATER 1302)',
-    capCell('A +x', 'stand', '300 ms', HOLD.ms300, 'refused', 'REFUSED 3/3, a toss', true), 60_000);
+  // Where the throw start is refused anyway the cell passed FOR THE WRONG REASON until LATER 1302: the port refused its
+  // THROW, the original the TOSS. LATER 1302 landed (2026-11-27): the port's clip is the toss, the toss class asked
+  // (`wrongReason` dropped).
+  it('IQ-152 capture 1 B facing -x, the Mark141 selected standing, a 300 ms hold: the toss, refused (the original REFUSED 3/3 as a toss)',
+    capCell('B -x', 'stand', '300 ms', HOLD.ms300, 'refused', 'REFUSED 3/3, a toss'), 60_000);
+  it('IQ-152 capture 1 A facing +x, the Mark141 selected standing, a 300 ms hold: the toss, refused (the original REFUSED 3/3 as a toss)',
+    capCell('A +x', 'stand', '300 ms', HOLD.ms300, 'refused', 'REFUSED 3/3, a toss'), 60_000);
 
   // B +x 150 ms: the low-power path. The page's power at 9 updates is under the toss line, so its clip is the toss,
   // whose start is the one the original refuses; section 3's probe found the port's toss REFUSED at B +x. Pinned as the

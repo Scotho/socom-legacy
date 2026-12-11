@@ -1,17 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { stepThrowPower, THROW_PARAMS } from '@s2u/scene';
+import { GAME_FRAME_DT, stepHeldThrowPower, THROW_PARAMS, THROW_POWER_DEAD_FRAMES_READING } from '@s2u/scene';
 import { FAST_FRAME_MS, measureHold, mustSeparate, mustToss, shorterHold, THROW_POWER_STEP_MAX_S, type HoldFrame } from '../e2e/grenadeHold';
 import { THROW_POWER_STEP_MAX_S as GAME_STEP_MAX_S } from '../src/grenade';
 
 /**
  * The grenade-flow spec's hold measure (`../e2e/grenadeHold`; a test instrument, product track): a simulated page whose
  * game frame steps the held power in real seconds the way `GrenadeHand.update` does (substeps of at most
- * `THROW_POWER_STEP_MAX_S`, `stepThrowPower` at pressure 1), and a probe that samples after the game in the same frame:
+ * `THROW_POWER_STEP_MAX_S`, `stepHeldThrowPower` at pressure 1 -- LATER 1302: the hold's two dead game frames first, as the
+ * page's), and a probe that samples after the game in the same frame:
  * `t` the probe's `performance.now()`, the game's clock read plus that frame's work (under the next frame's read).
  */
 function simulate(realMs: number[], pressFrame: number, releaseFrame: number, opts: { work?: number[] } = {}) {
   const frames: HoldFrame[] = [];
-  let now = 1000, power = 0, phase = 'ready', thrown = false;
+  let now = 1000, power = 0, held = 0, phase = 'ready', thrown = false;
   for (let i = 0; i < realMs.length; i++) {
     const work = Math.min(opts.work?.[i % opts.work.length] ?? 5, (realMs[i + 1] ?? Infinity) - 1);
     now += realMs[i]!;                         // the game's clock read this frame
@@ -20,12 +21,15 @@ function simulate(realMs: number[], pressFrame: number, releaseFrame: number, op
     if (i === releaseFrame && phase === 'holding') { phase = 'throwing'; thrown = true; }
     else if (phase === 'holding') {
       const n = Math.max(1, Math.ceil(real / GAME_STEP_MAX_S - 1e-9));
-      for (let k = 0; k < n; k++) power = stepThrowPower(power, 1, real / n).power;
+      for (let k = 0; k < n; k++) ({ power, held } = stepHeldThrowPower(power, 1, real / n, held));
     }
     frames.push({ t: now + work, phase, power, thrown });
   }
   return { frames, power };
 }
+
+/** LATER 1302: the hold's dead time from the press, seconds. */
+const DEAD_S = THROW_POWER_DEAD_FRAMES_READING * GAME_FRAME_DT;
 
 describe('the grenade-flow spec measures each hold as the game counted it', () => {
   it('carries the game step bound it cites', () => {
@@ -35,9 +39,12 @@ describe('the grenade-flow spec measures each hold as the game counted it', () =
   it('brackets a steady 60 fps hold and finds its power inside the bracket', () => {
     const { frames, power } = simulate(Array(60).fill(1000 / 60), 5, 25);
     const h = measureHold(frames, power);
-    expect(h.counted).toBe(20);
-    expect(h.heldLowS).toBeLessThanOrEqual(20 / 60);
-    expect(h.heldHighS).toBeGreaterThanOrEqual(20 / 60);
+    // LATER 1302: 20 frames held, the first 4.004 dead (two game frames): 16 raising frames (the first barely), the chase's
+    // own time 20/60 - 2G.
+    const live = 20 / 60 - DEAD_S;
+    expect(h.counted).toBe(16);
+    expect(h.heldLowS).toBeLessThanOrEqual(live);
+    expect(h.heldHighS).toBeGreaterThanOrEqual(live);
     expect(h.matches).toBe(true);
   });
 
@@ -45,11 +52,21 @@ describe('the grenade-flow spec measures each hold as the game counted it', () =
     const realMs = [16, 40, 120, 300, 85, 210, 60, 140, 95, 250, 70, 40];
     const { frames, power } = simulate(realMs, 2, 9, { work: [15, 150, 60, 5] });
     const h = measureHold(frames, power);
-    const truth = realMs.slice(2, 9).reduce((a, b) => a + b, 0) / 1000;
+    const truth = realMs.slice(3, 9).reduce((a, b) => a + b, 0) / 1000 - DEAD_S;   // LATER 1302: the chase's own time
     expect(h.heldLowS).toBeLessThanOrEqual(truth);
     expect(h.heldHighS).toBeGreaterThanOrEqual(truth);
     expect(h.matches).toBe(true);
     expect(power).toBeGreaterThan(0.85);       // the short hold's overshoot the RC1 red saw (0.9029)
+  });
+
+  it('LATER 1302: a short hold whose first raising frame is almost all dead time is still bracketed (the low bound leaves it out)', () => {
+    // 60 fps from the press: the two dead game frames end 0.07 ms into the fifth held frame, which raises the power by a
+    // hair. A guard, not a red: the continuous lower curve's margin (3 against the law's 3.161 a second) already covered
+    // these at 60 fps before the low bound left that frame out; leaving it out keeps a slower host's first frame covered.
+    for (const release of [11, 12, 13, 14]) {
+      const { frames, power } = simulate(Array(40).fill(1000 / 60), 5, release);
+      expect(measureHold(frames, power).matches, `release ${release}`).toBe(true);
+    }
   });
 
   it('refuses a thrown power the counted time cannot give', () => {
@@ -64,7 +81,9 @@ describe('the grenade-flow spec measures each hold as the game counted it', () =
   });
 
   it('returns (never hangs) when the first raising frame is the trace\'s second sample: no upper bound', () => {
-    const { frames, power } = simulate(Array(30).fill(1000 / 60), 1, 20);
+    // LATER 1302: a 100 ms press frame, so the power rises on it past the two dead game frames (index 1).
+    const realMs = Array(30).fill(1000 / 60); realMs[1] = 100;
+    const { frames, power } = simulate(realMs, 1, 20);
     const h = measureHold(frames, power);
     expect(h.heldHighS).toBe(Infinity);
     expect(h.powerHigh).toBe(1);
@@ -72,7 +91,7 @@ describe('the grenade-flow spec measures each hold as the game counted it', () =
   });
 
   it('caps the upper bound\'s step at the longest frame the trace allows (a fast host\'s short hold is bracketed tight)', () => {
-    const { frames, power } = simulate(Array(40).fill(1000 / 60), 5, 12);
+    const { frames, power } = simulate(Array(40).fill(1000 / 60), 5, 16);   // LATER 1302: 11 frames (7 past the dead ones), was 7
     const h = measureHold(frames, power);
     expect(h.stepCapS).toBeLessThan(0.05);
     expect(h.matches).toBe(true);

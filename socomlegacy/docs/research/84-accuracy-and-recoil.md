@@ -117,7 +117,7 @@ research 208; this section said "every 60 Hz tick" until PF-02 of 2026-10-04, re
    rate `FUN_00594600` writes (`(old − new pitch) / dt`, 452954); `+0x1350` is the carried velocity the air step moves
    by (`FUN_0054d9a0`, 416524-416547) [reading: bit 5 is the airborne bit]. A vehicle's own values stand in when
    mounted. Clamped to `[min, max]`.
-   **AS-34 L78 (2026-11-24; reading, pending review; the running jump capture-scored, below).** On r0004 the tick is
+   **AS-34 L78 (2026-11-24; reading (reviewed at r0004, W5 B5 2026-11-28); the running jump capture-scored, below).** *W5 B5 2026-11-28, reviewed at r0004:* the kit tick 0x5c9b40 adds (|+0x1354|^2 + |+0x1358|^2 + |+0x135c|^2) x 1/65, with no Mult, while body `+0x105e` bit 5 is set (D4:L519339-519343). Precision: the carried term always reads the BODY; the base term reads the vehicle when there is one. On r0004 the tick is
    0x5c9b40-0x5c9f54 (r0001 `FUN_005c2670`, the same length; its five word differences two global addresses and the three
    loads of the carried vector, each 4 higher, beside nine call targets that only moved with the code -- the second read,
    patches-contrib, 2026-11-24): the term (0x5c9db4-0x5c9e30) sums **all three** components of body
@@ -146,18 +146,18 @@ research 208; this section said "every 60 Hz tick" until PF-02 of 2026-10-04, re
    the carried y at 0x583a04 belongs to the dive's start, and action 8's launch COPIES body `+0x3c` into it, not zero
    (atlas-parity's second read, 2026-11-25; reading, pending review): r0004 0x583490 stores `+0x1358` = `+0x3c` at D4:L481404
    (0x5837fc-0x583800, after the impulse's store), as `FUN_0058d710` case 2 does (D4:L486446), and nothing after zeroes it;
-   r0001's twin `FUN_0057e1b0` copies `+0x3c` into `+0x1354` (D:L440827). So the code copies the body's vertical velocity at
+   r0001's twin `FUN_0057e1b0` copies `+0x3c` into `+0x1354` (D:L440827; that is the RUNNING jump's -- corrected W5 B8 2026-11-28: the walk-off's are `FUN_0057e050` D:L440729-440731 and D:L466973-466975). So the code copies the body's vertical velocity at
    the launch frame; the captures (IQ-158, IQ-194) show it 0 from flat ground, which is where the port's y 0 agrees. A
    launch with `+0x3c` non-zero (a slope, a step, a jump off a moving body) is not covered by the port -- filed as LATER 1571
    (v0.4.33; a source read, an r0004 slope take-off capture, then a failing test and the copy). *Was:* the base term counted the mover's velocity in the air and the airborne term added the mover's own
-   `(vx^2 + vz^2) / 65`. Not settled: a walk-off fall's carried y (`CARRIED_FALL_Y_READING`), which waits on the r0004
+   `(vx^2 + vz^2) / 65`. *Reading (reviewed at r0004, W5 B8 2026-11-28):* the walk-off copies `+0x38/+0x3c/+0x40` into `+0x1354..` (`FUN_005832c0` D4:L481283-481285; again D4:L508191-508193); when `+0x105f` bit 2 is set (actions 0x10, 0x15, 0x1c and one more, D4:L479650-479669) the whole velocity is zeroed before the copy, so that walk-off carries nothing, and only the bloom reads the carried y. Not settled: a walk-off fall's carried y (`CARRIED_FALL_Y_READING`; whether `+0x3c` is non-zero then stays a READING), which waits on the r0004
    trace of `+0x1354..+0x135c` and `+0x105e` each frame through a walk-off fall. **A departure kept (the fresh review's F5,
    2026-11-24; reading, pending review):** the fall override (its gate has FOUR conditions: action 8, action 9, `FUN_0058d660`, or the dive's action
-   `DAT_0040a0d8` = `dive_to_prone`; D:L440897, D4:L481458; it sets `+0x30` = minus `+0x1340`, D4:L455105-455108; the second read,
+   `DAT_0040a0d8` = `dive_to_prone`; D:L440897; it sets `+0x30` = minus `+0x1340`, D4:L455105-455108; the second read,
    patches-contrib, 2026-11-24) the body's velocity is read -- r0004
    0x552a98-0x552af8 writes `+0x2c` = 0, `+0x30` = minus the fall speed `+0x1340`, `+0x34` = 0 (r0001 D:L416500-416513) --
    but the port still feeds the mover's own (vx, vy, vz) under Mult plus the carried pair on every flight that is not a
-   running jump's (`AIR_BODY_VELOCITY_READING`): about 10 px more target at a 26 u/s walk-off. The fix is queued, not
+   running jump's (`AIR_BODY_VELOCITY_READING`): about 10 px more target at a 26 u/s walk-off. *Corrected W5 B5 2026-11-28 (reading (reviewed at r0004, W5 B5 2026-11-28)): the cites hold (the dive start zeroes `+0x2c..+0x34` at 0x583a08-0x583a10; the override writes (0, minus `+0x1340`, 0) under action 8, 9, `FUN_0058d660` or `dive_to_prone`, D4:L455092-455108); the "D4:L481458" once cited beside the gate is the dive's push of its action id, not the gate. r0004 SUPPORTS the queued walk-off fix for x and z (a walk-off fall is action 9: `FUN_005832c0` from `FUN_005b5660`, D4:L508176-508191). BUT the fix's y ("minus `+0x1340`") is NOT what the kit reads on a non-looped, non-UseVelY play (`+0x30` saved before the override, restored before the bloom: D4:L455067-455073, 454201-454206) -- that is why action 8's flight reads 0; whether action 9's play is looped or UseVelY is unread. The fix should include the DIVE, which the port lacks.* The fix is queued, not
    built in AS-34. **OPEN (the second read, then the trace and IQ-194):** the override covers action 8 and the dive on every frame of
    their flights, and in flight `+0x1340` is NOT zero: `FUN_005a0f60` integrates it by gravity each tick (gated on the controller's vtable +0x34 answering 0 or `FUN_0058d660`, the
    knockdown-fall test, answering 0, D4:L497507-497515; g x 0.8 under action `DAT_0040a120`, D4:L497516-497518; it runs
@@ -173,7 +173,7 @@ research 208; this section said "every 60 Hz tick" until PF-02 of 2026-10-04, re
    vector's x). ATLAS's check agrees on the structure built: the base term from the body's own velocity (forced to
    (0, minus `+0x1340`, 0) in the jump's blends, D4:L455096-455109 as relayed), the carry term 3-D with no Mult; at a ~30 u/s carry the
    port's old sum gave 26 against 13.8 (`accuracy.test.ts` pins 900 / 65).
-   **The standing jump (AS-34, the controller's ruling 2026-11-24; reading, pending review).** Action 178 never sets bit 5,
+   **The standing jump (AS-34, the controller's ruling 2026-11-24; reading (reviewed at r0004, W5 B5 2026-11-28)).** *W5 B5, reviewed at r0004:* the blend step saves body `+0x30` to `+0xf50` and zeroes it for a non-UseVelY, non-looped top play (D4:L455067-455073); the body tick's end restores `+0x30` / `+0x3c` (D4:L454201-454206); so the kit squares the play's own vertical and the standing jump sets no bit 5. Wording fix: the save and the restore both happen INSIDE the body's tick, before the kit tick -- not "saved/restored around the kit tick". Action 178 never sets bit 5,
    but the base term squares body `+0x30` too: ATLAS (relayed, D4:L455067-455073 save it to `+0xf50`, D4:L454198-454206
    restore it before the kit's tick) and IQ-158 (B13-BLOOM-PC2, capture-scored: peak 29.61 u/s, 29.61² / 65 = 13.49 the
    target, the size opening to 5.89 px; the page's 1.00). The port feeds the `seal_jump` root's y velocity at the action's
@@ -207,6 +207,34 @@ What it comes to on the SD (`accuracy.test.ts`): standing still 1; walking 30 un
 at 26 -- the look is the biggest term; a round +7, closing again in 0.14 s; automatic fire (+7 every 0.112 s against
 −5.6 of constriction) climbs 1.4 a round to 26.
 
+**Capture-scored on r0004 (SEAT-CAPTESTS, 2026-11-29; PROVEN for the M4A1, the M4A1 SD and the AK-47; the review to
+come).** `viewer/test/rifleRangeS.capture.test.ts` runs the port's own `Accuracy` row by row against RIFLE-RANGE-S-r0004
+(a PCSX2 PC run of r0004, NOT the box configuration; OFFLINE, a LAN game alone on MP5; unscoped, fire mode 3; blind to
+the port; 126 cell trials, 18567 rows; the record EXTERNAL, `S2U_RIFLE_RANGE_S_RECORD`, zip sha256 b5da8a15...5571).
+Measured, value for value within f32: every row's `TargetMin` / `TargetMax` are the pin's for the row in use; the goal
+`+0xe4c` is clamp(|`+0x38`|^2 / 65 x `TargetDilateUponMovementMult`) on every row but one named (so `MOVE_DIVISOR` 65,
+and the multiplier of each row reached unclamped: stand 1 for all three, crouch and prone (on stance-clip rows) for the
+M4A1 and the AK-47 only -- the M4A1 SD's crouch and prone rows never left their clamps); a crouch run
+reads the standing row (`row_match` 0 while the posture is 1); the size `+0xe2c` rises `TargetDilateUponMovement` an
+update (not proven for the M4A1 SD's crouch row, which no step saw rise: its crouch run reads the standing row -- the
+review's F6) and falls `TargetConstrict` x the update's dt, the dt a whole number of H-blanks over 15734 (most updates 525,
+`GAME_FRAME_DT`; 19 of 18402 steps a single field, 262-264), on every step but one named (an update no row sampled);
+each of the 39 rounds is the frame's tick then `Dilate x (1 + s)` (the AK-47's first round 1.5 + 9 x (1 + 0.003/14) =
+10.50193: the scalar's `n = count + 1 - AccBurstCnt_Min`). The goal follows the body word `+0x38` (`vel_w`): on the
+1298 rows where it and `+0x2c` differ, `+0x38` fits 1297, `+0x2c` 1294 (the logger reads `+0x2c` a step late on a few
+rows) -- on the ground. In the air (T's 131 airborne rows, `viewer/test/rifleRangeTurnAir.capture.test.ts`): `+0x2c`
+reads 0 while `+0x38` still reads the move, and the goal is CONSISTENT with `+0x2c` and the airborne term -- a READING,
+not proven: there the carried vector equals `+0x38` on every row and the row's move multiplier is 1, so `+0x38` with the
+move term and no airborne term fits all 131 as well (the review's F1). A flight whose carried vector is not the body's
+would tell them apart. The turn (F's rows, the same file): PROVEN at two yaw rates only -- the 36 unclamped rows are at
+0.1783 and 0.3566 rad/s, the M4A1 standing still: `TURN_FACTOR` and its square there; above about 0.36 rad/s the rows sit
+at the clamp (consistent only); the turn beside a move term is not measured (the review's F2). Mutations and the tests they red: `MOVE_DIVISOR` 66 the goal test, and with it the step and the update-count
+tests (the rise toward the goal moves too); `TargetConstrict` x 1.01 the step test and the round test (its one-tick
+path); the scalar's `n` one short the round test only. NOT proven by it: the turn and pitch terms and the airborne term (no look
+input and no jump ran). *Withdrawn before filing:* a reading that the original rises a whole step on a single-field
+update rested on the row's `clock` word, which is sampled out of phase with the size; the port's dt-scaled tick fits
+every such step.
+
 ## 4. The knock: the recoil you see (`FUN_005c3360` 477755-477790; `FUN_005c2670` 477297-477321)
 
 - A round, not scoped (`body+0x200 < 5 && != 4`): if the pull's count (`kit+0x818`, §6) equals `KnockCount`, `kit+0x24
@@ -225,6 +253,24 @@ at 26 -- the look is the biggest term; a round +7, closing again in 0.14 s; auto
 - Automatic on the SD: +12 against 70 × 0.112 = 7.8 of return a round, so it climbs ~4.2 pixels a round to the cap of
   45 (≈ 6.1° up in the 49° view's tangents) after about ten rounds, and is back in 0.65 s after the trigger lets go.
 
+**Capture-scored on r0004 (SEAT-CAPTESTS, 2026-11-29; the review to come).** `viewer/test/rifleRangeA.capture.test.ts`
+runs the port's `Accuracy` against RIFLE-RANGE-A-r0004 (a PCSX2 PC run of r0004, NOT the box configuration; full auto,
+unscoped, at a wall 350 u out; the AK-47, the M4A1, the M4A1 SD, the 552SD; 30 cell trials, 7198 rows; blind to the
+port; EXTERNAL, `S2U_RIFLE_RANGE_A_RECORD`, v2 zip sha256 95a66b6e...ffc2). PROVEN for the four records, value for value
+within f32 on every step but 11 named (all walking or running rows): the knock's y and the size stepped together by the
+tick then the round -- `ReticuleKnock x KnockEntry` on round `KnockCount`, the whole knock after, nothing before; the
+return `KnockReturn x dt` toward 0; the sideways knock `+0x20` 0 on every row, as the port's round leaves it (the test's
+read test). CONSISTENT, not proven: the clamp at `ReticuleKnockMax x f`, f the depth ratio read off the next update's
+cone word (0.89 at the wall standing, 0.22 prone at the grass) -- on the still cells an exact fit (relative error
+under 1e-3, six rounds named at 1.2-3.5% where f moved between the two updates), but f is read from the knock it is
+checked against, so the check is partly circular and no measure of f; and 25 running rounds with f < 0 turn the
+knock's sign as `clampKnock`'s negative-cap branch says (D:L477779-477789), the port with them. A NAMED MODEL GAP, not
+proven: on the walking and running cells the clamp (within 10%, seven named) and the cone word's order. Not held: the
+burst scalar's cap (`n` to 7 on the M4A1, 15 on the AK-47) -- a cap one up or one down stays green, so it stays a
+READING. Mutations and the tests they red: the entry round one late the step test (and the clamp and radius tests,
+which rest on the knock); the clamp without its f the clamp test only. A knock law giving too MUCH knock is taken for a
+clamp and caught by the clamp test, not the step test.
+
 ## 5. The cone: where a round goes (`FUN_005bd100` 474185-474277; `FUN_00592260` 451531-451578)
 
 `FUN_005bd100` (`CZKit_SetCurAccuracy`, named in `recomp/socom2_names.csv`) writes three floats on the body:
@@ -232,8 +278,30 @@ at 26 -- the look is the biggest term; a round +7, closing again in 0.14 s; auto
 - `cam+0x290` = `(W/2) / tan(hfov)` (`FUN_002915f0`: `+0x4b0` = W/2 × `+0x1d8` = 1/tan(`+0x210`)), so `W / cam+0x290` =
   2 tan(hfov); the game then takes **`tanf` of half of it as though it were an angle** (`FUN_001b3808` is `tanf`) and
   divides by the half frame: `tx = tan(tan(hfov)) / 320`, `ty = tan(tan(hfov) × 448/640) / 224`. With the map's
-  `hfov` 0.6109: tx = 0.0026346, ty = 0.0023817 per pixel -- ~1.2× the true tangent of a drawn pixel (0.0020342
+  `hfov` 0.6109 (the record's; the loader's 35 deg exact gives tx 0.0026333, ty 0.0023820, s5 below): tx = 0.0026346, ty = 0.0023817 per pixel -- ~1.2× the true tangent of a drawn pixel (0.0020342
   vertically), so the cone is a fifth wider than the reticle drawn. Ported as is (`tangentPerPixel`).
+- **The hfov the cone reads is the loader's 35 deg exact, not the record's 0.6109** (LATER 1765; reading, pending review;
+  read on r0004 with the r0001 twins). The world loader r0004 `FUN_00336340` (zdb::CSaveLoad::Load; r0001 `FUN_00318da0`)
+  copies the `cameras/camera` record into the camera (its `m_hfov` at cam+0xe0; the record read at D4:L238271), then calls `FUN_00292820`
+  (SetHalfHorizontalFOVRadians; r0001 `FUN_00291490`) with the literal f32 0x3f1c61aa = 0.6108652 rad = 35 deg exact
+  (D4:L238279; r0001 D:L217205), on every map; `FUN_00292820` (D4:L145229-145249) sets cam+0x290 = cam+0x4b0 × 1/tan(h)
+  and leaves the vertical slots alone. The cone (`FUN_005c3cb0` D4:L515905-515906) reads that +0x290. So tx = 0.0026333,
+  ty = 0.0023820 per pixel and the radius factor ty × 0.707 = 0.0016840954 -- the capture fit's 0.0016840952
+  (RIFLE-RANGE-A-r0004, 7201 rows), where the record's 0x3f1c63f1 gives 0.0016842424 (8.7e-5 relative wide). MP8's record
+  (0x3f1374bc, 33 deg) is overwritten too (source only, no capture). The port: `accuracy.ts` `WORLD_HALF_HFOV`, `MAP_FOV.hfov`
+  and `worldFov(record)`. Not settled (a reviewer's check): who writes cam+0x210, from which RestoreParams (`FUN_00292980`
+  D4:L145289-, flag-gated in `FUN_00292d10` D4:L145687-145688) would recompute +0x290; the other writers of cam+0xe0
+  (`FUN_00266a90` D4:L118977-119083; which view they serve is not established) are not excluded: a reviewer's check. The vertical (cam+0xe4) is LATER 1293's.
+  The second reader's open checks (Codex, out/cx-1765): that the 35 deg survives from load to play -- `FUN_00292980` restores
+  from +0x210; `FUN_00292d10` changes the FOV (D4:L145410, D4:L145427-145455) and restores it (D4:L145687-145688);
+  `FUN_00266a90`/`FUN_00266e90` (D4:L118966-119083) are flag-gated setters; the save callback the atlas names `FUN_00293700`
+  has no body in the export, so what +0x210 holds at a restore is unread. The open writers are SEQUENCE COMMANDS (the fresh
+  Fable review, F1): "CAMERA" (`FUN_00266e90` / `FUN_00266a90`, registered D4:L113227) and "CAMERA_PARAMS" (`FUN_00293870` /
+  `FUN_00293700` / `FUN_00292d10`, D4:L146512), and `FUN_00292d10` acts on the world camera: a map sequence running either
+  in play would move the original's cone off 35 deg while the port stays; settled by a disc read of which MP sequences
+  carry them and `FUN_00293700`'s body. Not certified: 35 deg throughout play on every map. The port moves the cone and the page's view offset per pixel (`look.ts` `viewOffsetPerPixelX`, both read `MAP_FOV`) only: the Xbox page's
+  cone takes `worldFov` too (one rule on both pages), and `playerCamera.ts` `GAME_ASPECT` (the near rectangle, the camera's
+  clearance) stays on the record's 0.6109 until LATER 1293 (a) settles the frame.
 - `+0x5d4 = kit+0x20 × tx × k`, `+0x5d8 = −kit+0x24 × ty × k` (up positive), `+0x5dc = size × ty × 0.707` -- `k` =
   `d_aim / (cam+0x474 × (d_aim − d_fire))`, the depth ratio **over the magnification** (§17); the radius has no
   `k`. Scoped, see §8. LATER 1141 (research 441; reading, pending review): f is the port's live ratio now (*was:* ≈ 1),
@@ -245,6 +313,24 @@ at 26 -- the look is the biggest term; a round +7, closing again in 0.14 s; auto
   (`FUN_005aa6e0` 464229, scaled by the distance).
 - On the SD at rest (size 1) the half side is 0.0017 rad (0.10°): 1.7 units at 100 m; pinned at 26, 0.044 rad
   (2.5°): 4.4 units (0.44 m) at 10 m.
+
+**Capture-scored on r0004: the square spread (SEAT-CAPTESTS, 2026-11-29; the review to come).**
+`viewer/test/rifleRangeImpacts.capture.test.ts` answers the owner's M4A1 / M4A1 SD "box bloom" question by
+measurement: each round of RIFLE-RANGE-A-r0004's A1-M4 (54) and A1-SD (90) -- a PCSX2 PC run of r0004, NOT the box
+configuration; standing full auto at a wall 350 u out; blind to the port; EXTERNAL, `S2U_RIFLE_RANGE_A_RECORD` -- is put
+back into the cone in `perturb`'s own axes (d = the launch point to the aim point `+0x1458`, the round's direction its
+end point less its launch point, the cone the word `+0x5dc` on the round's row) and compared with the port's own
+`perturb` draws at that cone. THE REGISTERED TEST (written before any comparison, alpha fixed at 0.01 a test): a
+two-sample KS per axis -- PASS, sideways D 0.0833 p 0.259, up D 0.0588 p 0.689 (at alpha 0.01 and these sizes the
+smallest D the test would detect is about 0.136, so it holds the spread's shape per axis only to that). Every round
+lies inside the square of the radius (|u|, |v| at most 1), densest at its centre (32 of 144 in the central
+quarter-square, where the model gives 25% and a uniform square 6.25%): the spread is consistent with the square of
+signed squares `FUN_00592260` draws, PROVEN for these two records at the registered tolerance. The mutation, a disc
+draw in `perturb`, reds the registered test on the up axis alone (p 0.005; sideways 0.074). "NOT A DISC" therefore
+rests on the corners, and that check is *post hoc, outside the registered decision* (the review's F7): 12 of the 144
+rounds lie outside the disc of the radius but inside the square, where a disc puts none; the port's share is 7.33%
+(mean 10.6, 99% [3, 19]), and the disc mutant (share 0) reds it. The registration's text is in the test file's header,
+as written before the run.
 
 ## 6. The fire modes and the trigger (`FUN_005c0940`, `FUN_005c09f0`, `FUN_005c4600`, `FUN_005c0ae0`)
 
@@ -281,7 +367,8 @@ at 26 -- the look is the biggest term; a round +7, closing again in 0.14 s; auto
     `keyjob-later1365-1395-read.md`. **Reviewed in part** (2026-11-24, the review of `agent/later-1365` f58f511695,
     `pilot/kill/review-later1365-f58f511695.md`, provenance only): a reviewer has re-read items 2, 5, 6 and 9 at the
     source; items 3 (the classes other than the launchers), 4, 7, most of 10 and the origin of the launcher's mode word
-    (the store at r0004 0x5d0510, its source not traced) stay **pending review**.
+    (the store at r0004 0x5d0510; its source read at W5 B4 2026-11-28, item 2's addendum below) stay **pending review**
+    except where W5 B4 2026-11-28 marks them reviewed.
     1. **The wait has one path.** The timer is `kit+0x81c`; its only float stores are in the fire function 0x5c5550
        (0x5c5d44, and the general store 0x5c5e28 that every item outside its few branches -- the designator 0x0b, the
        context items 0x97-0x9e and 0xc1, the thrown class 0x79 -- reaches with no class test) and the run-down by the
@@ -295,7 +382,9 @@ at 26 -- the look is the biggest term; a round +7, closing again in 0.14 s; auto
     2. **0x5c76f0, arm by arm** (0x5c7730-0x5c77c4; r0001 `FUN_005c09f0` D:L476313-476341): the base 0.1, else the
        record's `+0x50`; the mode word `kit+0x6fc` + 4 x `kit+0x824`; mode 0 -> 1 s (0x5c7730-0x5c773c); 1 (the equal
        test, 0x5c774c) and, signed, 4 and up (`slti 4`, 0x5c7750) -> x 1.2 (the word 0x3f99999a, `mul.s` at 0x5c7770);
-       2 and 3 -> x 0.8 (0x3f4ccccd); negative -> x 0.2. No class and no item id is read. **Which record's `+0x50`**:
+       2 and 3 -> x 0.8 (0x3f4ccccd); negative -> x 0.2. No class and no item id is read. **W5 B4 2026-11-28, reading (reviewed at r0004, W5 B4 2026-11-28)**:
+       the one path and the constant words checked; the disc matches every row of the table below. The port gives a
+       negative mode x 1.2 where the original gives x 0.2 -- unreachable (no record or cycle makes a mode negative). **Which record's `+0x50`**:
        0x5cac50 -> 0x5cac10 -> 0x5cdd10 -- the slot's own, unless its record is a carrier (0x3e7f00: ids 0x34, 0x3d,
        0x8e, 0x8f, 0x3f, or class 0x91) with a mode of 4 and up, then the slot holding the round whose id is the mode:
        in a round mode, the **round's** `FireWait`. The last step of that cycle, 0x5cb530, is unread (item 10).
@@ -305,14 +394,18 @@ at 26 -- the look is the biggest term; a round +7, closing again in 0.14 s; auto
        |---|---|---|---|
        | hand weapon, single | 1 | x 1.2 | **proven** (ATLAS's capture above, M4A1 and Mark 23) |
        | hand weapon, automatic | 3 | x 0.8 | **proven** for the M4A1 (the same capture: 0.096 s in both builds) |
-       | hand weapon, burst | 2 | x 0.8 | reading, pending review (the classes read and its review) |
-       | shotguns (class 0x51; the Spas 12, the JACKHAMMER, the 870) | 1 (the JACKHAMMER 1 or 3) | x 1.2 in single, the pump's `+0x820` beside it | reading, pending review (two readers) |
-       | launched rounds off a carrier (rounds 171-184) | the round's id | the round's `FireWait` x 1.2 | reading, pending review (two readers; `fireGate.ts` `launchedRoundWaitTicks`) |
-       | the LAW and the RPG-7 (rounds 185 / 186) | the round's id | 3 s x 1.2, the RPG's 1 s lock on top (item 9) | reading, pending review (three readers; re-read at the source by the review of f58f511695, the mode word's origin not) |
-       | MGL FRAG TURRET (230) | 1 | x 1.2 | reading, pending review (two readers; item 4) |
-       | PKM / LMG TURRET (205 / 207) | 3 | x 0.8 | reading, pending review (two readers) |
-       | bots | as the AI sets it (item 10) | x 1.2 when the AI's mode is 1 | reading, pending review (two readers), the mode per weapon unread |
-       | mode 0 (a slot never cycled; a carrier with no round) | 0 | 1 s; no round leaves (0x5c7640 answers 0 a pull) | reading, pending review (two readers) |
+       | hand weapon, burst | 2 | x 0.8 | reading (reviewed at r0004, W5 B4 2026-11-28) (the classes read and its review) |
+       | shotguns (class 0x51; the Spas 12, the JACKHAMMER, the 870) | 1 (the JACKHAMMER 1 or 3) | x 1.2 in single, the pump's `+0x820` beside it | reading (reviewed at r0004, W5 B4 2026-11-28) (two readers) |
+       | launched rounds off a carrier (rounds 171-184) | the round's id | the round's `FireWait` x 1.2 | reading (reviewed at r0004, W5 B4 2026-11-28) (two readers; `fireGate.ts` `launchedRoundWaitTicks`) |
+       | the LAW and the RPG-7 (rounds 185 / 186) | the round's id | 3 s x 1.2, the RPG's 1 s lock on top (item 9) | reading (reviewed at r0004, W5 B4 2026-11-28) (three readers; re-read at the source by the review of f58f511695, the mode word's origin: the round slot's item id, written when a round is selected by CZKit::SetCurItemEnum (r0004 FUN_005d0130, the store at D4:L523668; r0001 stores it unconditionally at D:L481568, while r0004 adds a controller check before the store) -- read in W5 B4 (84-firewait-classes), reading (reviewed at r0004)) |
+       | MGL FRAG TURRET (230) | 1 | x 1.2 | reading (reviewed at r0004, W5 B4 2026-11-28) (two readers; item 4) |
+       | PKM / LMG TURRET (205 / 207) | 3 | x 0.8 | reading (reviewed at r0004, W5 B4 2026-11-28) (two readers) |
+       | bots | as the AI sets it (item 10) | x 1.2 when the AI's mode is 1 | reading (reviewed at r0004, W5 B4 2026-11-28) (two readers), the mode per weapon unread |
+       | mode 0 (a slot never cycled; a carrier with no round) | 0 | 1 s; no round leaves (0x5c7640 answers 0 a pull) | reading (reviewed at r0004, W5 B4 2026-11-28) (two readers) |
+
+       **Addendum, W5 B4 2026-11-28 (reading (reviewed at r0004, W5 B4 2026-11-28)): the launcher's mode word's source.** The store at 0x5d0510 writes the round
+       slot's item id, by `CZKit::SetCurItemEnum` `FUN_005d0130` (D4:L523668). r0004 adds a controller check before that
+       store that r0001 lacks (r0001: unconditional, D:L481568). The table's rows are each checked against the disc.
 
     4. **The turret's mode 1.** The mount (0x54b1d8-0x54b20c; r0001 `FUN_005463c0` D:L412214-412218) makes the turret's
        weapon a new slot of the occupant's own kit (0x5c3180 fills it, 0x5cc160 takes it up), so its round leaves by
@@ -385,12 +478,12 @@ at 26 -- the look is the biggest term; a round +7, closing again in 0.14 s; auto
         comments in `viewer/test/matchActions.test.ts` -- "research 84 s6" in place of the key-job file names; and
         `match/src/room.ts`:2544-2545, :9772-9773 (rockets 3 s apart on `kit+0x8b8`) and :2103, :2608, :9723 (`kit+0x8b8`
         named the rate timer), which the review of f58f511695 found stale (item 9: `kit+0x8b8` is another timer).
-- **The timer** (LATER 326, 2026-10-23; reading, pending review): the wait is the kit's timer `+0x81c`, **set** to it when
+- **The timer** (LATER 326, 2026-10-23; **reading (reviewed at r0004, W5 B2 2026-11-28)**: at r0004 the kit's `+0x81c` is SET by `FUN_005c5550` (D4:L517191, D4:L517220), run down at D4:L518410-518416 and gated at D4:L518204-518206): the wait is the kit's timer `+0x81c`, **set** to it when
   a round leaves (`FUN_005be9a0` D:L475488, D:L475517, `param_2` the rate `FUN_005c09f0` hands it at D:L476571), run down
   by the frame's dt once a game frame and **clamped at 0** (`FUN_005c0fd0` D:L476644-476646: no leftover carried), the
   gate refusing a round while it is above 0 (`FUN_005c0ae0` D:L476446-476448). So a held trigger fires at most one
   round a game frame (`GAME_FRAME_DT`, 525/15734 s), its gaps the wait rounded **up** to whole game frames: the M4A1's
-  0.096 s automatic is 3 frames (0.1001 s, 599 a minute, not 625), its 0.12 s single 4 (0.1335 s). The page's kit
+  0.096 s automatic is 3 frames (0.1001 s, 599 a minute, not 625) [MEASURED: 0.100102 s steady, PROVEN on RIFLE-RANGE-A-r0004, research 443 s1a fact 6], its single 0.144 s, 5 frames (0.1668 s) *(corrected W5 B1 2026-11-28; was "0.12 s single 4 (0.1335 s)": the rule holds and reproduces the M4A1 auto to float32 digits on RIFLE-RANGE A1-M4, 3 frames = 0.100102 s; r0004's single is 0.144 s)*. The proven 0.096 s is the timer's set value, the 0.100102 s the spacing between rounds. The page's kit
   (`viewer/src/fire.ts` `update`) steps the browser's time in whole game frames and sets the timer; was: run down a
   browser frame at a time and *added to* a round (`wait += interval`), the leftover carried -- rounds up to a frame
   early against the rate, refused 'rate' by the room (game 195: #455), and faster than the original on a fast page.
@@ -406,14 +499,14 @@ at 26 -- the look is the biggest term; a round +7, closing again in 0.14 s; auto
   frames (1.001 s), the M87ELR every 15 + 21, the 870 every 1 + 23 -- r0001's counts; r0004's are 15 + 18, 15 + 26
   and 1 + 27, projected (item 8 above) -- the bots' count (`botFireFrames`, LATER 588 (c)).
   Was: both timers on the page's browser frames, the lock's end and a reload's up to a game frame early on a fast page,
-  and `+0x81c` run down through the lock (a held M40A1 every 15 frames). The press's own frame against the kit's frame
-  is `RELOAD_PRESS_FRAME_READING` (s11). The clips that follow (`reloadLeft`, `afterShotLeft`: `FUN_005a7ab0`'s lock, the
+  and `+0x81c` run down through the lock (a held M40A1 every 15 frames). Which kit step a reload's press first runs the timer
+  down in is `RELOAD_PRESS_FRAME_READING` (s11; settled at reading by LATER 1743: the original's order). The clips that follow (`reloadLeft`, `afterShotLeft`: `FUN_005a7ab0`'s lock, the
   pose's clip) stay on the page's time.
 - **Every weapon's rate, the original's against the port's** (OBF-19, Trello cFOg4UJu, 2026-10-30; reading, pending
   review). `FireWait` is seconds (the record's `+0x50`, research 94 C1; default 0.1, `FUN_005c09f0` D:L476324), and the
   game frame 525/15734 s (research 180 s0, 208), so the original's rate is 1 / (ceil(wait / frame) x frame): the timer
   above, run in float32 (`viewer/src/accuracy.ts` `fireFrames`; the nearest any wait comes to a whole number of frames
-  is 0.1 s at 2.997, so the precision decides nothing). The fire timer alone: a bolt's or a pump's lock and clip hold it
+  is the MGL single, 0.3 s at 8.991 frames, so the precision decides nothing; *corrected W5 B1 2026-11-28*, was "0.1 s at 2.997"). The fire timer alone: a bolt's or a pump's lock and clip hold it
   on top (above; LATER 330). The port's tick has been 60 Hz since the wire's first commit (`TICK_HZ`, 53db33d3b,
   2026-09-29): there was no change of rate; what moved the fire's timing is PF-01 (the 30 Hz game frame, 2026-10-04) and
   LATER 326 (the page's kit on it, 2026-10-22). `match/test/fireRateParity.test.ts` reads the disc's table
@@ -436,8 +529,7 @@ at 26 -- the look is the biggest term; a round +7, closing again in 0.14 s; auto
     is a tick long (the 60 Hz tick cannot hold 2.002 ticks a frame), so a short pull reads up to 11% slow (the 9mm Sub's
     three-round burst: 5 then 4 ticks against 4.004 each).
   - **Fixed (LATER 587, 2026-10-30; reading, pending review): the page's semi-automatic pressed every page frame.** A
-    press's round keeps the kit's frame clock when the last page frame's step brought the timer to 0 (`Fire.pull`,
-    `gateOpened`): the original fires a pressed round on the frame its timer reads 0 (`FUN_005c0ae0` D:L476446-476448;
+    press's round keeps the kit's frame clock when the last page frame's step brought the timer to 0 (*corrected W5 B1 2026-11-28*: the port half is `fireCore.ts` :721-726, :935-958, :1796-1817, LATER 1147 and research 443 -- `Fire.pull` and `gateOpened`, which this paragraph named, were deleted by LATER 1147; the rule holds and is proven, ATLAS L5, 36/36): the original fires a pressed round on the frame its timer reads 0 (`FUN_005c0ae0` D:L476446-476448;
     the release reset the count, D:L476381-476382, D:L476439), and that frame began at the step. Round j goes on the
     first page frame at or after j x ceil(wait / frame) frames from the chain's first; every single mode at 30, 60 and
     144 fps within -0.5%, -0.2% and -0.1% of the original over the table's 6 s (its last part-frame; the page's kit
@@ -486,7 +578,11 @@ at 26 -- the look is the biggest term; a round +7, closing again in 0.14 s; auto
     `S` = `S + Q` if `c - (S + Q)` <= 7, else `c`. The 2 and the 7 are the port's, not the original's
     (`FIRE_SCHEDULE_SLACK_ADAPTATION`: the naming's tick either side of a round's moment; `FIRE_SCHEDULE_WINDOW_ADAPTATION`:
     a page frame under the 0.1 s clamp and a tick). The `Q` of 2 x `fireFrames`, not 2 x ceil(30 x wait): the float32
-    wait of 0.1 s is 3.0000000447 x 30, which would round to 4 frames against the console's 3. A forger is held to the
+    wait of 0.1 s is 3.0000000447 x 30, which would round to 4 frames against the console's 3 -- *corrected W5 B3
+    2026-11-28:* that "0.1 s wait, 4 frames against 3" is r0001's; no r0004 weapon waits 0.1 s, and the r0004 instance
+    is the M40A1 single at 0.6 s (2 x ceil(30 x wait) = 38 ticks against the console's 36). The bound is right at r0004
+    and built as stated (`fireGate.ts`; `room.ts` :7251 / :7258, :9269-9272); r0004's kit timer `FUN_005c76f0`
+    (D4:L518068-518100) and `FUN_005c7ce0` (D4:L518306-518417: a lock pauses the run-down) are the cites. A forger is held to the
     console's average (`roomFireCadence.test.ts`: an HK5 automatic every 5 commands, 40 of 48 fired in 4 s, the
     console's 40; every 4: 40 of 60; the Model 18 every 2: 61 of 120 against 59.9); an honest page is held to the same
     gate by its own mirror (above), so none of its rounds is refused.
@@ -502,7 +598,7 @@ at 26 -- the look is the biggest term; a round +7, closing again in 0.14 s; auto
     (`match/src/bots/roles.ts` `botFireFrames`) takes the longer of the two: the M40A1 (0.5 s wait, 15 frames;
     `ReloadDelayAfterShot` 0.5 s, 15) every ~15 frames against the original's ~30, the M87ELR (0.7 s, 21; 0.5 s, 15)
     every 21 against ~36, both before the clip (the 870 has no `ReloadDelayAfterShot`, its pump the clip alone).
-- **The pull's count** `kit+0x818`: +1 per round (`FUN_005be9a0` 475516, before the round leaves); **reset to 0 when the
+- **The pull's count** `kit+0x818`: +1 per round (`FUN_005be9a0` 475516, before the round leaves; reading (reviewed at r0004, W5 B1 2026-11-28): `kit+0x818` is not shifted at r0004, the +1 at D4:L517219, the resets at D4:L518140 and D4:L518158); **reset to 0 when the
   trigger (`ctrl+0x118`) is up or just released** (`FUN_005c0ae0` 476382-476400), which also stops a burst mid-way.
   The press's own round is the pull's first: the count was zeroed on the frames the trigger was up (state 0,
   D:L476381-476382), and the press (state 1) goes on to the fire with it at 0 (D:L476418-476422). The room's cone (`viewer/src/net/shotCone.ts` `tick`) restarts the count on the commands' Trigger edges, so
@@ -526,19 +622,26 @@ at 26 -- the look is the biggest term; a round +7, closing again in 0.14 s; auto
   `MaxFireMode` back to 1, skipping a mode whose flag is off.
 - **The mode at spawn:** the kit's set-up (`FUN_005c0250`) first selects the primary (`FUN_005c4b10`, D:L476156), or
   the sidearm when the primary is empty (D:L476105); the select steps a zero mode once only when the selection changes
-  (D:L478930-478931), and the kit's constructor `FUN_005c8190` leaves it at 0 (D:L480856), so the primary is not
+  (D:L478930-478931; r0004 D4:L520994-521000, W1 item 7), and the kit's constructor `FUN_005c8190` leaves it at 0
+  (D:L480856), so the primary is not
   stepped there and a sidearm with no primary is. Then, with no kept mode to restore (D:L476181-476184), it steps the
   selected slot's mode once with the switch (D:L476185: from 0, the first mode the weapon enables) and puts the slot
   on **burst** when the weapon enables mode 2 (`FUN_003d2a60(slot, 2)`, D:L476186-476192; the second slot the same,
-  D:L476215-476221) -- which is what the console frame at spawn shows (three `firemode.tif` rounds = mode 2, research
+  D:L476219-476225) -- which is what the console frame at spawn shows (three `firemode.tif` rounds = mode 2, research
   87). So burst where enabled, else the first mode: the M14, the Model 18, the JACKHAMMER, the SA-80 A2 and the Steyr
   Aug (semi + auto) come up on single -- but a sidearm with no primary is stepped twice, so a Model 18 alone comes up
   on automatic (`originalSpawnFireMode`'s `sidearmOnly`; the single result rests on the selection being 0 at entry, the
   constructor's: whether a respawn builds the kit anew is not read) (`accuracy.ts` `originalSpawnFireMode`; 2026-11-03, reading pending review; *was:*
   "a mode still 0 is cycled up to `MaxFireMode`", which is the pickup's path, research 323 R323.11). A slot left at 0 is
-  stepped once at the swap to it (`FUN_005c4b10` D:L478930-478931); a mode still 0 in the hand is cycled up to
+  stepped once at the swap to it (`FUN_005c4b10` D:L478930-478931; r0004 `FUN_005cc160` D4:L520994-521000 adds a
+  non-remote test the port never reaches, W1 item 7); a mode still 0 in the hand is cycled up to
   `MaxFireMode` (`FUN_005c0fd0` D:L476658-476668). Online the player's last mode per weapon is restored
-  (`DAT_0066b580`, D:L476236-476250, not modelled: LATER 665). **The page departs from the spawn default by the
+  (`DAT_0066b580`, D:L476236-476250, not modelled: LATER 665). *Corrected W5 B3 2026-11-28 (OT.R100; no port change):* the
+  account above is r0001's OFFLINE path; online, r0004's FirstFrame `FUN_005c6e40` keeps step-once and burst-where-enabled
+  only for a non-remote kit (D4:L517896-517916) and, for the local player online, overwrites each slot with the mode saved
+  at the last round's end or 0 (D4:L517959-518006), cleared at `CMission::Close` (D4:L160083-160085); the Tick cycles a
+  zero mode up to `MaxFireMode` (D4:L518432-518458) -- so online with no saved mode the weapon comes up on automatic
+  (OT.R100 is the original there; H504 is the owner's choice on the four differences). **The page departs from the spawn default by the
   owner's ruling OT.R100** (`DEFAULT_FIRE_MODE_FULL_AUTO_ADAPTATION`, §11): a weapon with automatic comes up on it. `controller.rdr` binds it to `LeftStickTap` (L3) in the Default layout (`RightStickTap` in
   Reverse).
 
@@ -687,8 +790,8 @@ and line); "zoom.test" is `viewer/test/zoom.test.ts`, "sights" `sights.test.ts`,
 | # | from × condition → to | read at | `zoom.ts` | held by | verdict |
 |---|---|---|---|---|---|
 | Z1 | 0, no vehicle → 1, every weapon, every hold, night or day | 0x544778-0x54477c (D:L410751-410790) | `zoomIn` `s === 0` | zoom.test 'the M4A1 SD: third -> first person'; sights '41 firearms'; zoomTable '0 -> 1 for every weapon class' | held (widened to every hold × night) |
-| Z2 | 0, mounted (`+0xeb8`) on a THERMAL turret (its `+0x298`) → 2; on a plain one → 1 | 0x544688-0x544778 (D:L410751-410790: `lbu +0x298`, `li s4,2` in 0x544738's delay slot, then `FUN_003aa020`; else `li s4,1` at 0x54477c) | `zoomIn` (`Zoom.setMount`'s `thermal`) | zoomTable 'LATER 97 ... Z2, Z3'; matchFirearm 'LATER 97 ... the row' | **held** (LATER 97, 2026-10-19; reading, pending review). *Was:* "0, a vehicle with a turret → 2 ... out of reach: no vehicles" -- corrected: 2 only on a THERMAL turret, by the ELF's bytes |
-| Z3 | 1, mounted (`+0xeb8`) → 1 | 0x544780-0x544784 | `zoomIn` (`Zoom.setMount`) | zoomTable 'LATER 97 ... Z2, Z3'; matchFirearm 'LATER 97 ... the row' (TURRET-CONE's review F2 held 1 before it) | **held** (LATER 97, 2026-10-19; reading, pending review). *Was:* "1, a vehicle (`+0xeb8`) → 1 ... out of reach" |
+| Z2 | 0, mounted (`+0xeb8`) on a THERMAL turret (its `+0x298`) → 2; on a plain one → 1 | 0x544688-0x544778 (D:L410751-410790: `lbu +0x298`, `li s4,2` in 0x544738's delay slot, then `FUN_003aa020`; else `li s4,1` at 0x54477c) | `zoomIn` (`Zoom.setMount`'s `thermal`) | zoomTable 'LATER 97 ... Z2, Z3'; matchFirearm 'LATER 97 ... the row' | **held** (LATER 97, 2026-10-19; **reading (reviewed at r0004, W5 B2 2026-11-28)**: r0004 shows the 2 / 1 values directly, D4:L451140 and D4:L451148, settling the old hand decode). *Was:* "0, a vehicle with a turret → 2 ... out of reach: no vehicles" -- corrected: 2 only on a THERMAL turret, by the ELF's bytes |
+| Z3 | 1, mounted (`+0xeb8`) → 1 | 0x544780-0x544784 | `zoomIn` (`Zoom.setMount`) | zoomTable 'LATER 97 ... Z2, Z3'; matchFirearm 'LATER 97 ... the row' (TURRET-CONE's review F2 held 1 before it) | **held** (LATER 97, 2026-10-19; **reading (reviewed at r0004, W5 B2 2026-11-28)**: r0004 shows the 2 / 1 values directly, D4:L451140 and D4:L451148). *Was:* "1, a vehicle (`+0xeb8`) → 1 ... out of reach" |
 | Z4 | 1, a raised rocket launcher (`FUN_003d1cb0`) → 1 | 0x544794-0x54479c | `staysFirst` ('launcher') | zoom.test 'a launcher-round mode and a raised LAW'; zoomTable | held |
 | Z5 | 1, a launcher-round mode (`FUN_005bd7e0`) → 1 | 0x5447a8-0x5447b0 | `staysFirst` ('round') | the same | held |
 | Z6 | 1, a night map, no class flag → 3 | 0x5447c0-0x5447e4 | `nightStep` | zoom.test 'night maps', 'the pistol reaches first person' | held |
@@ -714,10 +817,12 @@ and line); "zoom.test" is `viewer/test/zoom.test.ts`, "sights" `sights.test.ts`,
 | O4 | 3 → 1, night or not | 0x5444d0 | | zoom.test 'night maps' | held |
 | O5 | 4 → 1, the knock cleared (`FUN_005b9020`, `kit+0x20/+0x24` zeroed, D:L471932-471937) | 0x5444d8-0x5444e0 (D:L410660) | the state; the knock is `matchFirearm.ts` `stepZoom`'s `leaveScope` | zoom.test (the state) | held (the knock: `matchFirearm.ts`, not unit-tested). *LATER 168 (2026-10-21; reading, pending review):* this row and O6 are the decompilation's only two callers of `FUN_005b9020` -- the set `FUN_005448a0` (D:L410927-411019), the mount (X10) and the second round's drop (X1) call none. *Was:* "the knock is `main.ts` `stepZoom`'s `leaveScope` ... (the knock: `main.ts`, not unit-tested)" |
 | O6 | 5 → 1 on a day map, the knock cleared | 0x544514-0x544540 (D:L410674-410682; `FUN_005b9020` at D:L410682) | the knock: `matchFirearm.ts` `stepZoom`'s `leaveScope` | zoom.test 'the M4A1 SD' | held (the knock, with O5: the only clears; LATER 168) |
-| O7 | 5 → 3 at night or by a class flag | the same | `nightStep` | zoom.test 'night maps', 'the night step gate' | held |
+| O7 | 5 → 3 at night or by a class flag; **5 → 3 at night also clears the knock** (both builds; the port too) *(reading (reviewed at r0004, W5 B6 2026-11-28), LATER 168, 233: the knock clear 0x5bf790 has exactly two callers, d-pad Down's 4 → 1 and 5 → 1/3, D4:L451041, D4:L451062; a pull's second scoped round drops to 1 with the knock KEPT; death sets 0 with no knock clear; the knock is zeroed at spawn by the kit constructor)* | the same | `nightStep` | zoom.test 'night maps', 'the night step gate' | held |
 | O8 | s > 5, `s − 5 < NumZoomModes` → s − 1 | 0x544558-0x544570 (D:L410684-410686) | | zoom.test 'a sniper'; zoomTable '12 -> 11' | held |
 | O9 | s > 5, `s − 5 ≥ NumZoomModes` → stays | 0x544558-0x544560 | | zoomTable '7 stays' | pinned now (reached only by a record changed under a scope) |
 | O10 | s ≥ 5, no record → stays | 0x5444f8 | -- | -- | out of reach |
+
+**Side finding (reading, pending review (W5 B6 2026-11-28)).** The page's `setZoom` runs `leaveScope` when leaving state 4 or above; its callers (`matchFirearm.ts:626`, `:2011`; `matchThrow.ts:529`, `:606`) look unreachable from 4+, but if reached they would clear a knock the original keeps (see O7's second-round and death cases).
 
 **The set and the magnification (`FUN_005448a0`, D:L410929).**
 
@@ -805,6 +910,7 @@ a PEEK of `body+0x200` and `cam+0xd8`).
   decoded at the R4P-111 fold, agreeing with its review]. Not in it: `Pistol throw grenade` (0x409da0, store
   0x5e9a3c), `Pistol crouch throw grenade`, `Pistol prone throw grenade`, `Place claymore`, `Put on wall` and their
   pistol types. `ZOOM_GATE_THROW_TYPES` (`zoom.ts`) is the eleven.
+  **Reading (reviewed at r0004, W5 B8 2026-11-28):** `FUN_0059a6e0` runs d-pad Down/Up only when `FUN_005aeac0` answers (D4:L494235-494236); that answers no when `FUN_005ad9f0(actor, 0)` matches the top play's `+0x2c` against eleven types (D4:L503644-503651; D4:L504287); `ZOOM_GATE_THROW_TYPES` is exactly those eleven.
 - **The code, r0001.** `FUN_00594cf0` runs Down `FUN_00544400` (D:L453316) and Up `FUN_005445b0` (D:L453324) only
   when `FUN_005a8da0` answers (D:L453313); `FUN_005a8da0` (D:L463193 on) compares the top's `+0x2c` with **nine** types
   inline (D:L463214-463227; ten comparisons, `Crouch throw grenade` twice): r0004's eleven less the two pistol peek
@@ -852,7 +958,7 @@ a PEEK of `body+0x200` and `cam+0xd8`).
   (`FirearmHands.throwClip`); `./matchFirearm` `stepZoom` returns the view unchanged while it holds -- in, out and the
   cycle (the cycle is the page's binding over in and out). `ZOOM_THROW_CLIP_REFUSED_READING` (§11).
 - **Up under a placing, r0004 only (LATER 1427, 2026-11-23; reading, pending review).** Read off r0004's ELF by hand
-  (capstone, the R4P-111 fold's method). After the zoom gate (0x59b278) and Up's own press byte (`lbu 5(s0)`, 0x59b2f0)
+  (capstone, the R4P-111 fold's method). *reading (reviewed at r0004, W5 B9 2026-11-28): r4 `FUN_0059a6e0` (D4:L494244-494264; words 0x59b30c-0x59b368) calls Up (0x548fc0) above view 0 only when 0x57d220 answers no for Place claymore, 0x3d Put on ground and 0x3e Put on wall; Down has no such term, and r0001 has none. READER TRAP: decomp line D4:L478064 drops the type argument to 0x5e9260; the words show it is passed.* After the zoom gate (0x59b278) and Up's own press byte (`lbu 5(s0)`, 0x59b2f0)
   and `+0x221` (0x59b300), the Up branch loads the view byte `+0x200` **signed** (`lb`, 0x59b30c) and, when it is 0 or
   under (`blez` 0x59b310, third person), calls Up (0x548fc0, 0x59b368) as before; above 0 it calls Up only when the
   action test 0x57d220 answers no for each of three types. (a) **The types**: `Place claymore` (the word 0x409d18,
@@ -921,7 +1027,7 @@ a PEEK of `body+0x200` and `cam+0xd8`).
   `+0x470/+0x474` (S = `*(cam+0xb4)`) go 1.01 or 3.0 -> 1 and `+0x2c8` 0.99 or 0.333 -> 1 at the return, and STAY on
   frames 1-5 and 3 s later, while `+0x200` (3, 5) and `+0x204` (1.01, 3.0) keep the goggles' or the scope's values.
   Q234D (forced, goggles on): the zoom step 0x1f0490 still runs every frame (90/90) but eases from the camera's own
-  `S+0x470` (now 1.0) at the rate `DAT_00435608`, which is 0 once a zoom has settled (D4:L57750-57753), so it carries
+  `S+0x470` (now 1.0) at the rate `DAT_00435608`, which is 0 once a zoom has settled (the rate is zeroed on arrival at D4:L57754 and D4:L57761; corrected W5 B9 2026-11-28, was cited D4:L57750-57753), so it carries
   1.0 (`DAT_004074b8` 1.01 -> 1.0 from the first resumed frame) while the target `DAT_004074c0` stays 1.01; d-pad
   presses after the call change nothing (`+0x200` unchanged; the same presses step the zoom after a state load). A
   fresh state load ends it (all 1.0, `+0x200` 0xff00). Instruments named (the atlas's ready queue, R4P-234 / row 48,
@@ -984,7 +1090,7 @@ a PEEK of `body+0x200` and `cam+0xd8`).
 
 - **The kick starts only scoped, on the first round.** `FUN_005c5340` (479059-479549), the round's leaving: `if
   (body+0x200 > 4 && weapon) { if (kit+0x818 < 2) FUN_005b91c0(kit) /* the kick */ else FUN_005448a0(body, 1) /* drop
-  to first person */ }` (479398-479406). There is no other caller of `FUN_005b91c0`.
+  to first person */ }` (479398-479406). There is no other caller of `FUN_005b91c0`. *reading (reviewed at r0004, W5 B7 2026-11-28):* at r0004 the kick starts only at view state > 4 on a pull's first round (`FUN_005cc9d0`, the sole caller of `FUN_005bf930`) and ticks only at state >= 4 (`FUN_00556050` -> `FUN_005bf9f0`).
 - **It ticks only scoped:** `FUN_00550ef0` calls `FUN_005b9280` only when `FUN_005b9990 || FUN_005b90f0` -- state > 4 or
   == 4 (418390-418393). So in third person and in the plain first-person view **the camera never kicks**; the recoil there is
   §4's climbing reticle. **The WEAPON workstream's `rifleKick.ts` kicks on every round in every view -- it wants this
@@ -1004,7 +1110,7 @@ a PEEK of `body+0x200` and `cam+0xd8`).
   (D:L477797-477805) and the bend (D:L477806-477807; R4P-256's, research 442 -- the first scoped round adds none, the
   same gate's other half). The clamp's camera scale is still the scope's: the only stores to `cam+0x474` in r0004 are
   five camera functions (0x295010, 0x2967f0, 0x296c70, 0x297a80, 0x29c7f0 -- the zoom setter, its store at 0x29c810, D4:L150578-150592; the second read's correction of
-  0x29c650), and 0x5492c0's two camera calls (0x292930,
+  0x29c650; reading (reviewed at r0004, W5 B5 2026-11-28): in Fire 0x5cc9d0 the scoped second round drops the view to 1 through 0x5492c0, storing `+0x200` at once (0x5492f0), before Recoil 0x5ca830 (called at 0x5cdbc0) re-reads `+0x200`; the clamps are scaled by `cam+0x474` / `+0x470`, which the drop does not write, and each of the five writers of `+0x474` also writes `+0x470`), and 0x5492c0's two camera calls (0x292930,
   0x2928e0) write `+0x480` / `+0x484` only (`SCOPED_SECOND_ROUND_CAP_SCALE_READING`). On the M4A1 SD a scoped pull at 3x
   ends its second round at size 8, offset y -12; after a prior -45 knock, -57 (cap 135 at a depth ratio of 1; 54 at the note's 0.40). *Struck (the fresh review's F3,
   2026-11-24):* "a shotgun's scoped first shell ... its pellets after the first drop and then bloom" -- the pull's count
@@ -1142,6 +1248,11 @@ a PEEK of `body+0x200` and `cam+0xd8`).
 
 | what | value | why |
 |---|---|---|
+| the frame `m_aim_dir` is held in (`AIM_DIR_FRAME_READING`, `aimSettle.ts`; LATER 1485 (1a), its review's F2) | 'body': the body's model frame, turned by the yaw where it is read | reading, pending review: RAISE-POSE v2's chain composed child-to-root equals the next row's `+0x1440` (sha256 3520b6fe...110d), the repository's PartInSpace reading (r0001 `FUN_002869d0`, model space), the still rows' near-zero yaw; 'world' differs only while the body turns between the posing update and the reading one; settled by a fast-turn capture row (RIFLE-RANGE-F's F1 trials) scored in both frames (section 20) |
+| which frame's camera point `m_aim_goal` sees (`AIM_GOAL_POINT_FRAME_READING`, `aimSettle.ts`; LATER 1485 (1a), the goal half) | 'this': the point the camera placed this frame | reading, pending review: UpdateAimDir (r0004 `FUN_005e6690`) reads +0x1464 as SetAimPointW (`FUN_005e6cb0`, from CAppCamera::Tick `FUN_0029ae80` D4:L149914 through CheckDIShoot `FUN_005b0370`) last left it; the order of the camera's tick and the body's PreTick in a frame is not read; settled by the capture cell L1485-AIMGOAL-FRAME (queued), +0x1464 and +0x144c per frame through a fast turn scored against both (section 20) |
+| the aim goal's origin height where the port poses no aimpoint (`AIMPOINT_NODE_HEIGHT_PLACEHOLDER`, `aimSettle.ts`; LATER 1485 (1a)) | the last posed `aimpoint` height, else the stance's `THROW_AIM_ORIGIN_LATCH_READING` | placeholder: the original's is +0x14a4, the aimpoint node's place over the actor (D4:L535896-535899), kept when its writer `0x5e7100` does not ask; with no node a named-node lookup (`FUN_005e7340`, names 0x660450 / 0x660460 unread), then the firepoint's height (D4:L535900-535917); `Play` poses the held firearm's model `aimpoint` while it is in the hand; settled by the lookup's names read and +0x14a4 logged per frame through a firearm put away and taken up (section 20) |
+| CalcGoalDir's tie-break on `m_aim_dir` (`AIM_GOAL_TIEBREAK_PLACEHOLDER`, `aimSettle.ts`; LATER 1485 (1a)) | not modelled: `coneHold` signs the yaw by the asked x alone | placeholder: r0004 `FUN_005b3d60` (r0001 `FUN_005ae040`) D4:L507010-507018 unwraps the yaw by 2 pi by the base +0x1440's x sign when the asked direction is near the back axis (dot with the word at 0x4220b0, unread, over 0.8); settled by 0x4220b0 read, `coneHold` given the base, a back-axis test with both signs (section 20) |
+| UpdateAimDir's prone restore (`AIM_GOAL_PRONE_RESTORE_PLACEHOLDER`, `aimSettle.ts`; LATER 1485 (1a)) | not modelled: the goal formed from the point handed every update | placeholder: D4:L535946-535997 (posture 2, or 3 with `FUN_00582e00` 2) may restore last frame's points +0x147c..+0x149c before the goal is formed; the same gap as `throwAimVector`'s; ALSO named here (the aim_goal review's F2): the port turns the asked direction by the yaw alone where the original applies the full inverse body rotation (+0x50..+0x5c, D4:L535930-535945), so a tilted (prone, sloped) body's goal differs; settled by the block ported with its own test and a prone capture of +0x1464 / +0x144c at rest with the camera swung (section 20) |
 | the aim-to-muzzle depth ratio in the knock clamp and the cone | was 1; replaced 2026-11-18 (LATER 1141) | `depthRatio` from the port's live geometry, reading, pending review (research 441); the capture's f at two poses not yet met (LATER 1159) |
 | steadiness (`body+0xeb0`) | the exertion, ported (§17) | the pitch stick from the mouse's pitch rate is a reading; its divisor `pitch_rate` x 1.72, no stick gain (LATER 351, 2026-10-25) |
 | the room's pitch throttle without the zoom (`CONE_PITCH_MAGNIFICATION_READING`, `net/shotCone.ts`) | was 1 | retired 2026-10-26 (LATER 476): the look's own divisor is `1 / zoom.lookScale()` (`FUN_005be660` D:L453807-453812, × 0.2 more in view state 4, D:L453813-453816) -- the page's throttle inverts it (`look.ts` `pitchStickInView`) and the room's cone the command's (`AimMover.lookScale` from `lookGate.ts` `lookScaleOf`); was: the page at the zoom on screen and the room at 1 (binoculars at RECRUIT: the page 0.78 at the settled x9.0 on screen, the room 0.087, for the original's 0.65) |
@@ -1150,9 +1261,9 @@ a PEEK of `body+0x200` and `cam+0xd8`).
 | the room's raise (`ROOM_RAISE_TRUST_ADAPTATION`, `match/src/room.ts`; P13, the sweep's AR-3 = WK-4) | none: the page refuses | an adaptation, the room's trust (no original): `FUN_005c0ae0` refuses a bullet-class round below a full raise (D:L476420-476438; research 215 §8.3-8.5); the page holds it for the rifle (LATER 180) and the rocket launcher (LATER 192), the room only the launcher's take-up and the firearm's way back (`heldReadyAt`, `firearmReadyAt`), so a forged page fires 2 game frames early from a lowered rifle or launcher; honest play untouched. The room's own raise is LATER 641 |
 | the look gate's kick term (`net/lookGate.ts` `lookAllowance`, `kickingView`; P13, the sweep's AR-5) | `LookContext.kickRate` on a command with `Button.Scope` or `Button.Binoculars` only | reading, pending review: the kick starts and ticks only in the 9x view or a scope (§8; `kickStarts` / `kickTicks`), so the gate's pitch allowance takes its rate there alone, on the command's own view (an unscoping command's kick laid a frame late rides in the bank, `LOOK_SLACK_TICKS_PLACEHOLDER`; `lookGate.test.ts` 'leaving the scope mid-kick'). Was: on every command -- a forged unscoped page had 0.5 rad/s of pitch over the fastest stick and the return. `OPEN_LOOK_CONTEXT` holds no pitch in any view |
 | the airborne term | was `(vx² + vz²) / 65` of the mover's velocity while `airborne`; replaced 2026-11-24 (AS-34 L78, §3 item 3) | `\|carried\|² / 65`, all three components of r0004 body `+0x1354..+0x135c` (r0001 `+0x1350..+0x1358`), bit 5 as airborne; reading, pending review, the running jump capture-scored (IQ-158, B13-BLOOM-PC2) |
-| the camera scale of a scoped pull's second round (`SCOPED_SECOND_ROUND_CAP_SCALE_READING`, `accuracy.ts`; AS-34 L77) | the running magnification at the round (`Zoom.magnification()`) | reading, pending review: the drop 0x5492c0 writes no `cam+0x474` (its camera calls 0x292930 / 0x2928e0 write `+0x480` / `+0x484`; not chased below its direct callees), the five r0004 writers 0x295010, 0x2967f0, 0x296c70, 0x297a80, 0x29c7f0 (the zoom setter; corrected from 0x29c650 by the second read) take the running magnification (§8). Settled by Q-256 step (3) |
+| the camera scale of a scoped pull's second round (`SCOPED_SECOND_ROUND_CAP_SCALE_READING`, `accuracy.ts`; AS-34 L77) | the running magnification at the round (`Zoom.magnification()`) | reading (reviewed at r0004, W5 B5 2026-11-28): the drop 0x5492c0 writes no `cam+0x474` (its camera calls 0x292930 / 0x2928e0 write `+0x480` / `+0x484`; not chased below its direct callees), the five r0004 writers 0x295010, 0x2967f0, 0x296c70, 0x297a80, 0x29c7f0 (the zoom setter; corrected from 0x29c650 by the second read) take the running magnification (§8). Settled by Q-256 step (3) |
 | a walk-off fall's carried y (`CARRIED_FALL_Y_READING`, `accuracy.ts`; AS-34 L78) | 0 | reading, pending review: a fall copies body `+0x3c` into r0004 `+0x1358`; whether it is non-zero at a fall's start is not settled statically (§3 item 3). Settled by the r0004 trace of `+0x1354..+0x135c` and `+0x105e` through a walk-off fall |
-| the body's velocity in the air (`AIR_BODY_VELOCITY_READING`, `accuracy.ts`; AS-34 L78) | zero in action 8's flight (the jump IQ-158 / IQ-194 measured); the dive's start zeroes it at launch; the mover's own on any other flight | reading, pending review: r0004 0x5838a0 (the dive's start, `dive_to_prone`) zeroes `+0x2c..+0x34` at 0x583a08-0x583a10; for action 8, IQ-158's clean reads saw 0 on every airborne frame and IQ-194 (frame-locked, paused reads; unscored) confirms 0 through the flight, the vertical speed in `+0x1340` (§3, the OPEN point); the carried y: the launch copies body `+0x3c` (D4:L481404), 0 from flat ground in the captures; a non-zero launch is not covered (§3). A departure on the other flights (the fresh review's F5): in the fall override (four conditions: actions 8, 9, `FUN_0058d660` or `dive_to_prone`, D:L440897) the original's is (0, minus the fall speed `+0x1340`, 0) (r0004 0x552a98-0x552af8; r0001 D:L416500-416513), the port's the mover's (vx, vy, vz); the fix is queued, not built |
+| the body's velocity in the air (`AIR_BODY_VELOCITY_READING`, `accuracy.ts`; AS-34 L78) | zero in action 8's flight (the jump IQ-158 / IQ-194 measured); the dive's start zeroes it at launch; the mover's own on any other flight | reading, pending review (cites re-read at r0004, W5 B5 2026-11-28; see §3's correction): r0004 0x5838a0 (the dive's start, `dive_to_prone`) zeroes `+0x2c..+0x34` at 0x583a08-0x583a10; for action 8, IQ-158's clean reads saw 0 on every airborne frame and IQ-194 (frame-locked, paused reads; unscored) confirms 0 through the flight, the vertical speed in `+0x1340` (§3, the OPEN point); the carried y: the launch copies body `+0x3c` (D4:L481404), 0 from flat ground in the captures; a non-zero launch is not covered (§3). A departure on the other flights (the fresh review's F5): in the fall override (four conditions: actions 8, 9, `FUN_0058d660` or `dive_to_prone`, D:L440897) the original's is (0, minus the fall speed `+0x1340`, 0) (r0004 0x552a98-0x552af8; r0001 D:L416500-416513), the port's the mover's (vx, vy, vz); the fix is queued, not built |
 | the standing jump's body vertical (`STANDING_JUMP_RISE_READING`, `accuracy.ts`; AS-34) | the `seal_jump` root's y velocity at the action's phase, in the bloom's velocity y | reading, pending review: ATLAS (relayed) D4:L455067-455073 / D4:L454198-454206, `+0x30` saved and restored around the kit's tick; IQ-158 B13-BLOOM-PC2 (capture-scored) peak 29.61 u/s, size 5.89 px; the port's game-frame sizes match from 2.404 through the apex within 0.01 px, its descent half a frame short (peak within 0.5 px; `standingJumpBloom.test.ts`). Not read: that `+0x30` is the root's rate unlagged. A departure: the restore (r0004 0x54e660-0x54e694) covers every non-looped top action, the port feeds the standing jump's root alone. The room's cone is fed it (`AimMover.rise`, the bloom only; its frame's velocity stays the mover's). Settled by ATLAS's T1 trace |
 | `STANDING_JUMP_VELOCITY_PLACEHOLDER` | was: the page's standing jump wrote no vertical, its size 1.00 | replaced 2026-11-24 by `STANDING_JUMP_RISE_READING` (AS-34) |
 | the weapon swap's bloom and pull count (AS-34 L6) | carried across the swap | note only: already matches (closed by 8663073033; `SWAP_KNOCK_READING`, research 321); r0004's swap 0x5cc160 (r0001 `FUN_005c4b10`) stores none of `kit+0x20`, `+0x24`, `+0x818`, `+0x84c`; no change in AS-34, the scored capture still owed |
@@ -1169,14 +1280,14 @@ a PEEK of `body+0x200` and `cam+0xd8`).
 | the prone body's top (`PRONE_HEIGHT_READING`, `stature.ts`) | 3 | resolved 2026-10-05 (web sprint 28, PF-21): the original has no prone height; `PRONE_HEIGHT` is the prone size class's 6.0 (`FUN_0054aa30` D:L415119-415122), the old name an alias for the held `main.ts` (research 180 §1.4, research 217 §4) |
 | the kick's stick follow (`STICK_FOLLOW_PLACEHOLDER`, `rifleKick.ts`) | 0, now `STICK_FOLLOW` 0.04 x the push a game frame | while the kick falls the game raises the rest by the pad's pitch push (`ctrl+0x138` x `DAT_003df198` x `DAT_00650980` 0.04, `FUN_005b9280` D:L472095-472117), capped at the falling pitch; resolved 2026-10-04 (PF-06): `DAT_00650980` = 0x3d23d70a, `DAT_003df198` = 1.0 in `.data`, once a call so once a game frame of 525/15734 s (research 181 §2.9), `ctrl+0x138` the pad's pitch axis in [-1, 1] that also drives the look's pitch (`FUN_002c6280` -> `FUN_002c65b0`, research 202 §2.5); the page reads it from the look law's ramped push (`LookLaw.pitchAxis`: the pad's stick, the arrow keys standing for it), the raw mouse gives 0; owed, minor: a dump with the right stick held up and one down for the axis's sign on the console (research 202 §2.5); retired |
 | the zoom under a throw's clip (`ZOOM_THROW_CLIP_REFUSED_READING`, `zoom.ts`; R4P-111) | every step refused while a throw or toss type is the top action | reading, pending review: r0004 the zoom block 0x59b278 -> the gate 0x5aeac0 -> the list 0x5ad9f0 at 0x5aeb8c, eleven types (`ZOOM_GATE_THROW_TYPES`); r0001 `FUN_00594cf0` D:L453313 -> `FUN_005a8da0` D:L463214-463227, nine (§7.2); the type on top is the hand's; the sidearm-drawn standing throw puts the rifle's `Throw grenade` (49) on top and is refused (ZOOMF1-PC2, r0004, 4 of 4, unscored; ZOOMF1B-PC2; the port plays the rifle's clip there, the pistol type only for the peek tosses, LATER 1442); the capture WFEEL-C7-PC2 (unscored) agrees on all 44 Ups it ran inside a clip and all 20 controls after one |
-| the view at a round's end (`ROUND_END_CAMERA_FOV_READING`, `zoom.ts`; R4P-234b) | 1.0 from the round end's call to the next set-up, the zoom state kept, the zoom's steps refused | reading, held by forced captures of r0004 (Q234B, Q234C 4/4, Q234D), pending review: `_OnMissionComplete` 0x2ac270's `FUN_0029c7f0(1.0, cam)` (D4:L159788); the step 0x1f0490 carries 1.0 at the settled rate 0 (`DAT_00435608`, D4:L57750-57753), a run not settled eases on from 1.0 (the rate not written; unmeasured); presses refused (§7.3); the call's moment research 397 §3-§4 (proven, a joiner's clock-ended round). Owed: the game's own next-round path ending it (the captures ended it by a state load) and a person's play of a real mission end. Settles patches-contrib's `ROUND_END_CAMERA_FOV_PLACEHOLDER` (R4P-234, research 456 on its branch, not on this base) |
-| the zoom's Up under a placing (`ZOOM_UP_PLACING_REFUSED_READING`, `zoom.ts`; LATER 1427) | Up refused above third person while a placing type is the body action | reading, pending review: r0004 0x59b30c-0x59b360 (the view byte signed, above 0; 0x57d220 on `+0x534` over `Place claymore`, 0x3d `Put on ground`, 0x3e `Put on wall`, the pistol types through their back-links 0x5e95b0), Down free; r0001 none (D:L453322-453324); `GrenadeCore.placingClipActive` and the bomb's own plant and manual drop (`BombPage.ownPlacingClip`), `stepZoom` (§7.2); not captured |
+| the view at a round's end (`ROUND_END_CAMERA_FOV_READING`, `zoom.ts`; R4P-234b) | 1.0 from the round end's call to the next set-up, the zoom state kept, the zoom's steps refused | reading (reviewed at r0004, W5 B9 2026-11-28; `_OnMissionComplete` writes zoom 1.0 at D4:L159788, r0001 D:L151250 too, and clears `+0xe4` at D4:L159789, leaving the body's zoom state; the zoom step 0x1f0490 zeroes its rate only on arrival; "steps refused" rests on the forced capture Q234D alone), held by forced captures of r0004 (Q234B, Q234C 4/4, Q234D): `_OnMissionComplete` 0x2ac270's `FUN_0029c7f0(1.0, cam)` (D4:L159788); the step 0x1f0490 carries 1.0 at the settled rate 0 (`DAT_00435608`, zeroed at D4:L57754 and D4:L57761; corrected W5 B9 2026-11-28), a run not settled eases on from 1.0 (the rate not written; unmeasured); presses refused (§7.3); the call's moment research 397 §3-§4 (proven, a joiner's clock-ended round). Owed: the game's own next-round path ending it (the captures ended it by a state load) and a person's play of a real mission end. Settles patches-contrib's `ROUND_END_CAMERA_FOV_PLACEHOLDER` (R4P-234, research 456 on its branch, not on this base) |
+| the zoom's Up under a placing (`ZOOM_UP_PLACING_REFUSED_READING`, `zoom.ts`; LATER 1427) | Up refused above third person while a placing type is the body action | reading, pending review: r0004 0x59b30c-0x59b360 (the view byte signed, above 0; 0x57d220 on `+0x534` over `Place claymore`, 0x3d `Put on ground`, 0x3e `Put on wall`, the pistol types through their back-links 0x5e95b0), Down free; r0001 none (D:L453322-453324); `GrenadeCore.placingClipActive` and the bomb's own plant and manual drop (`BombPage.ownPlacingClip`), `stepZoom` (§7.2); the atlas G3-control-zanim read (W13 G3-2b, a fresh non-author read, reading pending review) agrees: r0004 D4:L494235-494266 (not re-read here) refuses the step in above state 0 under 0x3d, 0x3e and `DAT_00409d18` (`Place claymore`), r0001 D:L453313-453330 none -- already built, no change; not captured |
 | night maps (state 3) | ported | `main.ts` reads the map's `NightMission` (§14, `FUN_00318da0` 217135) into `Zoom.setNight`; `test/zoom.test.ts` 'night maps: third person zooms into the night vision' |
 | the reticle colour | rest | no targets in the viewer |
 | the accuracy pip | drawn | `fire.ts` `blockedMuzzle` (`FUN_005aa6e0`, the 0.008 tolerance each axis at D:L464356-464370, none without a kept aim D:L464339-464341; was: "at 464340-464350") -> `main.ts` -> `reticle.ts` `stepPip` (`FUN_00215250`); its two rays take the original's admission since AD-2 (§19) |
 | the reload's blend (`RELOAD_BLEND_PLACEHOLDER`, `weaponPose.ts`) | 0.2 s | the reload clips have no `BlendTime` in `motion.rdr`; the game's cross-fade into a motion without one is `FUN_00287620`'s 0.4 (`BLEND_TIME_DEFAULT`, `locomotion.ts`), but whether the reload overlay takes that path is not traced. **Resolved 2026-10-03 (research 150 §3):** a still reload is a main-channel play, in over its `BlendTime` default 0.4 and out over the next play's from its last key; the moving overlay is the second channel, laid at 1.0 with the body's 0.4 s cross-fade at its start and end (`OVERLAY_BLEND`) |
 | the reload's length without its clip (`RELOAD_SECONDS_PLACEHOLDER`, `reloadClip.ts`) | 2 s | a fallback only (a source or a server without `MOTION_P.ZAR`): the reload lasts its clip's `playback` -- `seal_reload` 1.6, `seal_crouch_reload` 1.9, `seal_prone_reload` 1.7, `seal_mv_reload` 1.2 (§18); the page and the room read one table (`reloadClip.ts`, launch fix MJ-1). Web sprint 4 M4 (research 94 §C1.2): re-derived from the record where it has `ReloadTime` (still: the clip lasts it, clip or none) and the class's clip family; the lock is `ReloadDelay` + that; the 2 s stays only for a clipless source and a record without `ReloadTime` |
-| the swap's hand-off phases (`HAND_OFF_READING`, `kit.ts`) | stand 0.72, crouch 0.82, prone 0.62, moving 0.79 | a reading of the code's own constants: the phase at which the callbacks (`FUN_005a7730` / `FUN_005a75d0`) move the pistol to the hand -- the swap actions' trigger `FUN_00588bc0` sets (D:L446304-446398, research 181 §2.7) and the overlay's `+0x1f4` = 0.79 `FUN_0057a010` sets for kinds 6 and 5 (D:L438603-438624, research 211 §1); pending review, the name keeps its suffix |
+| the swap's hand-off phases (`HAND_OFF_READING`, `kit.ts`) | stand 0.72, crouch 0.82, prone 0.62, moving 0.79 | a reading of the code's own constants (**reading (reviewed at r0004, W5 B5 2026-11-28)**: the four phases are CODE constants at r0004, `FUN_0058e160` D4:L486958-487046 and `FUN_0057f260` D4:L479141-479162, not disc values; the clips carry only a `pack_rustle` callback, and their frames / playback (32/1.32, 23/1, 38/1.8, overlay 21/1.32) match `mover.ts`): the phase at which the callbacks (`FUN_005a7730` / `FUN_005a75d0`) move the pistol to the hand -- the swap actions' trigger `FUN_00588bc0` sets (D:L446304-446398, research 181 §2.7) and the overlay's `+0x1f4` = 0.79 `FUN_0057a010` sets for kinds 6 and 5 (D:L438603-438624, research 211 §1); pending review, the name keeps its suffix |
 | the weapon's ease between mounts (`MOUNT_BLEND_READING`, `heldItem.ts`; retired 2026-10-04) | none: the weapon goes onto its new mount at once (0.4 s, `BLEND_TIME_DEFAULT`, until 2026-10-04) | retired by the owner's ruling, 2026-10-04, in the controller's seat ("is the ease the animation? yeah try swapping that now"; C3-MOUNT), over the 2026-09-29 ease (the owner's playtest; review 3, E1): the game re-parents the weapon's node at once (`FUN_005a7260`, `FUN_005a70f0`; `FUN_005a7730` / `FUN_005a75d0`, D:L462350-462416) and the swap clip has no `BlendTime`, so the only smoothing is the body's pose cross-fade, `FUN_00287620`'s default 0.4 (research 181 §3.5, research 202 §3.11); `MountEase` is now `HeldMounts`, which draws each weapon on its mount's matrix as it is -- the swap clip's first key, its muzzle 3-4 units off the idle's, drawn as the game draws it |
 | the aim weight without the raise (`AIM_WEIGHT_PLACEHOLDER`, `animator.ts`) | 1 | the rifle taken as up when a mover gives no `aimWeight`; unreached in play (the page and the remote bodies always give one, `FUN_00286b80(actor+0x1160)`) |
 | the binoculars' way down (`BINOCULAR_LOWER_READING`, `binocularPose.ts`) | the raise played backwards, then a 0.4 s fade | a reading: READERC's anim set names only `Stand / Crouch / Prone -> Binocular` (and the pistol's), reCOM's enum has no lowering type, and the call that plays the clip on a body was not found in the decomp (§7); a swap clip's reversed play (`ActionReversed`) is the nearest the game has |
@@ -1186,7 +1297,8 @@ a PEEK of `body+0x200` and `cam+0xd8`).
 | the page's mirror of the room's gate (`ROOM_GATE_MIRROR_ADAPTATION`, `fire.ts`; LATER 587's second fold) | online, no round the room's gate refuses at its named command | an adaptation, no original; replaces the first fold's `PRESS_TICK_FLOOR_ADAPTATION`; §6. The page and the room can drift after a refusal only the room makes (cone, muzzle or early through `refuseRound`, nofire): the room is the more lenient side on every path found, so no honest round is wrongly refused, but that is unproven and has no test |
 | the fire mode a weapon comes up in (`DEFAULT_FIRE_MODE_FULL_AUTO_ADAPTATION`, `accuracy.ts` `defaultFireMode`, `fullAutoDefault`; OT.R100, the owner, 2026-11-03) | automatic for every weapon whose modes include 3, at spawn, the page's mount and a pickup | a browser adaptation on the owner's ruling, no original: the original's spawn default is burst where enabled, else the first mode (`originalSpawnFireMode`, `FUN_005c0250` D:L476181-476192, §6), and a pickup's the highest mode in the hand, the first at a swap (`pickupFireMode`, research 323 R323.11). It moves the spawn default of 20 weapons: off burst, the 15 with single, burst and automatic (M4A1, M4A1 SD, M4A1-M203, 552, 552SD, AK-47, AKS-74, AK-105, KBP OTs-14 Groza, HK5, HK5SD, F90, 9mm Sub, MP5K, F2000); off single, the 5 with single and automatic (Model 18, M14, JACKHAMMER, SA-80 A2, Steyr Aug); the automatic-only M60E3, M63A and .PKM already come up on it (`weapons.parity.test.ts`). The player's in-game L3 switch (`FUN_005c4600`) overrides it, kept per slot across respawns while the weapon is unchanged (`matchFirearm.ts` `spawnKit`) |
 | the fire mode a weapon PICKED UP comes up in (`PICKUP_FASTEST_FIRE_MODE_ADAPTATION`, `accuracy.ts` `fastestFireMode`, applied in `takeKit.ts`; OT.R100 as extended by the owner 2026-11-22) | the weapon's fastest firearm mode -- automatic 3, else burst 2, else single 1 -- in the hand or not | a browser adaptation on the owner's ruling ("an intentional divergence and qol fix"), no original: the original's pickup mode is `pickupFireMode` (the highest in the hand, the first at a swap; research 323 R323.11), so an M16A2 / M16A2-M203 taken with the other firearm out or an item up came up on single; now burst (a player's report, Discord, 2026-11-21). The spawn default already lands on every pinned weapon's fastest mode (`weapons.parity.test.ts`); the player's L3 switch overrides |
-| the reload press's game frame (`RELOAD_PRESS_FRAME_READING`, `fire.ts`; LATER 330) | `'next'`: the press's own frame keeps its fire tick, the delay's first run-down the next game frame's | reading, pending review: R arms `+0x820` in `FUN_00594cf0` (D:L453460-453463), whose caller is not read; `FUN_005506a0` runs a virtual update (vtable `+0x3c`, D:L417905) before the kit's frame (D:L417907), so `'same'` (the timer run down in the press's frame, the reload a game frame sooner) is not ruled out. Settled by resolving that slot or by a capture of a press and its reload's first frame |
+| a body between the third-person camera and the shooter (`AIM_BEHIND_SHOOTER_OWNER`, `fireCore.ts` `Fire.behindShooter`; MISSION OT.R212 (15), the owner, 2026-12-07) | not the aim point: the eye's body query starts where the eye's ray is abreast of the shooter's own axis, so a body short of it is passed; a body ahead of the axis, first person and the scope as before | the owner's departure from the original, not a reading (his choice, verbatim: "Take #1035 as my divergence"): the original's eye keeps the nearest body from the camera (r0001 `FUN_005aa6e0`, §19), and whether its round then leaves toward a body at the camera is unread and uncaptured (§19a); a body in front, which the original aims at and hits (captured, AIM-CORNER-r0004-B; §19a), is unchanged |
+| the reload press's game frame (`RELOAD_PRESS_FRAME_READING`, `fire.ts`; LATER 330) | `'next'`: the page's first kit step after the press, which is the original's press frame | LATER 1743 (2026-11-28; a fresh Fable's review, reading, no capture): r0004 runs the delay's FIRST run-down in the frame that first reads R, with no fire tick (`CSealCtrl::PreTick` arms `+0x820`, `FUN_005ca780` D4:L494403-494406; `CZKit::Tick` runs it down, D4:L518305-518325); the page reads R between kit steps, so `'next'` -- its first step after the press -- IS that frame: run-downs 1 / 15 / 30 at 0.01 / 0.5 / 1.0 s, as r0004's. `'next'` is not a frame later than the original; `'same'` would be a frame SHORT. Pinned by viewer `reloadPressFrame.test.ts`. Was: reading, pending review: R arms `+0x820` in `FUN_00594cf0` (D:L453460-453463), whose caller is not read; `FUN_005506a0` runs a virtual update (vtable `+0x3c`, D:L417905) before the kit's frame (D:L417907), so `'same'` (the timer run down in the press's frame, the reload a game frame sooner) is not ruled out. Settled by resolving that slot or by a capture of a press and its reload's first frame |
 | the RPG's after-shot clip (`RPG_AFTER_SHOT_CLIP_READING`; LATER 1365) | not modelled: the RPG waits its 138 game frames (`net/fireGate.ts` `rocketWaitFrames`), a floor until this is read | note only: the lock's expiry calls the after-shot routine 0x5ca4d0 (r0001 `FUN_005c3000`), unread at r0004, and the clip it begins; if that clip holds the fire past the wait's 108 run-downs it binds instead (§6, items 6 and 10). Settled by a read of 0x5ca4d0 and its clip's length, or the capture of §6 item 9 |
 | whether the RPG's lock holds a firearm taken up inside it (`ROCKET_LOCK_FIREARM_READING`; LATER 1365) | the port hands the firearm the rocket's remaining wait at the lower (`matchThrow.ts`, `holdWait`), the lock's frames in it | note only: `kit+0x820` is the kit's one timer, not the slot's [inference], so a firearm taken up during the RPG's 1 s would wait it out too; unread. Settled by a read of the swap path against `+0x820`, or a capture of a rifle taken up inside the lock |
 | the rockets 187-189 (`ROCKET_ROUNDS_187_189_READING`; LATER 1365) | the port's rockets are the LAW HEAT (185) and the RPG (186) alone | note only: nobody has read those records; whether any carries `ReloadAfterShot`, or is 0xba's kind, is unknown. Settled by `readWeapon` over them |
@@ -1247,11 +1359,28 @@ and still meets an `m_cameratype` 2 one (bit 19 alone) and the rest; `HandleInte
 original's passes -- the camera-only frames 0.5-1 u in front of Frostfire's three breakable panes, so a round down the
 pane's line stops short and never breaks it (LATER 413, issue #505). The type-2 branch also records only a polygon
 with surface-word bit 1 set (`m_ditype` bit 1, D:L175350-175352; LATER 413's review, 2026-10-24), as the aim's queries
-require it (AD-2's table): ported (`roundAdmits` takes both). Not read: the function's front-only mode (`DAT_003df270`
-0x20 / 0x30, D:L175276-175281) -- whether a round's segment runs under it.
+require it (AD-2's table): ported (`roundAdmits` takes both). *reading (reviewed at r0004, W5 B7 2026-11-28):* the round's segment queues as type 2 through r0004's twin of `FUN_0031dd90`; the batch's polygon filter at class 0 passes bit-18 faces and keeps only side-bit (bit 1) faces; `roundAdmits` builds exactly that. Not read: the function's front-only mode (`DAT_003df270`
+0x20 / 0x30, D:L175276-175281) -- whether a round's segment runs under it. *Read and built 2026-11-27 (LATER 1636 leg C,
+`BULLET_LINE_ONE_SIDED_READING`; reading, pending review):* it does -- mode 0x20 for every collider whose `+0x80` bit 1
+is clear, which is every map node (research 386 §8) -- so a round meets a face from its front only (`roundPath`, the
+hull's one-sided test). Measured on clutter polygons by AK-CLUTTER-r0004 (r0004, MP5, the AK-47): launched behind a palm
+or banana trunk polygon the round never listed it (9 rounds), launched in front it always stopped on it (12). Two
+consequences the walk below now has: a closed penetrable solid charges its `PENETRATION` once, at its entry face (its
+exit face is met from behind), and a lone face -- a stair tread met from below, a single fence panel, a water surface
+from beneath, r0004's face-down MP72 patch quad from above (the controller's ruling (a): patch nodes too) -- is passed
+unmarked from behind. A census of the 22 maps (a dev-disc probe, held by no test; seat-kill's, 2026-11-27): no breakable
+pane has a face only to one side (Frostfire's is held by `roomPenetration` PF-24; Blizzard's and Fish Hook's by their
+pane tests). The round's start lines (`startLine.ts`) and the page's other round casts take the same side. Measured on
+the hull's own nodes by AK-HULL-r0004 (r0004; hub D:/s2u-records/AK-HULL-r0004/x/capture/RECORD.md, zip sha256 029e894ff21283aebb345cc52dcf8665621bab96ea67360983b6fe61f7c44f66; 'measured; capture worker not blind to readings; verdicts recounted blind', the recount RECORD.review.md PASS WITH FINDINGS; not capture-scored): 35 rounds, 69 listed hits, every one a face met against its normal; the exit face
+never listed or charged; a penetrable barrel charges once at its entry (reach 7999.99951 of 10000) and is passed unmarked
+crossed only from behind (H2); the controller ruled leg C's gate met on it (2026-11-27). Its one exception, RESULT 7
+(trials H2f-1, H2f-3; MP64): four rounds met the FRONT of the lean_to's material-0 polygon 0x006b5288 (MP64's record 0,
+'UNKNOWN', penetration 0) and neither listed it nor stopped there, while the game's own pip ray lists it; the port's round
+stops on it (15.498 u). The original's round skips some front faces, cause unread (`BULLET_FRONT_FACE_SKIP_READING`
+'none', LATER 1641; candidates: the material-0 / word difference, the node's flags, its broad phase).
 
 **LATER 416 (2026-10-26; reading, pending review): a blast's rays take the round's class.** Source inspection; no game run.
-The blast's two rays queue through the same `FUN_0031dd90` (type 2) and so run in the same batch at `DAT_0044d758` 0 (the flag's setters raise it only around the immediate `FUN_0031e1d0` queries and the camera's span -- D:L176021, D:L143370/143373 under `DAT_004161c0` with resets at D:L143656/143678, D:L441228-441284, D:L453962-453971, D:L464117-464125; the batch, `FUN_0031de30`, is argued to run outside those windows, not traced; the front-only mode gap above holds for it too):
+The blast's two rays queue through the same `FUN_0031dd90` (type 2) and so run in the same batch at `DAT_0044d758` 0 (the flag's setters raise it only around the immediate queries and the camera's span -- D:L176021, D:L143370/143373 under `DAT_004161c0` with resets at D:L143656/143678, D:L441228-441284, D:L453962-453971, D:L464117-464125 / D4:L505180-505188 -- the last window wraps `FUN_0031e160` (GetIntersects), not `FUN_0031e1d0`, corrected W5 B7 2026-11-28; the batch, `FUN_0031de30`, is argued to run outside those windows, not traced; the front-only mode gap above holds for it too; *reading (reviewed at r0004, W5 B7 2026-11-28):* both blast rays queue through the type-2 batch (`FUN_0033b3a0`), and the query-class flag is raised only around immediate queries and the camera's span, so they take the round's class):
 the line to a body's head (`FUN_005ac070` D:L464853) and a destructible's reach line (`FUN_003c80e0` via
 `FUN_003c7ee0` D:L319056). Both therefore pass the camera-only faces and record only side-bit faces, as the round does; a bit-19-alone face (`m_cameratype` 2) is kept.
 Ported: `blastSeen` (`net/blast.ts`, the room's head and charge lines) and `blastLine` (`sceneHealth.ts`, the reach
@@ -1347,6 +1476,18 @@ every map).
   (coverage 0.004-0.09 off against 0.044-0.36 on), the view brightened (flat areas ~107-127 on, ~21-26 off). Those
   three observations of the original are **proven**; the port has not been scored against them -- a port run under the
   same set-up and the same measures is owed -- so the port's grain is a **reading, pending review**.
+- **Switched off by the owner (R376, 2026-12-01; an intentional DEPARTURE from r0004).** The owner, in the
+  controller's seat, 2026-12-01T22:28:55Z, verbatim: "in the last patch or two we added a grainy filter to night vision
+  that made it substantially worse, let's disable that feature and return it visually to the way it worked before
+  roughly". His word displaces his round-2 "exclude" above (R4P.R11). The port ships `NVG_GRAIN_OWNER = 'off'`
+  (`viewer/src/reticle.ts`): under it `setBitmaps` builds none of the four quads and no grain texture, so nothing is
+  drawn and the refill never runs; night vision draws as it did before R4P-246 -- the goggles, the lens colours,
+  R4P-245's lens fold (research 89 s24) and LATER 1544's light tint are not the grain and do not read the switch. The
+  reading above and its code are KEPT as the switch's other value, `'r0004'` (`new Reticle({ nvgGrain: 'r0004' })`),
+  and its pins run under it (`nightGrain.test.ts`). LATER 1825 (scoring the grain against Q-246, and this section's
+  non-author re-read) stays open: "substantially worse" may be the original's own look or the port drawing it too
+  strongly, which only that scoring tells; a corrected grain comes back only on the owner's word. MISSION's departure
+  row: its OT.R number is the merge seat's.
 
 ## 15. The scope's sway, settled
 
@@ -1570,8 +1711,7 @@ Tests: `viewer/test/fire.test.ts` (his two cases, the open air, the stop, the ey
 `viewer/test/remoteAim.test.ts` (his file, re-targeted to the capsules).
 
 **Resolved** -- `AIM_RAY_READING` (*note only*; resolved by AD-1, 2026-10-15): the reach is ported in `fire.ts`
-(`aimReach`, `cameraAimCap`, `FireSource.aimCap`, passed by the page's one `Fire` source in `matchFirearm.ts`; reading,
-pending review): max(range, 600) capped at the camera's `+0xec`, which is the map record's MID (`CameraParams.mid`,
+(`aimReach`, `cameraAimCap`, `FireSource.aimCap`, passed by the page's one `Fire` source in `matchFirearm.ts`; reading (reviewed at r0004, W5 B1 2026-11-28): r0004 `FUN_005b0370` D4:L505159-505177, the `600.0f` being `lui 0x4416` at 0x5b0428 and 0x5b0450 in the served image): max(range, 600) capped at the camera's `+0xec`, which is the map record's MID (`CameraParams.mid`,
 0x2C) plus the view state's extension (D:L464097-464114; research 232 §8, which files the reading); the round's own
 flight stays `Maximum_Range` x 10 (§13). What would prove it: the original's endpoint trace (232 §8.5). The caller is `FUN_002998f0` (D:L142026-142029), not `FUN_00299ed0` as the
 table above has it (that one begins at D:L142127). Was: "**Not ported, and so named** -- `AIM_RAY_READING` (*note
@@ -1597,7 +1737,7 @@ record's `reloadTime` before the source's clip; ours is kept (§18, research 94 
 | each keeps the nearest kept hit by squared distance from its start, not the first met | `segmentHit` with the filter | D:L464162-464169; D:L470400-470407 |
 | the eye's query hands a hit it does not keep, on an action node (`FUN_001821d0` to the typeinfo 0x65c638, or `FUN_005aa470`), to the action record `+0x3e0`, never the aim; the muzzle's drops it | an ACTION volume is no aim and no block | D:L464171-464194; D:L464291-464314 |
 | the block: the muzzle's kept hit, when the eye's query kept none (`bVar3` 0), or when it is off the eye's kept point by more than 0.008 on any one axis (x, then y, then z) | `PIP_TOLERANCE`, componentwise, only against a kept aim | D:L464335-464370 |
-| the gates before it: no lock branch this frame, an item in hand whose `+0x7c` is not 0xbe, `FUN_005e0010` 1 or `+0xf74` 0x12, the raise `FUN_00286c90(+0x1160)` not 0 | not changed by AD-2: the page's `matchFirearm.ts` asks the pip only with the raise up, unscoped, a firearm in hand | D:L464315-464318; D:L464335-464337 |
+| the gates before it: no lock branch this frame, an item in hand whose `+0x7c` is not 0xbe, `FUN_005e0010` 1 or `+0xf74` 0x12, the raise `FUN_00286c90(+0x1160)` not 0 | not changed by AD-2: the page's `matchFirearm.ts` asks the pip only with the raise up, a firearm in hand. SCOPE-PIP (2026-11-30; reading, pending review; research 321 C5) asks it at every zoom, as `FUN_005aa6e0` has no zoom test; the binoculars' fade is the HUD's (`Reticle.setPip`, `FUN_00215250`'s `!IsUsingBinocs`). The cast's start is GetAP's `aimpoint` node where the page's is `firepoint`: research 321 C5's candidate difference, not built. Was: "... with the raise up, unscoped, a firearm in hand" | D:L464315-464318; D:L464335-464337 |
 
 **Ported** (`viewer/src/fire.ts`: `aimQueryAdmits`, `aimHitKept`, `Fire.eyeStops`, `blockedMuzzle`): the pip's eye ray is
 the shot's own (`eyeStops`: the eye's class and the hit rule), and the muzzle's ray `aimKeeps('muzzle')` (the muzzle's class,
@@ -1682,3 +1822,153 @@ point is `fireAim`'s and the reticle's (`aim()`) alike -- `playerCamera.ts` `vie
 target, which retired #427's `reticleFar` -- so LATER 308's `aim()` half is moot. A hit not kept on an action node or under one, strictly
 nearer than the opaque hit, is the record (`actionRayDetail`); research 230 §3.4 has the per-model first-hit rule the
 action ray takes. Tests: `viewer/test/gates.test.ts` ("a switch pick"), `actionPage.test.ts`.
+
+## 19a. A body between the third-person camera and the shooter (AIM_BEHIND_SHOOTER_OWNER; the owner's departure, MISSION OT.R212 (15), 2026-12-07)
+
+**The ruling.** The owner, 2026-12-07 (about 16:22Z, in the main controller's seat; R1120), his choice verbatim: "Take
+#1035 as my divergence". Pull request #1035 (`agent/aim-behind-gun`) is taken as HIS DEPARTURE from the original, not
+as a reading of it: an `*_OWNER` constant and its research row (§11), a box and a fresh review, then `agent/next`.
+`agent/aim-body-point` is NOT taken (it conflicts and is the opposite reading). What follows says what the port does,
+what the original is and is not shown to do, and at which level; nothing here says the original passes such a body.
+
+**What a public match of the port showed.** MP1, Demolition, round 7 of a recorded match of the port (2026-12-06): one
+SEAL's rifle round left his muzzle about 37 u backwards and struck a teammate standing behind him. Read off the
+recording (the room's own shot record and snapshots): the shooter faced -z (yaw 355.6); the teammate stood 27 u behind
+him, where the third-person camera sits (the camera placed with `cameraRig` `localCamera` at the shooter's feet, yaw and
+pitch: the teammate's chest 1.3 u from the camera's eye, 10 u off its centre line); the round's recorded segment runs
+from the muzzle 168 degrees off the shooter's facing and ends on the teammate's chest. The port's eye ray leaves the
+camera and keeps the nearest body (§19), and the port has no fire gate (§20), so the teammate at the camera was the
+port's aim point and its round left the muzzle toward him. The shot's eye is the game's camera pass, not the drawn
+camera H309 displaces (`walk.ts` `fireAim`, `placed`), so the owner's no-see-through change (H309, OBF.R1) is not what
+put the teammate under the reticle, and going back to the original's drawn camera would not change it.
+
+**What the original does, at each level.** Every `D:` citation here is r0001 (`socom2_game.elf.decomp.c`); the
+gameplay specification is r0004 (OT.R97), and each r0004 twin is named from the atlas (`tools/atlas/lookup.py`).
+- *The aim point (reading).* The eye's ray leaves the camera (§19: CAppCamera::Tick, r0001 `FUN_002998f0`
+  D:L142026-142029; r0004 twin `FUN_0029ae80`, unchanged in the atlas) and its nearest kept hit is the aim point, a
+  body's included (CheckDIShoot, r0001 `FUN_005aa6e0` D:L464164-464170, a body's `PERSON` 0.97 kept by
+  D:L464148-464156; r0004 twin `FUN_005b0370`, unchanged in the atlas). No rule in it keeps the aim point ahead of the
+  muzzle: it may lie behind it.
+- *The round (part read, part UNREAD).* HandleFireWeapon (r0001 `FUN_005be9a0`) gates the pull first, D:L475535-475543:
+  when the target-valid bit (`+0x105c` & 4) is clear, or the aim dot (`FUN_005dee90`, taken at D:L475533) is <= 0.9 with
+  the posture (`+0x174`) not 2 (prone), a player's round is DROPPED (the return at D:L475542; an AI or a mounted body is
+  not dropped and its round takes `+0x1440` instead, D:L475544-475547). This is §20's gate, not built in the port ((1b)
+  parked). Only past it, D:L475549-475559, does the round leave the muzzle toward the aim point (the muzzle-to-`+0x1458`
+  vector at D:L475550, normalised at D:L475553, then handed to `FUN_00306fd0` with the body's rotation `+0x50..+0x5c`
+  conjugated, D:L475555-475559). Whether that gate passes with the aim point on a body BEHIND the shooter is UNREAD, not
+  established: the goal is clamped into the stance's cone from that point, with a tie-break near the back axis still a
+  placeholder (§20, `AIM_GOAL_TIEBREAK_PLACEHOLDER`), and the weapon's posed direction against it may or may not pass
+  0.9. So whether the original sends a round back toward a teammate at its camera is not known. r0004's twin, `FUN_005c5550`
+  (D4:L516906-517388), is marked CHANGED in the atlas (+56 bytes, calls 46 -> 48; its r0004 label, pending review, puts
+  the change in the claymore's and the PMN's placing) and has not been read for this section (§20 cites its gate,
+  D4:L517236-517245, from an earlier read).
+- *The captures (the original running, r0004; unreviewed, none scored by the harness).* A body in FRONT of the shooter
+  is captured, as OT.R212 (15) records ("the original aims at and hits a teammate in FRONT: captured; unchanged"):
+  AIM-CORNER-r0004-B's close run (2026-12-05; online, MP6, read-only; D:/s2u-records/AIM-CORNER-r0004-B/, sha256
+  f579462ee351...): a second player standing 24.3 u straight ahead, the shooter's aim point `+0x1458` lay on him or on
+  the wall beyond, never behind the shooter, and a round hit him. LATER 2200 also names AIM-CORNER-r0004-C: standing
+  against a character in front, with the aim point on his chest the gate passed and the round went backward -- the
+  original's own, ahead of the shooter's axis. This departure changes neither case. A body BETWEEN the camera and the
+  shooter: no capture of the original; its aim point is the reading above and its round is unread.
+- *Open.* Whether the original's camera pass is pushed in by a body as by a wall (CAppCamera::ClipCameraChord, r0001
+  `FUN_0029bf70`, r0004 twin `FUN_0029d470` unchanged in the atlas; which bodies its segment test admits is not read
+  here). LATER 2200 records the camera deep dive's statement that it is (its U1; a reviewer's read owed). If it is, the
+  original's camera never stands inside a teammate there, and the case this departure covers may not arise in the
+  original at all.
+
+**The departure** (simulation track; the owner's, on his ruling above; merged only after its box and a fresh review):
+`fireCore.ts` `AIM_BEHIND_SHOOTER_OWNER`, `Fire.behindShooter`: the eye's body query (`bodyAim`, which the round,
+a launcher's loft and the accuracy pip all take) starts where the eye's ray is abreast of the shooter's own axis
+(`FireSource.startBody`'s feet, measured across the ground), so a body between the camera and the shooter is passed
+and the aim point is the next body or the hull's hit ahead. First person and the scope (the eye at or past the axis),
+a straight-up or straight-down look, and a source with no body are unchanged, and a body ahead of the axis -- one
+pressed against the shooter, short of the muzzle -- is aimed at as before. The room needs no change: its `at` check
+(`shotCone.ts` `atFits`, `aimPoint`) refuses only an aim point past the hull's first hit, and the hull holds no body.
+Tests: `viewer/test/fire.test.ts` ("a body between the third-person camera and the shooter is not the aim point"),
+red before the change and green after; the recorded shot's own numbers through `Fire` gave a round 168 degrees off the
+facing before and along it after (a scratch check, not a test).
+
+## 20. LATER 1485: the fire gate's aim dot, and the aim instrument (2026-11-29; reading, pending review)
+
+**The gate (r0004; not built in the port).** HandleFireWeapon (`FUN_005c5550`, r0001 `FUN_005be9a0`) steps the pull
+count and the fire timer first (D4:L517218-517219), then tests `dot(m_aim_dir, m_aim_goal)` (r0004 `FUN_005e6660`, r0001 `FUN_005dee90` D:L493652-493660;
+D4:L517236; D4:L535837-535843): when the target-valid bit (`+0x105c & 4`) is clear, or the dot is `<= 0.9f` with the
+posture not prone, and the controller's slot `+0x30` (IsAi: 0 for a player and a remote player, 1 for an AI) is false
+and the body is unmounted, it RETURNS -- no round, no magazine change, the pull spent (D4:L517238-517245). A dropped
+shot, never a hold (atlas-parity's read, reading.md sha256 5e316a33...; its r0004 drift check: unchanged). The main
+controller's ruling: the gate, when built ((1b)), runs on the PAGE only, the firing console; the room never refuses on
+the posed dot.
+
+**The instrument ((1a); no verdict).** `viewer/src/aimSettle.ts` forms `m_aim_dir` as AimWeapon does (r0004
+`FUN_005ae4b0`, r0001 `FUN_005a8790` D:L462951-462970; called from WeaponsTick -- r0001 `FUN_005dfc80` D:L494226-494228,
+after UpdateAimDir and before CZKit::PreTick, itself from the body's PreTick `FUN_00551ec0` D:L418611; r0004's D4:L536410
+is that call inside WeaponsTick's twin `FUN_005e7450` (D4:L536362-), right after UpdateAimDir `FUN_005e6690` at
+D4:L536409 -- re-read at the hub's r0004 export 2026-11-29, as were the gate D4:L517236-517245 and the dot
+D4:L535837-535843; its second caller, CRemoteCtrl::PreTick D:L497479, is not modelled): the held weapon
+node's posed +X for the hand byte's fire classes 1 / 2 / 4, else (0, 0, -1). `Play.aimDir()` reads it off the page's
+posed skeleton. `m_aim_goal` is formed as the next paragraph says.
+
+**The aim goal (the instrument's second half; 2026-11-29; reading, pending review, and pending capture L1485-AIMGOAL-FRAME for which frame's camera point it sees -- the controller's filing, 2026-11-29).** r0004's WeaponsTick
+(`FUN_005e7450`) re-forms `m_aim_goal` (+0x144c) EVERY update: UpdateAimDir (r0004 `FUN_005e6690`, r0001 `FUN_005deec0`
+D:L493663-493818) at D4:L536409, just before AimWeapon at D4:L536410; SetAimPointW (r0004 `FUN_005e6cb0`, r0001
+`FUN_005df4e0`) also calls it (D4:L536112) after writing the camera's point +0x1464 (CheckDIShoot r0004 `FUN_005b0370`:
+the screen-centre ray's nearest kept hit, else its end) and the target-valid bit +0x105c & 4. UpdateAimDir returns at
+once, the goal kept, while that bit is clear (D4:L535889-535891); the origin is the body's x / z (+0x1c / +0x24) at the
+aimpoint node's height (+0x14a0..a8 over the actor; D4:L535892-535899, D4:L535925-535926), with a named-node lookup and
+the firepoint's height as fallbacks and, none found, CalcAimGoal on the constant (0, 0, -1) (D4:L535900-535920); the
+asked direction is +0x1464 less the origin, turned by the inverse body rotation (`FUN_00324370`) and normalised (`FUN_003264b0`) (D4:L535927-535945); a
+prone block may first restore last frame's point (D4:L535946-535997); then CalcAimGoal (r0004 `FUN_005e6dd0`, r0001
+`FUN_005df600`; D4:L535999) holds it in the stance's cone, its clamp CalcGoalDir (r0004 `FUN_005b3d60`, r0001
+`FUN_005ae040`) reading `m_aim_dir` (+0x1440, the PREVIOUS AimWeapon's) only as a tie-break near the back axis
+(D4:L507010-507018). HandleFireWeapon only READS +0x144c, through the dot (r0004 `FUN_005e6660`, D4:L517236; atlas-parity's
+read, relayed 2026-11-29, re-read at the r0004 export by this task's author at the lines above). The port now forms it:
+`aimSettle.ts` `aimGoalOf` (pure: the point, the feet, the yaw, the aimpoint height, the stance; the clamp `throwAim.ts`
+`coneHold`, CALLED, never copied) and `AimGoalLatch` (one goal per update; no point, the last kept); `Play` forms it
+each frame BEFORE `AimDirLag`'s read (the original's order) from the camera point `matchFirearm.ts` hands it (the
+same kept cast within the reach as `walk.aimPointAt`, along `walk.fireAim()`'s placed ray) and the held firearm's
+posed `aimpoint` height, and exposes `aimGoal()` (the body frame, `AIM_DIR_FRAME_READING`, turned to the world at the
+read) and `aimDot()`, read only. Named, section 11: `AIM_GOAL_POINT_FRAME_READING` ('this'),
+`AIMPOINT_NODE_HEIGHT_PLACEHOLDER`, `AIM_GOAL_TIEBREAK_PLACEHOLDER`, `AIM_GOAL_PRONE_RESTORE_PLACEHOLDER`; also, as
+`throwAimVector`, the turn by the yaw alone (a prone tilt is not in the snapshot) and the clamp's unread tail
+(`THROW_AIM_CONE_READING`'s notes). Held by `viewer/test/aimGoal.test.ts` (a unit test of the transcription; no capture
+scores the goal yet). (1b), the gate, stays PARKED. Limits the aim_goal review named (2026-11-29): SetAimPointW handed a NULL point (D4:L536085-536089) clears the target bit and writes the goal on (0, 0, -1), where only the direct clears (D4:L561896, D4:L562210) keep it -- the port keeps the last goal (its null case, off the walk, has no player original); the asked direction is turned by the yaw alone (s11); CalcAimGoal writes nothing for postures other than 0, 1, 2 and 6 (D4:L536192-536195), where the port clamps for every stance.
+
+**Measured against RIFLE-RANGE-F-r0004 (dev-disc; `viewer/test/aimDirPose.devdisc.test.ts`).** The record's
+`m_aim_dir` / `m_aim_goal` frame is a READING, named `AIM_DIR_FRAME_READING` ('body': the body's model frame, turned
+by the yaw where it is read; section 11), from their shared dot, the still rows' near-zero yaw and RAISE-POSE v2's
+chain composed child-to-root (below). `m_aim_dir`'s writer is AimWeapon; r0004 `FUN_005e6690` (r0001 `FUN_005deec0`)
+is UpdateAimDir, which runs BEFORE AimWeapon in WeaponsTick and hands `+0x1440` to CalcAimGoal (r0001 D:L493737,
+D:L493816), so the goal may see a direction older still -- for the goal half to read. (1) Raised, the standing M4A1's port `aim_dir` (-0.0383, -0.0235, -0.999) matches the record's
+raised rows (-0.034..-0.047, -0.026..-0.031, -0.999) to ~0.3 degrees, which supports the frame. (2) Lowered, over the
+stand idle the port's resting dot runs 0.849..0.914 against the record's 0.853..0.903 (764 idle rows): the idle's
+breathing, the same range; the port's swing a little higher at its top. The original's resting dot peaks just OVER
+0.9, so a still lowered rifle can pass the gate at that instant -- any (1b) pin samples the idle's phase.
+
+**The raise's lead, settled (2026-11-29).** The two raises run on the same envelope (the record's `m_wep_seq` = in
+0.1, hold 100000, out 0.5, currT from 100000.6 at the ask; the port's `RAISE_TIMES`, from 100000.59375 in float32,
+eased as `FUN_00286b80`), yet from the ask the record's dot read 0.858, 0.913, 0.989, 0.999 and the port's 0.950,
+0.997, 0.999. RIFLE-RANGE-F-RAISE-POSE-r0004 v2 (measured memory, r0004; D:/s2u-records/RIFLE-RANGE-F-RAISE-POSE-r0004/v2/, sha256
+3520b6fe...110d, filed 2026-11-29T07:37:43Z) separates the two causes:
+- *A one-update pose lag* -- measured: its blind second read composes the weapon part's +0x1c chain child-to-root (q
+  as x, y, z, w) and applies it to +X; that equals `m_aim_dir` of the NEXT row to <= 1.1e-6 on most rows of five trials
+  (70 of 90 rows within 1e-6 at its filing; every other candidate >= 0.129). AimWeapon reads the matrices in the body's PreTick, before the update poses the
+  body. Ported: `Play.aimDir` is one update old (`aimSettle.ts` `AimDirLag`, latched before the animator steps, the
+  order held by `AimDirLag.update` and pinned in `aimSettle.test.ts`; LATER 1485 (1a)). Its limits (the 1485 review,
+  F6): no code reads `Play.aimDir` yet (an instrument); "one update" is one `Play.frame` call, not shown equal to a
+  game update; the latched vector is never cleared -- `aimDir()` reads null after `reset()` only because the snapshot is gone --
+  and on a frame that updates the snapshot but returns before the latch (no animator) the stale vector is turned by
+  the new yaw (the fold's re-check F2); remote players'
+  `Play` instances latch it too. No capture-scored test in the repository holds the lag (the record is external).
+- *A residual, pose against pose with no lag*: as a fraction of the way from the lowered dot to the raised one, the
+  record reads 0.39, 0.92, 1.0 on the updates after the press (trials 2 and 5; trials 1, 3, 4 have REPEAT rows on the
+  step) and the port 0.56, 0.99, 1.0. atlas-parity's read (later1485-fire-blend-raise.md, sha256 49e6d909...;
+  reading, D4:L479363-479393) finds the Fire upper body blended ONCE at w in both builds, and the gap in the raise
+  envelope's TICK: r0004's envelope words go 0x47c35048 / 0x47c35044 / 0x47c35040 (each 1/30 s tick removes exactly 4
+  ulps; a 2/30 tick 8), so w is 0.1953 / 0.7188 / 1 -- the capture's bones read 0.195, then 0.717-0.720, in all six
+  trials -- while the port's `Envelope.run` (`weaponRaise.ts`) subtracts exactly and rounds toward zero (5 ulps a
+  tick): w 0.3052 / 0.9043 / 1. The fractions above are of the POSE (the posed dot's way from lowered to raised), not
+  w: the pose is not linear in w, so the record's 0.39 / 0.92 sit at the read's w 0.195 / 0.717 and the port's 0.56 / 0.99
+  at its w 0.305 / 0.904 -- the two measures agree on the cause. The fix is the raise envelope's own task (LATER 1806,
+  simulation track: `weaponRaise.ts` `Envelope.run` cuts the tick to the time left's grid).
+Until that fix lands (1b) stays PARKED: a gate on a pose that leads the original's would drop fewer shots than r0004
+does on its thin-margin trials.

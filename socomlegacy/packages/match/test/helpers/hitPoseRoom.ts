@@ -12,6 +12,7 @@ import { TRAVERSAL_CLIPS } from '../../../viewer/src/traversal';
 import { FIRE_VERSIONS } from '../../../viewer/src/weaponPose';
 import { THROW_CLIPS } from '../../../viewer/src/throwPose';
 import { ALL_RELOAD_CLIPS } from '../../../viewer/src/reloadClip';
+import { FLINCH_CLIPS } from '../../../viewer/src/net/deaths';
 import type { SimSkeleton } from '../../../viewer/src/simMap';
 import { Room, type Conn } from '../../src/room';
 import type { RoomRecorder } from '../../src/replay/recorder';
@@ -60,11 +61,11 @@ export const EXTRAS = { alive: true, weapon: 0 as const, aiming: false, trigger:
 export const CROUCH_WALK = 0.6;
 /**
  * The clips the page draws a copy with (`PLAY_CLIPS`, the traversal moves' and, FIRE-LAYER FL-1, the rifle's Fire versions
- * out of its `WEAPON_CLIPS`, PRONE-THROW-HITBOX, the hands' `THROW_CLIPS`, and, RELOAD-HITPOSE, the reloads' `ALL_RELOAD_CLIPS`:
- * `HIT_POSE_CLIPS`). This file's copy lays no Fire, throw or reload layer; `../hitPoseFireLayer.test.ts`,
+ * out of its `WEAPON_CLIPS`, PRONE-THROW-HITBOX, the hands' `THROW_CLIPS`, RELOAD-HITPOSE, the reloads' `ALL_RELOAD_CLIPS`, and,
+ * LATER 1883, the flinches' `FLINCH_CLIPS`: `HIT_POSE_CLIPS`). This file's copy lays no Fire, throw or reload layer; `../hitPoseFireLayer.test.ts`,
  * `../hitPoseThrowLayer.test.ts` and `../hitPoseReloadLayer.test.ts` do.
  */
-export const PAGE_CLIPS = [...new Set([...PLAY_CLIPS, ...TRAVERSAL_CLIPS, ...Object.values(FIRE_VERSIONS), ...THROW_CLIPS, ...ALL_RELOAD_CLIPS])];
+export const PAGE_CLIPS = [...new Set([...PLAY_CLIPS, ...TRAVERSAL_CLIPS, ...Object.values(FIRE_VERSIONS), ...THROW_CLIPS, ...ALL_RELOAD_CLIPS, ...FLINCH_CLIPS])];
 
 type Surface = { distance: number; tag?: { id: number; part: number } };
 type Rewind = { rewoundBodies(p: unknown, from: V3, dir: V3, reach: number, at: number): Surface[] };

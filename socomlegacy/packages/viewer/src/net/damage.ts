@@ -13,6 +13,15 @@ export const PARTS = 6;
 
 /** MP part health, head/rarm/larm/body/rleg/lleg (`character.rdr` `mp_seal`/`mp_terror`; `FUN_0053ddb0` L406804). */
 export const MP_HEALTH: readonly number[] = [8, 30, 30, 50, 30, 30];
+/**
+ * An escortee's part maxima, head/rarm/larm/body/rleg/lleg: the room's hostage and ESCORT VIP (`match/src/extraction.ts`
+ * `HOSTAGE_PARTS`, HX-2's read of `character.rdr` `mp_hostage_extract`, research 238 s1.7: head 8, arms 10, body 40,
+ * legs 15), the page's copy for reading a hostage's six part bytes (HOSTAGE-VIP-HEALTH-BAR, LATER 1622): another console
+ * sets each part to the body's OWN maximum x byte and totals over the same maxima (`FUN_005a5790` D:L461441-461464,
+ * `FUN_005a56d0` D:L461416-461437, `+0x1014..+0x1028`), so a hostage's bar is not a seat's. Pinned equal to the room's
+ * escortee's `Health.max` by `central/test/roomHostageHealth.test.ts`.
+ */
+export const HOSTAGE_PART_MAX: readonly number[] = [8, 10, 10, 40, 15, 15];
 /** MP part armour (`FUN_0053ddb0` L406826-406833). */
 export const MP_ARMOUR: readonly number[] = [0, 25, 25, 25, 25, 25];
 /** Every damage is multiplied by this after falloff (`FUN_003c5950`, L318767). */
@@ -33,7 +42,13 @@ export const LIMB_SPILL_PIERCING = 10;
  * body-hit cap reads off the body (`+0x1014..+0x1028`, D:L461488-461510) -- absent, a SEAL's (`MP_HEALTH`); a hostage
  * carries its own (`HOSTAGE_HEALTH_READING`).
  */
-export interface Health { hp: number[]; armour: number[]; max?: readonly number[] }
+/**
+ * `atDeath` (LATER 1707, the review F3; a browser adaptation, no original): the parts as the killing hit left them, set
+ * by `applyHit` on the hit that kills. Hits after death still write `hp` (the original's), so the room's damage observer
+ * measures to this snapshot (`Room.combat`) and counts only what landed while the victim lived. A respawn's new
+ * `freshHealth()` carries none.
+ */
+export interface Health { hp: number[]; armour: number[]; max?: readonly number[]; atDeath?: number[] }
 
 export function freshHealth(): Health {
   return { hp: [...MP_HEALTH], armour: [...MP_ARMOUR] };
@@ -120,23 +135,33 @@ function armourStep(h: Health, part: number, dmg: number, piercing: number): voi
 }
 
 /**
- * One hit on one part (`FUN_005a5830` L461469-461547): a live head, arm or leg takes the armour step; an arm or leg at
- * 0 passes `LIMB_SPILL` of it to the body at `LIMB_SPILL_PIERCING`; a head at 0 takes nothing; a body hit takes the step and then
- * caps each limb at `limb max x body / body max` (the head uncapped). Returns whether the SEAL died of it.
+ * One hit on one part (`FUN_005a5830` L461469-461547; r0004 `FUN_005ab3a0` D4:L502504-502583): a live head, arm or leg
+ * takes the armour step; an arm or leg at 0 passes `LIMB_SPILL` of it to the body at `LIMB_SPILL_PIERCING`; a head at 0
+ * takes nothing; a body hit, while the body is above 0 (D4:L502530; D:L461493), takes the step and then caps each limb at
+ * `limb max x body / body max` (the head uncapped) -- a body at 0 takes nothing.
+ * LATER 1707 (reading, pending review; atlas-parity w-frag-50u, sha256 7f1bd167...8d06; GRENADE-BLAST-LADDER-r0004's
+ * part events): the original has no "already dead" return, and its fragment and pellet loops do not stop at death, so a
+ * hit on a dead body still writes ("all six": BODY then HEAD). Returns whether THIS hit killed (dead after it, not
+ * before): every caller's kill, credit and death frame are the first lethal hit's, as before. Was: returned at once on a
+ * dead body, and ran the body case at any body hp (a second BODY fragment took a second armour step).
  */
 export function applyHit(h: Health, part: number, dmg: number, piercing: number): boolean {
-  if (isDead(h)) return false;
+  const was = isDead(h);
   if (part === PART.BODY) {
-    armourStep(h, PART.BODY, dmg, piercing);
-    const max = h.max ?? MP_HEALTH;                              // the body's own maxima (D:L461488-461510)
-    const share = h.hp[PART.BODY]! / max[PART.BODY]!;
-    for (const limb of [PART.RARM, PART.LARM, PART.RLEG, PART.LLEG]) h.hp[limb] = Math.min(h.hp[limb]!, max[limb]! * share);
+    if (h.hp[PART.BODY]! > 0) {
+      armourStep(h, PART.BODY, dmg, piercing);
+      const max = h.max ?? MP_HEALTH;                            // the body's own maxima (D:L461488-461510)
+      const share = h.hp[PART.BODY]! / max[PART.BODY]!;
+      for (const limb of [PART.RARM, PART.LARM, PART.RLEG, PART.LLEG]) h.hp[limb] = Math.min(h.hp[limb]!, max[limb]! * share);
+    }
   } else if (h.hp[part]! > 0) {
     armourStep(h, part, dmg, piercing);
   } else if (part !== PART.HEAD) {
     return applyHit(h, PART.BODY, dmg * LIMB_SPILL, LIMB_SPILL_PIERCING);
   }
-  return isDead(h);
+  const killed = isDead(h) && !was;
+  if (killed) h.atDeath = [...h.hp];                             // LATER 1707 F3: the parts the kill left (`Health.atDeath`)
+  return killed;
 }
 
 /**

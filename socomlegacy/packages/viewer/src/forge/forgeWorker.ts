@@ -8,7 +8,7 @@ import { loadMap, transferables, type LoadedMap, type LoadStage } from '../loadM
 import { playFromDisc, playTransferables, type PlayData } from '../motionTable';
 import { archivesOf, missionName } from './catalog';
 import { copiesOf, type MapCopies } from './mapCensus';
-import { bankSoundNames, weaponSoundCatalog, type WeaponSoundEntry } from '../soundData';
+import { bankSoundKinds, weaponSoundCatalog, type SoundBankKind, type WeaponSoundEntry } from '../soundData';
 import { effectProgramsFromDisc } from '../effectData';
 import { scriptEffectsOf, scriptSoundsOf } from './scriptAssets';
 import { servedPaths } from './servedPaths';
@@ -46,7 +46,7 @@ export type ForgeResponse =
   | { kind: 'map'; id: number; map: LoadedMap }
   | { kind: 'play'; id: number; data: PlayData | null }
   | { kind: 'census'; id: number; copies: MapCopies; props?: LibraryProp[] }
-  | { kind: 'scriptNames'; id: number; sounds: string[]; effects: string[] }
+  | { kind: 'scriptNames'; id: number; sounds: string[]; effects: string[]; soundBanks: Record<string, SoundBankKind> }
   | { kind: 'weaponSounds'; id: number; sounds: WeaponSoundEntry[] }
   | { kind: 'textureCatalog'; id: number; textures: TextureCatalogEntry[] }
   | { kind: 'texture'; id: number; texture: DecodedLibraryTexture | null }
@@ -138,10 +138,12 @@ ctx.addEventListener('message', (event: MessageEvent<ForgeRequest>) => {
         // Every sound its banks hold and its programs play (a stream's name among them); every effect of its two sets.
         const src = sourceFor(request.source);
         // The guns' sounds left out: they are the Weapons category's (`weaponSounds`), every map's alike.
-        const [banks, fx, guns] = await Promise.all([bankSoundNames(src, request.archive).catch(() => [] as string[]), effectProgramsFromDisc(src, request.path),
+        const [soundBanks, fx, guns] = await Promise.all([bankSoundKinds(src, request.archive).catch(() => ({} as Record<string, SoundBankKind>)), effectProgramsFromDisc(src, request.path),
           weaponSoundCatalog(src).catch(() => [] as WeaponSoundEntry[])]);
         const gun = new Set(guns.map((g) => g.name));
-        ctx.postMessage({ kind: 'scriptNames', id: request.id, sounds: [...new Set([...banks, ...scriptSoundsOf(fx.mission)])].filter((n) => !gun.has(n.trim())).sort(), effects: scriptEffectsOf(fx.all) });
+        // Each bank sound's bank (the Sounds tab's category): its ambience's, effects' or voices'.
+        const banks = Object.keys(soundBanks);
+        ctx.postMessage({ kind: 'scriptNames', id: request.id, sounds: [...new Set([...banks, ...scriptSoundsOf(fx.mission)])].filter((n) => !gun.has(n.trim())).sort(), effects: scriptEffectsOf(fx.all), soundBanks });
       } else if (request.kind === 'weaponSounds') {
         ctx.postMessage({ kind: 'weaponSounds', id: request.id, sounds: await weaponSoundCatalog(sourceFor(request.source)).catch(() => []) });
       } else if (request.kind === 'textureCatalog') {
@@ -154,7 +156,7 @@ ctx.addEventListener('message', (event: MessageEvent<ForgeRequest>) => {
         const buffers = texture ? [texture.rgba, ...(texture.mips ?? [])].map((r) => r.data.buffer as ArrayBuffer) : [];
         ctx.postMessage({ kind: 'texture', id: request.id, texture }, [...new Set(buffers)]);   // each decoded afresh: its own to hand over
       } else if (request.kind === 'census') {
-        const map = await loadMap(sourceFor(request.source), request.path);
+        const map = await loadMap(sourceFor(request.source), request.path, undefined, { clutterPrototypes: true });   // the Collision and Ladders marks
         ctx.postMessage({ kind: 'census', id: request.id, copies: copiesOf(map), props: libraryProps(map) });   // the asset browser's Shared and All
       } else {
         let last = -1;
@@ -164,7 +166,7 @@ ctx.addEventListener('message', (event: MessageEvent<ForgeRequest>) => {
           last = mark;
           ctx.postMessage({ kind: 'progress', id: request.id, stage, done, total });
           // The geometry editor's node tags (`LoadMapOptions.worldNodes`; the draws are the disc's, the tags added).
-        }, { worldNodes: true });
+        }, { worldNodes: true, clutterPrototypes: true });   // and the clutter walks (`LoadMapOptions.clutterPrototypes`)
         ctx.postMessage({ kind: 'map', id: request.id, map }, transferables(map));
       }
     } catch (e) {

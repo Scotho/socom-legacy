@@ -416,8 +416,8 @@ test.describe('WEAPON EXCHANGE on a phone (PAR-5a), landscape', () => {
     await expect(page.locator('#aim-zone')).toBeVisible();
 
     for (let i = 0; i < 4 && (await page.evaluate(() => window.__viewer.hud().model.health)) > 0; i++) {
-      // Four 60 Hz ticks' hold (power .185): the weakest lob the release request takes (PAR-20 D10, research 256 s1).
-      await page.evaluate(() => window.__viewer.throwGrenade(4 / 60, true));
+      // Four game frames' hold, 0.134 s (power .19; LATER 1302: was four 60 Hz ticks, .185, before the two dead frames): the weakest lob the release request takes (PAR-20 D10, research 256 s1).
+      await page.evaluate(() => window.__viewer.throwGrenade(0.134, true));   // LATER 1302: four game frames (0.19), was 4/60 (now under the dead frames)
       await expect.poll(async () => (await menu()).gate.alive, { timeout: 8_000 }).toBe(false).catch(() => undefined);
     }
     await expect.poll(async () => (await menu()).gate, { timeout: 10_000 }).toMatchObject({ inMatch: true, alive: false, cameraOnSelf: true, spectator: false });

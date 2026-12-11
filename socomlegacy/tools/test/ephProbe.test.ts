@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PROBE_SETTLE_MS, parseProbeArgs, probeRun, serialPine, type ProbeDeps, type ProbePine } from '../eph/probe';
-import { GUEST_ADDRESSES, ORIGIN_EVIDENCE } from '../eph/sampler';
+import { GUEST_ADDRESSES, ORIGIN_EVIDENCE, PARITY_ADDRESSES, PARITY_EVIDENCE, PARITY_INFERRED, PCSX_PARITY_COLUMNS } from '../eph/sampler';
 import { RAISE_ADDRESSES, RAISE_EVIDENCE, RAISE_INFERRED } from '../eph/raise';
 import { PCSX2_VK } from '../eph/keys';
 import type { HostPlan } from '../eph/run';
@@ -145,8 +145,9 @@ const host = (): HostPlan => ({ layout: { exe: 'E:/eph-runs/pcsx2/pcsx2-qt.exe',
 describe('parseProbeArgs', () => {
   it('takes the build, the slot, the trials, the cases, the out dir, and optional shots and save-after', () => {
     expect(parseProbeArgs(['--build', 'r0004', '--state', '5', '--trials', '3', '--script', 'a.txt', '--script', 'b.txt', '--out', 'E:/p'])).toEqual({
-      build: 'r0004', state: 5, trials: 3, scripts: ['a.txt', 'b.txt'], out: 'E:/p', tailMs: 2500, shots: false, saveAfter: null, wallClock: false, origin: false, raise: false, raiseRecords: 8, yawTurns: [],
+      build: 'r0004', state: 5, trials: 3, scripts: ['a.txt', 'b.txt'], out: 'E:/p', tailMs: 2500, shots: false, saveAfter: null, wallClock: false, origin: false, raise: false, raiseRecords: 8, yawTurns: [], parity: false,
     });
+    expect(parseProbeArgs(['--build', 'r0004', '--state', '5', '--script', 'a.txt', '--out', 'E:/p', '--parity'])).toMatchObject({ parity: true });
     expect(parseProbeArgs(['--build', 'r0004', '--state', '5', '--script', 'a.txt', '--out', 'E:/p', '--raise'])).toMatchObject({ raise: true, origin: false });
     expect(parseProbeArgs(['--build', 'r0004', '--state', '5', '--script', 'a.txt', '--out', 'E:/p', '--raise', '--raise-records', '3'])).toMatchObject({ raise: true, raiseRecords: 3 });
     expect(parseProbeArgs(['--build', 'r0004', '--state', '5', '--script', 'a.txt', '--out', 'E:/p', '--raise', '--yaw-turns', '1000:+70:3,10750:0'])).toMatchObject({ yawTurns: [{ t: 1000, rel: 70, tol: 3 }, { t: 10750, rel: 0, tol: 2 }] });
@@ -220,6 +221,28 @@ describe('probeRun over fakes', () => {
     const head = h.files.get('probe.csv')!.split('\n')[0]!;
     expect(head).toMatch(/stanceRequest/);
     expect(head).not.toMatch(/raiseState/);
+  });
+
+  it("--parity records the parity columns' addresses, evidence, inferred list and counts in probe.json, and the CSV carries them", async () => {
+    const { h, deps } = fakes();
+    await probeRun(parseProbeArgs(['--build', 'r0004', '--state', '5', '--script', 'a.txt', '--out', 'E:/p', '--tail-ms', '200', '--parity']), host(), deps);
+    const meta = JSON.parse(h.files.get('probe.json')!);
+    expect(Object.keys(meta.parity)).toEqual(['addresses', 'evidence', 'inferred', 'readErrors', 'torn']);
+    expect(meta.parity.addresses).toEqual(PARITY_ADDRESSES.r0004);
+    expect(meta.parity.evidence).toEqual(PARITY_EVIDENCE.r0004);
+    expect(meta.parity.inferred).toEqual(PARITY_INFERRED.r0004);
+    expect(typeof meta.parity.readErrors).toBe('number');
+    expect(typeof meta.parity.torn).toBe('number');
+    const head = h.files.get('probe.csv')!.split('\n')[0]!.split(',');
+    for (const k of PCSX_PARITY_COLUMNS) expect(head, k).toContain(k);
+  });
+
+  it('without --parity, probe.json has parity null and the CSV no parity column', async () => {
+    const { h, deps } = fakes();
+    await probeRun(parseProbeArgs(['--build', 'r0004', '--state', '5', '--script', 'a.txt', '--out', 'E:/p', '--tail-ms', '200']), host(), deps);
+    expect(JSON.parse(h.files.get('probe.json')!).parity).toBeNull();
+    const head = h.files.get('probe.csv')!.split('\n')[0]!.split(',');
+    for (const k of ['aimOriginH', 'coneWord', 'footFlags', 'mates', 'parityTorn']) expect(head, k).not.toContain(k);
   });
 
   it('refuses a guest of the other build, sampling nothing, PCSX2 stopped', async () => {

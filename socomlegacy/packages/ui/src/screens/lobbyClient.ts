@@ -260,9 +260,10 @@ export interface LobbyService {
 
 /**
  * SESSION-TAKEOVER's fold: the reasons the server tells for a session's end (`LobbyService.sessionEndedWhy`) -- a
- * takeover, and since OPS-A3 a ban (central's `ACCOUNT_BANNED_REASON`; the page's line says `BANNED_PERMANENT_ADAPTATION`).
+ * takeover, and since OPS-A3 a ban (central's `ACCOUNT_BANNED_REASON`; the page's line says `BANNED_PERMANENT_ADAPTATION`);
+ * MODERATION-CORE (LATER 1682): an operator's kick (central's `KICKED_REASON`; the page's line says `KICKED_LINE_ADAPTATION`).
  */
-export type SessionEndReason = 'taken-over' | 'banned';
+export type SessionEndReason = 'taken-over' | 'banned' | 'kicked';
 
 export interface LobbyClientOptions {
   /** The valve registry (0x49e800). */

@@ -126,7 +126,8 @@ describe('FUI-6: the operation registry', () => {
     // FC2 (a browser adaptation; the main controller's call of 2026-11-13, the owner's to overturn): his switch and Forge
     // object stay a person's edits -- an entry in `FORGE_OPERATIONS` would be a new agent capability, not a registry fix.
     const marked = FORGE_EDIT_OPERATIONS.filter((o) => o.personOnly).map((o) => o.id).sort();
-    expect(marked).toEqual(['object.place', 'switch.place']);
+    // The scatter brush's stroke (the Forge's owner (OT.R112), 2026-12-01) a person's too: a brush, no agent's edit.
+    expect(marked).toEqual(['object.place', 'scatter.paint', 'switch.place']);
     const published = Object.keys(OPERATION_MANUAL['forge.edit']!.nested ?? {});
     expect(published.length).toBeGreaterThan(0);
     for (const id of marked) {
@@ -211,7 +212,7 @@ describe('FUI-6 on the mounted Forge: one registry under the agent and the perso
     expect(rows).toContain('Redo: Delete (agent)');
   }, 90_000);
 
-  it('a person\'s toolbar Delete and Lock and the name field run the same entries: one step each, named without "(agent)"', async () => {
+  it('a person\'s Delete and the name field run the same entries: one step each, named without "(agent)"', async () => {
     const api = await mount();
     for (const at of [[0, 0, 0], [50, 0, 0]]) await api.execute('spawn.place', { team: 'A', at }, api.read().revision);
     expect(await api.execute('selection.set', { refs: ['spawn:1'] }, api.read().revision)).toMatchObject({ ok: true });
@@ -221,14 +222,16 @@ describe('FUI-6 on the mounted Forge: one registry under the agent and the perso
     expect(placed(api.read().layout)).toEqual(planned(before, 'piece.delete', { refs: ['spawn:1'] }));
     expect(undoBtn().title).toMatch(/^Undo: Delete · pad SELECT/);
     await api.execute('selection.set', { refs: ['spawn:0'] }, api.read().revision);
-    document.querySelector<HTMLButtonElement>('.fx-inspector .fx-lock')!.click();
-    expect(api.read().refs).toMatchObject([{ ref: 'spawn:0', locked: true }]);
-    expect(undoBtn().title).toMatch(/^Undo: Lock · pad SELECT/);
-    const field = document.querySelector<HTMLInputElement>('[aria-label="Layout name"]')!;
-    field.value = 'Yard'; field.dispatchEvent(new Event('change'));
-    expect(undoBtn().title).toMatch(/^Undo: Rename layout · pad SELECT/);
-    // Undo walks back one step per operation: the name, the lock, the delete.
-    for (const back of ['Lock', 'Delete', 'Place spawn A (agent)']) {
+    // Public PR #6 (OT.R112; the Forge's owner, 2026-12-02): the editor has no lock, so the Inspector's Lock step is gone.
+    // PR #6: the name is a label; File > Save as's prompt renames (LATER 804's one path: `renameLayout`).
+    pressMenubar(document, 'File', 'Save as…');
+    await vi.waitFor(() => expect(document.querySelector('.fx-modal form.fx-card h2')?.textContent).toBe('Save as'), { timeout: 3000 });
+    const form = document.querySelector<HTMLFormElement>('.fx-modal form.fx-card')!;
+    form.querySelector<HTMLInputElement>('input')!.value = 'Yard';
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(undoBtn().title).toMatch(/^Undo: Rename layout · pad SELECT/), { timeout: 3000 });
+    // Undo walks back one step per operation: the name, the delete.
+    for (const back of ['Delete', 'Place spawn A (agent)']) {
       undoBtn().click();
       await vi.waitFor(() => expect(undoBtn().title).toMatch(new RegExp(`^Undo: ${back.replace(/[()]/g, '\\$&')} · pad SELECT`)));
     }

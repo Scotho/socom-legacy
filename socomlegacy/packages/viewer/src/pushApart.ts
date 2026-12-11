@@ -81,14 +81,89 @@ export const PUSH_APART_PRONE_PLACEHOLDER = 'an upright mover skips a prone body
 export const PUSH_APART_PRONE_STEP_READING = 1;
 
 /**
- * Hostages: the original's hostage is the same SEAL-class actor (type byte 2) and would collide. Left out of step (1)
- * by the main controller's ruling (2026-11-15): the hostage lane's doorway work comes first; it joins when that lane
- * says so. Only the seats' bodies (players and bots) are offered.
+ * HOSTAGE-SOLID (the owner's order, 2026-12-05; reading, pending review): the hostages are offered as bodies, both ways
+ * -- a seat's walker against the living hostages, a hostage's walker against the living seats and the other living
+ * hostages (an AI pair: `PUSH_APART_AI_PAIR_SCALE_READING`) -- since `FUN_0054f7e0` takes every neighbour that is a
+ * SEAL-type object (type byte 2) with its node's `+0x5c` bit 0 (D:L417475-417479) and a hostage is a `CSealCtrlAi` on a
+ * `CZSealBody` (research 189 row 1, 191 Q1). A dead hostage is offered to nobody, as a dead seat.
+ * - READING, BACKED BY A CAPTURE (HOSTAGE-SOLID-r0004: r0004, lone offline rounds, every logic frame; relayed, not
+ *   harness-scored; reading.md cases 1-4, (a), (b)): no living hostage is passed through, waiting, held or following; a LEADER AND HIS OWN FOLLOWER COLLIDE (running
+ *   into his own follower he stops dead at 11.50 u; walking he is deflected round it at 11.05-12 u; on MP71 his own two
+ *   followers stop him at 11.1-12.0 u); a dead hostage is walked over (closest 1.76 u). So this is false: the escort link
+ *   (`Hostage.leader`) is no skip, and the room, the extraction's hostage walkers and the page all offer the pair.
+ * - UNREAD (why it stays a placeholder): the pair linked at a body's `+0xeac` IS skipped, either way (D:L417479-417480);
+ *   what `+0xeac` holds is unread (research 201 s26 guessed the controlled-hostage link -- the capture rules that out for
+ *   the leader and his follower). Settled by a read of the writers of `+0xeac`, or a memory trace of it on a leader, his
+ *   follower and a carried or mounted body. Not capturable in a lone round: another player's follower against this one.
+ * - Also unread: whether a live hostage's node carries the `+0x5c` bit 0 the neighbour test asks -- consistent with the
+ *   capture (the hostages collide), not read.
  */
-export const PUSH_APART_HOSTAGE_PLACEHOLDER = 'hostages not offered' as const;
+export const HOSTAGE_ESCORT_PAIR_SKIP_PLACEHOLDER: boolean = false;
 
-/** Another body as the push-apart reads it: its feet, its stance word and whether its controller is an AI's (`+0x30`). */
-export interface OtherBody { x: number; y: number; z: number; stance: Stance; ai?: boolean }
+/** The snapshot's stance code (`STANCE_CODES`: 0 stand, 1 crouch, 2 prone; a hostage's `HostageAi.stance`) as a posture. */
+export function stanceOfCode(code: number): Stance {
+  return code === 1 ? 'crouch' : code === 2 ? 'prone' : 'stand';
+}
+
+/**
+ * Another body as the push-apart reads it: its feet, its stance word and whether its controller is an AI's (`+0x30`).
+ * `shove` (HOSTAGE-SOLID, `PUSH_APART_HOSTAGE_SHOVE_PLACEHOLDER`): told, each time an upright mover's slide takes an
+ * inward part off against it, that part (`dx, dz`, pointing from the mover into it) and the mover's intended move this
+ * tick (`hx, hz`, its heading); absent, the body is never moved.
+ */
+export interface OtherBody {
+  x: number; y: number; z: number; stance: Stance; ai?: boolean;
+  shove?: (dx: number, dz: number, hx: number, hz: number) => void;
+}
+
+/**
+ * HOSTAGE-SOLID round 3 (the review's F1, 2026-12-05): a STILL hostage a seat walks or runs into is MOVED, as in the
+ * original -- the capture HOSTAGE-SOLID-r0004 (reading, backed by a capture: relayed, not harness-scored): a waiting
+ * hostage shoved 4.6-5.3 u (9.7 u on an unfresh load), 2.6-4.6 u after HOLD, a following one 1.5-2.6 u running into it
+ * and not at all walking (deflected round it); its `+0x38` jumps to about 17-18 u/s and decays x0.81 a frame, in one to
+ * five impulses; in a doorway a follower held the player 2.6 s until it moved off. THE ORIGINAL'S MECHANISM, read in
+ * outline only: `FUN_0054f7e0` writes only the mover (its `+0xf44` and `+0x1350`, D:L417609-417626) and is run only
+ * for a moving body (`FUN_0054f570` D:L417294-417308: the displacement under `DAT_0064fcd0` skips it), so a still body
+ * never separates itself; on a contact with an AI on either side it hands the AI's controller the other body
+ * (`FUN_00558440` into the record at controller `+0x324`, D:L417633-417648; D:L421737-421768), whose obstacle tick sends
+ * a physical (not probe) actor contact past its age gate to `FUN_00557190` (`FUN_00556370` D:L420744-420799) -- an
+ * avoidance steer built from both bodies' `+0x38` and positions (D:L421006-421408), its constants (`DAT_006504d8`,
+ * `DAT_0064ff98`, `DAT_006504d0`) and its command's path into the body not transcribed. So the hostage moves itself,
+ * through its own move and collision, as its AI's reaction. NOT BUILT; this stands in, SHAPED TO THE CAPTURE
+ * HOSTAGE-PUSH-r0004 (MP71, LAN Extraction, a waiting hostage, per logic frame; relayed, not harness-scored; research
+ * 426 s8 names each trial): when an upright seat MOVING into a still, living, visible hostage has an inward part taken
+ * off (`OtherBody.shove`; stq1: a seat standing in contact starts nothing), a CYCLE begins for her, unless one began
+ * under `periodFrames` logic frames ago: one step a logic frame, the first `first` u, the next `second` u, each after
+ * it x`decay`, for `periodFrames` frames; every step heads `angleDeg` off the heading of the seat that began the cycle,
+ * OUTWARD on the side of his line of travel she stands on when it begins (by `atan2(dx, dz)`, +`angleDeg` is toward +x
+ * for travel +z, the player's LEFT; -`angleDeg` toward -x, his RIGHT -- HOSTAGE-PUSH-r0004's side settled 2026-12-05,
+ * the table's "clockwise" having described a map drawn with +x to the right); she on his line (nearer than `onLine` u),
+ * +`angleDeg`, the named default, not captured. THE SIDE RULE IS A CANDIDATE, NOT A READING: the capture seat's own
+ * arithmetic, approximate, on four trials -- pf1 (she 0.8 u to one side: stepped to that side, about 64 deg off his
+ * travel), door1 (8.2 u to his left: +64), door7b (0.9 u to his right: about -64), door3 (to the side he slid toward,
+ * about 16 deg off, at a doorway node: not built). The side is kept for the cycle. Where her walker's wall check
+ * refuses a step, or slides it to under `mirrorBelow` of its length, the mirror (the other side) is tried in the same
+ * frame, and if that fails too she does not move. Each step goes through her own walker (`HostageFollow.shove`: `glideAi`'s hull; refused where her floor drops
+ * more than a step, at the target or at the slide's end). The numbers, each by its trial:
+ * - `angleDeg` 75: the shove heading less the pusher's, "mostly +60..+90" over the table; pf1 +64..+86, pb1 +79,
+ *   ps1 +63..+106 (the middle of the table's band; the spread is not modelled);
+ * - `first` 1.07: pf1's 1.074, 1.076, 1.075 and the walk cycles' summary;
+ * - `second` 0.385, `decay` 0.81: the walk cycles' summary (1.07 then 0.385, 0.31, 0.25, 0.20, 0.165: x0.81 from the
+ *   SECOND step; pb1 1.269 then 0.483 and x0.85); about 2.5 u a cycle;
+ * - `periodFrames` 7: pf1's steps "7 frames apart", the summary's "cycles 7 frames apart";
+ * - `mirrorBelow` 0.25: no trial -- the port's rule for "refused" (the brief's), the mirror not yet captured at a wall;
+ * - `onLine` 0.05 u: no trial -- the port's "on his line" (her distance from it, from his feet to hers when the cycle
+ *   begins); the trials' smallest offsets, 0.8 u (pf1) and 0.9 u (door7b), lie far outside it.
+ * `angleDeg` stays 75 against the four side trials' "about 64": the per-step headings do not settle it -- prf1 +64, door1
+ * +64 and door7b -64..-59 against his +2 sit near 64, while pb1 +79 and prs1 +72..+74 sit near 75, and pf1 +64..+86 and
+ * ps1 +63..+106 straddle both (their single frames not given).
+ * A placeholder: settled by transcribing `FUN_00557190` and the controller command it issues, then a capture-scored
+ * spec on these numbers. Not built: her turn to track a seat within about 35 u (action 16, up to 7.6 deg a frame, the
+ * feet drifting 0.01-0.9 u a frame), the run trials' first backward frame (prs1 -153, prf1 -164 deg), pr1's turning.
+ */
+export const PUSH_APART_HOSTAGE_SHOVE_PLACEHOLDER = {
+  angleDeg: 75, first: 1.07, second: 0.385, decay: 0.81, periodFrames: 7, mirrorBelow: 0.25, onLine: 0.05,
+} as const;
 
 /**
  * One displacement `[dx, dy, dz]` of a body at `(x, y, z)` in `stance` against the other bodies: each body already inside
@@ -101,6 +176,7 @@ export function contactSlide(
   ai = false, carried?: [number, number],
 ): [number, number, number] {
   let [dx, dy, dz] = d;
+  const hx = d[0], hz = d[2];                                          // the mover's intended move: the shove's heading
   const proneFlag = stance === 'prone';                                // r0004's flag (PUSH_APART_PRONE_STEP_READING)
   const rA0 = PUSH_APART_RADIUS_READING[stance], hA = PUSH_APART_HEIGHT_READING[stance];
   // Nearest first (`PUSH_APART_ORDER_READING`): a sorted copy when two or more are offered.
@@ -142,7 +218,10 @@ export function contactSlide(
       if (proneFlag) {                                                 // r4 0x5551f0-0x555250: zeroed, the dot floored, an outward step
         const f = Math.max(dot, -PUSH_APART_PRONE_STEP_READING);
         dx = -f * ux; dy = 0; dz = -f * uz;
-      } else { dx -= dot * ux; dz -= dot * uz; }                       // the inward part removed
+      } else {
+        dx -= dot * ux; dz -= dot * uz;                                // the inward part removed
+        b.shove?.(dot * ux, dot * uz, hx, hz);                         // PUSH_APART_HOSTAGE_SHOVE_PLACEHOLDER: handed to a still hostage
+      }
     }
     // The velocity carried through the air and a landing (`+0x1350`): its inward part removed too (0x550108-0x550174).
     if (carried) { const into = carried[0] * ux + carried[1] * uz; if (into < 0) { carried[0] -= into * ux; carried[1] -= into * uz; } }

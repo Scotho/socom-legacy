@@ -41,3 +41,22 @@ it('LATER 1456: the release request carries the last hurt serial the page heard,
     { type: 'throwStart', seq: 5, kind: 'M67', slot: 3 },
   ]);
 });
+it('GRENADE-BODIES-AS-THROWN: a hand throw names the view and displayed ticks its page drew the others at, on one clock read, as a round does; no other use does', () => {
+  const h = fixture(); h.seq(5);
+  const reads: number[] = [];
+  Object.assign(h.client, { viewTick: (now: number) => { reads.push(now); return 100.5; }, shownTick: (now: number) => { reads.push(now); return 99; } });
+  h.wire.throwEvent('M67', [0, 0, 0], [0, 1, 0], undefined, 5, 3);
+  h.wire.throwEvent('C4', [0, 0, 0], [0, 0, -1], { target: 0, slot: 0 }, 0, 2);
+  h.wire.throwEvent('LAW HEAT', [0, 0, 0], [200, 0, 0], undefined, undefined, undefined, 9);
+  const sent = h.send.mock.calls.map(call => call[0]);
+  expect(sent[0]).toMatchObject({ type: 'throw', kind: 'M67', viewTick: 100.5, shownTick: 99 });
+  expect(new Set(reads).size).toBe(1);
+  for (const other of sent.slice(1)) { expect(other).not.toHaveProperty('viewTick'); expect(other).not.toHaveProperty('shownTick'); }
+});
+it('GRENADE-BODIES-AS-THROWN: with no snapshot drawn (`shownTick` null) the throw names the view tick alone', () => {
+  const h = fixture(); h.seq(5);
+  Object.assign(h.client, { viewTick: () => 100.5, shownTick: () => null });
+  h.wire.throwEvent('M67', [0, 0, 0], [0, 1, 0], undefined, 5, 3);
+  const sent = h.send.mock.calls[0]![0];
+  expect(sent).toMatchObject({ viewTick: 100.5 }); expect(sent).not.toHaveProperty('shownTick');
+});

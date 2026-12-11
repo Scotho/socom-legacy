@@ -1,9 +1,10 @@
-import { SEAL_TUNING, type AiLoc, type Grid } from '@s2u/scene';
+import { probeGround, SEAL_TUNING, selectFloor, type AiLoc, type Grid } from '@s2u/scene';
 import { Traversal, TRAVERSAL_CLIP } from '../../viewer/src/traversal';
 import type { SimClips } from '../../viewer/src/simMap';
 import { ACTION_FAMILY, Walker, type MoverAction } from '../../viewer/src/mover';
 import type { TiltQuat } from '../../viewer/src/rootTilt';
-import { applyKnock, type Knock } from '../../viewer/src/net/blast';
+import type { OtherBody } from '../../viewer/src/pushApart';
+import { applyKnock, topMountKnock, type Knock } from '../../viewer/src/net/blast';
 import { HOSTAGE_TOP_SPEED_READING } from '../../viewer/src/locomotion';
 import { WEAPON_LINE_BOTS_READING } from '../../viewer/src/weaponLine';
 import { HostageObstacleRecord, recoveryRequest, recoverySuffix, recoveryTarget, selectRecoveryRay, HOSTAGE_AVOIDANCE_READING, type RecoveryRay, HostageRouteProbe, type RouteProbeSample } from './hostageAvoidance';
@@ -32,6 +33,10 @@ export interface FollowPlanner {
   correctMotionWithContact?(loc: AiLoc, proposed: readonly [number, number, number]): { feet: V3; obstacle: AiLoc | null };
   markObstacle?(raw: AiLoc, direction: readonly [number, number], contact: AiLoc): void;
   routeProbeCells?(raw: AiLoc, target: AiLoc, visit: (sample: RouteProbeSample) => boolean): boolean;
+  /** LATER 957: the walk from a cell toward a world point, each changed cell visited (`HostagePathPlanner.worldProbeCells`). */
+  worldProbeCells?(from: AiLoc, to: readonly [number, number, number], visit: (sample: { loc: AiLoc; word: number }) => boolean): boolean;
+  /** LATER 957: an overlay's footprint covers the cell (CAiOverlay::Contains): a bit-0x20 cell refused only then. */
+  dynamicFootprint?(loc: AiLoc): boolean;
   yieldRoute?(route: FollowPoint[], from: AiLoc, feet: V3, other: AiLoc): boolean;
   recoveryRays?(raw: AiLoc): readonly RecoveryRay[] | null;
   width?(loc: AiLoc): number;
@@ -50,6 +55,21 @@ const answered = (points: FollowPoint[], cost = 0): FollowTicket => ({ state: 'd
 export interface FollowLeader { id: number; feet: V3; yaw: number; velocity: V3; topSpeed: number; stance: 0 | 1 | 2 }
 
 /** Research 334 §1; FUN_005fb1c0 D:L508635-509081 and FUN_005fdf80 D:L510065-510069. Independently source-reviewed. */
+/**
+ * [reading, pending review] FOLLOW_FALLBACK_PULLBACK_READING (LATER 957; atlas-parity's read, 2026-11-29): r0004's
+ * follow-goal update (r4 0x006029a0, `FUN_005fb1c0`'s twin) holds an online-only insertion (r4 0x00602f34-0x00602f50) on
+ * its fallback arm -- the leader's trail gave no usable cell -- calling r4 0x00594dd0 (one caller), which rewrites the
+ * goal's target CELL (+0x104, one store r4 0x00594f28) to the last acceptable cell on CAiMap::WalkLine from the centre of
+ * the leader's cell (+0xa4 the leader's world position) toward the goal point, 0.2 of a cell a step, inside the leader's
+ * sub-map; IsCommandCellUsable refuses classes 0 / 8 / 9 / 10, and a bit-0x20 cell only where an overlay on the list
+ * contains it (r4 0x5952e0, CAiOverlay::Contains r4 0x515890; the 957 review's F1); a first cell refused writes
+ * nothing. The goal POINT is not rewritten. The same walk is inline in r0001 elsewhere (`FUN_0058f230` D:L450097-450108).
+ * The room is always online (a network game): the port runs it on every fallback. Not measured running.
+ */
+export const FOLLOW_FALLBACK_PULLBACK_READING = 'the target cell pulled back to the last usable cell on the leader-to-goal walk' as const;
+/** LATER 957: the cell classes IsCommandCellUsable refuses on the pull-back's walk (a bit-0x20 cell apart: refused only inside an overlay's footprint). */
+export const FOLLOW_PULLBACK_REFUSED_CLASSES: readonly number[] = [0, 8, 9, 10];
+
 export const FOLLOW_RULES_READING = {
   capacity: 75, loopWindow: 5, trailStart: 8, radius: 15, arrival: 1.25, matchRadius: 4.5,
   leaderFactor: 1.2, floor: 0.25, retry: 2.5, cell: 10, fallbackVelocity: 0.65,
@@ -280,11 +300,35 @@ export function followThrottle(goalDistance: number, leaderSpeed: number, leader
 
 /** Dedicated-room CAiSFollow: no host-local CSealCtrl exists, so its rear-probe/turn (sub 5) and WAIT_UP gates never run. */
 export class HostageFollow {
+  /**
+   * LATER 957 (`FOLLOW_FALLBACK_PULLBACK_READING`): the last acceptable cell on the walk from the centre of the leader's
+   * cell toward `point` (the planner's `worldProbeCells`: steps of 0.2 of a cell, the leader's sub-map, the edge and a cell
+   * with no record ending it), a cell of class 0, 8, 9 or 10, or one with the bit 0x20 that an overlay's footprint covers,
+   * stopping it (the actor stamp alone does not); null when the
+   * leader has no cell, the walk is not offered, or its first cell is refused (r4 0x00594dd0 then writes nothing).
+   */
+  private pullBack(leaderFeet: readonly [number, number, number], point: readonly [number, number, number], map: number): AiLoc | null {
+    const from = this.planner.locate(leaderFeet, map);
+    if (!from || !this.planner.worldProbeCells) return null;
+    let last: AiLoc | null = null;
+    this.planner.worldProbeCells(from, point, ({ loc, word }) => {
+      // r4 0x5952e0 (r0001 `FUN_0058fa70` D:L450237-450275): the bit 0x20 refuses only where an overlay on the list contains
+      // the cell (CAiOverlay::Contains r4 0x515890; the 957 review's F1) -- in the port the bit is also every body's actor
+      // stamp (`HostageObstacles.moveActor`), the leader's own cell included, which alone is usable.
+      if (FOLLOW_PULLBACK_REFUSED_CLASSES.includes(word & 31) || ((word & 0x20) !== 0 && this.planner.dynamicFootprint?.(loc) === true)) return false;
+      last = { map: loc.map, x: loc.x, z: loc.z };
+      return true;
+    });
+    return last;
+  }
+
   sub = 0;
   goal: V3 | null = null;
   velocity: V3 = [0, 0, 0];
   stance: 0 | 1 | 2 = 0;
   private readonly walker: Walker;
+  /** The collision grid the walker stands on (`shove`'s floor test). */
+  private readonly grid: Grid;
   private route: FollowPoint[] = [];
   private ticket: FollowTicket | null = null;
   /** SHOTS-1208 r108: a request was registered by the last sub 0 (its answer becomes the route); false after an untraversable target. */
@@ -295,6 +339,17 @@ export class HostageFollow {
   private arrivedLeader: AiLoc | null = null;
   private location: AiLoc | null = null;
   private previousLocation: AiLoc | null = null;
+  /**
+   * LEADER-CELL (FISHHOOK-HOSTAGE-DROP; reading, pending review): the leader's AI location as the follow tick reads it --
+   * his last NAVIGABLE cell, the body's +0xe8 (`FUN_005fb1c0` copies the leader's +0xe8 to the follow state's +0xc0,
+   * D:L508620), which `FUN_005b7ba0` (the body's AI-map update; raw cell +0xe4, D:L471283) writes only when the raw
+   * cell's soil is navigable (D:L471318). Kept here per leader id. Named differences of the port: the original keeps it on
+   * the leader's body every tick from his spawn on, where here it refreshes only on this follower's ticks (a leader not
+   * yet seen on navigable soil is read at his raw cell, as before; one that moved while unfollowed is stale until
+   * the next navigable sighting); and the original rewrites +0xe8 only when x/z changed or +0x1061 forces it
+   * (D:L471284-471286, D:L471309), where here every navigable sighting replaces it (a same-x/z cell on another sub-map).
+   */
+  private leaderLocation: { id: number; loc: AiLoc } | null = null;
   private readonly steering = new HostageSteering();
   private segmentStart: V3 | null = null;
   private previousDot = 0;
@@ -335,10 +390,12 @@ export class HostageFollow {
 
   constructor(private readonly planner: FollowPlanner, grid: Grid, feet: V3, yaw: number, private readonly defaultMaterial = '', clips: SimClips | null = null,
     private readonly actorWorld?: HostageActorWorld, private readonly doors?: FollowDoors) {
+    this.grid = grid;
     this.walker = new Walker(grid);
-    this.walker.onlineAi = true;                                  // R4P-104: `CSealCtrlAi` online: class 0's landing clip (r0004 0x5b2168-0x5b21a4)
+    this.walker.onlineAi = true;                                 // R4P-104: `CSealCtrlAi` online: class 0's landing clip (r0004 0x5b2168-0x5b21a4)
     this.walker.idleFrame = false;                                // IDLE-FRAME's BOT ADAPTATION: a hostage's stick is its AI's, no pad (LATER 1053)
     this.walker.weaponLineCast = WEAPON_LINE_BOTS_READING === 'cast';   // SEGMENT-BODY (review 2 F3): an AI body (`CSealCtrlAi`, +0x2c 0)
+    this.walker.bodyAi = true;                                    // HOSTAGE-SOLID: `CSealCtrlAi`'s +0x30 answers 1 (research 426 s3): an AI pair at 0.65
     // FUN_005b2620 D:L468322–468347 requires these six anim-set motions before dispatch.
     const required = HOSTAGE_CLIMB_READING.required;
     const available = (name: string) => !!clips?.table?.has(name) && clips.clips.some(c => c.name === name);
@@ -350,6 +407,47 @@ export class HostageFollow {
     if (this.traversal && clips) this.traversal.setClips(clips.clips, clips.table);
     Object.assign(this.walker.state, { x: feet[0], y: feet[1], z: feet[2], yaw });
     this.location = planner.locate(feet);
+  }
+  /**
+   * HOSTAGE-SOLID (research 426 s8; reading, pending review): the other bodies this hostage's walker is slid against
+   * (`Walker.bodies`, `FUN_0054f7e0`'s contact slide): the room's extraction sets it (`ExtractionAuthority`). Unset, the
+   * body walks through bodies.
+   */
+  set bodies(source: (() => readonly OtherBody[]) | null) { this.walker.bodies = source; }
+  /** Whether the body stands still: its last step moved it nowhere horizontally (`velocity`, the feet's delta). */
+  get still(): boolean { return this.velocity[0] === 0 && this.velocity[2] === 0; }
+  /**
+   * HOSTAGE-SOLID round 3 (`PUSH_APART_HOSTAGE_SHOVE_PLACEHOLDER`, a stand-in for the original's own reaction): moves the
+   * still body by (dx, dz) through its own walker's AI move (`Walker.glideAi`: the hull's walls, its own slide against
+   * the other bodies, the floor at the end), on the ground only, and only where the floor under the new feet is not more
+   * than a step (`SEAL_TUNING.stepHeight`) below its own: never off a ledge. The body's own velocity is left as it was
+   * (the shove is not its move). Whether it moved.
+   *
+   * The floor is tested twice (the delta review's minor finding): at the TARGET before the move -- the common case, the
+   * shove straight ahead onto a ledge, refused without moving -- and at where `glideAi` actually ENDS, which differs from
+   * the target when its hull slides her along a wall (the wall's normal part taken off): if that slide carried her off
+   * her floor (she is airborne after it), she is set back where she stood (`Walker.place` from her own feet, a step
+   * over them). The second test acts only where the first let a fall through, which no flat floor gives.
+   *
+   * HOSTAGE-PUSH-r0004 (`mirrorBelow`): a step her hull's wall slide cuts to under `minFraction` of its length counts as
+   * refused -- she is set back where she stood, as above -- so the caller can try the mirror. The distance moved; 0 when
+   * refused.
+   */
+  shove(dx: number, dz: number, minFraction = 0): number {
+    const w = this.walker, s = w.state;
+    if (this.thrown || w.airborne || this.traversal?.active || w.dead) return 0;
+    const floor = selectFloor(probeGround(this.grid, s.x + dx, s.z + dz), s.y + SEAL_TUNING.stepHeight);
+    if (!floor || floor.y < s.y - SEAL_TUNING.stepHeight) return 0;
+    const vx = s.vx, vz = s.vz, x0 = s.x, y0 = s.y, z0 = s.z;
+    w.glideAi(dx, dz, undefined, this.defaultMaterial);
+    if (w.airborne) { w.place(x0, y0 + 1, z0); s.vx = vx; s.vz = vz; return 0; }   // the slid end left her floor: no shove
+    s.vx = vx; s.vz = vz;
+    const moved = Math.hypot(s.x - x0, s.z - z0);
+    if (moved > 0 && moved < minFraction * Math.hypot(dx, dz)) {   // slid to under the fraction: refused, set back
+      w.place(x0, y0 + 1, z0); s.vx = vx; s.vz = vz;
+      return 0;
+    }
+    return moved;
   }
   /** Original actor+0x38 velocity; snapshot displacement also includes map correction. */
   get bodyVelocity(): V3 { const s = this.walker.state; return [s.vx, s.vy, s.vz]; }
@@ -365,7 +463,10 @@ export class HostageFollow {
    * SEAL's mass, `actor+0xf84` L419803, divided in `FUN_0057e770` D:L441053): the room's own `applyKnock` (`../../viewer/src/net/blast`), a climb popped as a
    * SEAL's is, then the throw by side -- Fall forward or backwards, Land, a get-up alive (`Walker.knock`). True when laid.
    */
-  knock(k: Knock): boolean { return applyKnock(this.walker, this.traversal, k); }
+  knock(k: Knock, dead = false): boolean {
+    // LATER 1644: r0004's top-mount clause (`topMountKnock`, D4:L481563-481569) before the pop, as the room's `layKnock`.
+    return applyKnock(this.walker, this.traversal, topMountKnock(k, this.traversal, this.walker.state.yaw, dead));
+  }
   /** LATER 354: the body dead -- a thrown corpse's landing held down, no get-up (`FUN_0057e770` kind 8, D:L440999-441001). */
   set dead(on: boolean) { this.walker.dead = on; }
   /** The body's action (`Walker.action`): the snapshot's (LATER 354: a knock's Fall, Land and get-up). */
@@ -556,7 +657,14 @@ export class HostageFollow {
       this.started = true;
     }
     this.stance = 0; // escortee bit: FUN_005fc590, D:L509156-509211.
-    const raw = this.planner.locate(this.feet, this.location?.map), there = this.planner.locate(leader.feet);
+    const raw = this.planner.locate(this.feet, this.location?.map), leaderRaw = this.planner.locate(leader.feet);
+    // LEADER-CELL: the leader's last navigable cell (+0xe8, FUN_005fb1c0 D:L508620), not his raw one. Was: the raw cell,
+    // so a leader standing on no cell ended the tick below before the follow state machine and its retry ran.
+    if (this.leaderLocation && this.leaderLocation.id !== leader.id) this.leaderLocation = null;
+    if (leaderRaw && this.planner.traversable(leaderRaw)) this.leaderLocation = { id: leader.id, loc: leaderRaw };
+    // Before this follower's first navigable sighting of him, his raw cell, as before (the original's +0xe8 holds a cell
+    // from his spawn on; the port has none to keep yet -- the named difference (a)).
+    const there = this.leaderLocation?.loc ?? leaderRaw;
     // FUN_005b7ba0 D:L471288-471318: blocked soil updates raw +e4, retains last navigable +e8.
     if (raw && this.planner.traversable(raw)) {
       // FUN_005b7ba0 D:L471307-471318: previous navigable cell is independent of route segment origin.
@@ -712,6 +820,7 @@ export class HostageFollow {
       const yaw = leader.yaw * Math.PI / 180;
       const [fx, fz] = trail.heading ?? [-Math.sin(yaw), -Math.cos(yaw)];
       const goal = formationGoalCell(trail, [fx, fz], formation, this.planner);
+      let pulled: AiLoc | null = null;
       if (goal) {
         this.goal = this.planner.point(goal);
       } else {
@@ -722,8 +831,11 @@ export class HostageFollow {
         const c = FOLLOW_RULES_READING.cell, k = FOLLOW_RULES_READING.fallbackVelocity;
         this.goal = [leader.feet[0] + k * leader.velocity[0] - depth * c * fx + lateral * c * fz,
           leader.feet[1] + k * leader.velocity[1], leader.feet[2] + k * leader.velocity[2] - depth * c * fz - lateral * c * fx];
+        // LATER 957 (`FOLLOW_FALLBACK_PULLBACK_READING`): online, the target CELL is the last acceptable one on the walk
+        // from the leader's cell toward this point; the point itself stands.
+        pulled = this.pullBack(leader.feet, this.goal, there.map);
       }
-      const target = this.planner.locate(this.goal, there.map);
+      const target = pulled ?? this.planner.locate(this.goal, there.map);
       if (!target) return;
       goalDistance = distance(this.feet, this.goal); arrived = goalDistance <= FOLLOW_RULES_READING.arrival * FOLLOW_RULES_READING.radius;
       // FUN_005fc7d0 D:L509239-509258 extracts x/z only; a changed submap is not an infinite distance.

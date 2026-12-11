@@ -270,6 +270,27 @@ export const UI_GPU_LOSS_LIMIT_ADAPTATION = Object.freeze({ losses: 3, windowMs:
  */
 export const UI_GPU_RESTORE_WAIT_MS_ADAPTATION = 5000;
 
+/**
+ * UI_GPU_HIDDEN_LOSS_UNCOUNTED_ADAPTATION: no original; a browser adaptation. A context lost while the page is hidden
+ * (`document.visibilityState === "hidden"`) is the browser's to take and give back -- a browser may delay its restore
+ * until the tab is shown -- so such a loss does not count toward `UI_GPU_LOSS_LIMIT_ADAPTATION`, and its
+ * `UI_GPU_RESTORE_WAIT_MS_ADAPTATION` runs only while the page is visible: a loss on a hidden page starts no wait until
+ * the page is shown (`visibilitychange`), and a page hidden during any lost state pauses the running wait, a fresh full
+ * wait starting when it is shown, unless the context came back meanwhile. A loss on a visible page stays counted even
+ * if the page hides before its restore (it was a visible loss); a GL error (GM.R13) counts, hidden or not. The reason is a player's report relayed
+ * by the owner ("Whenever I tab out of the game I lose my texture pack": the menus' pack needs the GPU path at scale 2
+ * or more); that a hidden-tab loss is that player's cause is unproven (`e2e/uiGpuLoss.spec.ts` with the page hidden,
+ * and a manual tab-out, would show it).
+ */
+export const UI_GPU_HIDDEN_LOSS_UNCOUNTED_ADAPTATION = true;
+
+/** The page's document as a surface reads it: its visibility and `visibilitychange` (a test's own fake). */
+export interface UiGpuSurfaceDocument {
+  readonly visibilityState: string;
+  addEventListener(type: 'visibilitychange', listener: () => void): void;
+  removeEventListener(type: 'visibilitychange', listener: () => void): void;
+}
+
 /** The canvas a GPU surface draws onto: a WebGL2 canvas that dispatches the context events. */
 export interface UiGpuSurfaceCanvas extends UiGpuCanvas {
   addEventListener(type: 'webglcontextlost' | 'webglcontextrestored', listener: (e: Event) => void): void;
@@ -321,6 +342,11 @@ export interface UiGpuSurfaceOptions {
   /** The surface's name for the switch's session kill. */
   surface: UiGpuSurface;
   clock: UiGpuSurfaceClock;
+  /**
+   * The page's document, read for its visibility (`UI_GPU_HIDDEN_LOSS_UNCOUNTED_ADAPTATION`); absent, `globalThis.document`
+   * where there is one; null or no document, the page is taken as visible.
+   */
+  document?: UiGpuSurfaceDocument | null;
   /** The page's switch (`pageUiGpuSwitch()`); absent, nothing is counted or killed outside the surface (a test). */
   host?: UiGpuSurfaceHost;
   /** The blend table's value for the surface (GM.R6), or the switch's answer at each frame's scale (GM-12b). */
@@ -485,7 +511,8 @@ type LoseExt = { loseContext(): void; restoreContext(): void };
  *   (`UI_GPU_LOSS_FALLBACK_ADAPTATION`), never black. **Restore in place** (`webglcontextrestored`): a new backend on the
  *   same context, its links begun, the GPU back once linked; the time recorded (`stats.restores`).
  *   `UI_GPU_RESTORE_WAIT_MS_ADAPTATION` without a restore, or `UI_GPU_LOSS_LIMIT_ADAPTATION`'s losses in its window,
- *   kill the session (**L3**: the switch's session kill; L2's software for the rest of it).
+ *   kill the session (**L3**: the switch's session kill; L2's software for the rest of it). A context lost while the page
+ *   is hidden is not counted, and the wait runs only while the page is visible (`UI_GPU_HIDDEN_LOSS_UNCOUNTED_ADAPTATION`).
  * - **A GL error is a loss** (GM.R13): a throw inside the GPU present is logged with the plan's hash, counted toward the
  *   limit, that frame drawn by the software at 1x, and the backend rebuilt in place on the live context.
  * - **`release`** (the match's `leave`): the textures and programs deleted and the context let go (`loseContext`; not a
@@ -519,6 +546,7 @@ export class UiGpuSurfacePresenter implements UiPresenter {
   private lostAt: number | null = null;
   private restoredAt: number | null = null;
   private waitTimer: unknown = null;
+  private unwatchShown: (() => void) | null = null;   // a lost state's `visibilitychange` listener's removal
   private afterLoss = false;     // the links running now follow a loss (frames L2 at 1x, the restore timed)
   private lastWas: 'gpu' | 'software' | null = null;
   private showing: 'gpu' | 'software' | null = null;
@@ -851,15 +879,17 @@ export class UiGpuSurfacePresenter implements UiPresenter {
   /**
    * A loss: a context lost (`context`) or a GL error inside a present (`error`, GM.R13). Counted toward the loss limit;
    * at the limit the session is killed (L3). A lost context waits for its restore (`UI_GPU_RESTORE_WAIT_MS_ADAPTATION`);
-   * after an error the context is alive, and the backend is rebuilt on it now.
+   * after an error the context is alive, and the backend is rebuilt on it now. A context lost while the page is hidden is
+   * not counted, and any lost context's wait runs only while the page is visible (`UI_GPU_HIDDEN_LOSS_UNCOUNTED_ADAPTATION`).
    */
   private lose(cause: 'context' | 'error', why: string): void {
     if (this.st !== 'compiling' && this.st !== 'ready') return;
     const now = this.o.clock.now();
     this.o.log?.(`[uiGpu] ${this.o.surface}: ${why}`);
     this.losses++;
+    const hidden = UI_GPU_HIDDEN_LOSS_UNCOUNTED_ADAPTATION && cause === 'context' && this.page()?.visibilityState === 'hidden';
     this.lossTimes = this.lossTimes.filter((t) => now - t < UI_GPU_LOSS_LIMIT_ADAPTATION.windowMs);
-    this.lossTimes.push(now);
+    if (!hidden) this.lossTimes.push(now);
     this.lostAt = now; this.restoredAt = null; this.afterLoss = true;
     const live = cause === 'error' && this.gl?.isContextLost() !== true;
     this.dropBackend(live);
@@ -872,7 +902,36 @@ export class UiGpuSurfacePresenter implements UiPresenter {
     }
     this.st = 'lost';
     this.show('software');
+    if (UI_GPU_HIDDEN_LOSS_UNCOUNTED_ADAPTATION) this.waitWhileShown(); else this.startWait();
+  }
+
+  /** The restore wait (`UI_GPU_RESTORE_WAIT_MS_ADAPTATION`): no restore by its end is the session's kill. */
+  private startWait(): void {
     this.waitTimer = this.o.clock.setTimeout(() => { this.waitTimer = null; if (this.st === 'lost') this.die('restore-timeout'); }, UI_GPU_RESTORE_WAIT_MS_ADAPTATION);
+  }
+
+  /**
+   * The restore wait runs only while the page is visible, for the whole lost state: a page hidden while lost pauses the
+   * wait (the running timer cleared), a page shown starts a fresh full wait; a loss on a hidden page starts none until
+   * shown. The listener lives until the restore, the kill, the release or the dispose (`clearWait` takes it off).
+   */
+  private waitWhileShown(): void {
+    const doc = this.page();
+    if (!doc) { this.startWait(); return; }
+    const changed = (): void => {
+      if (this.st !== 'lost') return;
+      if (doc.visibilityState === 'hidden') this.stopTimer();
+      else if (this.waitTimer === null) this.startWait();
+    };
+    doc.addEventListener('visibilitychange', changed);
+    this.unwatchShown = () => doc.removeEventListener('visibilitychange', changed);
+    if (doc.visibilityState !== 'hidden') this.startWait();
+  }
+
+  /** The page's document (the option, else `globalThis.document`), or null. */
+  private page(): UiGpuSurfaceDocument | null {
+    if (this.o.document !== undefined) return this.o.document;
+    return (globalThis as { document?: UiGpuSurfaceDocument }).document ?? null;
   }
 
   /**
@@ -960,6 +1019,11 @@ export class UiGpuSurfacePresenter implements UiPresenter {
   }
 
   private clearWait(): void {
+    this.stopTimer();
+    if (this.unwatchShown) { this.unwatchShown(); this.unwatchShown = null; }
+  }
+
+  private stopTimer(): void {
     if (this.waitTimer !== null) { this.o.clock.clearTimeout(this.waitTimer); this.waitTimer = null; }
   }
 

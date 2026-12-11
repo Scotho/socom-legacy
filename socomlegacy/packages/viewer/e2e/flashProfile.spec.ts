@@ -181,7 +181,7 @@ async function throwAndMeasure(page: Page, backend: Backend, picture: Picture, n
     refilled = 1;
   }
   expect(await page.evaluate((it) => window.__viewer.selectItem(it), item)).toBe(true);
-  const thrown = await page.evaluate(() => window.__viewer.throwGrenade(0.1));
+  const thrown = await page.evaluate(() => window.__viewer.throwGrenade(0.167));   // LATER 1302: 0.167 s keeps the old 0.1 s hold's power (0.271); 0.1 is now under the abort
   expect(thrown, `${item}: thrown`).not.toBeNull();
   // The detonation: an explosion recorded, or (the Mark141) the white-out on.
   await expect.poll(() => page.evaluate(([b, flash]) => window.__viewer.grenade().explosions.length > (b as number)

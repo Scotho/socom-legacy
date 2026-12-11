@@ -151,8 +151,8 @@ describe('the pass: a pad of another layout taught by press', () => {
     hold({}, 64);
     expect(b.usable()).toBe(true);
     expect(lp.connected(), 'read through its layout at once, no reload').toBe(true);
-    lp.setDeadZone(0.2);
-    expect(profile()!.deadZone).toBe(0.2);
+    lp.setDeadZone('left', 0.2);
+    expect(profile()!.deadZoneLeft).toBe(0.2);                // LATER 1962: the left stick's field
     expect(profile()!.layout, 'the dead zone saved beside the layout, not over it').not.toBeUndefined();
     expect(profile()!.layout!.buttons[0]).toEqual({ button: 2 });
     remap.close();
@@ -171,16 +171,17 @@ describe('the pass: a pad of another layout taught by press', () => {
     expect(r.b.teachState()).toMatchObject({ name: 'Circle' });
   });
 
-  // Controller-first: during the pass the raw pad cannot walk the menus, so a step that may be skipped is skipped from
-  // the pad itself -- a tap (shorter than the hold) of the button already taught as Circle.
-  it('a tap of the taught Circle skips a step that may be skipped; a hold of it is refused as already Circle', () => {
+  // Controller-first: during the pass the raw pad cannot walk the menus, so the pass is driven from the pad itself -- a
+  // tap (shorter than the hold) of the button already taught as Cross passes a step that may be skipped (Next), and one
+  // of Circle is Skip (LATER 2019: the whole pass left, the required steps kept once taught; `padTeachWizard.test.ts`).
+  it('a tap of the taught Cross is Next on a step that may be skipped; a hold of the taught Circle is refused as already Circle', () => {
     const r = rig([adapter()]);
     r.rest();
     r.b.teach();
     for (const s of TEACH_STEPS.filter((t) => t.required)) { r.rest(); r.hold(TEACH_INPUT[s.name]!, HOLD_TO_BIND_MS_ADAPTATION + 32); }
     r.rest();
     expect(r.b.teachState()).toMatchObject({ name: 'Square', required: false });
-    r.hold(TEACH_INPUT['Circle']!, 200);
+    r.hold(TEACH_INPUT['Cross']!, 200);
     r.rest();
     expect(r.b.teachState()).toMatchObject({ name: 'Triangle' });
     r.hold(TEACH_INPUT['Circle']!, HOLD_TO_BIND_MS_ADAPTATION + 32);

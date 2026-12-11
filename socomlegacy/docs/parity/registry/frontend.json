@@ -693,13 +693,13 @@
   },
   {
    "id": "frontend.text.glyph.fallback",
-   "claim": "An unknown code draws the glyph of 'A' + code % 26 (then the map's first); 0x0D draws nothing.",
+   "claim": "An unknown code draws the face's '?' (then the map's first); 0x0D draws nothing (r0004; r0001 drew 'A' + code % 26).",
    "level": "reading",
-   "source": "FUN_0035a3a0 D:L255682-255798",
+   "source": "r4 0x00377b80 D4:L277155; r0001 FUN_0035a3a0 D:L255682-255798",
    "note": "docs/research/111-ui-text.md",
    "tests": [
-    {"file":"packages/ui/test/textFaces.parity.test.ts","name":"every letter A-Z is in both faces, so an unknown code draws the letter 'A' + code % 26 and never the last resort (R111.6)","data":"none"},
-    {"file":"packages/ui/test/text/face.test.ts","name":"its own; none for 0x0D; else the letter A + code % 26; else the map's lowest code","data":"none"},
+    {"file":"packages/ui/test/textFaces.parity.test.ts","name":"RED (LATER 1783): both faces hold '?', so an unknown code draws '?' and never the last resort (R111.6)","data":"none"},
+    {"file":"packages/ui/test/text/face.test.ts","name":"RED (LATER 1783): its own; none for 0x0D; else the face's '?'; else the map's lowest code","data":"none"},
     {"file":"packages/ui/test/text/textDisc.test.ts","name":"every caption of every dialog lays out in its face with no code the face lacks","data":"disc"}
    ]
   },

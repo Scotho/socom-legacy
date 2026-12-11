@@ -6,6 +6,7 @@ import { customMapDetail, readinessSentence } from '../../packs/readiness';
 import type { ModsAdapter, ModsFile, ModsRowView, ModsView } from '../state';
 import { HD_PACK_AUTHOR, HD_PACK_CREDIT } from '../../hdPackCredit';
 import { setTexturePackSource } from '../texturePackSetting';
+import { pagePackReport, type PackReport } from '../../packs/packReport';
 
 /**
  * B206 ML-2 (ML.R6, ML.R7): the MODS screen's adapter -- reads and writes only through the one registry (ML-1,
@@ -46,7 +47,24 @@ export interface ModsDeps {
   registry?: () => Promise<ModsRegistry>;
   /** TEST_HD_PACK_BUTTON_ADAPTATION: the served pack's source; absent, `servedHdSource()`, imported on the press. */
   testHdSource?: () => Promise<HdPackSource>;
+  /** HD-DIAG: the HD pack report (its status line, its text, its change notice); absent, the page's (`pagePackReport`). */
+  report?: Pick<PackReport, 'status' | 'report' | 'subscribe'>;
+  /** HD-DIAG: the clipboard's write; absent, the browser's `navigator.clipboard.writeText`. */
+  clipboard?: (text: string) => Promise<void>;
 }
+
+/**
+ * HD-DIAG (the owner, 2026-12-08, verbatim: "can you perhaps add some logging that could help us identify this? like a
+ * partial hd application, or a failure of some sort?"; A PLAYTEST INSTRUMENT, A BROWSER ADAPTATION, product track): the
+ * MODS screen's HD pack status line under the texture pack selector, and its Copy report button -- the report written to
+ * the clipboard inside the click; refused, it is shown in a selectable field instead. It changes nothing a pack does.
+ */
+export const HD_REPORT_ADAPTATION = 'HD-DIAG: the HD pack status line and Copy report on the MODS screen, a playtest instrument (the owner, 2026-12-08)' as const;
+/** The Copy report button's attribute (no `data-act`: the button is the adapter's own, the grammar never sees it). */
+export const HD_REPORT_COPY_ATTR = 'data-hd-report-copy';
+export const HD_REPORT_COPY_LABEL = 'Copy report';
+export const HD_REPORT_COPIED = 'HD texture report copied.';
+export const HD_REPORT_NOT_COPIED = 'The clipboard refused the report: select it below and copy it.';
 /** The hidden file input's id (the drop zone's "Choose a file"). */
 export const MODS_FILE_INPUT_ID = 'mods-file';
 
@@ -155,6 +173,24 @@ export function liveMods(doc: Document, notify: () => void, deps: ModsDeps = {})
   let total = 0;
   /** TEST_HD_PACK_BUTTON_ADAPTATION: the served pack is downloading (its words are the files fetched of its files, LATER 742). */
   let downloading = false;
+  /** HD-DIAG: the page's HD pack report, heard so the status line redraws; the text shown when the clipboard refused it. */
+  const hdReport = deps.report ?? pagePackReport();
+  const offHdReport = hdReport.subscribe(notify);
+  let shownReport: string | null = null;
+  const hdStatus = (): string | null => { try { return hdReport.status(); } catch { return null; } };
+  /** HD-DIAG: the report written inside the press (a click keeps its user activation); a refusal shows it in a field. */
+  const copyHdReport = (): void => {
+    let text: string;
+    try { text = hdReport.report(); } catch { return; }
+    const write = deps.clipboard ?? ((t: string): Promise<void> => {
+      const clip = doc.defaultView?.navigator.clipboard;
+      return clip ? clip.writeText(t) : Promise.reject(new Error('no clipboard'));
+    });
+    let done: Promise<void>;
+    try { done = write(text); } catch (x) { done = Promise.reject(x); }
+    void done.then(() => { shownReport = null; message = { words: HD_REPORT_COPIED, tone: 'good' }; notify(); },
+      () => { shownReport = text; message = { words: HD_REPORT_NOT_COPIED, tone: 'bad' }; notify(); });
+  };
   const reg = (): Promise<ModsRegistry> => registry ??= load().then((r) => {
     unsubscribe.push(r.modsState.subscribe(() => { void refresh(); }));
     unsubscribe.push(r.subscribe((e: LocalPackProgress) => {
@@ -192,7 +228,9 @@ export function liveMods(doc: Document, notify: () => void, deps: ModsDeps = {})
   const api: ModsAdapter & { dispose(): void } = {
     open() { void refresh().catch(() => { ready = true; message = { words: 'The packs kept in this browser could not be read.', tone: 'bad' }; notify(); }); },
     view: () => ({ ready, rows: rows(), busy, message, storePage: HD_PACK_STORE_PAGE_PLACEHOLDER, texture: state.texture, testHdPack: true,
-      textures: [{ id: null, label: 'Original' }, ...rows().filter((r) => r.kind === 'hd' || r.kind === 'texture').map((r) => ({ id: r.id, label: r.name }))] }),
+      textures: [{ id: null, label: 'Original' }, ...rows().filter((r) => r.kind === 'hd' || r.kind === 'texture').map((r) => ({ id: r.id, label: r.name }))],
+      hdStatus: hdStatus(), hdReport: shownReport }),
+    copyHdReport,
     // RB-5: the chooser opens only inside a user activation (a click, a tap, a key); the grammar never calls this from a
     // pad's press, whose Cross says how instead (`../grammar` `MODS_CHOOSER_POINTER_WORDS`).
     choose() { picker.value = ''; picker.click(); },
@@ -250,9 +288,11 @@ export function liveMods(doc: Document, notify: () => void, deps: ModsDeps = {})
       releaseSetting();
       for (const u of unsubscribe) u();
       unsubscribe = [];
+      offHdReport();
       picker.removeEventListener('change', onPick);
       doc.removeEventListener('dragover', onOver, true);
       doc.removeEventListener('drop', onDrop, true);
+      doc.removeEventListener('click', onCopy, true);
     },
   };
   // WM-PACKS-SETTING (a browser adaptation): Settings > Display's Texture pack reads this view and chooses through this
@@ -272,8 +312,15 @@ export function liveMods(doc: Document, notify: () => void, deps: ModsDeps = {})
     e.preventDefault(); e.stopPropagation();
     void droppedFiles(e.dataTransfer).then((files) => { api.drop(files); }, () => { message = { words: 'The dropped folder could not be read.', tone: 'bad' }; notify(); });
   };
+  // HD-DIAG: the Copy report button's click, taken here (it has no `data-act`, so the grammar never acts on it).
+  const onCopy = (e: Event): void => {
+    const el = e.target as Element | null;
+    if (!el || typeof el.closest !== 'function' || !el.closest(`[${HD_REPORT_COPY_ATTR}]`)) return;
+    copyHdReport();
+  };
   picker.addEventListener('change', onPick);
   doc.addEventListener('dragover', onOver, true);
   doc.addEventListener('drop', onDrop, true);
+  doc.addEventListener('click', onCopy, true);
   return api;
 }

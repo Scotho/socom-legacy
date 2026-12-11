@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { MenuInputSource, UsbKey } from '@s2u/ui';
 import { uiParams } from '../../ui/test/keyboard/fixtures';
 import { MenuPageInput } from '../src/menuInput';
+import { FEATURE_BINDS_KEY, featureBindsRecord, parseFeatureBinds } from '../src/padExtras';
 import { ENTER_CHAT_STALE_MS, ENTER_OPENS_CHAT_ADAPTATION, SoftKeyboardKeys, connectSoftKeyboard } from '../src/softKeyboardKeys';
 
 /**
@@ -265,5 +266,40 @@ describe("connectSoftKeyboard: the menus' source given step 6's pop, the target 
     document.body.dispatchEvent(e);
     expect([e.defaultPrevented, source.usbKey?.() ?? null]).toEqual([false, null]);
     c.detach();
+  });
+});
+
+/**
+ * LATER 2020 (product track; a browser adaptation, OT.R28 / OT.R169; MISSION OT.R192): the lobby's Enter is the "Open text
+ * chat" page bind (`./padExtras` `chatAll`, Enter by default) -- a rebind applies here as in a round. The key queued is
+ * still the USB Enter (HID 0x28) the screen's `USBKBD_ENTER` binding fires on; Numpad Enter only while the bind is Enter.
+ */
+describe('LATER 2020: the lobby chat opens on the Open text chat page bind', () => {
+  let detach: (() => void) | null = null;
+  afterEach(() => { detach?.(); detach = null; localStorage.clear(); });
+  const setup = (): SoftKeyboardKeys => {
+    const keys = new SoftKeyboardKeys(() => 0);
+    detach = keys.attach(window, closed(), false, () => LOBBY);
+    return keys;
+  };
+  const press = (code: string, o: KeyboardEventInit = {}): KeyboardEvent => { const e = key('keydown', code, o); document.body.dispatchEvent(e); return e; };
+  it('rebound to Y: Y is queued as the USB Enter; Enter and Numpad Enter pass untouched', () => {
+    localStorage.setItem(FEATURE_BINDS_KEY, featureBindsRecord({ ...parseFeatureBinds(null), chatAll: [{ kind: 'key', code: 'KeyY' }, null] }));
+    const keys = setup();
+    expect(press('Enter').defaultPrevented).toBe(false);
+    expect(press('NumpadEnter').defaultPrevented).toBe(false);
+    expect(keys.menuKey()).toBeNull();
+    expect(press('KeyY').defaultPrevented).toBe(true);
+    expect(keys.menuKey()).toBe(0x28);
+  });
+  it('cleared: no key opens the lobby chat from the keyboard; Ctrl+Enter bound: Ctrl+Enter does, Enter does not', () => {
+    localStorage.setItem(FEATURE_BINDS_KEY, featureBindsRecord({ ...parseFeatureBinds(null), chatAll: [null, null] }));
+    const keys = setup();
+    expect(press('Enter').defaultPrevented).toBe(false);
+    expect(keys.menuKey()).toBeNull();
+    localStorage.setItem(FEATURE_BINDS_KEY, featureBindsRecord({ ...parseFeatureBinds(null), chatAll: [{ kind: 'key', code: 'Enter', ctrl: true }, null] }));
+    expect(press('Enter').defaultPrevented).toBe(false);
+    expect(press('Enter', { ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(keys.menuKey()).toBe(0x28);
   });
 });

@@ -56,7 +56,7 @@ describe('the PS2 selection applies the requested browser graphics profile', () 
     expect(localStorage.getItem(GRAPHICS_BACKEND_KEY)).toBe('webgl2');
     expect(readVideoSettingsV2((key) => localStorage.getItem(key))).toEqual(expected);
     for (const [key, value] of kept) expect(localStorage.getItem(key), key).toBe(value);
-    const rows = o.categories().find((c) => c.id === 'display')!.rows;
+    const rows = o.categories().find((c) => c.id === 'video')!.rows;
     expect(rows.find((r) => r.id === VIDEO_ROW_IDS.renderScalePct)?.locked).toBe('PS2 pixels: 640 x 448');
     expect(rows.find((r) => r.id === VIDEO_PICTURE_ROW)?.note).toMatch(/next match/i);
   });
@@ -147,7 +147,7 @@ describe('the PS2 selection applies the requested browser graphics profile', () 
     o.set(VIDEO_PICTURE_ROW, 0);
     expect(pagePicture().get()).toBe('modern');
     expect(settings().get()).toEqual(own);
-    expect(o.categories().find((c) => c.id === 'display')!.rows
+    expect(o.categories().find((c) => c.id === 'video')!.rows
       .find((r) => r.id === VIDEO_ROW_IDS.renderScalePct)?.locked).toBeUndefined();
   });
 });

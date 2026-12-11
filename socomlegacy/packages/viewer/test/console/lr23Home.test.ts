@@ -33,6 +33,11 @@ import { mountShell } from './shell';
  * rows' marks are the mockup's (`ICONS`, line 311: `play_arrow`, `sd_card`, `monitoring`), drawn in the launcher's own
  * stroke (LR.R9). The overlay over a game was unchanged (LR.R18); since LR-39 (LR.R32) its Home is this one, Play
  * replaced by Resume game (`./lr39OverlayHome.test.ts`). A browser adaptation: the launcher's look, nothing of the game.
+ *
+ * LR.R22 as amended by the owner 2026-12-09 (option A: a list taller than the room above the legend scrolls): a list that
+ * fits is exactly the mockup's above (it slides, `overflow: visible`); a list marked `data-long` by
+ * `src/console/render/home.ts` `fitHomeList` (the LUI-2 Settings column at 1280x720) is a scroll box ending 8px above the
+ * legend, its shift off and every row shown (`./homeLongList.test.ts`).
  */
 
 interface Env { w: number; h: number; reduced?: boolean }
@@ -124,8 +129,12 @@ describe('LR-23 (1): the rail and the list at the mockup\'s place and size', () 
       expect(decl(L, 'gap', env)).toBe('4px');
       expect(decl(L, 'padding', env)).toBe('0');
       expect(decl(L, 'margin', env)).toBe('0');
-      expect(decl(L, 'overflow', env)).toBe('visible');
+      expect(decl(L, 'overflow', env)).toBe('visible');                // a list that fits (LR.R22)
       expect(decl(L, 'transform', env)).toBe('translateY(calc(var(--cx-list-shift) * -70px))');
+      // LR.R22 as amended by the owner 2026-12-09 (option A): a list taller than its room scrolls, no shift.
+      expect(decl(`${L}[data-long]`, 'overflow-y', env)).toBe('auto');
+      expect(decl(`${L}[data-long]`, 'transform', env)).toBe('none');
+      expect(decl(`${L}[data-long]`, 'max-height', env)).toMatch(/^calc\(var\(--cx-list-room\)/);
     });
     it(`${env.w}x${env.h}: a row 4px over and under a 66 x 58 icon box, 10px to the title; the mark 46px (Play's 62px), the title 24px; no sub-line`, () => {
       const I = '.cx-home.is-page .cx-item';
@@ -147,6 +156,9 @@ describe('LR-23 (1): the rail and the list at the mockup\'s place and size', () 
   it('the custom property the list\'s shift reads is declared (the tokens guard)', () => {
     const base = PAGE_RULES.filter((r) => r.layered && r.sel.includes(':root[data-console]'));
     expect(base.some((r) => declsOf(r.body).some(([n, v]) => n === '--cx-list-shift' && v === '0'))).toBe(true);
+    // LR.R22 as amended by the owner 2026-12-09 (option A): the long list room, declared with no cap (`none`, so an unset
+    // room caps nothing) beside the shift.
+    expect(base.some((r) => declsOf(r.body).some(([n, v]) => n === '--cx-list-room' && v === 'none'))).toBe(true);
   });
   it('the phones and the short landscape keep their own layout (the mockup draws none): no rail or list placement there', () => {
     for (const env of PHONES) {

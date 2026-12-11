@@ -404,6 +404,32 @@ export const hdFullAlpha:HdAlphaStep=(r)=>({width:r.width,height:r.height,data:f
 export interface HdSkip {key:string;source:string;reason:string}
 export interface HdReport {applied:number;skipped:HdSkip[]}
 /**
+ * HD-DIAG (the owner, 2026-12-08, verbatim: "can you perhaps add some logging that could help us identify this? like a
+ * partial hd application, or a failure of some sort?"; a playtest instrument, a browser adaptation, product track): what
+ * each texture's apply came to -- applied, or why it kept its original -- one counter a texture, read by
+ * `./packs/packReport`. Counting changes nothing the apply does: no step is reordered, delayed or retried, and the skips'
+ * words are as before. `cap`: over `HD_LIMITS.appliedBytes`; `missing`: the payload not in the pack (`HdPayloadMissing`,
+ * or a served file that is missing); `decode`: its read or decode failed (or the alpha step's); `hash` / `size`: the payload
+ * is not its entry's; `held`: another drawer holds the texture; `other`: the apply threw.
+ */
+export const HD_OUTCOMES=['applied','cap','missing','decode','hash','size','held','other'] as const;
+export type HdOutcome=typeof HD_OUTCOMES[number];
+/** HD-DIAG: the counts since the pack was set, the error classes behind them, the bytes applied or loading when the cap first bit. */
+export interface HdOutcomes {counts:Record<HdOutcome,number>;errors:Record<string,number>;capUsed:number|null;cap:number}
+/** HD-DIAG: how many error classes the counts keep apart (the rest counted under `more`). An adaptation. */
+export const HD_OUTCOME_ERROR_CLASSES_ADAPTATION=8;
+/** HD-DIAG: a payload the pack names that its store does not hold (its message the one the load always gave). */
+export class HdPayloadMissing extends Error {constructor(message:string){super(message);this.name='HdPayloadMissing';}}
+const noOutcomes=():Record<HdOutcome,number>=>({applied:0,cap:0,missing:0,decode:0,hash:0,size:0,held:0,other:0});
+/** HD-DIAG: a payload's failure as an outcome -- missing, over its size, else its read or decode. */
+export function hdPayloadOutcome(x:unknown):HdOutcome{
+  if(x instanceof HdPayloadMissing||(x instanceof HdRefusal&&/ is missing$/.test(x.reason)))return 'missing';
+  if(x instanceof Error&&/ is over its entry.s size$/.test(x.message))return 'size';
+  return 'decode';
+}
+/** HD-DIAG: why one texture's build came to nothing (`HdPackRuntime.checked`, `build`), and the error behind it. */
+interface HdWhy {kind:HdOutcome|null;error?:unknown}
+/**
  * A texture's state before its replacement. `blocks` (WM-PACK-2 RUNTIME): the replacement went up as its BC blocks -- the
  * texture's own `isCompressedTexture` / `isDataTexture` flags and its `format` are put back as constructed on restore;
  * `opaqueOut`: whether that replacement is opaque (the guard's re-read, `reguard`).
@@ -449,10 +475,57 @@ export interface HdRuntimeOptions {opaqueGuard?:()=>boolean;frames?:ApplyFrames;
 export const PACK_APPLY_BYTES_PER_FRAME_ADAPTATION=32*1024*1024;
 /** ML.R10: the apply's main-thread time a frame before the rest waits, a start value against the plan's 33.4 ms aim (50.0 ms at most). */
 export const PACK_APPLY_MS_PER_FRAME_ADAPTATION=8;
-/** The next animation frame, then a task after it (so work resumed here runs after that frame is drawn). */
-export const pageApplyFrame=():Promise<void>=>new Promise<void>((r)=>{
-  if(typeof requestAnimationFrame==='function')requestAnimationFrame(()=>setTimeout(r,0));else setTimeout(r,0);
-});
+/**
+ * A browser adaptation, no original (the owner's players' reports of 2026-12-08: the HD pack "has to reload" on return
+ * from another tab): a hidden tab gets no animation frames, so an apply paced on them froze while hidden and finished only
+ * after the player came back. While the page is hidden its frame source waits this long on a timer instead -- one 60 Hz
+ * frame asked for; the browser clamps a hidden tab's timers (about 1 s, longer after minutes hidden), and where it does
+ * not (a page playing audio) the hidden apply keeps the visible pace. Each tick is a frame of the same budget.
+ */
+export const PACK_APPLY_HIDDEN_TICK_MS_ADAPTATION=16;
+/** What the apply's frame source reads of the page: its visibility, its animation frame and its timer (a test fakes them). */
+export interface ApplyFrameHost {
+  hidden():boolean;
+  /** `l` hears each `visibilitychange`; the returned call stops it. */
+  onVisibility(l:()=>void):()=>void;
+  /** Asks for the next animation frame; false where the page has none. */
+  animationFrame(f:()=>void):boolean;
+  setTimeout(f:()=>void,ms:number):void;
+}
+/** The page is hidden (another tab, a minimised window): its `visibilityState` is `hidden`; never under node. */
+export const pageHidden=():boolean=>typeof document!=='undefined'&&document.visibilityState==='hidden';
+/** The page as `ApplyFrameHost` (each read at the call, as before). */
+export function pageApplyFrameHost():ApplyFrameHost{
+  return {
+    hidden:pageHidden,
+    onVisibility:(l)=>{
+      if(typeof document==='undefined')return ()=>undefined;
+      const doc=document;doc.addEventListener('visibilitychange',l);return ()=>doc.removeEventListener('visibilitychange',l);
+    },
+    animationFrame:(f)=>{if(typeof requestAnimationFrame!=='function')return false;requestAnimationFrame(f);return true;},
+    setTimeout:(f,ms)=>{setTimeout(f,ms);},
+  };
+}
+/**
+ * One frame of the apply: shown, the next animation frame, then a task after it (so work resumed here runs after that frame
+ * is drawn), as before; hidden, a timer (`PACK_APPLY_HIDDEN_TICK_MS_ADAPTATION`). The 2026-12-08 adaptation: a
+ * `visibilitychange` while it waits re-arms it the other way -- a wait asked shown and then hidden goes on the timer (its
+ * animation frame would not come until the player returns), a wait on the timer when the page is shown goes to the next
+ * animation frame -- and only the latest arming resolves it, so a stale timer or frame is harmless and a shown page gets
+ * one budget an animation frame.
+ */
+export function applyFrame(host:ApplyFrameHost):Promise<void>{
+  return new Promise<void>((resolve)=>{
+    let done=false,arm=0,off:()=>void=()=>undefined;
+    const finish=(k:number):void=>{if(done||k!==arm)return;done=true;off();resolve();};
+    const timer=():void=>{const k=++arm;host.setTimeout(()=>finish(k),PACK_APPLY_HIDDEN_TICK_MS_ADAPTATION);};
+    const frame=():void=>{const k=++arm;if(!host.animationFrame(()=>host.setTimeout(()=>finish(k),0)))host.setTimeout(()=>finish(k),0);};
+    off=host.onVisibility(()=>{if(done)return;if(host.hidden())timer();else frame();});
+    if(host.hidden())timer();else frame();
+  });
+}
+/** The page's apply frame (`applyFrame` over the page): `ApplyFrames`' default. */
+export const pageApplyFrame=():Promise<void>=>applyFrame(pageApplyFrameHost());
 /**
  * B206, after ML-9 (ML.R10; a browser adaptation, no original -- PACK_APPLY_OVERLAY_ADAPTATION): the measured time a
  * frame gives the apply's swaps and GPU uploads (`ApplyFrames.upload`: `performance.now()` around each texture's swap and
@@ -487,15 +560,23 @@ export class ApplyFrames {
   private chain:Promise<void>=Promise.resolve();
   constructor(private nextFrame:()=>Promise<void>=pageApplyFrame,readonly bytesPerFrame=PACK_APPLY_BYTES_PER_FRAME_ADAPTATION,
     readonly msPerFrame=PACK_APPLY_MS_PER_FRAME_ADAPTATION,private now:()=>number=()=>performance.now(),
-    readonly uploadMsPerFrame=MODS_APPLY_FRAME_BUDGET_MS_ADAPTATION){ }
+    readonly uploadMsPerFrame=MODS_APPLY_FRAME_BUDGET_MS_ADAPTATION,private hidden:()=>boolean=pageHidden){ }
   /** The page's uploader, once its renderer has come (null: the uploads wait for the render, as before). */
   setUploader(uploader:ApplyUploader|null):void{this.uploader=uploader;}
   get uploadStats():ApplyUploadStats{return {...this.counts};}
   /** Resolves when this frame has room for `bytes` more (or at the next frame's first turn). Turns are given in order. */
-  turn(bytes:number):Promise<void>{
+  turn(bytes:number):Promise<void>{return this.take(bytes,false);}
+  /**
+   * `turn` for a step whose texture goes up at the page's next render (the GX packs' `target.apply`): the 2026-12-08
+   * adaptation (`PACK_APPLY_HIDDEN_TICK_MS_ADAPTATION`) -- while the page is hidden it waits for the page to be shown, since
+   * no render runs while hidden and every texture swapped meanwhile would go up in the first frame back; shown, `turn`.
+   */
+  renderTurn(bytes:number):Promise<void>{return this.take(bytes,true);}
+  private take(bytes:number,atRender:boolean):Promise<void>{
     const run=this.chain.then(async()=>{
       for(;;){
         if(this.start<0)this.begin();
+        if(atRender&&this.hidden()){await this.nextFrame();this.start=-1;continue;}
         if(!this.used||(this.spent+bytes<=this.bytesPerFrame&&this.now()-this.start<this.msPerFrame&&this.spentMs<this.uploadMsPerFrame)){this.used=true;this.spent+=bytes;return;}
         await this.nextFrame();this.start=-1;
       }
@@ -509,11 +590,16 @@ export class ApplyFrames {
    * at the uploads' measured rate added) have room -- then the page's uploader on the texture it returns (null: nothing
    * to upload). An upload over the budget alone is its own frame (its estimate keeps it out of a frame already begun;
    * nothing follows it in its frame), counted, and said when it is the largest so far.
+   * The 2026-12-08 adaptation (`PACK_APPLY_HIDDEN_TICK_MS_ADAPTATION`): while the page is hidden a swap is made, and
+   * uploaded at once, only through the page's uploader, under the same budget a tick; with none (the texture would go up
+   * at the next render, and none runs while hidden) it waits for the page to be shown, so nothing piles up for the first
+   * frame back.
    */
   upload(bytes:number,swap:()=>DataTexture|null):Promise<void>{
     const run=this.chain.then(async()=>{
       for(;;){
         if(this.start<0)this.begin();
+        if(!this.uploader&&this.hidden()){await this.nextFrame();this.start=-1;continue;}
         const first=!this.used;
         const estimate=this.sumBytes>0?bytes*this.sumMs/this.sumBytes:0;
         if(first||(this.spent+bytes<=this.bytesPerFrame&&this.now()-this.start<this.msPerFrame&&this.spentMs+estimate<=this.uploadMsPerFrame))break;
@@ -588,6 +674,10 @@ export class HdPackRuntime {
   /** PR #729's Codex P1 (re-read): the textures whose replacement the guard drew opaque, and the guard's last answer. */
   private guardedSet=new Set<DataTexture>();
   private guardOn=false;
+  /** HD-DIAG: each texture apply's outcome since the pack was set (`outcomes`), its error classes, the bytes at the first cap skip. */
+  private tally=noOutcomes();
+  private errorClasses=new Map<string,number>();
+  private capUsed:number|null=null;
   private readonly options:HdRuntimeOptions;
   private readonly alpha:HdAlphaStep;
   /**
@@ -610,10 +700,15 @@ export class HdPackRuntime {
   get idle():boolean{return this.pending.size===0;}
   get appliedBytes():number{let n=0;for(const o of this.originals.values())n+=o.bytes;return n;}
   skipped():HdSkip[]{return this.skips.slice();}
+  /** HD-DIAG: the outcomes since the pack was set, a copy. */
+  outcomes():HdOutcomes{return {counts:{...this.tally},errors:Object.fromEntries(this.errorClasses),capUsed:this.capUsed,cap:HD_LIMITS.appliedBytes};}
+  /** HD-DIAG: the texture applies in flight (a registered texture is one until its key is known, then until its swap). */
+  get pendingCount():number{return this.pending.size;}
   /** Every apply started so far has finished. */
   async settled():Promise<void>{while(this.pending.size)await Promise.all([...this.pending]);}
   setPack(manifest:HdManifest|null):Promise<HdReport>{
     this.generation++;this.restore();this.off?.();this.off=null;this.byKey.clear();this.payloads.clear();this.skips=[];this.matchedSet.clear();this.guardedCount=0;this.guardedSet.clear();this.guardOn=this.options.opaqueGuard?.()??false;
+    this.tally=noOutcomes();this.errorClasses.clear();this.capUsed=null;   // HD-DIAG: the counts are this pack's
     if(!manifest)return Promise.resolve({applied:0,skipped:[]});
     // WM-32: the entries of the layout the labels ask for, read here -- a label changed later takes effect at the next
     // `setPack` (no live re-apply).
@@ -643,11 +738,21 @@ export class HdPackRuntime {
   }
   private track(t:DataTexture):void{
     if(this.options.scope!==undefined&&this.registry.scopeOf(t)!==this.options.scope)return;   // another scope's (PR #729 P1)
-    const p=this.apply(t,this.generation).catch(e=>{this.skip('',String(e instanceof Error?e.message:e));})
+    const generation=this.generation;
+    const p=this.apply(t,generation).catch(e=>{this.skip('',String(e instanceof Error?e.message:e));this.count('other',generation,e);})
       .finally(()=>{this.pending.delete(p);this.changed();});
     this.pending.add(p);
   }
   private skip(key:string,reason:string,source=''):void{this.skips.push({key,source,reason});}
+  /** HD-DIAG: one texture's outcome, counted for the pack set at `generation` only (an apply the pack outlived counts nothing). */
+  private count(k:HdOutcome,generation:number,error?:unknown):void{
+    if(generation!==this.generation)return;
+    this.tally[k]++;
+    if(error===undefined)return;
+    const name=error instanceof Error?error.name:typeof error;
+    const key=this.errorClasses.has(name)||this.errorClasses.size<HD_OUTCOME_ERROR_CLASSES_ADAPTATION?name:'more';
+    this.errorClasses.set(key,(this.errorClasses.get(key)??0)+1);
+  }
   /** Loads in flight (at most `HD_CONCURRENT_LOADS`) and the decoded bytes they will add, reserved before they start. */
   private active=0;
   private reserved=0;
@@ -691,14 +796,17 @@ export class HdPackRuntime {
     this.skip(key,'source size does not match',e.source);return false;
   }
   /** One entry's payload, its size and sha256 checked; null (a skip, with why) when it is refused or the pack changed. */
-  private async checked(e:HdEntry,key:string,generation:number):Promise<Rgba|null>{
+  private async checked(e:HdEntry,key:string,generation:number,why?:HdWhy):Promise<Rgba|null>{
     let r:Rgba;
-    try{r=await this.payload(e);}catch(x){if(generation===this.generation)this.skip(key,`payload unavailable (${x instanceof Error?x.message:x})`,e.source);return null;}
+    try{r=await this.payload(e);}catch(x){
+      if(generation===this.generation){this.skip(key,`payload unavailable (${x instanceof Error?x.message:x})`,e.source);if(why){why.kind=hdPayloadOutcome(x);why.error=x;}}
+      return null;
+    }
     if(generation!==this.generation)return null;
-    if(r.width!==e.outWidth||r.height!==e.outHeight||r.data.length!==e.bytes){this.skip(key,'payload size does not match its entry',e.source);return null;}
+    if(r.width!==e.outWidth||r.height!==e.outHeight||r.data.length!==e.bytes){this.skip(key,'payload size does not match its entry',e.source);if(why)why.kind='size';return null;}
     // After ML-9 (ML.R10): the hash (a copy of the payload, then its digest) waits for a frame with time left.
     if(this.options.frames){await this.options.frames.slice();if(generation!==this.generation)return null;}
-    if(await keyOf(r)!==e.sha256){if(generation===this.generation)this.skip(key,'payload hash does not match its entry',e.source);return null;}
+    if(await keyOf(r)!==e.sha256){if(generation===this.generation){this.skip(key,'payload hash does not match its entry',e.source);if(why)why.kind='hash';}return null;}
     await this.options.frames?.turn(e.bytes);                // ML-4: its alpha copy and its drawing, a turn of the frame
     return generation===this.generation?r:null;
   }
@@ -713,10 +821,10 @@ export class HdPackRuntime {
    * order. Without a whole the composite is drawn at every placement's scale; when a refused one leaves the passing
    * ones at a smaller scale, it is drawn again from them at theirs (each loaded once more), as it was before.
    */
-  private async build(g:HdGroup,key:string,src:Rgba,generation:number,sampling:HdSampling):Promise<Rgba|null>{
+  private async build(g:HdGroup,key:string,src:Rgba,generation:number,sampling:HdSampling,why?:HdWhy):Promise<Rgba|null>{
     let base:Rgba|null=null;
     if(g.whole){
-      let whole=await this.checked(g.whole,key,generation);
+      let whole=await this.checked(g.whole,key,generation,why);
       if(generation!==this.generation)return null;
       if(whole){
         // GM-13d: the step (the menus' worker) takes a payload only this build holds; one shared with another build (a
@@ -734,7 +842,7 @@ export class HdPackRuntime {
         if(asBlocks){base=alone?whole:hdFullAlpha(whole) as Rgba;this.built.set(base,{img:blocks!,decoded:base});}
         else if(step===hdFullAlpha)base=hdFullAlpha(whole) as Rgba;
         else try{const out=step(whole);base=out instanceof Promise?await out:out;}
-        catch(x){if(generation===this.generation)this.skip(key,`alpha rescale unavailable (${x instanceof Error?x.message:x})`,g.whole.source);}
+        catch(x){if(generation===this.generation){this.skip(key,`alpha rescale unavailable (${x instanceof Error?x.message:x})`,g.whole.source);if(why){why.kind='decode';why.error=x;}}}
         if(generation!==this.generation)return null;
       }
       whole=null;                                     // the decoded whole let go (handed over): its alpha copy is the composite
@@ -745,7 +853,7 @@ export class HdPackRuntime {
       const size=hdCompositeSize(src.width,src.height,base?g.whole:undefined,plan),drawn:HdEntry[]=[];
       let out:Rgba|null=null,image:Rgba|null=null;
       for(const e of plan){
-        image=await this.checked(e,key,generation);
+        image=await this.checked(e,key,generation,why);
         if(generation!==this.generation)return null;
         if(!image)continue;
         out??={width:size.width,height:size.height,data:base?base.data:upscaleRgba(src,size.width,size.height,sampling)};
@@ -769,7 +877,7 @@ export class HdPackRuntime {
     const src=this.registry.source(t);if(!src||this.originals.has(t))return;
     const key=await keyOf(src);if(generation!==this.generation)return;
     const g=this.byKey.get(key);if(!g)return;
-    if(!this.sizeMatches(g,key,src))return;
+    if(!this.sizeMatches(g,key,src)){this.count('size',generation);return;}
     this.matchedSet.add(t);this.changed();
     // The cap counts what is applied and what is loading, so a payload past it is never fetched or decoded. The
     // composite is reserved at the larger of the whole's size and the placements' scale: a whole that fails its check
@@ -784,16 +892,21 @@ export class HdPackRuntime {
     const out=hdCompositeSize(src.width,src.height,g.whole,g.placed);
     const mayChain=t.mipmaps.length>0||(t.generateMipmaps&&MIP_FILTERS.has(t.minFilter))||(t.minFilter===LinearFilter&&(out.width>src.width||out.height>src.height));
     const loading=hdLoadReserve(peak.composite,mayChain)+(g.placed.length?2*peak.payload:0),first=g.whole??g.placed[0]!;
-    if(this.appliedBytes+this.reserved+loading>HD_LIMITS.appliedBytes){this.skip(key,`over the ${HD_LIMITS.appliedBytes/1024/1024} MiB applied cap`,first.source);return;}
+    if(this.appliedBytes+this.reserved+loading>HD_LIMITS.appliedBytes){
+      this.skip(key,`over the ${HD_LIMITS.appliedBytes/1024/1024} MiB applied cap`,first.source);
+      this.capUsed??=this.appliedBytes+this.reserved;this.count('cap',generation);   // HD-DIAG: the bytes when the cap first bit
+      return;
+    }
     this.reserved+=loading;
     // PR #729's Codex P2: the built composite stays reserved until the swap counts it in `appliedBytes` (or it is
     // dropped): with the frame budget the upload waits its turn, and a texture checked meanwhile sees it in neither.
     let r:Rgba|null=null,kept=0;
+    const why:HdWhy={kind:null};                     // HD-DIAG: why the build came to nothing, if it does
     // LATER 1228 (its review's F1): what stays reserved until the swap is the chain's bytes when one may come, not level 0's.
-    try{r=await this.build(g,key,src,generation,samplingOf(t));kept=r?Math.min(loading,mayChain?rgbaChainBytes(r.width,r.height):r.data.length):0;}finally{this.reserved-=loading-kept;}
+    try{r=await this.build(g,key,src,generation,samplingOf(t),why);kept=r?Math.min(loading,mayChain?rgbaChainBytes(r.width,r.height):r.data.length):0;}finally{this.reserved-=loading-kept;}
     const unreserve=():void=>{this.reserved-=kept;kept=0;};
     try{
-      if(!r||generation!==this.generation||this.originals.has(t)||this.registry.source(t)!==src)return;
+      if(!r||generation!==this.generation||this.originals.has(t)||this.registry.source(t)!==src){if(!r)this.count(why.kind??'other',generation,why.error);return;}
       // ML-4, after ML-9 (ML.R10): the swap and its upload (now, by the page's uploader, else at the next render) in a
       // frame with room for it, timed (`ApplyFrames.upload`).
       const out=r;
@@ -806,8 +919,9 @@ export class HdPackRuntime {
         // Counted once the swap takes it (a texture another drawer holds is not drawn by this runtime: PR #729 P1's test).
         const guarded=!!this.options.opaqueGuard?.()&&opaque(src)&&!opaque(out);
         if(guarded){const d=out.data;for(let i=3;i<d.length;i+=4)d[i]=255;}
-        if(!this.swap(t,src,out,key,first,guarded,g.placed.length>0))return null;
+        if(!this.swap(t,src,out,key,first,guarded,g.placed.length>0)){this.count('held',generation);return null;}
         if(guarded){this.guardedCount++;this.guardedSet.add(t);}
+        this.count('applied',generation);
         return t;
       };
       if(this.options.frames)await this.options.frames.upload(r.data.length,swap);else swap();

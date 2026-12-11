@@ -25,10 +25,13 @@
  * - **GM-30: the frames `readyOn` sends to the page's software are counted** on the switch, per surface
  *   (`uiGpuFallbackFrame`: the level and the reason; the loader's `ladder`, the switch's `hostFor(surface)`), since the
  *   surface's own `software()`, which counts levels, never sees them. A test and playtest instrument: it decides nothing.
+ * - **MENUS-SURFACE-RETRY** (`./uiGpuRetry`; the front end's only): `rebuild` lets a dead surface go and asks the page's
+ *   load for a fresh one on a fresh canvas; `restored` is told at its first frame on the GPU canvas.
  */
 
 import { frameCanvas } from './brightness';
 import type { DeviceClass } from './deviceClass';
+import { UI_GPU_RETRY_REASONS } from './uiGpuRetry';
 import type { UiGpuHdKeys } from './uiGpuTextures';
 import type { UiGpuFallbackLevel, UiGpuLadder, UiGpuResolution, UiGpuSurface, UiGpuSwitch } from './uiGpuSwitch';
 import type { UiPresenter } from './uiPresenter';
@@ -228,12 +231,21 @@ export interface UiGpuCanvasMountOptions {
    * surface uses (the front end: the menus' HD pack).
    */
   down?: (level: 'L3' | 'L4', reason: string | null) => void;
+  /**
+   * MENUS-SURFACE-RETRY (a browser adaptation; `./uiGpuRetry`): the fresh GPU canvas `rebuild` put in the old one's place,
+   * for what the page attached to the first (the front end: its taps, `MenuPageAttachment.also`).
+   */
+  remade?: (canvas: HTMLCanvasElement) => void;
+  /** MENUS-SURFACE-RETRY: told once, when a rebuilt surface's first frame went to the GPU canvas (`drawn`). */
+  restored?: () => void;
 }
 
 /** A surface's GPU canvas, its swap and its surface (see the module's comment). */
 export class UiGpuCanvasMount {
-  readonly canvas: HTMLCanvasElement;
+  private el: HTMLCanvasElement;
   private surf: UiGpuMountSurface | null = null;
+  /** MENUS-SURFACE-RETRY: a rebuild begun, its surface's first frame on the GPU canvas not yet drawn (or its death not yet told). */
+  private rebuilt = false;
   private pending: 'gpu' | 'software' = 'software';
   private showing: 'gpu' | 'software' = 'software';
   private asked = false;
@@ -249,6 +261,12 @@ export class UiGpuCanvasMount {
   private afterLoss = false;
 
   protected constructor(private readonly mo: UiGpuCanvasMountOptions) {
+    this.el = this.makeCanvas();
+  }
+
+  /** The GPU canvas, made beside the twin in standby (at the mount, and MENUS-SURFACE-RETRY's `rebuild`). */
+  private makeCanvas(): HTMLCanvasElement {
+    const mo = this.mo;
     const c = mo.doc.createElement('canvas');
     if (mo.id) c.id = mo.id;
     c.width = 640;
@@ -258,8 +276,11 @@ export class UiGpuCanvasMount {
     c.classList.add(UI_GPU_STANDBY_CLASS);
     mo.twin.after(c);
     frameCanvas(c);   // OPT-11 (research 358): BRIGHTNESS on this frame as on the twin's
-    this.canvas = c;
+    return c;
   }
+
+  /** The GPU canvas (a fresh one after MENUS-SURFACE-RETRY's `rebuild`). */
+  get canvas(): HTMLCanvasElement { return this.el; }
 
   /** The canvas made beside `twin` when the switch asks the surface of the GPU; null otherwise (nothing made). */
   static make(o: UiGpuCanvasMountOptions): UiGpuCanvasMount | null {
@@ -298,7 +319,66 @@ export class UiGpuCanvasMount {
   private tellDown(level: 'L3' | 'L4', reason: string | null): void {
     if (this.downAt) return;
     this.downAt = { level, reason };
+    this.rebuilt = false;                                       // MENUS-SURFACE-RETRY: a rebuilt surface down before it drew is the retry's failure
     this.mo.down?.(level, reason);
+  }
+
+  /**
+   * MENUS-SURFACE-RETRY (`./uiGpuRetry`): the surface is dead (L3) by its own loss -- the switch's session kill `loss-limit`
+   * or `restore-timeout` of an `on` request (`UI_GPU_RETRY_REASONS`; the kills `uiGpuSurfacePath` keeps on the surface) --
+   * and no rebuild is under way. Read from the surface's state and the switch, so a death on a hidden page (no frame, so no
+   * `drawsOn`, so no `down` yet) is seen at the showing.
+   */
+  get retryable(): boolean {
+    const s = this.surf;
+    if (!s || this.gone || this.rebuilt || s.state !== 'dead') return false;
+    return [1, 2].some((scale) => {
+      const r = this.mo.resolveAt(scale);
+      return r.source === 'session' && r.requested === 'on' && r.reason !== undefined && UI_GPU_RETRY_REASONS.has(r.reason);
+    });
+  }
+
+  /**
+   * MENUS-SURFACE-RETRY (a browser adaptation; `./uiGpuRetry`): the dead surface let go and a fresh one asked for on a fresh
+   * canvas by the page's own `load` -- the path the first surface took, so every check of it runs again (the context, the
+   * capability gate, the links, the self-check). In this order, nothing allocated before the old is let go:
+   * 1. the dead surface disposed (`UiGpuSurfacePresenter.dispose`): its backend -- textures, programs, frame target, the
+   *    guard's read-back -- was already let go at its death (`die`: deleted on a live context, abandoned on a lost one), and
+   *    its context let go there (`loseContext`, where the browser offers `WEBGL_lose_context`); now its listeners go, and
+   *    its context is counted down on the switch whatever became of it;
+   * 2. its canvas shrunk to one pixel and taken off the page (a canvas's context is its own for good, so a fresh context
+   *    needs a fresh canvas);
+   * 3. the fresh canvas put beside the twin in standby (the mount's own making: the id, the size, the placement, BRIGHTNESS),
+   *    the commit's classes applied, the page told (`remade`) and SCREEN POSITION laid on it (`laid`);
+   * 4. the load asked; its surface makes its context at its first present, as the first did.
+   * Until the fresh surface lands, `drawsOn` is false and the page draws its own 1x software on the twin; while its links run,
+   * the surface draws its own 1x software on the twin; the GPU canvas is shown only at the commit after the surface's first
+   * frame on it (`drawn`, `commit`), and `restored` is told at that frame. False, and nothing done, unless the surface is dead
+   * (whatever the reason: the caller asks `retryable`), the mount is on the page and no rebuild is under way.
+   */
+  rebuild(): boolean {
+    const old = this.surf;
+    if (!old || this.gone || this.rebuilt || old.state !== 'dead' || !this.el.isConnected) return false;
+    this.surf = null;
+    old.dispose();
+    // The old canvas's drawing buffer bounded to one pixel before it goes: a context kept live (no `WEBGL_lose_context`) is
+    // resized at once, and one the browser restores later -- its loss's default was prevented, and nothing listens now --
+    // comes back at this size, so neither holds a frame's buffer beside the fresh canvas's.
+    this.el.width = 1; this.el.height = 1;
+    this.el.remove();
+    this.el = this.makeCanvas();
+    this.pending = 'software'; this.held = false; this.twinStale = false;
+    this.downAt = null; this.lossesSeen = 0; this.afterLoss = false;
+    this.rebuilt = true;
+    this.commit();
+    this.mo.remade?.(this.el);
+    this.mo.laid?.();
+    this.mo.load(this.el).then((s) => this.attach(s), (e: unknown) => {
+      this.refused = 'load-failed';
+      this.tellDown('L4', 'load-failed');
+      (this.mo.log ?? console.warn)(`[uiGpu] ${this.mo.label}: the fresh GPU surface did not load, the 1x software kept: ${e instanceof Error ? e.message : String(e)}`);
+    });
+    return true;
   }
 
   /** Review fold 1: whether this tick's frame at `scale` may carry the HD options (`uiGpuSurfaceHd`, the surface's own mode). */
@@ -350,6 +430,8 @@ export class UiGpuCanvasMount {
     this.twinStale = this.pending === 'gpu';      // a GPU frame: the twin's last frame is older than what shows
     this.held = false;
     if (!gpu) this.loadOnce();
+    // MENUS-SURFACE-RETRY: a rebuilt surface's first frame on the GPU canvas (shown at this tick's commit).
+    if (this.rebuilt && this.pending === 'gpu') { this.rebuilt = false; this.mo.restored?.(); }
   }
 
   /**

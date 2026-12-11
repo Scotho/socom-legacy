@@ -52,17 +52,17 @@ interface Kind { name: string; snap: Partial<Snap>; hold: number; pistol?: boole
 /** `GetThrowAnim`'s rows (research 85 s3) and the sidearm's hand, each through the page's own path. */
 const KINDS: Kind[] = [
   { name: 'a standing throw', snap: {}, hold: 1, clip: 'seal_throwgrenade' },
-  { name: 'a standing toss', snap: {}, hold: 0.1, clip: 'seal_tossgrenade' },
+  { name: 'a standing toss', snap: {}, hold: 0.2, clip: 'seal_tossgrenade' },   // LATER 1302: 0.2 s, was 0.1 (now under the abort)
   { name: 'a throw on the run', snap: { vz: -300 }, hold: 1, clip: 'seal_throwgrenade' },
   { name: 'a still crouched throw', snap: { stance: 'crouch', crouched: true }, hold: 1, clip: 'seal_crouch_throwgrenade' },
   { name: 'a moving crouched throw', snap: { stance: 'crouch', crouched: true, vx: 20 }, hold: 1, clip: 'seal_throwgrenade' },
   { name: 'a prone throw', snap: { stance: 'prone' }, hold: 1, clip: 'seal_prone_throwgrenade' },
-  { name: 'a prone toss', snap: { stance: 'prone' }, hold: 0.1, clip: 'seal_prone_tossgrenade' },
+  { name: 'a prone toss', snap: { stance: 'prone' }, hold: 0.2, clip: 'seal_prone_tossgrenade' },   // LATER 1302: 0.2 s, was 0.1
   { name: 'a toss from the right peek', snap: { peek: 1, leanClip: true }, hold: 1, clip: 'seal_toss_rlean' },
   { name: 'a toss from the left peek', snap: { peek: -1, leanClip: true }, hold: 1, clip: 'seal_toss_llean' },
   // LATER 1442: the sidearm in the hand keeps the rifle's standing throw and toss (only the peek tosses swap).
   { name: 'a standing throw, the pistol in the hand', snap: {}, hold: 1, pistol: true, clip: 'seal_throwgrenade' },
-  { name: 'a standing toss, the pistol in the hand', snap: {}, hold: 0.1, pistol: true, clip: 'seal_tossgrenade' },
+  { name: 'a standing toss, the pistol in the hand', snap: {}, hold: 0.2, pistol: true, clip: 'seal_tossgrenade' },   // LATER 1302: 0.2 s, was 0.1
   // PAR-70/76: the stick cuts a throw at its 48th command (0.80 s), past the release (0.71 s) and the grunt (0.69 s).
   { name: 'a standing throw cut by the stick', snap: {}, hold: 1, clip: 'seal_throwgrenade', cutAt: 0.8 },
   // A knock pops the clip before its callback (`FUN_0028da00` D:L135092-135104): no grunt; the kit's timer still lets go.
@@ -316,7 +316,7 @@ describe("NU-7 W1: a teammate's throw posts the warning's line through the page'
     const audio = new GameAudio(new Recorder(), () => 0.5, { inline: false });
     const sound = mountSound({
       audio, side: () => 'seal',
-      walk: { mode: () => 'walk', drawnFeet: () => [0, 0, 0], posture: () => 'stand', grid: () => null },
+      walk: { mode: () => 'walk', drawnFeet: () => [0, 0, 0], posture: () => 'stand', stance: () => 'stand', grid: () => null },
       fly: { groundWish: () => ({ forward: 0, right: 0, boost: false }) },
       loadouts: { type: () => 1 },
       seat: () => ({ id: 1, role: 'player', team: 'seal' }),

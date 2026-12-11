@@ -3,11 +3,14 @@ import { ownNameShown } from '../streamerMode';
 import { controllerStanceMode } from '../startupSettings';
 import type { StanceMode } from '../stanceButton';
 import type { PadBinding } from '../padBinding';
+import { TEACH_STEPS } from '../padLayout';
+import { PAGE_FEATURES, type PageFeature } from '../padExtras';
 import type { IconName } from './icons';
 import type { PadLike } from './input';
 import type { ExtractAct, ExtractView } from './render/extract';
+import type { MatchReportAdapter } from './render/report';     // LUI-19
 import type { ExtractBackend } from '../discExtractStore';
-import type { DiscShareAdapter, HostView } from '../discShareView';
+import { hostBusy, type DiscShareAdapter, type HostView } from '../discShareView';
 import { SEND_WORDS, type SendWhy } from '../discShareWords';
 import { gamePingBand } from '../gamePing';
 import { GRAPHICS_BACKEND_APPLY_NOTE } from '../graphicsBackend';
@@ -138,6 +141,8 @@ export interface OptRow {
    * (Detected, "Not right?", Restore defaults; a video schema row without the `overlay` surface) -- `optCategories`.
    */
   launcherOnly?: boolean;
+  /** Lane X2 (a browser adaptation): the https address an action row's Cross opens in a new tab (`./grammar`). */
+  opens?: string;
   /**
    * SEP-ROWS (a browser adaptation): a line the row's aside always carries under its `about` -- the row's tooltip, shown
    * while it is focused or hovered (Options > Controller's Stance mode: what SEPARATE needs).
@@ -145,9 +150,17 @@ export interface OptRow {
   tip?: string;
   /** SEP-ROWS (a browser adaptation): the row's warning now -- the alert mark drawn on the row, these its words. */
   warn?: string;
+  /**
+   * CROSSHAIR-COLOUR (a browser adaptation): a colour the row shows as a chip -- a roller's chosen colour beside its word,
+   * an action row's typed colour before its arrow. A hex colour (`#rrggbb`); `./render/rows` refuses anything else.
+   */
+  swatch?: string;
 }
-/** Which Settings door a tab belongs to. Absent, the tab sits in the one strip (the sample adapters). */
-export type OptFamily = 'game' | 'launcher';
+/**
+ * Which Settings rail a tab belongs to. Absent, the tab sits in the one strip (the sample adapters). LUI-2 (the launcher
+ * submenus plan, Settings option A; a browser adaptation): one rail, `settings` -- the Game and Launcher doors are gone.
+ */
+export type OptFamily = 'settings';
 export interface OptCat { id: string; label: string; icon: IconName; rows: readonly OptRow[]; family?: OptFamily }
 
 /**
@@ -179,6 +192,21 @@ export function canResetRow<R extends Pick<OptRow, 'values' | 'def' | 'locked' |
  * background" panel (the options adapter's `panel('theme')`: the seven themes and the two pictures, as picks).
  */
 export const THEME_PANEL_ROW = 'theme-panel';
+/**
+ * LATER 1795 (SETTINGS-IMPORT-EXPORT, the owner, 2026-11-29; a browser adaptation): System's two link rows, each pushing
+ * its panel -- Export settings (a checkbox per category, Generate) and Import settings (Choose file, the file's
+ * categories as checkboxes, Apply).
+ */
+export const SETTINGS_EXPORT_ROW = 'settings-export';
+export const SETTINGS_IMPORT_ROW = 'settings-import';
+/** LATER 1913 (MAP-BRIGHTNESS-LIST, a browser adaptation): Display's 'Brightness per map' link row, pushing every offered map's own brightness. */
+export const MAP_BRIGHTNESS_LIST_ROW = 'map-brightness-list';
+/** The panels a link row pushes (LR-13's theme, LATER 1795's two, LATER 1913's per-map brightness). */
+export type OptPanel = 'theme' | 'settings-export' | 'settings-import' | 'map-brightness';
+/** Each panel's link row: the row a panel's Circle returns to. */
+export const PANEL_LINK_ROW: Readonly<Record<OptPanel, string>> = { theme: THEME_PANEL_ROW, 'settings-export': SETTINGS_EXPORT_ROW, 'settings-import': SETTINGS_IMPORT_ROW, 'map-brightness': MAP_BRIGHTNESS_LIST_ROW };
+/** The panel a link row pushes, or null. */
+export const panelOfLinkRow = (id: string): OptPanel | null => (Object.keys(PANEL_LINK_ROW) as OptPanel[]).find((p) => PANEL_LINK_ROW[p] === id) ?? null;
 
 /** The rows the Settings screen shows now: the pushed panel's when one is open (LR-13), else the current tab's. */
 export function optRowsNow(s: ConsoleState, a: Adapters): readonly OptRow[] {
@@ -204,6 +232,13 @@ export const INSTALL_APP_ROW = 'install-app';
  * has a disc share adapter (the launcher page's). A browser adaptation.
  */
 export const SHARE_SEND_ROW = 'share-send';
+/**
+ * Lane X2 (a browser adaptation, no original): Options > System's Xbox host app rows -- its setup guide's and its test
+ * download's -- drawn only on an Xbox when the build carries both addresses (`./xboxHostLinks`); Cross opens the row's
+ * `opens` in a new tab.
+ */
+export const XBOX_HOST_GUIDE_ROW = 'xbox-host-guide';
+export const XBOX_HOST_DOWNLOAD_ROW = 'xbox-host-download';
 
 /**
  * CX-14 (CX.R13, OT.R60): Options > Controller's "Button mapping" row: its action pushes the console's button mapping
@@ -401,6 +436,21 @@ export type ServiceRecordView =
     | { kind: 'ok'; clan: string; friends: number; ignored: number; ladder: string; note: { text: string; adaptation: boolean } | null; rows: readonly { label: string; value: string }[] };
     loadouts: { kind: 'loading' } | { kind: 'failed'; words: string } | { kind: 'ok'; missions: readonly RecordMission[] };
   };
+/** LUI-14: one read of the record page beside the record: being read, refused (its words), or its value. */
+export type RecordRead<T> = { kind: 'loading' } | { kind: 'failed'; words: string } | { kind: 'ok'; value: T };
+/** LUI-14: the account's place on a board in one period (central `GET /api/ladder/mine`), or null: not on it. */
+export type BoardPlace = { pos: number; total: number } | null;
+/**
+ * LUI-14 (a browser adaptation): what the Service record shows beside the record -- the account's place on each board
+ * by period (`none` signed out of it or refused as unsigned: nothing drawn), the leaderboard's figures for it (null: no
+ * public record yet), its kills by weapon and its maps played, each read once a page open.
+ */
+export interface RecordStanding {
+  positions: RecordRead<readonly { by: string; label: string; all: BoardPlace; week: BoardPlace; day: BoardPlace }[]> | { kind: 'none' };
+  career: RecordRead<{ rating: number; figures: readonly { label: string; value: string }[] } | null>;
+  weapons: RecordRead<readonly { name: string; kills: number }[]>;
+  maps: RecordRead<readonly { name: string; matches: number }[]>;
+}
 
 /**
  * CX-PERSONA (OT.R60 (c)): the Profile category's Persona and Service record (`./adapters/profile` `liveProfile`): the
@@ -422,6 +472,8 @@ export interface ProfileAdapter {
   /** The universe read again (its refusal's Try again). */
   retryHost(): void;
   record(): ServiceRecordView;
+  /** LUI-14: the record page's standing beside the record; null signed out. Absent: none drawn. */
+  standing?(): RecordStanding | null;
   /** The record, the loadouts and the rank read again (a refusal's Try again). */
   retry(): void;
   /** OVERLAY-CONSOLE: how the lock is read (the console's `sessionLock`); absent, never. */
@@ -449,7 +501,13 @@ export type LobbyGameView =
   | {
     kind: 'ok'; id: string; name: string; room: string | null; roomName: string | null; locked: boolean; full: boolean; inProgress: boolean;
     facts: readonly LobbyLine[]; details: readonly LobbyLine[]; players: LobbyPlayers;
+    /** LUI-9: the game's map STEM (`MP<n>`) for the card's still (`./render/browse` `browseMapStill`), and its variant; absent, none. */
+    stem?: string | null; variant?: string;
+    /** LUI-12: its seats as the members route gives them (LUI-11), each its side (null: none named) and spectator flag; absent, none given. */
+    seats?: readonly LobbySeat[];
   };
+/** LUI-12 (a browser adaptation): one seat of a game -- its name, its side (null when the wire names none), whether it watches. */
+export interface LobbySeat { name: string; side: 'seal' | 'terrorist' | null; spectator: boolean }
 /** CX-LOBBIES (FG-46): one listed forge lobby -- its name, its map, players / seats, in match, its lock (FG-48a), JOIN's address. */
 export interface CustomRow {
   id: string; name: string; map: string; players: number; max: number; inMatch: boolean; locked: boolean; href: string; community?: true;
@@ -562,6 +620,17 @@ export interface Adapters {
     forgets?(): boolean;
     /** OT.R61 (a): the launcher's load's quick sign-in, tried once (null: nothing tried). Absent: none. */
     quick?(): Promise<QuickSignIn | null>;
+    /** LOBBY-LINK-DIRECT: the load's quick sign-in is answering, from its call to its answer (`./adapters/session`). Absent: never. */
+    quickPending?(): boolean;
+    /** LATER 2057 (d): the page came back from the back-forward cache -- `quick` may try once more. Absent: nothing. */
+    restored?(): Promise<void> | void;
+    /**
+     * LATER 2047's fold: whether the next load's quick sign-in signs the signed-in persona in again -- the page's session
+     * is closed at `pagehide`, so one it does not is lost to a same-tab navigation (`pageHold` 'session'). The live
+     * adapter answers from the quick sign-in's own rule (`./adapters/session` `quickPersona`). Absent (the sample
+     * adapters' session, SAMPLE DATA): nothing held.
+     */
+    restores?(): boolean;
     /** The USER AGREEMENT after a login (the live session; the sample adapters sign in at once). */
     agreement?: {
       title: string;
@@ -572,6 +641,16 @@ export interface Adapters {
       question: string;
       text(): Promise<string>;
       accept(): void;
+      /** R681: the server's privacy notice (policy type 1), read beside the agreement; absent, no privacy line. */
+      privacy?: {
+        button: string;
+        /** The button's words while the privacy notice shows (back to the agreement). */
+        back: string;
+        waiting: string;
+        /** The legend's words (the review of c8523cdb99): Triangle's on the agreement; Cross's and Circle's over the notice. */
+        legend: { open: string; agreement: string; back: string };
+        text(): Promise<string>;
+      };
     };
     /** The name's and the password's caps; absent, the prototype's 24 each. */
     limits?(): { name: number; password: number };
@@ -622,13 +701,26 @@ export interface Adapters {
     takeToast?(): string | null;
     /** Runs an action row; answers the toast to show, or null. */
     action(id: string): Promise<string | null>;
+    /**
+     * CROSSHAIR-COLOUR (a browser adaptation): the rows whose value is typed (Display's "Custom colour", a hex code). Cross
+     * on one opens the console's text field (`FieldTarget` `option`) on `text`, under `meta`'s title, lead and cap; the
+     * field's Done hands what was typed to `set`, which answers the refusal's words (the field stays open, the words on
+     * its error line) or null when it kept it. `text` and `meta` answer null for a row that is not typed. Absent, none is.
+     */
+    typed?: {
+      text(id: string): string | null;
+      meta(id: string): { title: string; lead: string; cap: number } | null;
+      set(id: string, text: string): string | null;
+    };
     /** PWA-6: how this browser installs, for the Install app dialog. Absent, the dialog says the browser has not offered it. */
     installSurface?(): import('../pwa/install').InstallSurface;
     /**
      * LR-13 (LR.R16 (2)): a pushed panel's rows -- `theme`, Appearance's "Theme & background": the theme and picture
      * picks, acted on by `action` as before. Absent, Appearance keeps its picks in its tab.
      */
-    panel?(id: 'theme'): OptCat | null;
+    panel?(id: OptPanel): OptCat | null;
+    /** LATER 1795: a panel pushed (its link row's Cross): the adapter starts it afresh (Export all checked; Import no file). */
+    opened?(id: OptPanel): void;
   };
   replays: {
     count(): number;
@@ -656,6 +748,11 @@ export interface Adapters {
     pages(): readonly ServerPage[];
     refresh(): Promise<void>;
     openPage(name: string): void;
+    /**
+     * LATER 2047 (R550 (i)): opens the site's page `name` in THIS tab (a plain navigation, so a pad's press may ask it).
+     * Never over a running game (it would unload it). Absent, the grammar falls back to `openPage`'s new tab.
+     */
+    openPageHere?(name: string): void;
     /** The News dialog's texts (the live server's universe and announcement). */
     news?(): {
       universe: { kind: 'waiting' } | { kind: 'ok'; name: string; users: number; max: number; description: string; news: string[] } | { kind: 'failed' };
@@ -695,7 +792,11 @@ export interface Adapters {
    * the page by `./app` `bootConsole`; `waiting` is the Disc item's line while the invite waits for its disc. Absent (the
    * sample adapters), neither.
    */
-  invite?: { waiting(): string; attach(page: InvitePage): { check(): void; detach(): void } };
+  invite?: {
+    waiting(): string; attach(page: InvitePage): { check(): void; detach(): void };
+    /** LATER 2047's fold (R554): the page's address carries an invite (`pageHold`'s `invite`). Absent, never. */
+    pending?(): boolean;
+  };
   /**
    * CX-14 (CX.R13, OT.R60): the button mapping screen's binding machine (`../padBinding` `PadBinding`, the one the setup
    * page's Controller view drives): opened when the screen is pushed (one at a time: an open one is answered again), the
@@ -736,6 +837,8 @@ export interface Adapters {
   states?: { rows(): readonly [string, string][]; flip(i: number): void };
   /** B206 ML-2: the MODS screen's packs, through the one registry (`./adapters/mods`). Absent: the screen says so. */
   mods?: ModsAdapter;
+  /** LUI-19: the match report's reader (`./adapters/matchReport`). Absent (the overlay, the sample adapters), no Match report. */
+  matchReport?: MatchReportAdapter;
   /** Calls `cb` whenever an adapter's state changes on its own (a poll, a pad); answers the unsubscribe. */
   onChange?(cb: () => void): () => void;
 }
@@ -776,6 +879,10 @@ export interface ModsView {
   storePage: string | null;
   /** TEST_HD_PACK_BUTTON_ADAPTATION (B206 ML-12, removed by ML-13): the temporary "Add test HD texture pack" row is drawn, last. */
   testHdPack?: boolean;
+  /** HD-DIAG (a playtest instrument, a browser adaptation): the HD pack status line (`../packs/packReport`); absent, none drawn. */
+  hdStatus?: string | null;
+  /** HD-DIAG: the HD pack report shown in a selectable field, once the clipboard refused it; absent or null, none. */
+  hdReport?: string | null;
 }
 /** A dropped or picked file: a `File`, or a folder's file carrying its path in the folder. */
 export type ModsFile = Pick<File, 'name' | 'size' | 'arrayBuffer' | 'slice'> & { readonly webkitRelativePath?: string };
@@ -794,6 +901,8 @@ export interface ModsAdapter {
   setTexture(id: string | null): void;
   /** TEST_HD_PACK_BUTTON_ADAPTATION (ML-12): the served HD pack installed and chosen; removed by ML-13. */
   addTestHdPack?(): void;
+  /** HD-DIAG: the HD pack report to the clipboard (inside the press), or shown in a field when the clipboard refuses it. */
+  copyHdReport?(): void;
 }
 /** The MODS screen's rows: the drop zone, the texture selector, then one a pack. */
 export const MODS_DROP_ROW = 0;
@@ -806,8 +915,9 @@ export const modsRowCount = (a: Adapters): number => {
   return MODS_FIRST_PACK_ROW + (v?.rows.length ?? 0) + (modsTestHdRow(v) >= 0 ? 1 : 0);   // TEST_HD_PACK_BUTTON_ADAPTATION
 };
 
-export type Screen = 'home' | 'rooms' | 'options' | 'replays' | 'remap' | 'loadoutSides' | 'loadouts' | 'loadout' | 'persona' | 'personaEdit' | 'personaNew' | 'record'
-  | 'room' | 'game' | 'custom' | 'server' | 'mods';
+export type Screen = 'home' | 'rooms' | 'options' | 'replays' | 'remap' | 'pressureSetup' | 'loadoutSides' | 'loadouts' | 'loadout' | 'persona' | 'personaEdit' | 'personaNew' | 'record'
+  | 'room' | 'game' | 'custom' | 'server' | 'mods'
+  | 'report';      // LUI-19: the match report, pushed from Replays (`./render/report`)
 /**
  * `viewer`: the replay viewer over the page (CX-15, `ReplayWatch`). `extract`: the extraction's popover (DX-2, FI.R7;
  * `./render/extract`), drawn from `ConsoleState.extract`. `field`: CX-PERSONA's text field over the on-screen keyboard
@@ -821,7 +931,9 @@ export type Overlay = null | 'signin' | 'states' | 'confirm' | 'launch' | 'agree
 export type FieldTarget =
   | { kind: 'match-name' } | { kind: 'town' } | { kind: 'phrase'; phrase: PhraseKind; slot: number } | { kind: 'new-name' } | { kind: 'new-town' }
   /** DSH-4: the sender's code entry's typed code (the receiver's 6 characters). */
-  | { kind: 'share-code' };
+  | { kind: 'share-code' }
+  /** CROSSHAIR-COLOUR: a Settings row whose value is typed (the options adapter's `typed`: Display's Custom colour), by its row id. */
+  | { kind: 'option'; row: string };
 
 export interface SignInState {
   zone: 'keys' | 'personas';
@@ -987,20 +1099,26 @@ export interface ConsoleState {
    */
   rooms: { filter: number; row: number; selected: string | null; query: string; kind: number };
   /** The replays list's focused row (slice 2's pushed screen); the row's id the viewer was opened from (CX-15). */
-  rp: { row: number; watching: string | null };
+  /** LUI-19: `match` the stored match the report shows, `prow` its focused player row. */
+  rp: { row: number; watching: string | null; match?: string; prow?: number };
   /** The Search dialog: the query typed, the on-screen key focused, Shift, field typing. */
   q: { text: string; kr: number; kc: number; shift: boolean; typing: boolean };
   /** `panel` (LR-13): a panel pushed from a tab's link row (Appearance's "Theme & background"), its rows `optRowsNow`'s. */
-  opt: { cat: number; row: number; zone: 'rows' | 'cats'; panel?: 'theme'; flip?: string };
+  opt: { cat: number; row: number; zone: 'rows' | 'cats'; panel?: OptPanel; flip?: string };
   /* `flip` (LR-13, review F4): the id of the toggle row that just flipped, for the one draw that follows -- the knob's motion is keyed to it. */
   /** CX-28: the Server screen pushed from Play online, and its focused row. */
   sv: { row: number };
   /** B206 ML-2: the MODS screen pushed from Experiments, and its focused row (`modsRowCount`). */
   md: { row: number };
   /** CX-14: the button mapping screen's focused row (the Stance mode, the dead zone, the sixteen actions, then the binds). */
-  /** CX-14's focused row; LATER 380: `teachDeclined`, Not now chosen (or the pass let go), so no press begins it again. */
+  /**
+   * CX-14's focused row; LATER 380: `teachDeclined`, the pass let go for this visit (a pad that sent nothing), so no press
+   * begins it again. LATER 2019: a Skip is kept per pad instead (`../padBinding` `PadBinding.teachDeclined`).
+   */
   /** SEP-ROWS: `mode`, the Stance mode the rows were last drawn in (a change under the screen moves `row` with its row). */
-  rm: { row: number; teachDeclined?: boolean; mode?: StanceMode };
+  rm: { row: number; teachDeclined?: boolean; mode?: StanceMode; col?: 0 | 1; unbindAt?: number };
+  /** DS3-SXS: the Pressure controller setup screen (pushed from Button mapping) and its focused step (0-7). */
+  ps: { row: number };
   /**
    * CX-LOADOUTS: the Armory's loadouts screens -- the side open, the mission list's focused row, and the editor's focused
    * row (0 the type, 1-5 the slots, `LOADOUT_SAVE_ROW` Save). `slot` is the `/profile/armory/<side>/<slot>` segment a
@@ -1016,7 +1134,11 @@ export interface ConsoleState {
    * CX-LOBBIES: the lobby's screens -- the room open (its row id) and its list's focused row, the game open and its list's
    * focused row, where the game was opened from (a room's list, or Browse rooms), and the Custom matches' focused row.
    */
-  lb: { room: string | null; row: number; game: string | null; grow: number; from: 'room' | 'rooms'; crow: number };
+  lb: {
+    room: string | null; row: number; game: string | null; grow: number; from: 'room' | 'rooms'; crow: number;
+    /** LUI-12: the room whose card shows the players view (L2 / R2); absent, Details. Forgotten when the room is left. */
+    card?: string;
+  };
   /** CX-PERSONA: the text field over the on-screen keyboard: its target, its text, the key focused, Shift, field typing, a refusal. */
   fd: { target: FieldTarget; text: string; kr: number; kc: number; shift: boolean; typing: boolean; error: string };
   /** CX-16: the disc source dropdown beside Home's Disc action -- open or not, and its focused option (`DISC_SOURCES`). */
@@ -1050,7 +1172,8 @@ export interface ConsoleState {
    */
   confirmKind: 'signout' | 'decline' | 'kept' | 'conflict' | 'restore' | 'loadout-leave' | 'loadout-defaults' | 'persona-delete' | 'share-deploy' | 'share-close';
   /** The USER AGREEMENT: Accept (0) or Decline (1) focused, the text's scroll in CSS pixels, its text. */
-  ag: { row: number; scroll: number; text: string };
+  /** R681: `view` 'privacy' shows `privacy` in the agreement's box (absent: the agreement's text). */
+  ag: { row: number; scroll: number; text: string; view?: 'agreement' | 'privacy'; privacy?: string };
   start: 'idle' | 'arming' | 'launching';
   /** The hand-over: the target named when START was pressed (the launch screen's seam), and a refusal's one line. */
   launch: { target: string | null; error: string };
@@ -1094,6 +1217,7 @@ export function createState(a: Adapters, mode: ConsoleMode = 'page', page: Conso
     sv: { row: 0 },
     md: { row: 0 },
     rm: { row: 0 },
+    ps: { row: 0 },
     lo: { side: 'seal', row: 0, edit: 0 },
     pf: { row: 0, id: null, edit: 0, rec: 0, nw: { name: '', town: '', gender: 0, row: 0 } },
     lb: { room: null, row: 0, game: null, grow: 0, from: 'rooms', crow: 0 },
@@ -1191,6 +1315,59 @@ export const launchCheckRows = (a: Adapters): number => (a.discShare ? LAUNCH_CH
  * (DSH.R7). One shape for every reader (DSH-10's `sendState` too).
  */
 export interface KeptDisc { bytes: number; backend: ExtractBackend; whole: boolean }
+
+/**
+ * LATER 2047's fold (R554, the controller: "A PLAYER NEVER LOSES A LOADED DISC TO A GLANCE AT THE LEADERBOARD"): what the
+ * launcher page holds in memory only -- restored neither by a reload nor by the way back (`/online`, loaded afresh) --
+ * which a same-tab navigation off it would drop; null when nothing. A same-tab act (`./grammar` `doAct` 'leaderboard')
+ * opens a new tab instead while one is held. A browser adaptation with no original (product track).
+ * - `disc`: a disc chosen and not kept whole in this browser (`./adapters/disc`: ready from the disc, read, or extracted
+ *   now; `kept().whole` is the extraction a reload reads back, DX-3). The sample adapters' disc is SAMPLE DATA, ready
+ *   again at every load: it holds none (`data` 'live' only).
+ * - `target`: the launch target picked in Browse rooms (`../modern/lobbies/selection` `lobbySelection`: memory only).
+ * - `invite`: an invite on the page's address (`./adapters/invite` `pending`): the way back is `/online`, without it.
+ * - `share`: a disc share under way (`../discShareView`): a request or a copy received, a send asked or running, a share
+ *   hosted (its link is this page's); a pairing link's page waiting on its extraction (`needs-extract`: the link's
+ *   ?discshare=<CODE>, read into the sender at load, is what the way back drops) or the sender's code entry open (`enter`).
+ * - `loadout`: the open loadout editor's unsaved changes -- `./history` `loadoutUnsaved`'s rule, whose `beforeunload`
+ *   prompt this keeps from showing.
+ * - `signin`: the sign-in dialog half typed or being answered. `launch`: a START under way. `mods`: a MODS import or
+ *   removal running (`ModsView.busy`).
+ * - `session` (the Codex review's FAIL at e3b83af242): signed in, and the next load cannot sign the player in again --
+ *   Remember me unticked, a persona other than the one the load's quick sign-in tries, or a browser that remembers
+ *   nothing (`Adapters['session']` `restores`; the page closes its session at `pagehide`, `../modern/session`
+ *   `pageSession`). Signed in as the persona the quick sign-in restores, or signed out: none.
+ * Checked and not held: the room list's filter, search and focus (the route's snapshot); Settings (stored at each
+ * change); the microphone (a setting); the persona's edits (saved at each one); the replay viewer and the dialogs (an
+ * overlay takes the press the row would).
+ */
+export type PageHold = 'disc' | 'target' | 'invite' | 'share' | 'loadout' | 'signin' | 'launch' | 'mods' | 'session';
+
+export function pageHold(s: ConsoleState, a: Adapters): PageHold | null {
+  const d = a.disc.state();
+  if (a.disc.extracting?.() === true) return 'disc';
+  if (a.data === 'live' && (d === 'reading' || (d === 'ready' && a.disc.kept?.()?.whole !== true))) return 'disc';
+  if (s.rooms.selected !== null || (a.rooms.selected?.() ?? null) !== null) return 'target';
+  if (a.invite?.pending?.() === true) return 'invite';
+  const sh = a.discShare;
+  if (sh) {
+    const r = sh.receiver().phase;
+    const snd = sh.sender()?.phase;
+    const host = sh.host?.();
+    if (r === 'requesting' || r === 'waiting' || r === 'paired' || r === 'copying' || snd === 'asked' || snd === 'sending'
+      || snd === 'needs-extract' || snd === 'enter'
+      || host?.phase === 'opening' || host?.phase === 'open' || hostBusy(host)) return 'share';
+  }
+  if (s.screen === 'loadout') { const ed = a.loadouts?.editor(); if (ed?.kind === 'ok' && ed.dirty) return 'loadout'; }
+  if (s.overlay === 'signin' && (s.si.busy || s.si.text !== '' || s.si.name !== '')) return 'signin';
+  if (s.start !== 'idle') return 'launch';
+  if (a.mods?.view().busy) return 'mods';
+  if (a.session.signedIn() && a.session.restores?.() === false) return 'session';
+  return null;
+}
+
+/** `pageHold` as a yes or no: the launcher page holds what a same-tab navigation would lose. */
+export const pageHoldsUnsaved = (s: ConsoleState, a: Adapters): boolean => pageHold(s, a) !== null;
 
 /** DSH-10: whether the page can send its disc now, why (`SendWhy`), and the row's line and tooltip (`SEND_WORDS`). */
 export interface SendState { ok: boolean; why: SendWhy; line: string; tip: string }
@@ -1295,15 +1472,45 @@ export function optCategories(s: ConsoleState, a: Adapters): readonly OptCat[] {
   }));
 }
 
-/** The tab order inside a family. Ids the adapter does not offer are skipped. */
-const OPT_FAMILY_ORDER: Record<OptFamily, readonly string[]> = {
-  game: ['display', 'audio', 'communication'],
-  launcher: ['controller', 'appearance', 'app', 'account', 'mobile'],
+/**
+ * The tab order inside a family. Ids the adapter does not offer are skipped. LUI-2 (the plan's rail, a browser
+ * adaptation): Controller, Video, HUD, Audio, Voice & chat, Launcher, System, then Mobile where touch exists.
+ */
+export const OPT_FAMILY_ORDER: Readonly<Record<OptFamily, readonly string[]>> = {
+  settings: ['controller', 'video', 'hud', 'audio', 'voice', 'launcher', 'system', 'mobile'],
 };
 
 /**
- * The tabs the Settings screen shows and L1/R1 walks: the current tab's family, in that family's order.
- * A tab with no family (the sample adapters) keeps the adapter's one strip.
+ * LUI-2: the tab each tab id from before the rail opens now (the plan's "Settings migration" (b): display to Video,
+ * communication to Voice & chat, appearance to Launcher, app and account to System). Only where the adapter offers no tab
+ * of that id (the sample adapters keep theirs). A browser adaptation.
+ */
+export const OPT_TAB_MOVED: Readonly<Record<string, string>> = { display: 'video', communication: 'voice', appearance: 'launcher', app: 'system', account: 'system' };
+
+/** LUI-2 (LUI.R7): each rail tab's line on the main menu's Settings column, in plain words. A browser adaptation. */
+export const OPT_TAB_LINES: Readonly<Record<string, string>> = {
+  controller: 'Stance, buttons, sticks and aiming',
+  video: 'Preset, resolution, quality and the picture',
+  hud: 'Names, crosshair and what is drawn over the game',
+  audio: 'Music, sound, dialog and the launcher sounds',
+  voice: 'Microphone, headset, chat and streamer mode',
+  launcher: 'Theme, background, clock and size',
+  system: 'Install, settings files, your account and this device',
+  mobile: 'Touch layout and touch controls',
+};
+
+/** LUI-2: the index of the tab `id` names among `cats` -- its own, else the tab it moved to (`OPT_TAB_MOVED`); -1 for none. */
+export function optCatIndex(cats: readonly Pick<OptCat, 'id'>[], id: string): number {
+  const own = cats.findIndex((c) => c.id === id);
+  if (own >= 0) return own;
+  const moved = Object.hasOwn(OPT_TAB_MOVED, id) ? OPT_TAB_MOVED[id] : undefined;
+  return moved === undefined ? -1 : cats.findIndex((c) => c.id === moved);
+}
+
+/**
+ * The tabs the Settings screen shows and L1/R1 walks: the current tab's family, in that family's order. Since LUI-2 the
+ * adapter's tabs are one family, so the rail is every tab. A tab with no family (the sample adapters) keeps the adapter's
+ * one strip.
  */
 export function optTabs(s: ConsoleState, a: Adapters): readonly OptCat[] {
   const cats = optCategories(s, a);
@@ -1523,7 +1730,7 @@ function launchSteps(a: Adapters): HomeItem[] {
   const mic = a.mic.on();
   return [
     discItem(a.disc.state(), a),
-    { icon: 'pad', title: 'Controller', sub: pad ? 'Pad 1 connected' : 'Press any button on your controller', state: pad ? ['READY', 'ready'] : ['WAITING', ''], verb: 'Controller options', act: 'opt:controller' },
+    { icon: 'pad', title: 'Controller', sub: pad ? 'Pad 1 connected' : 'Press any button on your controller', state: pad ? ['READY', 'ready'] : ['WAITING', ''], verb: 'Controller settings', act: 'opt:controller' },   // LUI-5: the rail's Controller tab
     { icon: mic ? 'mic' : 'micOff', title: 'Microphone', sub: a.mic.detail?.() ?? (mic ? 'Default microphone · for voice chat' : 'Optional · needed only for voice chat'), state: mic ? ['ON', a.mic.refused?.() ? 'alert' : 'ready'] : ['OFF', ''], verb: mic ? 'Turn off' : 'Turn on', act: 'mic' },
   ];
 }
@@ -1593,7 +1800,13 @@ function rawItems(catId: string, s: ConsoleState, a: Adapters): HomeItem[] {
     // Sign In -- signed in, the account's row in its place.
     case 'online': return [
       { icon: 'globe', title: 'Browse rooms', sub: t ? `${countOf(t.rooms, 'room')} open · ${countOf(t.players, 'player')} online` : a.server.status().line, verb: 'Browse rooms', act: 'rooms' },
-      { icon: 'server', title: 'Server Information', sub: t ? `${countOf(t.players, 'player')} · ${countOf(t.rooms, 'room')}` : a.server.status().line, verb: 'Open', act: 'server' },
+      // LATER 2047 (the owner, 2026-12-04: "add the leaderboard into the launcher itself as a sublink off the online tab,
+      // the second entry down"; R550 (i)): the leaderboard's page, opened from here (`./grammar` `doAct` 'leaderboard'). A
+      // browser adaptation with no original. Its mark is the mockup's activity mark (`monitoring`), as Home's Server status.
+      { icon: 'monitoring', title: 'Leaderboard', sub: 'Every ranked player, by score', verb: 'Open', act: 'leaderboard' },
+      // LUI-6 (LUI.R1 (7), the owner: "merge server status and server information"): one Server status screen, two doors --
+      // this row and Home's (the controller's call on LUI.R5, 2026-12-09: Home keeps its row); Back returns to the door used.
+      { icon: 'server', title: 'Server status', sub: t ? `${countOf(t.players, 'player')} · ${countOf(t.rooms, 'room')}` : a.server.status().line, verb: 'Open', act: 'server' },
       // OVERLAY-CONSOLE: the launch side of these rows is the launcher's; in overlay mode the rooms are read only.
       signedIn
         ? { icon: 'user', title: 'Signed in as ' + ownNameShown(a.session.persona()), sub: s.mode === 'overlay' ? 'Your account on this server' : 'Rooms you pick become your launch target', verb: 'Account', act: 'cat:profile' }
@@ -1617,14 +1830,18 @@ function rawItems(catId: string, s: ConsoleState, a: Adapters): HomeItem[] {
       // B206 ML-2 (ML.R6, OT.R110): the MODS screen, pushed (`./render/mods`). A browser adaptation, nothing of the game.
       { icon: 'package', title: 'Mods', sub: 'Drop mod packs and texture packs; switch them on or off, choose the texture pack', verb: 'Open', act: 'mods' },
     ];
-    case 'options': return [
-      // LATER 294, layout A (Dustin, 2026-10-28): Game and Launcher. The Theme drop-up stays; whether it goes is still open.
-      { icon: 'cog', title: 'Game', sub: 'Display, sound and the card’s options', verb: 'Open', act: 'opt:display' },
-      { icon: 'pad', title: 'Launcher', sub: 'Controller, appearance and this app', verb: 'Open', act: 'opt:controller' },
-      themePicks(a).length
-        ? { icon: 'palette', title: 'Theme', sub: themePicks(a).find((r) => r.pick?.picked)?.label ?? '', verb: 'Choose', act: 'themes' }
-        : { icon: 'palette', title: 'Appearance', sub: 'Theme, background, clock and sounds', verb: 'Open', act: 'opt:appearance' },
-    ];
+    // LUI-2 (LUI.R7, the seat's call the owner may flip; a browser adaptation): the Settings column lists the rail's tabs in
+    // its order, each opening the rail at that tab (LATER 294's Game and Launcher doors gone), then Theme -- the drop-up
+    // (LR.R16 (2)) -- where the adapter has theme picks.
+    case 'options': {
+      const theme: HomeItem[] = themePicks(a).length
+        ? [{ icon: 'palette', title: 'Theme', sub: themePicks(a).find((r) => r.pick?.picked)?.label ?? '', verb: 'Choose', act: 'themes' }]
+        : [];
+      return [
+        ...optTabs({ ...s, opt: { ...s.opt, cat: 0 } }, a).map((c): HomeItem => ({ icon: c.icon, title: c.label, sub: OPT_TAB_LINES[c.id] ?? '', verb: 'Open', act: `opt:${c.id}` })),
+        ...theme,
+      ];
+    }
   }
   return [];
 }
@@ -1666,6 +1883,15 @@ export function serverItems(a: Adapters): HomeItem[] {
 }
 
 /**
+ * LUI-6: the Server status screen's pad stops -- its verbs (`serverItems`), then the announcement card when the server
+ * has a news source (it says the announcement, or why not). The card is a stop so a long announcement, which scrolls inside
+ * the card, is brought into view by the pad's focus (`./render/frame` keeps a focused element in its scroll box).
+ */
+export function serverRowCount(a: Adapters): number {
+  return serverItems(a).length + (a.server.news?.()?.announcement ? 1 : 0);
+}
+
+/**
  * CX-14: the mapping screen's rows: the Stance mode (PP-5, OT.R67; first since STANCE-TOP, the owner, 2026-11-02: "move
  * stance mode to the top"); in SEPARATE only, the Crouch and Prone binds directly under it -- STM-1 (STM.R1, the owner,
  * 2026-10-30: "only when SEPARATE is selected should the two separate bindings show for prone and crouch"; STM.R1a: in
@@ -1683,8 +1909,13 @@ export const REMAP_CROUCH_ROW = REMAP_STANCE_ROW + 1;
 export const REMAP_PRONE_ROW = REMAP_CROUCH_ROW + 1;
 /** DEAD-UP, SEP-ROWS: the Pad dead zone (this browser) row -- under the Stance mode in COMBINED, under Prone in SEPARATE. */
 export const remapDeadRow = (mode: StanceMode = controllerStanceMode()): number => (mode === 'separate' ? REMAP_PRONE_ROW + 1 : REMAP_STANCE_ROW + 1);
+/** LATER 1962 (R386): the dead zone is one row per stick -- `remapDeadRow` the left stick's, this the right's, under it. */
+export const remapDeadRightRow = (mode: StanceMode = controllerStanceMode()): number => remapDeadRow(mode) + 1;
+/** LATER 1962: the stick a dead-zone row sets, or null for any other row. */
+export const remapDeadSide = (row: number, mode: StanceMode = controllerStanceMode()): 'left' | 'right' | null =>
+  row === remapDeadRow(mode) ? 'left' : row === remapDeadRightRow(mode) ? 'right' : null;
 /** STANCE-TOP, DEAD-UP: the first action's row (Cross); action `i` is row `remapActionRow() + i`. The screen opens on it. */
-export const remapActionRow = (mode: StanceMode = controllerStanceMode()): number => remapDeadRow(mode) + 1;
+export const remapActionRow = (mode: StanceMode = controllerStanceMode()): number => remapDeadRightRow(mode) + 1;
 /** The row past the sixteenth action (Right): the first of the extras. */
 export const remapActionEnd = (mode: StanceMode = controllerStanceMode()): number => remapActionRow(mode) + 16;
 /** The action a row binds (0-15), or -1 for a row that is not an action's. */
@@ -1692,7 +1923,7 @@ export const remapActionOfRow = (row: number, mode: StanceMode = controllerStanc
   const first = remapActionRow(mode);
   return row >= first && row < first + 16 ? row - first : -1;
 };
-/** The screen's own rows in `mode` (the saved one by default): 18 in COMBINED, 20 in SEPARATE (STM.R1). */
+/** The screen's own rows in `mode` (the saved one by default): 19 in COMBINED, 21 in SEPARATE (STM.R1; LATER 1962's two dead-zone rows). */
 export const remapOwnRows = (mode: StanceMode = controllerStanceMode()): number => remapActionEnd(mode);
 /**
  * SEP-ROWS: the row that stands for `row` once the mode has changed from `from` to `to` -- the same row (the Stance mode,
@@ -1708,22 +1939,27 @@ export function remapRowAcrossModes(row: number, from: StanceMode, to: StanceMod
  * OBF-10b's review (1; players use a controller only): the rows after the screen's own, each an action the pad reaches
  * with the d-pad and Cross (and a click): Teach again, for a pad of another layout read through a layout (taught, or
  * built in -- a wrong built-in entry is undone by it). A browser adaptation (OT.R28).
+ * BIND-COLUMN (OT.R169): h59U9CLb's Extra binds rows are gone (their binds are the second column's now); in their place
+ * the "Page features" group (`../padExtras` `PAGE_FEATURES`), a row each, two slots each, always shown.
  */
-export type RemapExtra = 'extras' | 'addDouble' | 'addCombo' | `bind:${number}` | 'teach' | 'pressureConnect' | 'finish';
+export type RemapExtra = `feature:${PageFeature}` | `stick:${number}` | 'teach' | 'pressureSetup' | 'finish';
 export function remapExtras(b: PadBinding | null): RemapExtra[] {
   if (!b) return [];
-  // h59U9CLb (a browser adaptation, off by default): Extra binds, with a pad the screen can bind -- one row, folded; open,
-  // its two Add rows and a row per extra kept (`PadBinding.extraList`), before Teach again, Connect and Finish.
-  const extras: RemapExtra[] = !b.usable() ? [] : [
-    'extras', ...(b.extrasOpen ? ['addDouble' as const, 'addCombo' as const, ...b.extraList().map((_, i) => `bind:${i}` as const)] : []),
-  ];
+  const extras: RemapExtra[] = PAGE_FEATURES.map((f) => `feature:${f.id}` as const);
   // OBF-13 (the owner: "Add a finish button to controller binding UI for people"): Finish, always the last row. PS2P: the
   // WebHID Connect only on Chromium with a 054c:0268 pad (`PadBinding.pressureConnectable`); Phil's per-pad "Triangle
   // pressure" toggle is gone (shown for every pad, it sent a DualSense's every Triangle press prone).
+  // LATER 2019 half 2 (the owner's "bind rows directly"): a drafting pad's stick directions have rows of their own, first
+  // among the extras (under the d-pad's), one per stick axis as the pass names them (`TEACH_STEPS`); no other pad has them.
+  const sticks: RemapExtra[] = b.drafting() ? TEACH_STEPS.filter((x) => x.kind === 'axis').map((x) => `stick:${x.target}` as const) : [];
   return [
+    ...sticks,
     ...extras,
-    ...(!b.teachState() && b.teachable() && b.usable() ? ['teach' as const] : []),
-    ...(b.pressureConnectable() ? ['pressureConnect' as const] : []),
+    // LATER 2019: an unrecognised pad whose pass was skipped keeps the row too (Teach this controller), to re-enter it.
+    ...(!b.teachState() && b.teachable() && (b.usable() || b.teachDeclined()) ? ['teach' as const] : []),
+    // DS3-SXS (a browser adaptation): the Pressure controller row, ALWAYS -- with no pad, an XInput pad, or a browser
+    // without WebHID too, where its screen says why. DS3-SXS UI (the owner, 2026-11-29): it took the Connect row's place.
+    'pressureSetup',
     'finish',
   ];
 }
@@ -1734,6 +1970,18 @@ export function remapExtraAt(b: PadBinding | null, row: number): RemapExtra | nu
   const own = remapOwnRows();
   return row < own ? null : remapExtras(b)[row - own] ?? null;
 }
+/** BIND-COLUMN: the page feature a row binds (a "Page features" row), or null. */
+export function remapFeatureAt(b: PadBinding | null, row: number): PageFeature | null {
+  const x = remapExtraAt(b, row);
+  return x?.startsWith('feature:') ? x.slice(8) as PageFeature : null;
+}
+/** LATER 2019 half 2: the stick axis (0-3) a drafting pad's stick row binds, or null. */
+export function remapStickAt(b: PadBinding | null, row: number): number | null {
+  const x = remapExtraAt(b, row);
+  return x?.startsWith('stick:') ? Number(x.slice(6)) : null;
+}
+/** BIND-COLUMN: a row with two slots -- an action's (the sixteen) or a page feature's (LATER 2019 half 2: a stick row's). */
+export const remapSlotRow = (b: PadBinding | null, row: number): boolean => remapActionOfRow(row) >= 0 || remapFeatureAt(b, row) !== null || remapStickAt(b, row) !== null;
 
 /** CX-LOADOUTS: the editor's rows -- the type (0), the five slots (1-5), then Save (this one). */
 export const LOADOUT_SAVE_ROW = 6;
@@ -1834,6 +2082,8 @@ export function normalize(s: ConsoleState, a: Adapters): void {
     s.rm.mode = mode;
     s.rm.row = Math.max(0, Math.min(s.rm.row, remapRowCount(a.remap?.current() ?? null) - 1));
   }
+  // DS3-SXS: the Pressure controller setup's focus on one of its eight steps.
+  if (s.screen === 'pressureSetup') s.ps.row = Math.max(0, Math.min(s.ps.row, 7));
   // CX-LOADOUTS: the loadouts screens stand only over a loadouts adapter; an editor whose mission the list no longer holds
   // (a new offer relisted it) goes back to the list; each screen's focus on one of its rows.
   const lo = a.loadouts;
@@ -1849,7 +2099,7 @@ export function normalize(s: ConsoleState, a: Adapters): void {
   // The live lobby keeps the launch target (and drops it when its game goes): the page reads it from there.
   if (a.rooms.selected) s.rooms.selected = a.rooms.selected();
   // CX-28: the Server screen's focus on one of its rows.
-  if (s.screen === 'server') s.sv.row = Math.max(0, Math.min(s.sv.row, Math.max(0, serverItems(a).length - 1)));
+  if (s.screen === 'server') s.sv.row = Math.max(0, Math.min(s.sv.row, Math.max(0, serverRowCount(a) - 1)));   // LUI-6: the announcement stop
   // B206 ML-2: the MODS screen's focus on one of its rows.
   if (s.screen === 'mods') s.md.row = Math.max(0, Math.min(s.md.row, modsRowCount(a) - 1));
 }

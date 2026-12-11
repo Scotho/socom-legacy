@@ -144,16 +144,24 @@ runner's own list (`EffectData.ambient`, `effectData.ts` `draws` over the map's 
 the world by the page (`WorldState.setAmbient`: `buildPageWorld`'s third argument, `/testroom`'s effects message), so
 an autostart whose drawing comes only through a call into the common set is played once (the review's F1, 2026-10-26).
 Until the list lands the world judges by the map's own programs (`drawsAmbient`). `mp6_parent` calls `mp6_f18s_a` / `_b` /
-`_c` (flags 0x22, not themselves autostart). `OBJECT_MOTION_SI_SCRIPT` (command 26) moves nothing and ends in the
-tick it begins (`SI_SCRIPT_MOTION_PLACEHOLDER`, §6): MP6's six
-`data/mp6/zrdr/f18_*.zan` `Script_Data` are 0 bytes, and the command's begin and tick are not read, so `f181` / `f182`
-turn the jet on and off in the same tick. The same runner covers Sandstorm's autostart set (`set_apache`,
+`_c` (flags 0x22, not themselves autostart). `OBJECT_MOTION_SI_SCRIPT` (command 26) runs since CMD26-MOTION (2026-11-28,
+§6 `SI_SCRIPT_MOTION_PLACEHOLDER`; reading, pending review): its tick is read (`FUN_0025f050` / `FUN_0025f1b0` /
+`FUN_0025f3c0`, D:L108529-108801; r0004 D4:L114958-115230 by the decode `CMD26-chopper-decode.md`, sha256 413c1547...), a sub-record names its node by index (`FUN_0026c820` D:L108606), the command's clock advances by the time each tick
+consumes (`CZAnimMain::CmdTick`, r0004 `FUN_0026b2b0` D4:L121723-121737, by the decode), and the node is looked up by
+`FUN_002703f0` (from the decode only; reading, pending review),
+and the frames live inline in the map's `MZANIM.ZAR` (`SoftImage_Script_List/<i>/Script_Data`). MP6's six
+`data/mp6/zrdr/f18_*.zan` `Script_Data` are 0 bytes, word 0x11, frame count 0, and no other file on the disc holds them
+(the names appear once, in the name table), so by the tick's own size test (D:L108613) `f181` / `f182` turn the jet
+on and off in the same tick in the original too: no flight, no drawn jet, `.JET_FLYBY` heard. And `mp6_f18s_b`'s
+`f182` turns `f18_1` off, not `f18_2` (its record's node byte): after a `b` flyover `f18_2` stays drawn in the port at
+its placed spot ((-810, 0, -660), about 2,400 u outside the placed extent, some 0.7 deg across from the play area and
+possibly fogged) until `mp6_parent` comes round and turns both off. Caveat (the review of e45123ab25, C5):
+`mp6_parent`'s `random_rotate` spins the parent `f18s` in the original and the port draws no spin
+(`SCENE_NODE_TRANSFORM_PLACEHOLDER`), so the original's leftover jet sits at a random bearing on a circle of about
+3,480 u about (1710, 1740), not at the port's fixed spot; a rendered MP6 run after a `b` pick is owed (§7). The same runner covers Sandstorm's autostart set (`set_apache`,
 `mp73_battlesounds`). Sandstorm's aircraft flyover is the called airstrike (`chop_path*.anm` on `chopper1`), not an
 autostart F-18; `f18_plane` is MP62 and MP82, hidden at load and shown by a called program, which this runner does
-not start. Needs disc reading: where those `.zan` bytes live if not in `Script_Data`, and command 26's begin/tick
-(`FUN_0025bc20`'s registration) including which field selects the script and the channel vectors. `FUN_0025f1b0`
-(D:L108613-108635) and `FUN_0025f3c0` (D:L108678-108718) pin record size and the start/end times only (research 319
-§4.2 U1 meets the command undecoded in `otc_posechar`). Held by `packages/viewer/test/worldAutostart.test.ts` (MP6:
+not start. Held by `packages/viewer/test/worldAutostart.test.ts` (MP6:
 the flash blinks, `mp6_parent` calls the flyover and `.JET_FLYBY` plays, the reset starts them again, `objectives` not
 started; a world without the flag runs none), `matchWorld.test.ts` (LATER 409: `buildPageWorld` runs a hand-built
 blink at load and again at the reset, the room's `new WorldState` none) and `packages/match/test/roomAutostart.test.ts`
@@ -161,7 +169,7 @@ blink at load and again at the reset, the room's `new WorldState` none) and `pac
 
 Still not copied (in the reading):
 - the room runs no autostart program (the page does, AS-1 above);
-- `OBJECT_MOTION` and `OBJECT_MOTION_SI_SCRIPT` on the world host (command 26 unread: `SI_SCRIPT_MOTION_PLACEHOLDER`);
+- `OBJECT_MOTION` on the world host (`OBJECT_MOTION_SI_SCRIPT` runs since CMD26-MOTION: `SI_SCRIPT_MOTION_PLACEHOLDER`, §6);
 - an opening VALVE op's value: the reset clears every valve to 0, which is what the disc's opening valve ops set;
 - the frame between the restore and the start, if any is drawn.
 
@@ -707,7 +715,18 @@ bookkeeping.
 | `AUTOSTART_RESET_READING` | viewer `mapMeta.ts` (`MapMeta.autostart`; `WorldState.reset`) | `'re-run'`: the round's reset starts the sets again after restoring the saved references -- online `FUN_002232a0` D:L75850-75866 (`FUN_0026c2e0`, `FUN_0026c4f0`, `FUN_0026c600` on `common` and `mission`), offline `FUN_002ac0e0` D:L151966-151983 then `FUN_002a7d40` D:L149735-149742; `FUN_0026c600` D:L116312-116387 runs while the set's `+1` is clear; 0x21 animations start through `FUN_002713f0` every time (bit 11 clear, kind 1: the kind-3 skip of `FUN_00271390` not theirs) (§0.2). Built: the restore, then every autostart's opening `OBJECT_ACTIVE_STATE` commands re-applied in order (VALVE ops passed over); the page then runs the programs (AS-1, 2026-10-22). The room runs no program. An opening valve's value is the reset's clear to 0. Owed: capture C2 (a Desert Glory bottle and Sandstorm's radio in round 2) |
 | `AUTOSTART_INITIAL_READING` | viewer `mapMeta.ts` (`startsWithSet`; `WorldState.startAutostarts`) The same gate is already read by the ui package as `flags & 7 == 1` (`FUN_002713f0` D:L119327-119333; research 106 §158-159; `zanimRuntime.ts:458-466`; `frontend.json:532-538`): the two readings differ for an animation with `& 7` in {3, 5, 7} -- LATER 486 counts them over the map MZANIMs and moves the viewer to `& 7` if any exist. | `flags & 3 == 1`: the animation starts with its set (research 115 R115.6's reading; research 209 §6's row). Not read in `FUN_0026c600`: its D:L116312-116387 run once per set and D:L116360-116372 start every animation of the set; the per-animation gate is elsewhere. **Lead, to read:** `FUN_002713f0` (opens D:L119312) tests byte +3 equal to 1 or 5 and byte +4 `& 7` with cases 1 and 3 (D:L119327-119333) -- a three-bit field, so an animation with `flags & 7 == 5` would be started by the port (`& 3 == 1`) and not by the original. Settled by reading which of those bytes is `params.flags` and what each case does, then counting the disc's animations with `flags & 7 == 5`. **Counted (LATER 486, 2026-10-26, dev-disc `packages/scene/test/startsWithSetDisc.test.ts`): none.** Over the 34 maps with an MZANIM, `params.flags & 7` is 1 (634), 2 (3623) or 3 (330), never 5 or 7, so the flags test agrees with the original's on every map (the state byte +3's test is outside this task); `& 3` is kept. The bytes are mapped by `zanim.ts:307` (+3 state, +4 flags), not re-read at the source by this task. |
 | `AUTOSTART_PROGRAM_PLACEHOLDER` | -- | retired 2026-10-26 (removed; LATER 409, `agent/later-409`, Fuse's #442 ported): the page runs the autostart programs (`WorldState.startAutostarts`, `runAutostartPrograms` set by `buildPageWorld` and `/testroom`'s `show`), at load and at the reset; the room does not. Was `'opening only'` |
-| `SI_SCRIPT_MOTION_PLACEHOLDER` | viewer `worldState.ts` (the scene host's `begin`, its default) | `'returns at once'`: `OBJECT_MOTION_SI_SCRIPT` (command 26) moves nothing and ends in the tick it begins, so MP6's `f181` / `f182` turn `f18_1` / `f18_2` on and off in one tick. Read so far: record size and start/end times only (`FUN_0025f1b0` D:L108613-108635, `FUN_0025f3c0` D:L108678-108718); undecoded in research 319 §4.2 U1; MP6's six `f18_*.zan` `Script_Data` 0 bytes (`worldAutostart.test.ts`). Settled by reading command 26's begin and tick at the source -- the place: `FUN_0025bc20`'s 26th registration (D:L106890) pairs address `0x25f140` (inside `FUN_0025f050`'s range; not a decompiled function of its own) with `FUN_0025f050` (`FUN_0025f1b0`'s only caller, D:L108557), by analogy with the 25th (D:L106889, opacity's begin and tick); that the 26th registration is command 26 is an inference (the name string at 0x3ece80 unread) -- which field selects the script, the channel vectors -- and where the `.zan` bytes live if not in `Script_Data`; then MP6 rendered with the disc (the jet's flyover) |
+| `SI_SCRIPT_MOTION_PLACEHOLDER` | viewer `worldState.ts` (the scene host's `siScript` case; `siScriptBegin`, `setPose`, `nodePose`) | `'runsTheScript'` (CMD26-MOTION, 2026-11-28; before it `'returns at once'`): command 26 runs -- `@s2u/scene` `siScript.ts` reads `Script_Data` (16-byte headers, an 80-byte track per flag bit) and ticks it on the command's own clock (`FUN_0025f050` / `FUN_0025f1b0` / `FUN_0025f3c0`, D:L108529-108801; r0004 `FUN_0025fbc0` / `FUN_0025fd20` / `FUN_0025ff30` D4:L114958-115230 and the registration, `FUN_0025c260`'s 26th, D4:L113225, by the decode `CMD26-chopper-decode.md` sha256 413c1547..., atlas-parity), the node's own translation and rotation written each tick, the drawing its move (`./siScriptPose`). MP6's six `f18_*.zan` are 0 bytes, so the jets are on and off in one tick by the original's own size test (D:L108613) -- reading, not watched; MP52's `chop_path1` flies 30.0 s to (3520.0, 99.7, 940.9). Where it runs (the 22 multiplayer maps' 30 scripts, each parsed whole with its list entry's frame count, MP6's six alone empty; the review of e45123ab25, C2): MP52 / MP53 / MP82's `chopper_rescueN` (`chopper1` on `chop_path*`); MP62's and MP82's `f18_airstrike_*` (`f18_plane`, 22.67 s / 13.33 s, the radio's action); MP73's `airstrike` (`chopper1`, 25.5 s, only once `airstrike_1` / `_2` set `setairstrike` 1 / 2 -- so on the page's presentation run it never flies, `CMD26_NET_RUN_PLACEHOLDER`); MP10's `chop_hover` and MP11's `mp11copter` (autostarts, `rot` alone: on the OWN-graph meta nothing moves; on the page's joined graph `rot` resolves and turns, R365 step 0). Narrowed to three open points: (1) END_WHILE's re-entry of the command (the hover's loop begins it again each pass here; the decode reads it from SeqTick's restart path, D4:L121402-121403, not END_WHILE's tick); (2) the rotor blades -- CLOSED by R364 (`chopper_blades`' spin is an `OBJECT_MOTION`, run since by `OBJECT_MOTION_SPIN_READING`; the rotors drawn as their own parts turn, the world-geometry spinners are `WORLD_GEOMETRY_SPIN_PLACEHOLDER`'s; every rotor node of the six helicopter maps read in §8, 2026-11-29: no command 26 or 25 switches a still blade against its blur); (3) the body node `rot` (the review's C1) -- CLOSED by R365 step 0 (2026-12-01; reading, pending review): on the page's JOINED graph (LATER 1805; framed by LATER 1903) its sub-record poses it and its drawn move composes with chopper1's (`worldState.ts` `poseDelta`; `chopperBodyRidesDisc.test.ts` on the disc, `chopperBodyCompose.test.ts` the order, the re-tell, the reset); before it, the OWN-graph meta left it unresolved and the chopper flew LEVEL, where the decode gives `rot` 32-64 deg of pitch and bank on the paths and the hover's 1.2 deg wobble; the trap for its resolution: `moveNode` sets a delta on every placement under a path rather than composing, and `setPose` computes a child's delta against its parent's REST world, so a naive `rot` would pin the body at the rest spot while `chopper1` flies away -- which the join met on next (v0.4.35's release red, R369) and the composition cures; the bank against a capture is still owed. Settled by END_WHILE's tick read, a model-internal node lookup with a composed child pose, and a capture of the hover and a bank (the decode's cell K1) and of Desert Glory's sky through a `.JET_FLYBY`. Pinned (`rot` unresolved on the OWN-graph meta on MP52 / MP82 and MP10's hover still there: `siScriptMotionDisc.test.ts`; the joined page: `chopperBodyRidesDisc.test.ts`): scene `siScript.test.ts`, `siScriptDisc.test.ts` (dev-disc), viewer `siScriptMotion.test.ts`, `siScriptMotionDisc.test.ts` (dev-disc), `worldAutostart.test.ts`. Narrowed, open. LIBRARY-MODEL-JOIN's census (2026-11-28): MP6's F-18s are this command-26 motion, not a library model the draw left out (LATER 1238, research 436 s4) |
+| `OBJECT_MOTION_SPIN_READING` | viewer `worldState.ts` (the scene host's `motion` case; `spinBegin`, `setPose`, `poseDelta`) | `'nodeOwnFrameEachTick'` (R364, 2026-12-01; reading, pending review: the read `pilot/reads/object-motion-read.md` and its fresh Fable re-read, HOLDS WITH CORRECTIONS high): command 21 with flag 0x100 and no launch turns its node in its own frame each tick -- r0004 `FUN_00261ee0` D4:L116798-116812 (q = normalize(q_node (x) qY(d.y) (x) qX(d.x) (x) qZ(d.z)), d = wWork x step; then wWork += accel x step), the begin `FUN_00263200` D4:L117431-117435 seeding wWork, flag 0x1 ending it at the lifetime (D4:L116403-116410), none never (D4:L116411-116413); a posed node's drawn move composes with its nearest posed ancestor's (the trap `SI_SCRIPT_MOTION_PLACEHOLDER` named, point 3). Every map's 489 launch-free spins (census `test/objectMotionCensus.test.ts`); `camera_effects` stays the camera's. Pinned: viewer `objectMotionSpin.test.ts`. |
+| `SPIN_SILENT_RUN_PLACEHOLDER` | viewer `worldState.ts` (`spinBegin`) | `'holdsTurnsNothing'` (R364): a silent run (the room's world, a joiner's replay) holds a spin's sequence for its time but turns no node; the room's collision stays at the rest. Settled by a read of whether a spun node's polygons ride its rotation (the collider's own matrix, research 281 s4.3) and a capture of a joiner arriving mid-spin. |
+| `WORLD_GEOMETRY_SPIN_PLACEHOLDER` | viewer `worldState.ts` (`spinBegin`; `./loadMap` `movePath`) | `'turnsInStateNotDrawn'` (R370; narrowed by step 1b, LATER 1954): since step 1b a spun node's world chunks are kept apart and movable (`MapMeta.motion.spun`), so a merged spinner with world chunks turns on screen -- MP73 `rad_top` and tower `t1..t4`, the MP2 / MP81 / M81 fans, M83 `radar_spin`, each one's movable meshes pinned by `test/spinWorldGeometryDisc.test.ts` (box sw1b4-16634a6a7; draws: MP81 +1, M81 +2, every other map unmoved). Still not drawn turning: the bases' `fire_effects` (empties, no geometry), MP73's gazelle `tail_rotor` (no drawn geometry: 0 movable meshes) and M62's AH-6 rotors (held out). MP2's `fanblade1`: its program pauses itself after its sound (r0004 `FUN_0025df40` D4:L113834ff -> `FUN_00271af0(DAT_004415a8, 0)`; r0001 `FUN_0025d3d0` D:L107411-107412 -> `FUN_00270be0` sets byte +2, D:L119048, and the tick skips a paused animation, D:L118624-118641; byte +4 = 0 -> the running animation), so it does not turn in the original either (reading, pending review; a resume elsewhere unread). Settled by a capture of MP2's fan pair. |
+| `SPIN_LIGHT_AT_REST_PLACEHOLDER` | viewer `worldState.ts` (doc; the drawing `./world`) | `'shadingAtRest'` (step 1b's Codex review): a spinner turns by its matrix; vertex colours baked at load are not re-baked, so a lit spinner keeps its rest shading. Whether the original's lighting follows a node's turn is unread. Settled by a read of the original's per-node lighting and a capture of MP73's radar or a fan in daylight. |
+| `SPIN_UNFRAMED_NODE_PLACEHOLDER` | viewer `worldState.ts` (`spinBegin`) | `'holdsDrawsNoTurn'` (R364; corrected by step 1's fresh review): a spin on a node the meta holds no frame for holds its sequence and draws no turn -- the census's 36 spins on a root with no name of its own (`orbit_rig`, `obj_item_spin`, `otc_placeobj` on M51-M83); no caller spin. Settled by the run's root frame from the run that starts it. |
+| `SPIN_STEP_PLACEHOLDER` | viewer `worldState.ts` (`spinBegin`) | `'pageFrameSteps'` (R364; step 1's fresh review, F1): the spin is explicit Euler (D4:L116808-116811), so a spin with an angular acceleration (336 launch-free spins; the census's 337th accelerated angular row is M73 `radiobreaker`'s flight, 0x1d3) lands where its steps put it -- the original's game frame, the port's page frame; a 0x101 leg's kept turn differs by about accel x T x (dt_port - dt_game) / 2, summed over a node's legs. Constant-w spins (rotors, fans, radars) are exact. Settled by the world's programs stepped on the game's frame (LATER 1888) and a capture of a swaying tree. |
+| `CMD26_BEGIN_BODY_READING` | scene `siScript.ts` (`siBeginState`) | `'resetsEachSubRecord'` (reading, pending review; retired from `CMD26_BEGIN_BODY_PLACEHOLDER` 2026-11-29 by the review of e45123ab25): command 26's begin has no body in either decompiled export; read from both ELFs' instructions (r0001 0x25f140-0x25f1a7, r0004 0x25fcb0-0x25fd1f, word for word the same) it is a loop over the u16 count at +4, sub-records of stride 60 from +8, zeroing each one's +0x10 cursor, +0xc time and +0x38 count -- no call, nothing loaded (so not the `.zan` path either). A disassembly, not the decompiled text; no capture. Reading, pending review |
+| `CMD26_BEGIN_BODY_PLACEHOLDER` | -- | retired 2026-11-29 (renamed `CMD26_BEGIN_BODY_READING`, above): was `'resetsEachSubRecord'` on the atlas label alone |
+| `CMD26_QUAT_W_READING` | scene `siScript.ts` (`siQuatMul`) | `'hamilton'` (reading, pending review; retired from `CMD26_QUAT_W_PLACEHOLDER` 2026-11-29 by the review of e45123ab25): the rotation is `FUN_003070c0(exp(v), key)` (D:L206148-206162; r0004 `FUN_00324460`), a Hamilton product with exp(v) on the left, w = exp(v).w key.w - exp(v) . key; the decompiled w line is mangled in both exports, and the two functions' instructions, read from the ELFs, are the same and give the Hamilton w; the unit test's MP52 frame-0-to-frame-1 rotation agrees at 1e-3. A disassembly, not the decompiled text; no capture. Reading, pending review |
+| `CMD26_QUAT_W_PLACEHOLDER` | -- | retired 2026-11-29 (renamed `CMD26_QUAT_W_READING`, above): was `'hamilton'` taken over a mangled w line |
+| `CMD26_NET_RUN_PLACEHOLDER` | viewer `worldState.ts` | `'eachPageItsOwn'`: the room runs no disc autostart, so `mp6_parent`'s flyover picks and waits run on each page from its own draws (no wire message; none added); MP52 / MP53's `chopper_rescueN` comes from `objectives`, which the room runs silent. The airstrikes (MP62 / MP82's `f18_plane`, MP73's `chopper1`) are the radio's actions: the room runs the use on its silent world and each page plays the room's `action` event as a presentation run (PF.R26), so each page flies its own from the event -- MP62's and MP82's jet flies; MP73's chopper does not on the page, since `airstrike`'s `control` flies its paths only on `setairstrike` 1 / 2, which `airstrike_1` / `_2` set and a presentation run never sets (pinned, `siScriptMotionDisc.test.ts`). Whether the original's client runs SEALcheck itself or receives the call, and whether two consoles draw the same flyover, is not read (the decode's cell K3). Settled by a host-and-client capture on MP6 and MP52; a room-driven pose would be a wire change, named to the owner first. Open |
 | `SCENE_NODE_TRANSFORM_PLACEHOLDER` | viewer `worldState.ts` (the scene host's `translate` / `rotate` / `fromTo`) | `'drawsNothing'` (DF-6, 2026-11-08; research 175 §5.1.1): a run's `OBJECT_TRANSLATE_STATE` (18), `OBJECT_ROTATE_STATE` (19) or `OBJECT_MOTION_FROM_TO` (22) on a placed map node moves it in the original; the world has no per-node transform, so the node stands where placed -- MP6's `translate_sky` (the dome held at the camera), `bee1..5` and `bug1..8` (looped flights; the bugs placed nowhere), `camera_jiggle`. A callee's own -6 is `SCENE_NODE_MOTION_PLACEHOLDER`'s (research 386 §8), the jets command 26's (`SI_SCRIPT_MOTION_PLACEHOLDER`, above). Settles: a page-side per-node transform from the decoded commands (research 106 §4's motion; the build `SCENE_NODE_MOTION_PLACEHOLDER` owes, LATER 766's flight) and a capture of Desert Glory's sky and bees; pinned: `viewer/test/desertGloryScene.test.ts` | open |
 | `HOSTAGE_HEALTH_READING` | scene `character.ts` (HX-2's; 238 §5) | HX-2's name since the merge of HX-2: the character the table is read from (`mp_hostage_extract`, `healthOf`); HX-1's literal is `HOSTAGE_PARTS` (server `extraction.ts`), the read's values, the room not yet reading `character.rdr` itself (§7). Listed at 238 §5 |
 | `HOSTAGE_VOLUMES_PLACEHOLDER` | -- | retired at the merge of HX-2 (2026-10-06): the room hits a hostage on its own skeleton's capsules, HX-2's `volumesOf({ escortee })` (238 §1.8), by the record's index |
@@ -743,7 +762,12 @@ bookkeeping.
 *(HX-1 writes this section: C2's rows. HX-0b's are the starts' positions and facing, and `+0xc8` at round start (s6).)*
 
 - W0 (§0.2): the called airstrike programs still never show their aircraft (MP73 `chopper1`, MP62/MP82 `f18_plane`).
-  AS-1 runs the autostart set only. `OBJECT_MOTION_SI_SCRIPT` is still not run, so Desert Glory's jet does not travel.
+  AS-1 runs the autostart set only. `OBJECT_MOTION_SI_SCRIPT` runs since CMD26-MOTION (2026-11-28); Desert Glory's jet
+  has no frames on the disc, so it does not travel in the original either (§0.2, §6); a capture of a `.JET_FLYBY` settles it.
+  MP62 / MP82's `f18_plane` flies on the page from the radio's action; MP73's `chopper1` flies on the room's world only
+  (the page's presentation run sets no `setairstrike`, `CMD26_NET_RUN_PLACEHOLDER`); the chopper's body `rot` is
+  posed on the page's joined graph since R365 step 0 (§6 `SI_SCRIPT_MOTION_PLACEHOLDER` point 3, closed; the bank against a capture owed).
+- A rendered MP6 run after a `b` pick (§0.2's caveat): where the leftover `f18_2` is drawn, and whether it is seen.
 
 
 Capture C2 (the one PCSX2 session on MP6 of research 207 s9, the owed evidence) settles each of these.
@@ -753,3 +777,172 @@ Capture C2 (the one PCSX2 session on MP6 of research 207 s9, the owed evidence) 
 
 The room's own read of the hostages' health (`healthOf` on `HOSTAGE_HEALTH_READING`, HX-2's) is owed: no
 `character.rdr` table reaches the room, so `HOSTAGE_PARTS` holds the read's values meanwhile.
+
+## 8. The helicopters' rotor nodes, read (LATER 1238 ROTOR-BLADES-BLUR, 2026-11-29; reading, pending review)
+
+The owner's word (relayed verbatim): "actually i should say, the m62 helicopter blades don't look right. mp11 looks
+great". The question LATER 1238 left: does the original switch a helicopter's still blades against its blur, by command
+25 (opacity) or 26 (`OBJECT_MOTION_SI_SCRIPT`)? Read off the disc through the repository's readers (`parseAnimSets` over
+each map's `MZANIM.ZAR` and `decodeEffectProgram`; `parseSceneGraph` over the libraries' `*_GEO.ZED`): every animation
+whose references or name touch a rotor, blur, chopper or helicopter node, on M62, MP10, MP11, MP52, MP53 and MP82; a
+scratch probe, nothing committed of it; the readings are pinned since (`rotorBlurDisc.test.ts`, `libraryModelJoin.test.ts`; "The pins" below).
+
+**The models.** `AH6_GEO.ZED : ah6` (M62): `turret/gun/mainrotor` (2 visuals) holds `mr_blur` (1 visual, `vparams`
+0x9c0f2: bit 3 clear, drawn from both sides) as its CHILD, and `gun/tailrotor` (2) holds `tr_blur` (1, 0x9c0f2): one
+spin of the blades turns the blur with them. `PAVE_GEO.ZED : pavehawk` (MP10, MP11, MP52, MP53, MP82): under `rot`, four
+SIBLINGS of 2 visuals each, `mainrotorstill` / `tailrotorstill` (flag word 0x80040051) and `mainrotor` / `tailrotor`
+(0x80040451). Bit 0 (`m_active`) is set on every rotor node of both models. The flag bits (the 2026-11-29 review's R2,
+re-read off `AH6_GEO.ZED`, `PAVE_GEO.ZED` and `M62_GEO.ZED`): **0x800000 is structural**, not a rotor's -- it is on
+`ah6`, `turret`, `gun`, the `afbvol*` nodes, the AH-6's blades, the Pave Hawk's root and `rot`, and the drug plane's
+props alike, and on none of the blurs or the Pave Hawk's four rotor nodes. **0x400 (bit 10)** is on the `pavehawk` root,
+its spinning pair, the `brazil_islander` root (0x80800451) and its instance node `worldmodel/drugplane/brazil_islander` (0x80801451; the placing node `drugplane` above it, 0x80801851, has it clear), and the drug plane's `lpblur` / `rpblur`
+(0x80040451), and **absent** from the AH-6's root, blades and blurs (`mr_blur` / `tr_blur` 0x80040051): the one flag
+that differs between a blur the original is known to draw translucent and the AH-6's. Its meaning is not read. The
+visuals' `vparams` do not separate them by the alpha pass: bit 0 is clear on every one (the AH-6's blurs 0x9c0f2; the
+Pave Hawk's rotors 0x9c0f2 / 0x9c0fa, still and spinning alike; the drug plane's blurs 0x9c000, whose low byte differs
+from the AH-6's 0xf2 -- unread), so no rotor visual is in the engine's alpha pass by its flag.
+
+**The scripts.**
+- *M62.* No node reference on the map names `mr_blur` or `tr_blur`; no AH-6 node carries bit 31; no command 25 names a
+  rotor node. Command 26 moves `badhelo` and `ah6` (`badhelo_path1` / `_path2`, scripts 64-91). The only rotor ops are
+  `badhelo_anims`' (flags 0x22: not an autostart) sequences 4 and 5 (activation 1): one `OBJECT_MOTION` (command 21) each,
+  flags 256, lifetime 1, angular `w` (0, 6.632, 0) on `mainrotor` and (6.632, 0, 0) on `tailrotor`, in no loop.
+  `badhelo_anims` is called by `badhelo_path1` / `_path2` (and `badhelo_resume`), which `objectives` (0x21) calls from
+  `ah6_takeoff`, `ah6_takeoff3` and `ah6_takeoff4`, each after a wait on set 2 command 22 (an operand not read). So at the
+  start the AH-6 stands with its blades and its blur both on, at opacity 1, not turning; once it takes off its blades
+  (the blur under them) turn.
+- *MP11.* `mp11copter` (0x21, an autostart): sequences 1-4, each a `WHILE` forever round one command 21 (flags 256,
+  lifetime 1) -- `mainrotor` `w` y 14.137, `mainrotorstill` 14.312, `tailrotor` x 14.137, `tailrotorstill` 12.392. No
+  command 25 and no command 17 on them: all four drawn on at opacity 1 from the start, all four turning.
+- *MP10.* `mp10copter` (0x21): the same four nodes under command 21 (flags 257, lifetime 20) in `WHILE` forever loops
+  (`mainrotor` y -17.453, `mainrotorstill` -13.963, `tailrotor` x 14.137, `tailrotorstill` -27.925), and sequence 6
+  (activation 1): command 25 on each of the four, from 1 to 0.5 at rate -500 over 0.001 s -- all four at opacity 0.5
+  within the first tick. No command 17.
+- *M62's drug plane, the comparison* (the review's R1, re-read 2026-11-29). `brazil_islander` (M62's own graph,
+  `M62_GEO.ZED`, placed at `worldmodel/drugplane`): `pitch_roll/plane_healthy/left_prop` (0x80840051, 2 visuals) holds
+  `lpblur` (0x80040451, 1 visual) as its CHILD, and `right_prop` holds `rpblur` -- built as the AH-6's blades hold their
+  blur. `set_drugplane` (0x21, an autostart) starts both blurs off (bit 31, references 11 `rpblur` and 12 `lpblur`, beside the wreck's `plane_destroyed` and `plane_di_destroy`);
+  `drugplane_engines` (0x22) turns each on (command 17) and fades it from 0 to 1 at rate 0.25 over 4 s (command 25)
+  while command 21 spins its prop up (flags 257, lifetime 4, accelerating) and then on (flags 256, 15.935 rad/s). So the
+  blades-against-blur pattern exists on M62 itself, scripted, and was not given to the AH-6.
+- *MP52, MP53, MP82.* `chopper_blades` (0x22): bit 31 on `chopper1`, `mainrotorstill` and `tailrotorstill` (off at the
+  start); command 21 (flags 256, lifetime 1, `w` 57.596) on `mainrotor` and `tailrotor`, and command 17 `chopper1` on.
+  No reference turns a still node back on: the spinning pair alone is drawn when the chopper comes.
+
+**Command 25 in r0001** (`OBJECT_OPACITY_FROM_TO`, research 106's table): its begin `FUN_0025f960`
+(`zAnimObjectOpacityFromToBegin`, D:L108835-108847) resolves the reference (`FUN_0026f4e0`) and writes the op's `from`
+(+8) to the node's +0x9c; its tick `FUN_0025f880` (`zAnimObjectOpacityFromToTick`, D:L108804-108831) adds rate x dt to
++0x9c until the op's time (+0x14) is spent, then writes `to` (+0xc); an unresolved reference ends it at once
+(D:L108815-108817). It writes the opacity only -- never `m_active` -- so it cannot switch a node off. A node is made at
+opacity 1 (`zdb::CNode::__ct`, `FUN_00316e30` D:L215806-215868, the write at D:L215844), and the reset's restore of a
+saved active-on reference writes 1 again (`FUN_0026b430` D:L115693). The r0004 twins (atlas, masked and unchanged):
+0x002604d0 and 0x002603f0, and the constructor 0x003343d0 -- not re-read here.
+
+**So.** No script on the six helicopter maps switches a helicopter's still blade against its blur by command 25 or 26:
+the switching on their rotor nodes is bit 31 and command 17 (MP52, MP53, MP82 only), the opacity command 25 (MP10 only,
+all four rotors to 0.5), the spin command 21 (all six maps). The one blur that IS switched on M62 is the drug plane's
+(bit 31 off, command 17 on, command 25 from 0 to 1, above): the pattern was on the map and the AH-6 was not given it. On
+M62 the original's opening draws the blades and the blur on at once, as the port did while it drew the
+AH-6 -- so what makes the port's AH-6 look wrong is not a switching rule, and nothing of the draw is built from this read:
+`ROTOR_BLUR_DRAW_PLACEHOLDER` (research 436 s6, *note only*) names it, and `LIBRARY_JOIN_HELD_OUT_PLACEHOLDER` stays.
+MP11's accepted look is the original's opening state but for the spin. Two port gaps the read shows, not built: none of
+these rotors turns in the port (command 21 on a placed node draws no spin, `SCENE_NODE_MOTION_PLACEHOLDER`; and a
+reference into a library model resolves to nothing, LATER 1805), and for the same reason MP10's four rotors draw at
+opacity 1 where the original's are at 0.5 (LATER 1805).
+
+**The blur meshes' textures, and how the port draws them** (the review's R3, read 2026-11-29; reading, pending review).
+Read through the repository's readers before any capture: each blur packet's texture (`LoadedMesh.textureName`, from
+`loadMap` with the hold-out lifted in a scratch probe only), its record (`parseTextureRecord`: `TEX0`, the GS state, the
+`transparent` / `transp1bit` flags) and palette (`PaletteTable`, the CBP resolved and its CPSM agreeing), the decoded
+alpha (`decodeTexture`), the packet's vertex alpha (`LoadedMesh.colors`' fourth lane, `hasVertexAlpha`), and the material
+the viewer gives it (`materialSpec` -> `discSpec`, then `world.ts` `apply`: `drawState` with the walk's depth write, or
+`alphaPassState`):
+
+| Blur (model, map) | Texture (library) | The texture: format and alpha | Vertex alpha | The port's material |
+|---|---|---|---|---|
+| `mr_blur` (7 packets), `tr_blur` (3) (`ah6`, M62) | `alphagrad8x8.tif` (`ALPH`) | 8 x 8 PSMT8, `TEX0.TCC` 1; palette `ALPH_PAL.ZED` `texpal_99` (CT32; `texpal_273` on MP11); all 64 texels index 0: white, raw alpha 0x80 (full); record `transparent` 0, `transp1bit` 0; GS blend source, no alpha test | 1 on every vertex (the colour channels 0.195 to 0.406, six values) | no alpha at all (`discSpec`'s `hasAlpha` false): blend none, alpha test 0, depth written, three's opaque list in either order -- an opaque, two-sided disc |
+| `mainrotor` / `tailrotor` spinning (`pavehawk`, MP11) | `ah6chrome.tif` (`PAVE`) | 32 x 32 PSMT8, CT16 palette `texpal_99`; every texel full alpha | from 0, up to 0.938 below unity on 5 of the main's 7 packets and up to 0.586 on 1 of the tail's 2; 1 on the rest | the vertex ramp: blend source alpha (`srcAlpha`, `oneMinusSrcAlpha`), alpha test 0, depth written (a walk draw); three's transparent list, the engine order's opaque list |
+| `lpblur` / `rpblur` (`brazil_islander`, M62) | `islander_skin.tif` (`ZM62`) | 128 x 128 PSMT8, CT16 palette `texpal_131`; every texel full alpha | 0 to 0.703 | as the Pave Hawk's blur |
+
+What it suggests, a reading and not a fix: the port draws all three by the same rule and draws none of their textures'
+alpha wrongly -- none of the three textures has any alpha below full, and the Pave Hawk's and the drug plane's
+translucency is carried by their vertices, which the port blends. The AH-6's blur carries translucency in neither: a
+flat white texture whose name says "alpha gradient" and whose pixels hold one opaque entry, on vertices at unity, so the
+port draws it a solid grey disc over the blades -- the likeliest cause of "the m62 helicopter blades don't look right".
+Whether the original draws it the same (and the look is the original's) or takes its alpha from what the port does not
+read (the 0x400 bit above, absent on exactly these nodes; the `vparams` beyond bit 0; an engine write to
+`alphagrad8x8.tif`'s CLUT or pixels at run time) is `ROTOR_BLUR_DRAW_PLACEHOLDER`'s question, for the capture. No draw is
+changed: MP11's accepted look is the vertex-alpha path's, untouched.
+
+**The pins** (the binding review of 1d6edcabe5, findings 1 and 2, 2026-11-29; reading, pending review). Each reading
+above is held by a dev-disc test through the repository's readers (`SOCOM_DISC`; skipped without it):
+- *The census's reach* (viewer `libraryModelJoin.test.ts`, `rotorCensus`). A FOR_CHILDREN binds its variable to each
+  child of its parent in turn (r0004 `FUN_0025ef60` D4:L114472-114498: the parent's child list at +0x68, the i-th child
+  written into the variable's reference; r0001 `FUN_0025e3f0` D:L108029-108072), so the census binds the variable to the
+  parent's children by the scene's own graph (`hullModels`; an instance node gives its model root's children too),
+  nests loops through the outer variable, and carries a CALL_ANIMATION's `caller` into the callee's NODE_CALLER
+  (D:L107605-107613) to a fixed point; synthetic loops over `rot`, nested and through a call are counted. On M62, MP10,
+  MP11, MP52, MP53 and MP82 no rotor node is reached that way. Two loops resolve to nothing: MP52's
+  `destroy_terrorist_base` / `destroy_seal_base` over `parts`, a node the map's graph and libraries do not hold (MP52
+  has no base; the loop binds nothing). The animations whose NODE_CALLER no program of the map hands in -- the host's
+  to give: doors, flying parts, M62's drug-lab bulbs and pick-ups -- are listed by name per map. A new loop, a new
+  unresolved parent or a new host-called animation fails the test. Since the delta re-read of d1a6f4c4cf (D1, D2;
+  2026-11-30; reading, pending review) the census follows CALL_ANIMATION's flags 1 and 2 as well as 4 (r0004
+  `FUN_0025e130` D4:L114004-114046: flag 1 copies every input record of the caller, its type-3 caller node included;
+  flag 2 hands the node at +8 as a type-2 record, whose consumer is unread; the decoder keeps neither, so the test reads
+  the command's u16 at +4 and byte +8 off the program's bytes), and binds a loop's variable per animation instance, not
+  per sequence (the child written into the instance's reference table, D4:L114496-114497; every sequence resolves the
+  same slot, `FUN_002703f0` D4:L124801-124806). On the six maps neither what a callee is handed (types 3 and 2) nor
+  what a loop binds holds a rotor node, and the calls carrying flag 1 or 2 are pinned per map: every map's three bullet
+  hits into `bullet_hit_stone` (flag 1); M62's three scripts (`m62obj3`, `m62obj6` and the tutorial script `m62tut01`) into `draw_arrow` (flag 2, its `arrow`) and `obj_orbit`
+  into `orbit_rig` (flag 1); MP82's airstrike chain, `airstrike_anim_1` -> `f18_airstrike_1` -> `destroy_ladderhit` ->
+  `knockdown_everything` (flag 1). Two limits stay: NODE_ROOT is resolved to the root reference only (the original
+  takes the instance's node first, +0x3c, and falls back to the root reference, D4:L124788-124798), so an op on
+  NODE_ROOT in an animation the host starts on a node is counted nowhere; and an animation some program hands a
+  caller is not listed among the host-called even where the host may call it too -- the same limit reached through flag 1,
+  which also forwards the records the HOST gave the caller (the host starts A on a node, A calls B with flag 1: the
+  host's node is in neither A's nor B's set), which the census cannot see. Since the delta re-read of 8b06905cd4 (N1, N3;
+  reading, pending review) the handed sets are pinned non-empty where the disc hands something -- M62's `draw_arrow`
+  handed the type-2 `arrow`, MP52's `burn_and_smolder` the type-3 `effect_point1` to `effect_point3` (flag 4) -- and a
+  flag-2 or flag-4 call whose index byte is 0 hands nothing (r0004 `FUN_002703f0` null for index 0, D4:L124776-124778).
+- *The models' flag bits and visual words*, *the drug plane's switch* and *MP52's, MP53's and MP82's `chopper_blades`*
+  (bit 31 on `chopper1`, `mainrotorstill`, `tailrotorstill`; command 21 flags 256, lifetime 1, `w` 57.596 on the
+  spinning pair; command 17 `chopper1` on and no other command 17; no command 25): viewer `rotorBlurDisc.test.ts`.
+- *The blurs' table*: the same file, through `loadMap` (the AH-6's hold-out lifted for that file's own load),
+  `textureLibrary` and `parseTextureRecord` (the record's TEX0, its CBP and the palette's format), the decoded texture,
+  the packets' vertex colours, and `materialSpec` / `drawState`. Re-read and corrected by the pins: the AH-6 blurs'
+  vertex colour is six channel values (0.195 to 0.406), not one grey pair; the Pave Hawk's main ramp tops at 0.938 below
+  unity and the tail's at 0.586; the drug plane's 0x400 is on its instance node, not on `drugplane` above it. Since the
+  delta re-read (D3, D4): the AH-6's `mainrotor` holding `mr_blur` and `tailrotor` holding `tr_blur` as children, and
+  the drug plane's vertex-alpha blur parts being there at all (the blend pin is no longer vacuous).
+Not pinned, transcribed off the readers' output (a source inspection, at this level, not a completed reading): the
+angular `w` of M62's `badhelo_anims`, MP10's and MP11's loops and the drug plane's spin-up beyond its two flags; the
+command-21 flags and lifetime and the loop form of M62's, MP10's and MP11's rotor motions (only their `w` is listed);
+MP10's command 25 rate and time; `badhelo_anims`' callers through `objectives`; `mp10copter` and `mp11copter` being
+autostarts (0x21: the test compares MP10's flags with themselves); "no AH-6 node carries bit 31" on M62 (the blades'
+two visuals and the blurs' one are pinned, `libraryModelJoin.test.ts`'s rotor case); the Pave Hawk's blend factors
+(`drawState`'s factors on the blended parts); the raw palette entry's 0x80 (the reader gives it rescaled, 255); and `world.ts` `apply`'s depth
+write for a walk draw in three's order (`drawState` is pinned, `apply` is not).
+
+### 8.9 The spin, built (R364, 2026-12-01; reading, pending review)
+
+The owner's "Full rotors and object motion commands" (R364): command 21's SPIN (flag 0x100 with no launch) now runs on
+every map (`OBJECT_MOTION_SPIN_READING`, viewer `worldState.ts` `spinBegin`). The read (`pilot/reads/object-motion-read.md`
+in the sprint's folder) and its fresh Fable re-read (HOLDS WITH CORRECTIONS, high) at r0004: tick `FUN_00261ee0` -- the
+node `FUN_002703f0(anim, +8, 0)` (D4:L116399; none: done at once, D4:L116400-116402), flag 0x1 the lifetime cut
+(D4:L116403-116410), none never done (D4:L116411-116413) -- and its 0x100 branch (D4:L116798-116812): d = wWork x step,
+q = normalize(q_node (x) qY(d.y) (x) qX(d.x) (x) qZ(d.z)) (`FUN_00324700` called (d.y, d.x, d.z) D4:L116804, D4:L227214;
+`FUN_00324460` D4:L227122, a Hamilton product: the delta in the node's own frame; the node's quaternion read from its 3x3 by `FUN_003255b0` D4:L227787-227821, the port's `quatOfMatrix`), the node's 3x3 rewritten
+(`FUN_00332d30` -> `FUN_00324510`: a scale it held is dropped), the translation kept, then wWork += accel x step; the
+begin `FUN_00263200` seeds wWork = w (D4:L117431-117435). r0004 = r0001 (`FUN_00261370` / `FUN_00262690`) for both, masked.
+The census (`test/objectMotionCensus.test.ts`, all 34 maps): 489 launch-free spins on 33 maps -- 497 rows carry 0x100,
+the 8 others are flights (0x153 x7, 0x1d3), which fade as before (`SCENE_NODE_MOTION_PLACEHOLDER`, LATER 1952). Every
+map's spins take the one path: the rotors (MP52 / MP53 / MP82 `chopper_blades` at 57.596 rad/s, the still pair off by
+its bit 31 at the opening; MP10 `mp10copter`, MP11 `mp11copter` -- whose still nodes spin too --, MP73 `airstrike`,
+M62 `badhelo_anims`), the antenna spinners, the trees' and grass's sway, tank parts -- in the world state; ON SCREEN only
+where the node is drawn as its own part (R370: the rotors and props turn; MP2 / MP81's fans, MP73's radar, tower and
+gazelle tail rotor and M83's radar have no drawn part of their own: since step 1b (LATER 1954) a spinner's world chunks are kept apart and turn -- the radars, the tower and the fans, pinned by a test; the gazelle's tail rotor has no geometry to draw; `WORLD_GEOMETRY_SPIN_PLACEHOLDER` names what still does not). A display run (the page flying the room's chopper) spins; a silent run holds the sequence and turns nothing
+(`SPIN_SILENT_RUN_PLACEHOLDER`); a node the meta holds no frame for draws no turn (`SPIN_UNFRAMED_NODE_PLACEHOLDER`);
+`camera_effects` stays the camera's (`./cameraEffects`) and MP81's cranes' `swingplate` stays `./cranes`' own swing. A
+spun node's drawn move composes with its nearest posed ancestor's (`poseDelta`, R365 step 0), so the rotors ride the
+flying chopper1. Pinned: viewer `objectMotionSpin.test.ts` (hand-built), `objectMotionCensus.test.ts` (dev-disc).

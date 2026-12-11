@@ -16,11 +16,12 @@ import { TICK_HZ } from './protocol';
  * - **The mount** (`FUN_003a90c0` D:L300446-300516): refused when the turret is unavailable or occupied
  *   (D:L300471-300474), when the squared distance from the turret to the actor exceeds the squared `MOUNTABLE_RANGE`
  *   (22 x 22 = 484 by default; D:L300482-300486 -- x, y and z: the vertical separation is in the distance), when the squared
- *   vertical separation exceeds `DAT_003e0828` (D:L300487-300489, unread: `TURRET_VERTICAL_READING`, not applied), when the
- *   horizontal facings' dot -- the actor's and the turret's, each its matrix's z row normalised (D:L300491-300504) -- is
- *   under the cosine of `MOUNTABLE_ANGLE` (35 authored, 45 by default), and by a second test of the offset's direction
- *   against the actor's facing whose bound `DAT_003e0830` is unread (D:L300505-300512: `TURRET_APPROACH_READING`, not
- *   applied). Facing the gun's way within the angle is standing at its rear facing its line.
+ *   vertical separation exceeds `DAT_003e0828` = 225 (D:L300487-300489; `TURRET_VERTICAL_READING`), when the horizontal
+ *   facings' dot -- the actor's and the turret's, each its matrix's z row normalised (D:L300491-300504) -- is under the
+ *   cosine of `MOUNTABLE_ANGLE` (35 authored, 45 by default), and unless the horizontal offset turret - actor, normalised,
+ *   dotted with the TURRET's z row is at most -cos(`DAT_003e0830` = 35 degrees) (D:L300505-300512;
+ *   `TURRET_APPROACH_READING`). The facing test alone does not put the actor at the rear; the approach test does: the actor
+ *   stands behind the gun (the side away from its muzzle), facing its line.
  * - **The aim** is clamped to the placement's `LIMITS` (radians, as the parser converts them, D:L301529-301540), the yaw
  *   measured from the gun's facing (`TurretPlacement.facing`) in the body's sense (`TURRET_YAW_SENSE_READING`).
  */
@@ -32,13 +33,20 @@ const DEG = Math.PI / 180;
 export interface TurretWire { id: number; occupant: number | null; ammo: number }
 
 /**
- * [reading] The mount's second orientation test (`FUN_003a90c0` D:L300505-300512): the offset between the actor and the
- * turret, horizontal and normalised, against the actor's facing, refused past `-cos(DAT_003e0830)` -- a constant (degrees,
- * `FUN_001b3548(c x 0.017453292)` once, D:L300506-300509) the decompilation does not give, and the offset's sign is
- * `FUN_00309200`'s operand order, untraced. Null: not applied (a body facing the gun's way in front of it passes).
- * Owed: the constant's bytes off the ELF, or capture B 13 (a mount from in front and from behind, research 213 s3).
+ * [reading, pending review] The mount's approach test, in degrees (`FUN_003a90c0` D:L300505-300512): the offset from the
+ * actor to the turret, horizontal and normalised, dotted with the TURRET's z row (not the actor's facing), refused when it
+ * exceeds `-cos(DAT_003e0830)` -- the cosine taken once into a static (`c x 0.017453292`, D:L300506-300509). Read
+ * 2026-11-28 (the ATLAS read `w-turret-bounds`, atlas-parity, a fresh non-author Opus at the instruction level on the
+ * served r0004 image, sha256 82e2a623c5e52d9c477760954a1e139f60d17372d97644dcb131a5802ee9d498): r0004's
+ * CTurret::Virtual5C (0x003cb220, D4:L325918-325950) reads `DAT_0040ba58` = 35.0 (the cosine's static, D4:L325941/325946),
+ * as r0001's `DAT_003e0830`; the offset's sign is turret - actor (r0004 0x003265a0; r0001 `FUN_00309200`
+ * D:L207496-207504, traced); a zero-length offset is refused. So the actor stands within 35 degrees of the root's +z
+ * (`(sin f, cos f)`, f = `TurretPlacement.facing`: the reverse of the gun's look, its muzzle along -z) -- behind the gun.
+ * On the disc (the read): the root's z row equals the gun part's at rest on all 43 MP placements (the port's `facing` is
+ * the gun part's); MP72's mp72_turret01 is mounted from 5 behind, refused from 5 in front and 5 beside. Owed for proven:
+ * capture B 13 (a mount from in front and from behind, research 213 s3).
  */
-export const TURRET_APPROACH_READING: number | null = null;
+export const TURRET_APPROACH_READING: number | null = 35;
 
 /**
  * [reading] The sense of the `LIMITS YAW` pair: measured from the gun's facing in the body's yaw (left positive, as the
@@ -86,10 +94,14 @@ export const TURRET_DISMOUNT_PLACE_READING = 'where the hold left it' as const;
  * The pause on the command clock (the review's fold, F1): `turretReloadCountdown` -- the kit's timer run at the top of
  * each frame, the landing frame's fire step skipped too (`FUN_005c0fd0` D:L476549-476563), so the last round's arm at
  * command N lands on N+30 (0.5 s) or N+16 (0.25 s) and the first round after is N+31 / N+17. Three things are not read.
- * First, the PS2 FPU's own rounding: the countdown is IEEE float32 rounded to nearest (`Math.fround`); the R5900's FPU
- * (no denormals, its own rounding mode) is not modelled. It matters for 0.25 s: 15 decrements leave 1.1e-8, so a
- * subtraction rounded toward zero with the same frame time stops on the 15th (N+15, the first round N+16); 0.5 s stops
- * on the 30th either way. Second, the frame time: a constant float32 1/60 here, its producer unread. Third, where R's
+ * First, the PS2 FPU's own rounding: the countdown is IEEE float32 rounded to nearest (`Math.fround`); the EE's rule
+ * (LATER 1856: an unlike-exponent subtraction cuts the smaller operand first) is not modelled here -- LATER 1857's shared
+ * no-guard subtraction will -- and at the GAME FRAME it changes nothing at the disc's delays: 0.25 s and 0.5 s give 8
+ * and 15 frames under round-to-nearest, chop and the no-guard rule alike (LATER 1807's audit). Second, the frame time:
+ * LATER 1858 -- the game frame `GAME_FRAME_DT` (525/15734 s), as the kit's timer runs per frame in `FUN_005c0fd0`,
+ * counted in commands at two a frame (the port's convention: `fireScheduleTicks` = 2 x `fireFrames`, LATER 588 (a)).
+ * Was a float32 1/60 per command, which drifted to 61 commands for 1 s and which, with no-guard subtraction, would
+ * give 0.5 s 31 commands (the old note's 'either way' held only for rounding to nearest). Third, where R's
  * arm falls in the frame: `FUN_00594cf0` runs as a controller vfunc (research 205 takes it for slot `+0xc`,
  * research 251 for `+0x10` called by `FUN_00550ef0` D:L418091) and the kit update from `FUN_005506a0` D:L417907, after
  * the controller's `+0x3c` (D:L417905); if R's controller update runs before that frame's kit update, its timer takes
@@ -99,8 +111,10 @@ export const TURRET_DISMOUNT_PLACE_READING = 'where the hold left it' as const;
  */
 export const TURRET_RELOAD_READING = 'magazines of Ammo_Capacity; the last round and R arm ReloadDelay; dry until the round resets' as const;
 
-/** The game's frame time as the kit's timer takes it: 1/60 s in float32 (the room's command clock, `TICK_HZ` 60). */
-const KIT_FRAME_S = Math.fround(1 / 60);
+/** LATER 1858: the game's frame time as the kit's timer takes it -- `GAME_FRAME_DT` in float32 (`FUN_005c0fd0`, per frame). */
+const KIT_FRAME_S = Math.fround(GAME_FRAME_DT);
+/** LATER 1858: commands a game frame on the room's 60 Hz clock (the port's convention, `fireScheduleTicks`, LATER 588 (a)). */
+const COMMANDS_PER_KIT_FRAME = 2;
 
 /**
  * TURRET-AMMO's review fold, F1 (TURRET_RELOAD_READING): the kit's reload timer (`kit+0x820`) as `FUN_005c0fd0` runs it
@@ -109,14 +123,15 @@ const KIT_FRAME_S = Math.fround(1 / 60);
  * (D:L476560); that frame's fire step is skipped either way (`bVar11 = false`, D:L476562). The arm is inside frame N's
  * fire step, so frame N+1 takes the first decrement. `commands`: the decrements until the timer stops -- the landing's
  * command is N + `commands`, the first round after N + `commands` + 1. `lands`: false when a decrement leaves exactly
- * 0.0 (`< 0.0` fails, D:L476553): the timer stops with no landing, the magazine unchanged. 0.5 s: 30, 0.25 s: 16.
+ * 0.0 (`< 0.0` fails, D:L476553): the timer stops with no landing, the magazine unchanged. Stepped per game frame and
+ * counted two commands a frame (LATER 1858): 0.5 s: 15 frames = 30, 0.25 s: 8 = 16, 1 s: 30 = 60.
  */
 export function turretReloadCountdown(delay: number, frame: number = KIT_FRAME_S): { commands: number; lands: boolean } {
   let timer = Math.fround(delay), commands = 0;
   if (timer === 0 || !(frame > 0) || !Number.isFinite(timer)) return { commands: 0, lands: false };   // a 0 timer never runs (D:L476550)
   for (;;) {
     timer = Math.fround(timer - frame);
-    commands++;
+    commands += COMMANDS_PER_KIT_FRAME;
     if (timer < 0) return { commands, lands: true };
     if (timer === 0) return { commands, lands: false };
   }
@@ -139,21 +154,78 @@ export function turretPour(rounds: number, capacity: number): number[] {
 }
 
 /**
- * R4P-R2 (L49; research 215 s4; reading, pending review): the turret's own veto of a mount. r0004's TryMountEntity
- * (0x54ae60, D4:L452298-452319; r0001 `FUN_005463c0` has no such test) asks the entity's vtable `+0x5c` when the actor's
- * controller (vtable `+0x34`) answers 0 and the entity's type byte `+0x10` is 3, and refuses the mount on a zero answer.
- * Which turret classes answer 0 there is not read: `'none'` -- the port refuses no mount on the turret's side. Settled
- * by a read of the turret classes' vtable `+0x5c` in r0004, then a capture of a refused mount.
+ * [reading, pending review] LATER 1673 / LATER 1886 TURRET-TAKE-VETO (L49; research 215 s4; the triage's B2-12; rebuilt
+ * for v0.4.35 on the design read `1886-turret-take-design-r0004.md`, the controller's R143(a)): the turret's own veto of
+ * a mount, at the TAKE. r0004's MountEmplacement (`FUN_0054ae60`, from D4:L452259; the test D4:L452298-452319, new before
+ * r0001's D:L412134 -- r0001 `FUN_005463c0` has no such test), for a LOCAL actor (its controller `+0xc0` null, or
+ * IsRemote at the controller's vtable `+0x34` answering 0) on an entity whose type byte `+0x10` is 3 (a turret),
+ * re-asks the turret's own mount test (CTurret vtable `+0x5c`): the same free / reach / height / facing / approach test
+ * the grant asks (r0001 `FUN_003a90c0` D:L300446-300516, `canMount`), and a 0 refuses the mount; a remote body is not
+ * asked. Its callers: the offline press (D4:L452240) and, online, the ownership callback `FUN_002c9a10`
+ * (its ownership branch D4:L176800-176819, the take at D4:L176817) on every console, run when the turret's net object's master grants its
+ * ownership first-come (`FUN_00625fa8` D4:L573058-573060: only while unowned). The test is AFTER the grant is laid and
+ * told; a refusal there releases the ownership at once (`FUN_002c9750(turret, 1)` D4:L452353-452372 -> `FUN_00621998`
+ * D4:L569945-569967), the occupant `+0xc0` never written (its write D4:L452375, after every refusal; the guard before it
+ * D4:L452374): no clip, no sound, no kit change. The D4 lines are the design read's and seat-door's spot-check
+ * (2026-11-30) and the Fable review's re-read of ca19a8e2f5 (the write's line, the ownership branch's range), not re-read
+ * by the implementer (the r0004 export is not on its host). Was `'none'` (which turret classes answer 0 unread).
+ *
+ * The call's third argument (the Fable review's F1; the ATLAS read, 2026-11-28: atlas-parity, a fresh non-author Opus
+ * read at the instruction level; reading, pending review; its record ATLAS scratch `w-b212-reask-arg3`, sha256
+ * a64602395cf8...): at r0004 0x0054ae60 D4:L452309-452315 the `+0x5c` call passes (entity, actor, entity) -- the third
+ * argument is the turret itself, non-null on every path (`s3` = `param_2`, never rewritten; `a2` = `s3` in the `jalr`'s
+ * delay slot at 0x0054af38; the call skipped when `a0` is 0). The callee, CTurret::Virtual5C (r0004 0x003cb220,
+ * D4:L325881-325952), tests free always, and reach (def `+0x134`), height (`DAT_0040ba50`), facing (def `+0x138`) and
+ * approach (`DAT_0040ba58`) when its third argument is non-null (D4:L325907; the `beq s0,zero` at 0x003cb288) -- so the
+ * take re-runs the FULL test for a local actor, not 'free' alone. The ATLAS addendum (reading, pending review; sha256
+ * 985e1e102ba2...): Q2, r0004's `DAT_0040ba50` = 225.0 (the height) and `DAT_0040ba58` = 35.0 (the approach), the same
+ * as r0001's 0x003e0828 / 0x003e0830 -- applied since the bounds fold (2026-11-28; TURRET_VERTICAL_READING,
+ * TURRET_APPROACH_READING; the ATLAS read `w-turret-bounds`), at the take as at the grant; Q1, Virtual5C's word 0x003cb220 occurs ONCE in the served
+ * image, at 0x00434c2c (`+0x5c` of the CTurret vtable 0x00434bd0; the next word 0x003c9300 is Virtual60). STILL OPEN
+ * (Q1): no scan yet for a type-3 subclass whose own vtable overrides `+0x5c`.
+ *
+ * "Free" at the take: the turret's occupant word `+0xc0` is written by the take itself, after the re-ask
+ * (`param_2[0x30]`, D:L412189), so the re-ask finds it empty unless ANOTHER body holds the turret -- the room's
+ * reservation (`room.ts` `reserve`) and the page's own wire occupant are the asker's own and do not count.
+ *
+ * Which body is "local" (a choice of the port's, from the original's per-console rule): in the original each console
+ * runs the take for every body, re-asking only for its own (a remote copy's controller answers IsRemote), so the TAKER's
+ * console alone decides. The page is that console for its own body (`TurretPage.takeOwn`, on its own `reserved` tell --
+ * the grant's callback): refused, its take word says so (`mountTake`'s `refused`) and the room releases at once. The room
+ * replays the taker's commands, so it re-asks on its own body at every take it makes (`room.ts` `takeMount`):
+ * both judge the same test on the same command's body (the state after M - 1), and where they differ the room's release
+ * tells the page (LATER 525's undo). Another seat's take, drawn from the room's broadcast, is a remote body's and is not
+ * asked. The height and approach bounds (TURRET_VERTICAL_READING, TURRET_APPROACH_READING) bind the take as they bind
+ * the grant: the same `canMount`.
+ *
+ * WHEN and WHAT the room asks (an ADAPTATION, since the room is not the asker's console; the re-review's F2, LATER 1886's
+ * folds: Fable N1 / F1, Codex 1, the controller's R165): r0004 asks once, on the asker's console, at the moment it takes
+ * -- the body on foot, as of the grant's callback, in the port command M. The room asks at every take it makes, on the
+ * body it has then, which has never run M: the on-time take before command M (the body as of M - 1); a take after a LOST
+ * M (the queue gone past it at GAP_WAIT) or after a dropped stretch that held M (`room.ts` `dropStretch` moves no body),
+ * before the next command run; an older page's take (no word asked for) on the grant's own body. A plain word naming an
+ * M the room has ALREADY RUN (a late word) is refused and released at once, every page told ('mountTake: late', `room.ts`
+ * `mountWord`; R165): page and room share one ordered socket and the page sends its word at the reservation's tell,
+ * before command M is ever sent (`TurretPage.takeOwn`), so an honest word is never late on the real transport -- only the
+ * `?lag=` injector, its JSON and its commands delayed apart, makes one, and its page un-takes on the release tell. So no
+ * take is made unless the body passed the test before its M, on a body that has not run M. A word the room drops
+ * ('stale', 'ahead', 'not reserved') keeps nothing, and a reservation not taken by the bound is released there
+ * (MOUNT_WORD_BOUND_ADAPTATION; a worded one too). KNOWN LIMIT (1) of the first fold -- a late word taken from where the
+ * body stood at the take -- is closed by R165; what remains is the original's own trust between the grant and M (the
+ * body that passes before M is taken there; the original's master tests no geometry, `FUN_00625fa8`, so its taker's
+ * console is trusted wholly; the port is stricter), and the bound's limit (MOUNT_WORD_BOUND_ADAPTATION's doc).
  */
-export const TURRET_MOUNT_VETO_READING = 'none' as 'none' | 'read';
+export const TURRET_MOUNT_VETO_READING = 'read' as 'none' | 'read';
 
 /** What the mount test reads of a placement. */
 export type Mountable = Pick<TurretPlacement, 'origin' | 'mountRange' | 'mountAngleCos' | 'facing'>;
 
 /**
- * `FUN_003a90c0`: whether a body at `feet` facing `yaw` (degrees) may mount the placement -- free, within its range in
- * three dimensions (squared, `<=`), facing within its mount angle of the gun's facing (`>=` the cosine). The vertical
- * bound and the approach's side test are unread (`TURRET_VERTICAL_READING`, `TURRET_APPROACH_READING`) and not applied.
+ * `FUN_003a90c0` (r0004 CTurret::Virtual5C 0x003cb220): whether a body at `feet` facing `yaw` (degrees) may mount the
+ * placement -- free, within its range in three dimensions (squared, `<=`), its squared height off the root within
+ * `TURRET_VERTICAL_READING` (`<=`), facing within its mount angle of the gun's facing (`>=` the cosine), and behind the gun
+ * (`TURRET_APPROACH_READING`: the horizontal offset feet - origin, normalised, within the bound's cosine of the root's +z
+ * `(sin f, cos f)` -- the original's (turret - actor) . z row `<=` -cos, negated; a zero-length offset refused).
  */
 export function canMount(t: Mountable, feet: readonly number[], yaw: number, occupied: boolean): boolean {
   if (occupied) return false;
@@ -161,7 +233,26 @@ export function canMount(t: Mountable, feet: readonly number[], yaw: number, occ
   if (dx * dx + dy * dy + dz * dz > t.mountRange * t.mountRange) return false;
   const vertical: number | null = TURRET_VERTICAL_READING;
   if (vertical !== null && dy * dy > vertical) return false;
-  return Math.cos(shortTurn(t.facing, yaw) * DEG) >= t.mountAngleCos;
+  if (Math.cos(shortTurn(t.facing, yaw) * DEG) < t.mountAngleCos) return false;
+  const approach: number | null = TURRET_APPROACH_READING;
+  if (approach === null) return true;
+  const h = Math.hypot(dx, dz);
+  if (h === 0) return false;
+  const f = t.facing * DEG;
+  return (dx * Math.sin(f) + dz * Math.cos(f)) / h >= APPROACH_COS;
+}
+
+/** `TURRET_APPROACH_READING`'s cosine, taken once as the original's static (D:L300506-300509; D4:L325941/325946). */
+const APPROACH_COS = Math.cos((TURRET_APPROACH_READING ?? 0) * 0.017453292);
+
+/**
+ * LATER 1673 (TURRET_MOUNT_VETO_READING): whether the take is refused by the turret's re-ask -- for a `local` body only
+ * (D4:L452298-452319: a remote body is not asked), `canMount` on the body at the take, `heldByOther` the turret held by
+ * a body that is not the taker (its `+0xc0`, empty at the take for the taker's own grant, D:L412189).
+ */
+export function takeVetoed(t: Mountable, feet: readonly number[], yaw: number, heldByOther: boolean, local: boolean): boolean {
+  if (TURRET_MOUNT_VETO_READING !== 'read' || !local) return false;
+  return !canMount(t, feet, yaw, heldByOther);
 }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
@@ -304,13 +395,17 @@ export const ITEM_ALONE_MOUNT_CLIP_READING = 'the rifle clip' as 'the rifle clip
 /**
  * R4P-R2 (L67; research 215 s4; reading, pending review): the firearm a release draws when the slot kept at the mount was
  * an item over the pistol. r0004's 0x54a900 chooses the primary then (`dismountSlot`, D4:L452157-452169) and sets
- * `+0xf79` from it (D4:L452169), with no swap clip (`SetCurItemByIndex`). The port puts the item away at the release (the
- * page's `TurretPageDeps.drawn`, the room's ROOM-HAND word) and plays the rifle's reversed clip, but the firearm in the
- * hand is the page's walk's -- `'kept'`: the pistol stays in the hand, where r0004 draws the rifle. Settled by building
- * the slot change on the walk and the room's mover together (the command's `weapon`), checked against a capture of r0004
- * (the queue's Q-R2: dismount after mounting with a grenade over the pistol, read the item drawn).
+ * `+0xf79` from it (D4:L452169), with no swap clip (`SetCurItemByIndex`). LATER 1678 (the atlas triage B3-25, 2026-11-28:
+ * r0004's `ReleaseMountedEntity` 0x0054a900 -- the secondary if the kept item is secondary or there is no primary, else
+ * the primary, else the kept slot; reading, pending review; the r0004 lines are the triage's and the R4P-R2 reads', not
+ * re-read here) settles it: `'primary'` -- the room's mover and the page's walk lay the chosen firearm in the hand at the
+ * release, with no swap clip (`dismountFirearm`; the room's `releaseTurret`, the page's `TurretPageDeps.drawn` ->
+ * `../matchFirearm` `place`). r0001's `FUN_00545ee0` differs: it puts back the slot kept at the mount (`FUN_005c4b10` with
+ * `+0xebc`, D:L412005) and re-binds the set by the `+0xf79` already there (`FUN_005a6eb0`, D:L412024), which would leave
+ * the pistol under the item -- the old `'kept'`. Owed: a capture of r0004 (the queue's Q-R2: dismount after mounting with
+ * a grenade over the pistol, read the item drawn).
  */
-export const DISMOUNT_FIREARM_UNDER_ITEM_READING = 'kept' as 'kept' | 'primary';
+export const DISMOUNT_FIREARM_UNDER_ITEM_READING = 'primary' as 'kept' | 'primary';
 
 /**
  * R4P-R2 (L67; reading, pending review): the slot the release selects. r0001's `FUN_00545ee0` puts back the slot kept at
@@ -324,6 +419,20 @@ export const DISMOUNT_FIREARM_UNDER_ITEM_READING = 'kept' as 'kept' | 'primary';
 export function dismountSlot(kept: 'primary' | 'secondary' | 'item', hasPrimary: boolean, hasSecondary: boolean): 'primary' | 'secondary' | 'saved' {
   if (kept === 'secondary' || !hasPrimary) return hasSecondary ? 'secondary' : 'saved';
   return 'primary';
+}
+
+/**
+ * LATER 1678 (DISMOUNT_FIREARM_UNDER_ITEM_READING; reading, pending review): the firearm slot a release lays in the hand
+ * at once, with no swap clip -- 0 the primary, 1 the secondary -- or null to leave the hand as it is: the slot r0004's
+ * release chose (`dismountSlot`, 0x54a900 D4:L452157-452169) when it is not the firearm already in the hand (`hand`, the
+ * mover's weapon); `'saved'` (neither firearm) leaves it. Under `'kept'` the hand is never changed (the old port, r0001's
+ * put-back of the kept slot, D:L412005). One function for the room's mover (`room.ts` `releaseTurret`) and the page's
+ * walk (`../matchActions` `drawn`), so the two agree.
+ */
+export function dismountFirearm(chosen: 'primary' | 'secondary' | 'saved', hand: 0 | 1): 0 | 1 | null {
+  if (DISMOUNT_FIREARM_UNDER_ITEM_READING === 'kept' || chosen === 'saved') return null;
+  const to = chosen === 'secondary' ? 1 : 0;
+  return to === hand ? null : to;
 }
 
 /**
@@ -642,11 +751,22 @@ export const TURRET_RELEASE_WAIT_TICKS = Math.round(TURRET_RELEASE_WAIT_READING 
 export const MOUNT_GRANT_CHECKS_ADAPTATION = "the asker's offer gate and reach, judged by the room at the ask's command" as const;
 
 /**
- * A1 (a network adaptation; the merge controller's word 2026-10-21): the seconds a reservation waits for its page's take
- * word (`mountTake`) before the room takes the body on its own count (`steer.after` the last command run; the page re-keys
- * on it). This is the ask's window (`../turretPage` TURRET_MOUNT_ASK_WINDOW_READING, pinned equal by a test): no honest page
- * re-asks inside it, and a page that never names its take (forged, or its socket lost) holds the turret no longer. It
- * applies only to an ask that carried `word`.
+ * A1 (a network adaptation): the seconds a reservation waits for its page's take word (`mountTake`) before the room
+ * RELEASES it -- the turret freed and every page told, the body never taken (LATER 1886, the controller's R143(a),
+ * 2026-11-30; was, on the merge controller's word of 2026-10-21, the room taking the body on its own count at the bound).
+ * The original has no reservation that outlives its grant's one callback: the taker's console takes or releases the
+ * ownership inside it (`FUN_002c9a10` D4:L176800-176819 -> `FUN_0054ae60` D4:L452298-452372; reading, pending review),
+ * and an ownership with no take ends only in a release. The bound is the port's, for the word lost on the wire (forged,
+ * or its socket gone): this is the ask's window (`../turretPage` TURRET_MOUNT_ASK_WINDOW_READING, pinned equal by a test),
+ * inside which no honest page re-asks. A page that took on its own M and whose word never came is un-taken by the release
+ * tell (LATER 525). It applies only to an ask that carried `word`, and binds it until a take -- an accepted word whose
+ * command never runs (the page silent, its socket open) is released at the bound all the same (LATER 1886's fold B2,
+ * Fable O1 / Codex 2; the drop log's 'mountTake: no take', apart from 'no word'). KNOWN LIMIT (Fable N2, left): a page
+ * that asks and sends no word denies the turret to every other seat for the bound, repeatably while its body stays inside
+ * the grant's test (gaining no mount, no ammo and no dismount). The room keeps no ask throttle of its own: one that
+ * matched this page's window (TURRET_MOUNT_ASK_WINDOW_READING, from each ask; the original's asker-side `now + 2000`,
+ * `FUN_002c96e0`) would not shorten that denial, the bound being as long as the window; one long enough to shorten it
+ * would refuse an honest page re-asking after a lost word, which its own window lets ask.
  */
 export const MOUNT_WORD_BOUND_ADAPTATION = 2;
 export const MOUNT_WORD_BOUND_TICKS = Math.round(MOUNT_WORD_BOUND_ADAPTATION * TICK_HZ);

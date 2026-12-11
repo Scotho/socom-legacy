@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, test, type APIRequestContext, type APIResponse, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
 import { withCallbackServer } from '../../../tools/forge-agent-probe/callback';
 import { e2ePort } from './ports';
-import { panel as dockPanel, showTab } from './forgeBase';
+import { panel as dockPanel, pressMenubar, showTab } from './forgeBase';
 import { beginPair, pairBody, PROBE_PAIR_TIMEOUT_MS } from '../../../tools/forge-agent-probe/pairing';
 
 /**
@@ -127,7 +127,7 @@ async function openConsent(context: BrowserContext, page: Page, pageOrigin: stri
   // Since FUI-22 a right-dock tab shows only its own sections (FUI.R22): the Agent section is under the Agent tab
   // (91's box run of FCW-34's f435c4783 found the same click hidden in forgeCtf.spec). At 760 px and under the docks
   // are closed drawers first.
-  if ((page.viewportSize()?.width ?? 1440) <= 760) await page.locator('.fx-top button[aria-label="Docks"]').click();
+  if ((page.viewportSize()?.width ?? 1440) <= 760) await pressMenubar(page, 'View', 'Toggle Docks');   // PR #6: no Docks button on the row (crispy: "put them in the dropdown")
   // FC2-4 (EDITOR-MAP D2, D6): his dock shell has no one right dock; the Agent tab is a tab of the group over the Inspector.
   await showTab(page, 'agent');
   // Choosing the tab opens its section when nothing of it is kept open (FUI-22's shell, `tabShows`), so a click on the

@@ -22,6 +22,7 @@
  * `test/matchTouch.test.ts`).
  */
 import { TOUCH_LAYER_MARKUP } from './touchMarkup';
+import { touchControlsHidden } from './touchControlsSetting';
 import { mountMobileFullscreen } from './mobileFullscreen';
 import { LAYOUT_NOTICE_TEXT, layoutNoticeDue, layoutNoticeShown, mountMobileLayout } from './mobileLayout';
 import type { Settings } from '@s2u/card';
@@ -274,7 +275,9 @@ export function mountTouch(root: HTMLElement, d: MatchTouchDeps): MatchTouch {
       sync();
     },
     touchShown: () => root.classList.contains('touch') && !padOn,
-    padConnected: (on) => {
+    padConnected: (read) => {
+      // Options > Mobile > Touch controls at Hidden (`./touchControlsSetting`, a browser adaptation): the layer as a read pad leaves it.
+      const on = read || touchControlsHidden();
       if (on === padOn) return;
       padOn = on;
       root.classList.toggle('pad-on', on);

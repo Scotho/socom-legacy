@@ -254,7 +254,7 @@ the 34 globals the twins form map one to one between the builds.
   `barrel_open` (r4 0x2f21b0-0x2f21d4); for each instance of that type, its position (`FUN_002d9490`'s twin) tested
   against (614, 30, 1134) within 1.0 on every axis, and a match freed with `FUN_002d55c0` skipped -- never filed in a
   cell, so neither collided with nor drawn (r4 0x2f2250-0x2f2304). On the disc that is Sujo's `barrel_open` record 8
-  (the probe's bounds centred near (614.9, -, 1133.5)). Every other map, type and instance loads as in r0001. No
+  (record 8 of 14, at (614.791, 30.508, 1133.166); the next nearest is more than 10 u away. Corrected W5 B9 2026-11-28: the note's earlier centre "(614.9, -, 1133.5)" was the model's bounding box, not the record's position). Every other map, type and instance loads as in r0001. *reading (reviewed at r0004, W5 B9 2026-11-28): the loader r4 0x2f1f70 frees exactly this one instance: level named `mp61*` (4-char case-sensitive `strncmp`, D4:L196595), `barrel_open` (D4:L196609-196613), within 1.0 strict of (614, 30, 1134) on every axis (D4:L196631-196641). The port's `r0004DropsClutter` (scene `clutterCollision.ts`:22-35) drops the same one, in the hull and the drawing; minor: the port lower-cases the map name, same result.* No
   research note recorded it before; the r0004 sweep names it in passing (`r0004-investigation/sweep-code-diff.md:198`).
   **The port follows r0004 (OT.R97)**: the instance is neither placed for drawing nor collided (CLT-2).
 - `FUN_003130b0`'s twin is called from 116 sites in 84 functions in r0004, against 10 sites in 8 functions in r0001;
@@ -332,6 +332,11 @@ Named differences, not built:
    bent instance would collide bent -- whether the bend writes that matrix is research 196's dynamic consumer, unread.
    The repel angles are 0.036-0.087 (about 2.1-5.0 degrees): `birch_near` 0.073-0.086, `snowyfirtree01_near`
    0.070-0.087, `snowyfirtree03` 0.036-0.052 (tp2 partB).
+7. **A round's facing, measured** (LATER 1636 leg C, 2026-11-27): one-sided on clutter (AK-CLUTTER-r0004, MP5's palm
+   and banana trunks) and on the hull's own nodes (AK-HULL-r0004 (r0004; hub D:/s2u-records/AK-HULL-r0004/x/capture/RECORD.md, zip sha256 029e894ff21283aebb345cc52dcf8665621bab96ea67360983b6fe61f7c44f66; 'measured; capture worker not blind to readings; verdicts recounted blind', the recount RECORD.review.md PASS WITH FINDINGS; not capture-scored); research 84 s13), which the port's `roundPath` now
+   takes (`BULLET_LINE_ONE_SIDED_READING`). The one difference the hull capture shows: four rounds (RESULT 7, H2f-1 and
+   H2f-3, MP64) met the FRONT of the lean_to's material-0 polygon 0x006b5288 and neither listed it nor stopped, where
+   the port's round stops on it; cause unread (`BULLET_FRONT_FACE_SKIP_READING`, LATER 1641).
 
 **What the clutter adds to the climb** (2026-11-13, the release gate's `climbCut.disc` snapshot, read off the box run
 rq-cl2 at c122d0043c): every change is a `clutter/...` owner, no worldmodel wall's crossings moved. Climb faces 1441 ->
@@ -345,7 +350,9 @@ and a Sujo barrel). Whether the original climbs clutter as it climbs the world i
 8a's Q8 on the Shadow PC's rig (r0004; Guidance's poles and barrels, Sujo's posts and drums, Blizzard's firs: a body run
 into each, a round at each, a blast behind one), with three legs added by this lane: on Blizzard, a body aimed at a
 fir's trunk and one passing about a metre beside it under the boughs (do the boughs stop a body, or only the
-trunk?); a round through the boughs only and one into the trunk; the body's stand-off from a pole's centre. **What would
+trunk?); a round through the boughs only and one into the trunk; the body's stand-off from a pole's centre. For
+LATER 1641: why the original's round passes MP64's lean_to polygon 0x006b5288 from its front (a trace of the round's
+query on that polygon: the material-0 record, the word, the node gate). **What would
 overturn this note: a body passing through a pole or a trunk on the original.**
 
 ### 7.1 Measured: a body at Blizzard's fir (O; LATER 1018)

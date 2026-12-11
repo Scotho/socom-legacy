@@ -10,7 +10,7 @@ import {
   hostContext, hostDeps, hostPlan, parseRunArgs, pcsx2Argv,
 } from './run';
 import { PCSX2_WINDOW_TITLE } from './keys';
-import { Sampler, detectRevision, describeReadings, f32, GUEST_ADDRESSES, ORIGIN_ADDRESSES, ORIGIN_EVIDENCE, ORIGIN_INFERRED, PAD_PROBE_ADDRESSES } from './sampler';
+import { Sampler, detectRevision, describeReadings, f32, GUEST_ADDRESSES, ORIGIN_ADDRESSES, ORIGIN_EVIDENCE, ORIGIN_INFERRED, PAD_PROBE_ADDRESSES, PARITY_ADDRESSES, PARITY_EVIDENCE, PARITY_INFERRED } from './sampler';
 import { RAISE_ADDRESSES, RAISE_EVIDENCE, RAISE_INFERRED, RAISE_RECORDS_MAX } from './raise';
 import { parseBuild, type Build } from './build';
 import { parseScript, type ScriptEvent } from './script';
@@ -27,6 +27,7 @@ import { runTimeline } from './timeline';
  *
  *   node --import tsx tools/eph/probe.ts --build r0004 --state 5 --trials 3 --script a.txt [--script b.txt ...] --out <dir>
  *     [--tail-ms 2500] [--shots] [--save-after <slot>] [--origin] [--raise [--raise-records <1..8>] [--yaw-turns t_ms:deg[:tol],...]]
+ *     [--parity]  (the parity columns, ./sampler PARITY_ADDRESSES: each cited per build in probe.json's parity block)
  *
  * `--origin` adds the floor probe's origin columns (./sampler ORIGIN_ADDRESSES: the record FUN_005b0840 queues, its
  * origin over the feet; probeOriginStale when the queue skipped the player this frame), for the jump-air trace of
@@ -69,6 +70,8 @@ export interface ProbeArgs {
   readonly raiseRecords: number;
   /** `--yaw-turns t_ms:deg[:tol],...`: closed-loop right-stick turns against raiseYaw (./yawTurn; needs --raise). */
   readonly yawTurns: readonly YawTurn[];
+  /** `--parity`: the parity columns (./sampler PARITY_ADDRESSES), each cited in probe.json's parity block. */
+  readonly parity: boolean;
 }
 
 export function parseProbeArgs(argv: readonly string[]): ProbeArgs {
@@ -79,6 +82,7 @@ export function parseProbeArgs(argv: readonly string[]): ProbeArgs {
   let raise = false;
   let raiseRecords = RAISE_RECORDS_MAX;
   let yawTurns: YawTurn[] = [];
+  let parity = false;
   const scripts: string[] = [];
   const int = (n: string, v: string | undefined, min: number): number => {
     const x = Number(v);
@@ -98,6 +102,7 @@ export function parseProbeArgs(argv: readonly string[]): ProbeArgs {
       case '--wall-clock': wallClock = true; break;
       case '--origin': origin = true; break;
       case '--raise': raise = true; break;
+      case '--parity': parity = true; break;
       case '--raise-records':
         raiseRecords = int(a, v, 1); i++;
         if (raiseRecords > RAISE_RECORDS_MAX) throw new RunArgsError(`--raise-records takes at most ${RAISE_RECORDS_MAX}, not ${raiseRecords}`);
@@ -112,7 +117,7 @@ export function parseProbeArgs(argv: readonly string[]): ProbeArgs {
   if (scripts.length === 0) throw new RunArgsError('EPH probe: at least one --script');
   if (out === null) throw new RunArgsError('EPH probe: --out <dir> is required');
   if (yawTurns.length && !raise) throw new RunArgsError('--yaw-turns reads raiseYaw: it needs --raise');
-  return { build, state, trials, scripts, out, tailMs, shots, saveAfter, wallClock, origin, raise, raiseRecords, yawTurns };
+  return { build, state, trials, scripts, out, tailMs, shots, saveAfter, wallClock, origin, raise, raiseRecords, yawTurns, parity };
 }
 
 /** A PINE client that can also load a state (./pine PineClient fits). */
@@ -179,7 +184,7 @@ export async function probeRun(a: ProbeArgs, host: HostPlan, d: ProbeDeps): Prom
     if (det.revision !== a.build) throw new Error(`EPH probe: --build ${a.build} asked, but PCSX2 runs ${det.revision} (${describeReadings(det.readings)})`);
     d.log(`PCSX2 runs ${det.revision}`);
     const p = pine;
-    const sampler = new Sampler(p, det.revision, { padProbe: true, extra: true, nearRadius: 30, nearRefreshRows: 1_000_000, origin: a.origin, raise: a.raise, raiseRecords: a.raiseRecords });
+    const sampler = new Sampler(p, det.revision, { padProbe: true, extra: true, nearRadius: 30, nearRefreshRows: 1_000_000, origin: a.origin, raise: a.raise, raiseRecords: a.raiseRecords, parity: a.parity });
     const clock = async (): Promise<number> => f32(await p.read32(GUEST_ADDRESSES[det.revision].guestClock)) * 1000;
     const rows: Record<string, unknown>[] = [];
     for (let trial = 1; trial <= a.trials; trial++) {
@@ -277,6 +282,10 @@ export async function probeRun(a: ProbeArgs, host: HostPlan, d: ProbeDeps): Prom
       scripts: a.scripts, tailMs: a.tailMs, settleMs: PROBE_SETTLE_MS, padProbe: PAD_PROBE_ADDRESSES[det.revision],
       torn: sampler.torn, nullActor: sampler.nullActor, readErrors: sampler.tiltErrors + sampler.extraErrors, savedTo: a.saveAfter,
       origin: a.origin ? { addresses: ORIGIN_ADDRESSES[det.revision], evidence: ORIGIN_EVIDENCE[det.revision], inferred: ORIGIN_INFERRED[det.revision], readErrors: sampler.originErrors, originBeyondCap: sampler.originBeyondCap } : null,
+      parity: a.parity ? {
+        addresses: PARITY_ADDRESSES[det.revision], evidence: PARITY_EVIDENCE[det.revision], inferred: PARITY_INFERRED[det.revision],
+        readErrors: sampler.parityErrors, torn: sampler.parityTornRows,
+      } : null,
       raise: a.raise ? {
         addresses: RAISE_ADDRESSES[det.revision], evidence: RAISE_EVIDENCE[det.revision], inferred: RAISE_INFERRED[det.revision],
         recordsMax: a.raiseRecords, readErrors: sampler.raiseErrors, torn: sampler.raiseTorn, raiseBeyondCap: sampler.raiseBeyondCap,

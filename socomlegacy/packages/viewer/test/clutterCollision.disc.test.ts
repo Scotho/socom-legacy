@@ -251,7 +251,9 @@ describe.skipIf(!HAVE_MP1)(`CLT-2: Blizzard's ${TREE} in the hull${HAVE_MP1 ? ''
       const a: Vec3 = [c[0] + 4 * n[0], c[1] + 4 * n[1], c[2] + 4 * n[2]], b: Vec3 = [c[0] - 4 * n[0], c[1] - 4 * n[1], c[2] - 4 * n[2]];
       const dir: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]].map((v) => v / 8) as Vec3;
       const both = [roundPath(m.grid, a, dir, 8, pen, 0), roundPath(m.grid, b, dir.map((v) => -v) as Vec3, 8, pen, 0)];
-      const clean = both.every((r) => r.struck.length > 0 && r.struck.every((s) => under(s.owner ?? '', prefix))
+      // LATER 1636 leg C (BULLET_LINE_ONE_SIDED_READING): a round meets the bough from its front only, so one of the
+      // two directions strikes it and the other may meet nothing; neither may meet anything but this tree's boughs.
+      const clean = both.some((r) => r.struck.length > 0) && both.every((r) => r.struck.every((s) => under(s.owner ?? '', prefix))
         && r.struck.every((s) => surfaceMaterial(s.material ?? 0, def).name === 'SNOWY_TREE'));
       if (clean && mat(p).name === 'SNOWY_TREE') { chosen = { a, b }; break; }
     }

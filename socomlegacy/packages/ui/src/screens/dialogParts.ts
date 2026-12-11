@@ -62,6 +62,18 @@ export interface DialogPartsOptions {
    * the variable a script or the keyboard writes (`FUN_00379260`). Absent: the widgets follow no variable.
    */
   uiVars?: UiVarManager;
+  /**
+   * LATER 1768: the popup's CROSS on a connect-error popup (`PopupHost.reboot`): `RebootAfterError`, the machine's
+   * relaunch with `--menu_state dlgAfterErrorReboot.rdr` (`FrontEndMachine.rebootAfterError`). Absent: nothing.
+   */
+  reboot?: () => void;
+  /** LATER 1768: the popup's 3 s pause on a lobby or ARMORY error popup -- the menu shell's `suspendInput`. Absent: nothing. */
+  suspendMenuInput?: (seconds: number) => void;
+  /**
+   * LATER 1777: the voice object's talk flag (`CZNetVoice` +0x4a) for the popup's lobby step (`PopupContext.talkFlag`):
+   * the page's `GameLobbyVoice.talkFlag`. Absent: clear, the step never runs.
+   */
+  talkFlag?: () => boolean;
 }
 
 /** One built dialog's parts. */
@@ -155,6 +167,11 @@ export class DialogParts {
       locText: o.locText ?? locTextOf(o.captions), name: this.name, hasTexture: o.hasTexture ?? (() => true),
       inputString: () => (slot?.current && d.scripts ? d.scripts.inputString(slot.current.anim) : null),
       ...(o.nameText ? { nameText: o.nameText } : {}),   // LATER 359b, NET-RES-3
+      // LATER 1768: the menu's name for r0004's +0xbe8 / +0xbe9 (`r0004:0x003884e0`'s current menu; this popup is its dialog's).
+      dialog: () => d.name ?? null,
+      // LATER 1777: r0004's lobby talk end -- the talk flag, and the dialog's own `do_team_button_up` started by name.
+      ...(o.talkFlag ? { talkFlag: o.talkFlag } : {}),
+      animation: (name, argument) => d.scripts !== null && d.scripts.startBinding(name, argument),
     };
     slot = new SlotPopup(new Popup(ctx));
     return slot;
@@ -167,7 +184,15 @@ export class DialogPartsHost {
   /** The dialog built last: `DAT_00414e40`'s current dialog. */
   current: DialogParts | null = null;
 
-  constructor(readonly o: DialogPartsOptions) {}
+  constructor(readonly o: DialogPartsOptions) {
+    // Codex cx-1768-1777-v35 (P2): `reboot` only when the page gave one -- a host without it must reach the popup's F3
+    // fallback (CROSS answers as before), never a no-op wrapper that swallows the press. Built here, after `o` is set.
+    this.popupHost = {
+      sound: (name) => { this.o.sound?.(name); },
+      ...(o.reboot ? { reboot: () => { this.o.reboot?.(); } } : {}),             // LATER 1768
+      suspendMenuInput: (seconds) => { this.o.suspendMenuInput?.(seconds); },    // LATER 1768
+    };
+  }
 
   /** The parts of a screen, or null (an empty screen: nothing built, or unloaded). */
   of(screen: UiScreen): DialogParts | null { return this.byScreen.get(screen) ?? null; }
@@ -192,7 +217,7 @@ export class DialogPartsHost {
   setEnabled = (node: UiNode, enabled: boolean): void => { this.current?.setEnabled(node, enabled); };
 
   /** The popup's side for its input (`SlotPopup.input`, PLAT-11's call): `.METAL` and SELECTION to the cues. */
-  readonly popupHost: PopupHost = { sound: (name) => { this.o.sound?.(name); } };
+  readonly popupHost: PopupHost;
 
   /**
    * The overlay slot's factory (`PopupSlot.connect`): PLAT-16's component in the context of the dialog being built (build

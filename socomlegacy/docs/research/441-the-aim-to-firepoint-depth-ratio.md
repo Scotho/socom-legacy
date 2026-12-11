@@ -37,10 +37,10 @@
 - **P2 (d_fire) = `+0x1c` + `+0x14b0`:** the actor's position plus the `firepoint` node's offset, stored already rotated
   by `FUN_005df450` / `FUN_005df930` (D:L493888-493889, D:L494079-494104). `FUN_00309240` is an add. A round mode's
   `firepoint_203` (D:L475529) is not followed.
-- **The clamp** (`FUN_005c3360` D:L477753-477789), run only at zoom state ≤ 3 (the test at D:L477753):
+- **The clamp** (`FUN_005c3360` D:L477753-477789), run only at zoom state ≤ 3 (the test at D:L477753); the knock cap as stated here is reading (reviewed at r0004, W5 B4 2026-11-28) (D4:L519781-519801):
   - vertical cap on kit+0x24 = ReticuleKnockMax (the stance record's +0x08) × cam+0x474 × f;
   - horizontal cap on kit+0x20 = ReticuleKnockMax × cam+0x470, with no f.
-- **The stored offset** (`FUN_005bd100` D:L474215-474271): +0x5d4 / +0x5d8 = the knock's offset × k × tanf(...) / half
+- **The stored offset** (`FUN_005bd100` D:L474215-474271; the cone offsets as stated here are reading (reviewed at r0004, W5 B4 2026-11-28), D4:L515920-515964, `FUN_00291bc0`): +0x5d4 / +0x5d8 = the knock's offset × k × tanf(...) / half
   the screen, with k = d_aim / (cam+0x474 × (d_aim − d_fire)) = 1 / (scale × f) at every zoom state. The radius +0x5dc
   takes no k, and is zeroed when scoped (D:L474219).
 - **The emplaced weapon.** body+0xeb8 non-null is the mounted turret. Its vtable +0x60 writes P2 and P1 is set to P2
@@ -112,6 +112,8 @@
   - **+0x1458** (the aimed point);
   - **kit+0x24** (the climb) and **DAT_0066b678** (the stored factor). The rig's earlier three-distance trace read the
     latter as 0 on r0004: the address is r0001's, so either the r0004 address or the cap via kit+0x24 alone.
+    **Side fact (W5 B4 2026-11-28, reading (reviewed at r0004, W5 B4 2026-11-28)):** the rig read `DAT_0066b678` = 0 on r0004 because that is r0001's address; r0004
+    stores the factor at `DAT_0066aff8` (D4:L519789), and it holds cam+0x474 x f, not f.
   - the pitch (the look), and the body's +0xeb8 (null).
 - **The check passes when both hold:**
   - **(a) internal:** f computed from the captured cam+0x30, cam+0x20, +0x1458 and +0x1c + +0x14b0 reproduces the captured

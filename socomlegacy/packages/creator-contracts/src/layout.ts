@@ -94,10 +94,60 @@ export interface Piece {
   m: number[];
   /** FG-49: a locked placement is not selected or moved. Absent: unlocked. */
   locked?: boolean;
+  /**
+   * The placement's node inactive at the map's load (the Forge's owner (crispy, OT.R112), 2026-11-24: the Outliner's eye, saved): the node's
+   * `m_active` clear -- `tag_NODE_PARAMS`' flag word bit 0 (research 318 section 1.2): the game draws none of it and its
+   * hull is passed over, until a script's `OBJECT_ACTIVE_STATE` turns it on; the round's reset turns it off again.
+   * Absent: active, as every node of the disc's 34 maps is (research 318 section 3.1).
+   */
+  active?: false;
+  /**
+   * The placement's collision off (the Forge's owner (OT.R112), 2026-12-01: "the option to make props have no
+   * collision ... only if this is native to the engine"): the prop placed with no collision polygons -- a node drawn with
+   * no `di` of its own, as the disc's drawn-only geometry is (research 400) -- so no query of the walk, the shots or the
+   * camera meets it. (The node's `m_hasDI` is not set by hand: the engine computes it from the polygons a node owns,
+   * `FUN_003130b0`, research 422 section 3.) Absent: it collides, as a placed prop always has.
+   */
+  collision?: false;
+  /**
+   * Placed as clutter (the Forge's owner (OT.R112), 2026-12-01: "make clutter work the same way it works in the
+   * original game/engine"; research 422 section 3): not a node of the scene graph but a `CLUTTER.ZAR` record -- an
+   * instance of the model's master prototype, its matrix and one `scale_inverse`, filed in the grid's cells by its
+   * position and drawn with the cell (`@s2u/scene` `clutter.ts`). So, as on the disc: it collides exactly when its model
+   * owns polygons (`FUN_002d7b00` D:L177843-177860; no `collision` of its own), it is never off at the load (no
+   * `active`), no script, switch or trigger reaches it (no node, no instance), its scale is one factor on every axis,
+   * and it is a disc prototype's (no `content`). Absent: a node, as a placed prop always has been.
+   */
+  clutter?: true;
   /** FCW-07a: the stable authored id. Absent: its row's default (`layoutIds`). */
   id?: string;
   /** FCW-07a: a creator pack's asset, in place of a disc prototype. */
   content?: ContentRef;
+}
+
+/** A column-major 4x4's three axes scaled alike (to 1e-4 of each other): one clutter record's `scale_inverse` holds it. */
+export function evenlyScaled(m: readonly number[]): boolean {
+  const a = Math.hypot(m[0]!, m[1]!, m[2]!), b = Math.hypot(m[4]!, m[5]!, m[6]!), c = Math.hypot(m[8]!, m[9]!, m[10]!);
+  return a > 0 && Math.abs(a - b) <= 1e-4 * a && Math.abs(a - c) <= 1e-4 * a;
+}
+
+/**
+ * Why `l`'s scripts, switches, triggers or Forge objects name a clutter piece (`Piece.clutter`: no node for a script's
+ * show, hide, fade, sound or effect, nor a switch's or a trigger's prop), or null when none does.
+ */
+export function clutterTargetRefusal(l: Pick<Layout, "pieces" | "switches" | "triggers" | "objects" | "mapScript">): string | null {
+  const clutter = new Set(l.pieces.flatMap((p, i) => (p.clutter ? [i] : [])));
+  if (clutter.size === 0) return null;
+  let found: number | null = null;
+  const walk = (v: unknown): void => {
+    if (found !== null || v === null || typeof v !== "object") return;
+    if (Array.isArray(v)) { for (const x of v) walk(x); return; }
+    const o = v as Record<string, unknown>;
+    if (typeof o["piece"] === "number" && clutter.has(o["piece"])) { found = o["piece"]; return; }
+    for (const x of Object.values(o)) walk(x);
+  };
+  walk([l.switches, l.triggers, l.objects, l.mapScript]);
+  return found === null ? null : `piece ${found} is placed as clutter: it has no node for a script, a switch or a trigger to reach`;
 }
 
 export interface SpawnMarker {
@@ -389,7 +439,13 @@ export const ROSTER_COLUMNS_MAX = 4;
  * - `fov`: the camera record's `m_hfov` / `m_vfov` half-angles, radians (Frostfire 0.6109 / 0.4276).
  * - `loading`: the loading screen (research 125) -- the disc map whose `LoadingScreenAssets` and `UiVars` it shows (null:
  *   the base's), and its `mission_title` / `mission_description` (null: that map's).
+ * - `ambience`: the disc MP map whose ambience plays (the Forge's owner (crispy, OT.R112), 2026-11-25: "add the ambient sound"; a browser
+ *   adaptation, FG.R2) -- its camera-state scripts' layers (research 81 §10: the `~OUTDOOR_AMB` / `~INDOOR_AMB` beds of
+ *   `outside_noise` / `inside_noise`, Frostfire's wind gusts) out of its own banks; null, the map's own. Its placed
+ *   emitters (a node's loop) stay the map's: they belong to its scene.
  */
+/** The cloud speed's top, times the map's own drift (an editor's bound, no game value). */
+export const CLOUD_SPEED_MAX = 4;
 export interface LoadingSetting { from: string | null; title: string | null; description: string | null }
 export interface ReverbSetting { indoor: [number, number][]; outdoor: [number, number][] }
 /** The bounds (an editor's, no game value): zones a list, ramp seconds, the half-angles, the words' lengths. */
@@ -400,6 +456,7 @@ export interface LayoutSettings {
   reverb?: ReverbSetting | null;
   fov?: { h: number; v: number } | null;
   loading?: LoadingSetting | null;
+  ambience?: string | null;
   /** The ARMORY's character types over the map's (`CharacterRoster`); absent or null, the map's own. */
   characters?: CharacterRoster | null;
   /** The match's arsenal over the map's (`ArsenalSetting`); absent or null, the map's own. */
@@ -427,6 +484,12 @@ export interface LayoutSettings {
    * over the floor (`viewer/src/forge/skyDome`); absent or null, none -- the sky the fog colour clears.
    */
   skyFrom?: string | null;
+  /**
+   * The sky's clouds' drift as a share of the map's own (the Forge's owner (crispy, OT.R112), 2026-11-25: "add a cloud speed"; a browser
+   * adaptation, FG.R2): every `TextureScroll_Object` band of a sky or cloud texture (`SKY_DOME_TEXTURE_ADAPTATION`)
+   * times this, 0 still .. `CLOUD_SPEED_MAX`; null, the map's own (1). A still sky stays still: no direction is made up.
+   */
+  cloudSpeed?: number | null;
   /**
    * A new empty map's own fog beyond its colour and far distance (`fogColor`, `fogFar`; as `fogColor`): the camera
    * record's on/off (`fogEnabled`), its near distance (`m_fog_near`), and its height band (`fogAltitude`, `m_fog_top` /
@@ -463,7 +526,7 @@ export const SETTINGS_BOUNDS = Object.freeze({
   eqLimit: { min: 0, max: 4, step: 1 },
 } as const);
 
-const SETTINGS_FIELDS = new Set(["timeOfDay", "light", "fogFar", "players", "rounds", "roundSeconds", "friendlyFire", "npcBehaviour", "lightRig", "fogColor", "shadowVector", "skyFrom", "fog", "night", "arsenal", "eqLimit", "respawn", "characters", "defaultMaterial", "reverb", "fov", "loading"]);
+const SETTINGS_FIELDS = new Set(["timeOfDay", "light", "fogFar", "players", "rounds", "roundSeconds", "friendlyFire", "npcBehaviour", "lightRig", "fogColor", "shadowVector", "skyFrom", "cloudSpeed", "fog", "night", "arsenal", "eqLimit", "respawn", "characters", "defaultMaterial", "reverb", "fov", "loading", "ambience"]);
 
 /**
  * A night lens (`settings.night.lens`): four floats 0..1, the disc's `LensFX_NVG` range (research 84 s14). The migration
@@ -609,6 +672,11 @@ export function parseSettings(raw: unknown): Partial<LayoutSettings> {
       out.night = { mission: v["mission"], lens };
     }
   }
+  if (raw["cloudSpeed"] !== undefined) {
+    const v = raw["cloudSpeed"];
+    if (v !== null && (!isNum(v) || v < 0 || v > CLOUD_SPEED_MAX)) throw new Error(`settings.cloudSpeed is not 0..${CLOUD_SPEED_MAX}`);
+    out.cloudSpeed = v as number | null;
+  }
   if (raw["skyFrom"] !== undefined) {
     const v = raw["skyFrom"];
     if (v !== null && (typeof v !== "string" || !/^[A-Z]{1,3}\d{1,3}$/.test(v))) throw new Error("settings.skyFrom is not a disc map's archive");
@@ -672,6 +740,11 @@ export function parseSettings(raw: unknown): Partial<LayoutSettings> {
       };
       out.loading = { from: l["from"] as string | null, title: words("title", LOADING_TITLE_MAX), description: words("description", LOADING_DESCRIPTION_MAX) };
     }
+  }
+  if (raw["ambience"] !== undefined) {
+    const v = raw["ambience"];
+    if (v !== null && (typeof v !== "string" || !/^MP?\d{1,3}$/.test(v))) throw new Error("settings.ambience is not a disc map");
+    out.ambience = v as string | null;
   }
   if (raw["eqLimit"] !== undefined) out.eqLimit = bounded("eqLimit", raw["eqLimit"], true);
   if (raw["respawn"] !== undefined) {
@@ -1011,7 +1084,7 @@ export type SwitchStep = ScriptStep;
  * 192 s2, 175): the bomb (`mp_bomb`: 0 reset, 1 on the ground, 2 carried, 3 planted, 4 defused, 5 detonated; research
  * 214); the teams (`player_team` 0 SEAL, 8 Terrorist, 16 spectator; `aiteam_00` / `aiteam_08` each side's living); the
  * clock and the rounds (`mp_timer` 1 running, 0 at 00:00; `mp_round_count`, `mp_max_rounds`); the score and the result
- * (`mp_score00`, `mp_score08`, `mp_winner` 0 / 8 / 99 a draw, `mp_game_over`); the settings (`mp_game_type` 1 BREACH
+ * (`mp_score00`, `mp_score08`, `mp_winner` 64 from a round's start (no winner yet), then 0 / 8 / 99 a draw, `mp_game_over`); the settings (`mp_game_type` 1 BREACH
  * .. 5 SUPPRESSION, `mp_allow_respawn`); EXTRACTION's hostages (`rescuecount`, `hostages_rescued`,
  * `mp_hostages_by_seals`, `mp_hostages_by_turds`, `mp_penalty`); ESCORT's VIPs (`VIP1_valve_alive` .. `VIP3_valve_alive`,
  * `killcount`). Each one written by the page from the room's facts (viewer `bombPage`, `gameValves`).
@@ -1469,6 +1542,14 @@ function parsePiece(p: unknown, i: number): Piece {
   const m = p["m"];
   if (!Array.isArray(m) || m.length !== 16 || !m.every(isNum)) throw new Error(`piece ${i} matrix is not a column-major 4x4 of finite numbers`);
   const locked = lockedFlag(p["locked"], `piece ${i} lock`);
+  if (p["active"] !== undefined && p["active"] !== false) throw new Error(`piece ${i} active is not false (absent: active)`);
+  const inactive = p["active"] === false;
+  if (p["collision"] !== undefined && p["collision"] !== false) throw new Error(`piece ${i} collision is not false (absent: it collides)`);
+  const noCollision = p["collision"] === false;
+  if (p["clutter"] !== undefined && p["clutter"] !== true) throw new Error(`piece ${i} clutter is not true (absent: a node)`);
+  const clutter = p["clutter"] === true;
+  if (clutter && (inactive || noCollision || p["content"] !== undefined)) throw new Error(`piece ${i} is clutter: it has no active, collision or content of its own`);
+  if (clutter && !evenlyScaled(m as number[])) throw new Error(`piece ${i} is clutter: its scale is not one factor on every axis`);
   const id = authoredId(p["id"], `piece ${i}`);
   let content: ContentRef | undefined;
   if (p["content"] !== undefined) {
@@ -1477,7 +1558,7 @@ function parsePiece(p: unknown, i: number): Piece {
     content = cloneContent(p["content"] as unknown as ContentRef);
     if (p["asset"] !== contentAssetKey(content)) throw new Error(`piece ${i} asset is not its content's key`);
   }
-  return { asset: p["asset"], m: [...m], ...(locked ? { locked: true as const } : {}), ...(id ? { id } : {}), ...(content ? { content } : {}) };
+  return { asset: p["asset"], m: [...m], ...(locked ? { locked: true as const } : {}), ...(inactive ? { active: false as const } : {}), ...(noCollision ? { collision: false as const } : {}), ...(clutter ? { clutter: true as const } : {}), ...(id ? { id } : {}), ...(content ? { content } : {}) };
 }
 
 function parseRequires(raw: unknown): PackRef[] {
@@ -1771,6 +1852,8 @@ export function parseLayout(text: string): Layout {
     ...(raw["mode"] === undefined ? {} : { mode: parseMode(raw["mode"]) }),
     ...entitiesOfFile(raw),
   };
+  const clutterWhy = clutterTargetRefusal(layout);
+  if (clutterWhy) throw new Error(clutterWhy);
   return layout;
 }
 
@@ -2141,6 +2224,13 @@ export interface CreatorLayoutRecord {
    * reads it as yaw-only pieces.
    */
   poses?: PoseRow[];
+  /**
+   * `Piece.active: false` (PR #6, the Outliner's eye, saved): the indices of the pieces whose node is off at the load, in
+   * piece order, each once; present only when one is. Additive inside v3, as `poses` (an earlier build's strict check
+   * refuses it by name, never reads the props as shown). Refused online, as the layout's (`onlineRecordRefusal`).
+   * The import review's P1: without it Save, Download and a share brought a hidden prop back shown and solid.
+   */
+  inactive?: number[];
   spawns: SpawnRow[];
   /** The rows' stable authored ids. */
   ids: RecordIds;
@@ -2333,7 +2423,7 @@ function movedDataOf(raw: Record<string, MovedMapData>): Record<string, MovedMap
 const V2_FIELDS = ["v", "name", "base", "assets", "pieces", "spawns", "hidden", "npcs", "settings", "camera", "missing", "objectives"];
 const V3_FIELDS = ["schema", "version", "name", "base", "contentBase", "assets", "pieces", "spawns", "ids", "hidden", "npcs", "settings", "camera", "missing",
   "objectives", "requires", "mode", "legacyCarry", "hiddenData", "movedData", "aiSoil", "geometry", "tree", "folders", "order", "zones", "markers", "spawners", "hostages", "extractionZones", "tacPoints", "respawns", "flares", "scenicViews", "turrets", "doors", "gates", "barriers", "switches", "triggers", "objects",
-  "poses", "mapScript"];
+  "poses", "mapScript", "inactive"];
 const CAMERA_FIELDS = ["x", "y", "z", "yaw", "pitch"];
 const ID_FIELDS = ["pieces", "spawns", "npcs", "bomb", "sites"];
 const SITE_FIELDS = ["team", "at", "yaw", "range", "elevation", "locked"];
@@ -2488,6 +2578,7 @@ export function recordOfLayout(l: Layout, name: string): CreatorLayoutRecord {
   const index = new Map<string, number>();
   const packs: PackRef[] = [];
   const poses: PoseRow[] = [];
+  const inactive: number[] = [];
   const pieces: PieceRow[] = l.pieces.map((p, at) => {
     const key = p.content ? `pack ${canonicalJson(p.content)}` : p.asset;
     let i = index.get(key);
@@ -2502,6 +2593,7 @@ export function recordOfLayout(l: Layout, name: string): CreatorLayoutRecord {
     if (pose) poses.push([at, ...pose]);
     const row: PieceRow = [i, tenth(p.m[12]!), tenth(p.m[13]!), tenth(p.m[14]!), yaw];
     if (p.locked === true) row[5] = true;
+    if (p.active === false) inactive.push(at);
     return row;
   });
   const spawns: SpawnRow[] = l.spawns.map((s) => {
@@ -2515,7 +2607,7 @@ export function recordOfLayout(l: Layout, name: string): CreatorLayoutRecord {
     schema: RECORD_SCHEMA, version, name: l.name?.trim() || name, base: baseText(l.base),
     // FCW-10: an authored map's reference beside its `content:<stem>` base; a retail base writes nothing more
     ...(isContentLayoutBase(l.base) ? { contentBase: { ref: { id: l.base.ref.id, version: l.base.ref.version, hash: l.base.ref.hash }, mapId: l.base.mapId } } : {}),
-    assets, pieces, ...(poses.length ? { poses } : {}), spawns, ids,
+    assets, pieces, ...(poses.length ? { poses } : {}), ...(inactive.length ? { inactive } : {}), spawns, ids,
   };
   if (l.hidden?.length) record.hidden = [...l.hidden];
   if (l.hiddenData?.length) record.hiddenData = [...l.hiddenData];
@@ -2632,6 +2724,7 @@ export function layoutOfRecord(r: AnyLayoutRecord): Layout {
   // FX-1: a tilted or scaled piece's pose by its piece's index (a v2 record has none)
   const poseRows: PoseRow[] = isV2(r) ? [] : r.poses ?? [];
   const poses = new Map<number, PoseRow>(poseRows.map((row): [number, PoseRow] => [row[0], row]));
+  const inactive = new Set<number>(isV2(r) ? [] : r.inactive ?? []);
   const layout: Layout & Carry = {
     forge: LAYOUT_VERSION,
     base: baseOf(r.base, isV2(r) ? undefined : r.contentBase),
@@ -2643,6 +2736,7 @@ export function layoutOfRecord(r: AnyLayoutRecord): Layout {
         asset: typeof asset === "string" ? asset : contentAssetKey(asset),
         m: pose ? poseMatrix(x, y, z, yaw, pose) : [n0(c), 0, n0(-s), 0, 0, 1, 0, 0, n0(s), 0, n0(c), 0, x, y, z, 1],
         ...(locked === true ? { locked: true as const } : {}),
+        ...(inactive.has(i) ? { active: false as const } : {}),
         ...ownId(ids?.pieces[i], ID_PREFIX.piece, i),
         ...(typeof asset === "string" ? {} : { content: cloneContent(asset) }),
       };
@@ -3211,6 +3305,20 @@ const isScale = (n: unknown): boolean => typeof n === "number" && Number.isFinit
  * `GIMBAL`: on the hundredth every |pitch| from 89.98 up; at 90 and -90 the canonical words above) has roll 0.
  * Version 3 is unchanged: its only whole degrees in that window are 90 and -90.
  */
+/** PR #6: null when a v3 record's `inactive` is absent or a list of 1..pieces piece indices, in order, each once. */
+function inactiveError(r: Record<string, unknown>): string | null {
+  if (r["inactive"] === undefined) return null;
+  const list = r["inactive"], pieces = r["pieces"] as unknown[];
+  if (!Array.isArray(list) || list.length === 0 || list.length > pieces.length) return "inactive is not a list of the pieces off at the load";
+  let last = -1;
+  for (const [i, v] of list.entries()) {
+    if (!Number.isInteger(v) || (v as number) < 0 || (v as number) >= pieces.length) return `inactive ${i} names no piece`;
+    if ((v as number) <= last) return "inactive is not in piece order, each piece once";
+    last = v as number;
+  }
+  return null;
+}
+
 function posesError(r: Record<string, unknown>, fine = false): string | null {
   if (r["poses"] === undefined) return null;
   const poses = r["poses"], pieces = r["pieces"] as unknown[];
@@ -3264,7 +3372,7 @@ function checkV3(r: Record<string, unknown>, options: CheckRecordOptions): strin
     const whyStrict = strictObjectivesError(r["objectives"]) ?? objectivesError(r["objectives"]);
     if (whyStrict) return whyStrict;
   }
-  const whyIds = posesError(r, fine) ?? idsError(r) ?? requiresError(r) ?? entityListsError(r, true) ?? entityIdsError(r);
+  const whyIds = posesError(r, fine) ?? inactiveError(r) ?? idsError(r) ?? requiresError(r) ?? entityListsError(r, true) ?? entityIdsError(r);
   if (whyIds) return whyIds;
   if (r["mode"] !== undefined) {
     const whyMode = modeShapeError(r["mode"]);
@@ -3428,6 +3536,8 @@ export function onlineRecordRefusal(r: CreatorLayoutRecord): Diagnostic[] {
     ...placedRefusal(RECORD_CODES.onlineHiddenData, "movedData", Object.keys(r.movedData ?? {}).length, "map objects (this layout moves some of the map's)"),
     ...placedRefusal(RECORD_CODES.onlineHiddenData, "aiSoil", Object.keys(r.aiSoil ?? {}).length, "AI cells (this layout paints some of the map's)"),
     ...placedRefusal(RECORD_CODES.onlineHiddenData, "geometry", r.geometry ? 1 : 0, "edited world geometry (kept in this browser)"),
+    // PR #6: a piece's node off at the load, as the layout's check (`onlineCreatorLayoutRefusal`) refuses it
+    ...placedRefusal(RECORD_CODES.onlineHiddenData, "pieces", r.inactive?.length ?? 0, "props all shown (this layout hides some of its own)"),
     ...placedRefusal(RECORD_CODES.onlineSwitches, "switches", r.switches?.length ?? 0, "switches"),
     ...placedRefusal(RECORD_CODES.onlineTriggers, "triggers", r.triggers?.length ?? 0, "damage triggers on props"),
     ...placedRefusal(RECORD_CODES.onlineObjects, "objects", r.objects?.filter((o) => o[0] !== "ambient").length ?? 0, "cranes"),
@@ -3461,7 +3571,7 @@ function placedRefusal(code: string, field: string, count: number, words: string
  * The four world settings (`defaultMaterial`, `reverb`, `fov`, `loading`) stay held.
  */
 export const ONLINE_HELD_SETTINGS_ADAPTATION = Object.freeze(
-  ["defaultMaterial", "reverb", "fov", "loading"] as const,
+  ["defaultMaterial", "reverb", "fov", "loading", "ambience"] as const,
 );
 export type HeldSetting = (typeof ONLINE_HELD_SETTINGS_ADAPTATION)[number];
 
@@ -3512,6 +3622,15 @@ export function onlineCreatorLayoutRefusal(l: Layout | ContentLayout): Diagnosti
     ...placedRefusal(RECORD_CODES.onlineHiddenData, "movedData", Object.keys(l.movedData ?? {}).length, "map objects (this layout moves some of the map's)"),
     ...placedRefusal(RECORD_CODES.onlineHiddenData, "aiSoil", Object.keys(l.aiSoil ?? {}).length, "AI cells (this layout paints some of the map's)"),
     ...placedRefusal(RECORD_CODES.onlineHiddenData, "geometry", l.geometry ? 1 : 0, "edited world geometry (kept in this browser)"),
+    // A piece's node off at the load (`Piece.active`, 2026-11-24): the record's piece row has no place for it, so the room
+    // would open it on.
+    ...placedRefusal(RECORD_CODES.onlineHiddenData, "pieces", l.pieces.filter((p) => p.active === false).length, "props all shown (this layout hides some of its own)"),
+    // A piece's collision off (`Piece.collision`, 2026-12-01): the record's piece row has no place for it either, so the
+    // room would collide with it.
+    ...placedRefusal(RECORD_CODES.onlineHiddenData, "pieces", l.pieces.filter((p) => p.collision === false).length, "props all solid (this layout turns some collision off)"),
+    // A piece placed as clutter (`Piece.clutter`, 2026-12-01): the record's piece row has no place for it either, so the
+    // room would place it as a node.
+    ...placedRefusal(RECORD_CODES.onlineHiddenData, "pieces", l.pieces.filter((p) => p.clutter).length, "props all nodes (this layout places some as clutter)"),
     ...placedRefusal(RECORD_CODES.onlineSwitches, "switches", l.switches?.length ?? 0, "switches"),
     ...placedRefusal(RECORD_CODES.onlineTriggers, "triggers", l.triggers?.length ?? 0, "damage triggers on props"),
     // An ambient effect plays online (the owner, 2026-11-10: "make it ... such that they will load in online games"): the

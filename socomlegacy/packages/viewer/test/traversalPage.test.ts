@@ -488,3 +488,98 @@ describe.skipIf(!DEV_DISC)(`the wake on the dev disc's ripples (MP12)${DEV_DISC 
     expect(Math.max(...spray)).toBeGreaterThan(-75);
   });
 });
+
+describe('W13 G3 -- the peek read gates of the controller update (atlas G3-control-zanim; reading, pending review)', () => {
+  // G3-4: r0001 FUN_00594cf0 D:L453435-453456 (r0004 D4:L494372-494400, not re-read here): the d-pad's LEFT (info 7) is
+  // read first and, down, decides alone (its pressure 21 and the 7.8375 ray -> 0xff, else ClearPeek); the RIGHT (info 5)
+  // only when the left is up. Both down is the left peek. Was: the page asked no peek with both down.
+  it('G3-4: both d-pad sides down peek LEFT -- the pad, the keys (Q and E), and the pad and a key together', () => {
+    const { p, lean } = page();
+    p.padLanes(noInput(), { ...noInput(), leanLeft: true, leanRight: true });
+    p.input();
+    expect(lean()).toBe(-1);
+    p.padLanes(noInput(), noInput());
+    p.input();
+    expect(lean()).toBe(0);
+    const target = new EventTarget();
+    p.bindKeys(target, () => true);
+    const key = (type: string, code: string): void => { const e = new Event(type) as Event & { code: string }; e.code = code; target.dispatchEvent(e); };
+    key('keydown', 'KeyQ'); key('keydown', 'KeyE');
+    p.input();
+    expect(lean()).toBe(-1);
+    key('keyup', 'KeyQ');
+    p.input();
+    expect(lean()).toBe(1);
+    p.padLanes(noInput(), { ...noInput(), leanLeft: true });       // E held, the pad's left: the left is read first
+    p.input();
+    expect(lean()).toBe(-1);
+  });
+
+  // G3-3: r0001 FUN_00594cf0 D:L453432-453434 (r0004 D4:L494369-494371, not re-read here): no side is read while the
+  // raw Triangle (info 12, PEEK_TRIANGLE_ACTION_GATE_READING) is down, or while Action's slot 0 is in state 2 (held past
+  // its press frame, bVar3 = D:L453199) -- the request stays 2 and a held peek ends.
+  it('G3-3: no peek while Triangle (the stance button) is down -- the pad, the keyboard C, the touch C -- read again on its release', () => {
+    const { p, lean } = page();
+    const left = { ...noInput(), leanLeft: true };
+    p.padLanes(noInput(), left);
+    p.input();
+    expect(lean()).toBe(-1);
+    const tri = { ...left, stance: true };
+    p.padLanes(left, tri);
+    p.input();
+    expect(lean()).toBe(0);                                          // Triangle's press frame: no side read
+    p.padLanes(tri, tri);
+    p.input();
+    expect(lean()).toBe(0);                                          // held: none
+    p.padLanes(tri, left);
+    p.input();
+    expect(lean()).toBe(-1);                                         // its release: the side read again
+    let down = true;
+    (p as unknown as { stanceDown: () => boolean }).stanceDown = () => down;   // the keyboard's C / the touch C (WalkMode)
+    p.input();
+    expect(lean()).toBe(0);
+    down = false;
+    p.input();
+    expect(lean()).toBe(-1);
+  });
+
+  it('G3-3: no peek while Action is HELD (state 2) -- read on its press frame (state 1) and its release (state 3); the pad and the X key', () => {
+    const { p, lean } = page();
+    const left = { ...noInput(), leanLeft: true };
+    const act = { ...left, action: true };
+    p.padLanes(noInput(), left); p.input();
+    expect(lean()).toBe(-1);
+    p.padLanes(left, act); p.input();
+    expect(lean()).toBe(-1);                                         // the press frame (state 1): read
+    p.padLanes(act, act); p.input();
+    expect(lean()).toBe(0);                                          // held (state 2): none
+    p.padLanes(act, act); p.input();
+    expect(lean()).toBe(0);
+    p.padLanes(act, left); p.input();
+    expect(lean()).toBe(-1);                                         // the release (state 3): read
+    const target = new EventTarget();
+    p.bindKeys(target, () => true);
+    const key = (type: string, code: string): void => { const e = new Event(type) as Event & { code: string }; e.code = code; target.dispatchEvent(e); };
+    key('keydown', 'KeyX'); p.input();
+    expect(lean()).toBe(-1);
+    p.input();
+    expect(lean()).toBe(0);
+    key('keyup', 'KeyX'); p.input();
+    expect(lean()).toBe(-1);
+  });
+
+  it('G3-3 on the mover: a held peek ends while Triangle is down and peeks again only after its release', () => {
+    const { p, walker, moves } = page();
+    walker.place(0, 0, 50); walker.state.yaw = 0; walker.tick(STILL);
+    const left = { ...noInput(), leanLeft: true }, tri = { ...left, stance: true };
+    p.padLanes(noInput(), left); p.input();
+    for (let i = 0; i < 10; i++) walker.tick(STILL);
+    expect(moves()?.peeking()).toBe(-1);
+    p.padLanes(left, tri); p.input();
+    for (let i = 0; i < 10; i++) { walker.tick(STILL); p.padLanes(tri, tri); p.input(); }
+    expect(moves()?.peeking()).toBe(0);
+    p.padLanes(tri, left); p.input();
+    walker.tick(STILL);
+    expect(moves()?.peeking()).toBe(-1);
+  });
+});

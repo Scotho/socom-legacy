@@ -96,3 +96,27 @@ describe("the launcher ships no sound pack (CX.R19's second word)", () => {
   });
 });
 
+
+/**
+ * PSR-6 (R4P.R11; product track, a browser adaptation): the profanity filter's word list is LDNOOBW's `en` (CC BY 4.0),
+ * vendored and trimmed in `socomlegacy/packages/viewer/src/profanityWords.ts`. It is not a package dependency, so the
+ * dependency census above does not see it: its row is pinned here -- the licence, the holder, the file, that it ships
+ * with the changes said -- and the licence's text is beside the others in `LICENSES/`, which the public export carries.
+ */
+describe('THIRD_PARTY_NOTICES.md credits the profanity filter\'s word list (PSR-6)', () => {
+  it('one row in "The web port": the list, its file, CC-BY-4.0, Shutterstock, shipped with entries removed; LICENSES/CC-BY-4.0.txt there', () => {
+    const web = notices.slice(notices.indexOf('## The web port'), notices.indexOf('## References this project was modelled on'));
+    const rows = web.split(/\r?\n/).filter((l) => l.startsWith('| List of Dirty, Naughty, Obscene, and Otherwise Bad Words'));
+    expect(rows).toHaveLength(1);
+    const cells = rows[0]!.split('|').slice(1, -1).map((c) => c.trim());
+    expect(cells).toHaveLength(6);
+    expect(cells[1]).toBe('`socomlegacy/packages/viewer/src/profanityWords.ts`');
+    expect(cells[3]).toBe('CC-BY-4.0');
+    expect(cells[4]).toMatch(/Shutterstock, Inc\./);
+    expect(cells[5]).toMatch(/^yes .*entries removed by SOCOM Legacy/);
+    expect(existsSync(resolve(REDOTCOM, 'packages', 'viewer', 'src', 'profanityWords.ts'))).toBe(true);
+    const licence = resolve(WORKSPACE, 'LICENSES', 'CC-BY-4.0.txt');
+    expect(existsSync(licence)).toBe(true);
+    expect(readFileSync(licence, 'utf8')).toMatch(/Attribution 4\.0 International/);
+  });
+});

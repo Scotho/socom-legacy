@@ -101,7 +101,7 @@ describe('LCM-12: every name on the match page is a link to /player/<name>', () 
     const links = [...host.querySelectorAll<HTMLAnchorElement>('a[href^="/player/"]')];
     const hrefs = new Set(links.map((a) => a.getAttribute('href')));
     expect(hrefs).toEqual(new Set(['/player/Ghost%20Line', '/player/Harrow%3Cb%3E%26%22']));
-    for (const where of ['.project-stat-table', '.project-award', '.project-round', '.project-feed']) expect(host.querySelector(`${where} a[href^="/player/"]`), where).not.toBeNull();
+    for (const where of ['.sp-board', '.sp-award', '.sp-round', '.sp-feed']) expect(host.querySelector(`${where} a[href^="/player/"]`), where).not.toBeNull();
     expect(links.some((a) => a.textContent === 'Rogue Bot')).toBe(false);
     expect(host.textContent).toContain('Rogue Bot');
     expect(host.querySelector('a[href^="/player/"] b')).toBeNull();

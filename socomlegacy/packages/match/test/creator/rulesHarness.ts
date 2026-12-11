@@ -12,6 +12,7 @@ import {
 import { Room, type Conn, type RoomOptions, type RoundOverReport } from '../../src/room';
 import type { RoomRecorder } from '../../src/replay/recorder';
 import { LoopbackMatch } from '../../../viewer/src/net/loopback';
+import { originalSeating } from '../helpers/originalSeating';
 
 export type V3 = [number, number, number];
 
@@ -84,7 +85,8 @@ const tok = (tab: number): string => `tab${tab}`.padEnd(22, '_');
 export type ScriptStep = { at: number; id: number; do: 'face' | 'fire'; target: number } | { at: number; id: number; do: 'move'; to: V3 };
 
 /**
- * A room on the flat floor with a seat for each of `at` (1 T, 2 S, 3 S, 4 T: the join rule), each placed at `at[i]` once
+ * A room on the flat floor with a seat for each of `at` (1 T, 2 S, 3 S, 4 T: the original's join rule, forced --
+ * `originalSeating`, as the port's own ties to the Terrorists under JOIN_TIE_SIDE_ADAPTATION), each placed at `at[i]` once
  * the room has seated it and again at each round's start, and the driver of one scripted input record: every seat sends a
  * command at rest each tick (its look as the record last set it), a `fire` step sends a round down the cone's centre at
  * its target's chest. `loopback`: the page's own room (`viewer/src/net/loopback.ts` `LoopbackMatch`, solo, stepped by
@@ -99,9 +101,12 @@ export function rulesRoom(at: readonly V3[], opts: Partial<RoomOptions> = {}, ho
   const room = how.loopback
     ? new LoopbackMatch(flatMap(), null, { auto: false, kits: flatKits(), soloSide: (id) => (id === 1 || id === 4 ? 'terrorist' : 'seal'), ...full }).room
     : new Room(flatMap(), null, full, null, flatKits());
+  // The original's join rule, forced (`originalSeating`): JOIN_TIE_SIDE_ADAPTATION's T,S,T,S would move seats 3 and 4.
+  const sides = originalSeating(at.length);
   const clients = at.map((_, i) => {
     const c = new Client();
-    room.hello(i + 1, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${i + 1}`, map: 'MP99', session: tok(i + 1) }, `10.0.0.${i + 1}`);
+    room.hello(i + 1, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${i + 1}`, map: 'MP99', session: tok(i + 1) }, `10.0.0.${i + 1}`,
+      how.loopback ? {} : { side: sides[i] });
     return c;
   });
   const look = new Map<number, { yaw: number; pitch: number }>();

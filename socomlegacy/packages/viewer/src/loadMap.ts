@@ -11,7 +11,7 @@ import {
   archivePositionForm, centreOf, centroidsOf, interpretChainPartsAs, mergeMeshes, walkChain, type LineStrip, type MeshData, type PositionForm,
 } from '@s2u/mesh';
 import {
-  buildGrid, collisionLines, DEFAULT_GRID_PARAMS, IDENTITY, loadModelLibrary, parseCameraParams, parseLodObject, visualBand, parseClutter,
+  buildGrid, collisionLines, DEFAULT_GRID_PARAMS, IDENTITY, loadModelLibrary, lodIsLast, parseCameraParams, parseLodObject, visualBand, parseClutter,
   DEFAULT_ENV_TEXTURE, parseGlobalLighting, parseGridParams, parseMaterialPalette, parseSceneGraph, parseWorldRoot, placeClutter, type EnvMaterial, type LodBand,
   placeInstances, placementCells, resolveChunk, toColumnMajor, transformPoint,
   type CameraParams, type CollisionLines, type GlobalLighting, type Grid, type GridParams, type ModelLibrary,
@@ -19,7 +19,7 @@ import {
 } from '@s2u/scene';
 import { BULLET_MARK, parseAiMaps, VALVE_OF_ITEM, placeSpawnSlots, spawnsFor, type AiMaps, type EscorteeStart, type GameType, type SpawnSlot, type Spawns } from '@s2u/scene';
 import type { TextureFlags } from './materialSpec';
-import { applyR0004MapPatch, hullModels, mapCollision, r0004DropsClutter, type CollisionOwner, type WorldPoly } from '@s2u/scene';
+import { applyR0004MapPatch, clutterPrototype, hullModels, mapCollision, r0004DropsClutter, type ClutterPrototype, type CollisionOwner, type WorldPoly } from '@s2u/scene';
 import { groundGrid, packGround, type GroundData } from './mover';
 import { placementKey } from './forge/layout';
 import { openingStand, type Stand } from './stand';
@@ -28,7 +28,7 @@ import { loadCharacterAssets, type LoadedCharacters } from './characters/assets'
 import { ARMORY_TYPES_PER_SIDE, ITEM, WEAPON_MEMBERS, weaponLibrary, type WeaponPoint } from '@s2u/scene';
 import { equipmentKind } from './equipment';
 import { BAKED_LOADOUT, kitGameType, kitTurretDefs, loadKitSource, simKitsFromBytes, slotModel, type SimKits } from './loadout';
-import { chunkKey, flattenScene, matchTurretDef, placeTurrets, turretSceneModels, turretScopeHidden, type TurretDef } from '@s2u/scene';
+import { chunkKey, flattenScene, matchTurretDef, placeTurrets, turretScopeHidden, type TurretDef } from '@s2u/scene';
 import { readEffectBitmap, readReticle, type ReticleBitmaps } from './hudBitmaps';
 import { readHud, type HudBitmaps } from './hudAssets';
 import { grenadeTransferables, loadGrenadeAssets, type GrenadeAssets } from './grenadeAssets';
@@ -147,6 +147,16 @@ export type LoadedMesh = MeshData & {
    * apart as a prop (`place`). Absent: drawn at every range.
    */
   lod?: LodBand;
+  /**
+   * R610 (research 459; the controller's R610 / R612): a held weapon part's node origin in the weapon's frame, where its
+   * band's range is measured (`LOD_BAND_ANCHOR_READING`); set only on a weapon part that carries `lod`.
+   */
+  lodAt?: readonly [number, number, number];
+  /**
+   * R610 / R612: whether this part's band is the LAST at its node (`lodIsLast` among the node's banded visuals), so kept
+   * past its far edge (H92, `LOD_LAST_KEPT_RULING`) -- the jackhammer's far copy, never its near copy.
+   */
+  lodLast?: boolean;
   /**
    * PF-30: the visual's centroid (`DETAIL_CENTROID_READING`) in this mesh's frame -- the world's for a world chunk,
    * the model's for a prop's part -- before any merge; a merged draw carries it per vertex (`MeshData.centroids`).
@@ -307,6 +317,13 @@ export interface LoadedMap {
    */
   ground?: GroundData;
   /**
+   * The Forge's clutter (`Piece.clutter`, 2026-12-01): each prop model the map places, walked as a `CLUTTER.ZAR` record's
+   * model is (`@s2u/scene` `clutterPrototype`, over the hull's own models, `hullModels`), so a piece of it placed as
+   * clutter collides as the engine's clutter does (`clutterInstanceCollision`). Only the models that own polygons: one
+   * absent has no collision as clutter. Absent whole when the graph would not parse.
+   */
+  clutterPrototypes?: Record<string, ClutterPrototype>;
+  /**
    * Where the fly camera opens (W1.4b, `./stand`): spawn A's (x, z), `EYE` over the ground probe's floor there,
    * or over A's recorded y where the probe finds none. Absent when the map has no measured spawns.
    */
@@ -360,6 +377,16 @@ export interface LoadedMap {
    * zAnim's initial state -- the same reading the room's `SimMap.meta` holds. Absent when the scene graph did not read.
    */
   meta?: MapMeta;
+  /**
+   * LIBRARY-MODEL-JOIN (the re-review's L1; research 436 s4; reading, pending review): the paths inside a library model
+   * zAnim switches off at the start (bit 31) -- the joined graph's references no own-graph path is (`meta` holds only the
+   * own graph's, its instance ids PF.R15). The original sets each such node's OWN active flag (`FUN_0026b5e0`
+   * D:L115740-115750, the node's `SetActive(0)` through its class table) and draws a node only while it and every ancestor
+   * are active, so an ancestor switched on (MP52's, MP53's and MP82's `chopper1`) or put back on by the round's reset
+   * (M83's `broken_bell430`, M71's `tank1`) leaves it hidden: the view holds these off (`./world` `setNodeActive`). No
+   * run-time switch reaches one (LATER 1805). Six maps: M71 9, M72 4, M83 3, MP52 / MP53 / MP82 2 each. Absent: none.
+   */
+  libraryOff?: string[];
   /**
    * PF-40 (research 210 s4, 192 s1): the map's game type off `READERC.ZAR/missionlist.rdr` (`./loadout` `kitGameType`,
    * the arsenal's READERC read), for the offline room's rules (`./net/loopback` `LoadedForMatch.gameType`) as the server
@@ -491,6 +518,11 @@ export interface LoadMapOptions {
    * tag is added.
    */
   worldNodes?: boolean;
+  /**
+   * The Forge's clutter walks (a browser adaptation, FG.R2; PR #6, the Forge's owner, OT.R112): fill
+   * `LoadedMap.clutterPrototypes`. Only the Forge's own loads ask (`./forge/forgeWorker`); without it nothing is computed.
+   */
+  clutterPrototypes?: boolean;
 }
 
 export async function loadMap(source: AssetSource, path: string, onStage?: OnStage, options?: LoadMapOptions): Promise<LoadedMap> {
@@ -518,9 +550,9 @@ export async function loadMap(source: AssetSource, path: string, onStage?: OnSta
   // The engine's grid, cells only: what each placement is filed under for the engine order (W1.2).
   const grid = worldGrid(bytes, toc, stem, notes);
   // Web sprint 4: the arsenal's source (ZWEAPON.ZAR, READERC.ZAR) once; MAP-10b: its turret definitions join the turrets'
-  // drawn parts to the scene (`turretParts`).
+  // drawn parts to the scene (`libraryParts`).
   const kitSource = await loadKitSource(source);
-  const placement = place(library, bytes, toc, stem, notes, buildGrid(grid, [], [], []), kitTurretDefs(kitSource), lodTable);
+  const placement = place(library, bytes, toc, stem, notes, buildGrid(grid, [], [], []), kitTurretDefs(kitSource), lodTable, options?.clutterPrototypes === true);
   /** The world's meshes, each with its place in the scene walk, so a blended surface keeps its own draw. */
   const parts: LoadedMesh[] = [];
   let chunk = 0;
@@ -531,10 +563,11 @@ export async function loadMap(source: AssetSource, path: string, onStage?: OnSta
   // so a strip of n points is n-1 segments, flattened here into world-space segment lists, one per
   // (texture, fog) -- a strip is textured, and the texture is what a line draw is keyed on.
   const segments = new Segments();
-  // Chain Reaction: a worldmodel piece under the hook, or under epan_N / hcont_N, is not merged into the static
+  // Chain Reaction: a worldmodel piece under the hook, or under a crane's switch mesh, is not merged into the static
   // draw. Those vertices are already in world space once `placeMesh` runs, and `moveNode` cannot then carry them.
   // Kept as a one-placement prop, model space plus the node's matrix, the hook's translation and the swingplate's
-  // local X reach them (`CRANE_PANEL_WITH_HOOK_READING`). Every other map has no cranes, so this list stays empty.
+  // local X reach them, and the mesh swap reaches the switch (`craneRides`). `epan_N` and the rest of `hcont_N` stay
+  // at their disc rest (`CRANE_CONTROL_AT_REST_READING`). Every other map has no cranes, so this list stays empty.
   const riding: { p: PlacedModel; decoded: ReturnType<typeof chunksOf> }[] = [];
   const ridesCrane = (p: PlacedModel): boolean => (placement.cranes ?? []).some((c) => craneRides(c, p.path));
   // Level pieces (`worldPieces`): only when this load asked. Null is the draw this loop has always built. The hull,
@@ -561,7 +594,7 @@ export async function loadMap(source: AssetSource, path: string, onStage?: OnSta
     }
     const decoded = chunksOf(p);
     const rides = ridesCrane(p);
-    // A world-model node under the hook or a panel that asked for chunks and got none is not drawn. The instance
+    // A world-model node under the hook (or a crane's go_on_switch / go_off_now) that asked for chunks and got none is not drawn. The instance
     // path notes the same (`cranes: ${path} decodes to no mesh`). Nothing is invented in its place.
     if (rides && decoded.meshes.length === 0 && p.chunks.length > 0 && p.nodeIndex >= 0) notes.add(`cranes: ${p.path} decodes to no mesh`);
     if (decoded.meshes.length > 0 && rides) {
@@ -627,11 +660,11 @@ export async function loadMap(source: AssetSource, path: string, onStage?: OnSta
   // (LATER 120: its own group, the span's walk as any other's).
   const stripsOnly: { key: string; walk: number }[] = [];
   for (const { group, decoded } of instanceShades(placement.props, chunksOf, orderOf)) {
-    // Chain Reaction: instance children under the hook, epan_N or hcont_N (go_on_switch among them) would share one
-    // InstancedMesh. That draw files the paths on nodePaths, and one bounds can hide every copy. Each riding
-    // placement is its own mesh, so the hook's translation and the lever's mesh swap reach it
-    // (CRANE_PANEL_WITH_HOOK_READING). The parts still share this group's decoded arrays; `transferables` lists each
-    // buffer once. A map with no cranes keeps the group as one draw.
+    // Chain Reaction: instance children under the hook, or a crane's go_on_switch / go_off_now, would share one
+    // InstancedMesh. That draw files the paths on nodePaths, and one bounds can hide every copy. Each such
+    // placement is its own mesh, so the hook's translation and the lever's mesh swap reach it (`craneRides`; the
+    // controls themselves stay at rest, CRANE_CONTROL_AT_REST_READING). The parts still share this group's decoded
+    // arrays; `transferables` lists each buffer once. A map with no cranes keeps the group as one draw.
     for (const members of splitCranePlacements(group, placement.cranes ?? [])) {
       const first = members[0]!;
       // Lower-cased here for the same reason the world's names are: `map.textures` is keyed that way, and
@@ -701,7 +734,7 @@ export async function loadMap(source: AssetSource, path: string, onStage?: OnSta
   // MAP-10a: the turrets off the same kit source's READERC and arsenal, the graph `place` parsed reused.
   const turrets = mapTurrets(bytes, stem, kitSource, (line) => notes.add(line), placement.models);
   // W2.4, M3: the held weapons, decoded here with the map so their textures come out of the same asset-library chain.
-  const weapons = heldWeapons(bytes, toc, notes, arsenal);
+  const weapons = heldWeapons(bytes, toc, notes, arsenal, lodTable);
   // The frag grenade (`./grenadeAssets`): its model's textures are decoded with the held weapon's below.
   const grenade = loadGrenadeAssets(bytes, toc, stem, textureKey, (line) => notes.add(line), arsenal ? equipmentModels(arsenal) : []);
 
@@ -831,6 +864,7 @@ export async function loadMap(source: AssetSource, path: string, onStage?: OnSta
     ...(types ? { types } : {}),
     ...(characters ? { characters: { catalogue: characters.catalogue, bodies: characters.bodies, diagnostics: [...characterNotes] } } : {}),
     ground: placement.ground,
+    ...(placement.clutterPrototypes ? { clutterPrototypes: placement.clutterPrototypes } : {}),
     doors: placement.doors ?? [],
     gates: placement.gates ?? [],
     cranes: placement.cranes ?? [],
@@ -850,6 +884,7 @@ export async function loadMap(source: AssetSource, path: string, onStage?: OnSta
     hud: hud.bitmaps,
     actions: actions.actions,
     ...(placement.meta ? { meta: placement.meta } : {}),
+    ...(placement.libraryOff ? { libraryOff: placement.libraryOff } : {}),
     ...(instanceRoots.length ? { instanceRoots } : {}),
     ...(worldSwaps ? { worldSwaps } : {}),
     ...(options?.listWorldPieces && piecePlan ? { worldPieceList: piecePlan.list } : {}),
@@ -988,7 +1023,7 @@ function equipmentModels(arsenal: SimKits): string[] {
  * A model the library lacks (a `placeholder`, `NULL`) is left out, and said only when a kit of the map holds it. A library that will not read costs one diagnostic and the weapons, never the load; a chunk that
  * will not decode costs its own line and nothing else.
  */
-function heldWeapons(bytes: Uint8Array, toc: ZdbEntry[], notes: Notes, arsenal: SimKits | undefined): Record<string, HeldWeapon> | undefined {
+function heldWeapons(bytes: Uint8Array, toc: ZdbEntry[], notes: Notes, arsenal: SimKits | undefined, lodTable: readonly LodBand[] = []): Record<string, HeldWeapon> | undefined {
   let library: ReturnType<typeof weaponLibrary>;
   try {
     library = weaponLibrary(Zar.parse(zdbMember(bytes, toc, WEAPON_MEMBERS.geo)), Zar.parse(zdbMember(bytes, toc, WEAPON_MEMBERS.mdl)));
@@ -1019,10 +1054,21 @@ function heldWeapons(bytes: Uint8Array, toc: ZdbEntry[], notes: Notes, arsenal: 
     try {
       const decoded = library.decode(name, 'high');
       for (const d of decoded.diagnostics) notes.add(`weapon ${decoded.name}: ${d}`);
-      const parts: LoadedMesh[] = decoded.parts.flatMap((part) => part.meshes.map((mesh) => ({
-        ...mesh, textureName: mesh.textureName === null ? null : textureKey(mesh.textureName),
-        order: 0, orderEnd: 0, alternate: false, scroll: null, node: part.node,
-      })));
+      // R610 (research 459): each visual's LOD band resolved against the map's table (`visualBand`), anchored at its node's
+      // origin, and the node's last band marked (`lodIsLast`, R612: the far copy only) -- the world's own rule.
+      const parts: LoadedMesh[] = decoded.parts.flatMap((part) => {
+        const bands = part.meshes.map((mesh) => visualBand(lodTable, mesh.band));
+        const distinct = [...new Set(bands.filter((b): b is LodBand => b !== null))];
+        return part.meshes.map((mesh, k) => {
+          const lod = bands[k];
+          const { band: _band, ...data } = mesh;
+          return {
+            ...data, textureName: data.textureName === null ? null : textureKey(data.textureName),
+            order: 0, orderEnd: 0, alternate: false, scroll: null, node: part.node,
+            ...(lod ? { lod, lodAt: [part.origin[0], part.origin[1], part.origin[2]] as const, lodLast: lodIsLast(lod, distinct.filter((b) => b !== lod)) } : {}),
+          };
+        });
+      });
       out[model] = { name: decoded.name, parts, points: decoded.points };
     } catch (e) {
       notes.add(`weapon ${model}: ${say(e)}`);
@@ -1327,7 +1373,7 @@ function lightRig(bytes: Uint8Array, toc: ZdbEntry[], stem: string, notes: Notes
  *
  * `CLIB_MDL.ZED` is deliberately absent, its models being the `MESH_` form the scene graph never names.
  * Each archive comes with the position form its chains are drawn in (`archivePositionForm`, research 79 §2): the
- * turret libraries' parts (`turretParts`) are `'scale'`, the world and the props `'bias'`.
+ * turret libraries' parts (`libraryParts`) are `'scale'`, the world and the props `'bias'`.
  */
 function mdlArchives(bytes: Uint8Array, toc: ZdbEntry[], stem: string, notes: Notes): { zar: Zar; form: PositionForm; lib: string }[] {
   // The same asset-library chain the textures come from: 15 of the 22 maps name prop models that live
@@ -1423,7 +1469,7 @@ interface Placement {
   switchPath: (p: PlacedModel) => string | null;
   /** LATER 782: the deepest scrolled path the placement lies under (`MapMeta.motion.scrolled`), or null (`scrollPath`). */
   scrollPath: (p: PlacedModel) => string | null;
-  /** LATER 951: the deepest translated path the placement lies under (`MapMeta.motion.translated`), or null (`movePath`). */
+  /** LATER 951 / STEP 1b: the deepest translated or spun path the placement lies under (`MapMeta.motion.translated` / `spun`), or null (`movePath`). */
   movePath: (p: PlacedModel) => string | null;
   /** The texture scroll of a placement's node (`TextureScroll_Object`), or null. */
   scroll: (p: PlacedModel) => [number, number] | null;
@@ -1438,6 +1484,8 @@ interface Placement {
   collision: CollisionLines;
   /** The same hull as polygons, with its nodes and the grid, for the walk (`LoadedMap.ground`). */
   ground?: GroundData;
+  /** Each placed prop model's clutter walk (`LoadedMap.clutterPrototypes`). */
+  clutterPrototypes?: Record<string, ClutterPrototype>;
   /** DOORS: the map's doors (`./doors`), their owners marked in `ground`. */
   doors?: DoorSpec[];
   /** MAP-07: the map's lever gates (`./gates`), their owners marked in `ground`. */
@@ -1446,6 +1494,8 @@ interface Placement {
   cranes?: CraneSpec[];
   /** MAP-01: the map's typed metadata (`./mapMeta`), read off the same graph. */
   meta?: MapMeta;
+  /** The re-review's L1: `LoadedMap.libraryOff`. */
+  libraryOff?: string[];
   /** The parsed graph itself (MAP-10a: `mapTurrets` reads the turrets off it, no second parse). */
   models?: SceneNode[];
 }
@@ -1466,12 +1516,14 @@ const noCollision = (): CollisionLines => ({ positions: new Float32Array(0), col
 const ALTERNATE_STATE = /^(vis_)?whats_left$|^parts$|^(beer|radio)_parts$|^nolight$|_off$|_pulse$/i;
 
 function place(library: ModelLibrary, bytes: Uint8Array, toc: ZdbEntry[], stem: string, notes: Notes, grid: Grid,
-  turretDefs: readonly TurretDef[] | null = null, lodTable: readonly LodBand[] = []): Placement {
+  turretDefs: readonly TurretDef[] | null = null, lodTable: readonly LodBand[] = [], forgeClutter = false): Placement {
   try {
     const geo = Zar.parse(zdbMember(bytes, toc, `${stem}_GEO.ZED`));
     const models = parseSceneGraph(geo);
     applyR0004MapPatch(models, stem);   // R4B-09 (research 383): r0004's per-map collision, as the room's `simMapFromBytes` does
-    const turrets = turretParts(bytes, toc, stem, models, turretDefs, notes);
+    // LIBRARY-MODEL-JOIN (LATER 1238): the map's graph with its asset libraries joined, once, for the draw and the hull alike.
+    const joined = joinedModels(bytes, toc, stem, models, notes);
+    const turrets = libraryParts(library, models, joined, turretDefs, notes, stem);
     // LATER 166 (`@s2u/scene` `turretScopeHidden`; `FUN_003a9a80` D:L300804-300828): a plain turret hides its
     // `thermal_scope` node, a THERMAL one its `scope` -- MP10's own-graph RMG too (`placeInstances` places it).
     const placed = [...placeInstances(models, WORLD_MODEL), ...turrets.parts].filter((p) => !turretScopeHidden(turrets.placed, p.path));
@@ -1494,15 +1546,26 @@ function place(library: ModelLibrary, bytes: Uint8Array, toc: ZdbEntry[], stem: 
     const clutterPlaced = new Set(clutter(models, bytes, toc, notes, stem));
     const hiddenByName = (path: string): boolean => path.split(/[/=]/).some((segment) => ALTERNATE_STATE.test(segment));
     // MAP-01: the metadata, and where the name rule above parts from zAnim's initial state (a diagnostic).
-    const meta = readMapMeta(bytes, toc, stem, models);
-    const disagree = alternateDisagreement([...placed, ...clutterPlaced].map((p) => p.path), hiddenByName, meta.initial);
+    // LIBRARY-MODEL-JOIN (the review fold's J1; research 436 s4) and LATER 1805: the meta is read over the own graph with
+    // the JOINED graph's library parts appended (`readMapMeta`'s `joined`; their instance ids past `meta.libraryFrom`,
+    // PF.R15 as the owner ruled, protocol 20), as the original's references resolve over the world its libraries' models
+    // are copied into (`FUN_00317d90`) -- so a part off at the start inside a library model is not drawn (M83's wreck's
+    // `fuse_back`, M71's lamps' `bulboff`, the tanks' `destroyed`), and the world's state switches it at run time and
+    // restores it at the reset. The own graph's paths, ids and destructibles are exactly as before on all 34 maps
+    // (`libraryModelJoin.test.ts`, `librarySwitchRuntime.test.ts`).
+    const meta = readMapMeta(bytes, toc, stem, models, undefined, joined === models ? undefined : joined);
+    const opening = meta.initial;
+    const disagree = alternateDisagreement([...placed, ...clutterPlaced].map((p) => p.path), hiddenByName, opening);
     if (disagree) notes.add(disagree);
     // MAP-02: zAnim's initial state draws what the map's references name -- a placement under a path they make inactive
     // (bit 31) is hidden -- and the name rule only what they do not: a segment the rule matches hides the placement
     // unless the path up to that segment is itself a reference's (the lamps' `nolight` and `light_off` are no
     // reference's on the fixtures, research 209 s6).
-    const off = meta.initial.filter((e) => e.deactivate).map((e) => e.path);
-    const named = new Set(meta.initial.map((e) => e.path));
+    const off = opening.filter((e) => e.deactivate).map((e) => e.path);
+    const named = new Set(opening.map((e) => e.path));
+    // The re-review's L1: the library parts off at the start, for the view to hold off (`LoadedMap.libraryOff`).
+    const libraryFrom = meta.libraryFrom ?? meta.instances.length;
+    const libraryOff = off.filter((path) => (meta.instanceByPath.get(path) ?? -1) >= libraryFrom);
     const hiddenByRule = (path: string): boolean => {
       for (const m of path.matchAll(/[^/=]+/g)) {
         if (ALTERNATE_STATE.test(m[0]) && !named.has(path.slice(0, m.index + m[0].length))) return true;
@@ -1525,7 +1588,8 @@ function place(library: ModelLibrary, bytes: Uint8Array, toc: ZdbEntry[], stem: 
     /** LATER 951: the deepest translated path over a placement (`LoadedMesh.movePath`). */
     const movePath = (p: PlacedModel): string | null => {
       let best: string | null = null;
-      for (const e of meta.motion?.translated ?? []) if (under(p.path, e) && (best === null || e.length > best.length)) best = e;
+      // STEP 1b (LATER 1954): a spun node's world chunks kept apart too, so the spin's `moveNode` turns them on screen.
+      for (const e of [...(meta.motion?.translated ?? []), ...(meta.motion?.spun ?? [])]) if (under(p.path, e) && (best === null || e.length > best.length)) best = e;
       return best;
     };
     for (const p of [...placed, ...clutterPlaced]) {
@@ -1549,9 +1613,13 @@ function place(library: ModelLibrary, bytes: Uint8Array, toc: ZdbEntry[], stem: 
       const node = p.path.split('/').pop()?.split('=')[0] ?? '';
       return scrolls.get(node) ?? null;
     };
-    const { collision, ground, doors, gates, cranes } = hull(models, bytes, toc, stem, notes);
+    const { collision, ground, doors, gates, cranes } = hull(models, joined, bytes, toc, stem, notes);
+    // The Forge's clutter walks (`LoadMapOptions.clutterPrototypes`): after the hull, outside its `try`, guarded alone.
+    const clutterPrototypes = forgeClutter ? clutterWalks(joined, [...placed, ...clutterPlaced].map((p) => p.modelName), notes) : undefined;
     return {
       world, props: [...groups.values()], origin: [0, 0, 0], collision, ground, doors, gates, cranes, meta, models,
+      ...(clutterPrototypes ? { clutterPrototypes } : {}),
+      ...(libraryOff.length ? { libraryOff } : {}),
       rank: (p) => ranks.get(p) ?? 0,
       alternate,
       switchPath,
@@ -1580,38 +1648,77 @@ function place(library: ModelLibrary, bytes: Uint8Array, toc: ZdbEntry[], stem: 
 }
 
 /**
- * MAP-10b (research 215 s3, route (a)): the manual turrets' drawn parts. A placed turret's root holds an instance
- * (`RMG_turret`) whose prototype lives in an embedded GEO library (`TURR_GEO`, `TLMG_GEO`, `TLRM_GEO`), never in the
- * map's own graph, so `placeInstances` over the map's models draws nothing under it. This joins the libraries'
- * prototypes as `@s2u/scene` `readTurrets` does (`turretSceneModels`) and keeps only the placements beneath a placed
- * turret's root -- the base, the gun's meshes, the belt, the scope -- at the very paths `TurretPlacement.parts` names, so
- * `WorldView.moveNode(parts.gun, gunDelta(...))` turns the drawn gun (`./turretPage`). Their chunks are the asset
- * libraries' (`TURR_MDL`, already in `mdlArchives`' chain), under their own fallback naming, and decoded in those
- * libraries' `'scale'` form (`archivePositionForm`, research 79 §2). Nothing else the join would reach is drawn
- * (Crossroads' sky prototype among them). No definitions, no candidate, or a library that will not read: none, a note.
+ * LIBRARY-MODEL-JOIN (LATER 1238, research 436 s4; reading, pending review): the map's own graph with every asset library's
+ * models joined by name (`hullModels`, `LIBRARY_REGISTRY_READING`), the set the hull is built from. The original resolves
+ * an instance's model through the registered libraries (`FUN_00310da0` D:L212317-212372 -> `FUN_0031fd10` D:L221084-221088
+ * -> `FUN_00320f10(0x45c3c0, name)` D:L221752-221773: the last hit cached at +0xc, else each library asked in registration
+ * order by `FUN_00312120` D:L213014-213036, first hit wins) and copies it whole (`FUN_00317d90`), drawn and collided alike.
+ * A library that will not read: its note, the rest joined. Nothing joined (a fault): the map's own graph.
  */
-function turretParts(bytes: Uint8Array, toc: ZdbEntry[], stem: string, models: SceneNode[], defs: readonly TurretDef[] | null,
-  notes: Notes): { parts: PlacedModel[]; placed: TurretPlacement[] } {
-  const none = { parts: [], placed: [] };
-  if (!defs?.length) return none;
-  const named = (n: string | null): boolean => n !== null && matchTurretDef(defs, n) !== null;
+function joinedModels(bytes: Uint8Array, toc: ZdbEntry[], stem: string, models: SceneNode[], notes: Notes): SceneNode[] {
   try {
-    if (!flattenScene(models, WORLD_MODEL).some((f) => named(f.node.name) || named(f.node.modelName))) return none;
-    const joined = turretSceneModels(bytes, toc, stem, models, (line) => notes.add(line));
-    const placed = placeTurrets(joined, defs, null), roots = placed.map((t) => t.root);
-    // The libraries' buffers name their chunks with the fallback naming (`N000_000`: each model exported alone, no
-    // instance context -- `TURR_MDL.ZED`'s keys on Crossroads), so a part takes that key whatever the map's count.
+    return hullModels(bytes, toc, stem, models, (line) => notes.add(line));
+  } catch (e) {
+    notes.add(`library join: ${say(e)}`);
+    return models;
+  }
+}
+
+/**
+ * LIBRARY-MODEL-JOIN, held out of the draw (placeholder; the owner's word, 2026-11-29, verbatim: "actually i should say, the
+ * m62 helicopter blades don't look right. mp11 looks great"). M62's AH-6 (`ah6`, library `AH6_MDL`) is NOT drawn: its
+ * `mainrotor` and `mainrotor/mr_blur`, its `tailrotor` and `tailrotor/tr_blur` are all drawn on and still at once. Was
+ * expected to be switched by commands 25 (opacity) / 26; read 2026-11-29 (LATER 1238 ROTOR-BLADES-BLUR, research 237 s8;
+ * reading, pending review): no script on M62 names either blur node, no command 25 or 26 switches a blade against its blur
+ * on the six helicopter maps' rotor nodes (M62's own drug plane has the switch -- `set_drugplane` bit 31, `drugplane_engines`
+ * commands 17 and 25 -- built like the AH-6's: the pattern is on the map, not given to the AH-6), and the original's opening draws the AH-6's blades and blur on at once, still (command 21 turns them once it
+ * takes off) -- so no switching rule lifts this; why the port's look is wrong is `ROTOR_BLUR_DRAW_PLACEHOLDER` (research
+ * 436 s6, note only). This is the port's draw before the join (`turretParts` placed turrets' parts only: nothing of the
+ * AH-6); the HULL is the join's, unchanged (`hull` takes `joined`, not this). MP10's and MP11's Pave Hawk (`PAVE_MDL`)
+ * draws its still and spinning rotors together, as the original does, and stays IN, by the owner's eye ("mp11 looks
+ * great"). Settled by a capture of M62's AH-6 beside a port render of it, then M62 and MP11 re-shot side by side.
+ */
+export const LIBRARY_JOIN_HELD_OUT_PLACEHOLDER: readonly { map: string; model: string }[] = [{ map: 'M62', model: 'ah6' }];
+
+/**
+ * LIBRARY-MODEL-JOIN (LATER 1238; was MAP-10b's turret-only join, research 215 s3): the drawn placements of every instance
+ * whose model is an asset library's, never the map's own graph's -- Crossroads' sky (`ZM72 : mp72_sky`), MP53's
+ * (`SP53 : sky`, its mist with it), MP52's seven smashed cars (`BM52`), the turrets' parts (`TURR_GEO`, `TLMG_GEO`, ...),
+ * the pavehawks (`PAVE`, off at the start by zAnim as before: `place`'s `alternate`). They come from `joined`, the hull's
+ * own set, so what collides is what is drawn (`FUN_00317d90`). A placed turret's parts stand at the very paths
+ * `TurretPlacement.parts` names, so `WorldView.moveNode(parts.gun, gunDelta(...))` turns the drawn gun (`./turretPage`).
+ * The libraries' chunks are their own MDLs' (already in `mdlArchives`' chain), decoded in each library's own form
+ * (`archivePositionForm`, research 79 §2: the turrets' `'scale'`), under the naming each library's buffer holds.
+ * `placed` (the turrets) is read only when a node of the map's own tree names a definition, as before.
+ */
+function libraryParts(library: ModelLibrary, models: SceneNode[], joined: SceneNode[], defs: readonly TurretDef[] | null,
+  notes: Notes, stem: string): { parts: PlacedModel[]; placed: TurretPlacement[] } {
+  const none = { parts: [], placed: [] };
+  if (joined === models) return none;
+  try {
+    const own = flattenScene(models, WORLD_MODEL);
+    const named = (n: string | null): boolean => defs !== null && n !== null && matchTurretDef(defs, n) !== null;
+    const placed = defs?.length && own.some((f) => named(f.node.name) || named(f.node.modelName)) ? placeTurrets(joined, defs, null) : [];
+    // A library's buffer names a model's chunks one of two ways: the fallback naming (`N000_000`: the model exported
+    // alone, no instance context -- `TURR_MDL.ZED`'s turrets on Crossroads) or with its instance context
+    // (`N000_I000_V00`: `ZM72_MDL.ZED`'s `mp72_sky`, `PAVE_MDL.ZED`'s pavehawk). A part takes the key its model's buffer
+    // holds: the join's own key when the buffer has it, else the fallback key.
     // W0 (research 237 §0): a prototype the map's own graph realises (MP10's `RMG_turret`, the join keeps the map's
     // copy) is placed by `place`'s own `placeInstances(models)` with its own chunks; placed again here it would ask
     // the map's buffer for the libraries' keys (14 'no such chain' notes on MP10), so only the libraries' models remain.
-    const own = new Set(flattenScene(models, WORLD_MODEL).map((f) => f.modelName));
+    const ownModels = new Set(own.map((f) => f.modelName));
     return {
       placed,
-      parts: roots.length ? placeInstances(joined, WORLD_MODEL).filter((p) => !own.has(p.modelName) && roots.some((r) => under(p.path, r)))
-        .map((p) => ({ ...p, instanceIndex: null, chunks: p.chunks.map((_, v) => chunkKey(p.nodeIndex, null, v)) })) : [],
+      parts: placeInstances(joined, WORLD_MODEL).filter((p) => !ownModels.has(p.modelName)
+          && !LIBRARY_JOIN_HELD_OUT_PLACEHOLDER.some((h) => h.map === stem && h.model === p.modelName))
+        .map((p) => {
+          const entry = library.get(p.modelName);
+          if (entry !== undefined && p.chunks.every((c) => resolveChunk(entry, c) !== null)) return p;
+          return { ...p, instanceIndex: null, chunks: p.chunks.map((_, v) => chunkKey(p.nodeIndex, null, v)) };
+        }),
     };
   } catch (e) {
-    notes.add(`turret parts: ${say(e)}`);
+    notes.add(`library parts: ${say(e)}`);
     return none;
   }
 }
@@ -1667,13 +1774,33 @@ function textureScroll(bytes: Uint8Array, toc: ZdbEntry[], stem: string, notes: 
  * the chunks, so a hull that does not sit on the floor is a placement bug, not a collision one -- which
  * is most of why the overlay is worth having.
  */
-function hull(models: SceneNode[], bytes: Uint8Array, toc: ZdbEntry[], stem: string, notes: Notes): { collision: CollisionLines; ground?: GroundData; doors?: DoorSpec[]; gates?: GateSpec[]; cranes?: CraneSpec[] } {
+/**
+ * PR #6 (the Forge's owner, OT.R112; a browser adaptation, FG.R2): each placed model's clutter walk over the hull's own
+ * models (`@s2u/scene` `clutterPrototype`), those that own polygons kept, the world's root no prop. Its own guard: a
+ * failure is a note and no walks, never the hull's.
+ */
+function clutterWalks(joined: SceneNode[], names: readonly string[], notes: Notes): Record<string, ClutterPrototype> | undefined {
+  const out: Record<string, ClutterPrototype> = {};
+  try {
+    for (const name of new Set(names)) {
+      if (name === WORLD_MODEL) continue;
+      const proto = clutterPrototype(joined, name);
+      if (proto && proto.owners.some((o) => o.polys.length > 0)) out[name] = proto;
+    }
+  } catch (e) {
+    notes.add(`clutter walks: ${say(e)}`);
+    return undefined;
+  }
+  return out;
+}
+
+function hull(models: SceneNode[], joined: SceneNode[], bytes: Uint8Array, toc: ZdbEntry[], stem: string, notes: Notes): { collision: CollisionLines; ground?: GroundData; doors?: DoorSpec[]; gates?: GateSpec[]; cranes?: CraneSpec[] } {
   let polys, owners;
   try {
     // CLT-2 (research 422; CLT.R2): the worldmodel's hull, then CLUTTER.ZAR's instances' appended -- `mapCollision`,
     // the room's own (`./simMap`), so the two hulls stay one.
     // LATER 1003: with the archive's libraries joined (`hullModels`), as the room's (`./simMap`).
-    const hulls = mapCollision(hullModels(bytes, toc, stem, models, (line) => notes.add(line)), stem, () => parseClutter(Zar.parse(zdbMember(bytes, toc, 'CLUTTER.ZAR'))), WORLD_MODEL);
+    const hulls = mapCollision(joined, stem, () => parseClutter(Zar.parse(zdbMember(bytes, toc, 'CLUTTER.ZAR'))), WORLD_MODEL);
     polys = hulls.polys;
     owners = hulls.owners;
     for (const line of hulls.notes) notes.add(line);

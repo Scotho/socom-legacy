@@ -80,6 +80,7 @@ export function walkingHud(hud: PrototypeHud, map: WalkingMap, ownId: () => numb
         yaw: snapshot.yaw, stance: snapshot.stance, position: [snapshot.feet[0], snapshot.feet[2]] });
     },
     report() { const state = hud.state(); return { visible: state.visible, ready, clockKnown, name: state.model.name, health: state.model.health,
+      scoreboard: state.model.scoreboard === true, scoreboardDrawn: state.rects.scoreboard !== undefined,
       rounds: state.model.rounds, capacity: state.model.capacity, timer: state.model.timer, yaw: state.model.yaw }; },
   };
 }

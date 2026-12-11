@@ -190,7 +190,7 @@ describe.skipIf(!MP6_ZDB)(`LANE-KILL B-06: the throw aim against the captures of
     g.select('M67');
     now = stance;                                                // the stance changed after the select
     g.pull();
-    for (let i = 0; i < (o.hold ?? 43); i++) g.update(1 / 60);   // about LATER 247's 0.895
+    for (let i = 0; i < (o.hold ?? 43); i++) g.update(1 / 60);   // about LATER 247's 0.895 (0.872 since LATER 1302's dead frames; still a full throw)
     g.release();
     for (let i = 0; i < 120; i++) g.update(1 / 60);
     return { started: starts.length > 0, last: g.stats().lastThrow, refusal: g.diag().lastRefusal?.reason ?? null };

@@ -44,10 +44,10 @@ const redoButton = (): HTMLButtonElement => document.querySelector<HTMLButtonEle
 
 /** Saves > Save as, the prompt answered with `name`. */
 async function saveAs(name: string): Promise<void> {
-  pressSaves(document);                                         // EDITOR-MAP T4: File > Saves...
+  pressSaves(document);                                         // EDITOR-MAP T4: File > Open... (PR #6: the card that was Saves)
   await vi.waitFor(() => expect(saveAsButton()).toBeDefined(), { timeout: 3000 });
   saveAsButton()!.click();
-  await vi.waitFor(() => expect(prompt()?.querySelector('h2')?.textContent).toBe('Save this layout'), { timeout: 3000 });
+  await vi.waitFor(() => expect(prompt()?.querySelector('h2')?.textContent).toBe('Save as'), { timeout: 3000 });   // PR #6: his Save as prompt's heading (the Open card's onSaveAs)
   const form = prompt()!;
   form.querySelector<HTMLInputElement>('input')!.value = name;
   form.dispatchEvent(new Event('submit', { cancelable: true }));

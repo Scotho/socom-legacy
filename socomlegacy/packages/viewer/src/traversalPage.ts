@@ -3,6 +3,7 @@ import type { MotionClip } from '@s2u/scene';
 import type { ActionPrompt, ClimbPrompt as HudClimbPrompt } from './hud';
 import type { Input } from './gamepad';
 import type { MotionEntry } from './motionTable';
+import type { AnimSet } from './locomotion';
 import { rippleAnimation, Traversal, TRAVERSAL_CLIP, type ClimbPrompt, type Ripple, type TraversalEvent, type TraversalKind } from './traversal';
 import type { EffectPlace } from './effects';
 import { groundPolygons, type WalkMode } from './walk';
@@ -147,7 +148,13 @@ export class TraversalPage {
   private moves: Traversal | null = null;
   private clips: { clips: MotionClip[]; table: ReadonlyMap<string, MotionEntry> | null } | null = null;
   private readonly held = new Set<string>();
-  private padLean: -1 | 0 | 1 = 0;
+  /** The pad's d-pad sides held (`leanLeft` / `leanRight`), read LEFT first in `input` (G3-4, `peekSide`). */
+  private padLeft = false;
+  private padRight = false;
+  /** The pad's raw Triangle down (`Input.stance`, whatever the stance lane makes of it; G3-3). */
+  private padTriangle = false;
+  /** Whether the action button was down at the last `input` (G3-3: Action's state 2 is down at two reads running). */
+  private actionWasDown = false;
   /** The action button held, on the keyboard (X) and on the pad (Cross). */
   private keyHeld = false;
   private padHeld = false;
@@ -196,11 +203,22 @@ export class TraversalPage {
     walk.useTraversal((walker, ground) => {
       const t = new Traversal(walker.grid, groundPolygons(ground));
       if (this.clips) t.setClips(this.clips.clips, this.clips.table);
+      if (this.anims) t.setAnimSet(this.anims);                  // GUARD-ANIM-SET: a new walker's moves on the body's set
       t.on((e) => this.emit(e));
       this.moves = t;
       return t;
     });
   }
+
+  /**
+   * GUARD-ANIM-SET (LATER 1024): the page's own body's anim set, its side's (`./locomotion` `animSetOf`): its dive drawn on
+   * it, now and on every walker made after (a respawn's, a new map's).
+   */
+  setAnimSet(set: AnimSet): void {
+    this.anims = set;
+    this.moves?.setAnimSet(set);
+  }
+  private anims: AnimSet | null = null;
 
   /** The play clips as the worker sent them (`PlayData`): the traversal's roots come from them. */
   setClips(data: { clips: MotionClip[]; table: [string, MotionEntry][] | null } | null): void {
@@ -235,8 +253,16 @@ export class TraversalPage {
       if (respawn && !before.action && after.action) this.pressRespawn();
       else if (!respawn && before.action && !after.action) this.action();
     }
-    this.padLean = after.leanLeft === after.leanRight ? 0 : after.leanLeft ? -1 : 1;
+    this.padLeft = after.leanLeft;
+    this.padRight = after.leanRight;
+    this.padTriangle = after.stance;
   }
+
+  /**
+   * G3-3 (`PEEK_TRIANGLE_ACTION_GATE_READING`): the stance button down on the keyboard's C (or Ctrl) or the touch C, the
+   * pad's Triangle's stand-ins (`WalkMode.stanceButtonDown`); a test sets it.
+   */
+  stanceDown: () => boolean = () => (this.walk as { stanceButtonDown?: () => boolean }).stanceButtonDown?.() ?? false;
 
   /** Whether the keys may act now (false while a menu over the game holds the input: the ARMORY). */
   keysOpen: () => boolean = () => true;
@@ -309,12 +335,25 @@ export class TraversalPage {
     this.traversal()?.holdAction(held);
   }
 
-  /** One frame, before the walk's: the peek from the keys, the pad and the hook. */
+  /**
+   * One frame, before the walk's: the peek from the keys, the pad and the hook, through the controller update's read
+   * (`FUN_00594cf0` D:L453431-453457; r0004 `FUN_0059a6e0` D4:L494368-494400, not re-read here; atlas G3-control-zanim,
+   * reading, pending review). G3-3 (`PEEK_TRIANGLE_ACTION_GATE_READING`): no side is read while the stance button
+   * (Triangle) is down or the action button is held past its press frame (state 2) -- the request stays 2, a held peek
+   * ends, and the side is read again on the button's release. G3-4: the left (the pad's d-pad left or Q) is read first
+   * and decides alone; the right (d-pad right or E) only while no left is down -- both down is the left peek. The keys
+   * and the pad are one d-pad (a browser adaptation: Q / E stand in for its sides); the hook's lean only when neither is
+   * down. The dead's gate is the walk's (`WalkMode.lean`, D:L453432's `+0x174 != 8`).
+   */
   input(): void {
     this.pushHold();
-    const q = this.held.has('KeyQ'), e = this.held.has('KeyE');
-    const keys: -1 | 0 | 1 = q === e ? 0 : q ? -1 : 1;
-    this.walk.lean(keys !== 0 ? keys : this.padLean !== 0 ? this.padLean : this.hookLean);
+    const actionDown = this.keyHeld || this.padHeld;
+    const actionHeld = actionDown && this.actionWasDown;          // Action's slot 0 in state 2 (D:L453199, bVar3)
+    this.actionWasDown = actionDown;
+    const left = this.held.has('KeyQ') || this.padLeft, right = this.held.has('KeyE') || this.padRight;
+    const dpad: -1 | 0 | 1 = left ? -1 : right ? 1 : 0;
+    const side = dpad !== 0 ? dpad : this.hookLean;
+    this.walk.lean(this.padTriangle || this.stanceDown() || actionHeld ? 0 : side);
   }
 
   /**

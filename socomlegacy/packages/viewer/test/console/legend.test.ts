@@ -31,14 +31,15 @@ describe('the prompts per context', () => {
     ctl.press('l1');
     ctl.press('l1');
     ctl.doAct('replays');
-    expect(said(prompts(ctl.S, ctl.A))).toEqual([['cross', 'Refresh'], ['circle', 'Back'], ['square', 'Refresh']]);
+    // LUI-1: Square refreshed as Cross does, so the bar names it once; Triangle opens the account here (the handler's).
+    expect(said(prompts(ctl.S, ctl.A))).toEqual([['cross', 'Refresh'], ['circle', 'Back'], ['triangle', 'Account']]);
   });
 
   it('home signed out on a Sign in item: no second Sign in on Triangle', () => {
     const { ctl } = boot();
     ctl.flipState(1);
     ctl.press('right');
-    ctl.press('down'); ctl.press('down');                              // LR-37 (7): Sign In is Online's third
+    ctl.press('down'); ctl.press('down'); ctl.press('down');           // LR-37 (7); LATER 2047: Sign In is Online's fourth
     expect(said(prompts(ctl.S, ctl.A))).toEqual([['cross', 'Select'], ['L1 R1', 'Menu']]);
   });
 
@@ -46,7 +47,7 @@ describe('the prompts per context', () => {
     const { ctl } = boot();
     ctl.press('right');
     ctl.press('cross');
-    expect(said(prompts(ctl.S, ctl.A))).toEqual([['cross', 'Pick room'], ['circle', 'Back'], ['square', 'Refresh'], ['L2 R2', 'Filter'], ['dpad-h', 'Show']]);   // LR2 review F1: Left / Right, ALL / CLASSIC / CUSTOM
+    expect(said(prompts(ctl.S, ctl.A))).toEqual([['cross', 'Pick room'], ['circle', 'Back'], ['square', 'Refresh'], ['triangle', 'Search and filter'], ['dpad-h', 'Show']]);   // LR2 review F1: Left / Right, ALL / CLASSIC / CUSTOM; LUI-9: the filter under Triangle
     ctl.press('cross');
     expect(prompts(ctl.S, ctl.A)[0]!.label).toBe('Clear target');
     ctl.press('up');
@@ -58,12 +59,12 @@ describe('the prompts per context', () => {
   it('options: Change on the D-pad, back, reset, category; an action row confirms with its verb; the tabs open', () => {
     const { ctl } = boot();
     ctl.doAct('opt:display');
-    expect(said(prompts(ctl.S, ctl.A))).toEqual([['dpad-h', 'Change'], ['circle', 'Back'], ['square', 'Reset to default'], ['L1 R1', 'Category']]);
+    expect(said(prompts(ctl.S, ctl.A))).toEqual([['dpad-h', 'Change'], ['circle', 'Back'], ['square', 'Reset to default'], ['L1 R1', 'Category'], ['triangle', 'Account']]);   // LUI-1: Triangle
     ctl.doAct('opt:controller');
     ctl.S.opt.row = 3;
-    expect(said(prompts(ctl.S, ctl.A))).toEqual([['cross', 'Remap'], ['circle', 'Back'], ['L1 R1', 'Category']]);
+    expect(said(prompts(ctl.S, ctl.A))).toEqual([['cross', 'Remap'], ['circle', 'Back'], ['L1 R1', 'Category'], ['triangle', 'Account']]);
     ctl.press('circle');
-    expect(said(prompts(ctl.S, ctl.A))).toEqual([['cross', 'Open'], ['circle', 'Back']]);
+    expect(said(prompts(ctl.S, ctl.A))).toEqual([['cross', 'Open'], ['circle', 'Back'], ['L1 R1', 'Category'], ['triangle', 'Account']]);   // LUI-1: the tabs take L1 R1 too
   });
 
   // The batch review's F3 (review-lr-batch-13-21.md): the legend's Square read `values.length > 1` where the grammar's

@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {EXPERIMENTAL_DEFAULTS} from '../src/experimentalGraphics';
-import {MATCH_EXPERIMENTAL_OFF} from '../src/picture';
+import {MATCH_EXPERIMENTAL_OFF,matchExperimentalOf} from '../src/picture';
 import {readFileSync} from 'node:fs';
 
 /**
@@ -13,9 +13,11 @@ describe('the match\'s picture settings (ML-6)',()=>{
     expect(MATCH_EXPERIMENTAL_OFF).toEqual({...EXPERIMENTAL_DEFAULTS,enabled:false});
     expect(EXPERIMENTAL_DEFAULTS.hdPack).toBe(false);
   });
-  it('the match hands its renderer the off settings under either picture, never a picture\'s HD settings',()=>{
+  // LATER 1899 (a browser adaptation): the launcher's Saturation -- the off settings themselves at its 1.00 default.
+  it('the match hands its renderer the off settings under either picture (Saturation at 1.00), never a picture\'s HD settings',()=>{
     const src=readFileSync(new URL('../src/matchMount.ts',import.meta.url),'utf8');
-    expect(src).toMatch(/renderer\?\.setExperimental\?\.\(MATCH_EXPERIMENTAL_OFF\);/);
+    expect(matchExperimentalOf(1)).toBe(MATCH_EXPERIMENTAL_OFF);
+    expect(src).toMatch(/renderer\?\.setExperimental\?\.\(matchExperimentalOf\(readSaturation\(\)\)\);/);
     expect(src).not.toMatch(/pictureExperimentalSettings/);
   });
 });

@@ -159,12 +159,13 @@ to 90 or 270 (x) and 0 or 180 (y), a coin each — so a shake starts centred.
 
   (BLAST-T, 2026-10-31, reading, pending review: each test is strict `<` on the squared distance, D:L418102, D:L418105,
   D:L418108, and the three floats read 10000, 40000, 360000 in `socom2_game.elf`'s data at 0x64fc88/90/98 -- so a
-  point at exactly 100 takes preset 1, at 200 preset 0, at 600 none; `viewer/test/bombBlastShakeChain.test.ts`.)
+  point at exactly 100 takes preset 1, at 200 preset 0, at 600 none; `viewer/test/bombBlastShakeChain.test.ts`.
+  *reading (reviewed at r0004, W5 B9 2026-11-28): r0004 `FUN_00556050` keeps the three strict `<` tests on the squared distance against 10000 / 40000 / 360000 (served-image words 0x64e408 / 410 / 418, branches at 0x5561d0 / 0x5561f8 / 0x556220).*)
 
   (R4P-220, 2026-11-24, **reading, pending review**; the reader's account is
   `docs/atlas/readings/r4p-phase2-reads-216-220-227.md`, "R4P-220": **r0004 adds the local body's alive bit** (actor
   `+0xe1` bit 0x10) to this test in its body tick `FUN_00556050` (D4:L456790-456802); r0001's `FUN_00550ef0` has none
-  (D:L418097-418109, before its dead return at D:L418112). So in r0004 a blast by a dead player's body shakes nothing.
+  (D:L418097-418109, before its dead return at D:L418112). So in r0004 a blast by a dead player's body shakes nothing. *reading (reviewed at r0004, W5 B9 2026-11-28): the bit's words are 0x556170-0x556174 (D4:L456790-456791); it is "alive": the CEntity ctor sets it (D4:L153120) and `CEntity::OnDeath` clears it (D4:L152745). STILL OPEN: a blast that kills the local player.*
   The port takes r0004's: `viewer/src/matchThrow.ts` `blastShakeFor(distance, alive)`, `alive` the page's own body as
   the match server has it (`WalkMode.isDead`), on both doors -- a grenade's `explode` and a script round's blast point;
   `viewer/test/deadCameraShake.test.ts`. A spectator has no human body of its own, so neither build shakes its camera
@@ -199,6 +200,7 @@ to 90 or 270 (x) and 0 or 180 (y), a coin each — so a shake starts centred.
   (205-229, class 0xcd, `FUN_003d1a60` D:L324331-324352) passes neither class test, so a mounted round starts none: the
   PKM's and the LMG's blocks are data r0001's round path never reads (`FUN_002994e0`'s only weapon caller is
   D:L479261).
+  **Reading (reviewed at r0004, W5 B8 2026-11-28):** r0004's `CZKit::Fire` `FUN_005cc9d0` starts the same per-round ScreenShake (D4:L521320-521335; parser D4:L348146-348190). The disc gives a block to the M60E3, the M63A, the PKM TURRET (205) and the LMG TURRET only; the .PKM primary (93) has none, so "PKM" above means the turret. r0004 adds the firing body's alive bit (`+0xe1` bit 0x10, D4:L521322), which the port names.
 - Also through the same two offsets in the scoped modes: the sniper sway (`FUN_005bd100`, `SniperDist*` in the
   weapon's stance) — the weapon workstream's.
 

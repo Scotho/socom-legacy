@@ -21,8 +21,8 @@ export type Row =
   | { kind: 'header'; label: string }
   | ({ kind: 'toggle'; id: string; on: boolean } & Labelled)
   | ({ kind: 'slider'; id: string; value: number; min: number; max: number; step?: number; unit?: string } & Labelled)
-  | ({ kind: 'select'; id: string; value: string } & Labelled)
-  | ({ kind: 'action'; id: string; tone?: ActionTone } & Labelled)
+  | ({ kind: 'select'; id: string; value: string; swatch?: string } & Labelled)     // CROSSHAIR-COLOUR: the chosen colour's chip beside its word
+  | ({ kind: 'action'; id: string; tone?: ActionTone; swatch?: string } & Labelled)  // CROSSHAIR-COLOUR: the typed colour's chip before the arrow
   | ({ kind: 'link'; id: string; icon?: IconName } & Labelled)
   | { kind: 'info'; label: string; value: string; tone?: InfoTone; hint?: string; ring?: Ring }   // LR-11: a line under the label (Replays' status)
   | ({ kind: 'list'; id: string; value?: string } & Labelled)
@@ -76,6 +76,9 @@ const text = (r: Labelled): string => `<span class="cx-r__text"><span class="cx-
 /** A swatch is a token colour as hex: anything else is refused, so no markup or style rides in on it. */
 const colour = (c: string): string => { if (!/^#[0-9a-f]{3,8}$/i.test(c)) throw new Error(`not a swatch colour: ${c}`); return c; };
 
+/** CROSSHAIR-COLOUR: one colour as a row's chip (the pick row's swatch drawing, a single one); none without a colour. */
+const chip = (c: string | undefined): string => (c ? `<span class="cx-r__swatches" aria-hidden="true"><span class="cx-r__swatch" style="background: ${colour(c)}"></span></span>` : '');
+
 /** One row's markup. */
 export function rowHtml(r: Row, o: RowOpts): string {
   const muted = o.muted && r.kind !== 'action';
@@ -94,9 +97,9 @@ export function rowHtml(r: Row, o: RowOpts): string {
       return `<div${pre} class="${cls()}" role="slider" tabindex="0" aria-label="${esc(r.label)}" aria-valuemin="${r.min}" aria-valuemax="${r.max}" aria-valuenow="${r.value}" aria-valuetext="${esc(shown)}" ${hooks(r.id)}>${text(r)}<span class="cx-r__ctl"><span class="cx-r__track" style="--cx-r-pct: ${pct(share)}" aria-hidden="true"><span class="cx-r__fill"></span><span class="cx-r__thumb"></span></span><span class="cx-r__value">${esc(shown)}</span></span></div>`;
     }
     case 'select':
-      return `<button${pre} type="button" class="${cls()}" aria-label="${esc(`${r.label}: ${r.value}`)}" ${hooks(r.id)}>${text(r)}<span class="cx-r__ctl"><span class="cx-r__step" data-d="-1" aria-hidden="true">‹</span><span class="cx-r__choice">${esc(r.value)}</span><span class="cx-r__step" data-d="1" aria-hidden="true">›</span></span></button>`;
+      return `<button${pre} type="button" class="${cls()}" aria-label="${esc(`${r.label}: ${r.value}`)}" ${hooks(r.id)}>${text(r)}${chip(r.swatch)}<span class="cx-r__ctl"><span class="cx-r__step" data-d="-1" aria-hidden="true">‹</span><span class="cx-r__choice">${esc(r.value)}</span><span class="cx-r__step" data-d="1" aria-hidden="true">›</span></span></button>`;
     case 'action':
-      return `<button${pre} type="button" class="${cls(r.tone ? ` is-${r.tone}` : '')}"${r.tone === 'muted' ? ' aria-disabled="true"' : ''} ${hooks(r.id)}>${ic}${text(r)}<span class="cx-r__arrow" aria-hidden="true">→</span></button>`;
+      return `<button${pre} type="button" class="${cls(r.tone ? ` is-${r.tone}` : '')}"${r.tone === 'muted' ? ' aria-disabled="true"' : ''} ${hooks(r.id)}>${ic}${text(r)}${chip(r.swatch)}<span class="cx-r__arrow" aria-hidden="true">→</span></button>`;
     case 'link':
       return `<button${pre} type="button" class="${cls()}" ${hooks(r.id)}>${r.icon ? `<span class="cx-r__icon">${ico(r.icon)}</span>` : ''}${text(r)}<span class="cx-r__arrow" aria-hidden="true">›</span></button>`;
     case 'info':

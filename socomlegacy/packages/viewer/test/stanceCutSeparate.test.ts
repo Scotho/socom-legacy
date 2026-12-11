@@ -524,7 +524,7 @@ describe('SEP-POP: the command carries the mode (the room\'s mover resolves it a
   });
 
   it('the bit came with protocol 12 (B1: a per-tick binary field bumps the version, PF.R33) and stays in 13 (PLANT-AIM bumped it for the JSON alone) and 14 (ER-2: the raise in bit 7 of the same byte) and 15 (PROTO-15: the rules of the mover, the frames of 14) and 16 (WIRE-16: the view\'s three bytes after the same byte) and 17 (WM-DATA-17: the body\'s hand byte, the command unchanged)', () => {
-    expect(PROTOCOL_VERSION).toBe(19);   // LATER 1141 (the round's `at`, research 441)
+    expect(PROTOCOL_VERSION).toBe(21);   // 21 GUARD-ANIM-SET's (PR #1033: traversal code 25, a Terrorist posed on the Guard set; no frame change); 20 LATER 1805's (library instance ids appended; no frame change); LATER 1141 (the round's `at`, research 441)
   });
 
   it('N1: a SEPARATE command\'s pop code (3) is ignored -- SEPARATE has no pop (STM.R2a); COMBINED\'s still pops', () => {

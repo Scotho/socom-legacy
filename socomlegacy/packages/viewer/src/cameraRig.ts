@@ -1,5 +1,5 @@
 import {
-  ALL_LAYERS, GAME_FRAME_DT, isCameraSurface, segmentHit, segmentHits, surfaceWord, SURFACE_SIDE, SURFACE_SKIP, type Grid, type WorldPoly,
+  ALL_LAYERS, GAME_FRAME_DT, isCameraSurface, regionMask, segmentHit, segmentHits, surfaceWord, SURFACE_SIDE, SURFACE_SKIP, type Grid, type WorldPoly,
 } from '@s2u/scene';
 import { isCameraClassSurface, type Stance } from './mover';
 
@@ -242,6 +242,19 @@ export const TYPE_ONE_CLEAR = 2.75;
  */
 export const isPeekCameraSurface = (p: WorldPoly): boolean => (surfaceWord(p) & (SURFACE_SIDE | SURFACE_SKIP)) === SURFACE_SIDE;
 
+/**
+ * LATER 1005 (reading, pending review; research 382 s10): the four side records' mask from the camera's can-see region
+ * `CCamera+0x2a4`. `ClipCameraChord` (`FUN_0029d470`) sets each record `SetMask(rec, GetCameraCanSeeRegion(cam+0xb4))`
+ * (r0004 D4:L151392-151428; r0001 `FUN_0029bf70` D:L143507-143543): `FUN_00291ea0` returns `+0x2a4 | 1`
+ * (D4:L144863-144867) and `SetMask` (`FUN_002f9650` D4:L200995-201004) ors it with 1 again (`regionMask`). A placed
+ * camera's `+0x2a4` is all-ones (`FUN_0054b850` / `FUN_0054b9a0`, `CAMERA_PLACE_REGION_READING`): every layer until a
+ * floor's word is read (the construction's 0, `FUN_00295010` D4:L146627, is taken as never reaching play: that rests on
+ * the placing's write answering its unread predicate, D4:L452683).
+ */
+export function canSeeMask(region: number): number {
+  return regionMask((region | 1) >>> 0);
+}
+
 /** What `FUN_0029bf70` keeps between frames: `DAT_003de268` (the distance) and `cam+0x4c` (the hold). */
 export interface PassState { dist: number; hold: number }
 
@@ -264,16 +277,23 @@ export const newPassState = (): PassState => ({ dist: 10000, hold: 0 });
  * none is told apart here. Was two-sided: a standing SEAL under MP72's gray tent valance, met from inside, had the boom
  * pulled 26.80 -> 0.75 in one tick and held 1.5 s. The drawn camera's own casts (`./playerCamera` `draw`, H309) stay
  * two-sided: an adaptation, not this pass.
+ *
+ * Layers (LATER 1005; reading, pending review; research 382 s10): the four side records' mask is `sideLayers`, the
+ * camera's can-see region (`canSeeMask`, `FUN_0029d470` D4:L151392-151428); the main probe takes every layer. The
+ * default, every layer, is the room's reproduction (`./net/shotCone`, which carries no camera region: note-only
+ * `SHOT_EYE_LAYERS_READING`).
  */
 export function cameraPass(grid: Grid | null, target: Vec3, eye: Vec3, state: PassState, dt: number = PASS_TICK,
-  accept: (p: WorldPoly) => boolean = isCameraClassSurface): Vec3 {
-  const cast = (a: Vec3, b: Vec3) => (grid ? segmentHits(grid, a, b, accept, ALL_LAYERS, true) : []);   // LATER 1057: front entries only
-  const hit = (a: Vec3, b: Vec3): Vec3 | null => cast(a, b)[0]?.point ?? null;
+  accept: (p: WorldPoly) => boolean = isCameraClassSurface, sideLayers: number = ALL_LAYERS): Vec3 {
+  // LATER 1005: the main probe keeps every layer -- its r0004 call, `FUN_0033b6b0` (`CWorld::GetIntersects`, D4:L151270;
+  // body D4:L241170-241190), sets no mask and never reaches `TestMask`; the four side records take `sideLayers`.
+  const cast = (a: Vec3, b: Vec3, layers: number = ALL_LAYERS) => (grid ? segmentHits(grid, a, b, accept, layers, true) : []);   // LATER 1057: front entries only
+  const hit = (a: Vec3, b: Vec3): Vec3 | null => cast(a, b, sideLayers)[0]?.point ?? null;
   const toTarget = sub(target, eye);
   const dir = unit(toTarget);
   const reach = length(toTarget) + CAM_MARGIN;
   // FUN_0029cd20: the main probe's pick, and DAT_00416038 -- any hit at all, kept or passed over.
-  const hits = cast(target, sub(target, scale(dir, reach)));
+  const hits = cast(target, sub(target, scale(dir, reach)));         // every layer (LATER 1005, above)
   const any = hits.length > 0;
   const main = hits.find((h) => h.poly.cameratype !== 1 || length(sub(h.point, target)) > TYPE_ONE_CLEAR)?.point ?? null;
   if (state.hold > 0) state.hold -= dt;

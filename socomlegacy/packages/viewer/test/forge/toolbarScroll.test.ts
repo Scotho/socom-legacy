@@ -107,15 +107,18 @@ describe('R7-1: the mounted toolbar', () => {
   });
   afterEach(() => { window.dispatchEvent(new PageTransitionEvent('pagehide')); vi.unstubAllGlobals(); });
 
-  it('the six right-hand tools are icon-only, each named by its aria-label, its title and its label text kept', async () => {
+  // PR #6: Controls and Docks left the toolbar for the View menu (the Forge's owner (crispy, OT.R112), 2026-11-25: "remove
+  // these two buttons, put them in the dropdown menu View ... See Controls, and Toggle Docks"): four right-hand tools now.
+  it('the four right-hand tools are icon-only, each named by its aria-label, its title and its label text kept; Controls and Docks not on the bar', async () => {
     const { mountForge } = await import('../../src/forge/page');
     await mountForge(document);
     const top = document.querySelector<HTMLElement>('header.fx-top')!;
-    const six: [string, string][] = [
-      ['Controls', 'Controls'], ['Docks', 'Show or hide the docks'], ['Walk', 'Walk the layout on foot'],
+    for (const gone of ['Controls', 'Docks']) expect(top.querySelector(`button[aria-label="${gone}"]`), gone).toBeNull();
+    const four: [string, string][] = [
+      ['Walk', 'Walk the layout on foot'],
       ['Check', 'Check the map'], ['Create lobby', 'Make a lobby of this layout'], ['Save map', 'Keep this lobby'],
     ];
-    for (const [label, title] of six) {
+    for (const [label, title] of four) {
       const b = top.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
       expect(b, label).not.toBeNull();
       expect(b!.classList.contains('fx-tool--icon'), `${label}: icon-only`).toBe(true);
@@ -134,7 +137,9 @@ describe('R7-1: the mounted toolbar', () => {
     // FC2-4: New left the base group for his File menu (page.ts:12207, 12233; EDITOR-MAP T2, T11): its row is there.
     expect(baseGroup.querySelector('button[title^="Start a new layout"]')).toBeNull();
     expect(menubarRow(document, 'File', 'New…').disabled).toBe(false);
-    expect(baseGroup.querySelector<HTMLInputElement>('input.fx-name')?.readOnly).toBe(true);
+    // The layout's name is plain text, no field (the Forge's owner (crispy, OT.R112), 2026-11-25).
+    expect(baseGroup.querySelector('input.fx-name')).toBeNull();
+    expect(baseGroup.querySelector('.fx-name-text')?.textContent).toBe('Untitled layout');
     // The brand's badge keeps its text.
     expect(top.querySelector('.fx-badge')?.textContent).toBe('EXPERIMENT');
   }, 90_000);

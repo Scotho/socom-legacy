@@ -550,12 +550,46 @@ export function stepThrowPower(power: number, pressure: number, dt: number): { p
 }
 
 /**
- * The power after `seconds` held at full pressure, stepped at `dt` from 0 (the hook's `throwGrenade(holdSeconds)`):
- * the same at any `dt` (LATER 1027), the game frame's steps by default.
+ * LATER 1302 (LATER 1619's findings, research 458 row 15; reading of a capture, both frames' code read since): the game frames
+ * from the press in which the chase adds nothing. IQ-160 3A (r0004 on Shadow PC 4, record IQ160-ORIG-PC4, unscored): R1
+ * held N game frames, the power at release (controller `+0x11c`) is `1 - 0.9^(N - 2)` -- 0 on held polls 1 and 2 --
+ * and KILL-FEETFRAG / PADR1-PC2 agree (a 3-frame tap aborts; a 45-frame hold launches at the port's 43 steps). The
+ * chase itself is the original's (`FUN_00594cf0` D:L453508-453516; r0004 `FUN_0059a6e0` D4:L494451-494460, ATLAS READ
+ * 17b). ONE of the two frames is read (r0001; the LATER 1302 review): the press makes the button's edge 0 -> 2
+ * (D:L453564), and on edge 2 the update only sets the wind-up bit 0x40 (D:L453637) -- the chase is the other arm of the
+ * `if` at D:L453478, so it cannot run on that update: N controller updates give N - 1 steps (r0001; r0004 `FUN_0059a6e0` alike: the chase arm D4:L494421-494423, the edge 0 -> 2 D4:L494507, bit 0x40 D4:L494580 (atlas-waves, reading, pending review)). The SECOND frame
+ * is the pad's (LATER 1625; atlas-waves READ 17d, r0004, reading, pending review): `CPad::UpdateButton` (r0004 `FUN_002f7020`
+ * D4:L199683-199699; r0001 twin `FUN_002d9ff0` D:L179128-179186) writes the button 0 -> 1 on the first poll that sees the press and 2 only on the next, and the
+ * controller acts on 2 (r0004 `FUN_002c7db0`; r0001 `FUN_002c60c0` D:L166669-166685). Both frames run from the press whatever the body does -- the body's state gates
+ * the chase (`FUN_00594cf0` D:L453478-453480), not the pad -- so the page's hold clock runs from the press in the air, on
+ * a climb and under a NoFire top too (`../../viewer/src/grenadeCore.ts` `update`). Measured on an unscored capture of the original
+ * (L1625-AIRFIRE-r0004, PC 2, record a9895c77; reading until scored): R1 pressed mid-jump, the power 0 in the air, then 0.1001, 0.1902, 0.2712, 0.3442
+ * from the first ground frame -- no dead frame paid on the landing; the port's own law gives those four to four places.
+ */
+export const THROW_POWER_DEAD_FRAMES_READING = 2;
+const THROW_POWER_DEAD_S = THROW_POWER_DEAD_FRAMES_READING * GAME_FRAME_DT;
+
+/**
+ * `dt` seconds of a hold `held` seconds old (counted from its press): `stepThrowPower`, its chase laid only on the part
+ * of `dt` past `THROW_POWER_DEAD_FRAMES_READING` game frames from the press (LATER 1302); the release test as ever. The
+ * new `held` comes back with it.
+ */
+export function stepHeldThrowPower(power: number, pressure: number, dt: number, held: number): { power: number; release: boolean; held: number } {
+  if (pressure <= power * THROW_RELEASE_FRACTION) return { power, release: true, held };
+  const dead = Math.max(0, Math.min(dt, THROW_POWER_DEAD_S - held));
+  const live = dead > 1e-9 ? dt - dead : dt;                  // float slack at the edge counts as live
+  const step = live > 1e-12 ? stepThrowPower(power, pressure, live) : { power, release: false };
+  return { power: step.power, release: false, held: held + dt };
+}
+
+/**
+ * The power after `seconds` held at full pressure from the press, stepped at `dt` from 0 (the hook's
+ * `throwGrenade(holdSeconds)`): the same at any `dt` (LATER 1027), the game frame's steps by default; the first
+ * `THROW_POWER_DEAD_FRAMES_READING` game frames add nothing (LATER 1302).
  */
 export function heldPower(seconds: number, dt = GAME_FRAME_DT): number {
-  let power = 0;
-  for (let t = 0; t < seconds - 1e-9; t += dt) power = stepThrowPower(power, 1, Math.min(dt, seconds - t)).power;
+  let power = 0, held = 0;
+  for (let t = 0; t < seconds - 1e-9; t += dt) ({ power, held } = stepHeldThrowPower(power, 1, Math.min(dt, seconds - t), held));
   return power;
 }
 

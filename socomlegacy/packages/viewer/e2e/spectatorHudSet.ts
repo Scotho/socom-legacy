@@ -154,8 +154,13 @@ export const VIEW_LINES: readonly HudElement[] = ['stance', 'zoom', 'scopeRange'
  * not in the hide-all), and a dead body of his own hides it too (`FUN_001f97b0` D:L57113).
  */
 export const SMALL_WINDOW: readonly HudElement[] = ['smallMessage'];
+/**
+ * ESCORT-TIMER-BAR (#979): the timer bar is the reticle's third group's child, and the hide-all hides the reticle's
+ * root (D:L56327), so it goes with it (`SPECTATOR_HIDES`, research 175 s4b).
+ */
+export const RETICLE_ROOT: readonly HudElement[] = ['timerBar'];
 /** What the hide-all `FUN_001f77c0` (D:L56312-56361) takes from a seat viewing another: research 282 §1 (`SPECTATOR_HIDES`). */
-export const SPECTATOR_HIDDEN: readonly HudElement[] = [...WEAPON_BOX, ...COMPASS, ...PROMPTS, ...VIEW_LINES, ...SMALL_WINDOW];
+export const SPECTATOR_HIDDEN: readonly HudElement[] = [...WEAPON_BOX, ...COMPASS, ...PROMPTS, ...VIEW_LINES, ...RETICLE_ROOT, ...SMALL_WINDOW];
 /**
  * What SELECT held takes away (D:L56808-56827, research 282 §1: the weapon box, the info box D:L56811, the compass, the
  * panel D:L56813, the prompts, the help lines D:L56817-56823, the timer, the number D:L56826; the voice element with the
@@ -164,6 +169,7 @@ export const SPECTATOR_HIDDEN: readonly HudElement[] = [...WEAPON_BOX, ...COMPAS
 export const SCOREBOARD_HIDDEN: readonly HudElement[] = [
   'panel', 'rounds', 'mags', 'icon', 'firemode', 'compass', 'marks', 'action', 'actionSides', 'actionCaption', 'timer',
   'holdBar', 'c4FuseBar', 'bar', 'name', 'box', 'range', 'spectatorInfo', 'help', 'voice',
+  'timerBar',   // ESCORT-TIMER-BAR (#979): the reticle's groups off with SELECT held, so its third group's bar goes (`SCOREBOARD_HIDES`)
 ];
 
 /** Why each element is asked drawn or hidden: the line of research 282 or 276 §7 that says so. */

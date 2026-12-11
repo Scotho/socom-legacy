@@ -1,6 +1,6 @@
 import {
-  decodeEffectProgram, isDestructibleAnim, segmentHits, type CollisionOwner, type EffectOp, type EffectProgram, type Grid, type SegmentHit, type V3,
-  type WorldPoly, type ZAnimAnimation, type ZAnimArchive, type ZAnimNodeParent,
+  decodeEffectProgram, isDestructibleAnim, segmentHits, siScriptOf, type CollisionOwner, type EffectOp, type EffectProgram, type Grid, type SegmentHit, type V3,
+  type SiScript, type WorldPoly, type ZAnimAnimation, type ZAnimArchive, type ZAnimNodeParent,
 } from '@s2u/scene';
 import { groundPolygons } from './mover';
 import { roundAdmits } from './round';
@@ -44,6 +44,12 @@ export interface SceneProgram {
    * order -- absent where every parent is 0 (none of the fixtures' three maps carries one, research 319 §4.2 U4).
    */
   parents?: readonly ZAnimNodeParent[];
+  /**
+   * CMD26-MOTION (`@s2u/scene` `siScript.ts`): the animation's set's SoftImage scripts, in the set's order -- what its
+   * `OBJECT_MOTION_SI_SCRIPT` sub-records name by index (`FUN_0026c820` D:L108606) -- null for one whose data the reader
+   * refuses. Absent where the set has none (or was built by hand).
+   */
+  scripts?: readonly (SiScript | null)[];
 }
 
 /** One placed destructible: a kind-3 animation's block on one placement of its root. */
@@ -191,14 +197,14 @@ export type BlastSkipGroup = 'healthy-group' | 'target-subtree';
  *   that holds the target below the program's root (`blastSkipPath`; `healthy` on every DEMOLITION base, the node the
  *   program turns off). The original's known behaviour has both bases blow; this is the best-evidenced reading that
  *   does, and it leaves every other DEMOLITION base's result as it was (the sweep, `bombPlantSweep.parity.test.ts`).
- *   Beyond the bases it widens 36 of the disc's 534 destructibles' skips (`blastSkipWiden.parity.test.ts`, pinned), and
+ *   Beyond the bases it widens 37 of the disc's 534 destructibles' skips (`blastSkipWiden.parity.test.ts`, pinned), and
  *   changes the answer for two others: MP73's `destroy_comm_wall` (shield 21; a sphere of 192 lines 180 -> 190) and MP9's
  *   `big_shack_destroy` (shield 45; 164 -> 187). Only MPBOMB's 50 beats those shields. MP73 plays no DEMOLITION; MP9
  *   does (missionlist TYPE 2 -- X14 corrected "neither map plays DEMOLITION"), and its SEAL base's plant site (where the
  *   Terrorists plant) lies inside the shack's box: from that site's node and an unwalked ring about it the bomb's line
  *   reaches the shack under both readings alike (119 of 121 points, `mp9ShackBlast.parity.test.ts`), so the choice
- *   changes nothing there that this instrument shows. Single-player M53 `access1` and M62
- *   `destroy_plane` widen with no line changed.
+ *   changes nothing there that this instrument shows. Single-player M53 `access1`, M62 `destroy_plane` and (since
+ *   LATER 1805 made its target a library path) M62 `destroy_badhelo` widen with no line changed.
  * Settles it: H371's capture (whether Night Stalker's terrorist tent burns), or the `+0x30` / byte `+1` node traced to
  * the record's program reference.
  */
@@ -284,6 +290,12 @@ export interface SceneRunContext {
    * debris sources play, its `OBJECT_ACTIVE_STATE` and `VALVE` commands change nothing (the wire carries the state).
    */
   presentation?: boolean;
+  /**
+   * R77 (MAPSCHOPPER F1): the game's round valves this run reads before the world's own store -- a display run handed the
+   * room's `mp_round_count` (`WorldState.runDisplay`'s `game`), where a disc world takes none (`setKeptValve`, PR #5 B2).
+   * Absent: the world's store, as before.
+   */
+  game?: ReadonlyMap<string, number>;
 }
 
 /**
@@ -475,7 +487,18 @@ function sceneProgramOf(a: ZAnimAnimation): SceneProgram {
 
 /** One `SceneProgram` per animation of the archive, in its order (sets, then `Animation_List`). */
 export function sceneProgramsOf(archive: ZAnimArchive): SceneProgram[] {
-  return archive.sets.flatMap((s) => s.anims).map(sceneProgramOf);
+  return archive.sets.flatMap((s) => {
+    const scripts = scriptsOfSet(s);
+    return s.anims.map((a) => (scripts ? { ...sceneProgramOf(a), scripts } : sceneProgramOf(a)));
+  });
+}
+
+/** CMD26-MOTION: a set's SoftImage scripts read for command 26's tick (`SceneProgram.scripts`), or null for none. */
+function scriptsOfSet(set: ZAnimArchive['sets'][number]): (SiScript | null)[] | null {
+  if (!set.siScripts.length || !set.siData) return null;
+  return set.siScripts.map((s, i) => {
+    try { return siScriptOf(s.word, set.siData![i] ?? new Uint8Array(0)); } catch { return null; }
+  });
 }
 
 /**

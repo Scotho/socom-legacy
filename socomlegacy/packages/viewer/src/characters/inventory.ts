@@ -12,7 +12,8 @@ export const MEMBERS = ['CLIB_MDL.ZED', 'CLIB_GEO.ZED', 'CLIB_TXR.ZED', 'CLIB_PA
  * none, on the page (`./assets` `loadCharacterAssets`; the area (c) review's finding 4) or on the match server
  * (`../simMap` `loadSimSkeletons`; its re-read's finding 1). The respawn half is LATER 395.
  */
-export const CHARACTER_LIBRARY_MAPS: readonly string[] = ['MP2', 'MP51'];   // H314 extended to Vigilance, 2026-10-29 (`match/src/botGates.ts` `BOT_MAPS`)
+// H314 extended to Vigilance, 2026-10-29, and to Desert Glory by DGR A3 (OT.R137) -- `match/src/botGates.ts` `BOT_MAPS`
+export const CHARACTER_LIBRARY_MAPS: readonly string[] = ['MP2', 'MP51', 'MP6'];
 
 /**
  * Whether a map's load reads the character libraries: `CHARACTER_LIBRARY_MAPS`, or -- `all`, PR #537's lift (Fuse's

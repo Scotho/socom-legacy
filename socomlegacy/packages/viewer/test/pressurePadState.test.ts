@@ -197,3 +197,79 @@ it('a report that arrives after a failed start still reads', async () => {
   r.triangle(51);
   expect(r.input.status()).toBe('pressure');
 });
+
+/**
+ * LATER 2013 (i) (DS3-SXS-ROWS; product track, a browser adaptation, OT.R28): the WebHID link is per document, so a reload
+ * or a navigation dropped it. On load the reader re-opens a pad this origin was ALREADY granted, through
+ * `navigator.hid.getDevices()` -- no chooser, no user gesture, never `requestDevice`.
+ */
+function granted(devices: unknown[]) {
+  const calls = { request: 0, getDevices: 0 };
+  const hid = {
+    requestDevice: async () => { calls.request++; return []; },
+    getDevices: async () => { calls.getDevices++; return devices; },
+    addEventListener() {}, removeEventListener() {},
+  };
+  return { hid: hid as never, calls };   // the fake fits WebHID's shape loosely (its devices are unknown[])
+}
+
+it('LATER 2013 (i): reopen() opens an already-granted 054c:0268 pad from getDevices(), and never calls requestDevice', async () => {
+  const r = rig();
+  const device = (await r.hid.requestDevice())[0];     // the rig's DS3 (its own chooser, not the reader's)
+  const g = granted([{ vendorId: 0x1234, productId: 0x0001, opened: false }, device]);
+  expect(await r.input.reopen(g.hid)).toBe(true);
+  expect(g.calls.getDevices).toBe(1);
+  expect(g.calls.request).toBe(0);
+  expect(r.input.status()).not.toBe('none');
+  r.triangle(51);
+  expect(r.input.status()).toBe('pressure');      // the re-opened pad reads as a connected one does
+});
+
+it('LATER 2013 (i): with no granted pad reopen() answers false, stays none and throws nothing', async () => {
+  const r = rig();
+  const g = granted([]);
+  expect(await r.input.reopen(g.hid)).toBe(false);
+  expect(r.input.status()).toBe('none');
+  expect(g.calls.request).toBe(0);
+  const other = granted([{ vendorId: 0x054c, productId: 0x05c4, opened: false }]);   // a DualShock 4 granted elsewhere
+  expect(await r.input.reopen(other.hid)).toBe(false);
+  expect(r.input.status()).toBe('none');
+});
+
+it('LATER 2013 (i): no navigator.hid at all (or one without getDevices, or one that rejects) is harmless', async () => {
+  const r = rig();
+  expect(await r.input.reopen(undefined)).toBe(false);
+  expect(await r.input.reopen()).toBe(false);                                     // node: no navigator.hid
+  expect(await r.input.reopen({ requestDevice: async () => [], addEventListener() {}, removeEventListener() {} } as never)).toBe(false);
+  const refusing = { requestDevice: async () => [], getDevices: async () => { throw new Error('blocked'); }, addEventListener() {}, removeEventListener() {} };
+  expect(await r.input.reopen(refusing as never)).toBe(false);
+  expect(r.input.status()).toBe('none');
+});
+
+it('LATER 2013 (i): reopen() leaves an already-open pad alone', async () => {
+  const r = rig();
+  await r.input.connect(r.hid);
+  r.triangle(51);
+  const g = granted([(await r.hid.requestDevice())[0]]);
+  expect(await r.input.reopen(g.hid)).toBe(false);
+  expect(g.calls.getDevices).toBe(0);
+  expect(r.input.status()).toBe('pressure');
+});
+
+/**
+ * LATER 2013 (ii): whether the button order is known (`ordered`), read-only, for the walkthrough's Mode check -- until a
+ * Triangle or R1 press settles it the reader's pad is the all-zero neutral one.
+ */
+it('LATER 2013 (ii): ordered() is false before a Triangle press settles the order, true after, false again once disconnected', async () => {
+  const r = rig();
+  expect(r.input.ordered()).toBe(false);
+  await r.input.connect(r.hid);
+  r.triangle(0);
+  expect(r.input.status()).toBe('reports');
+  expect(r.input.ordered()).toBe(false);
+  r.triangle(255);                                  // a firm press: the digital bit and the pressure byte agree (Sony)
+  expect(r.input.status()).toBe('reports');
+  expect(r.input.ordered()).toBe(true);
+  await r.input.disconnect();
+  expect(r.input.ordered()).toBe(false);
+});

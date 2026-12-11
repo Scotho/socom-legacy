@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { MESSAGE_SCALE } from '../src/hud';
 import { SPECTATORS_EJECTED_TEXT, SPECTATOR_VOTE_FORMATS } from '../src/net/protocol';
 import {
-  SPECTATOR_LINE_COLOUR, SPECTATORS_ROOT_TEXT, spectatorEntries, spectatorVoteLine, TEAM_VOTE_FORMAT, teamVoteLine, VOTE_ALL_LABELS, VOTE_ALL_ROW, VoteAllToggle,
+  SPECTATOR_LINE_COLOUR, SPECTATOR_VOTE_ANY_VIEW_OWNER, SPECTATORS_ROOT_TEXT, spectatorEntries, spectatorVoteLine, TEAM_VOTE_FORMAT, teamVoteLine,
+  VOTE_ALL_LABELS, VOTE_ALL_ROW, VOTE_ROWS_CAMERA_GATE_READING, VoteAllToggle, voteRowsOpen, voteRowsOpenByReading,
 } from '../src/spectatorVote';
 import { ROOT_HELP, ROOT_ORDER, ROOTS, SPECTATORS_ROOT } from '../src/tauntMenu';
 
@@ -79,5 +80,25 @@ describe('the message window\'s two lines (FUN_002b9bd0, FUN_002b9d80)', () => {
     expect(SPECTATORS_EJECTED_TEXT).toBe('Spectators EJECTED from this game.');
     const lines = [{ type: 'spectatorVote', name: 'a', against: true, count: 5 }, { type: 'spectatorsEjected' }, { type: 'spectatorsEjected' }] as const;
     expect(lines.map((e) => spectatorVoteLine(e)[0]!.text)).toEqual(['a voting against spectators: 5 votes against.', SPECTATORS_EJECTED_TEXT, SPECTATORS_EJECTED_TEXT]);
+  });
+});
+
+describe("SPECTATOR_VOTE_ANY_VIEW_OWNER (OT.R168, LATER 1621): the vote rows in every spectate view, the owner's departure", () => {
+  // The owner, ~01:40Z 2026-11-27, verbatim: "another one, while dead, players are only able to vote other players out
+  // while on their dead body. allow that while spectating in any view with the normal permissions".
+  const following = { cameraOnSelf: false, spectator: false };   // dead (or a ghost), the camera on a teammate
+  it('a dead player following a teammate: the vote rows open under the owner constant', () => {
+    expect(SPECTATOR_VOTE_ANY_VIEW_OWNER).toBe(true);
+    expect(voteRowsOpen(following)).toBe(true);
+  });
+  it("on his own body, and a spectator's page, open as before", () => {
+    expect(voteRowsOpen({ cameraOnSelf: true, spectator: false })).toBe(true);
+    expect(voteRowsOpen({ cameraOnSelf: false, spectator: true })).toBe(true);
+  });
+  it('the reading still records the original (r4 0x2d1710 / 0x2d15c0): closed while the camera views a teammate', () => {
+    expect(VOTE_ROWS_CAMERA_GATE_READING).toBe('the vote rows only while the camera views the own body (or a spectator)');
+    expect(voteRowsOpenByReading(following)).toBe(false);
+    expect(voteRowsOpenByReading({ cameraOnSelf: true, spectator: false })).toBe(true);
+    expect(voteRowsOpenByReading({ cameraOnSelf: false, spectator: true })).toBe(true);
   });
 });

@@ -142,10 +142,15 @@ describe('LATER 980: a player\'s bullet death reads the raw stance word (FUN_005
     expect([...seen].sort()).toEqual([...BODY_LIST.crouch].sort());
   });
 
-  it('the three player bullet calls in the room pass the walker\'s stance; the hostage and blast calls keep theirs', () => {
+  // LATER 1747: the three now pass `deathStanceOf(<victim>.sim.walker)` -- the raw word, or a stance change's origin in
+  // its first half (r0004 FUN_005a61b0's arm, D4:L499884-499914; `roomDeathTransitionArm.test.ts`). Re-pinned from
+  // `<victim>.sim.walker.stance`.
+  it('the three player bullet calls in the room pass the walker\'s stance (deathStanceOf); the hostage and blast calls keep theirs', () => {
     const src = readFileSync(new URL('../src/room.ts', import.meta.url), 'utf8');
-    const player = [...src.matchAll(/deathClip\('bullet', [\w.]+, (\w+)\.sim\.walker\.(\w+), this\.opts\.random\)/g)];
-    expect(player.map((m) => `${m[1]}.${m[2]}`)).toEqual(['victim.stance', 'victim.stance', 'q.stance']);
+    // cx-1747 F1: the second argument says whether a flinch replaced the play since the action began.
+    const player = [...src.matchAll(/deathClip\('bullet', [\w.]+, deathStanceOf\((\w+)\.sim\.walker, this\.flinchedSinceAction\(\1\)\), this\.opts\.random\)/g)];
+    expect(player.map((m) => m[1])).toEqual(['victim', 'victim', 'q']);
+    expect(src, 'no player bullet death passes the bare stance word now (LATER 1747)').not.toMatch(/deathClip\('bullet'[^)]*walker\.stance/);
     expect(src).not.toMatch(/deathClip\([^)]*walker\.posture/);
     expect([...src.matchAll(/deathClip\('bullet', [\w.]+, this\.extraction!\.posture\(h\), this\.opts\.random, 'teammate'\)/g)]).toHaveLength(2);
     expect([...src.matchAll(/deathClip\('blast', out\.part, posture, this\.opts\.random/g)]).toHaveLength(2);

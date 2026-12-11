@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
+import { Accuracy, WORLD_HALF_HFOV } from '../src/accuracy';
 import { FlyCamera } from '../src/camera';
 import { BAKED_LOADOUT } from '../src/loadout';
 import { Play } from '../src/play';
@@ -50,4 +51,23 @@ it('keeps scoped fire mode fixed and restores the base projection immediately on
   combat.poseFrame(0.5); expect(fly.camera.fov).toBeLessThan(0.8 * 180 / Math.PI);
   vi.spyOn(walk, 'isDead').mockReturnValue(true); combat.poseFrame(0.01);
   expect(combat.zoom.state()).toBe(0); expect(fly.camera.fov).toBeCloseTo(0.8 * 180 / Math.PI);
+});
+it("L50 re-review R5: the lean's gate asks the firearm's IsReloading, narrowed as the room's (page = room for Xbox prototype players, PLAN-2 s.4)", () => {
+  const { combat, walk, play } = rig();
+  const source = (combat.fire as unknown as { source: FireSource }).source;
+  const lock = (walk as unknown as { reloadingLock: ((cmd: number) => boolean) | null }).reloadingLock;
+  expect(lock).not.toBeNull();                                     // RED before: only the wider reload lock was set
+  const asked = vi.spyOn(combat.fire, 'isReloading');
+  lock!(7);
+  expect(asked).toHaveBeenCalledWith(7);
+  // FUN_005a7ab0 D:L462548-462553: the moving shotgun reload / pump read no -- the source answers as `../matchFirearm`'s.
+  expect(source.reloadCounted).toBeTypeOf('function');
+  const counted = vi.spyOn(play, 'reloadCounted').mockReturnValue(false);
+  expect(source.reloadCounted!('pump')).toBe(false);
+  expect(counted).toHaveBeenCalledWith('pump');
+});
+it("judges its cone by the world's 35 deg hfov, not the map record's (LATER 1765: the room's cone, one rule on both pages)", () => {
+  const setFov = vi.spyOn(Accuracy.prototype, 'setFov');
+  rig();
+  expect(setFov).toHaveBeenCalledWith({ hfov: WORLD_HALF_HFOV, vfov: 0.4 });
 });

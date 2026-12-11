@@ -108,6 +108,12 @@ export function createForgePageTarget(options: ForgePageTargetOptions): PageAgen
           if (request.expectedRevision !== undefined && request.expectedRevision !== status.revision) return fail('STALE_REVISION');
           return execute('world.probe', args);
         }
+        // A browser adaptation (FG.R2): Geometry mode's read; its edits ride forge.edit.
+        case 'forge.geometry': return execute('geometry.read', args);
+        case 'forge.textures': return execute('geometry.textures', args);
+        case 'forge.commands': return execute('editor.commands', args);
+        case 'forge.browse': return execute('assets.browse', args);
+        case 'forge.controls': return execute('editor.controls', args);
         case 'forge.edit': {
           const operation = text(args['operation']);
           const nested = FORGE_AGENT_OPERATIONS.find(def => def.name === operation);

@@ -5,12 +5,13 @@ import { livePad } from '../../src/console/adapters/pad';
 import { liveOptions } from '../../src/console/adapters/options';
 import { remapAdapter } from '../../src/console/adapters/remap';
 import { prompts } from '../../src/console/render/legend';
-import { remapActionRow, REMAP_CROUCH_ROW, remapDeadRow, REMAP_FINISH_TOAST, REMAP_PRONE_ROW, REMAP_STANCE_ROW, remapOwnRows } from '../../src/console/render/remap';
+import { remapActionRow, REMAP_CROUCH_ROW, remapDeadRightRow, remapDeadRow, REMAP_FINISH_TOAST, REMAP_PRONE_ROW, REMAP_STANCE_ROW, remapOwnRows } from '../../src/console/render/remap';
 import { sampleAdapters } from '../../src/console/sampleAdapters';
 import { REMAP_ROW, type Adapters } from '../../src/console/state';
 import { PadBinding } from '../../src/padBinding';
 import { SETUP_KEY, STANCE_MODE_ABOUT, STANCE_MODE_KEY, controllerStanceMode, defaultController, parseController, setControllerStanceMode } from '../../src/startupSettings';
 import { mountShell } from './shell';
+import { PAGE_FEATURES } from '../../src/padExtras';
 
 /**
  * STM-1 (the plan 2026-10-30-stance-modes-and-emulator-harness; STM.R1, the owner, 2026-10-30: "only when SEPARATE is
@@ -80,17 +81,19 @@ describe('STM.R1: the Button mapping\'s rows are a function of the mode', () => 
   // DEAD-UP (the owner, 2026-11-03: "can we move stick dead zone up below stance mode"): the dead zone at 1, the actions 2-17.
   // SEP-ROWS (the owner, 2026-11-11: "please open them directly under the special setting switch"): in SEPARATE, Crouch 1
   // and Prone 2 under the Stance mode, the dead zone 3, the actions 4-19.
-  it('the row numbers: Stance mode 0 (STANCE-TOP); COMBINED dead zone 1 (DEAD-UP), actions 2-17; SEPARATE Crouch 1, Prone 2, dead zone 3, actions 4-19 (SEP-ROWS); 18 own rows in COMBINED, 20 in SEPARATE', () => {
-    expect([REMAP_STANCE_ROW, remapDeadRow('pop'), remapActionRow('pop')]).toEqual([0, 1, 2]);
-    expect([REMAP_CROUCH_ROW, REMAP_PRONE_ROW, remapDeadRow('separate'), remapActionRow('separate')]).toEqual([1, 2, 3, 4]);
-    expect(remapOwnRows('pop')).toBe(18);
-    expect(remapOwnRows('separate')).toBe(20);
+  // LATER 1962: the dead zone a row per stick (left, then right), every row past them one further.
+  it('the row numbers: Stance mode 0 (STANCE-TOP); COMBINED dead zones 1-2 (DEAD-UP), actions 3-18; SEPARATE Crouch 1, Prone 2, dead zones 3-4, actions 5-20 (SEP-ROWS); 19 own rows in COMBINED, 21 in SEPARATE', () => {
+    expect([REMAP_STANCE_ROW, remapDeadRow('pop'), remapDeadRightRow('pop'), remapActionRow('pop')]).toEqual([0, 1, 2, 3]);
+    expect([REMAP_CROUCH_ROW, REMAP_PRONE_ROW, remapDeadRow('separate'), remapDeadRightRow('separate'), remapActionRow('separate')]).toEqual([1, 2, 3, 4, 5]);
+    expect(remapOwnRows('pop')).toBe(19);
+    expect(remapOwnRows('separate')).toBe(21);
   });
 
   it('COMBINED (the default): the Stance mode first (STANCE-TOP), the dead zone under it (DEAD-UP), the actions, Finish -- no Crouch and no Prone row', () => {
     openMapping();
     expect(controllerStanceMode()).toBe('pop');
-    expect(titles()).toEqual(['Stance mode', 'Pad dead zone (this browser)', ...ACTIONS, 'Extra binds', 'Finish']);   // h59U9CLb: Extra binds
+    expect(titles()).toEqual(['Stance mode', 'Left stick dead zone (this browser)', 'Right stick dead zone (this browser)', ...ACTIONS,   // LATER 1962: a row per stick
+      ...PAGE_FEATURES.map((f) => f.name), 'Pressure controller', 'Finish']);   // BIND-COLUMN: the Page features (h59U9CLb's Extra binds' place)
     expect(rowValue(REMAP_STANCE_ROW)).toBe('COMBINED');
   });
 
@@ -103,7 +106,8 @@ describe('STM.R1: the Button mapping\'s rows are a function of the mode', () => 
 
   it('SEPARATE: the Stance mode first (STANCE-TOP), Crouch and Prone under it (SEP-ROWS), the dead zone (DEAD-UP), the actions, then Finish', () => {
     openMapping({ mode: 'separate' });
-    expect(titles()).toEqual(['Stance mode', 'Crouch', 'Prone', 'Pad dead zone (this browser)', ...ACTIONS, 'Extra binds', 'Finish']);
+    expect(titles()).toEqual(['Stance mode', 'Crouch', 'Prone', 'Left stick dead zone (this browser)', 'Right stick dead zone (this browser)', ...ACTIONS,   // LATER 1962: a row per stick
+      ...PAGE_FEATURES.map((f) => f.name), 'Pressure controller', 'Finish']);
     expect(rowValue(REMAP_STANCE_ROW)).toBe('SEPARATE');
   });
 
@@ -120,22 +124,29 @@ describe('STM.R1: the Button mapping\'s rows are a function of the mode', () => 
     // STANCE-TOP: the screen still opens on its first binding (Cross); DEAD-UP: the dead zone above it, the Stance mode first.
     expect(titles()[ctl.S.rm.row]).toBe('Cross');
     ctl.press('up');
+    expect(ctl.S.rm.row).toBe(remapDeadRightRow());          // LATER 1962: the right stick's row, then the left's
+    ctl.press('up');
     expect(ctl.S.rm.row).toBe(remapDeadRow());
     ctl.press('up');
     expect(ctl.S.rm.row).toBe(REMAP_STANCE_ROW);
     ctl.press('up');
     expect(ctl.S.rm.row).toBe(0);
     ctl.press('down');
-    expect(titles()[ctl.S.rm.row]).toBe('Pad dead zone (this browser)');
+    expect(titles()[ctl.S.rm.row]).toBe('Left stick dead zone (this browser)');
+    ctl.press('down');
+    expect(titles()[ctl.S.rm.row]).toBe('Right stick dead zone (this browser)');
     ctl.press('down');
     expect(titles()[ctl.S.rm.row]).toBe('Cross');
     ctl.S.rm.row = remapActionRow() + 15;                    // Right, the last action
     ctl.press('down');
-    expect(titles()[ctl.S.rm.row]).toBe('Extra binds');      // h59U9CLb: the extras' row, folded, before Finish
+    expect(titles()[ctl.S.rm.row]).toBe('Streamer mode');    // BIND-COLUMN: the Page features, before Finish
+    for (let k = 1; k < PAGE_FEATURES.length; k++) ctl.press('down');
+    ctl.press('down');
+    expect(titles()[ctl.S.rm.row]).toBe('Pressure controller');   // DS3-SXS: always present
     ctl.press('down');
     expect(titles()[ctl.S.rm.row]).toBe('Finish');
     ctl.press('down');
-    expect(ctl.S.rm.row).toBe(19);
+    expect(ctl.S.rm.row).toBe(20 + PAGE_FEATURES.length);   // LATER 1962: Finish one row further (was 19 + features)
   });
 });
 
@@ -150,8 +161,8 @@ describe('STM.R1: stepping the Stance mode on the Button mapping', () => {
     ctl.remapFrame(t += 16);
     expect(controllerStanceMode()).toBe('separate');
     expect(localStorage.getItem(STANCE_MODE_KEY)).toBe('separate');
-    expect(titles().slice(0, 4)).toEqual(['Stance mode', 'Crouch', 'Prone', 'Pad dead zone (this browser)']);   // SEP-ROWS, DEAD-UP
-    expect(titles().slice(19)).toEqual(['Right', 'Extra binds', 'Finish']);
+    expect(titles().slice(0, 5)).toEqual(['Stance mode', 'Crouch', 'Prone', 'Left stick dead zone (this browser)', 'Right stick dead zone (this browser)']);   // SEP-ROWS, DEAD-UP; LATER 1962: a row per stick
+    expect(titles().slice(20)).toEqual(['Right', ...PAGE_FEATURES.map((f) => f.name), 'Pressure controller', 'Finish']);
     expect(stored(p)).toMatchObject({ prone: TRIANGLE, crouch: 17 });
     expect(ctl.S.toast).toBe('Crouch bound to Touchpad');
     expect(glyph(REMAP_PRONE_ROW).querySelector('.cx-btn--triangle')).not.toBeNull();
@@ -188,11 +199,12 @@ describe('STM.R1: stepping the Stance mode on the Button mapping', () => {
 
   it('the focus past the end when the mode hides rows is clamped to the last row', () => {
     const { ctl } = openMapping({ mode: 'separate' });
-    ctl.S.rm.row = 21;                                                  // Finish in SEPARATE (h59U9CLb: after Extra binds)
-    expect(titles()[21]).toBe('Finish');
+    const last = 22 + PAGE_FEATURES.length;                             // LATER 1962: one row further (was 21 + features)
+    ctl.S.rm.row = last;                                                // Finish in SEPARATE (BIND-COLUMN: after the Page features; DS3-SXS: and the setup row)
+    expect(titles()[last]).toBe('Finish');
     setControllerStanceMode('pop');                                     // changed elsewhere (the Options row, over the screen)
     page!.render();
-    expect(ctl.S.rm.row).toBe(19);
+    expect(ctl.S.rm.row).toBe(last - 2);
     expect(titles()[ctl.S.rm.row]).toBe('Finish');
   });
 
@@ -225,7 +237,7 @@ describe('OBF-13 kept: Finish is the last row in either mode, and closes the scr
       const { ctl, remap } = openMapping({ mode });
       for (let k = 0; k < 30; k++) ctl.press('down');
       expect(titles()[ctl.S.rm.row]).toBe('Finish');
-      expect(ctl.S.rm.row).toBe(remapOwnRows(mode) + 1);                // h59U9CLb: Extra binds before it
+      expect(ctl.S.rm.row).toBe(remapOwnRows(mode) + PAGE_FEATURES.length + 1);   // BIND-COLUMN: the Page features before it; DS3-SXS: then the setup row
       ctl.press('cross');
       expect(ctl.S.screen).toBe('options');
       expect(ctl.S.toast).toBe(REMAP_FINISH_TOAST);

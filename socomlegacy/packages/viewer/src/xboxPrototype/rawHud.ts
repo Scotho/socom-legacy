@@ -38,6 +38,9 @@ export class RawHud extends HudState {
   private bitmapUniform: WebGLUniformLocation | null = null;
   private vertices = new Float32Array(0);
   private dimensions: Record<string, { width: number; height: number }> = {};
+  /** LW-ALLOC: a frame's quads by layer (0, 1) and bitmap, and a layer's triangles -- kept between frames, emptied at each. */
+  private readonly layerQuads: [Map<string, HudQuad[]>, Map<string, HudQuad[]>] = [new Map(), new Map()];
+  private readonly layerTris: HudTri[] = [];
 
   constructor(private readonly gl: WebGL2RenderingContext, private readonly budget: PayloadBudget) { super(); }
   protected hasDrawables(): boolean { return this.bitmaps.size > 0; }
@@ -45,6 +48,7 @@ export class RawHud extends HudState {
   protected clear(): void {
     for (const release of this.releases.splice(0).reverse()) release();
     this.bitmaps.clear(); this.dimensions = {}; this.vertices = new Float32Array(0);
+    for (const byBitmap of this.layerQuads) byBitmap.clear(); this.layerTris.length = 0;
     this.program = null; this.vao = null; this.buffer = null;
     this.frameUniform = null; this.bitmapUniform = null;
     Object.assign(this.stats, { programs: 0, buffers: 0, textures: 0, gpuPayloadBytes: 0, drawCalls: 0, vertices: 0 });
@@ -164,16 +168,25 @@ export class RawHud extends HudState {
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
     gl.uniform2f(this.frameUniform, width, height); gl.activeTexture(gl.TEXTURE0); gl.uniform1i(this.bitmapUniform, 0);
     try {
-      const groups = new Map<string, HudQuad[]>();
+      // LW-ALLOC (a browser adaptation; the same quads in the same order): the two layers' lists by bitmap are kept and
+      // emptied each frame (was: a map, a key string for every quad and two filtered arrays made every frame).
+      for (const byBitmap of this.layerQuads) for (const list of byBitmap.values()) list.length = 0;
       for (const quad of frame.quads) {
-        const key = `${quad.layer ?? 0}:${quad.texture}`, group = groups.get(key);
-        if (group) group.push(quad); else groups.set(key, [quad]);
+        const layer = quad.layer ?? 0;
+        if (layer !== 0 && layer !== 1) continue;                 // as before: only the two layers are drawn
+        const byBitmap = this.layerQuads[layer]!;
+        let list = byBitmap.get(quad.texture);
+        if (!list) byBitmap.set(quad.texture, list = []);
+        list.push(quad);
       }
       for (let layer = 0; layer < 2; layer++) {
-        this.triangles(frame.tris.filter(t => t.layer === layer));
+        const tris = this.layerTris; tris.length = 0;
+        for (const t of frame.tris) if (t.layer === layer) tris.push(t);
+        this.triangles(tris);
+        const byBitmap = this.layerQuads[layer]!;
         for (const name of this.bitmaps.keys()) {
-          const group = groups.get(`${layer}:${name}`);
-          if (group) this.quads(name, group, GS_SAMPLE_OFFSET * height / PS2_H);
+          const list = byBitmap.get(name);
+          if (list && list.length) this.quads(name, list, GS_SAMPLE_OFFSET * height / PS2_H);
         }
       }
       this.check();

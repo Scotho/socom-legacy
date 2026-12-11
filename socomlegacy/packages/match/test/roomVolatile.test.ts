@@ -8,6 +8,7 @@ import {
   type ServerEvent, type SimKits, type SimMap,
 } from '../../viewer/src/sim';
 import { Room, type Conn } from '../src/room';
+import { originalSeating } from './helpers/originalSeating';
 
 /**
  * PF-36 (web sprint 30; research 235 s3-s4, 194 s9 A21; ruling PF.R56): `Volitile` -- a resting claymore or PMN that
@@ -86,16 +87,18 @@ const tok = (tab: number): string => `tab${tab}`.padEnd(22, '_');
 const RIFLE = kit(DEFAULT_RIFLE.id, 15, 121, 255, 255);
 const CHARGES = kit(DEFAULT_RIFLE.id, 15, 153, 158, 121);
 /**
- * Players 1 (T), 2 (S), 3 (S) -- the join rule -- at `at[i]` (feet on the floor); the Terrorist's kit `terrorist`, the
- * SEALs' the claymore, the PMN and the M67.
+ * Players 1 (T), 2 (S), 3 (S) -- the original's join rule, forced (`originalSeating`; the port's own ties to the
+ * Terrorists, JOIN_TIE_SIDE_ADAPTATION) -- at `at[i]` (feet on the floor); the Terrorist's kit `terrorist`, the SEALs'
+ * the claymore, the PMN and the M67.
  */
 function setup(at: readonly V3[], terrorist: Loadout = RIFLE) {
   let seed = 1;
   const random = (): number => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const room = new Room(map(), null, { now: () => 0, random }, null, kits(terrorist, CHARGES));
+  const sides = originalSeating(at.length);                     // the original's join rule, forced (JOIN_TIE_SIDE_ADAPTATION)
   const cs = at.map((_, i) => {
     const c = new Client();
-    room.hello(i + 1, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${i + 1}`, map: 'MP99', session: tok(i + 1) }, `10.0.0.${i + 1}`);
+    room.hello(i + 1, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${i + 1}`, map: 'MP99', session: tok(i + 1) }, `10.0.0.${i + 1}`, { side: sides[i] });
     return c;
   });
   room.step();

@@ -25,7 +25,7 @@ describe('LATER 1428 (ruling B): the room start-tie keeps its render-grid hands 
   it('it covers the same clips as the reading, and differs from it (the game-frame read moved the standing release)', () => {
     expect(Object.keys(ROOM_START_TIE_RENDER_GRID_ADAPTATION).sort()).toEqual(Object.keys(POSED_RELEASE_HAND_READING).sort());
     // The game-frame read's after frame reaches 14.5 ahead; the room's stays 9.9 (a forged start past a wall at 12 stays
-    // refused: roomEquipment's B-06 "hand walled" case).
+    // refused: roomEquipment's B-06 "hand untied" case, was "hand walled").
     expect(POSED_RELEASE_HAND_READING.standThrow![2][2]).toBeLessThan(-12);
     expect(ROOM_START_TIE_RENDER_GRID_ADAPTATION.standThrow![2][2]).toBeGreaterThan(-12);
   });

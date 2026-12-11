@@ -259,8 +259,8 @@ describe('LR-20 (5) Q12: the App tab and item have their own mark (the artifact\
   it('the live and the sample App tabs, and Settings\' App item, carry the install mark', () => {
     bootLive();
     const live = page!.ctl.A.options.categories();
-    expect(live.find((c) => c.id === 'app')!.icon).toBe('install');
-    expect(live.find((c) => c.id === 'display')!.icon).toBe('display');
+    expect(live.find((c) => c.id === 'system')!.icon).toBe('install');   // LUI-2: System (was the tab id app), Video (was display)
+    expect(live.find((c) => c.id === 'video')!.icon).toBe('display');
     open('app');
     const tab = document.querySelector('#stage .cx-tab.is-current svg')!.innerHTML;
     open('display');
@@ -268,7 +268,7 @@ describe('LR-20 (5) Q12: the App tab and item have their own mark (the artifact\
     page!.dispose(); page = null; mountShell(document);
     page = bootConsole(document, window, sampleAdapters(), { keymap: true });
     expect(page.ctl.A.options.categories().find((c) => c.id === 'app')!.icon).toBe('install');
-    expect(homeItems('options', page.ctl.S, page.ctl.A).some((x) => x.act === 'opt:app')).toBe(false);
+    expect(homeItems('options', page.ctl.S, page.ctl.A).find((x) => x.act === 'opt:app')!.icon).toBe('install');   // LUI-2 (LUI.R7): the column lists the tabs
   });
 
   it('the mark is drawn in the set\'s own stroke (no fill, no fetched font)', () => {
@@ -407,13 +407,13 @@ describe('LR-20 fold (2): the live Display rows offer Square wherever they have 
     focusRow('Brightness');
     expect(has('square', 'Reset to default')).toBe(true);
     focusRow('Head bob');
-    expect(page!.ctl.A.options.categories().find((c) => c.id === 'display')!.rows.find((r) => r.label === 'Head bob')).toMatchObject({ locked: 'Needs disc' });
+    expect(page!.ctl.A.options.categories().find((c) => c.id === 'video')!.rows.find((r) => r.label === 'Head bob')).toMatchObject({ locked: 'Needs disc' });
     expect(has('square', 'Reset to default')).toBe(false);
   });
 
   it('the disc in: every Display row with values has its default and offers Square', async () => {
     await bootDisplay(true);
-    const rows = page!.ctl.A.options.categories().find((c) => c.id === 'display')!.rows.filter((r) => r.values && r.values.length > 1);
+    const rows = page!.ctl.A.options.categories().find((c) => c.id === 'video')!.rows.filter((r) => r.values && r.values.length > 1);   // LUI-2: the Video tab
     expect(rows.length).toBeGreaterThan(3);
     for (const r of rows) {
       expect(r.def, r.label).not.toBeUndefined();

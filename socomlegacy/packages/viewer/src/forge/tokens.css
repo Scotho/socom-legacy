@@ -7,14 +7,31 @@
  * agent dock sits outside the Forge's body, hence the three scopes). `test/forge/tokens.test.ts` refuses a colour
  * literal here and in those three sheets, and holds the contrast pairs below.
  */
-body.forge-page, .agent-panel, .agent-testroom-dock {
+/* The agent's card and dock declare them only outside the Forge (the test room's page): inside it they inherit the page's,
+   so they wear its theme -- Dark, Light, a custom one (the Forge's owner (crispy, OT.R112), 2026-11-25: "fix the agent tab to be more consistent
+   with the rest of the styling and theming"). */
+body.forge-page, body:not(.forge-page) .agent-panel, body:not(.forge-page) .agent-testroom-dock {
   /* surfaces, darkest to lit (shared/ds README, "Tokens": surface-raised, -card, -hover) */
   --fx-deep: var(--s2u-ground-deep);
   --fx-bg: var(--s2u-ground);
+  --fx-field: var(--fx-bg);              /* a text field's, number field's and dropdown's face (Light: white) */
   --fx-bar: var(--s2u-surface-raised);
   --fx-panel: var(--s2u-panel);
   --fx-panel-2: var(--s2u-surface-card);
   --fx-hover: var(--s2u-surface-hover);
+  /* The alternate row of a striped table (the Inspector, Map Settings, the light rig, the Surface; the Forge's owner (crispy, OT.R112), 2026-11-25:
+     "make the alternative color a bit more distinct ... app wide"): the panel with a share of the text's ink, so it reads
+     in every theme -- lighter on a dark panel, darker on a light one. */
+  /* The alternate row, back on (the Forge's owner (OT.R112), 2026-12-02: "try to add it back for the sections/rows in the inspector/map
+     settings"; was the panel itself, one colour, earlier that day): the Outliner's same 4% step of ink over the panel,
+     every theme alike. Was 7% before 2026-12-02; a custom theme's "Alternate rows" still sets its own. */
+  --fx-stripe: color-mix(in srgb, var(--fx-text) 4%, var(--fx-panel));
+  /* The headings (the Forge's owner (crispy, OT.R112), 2026-11-25: "make the section headers more visible, they blend in with the alternative colors";
+     "there is two different things. Sections (top level sections) Transform/Properties/Map Settings, etc. And sub sections
+     (sections under the sections) Map, Characters, etc."): the panel tinted with the accent -- never the stripes' grey --
+     a section (every dock panel's and the Inspector's) strongly, a sub-section lightly; a touch more under the pointer. */
+  --fx-header: color-mix(in srgb, var(--fx-gold) 24%, var(--fx-panel));
+  --fx-header-hover: color-mix(in srgb, var(--fx-gold) 32%, var(--fx-panel));
   /* The one selected fill (VP-1: `#1d3038` six times before), under a gold label and edge. */
   --fx-selected: var(--s2u-surface-card);
   --fx-veil: var(--s2u-veil);
@@ -27,14 +44,14 @@ body.forge-page, .agent-panel, .agent-testroom-dock {
   --fx-gold: var(--s2u-gold);
   --fx-gold-hi: var(--s2u-gold-display);
   --fx-on-accent: var(--s2u-ground-deep);
-  /* edges (VP-9): a divider between regions, and a control's own edge at 3:1 (text-dim, as the system's actions) */
-  --fx-divider: var(--s2u-highlight);
-  /* No edge drawn round a control for now (the owner, 2026-11-11: "remove the white borders, I want to see how it looks
-     without the borders"): a field, a dropdown, a button or a chip keeps its face and its gold edge under the pointer or
-     chosen. Was the system's text-dim (`--s2u-text-dim`, 3:1); put it back here to bring the edges back. */
-  --fx-control-edge: transparent;
+  /* edges: the Dark theme's, in SOCOM's own colours (the Forge's owner (OT.R112), 2026-12-02: "keep the same we use in dark mode in the socom
+     theme. should be the same across all themes") -- a hairline between regions, a quiet one round a control, a brighter one
+     under the pointer, each the same step of ink over the panel as Dark's. Were the system's highlight (`--s2u-highlight`)
+     and no control edge (2026-11-11). */
+  --fx-divider: color-mix(in srgb, var(--fx-text) 12%, var(--fx-panel));
+  --fx-control-edge: color-mix(in srgb, var(--fx-text) 20%, var(--fx-panel));
   --fx-edge: var(--fx-divider);
-  --fx-edge-hi: var(--s2u-text-dim);
+  --fx-edge-hi: color-mix(in srgb, var(--fx-text) 33%, var(--fx-panel));
   /* The scroll bars' thumb: the controls' old edge colour, kept apart so a bar shows whatever the controls' edges do. */
   --fx-scroll-thumb: var(--s2u-text-dim);
   /* states: always beside a word, never the colour alone (shared/ds README, "s2u-chip") */
@@ -65,10 +82,13 @@ body.forge-page, .agent-panel, .agent-testroom-dock {
   --fx-axis-z: var(--s2u-glyph-cross);
   /* type: five roles (VP-8), the floor 12 px and text-dim never below 13 px ("not below 13px", shared/ds/tokens.json);
      the body at 13 px is the system's compact reading size (base.css `[data-density="compact"]`, the readout's 13 px) */
-  --fx-type-title: var(--s2u-type-panel-heading);
-  --fx-type-body: 400 13px/18px var(--s2u-font-body);
-  --fx-type-control: 400 12px/16px var(--s2u-font-body);
-  --fx-type-caption: 500 13px/16px var(--s2u-font-label);
+  /* The Dark and Light themes' type in SOCOM too (the Forge's owner (OT.R112), 2026-12-02: "the font is still not the same, it is too bold"):
+     the UI face (`--fx-font-ui`, themes.css) at their weights and sizes. Were the system's Oswald: the panel heading
+     (`--s2u-type-panel-heading`), body and control 400 13/12 px (`--s2u-font-body`), caption 500 13 px (`--s2u-font-label`). */
+  --fx-type-title: 600 14px/20px var(--fx-font-ui);
+  --fx-type-body: 400 13px/18px var(--fx-font-ui);
+  --fx-type-control: 500 12px/16px var(--fx-font-ui);
+  --fx-type-caption: 600 11px/16px var(--fx-font-ui);
   --fx-type-mono: var(--s2u-type-readout);
   /* shape: one radius, the pill for a chip, the system's one lift. The Forge's corners are rounded (the owner, 2026-11-11:
      "everywhere where we have square ... corners in the ui ... make them rounded"; the launcher's system stays square):
@@ -98,4 +118,16 @@ body.forge-page, .agent-panel, .agent-testroom-dock {
   /* The contributor's values held as tokens by the lane (FC2, FUI.R4; the main controller, 2026-11-13): the values his
      (`e8acb4d970`), unchanged. His More... popup's stacking step (`.fx-more-popup`, forge.css). */
   --fx-z-more-popup: 1000;
+}
+/* Outside the Forge only, the type roles are the system's, unchanged (the owner, 2026-12-06, R1003: the Forge keeps its own
+   type scale inside the Forge; outside it nothing changes): the caption keeps dim text's 13 px floor, and title, body and
+   control read the system's faces -- the UI face (`--fx-font-ui`) is declared only inside the Forge (themes.css), so the
+   block above's would be invalid here. The /agent page's card and the test room's dock: the same selectors as above, so
+   this later block wins there and never matches under body.forge-page. The values are the block's before PR #6's import
+   (aa447c605d). */
+body:not(.forge-page) .agent-panel, body:not(.forge-page) .agent-testroom-dock {
+  --fx-type-title: var(--s2u-type-panel-heading);
+  --fx-type-body: 400 13px/18px var(--s2u-font-body);
+  --fx-type-control: 400 12px/16px var(--s2u-font-body);
+  --fx-type-caption: 500 13px/16px var(--s2u-font-label);
 }

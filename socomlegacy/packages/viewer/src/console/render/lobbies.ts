@@ -1,7 +1,8 @@
 import { LOBBY_WORDS } from '../adapters/lobbies';
 import { esc, ico, type IconName } from '../icons';
-import { OVERLAY_LOCK_WORDS, browseCustom, browseRows, overGame, type Adapters, type ConsoleState, type LobbyLine, type LobbyPlayers } from '../state';
+import { OVERLAY_LOCK_WORDS, browseCustom, browseRows, overGame, roomFull, type Adapters, type ConsoleState, type LobbyGameView, type LobbyLine, type LobbyPlayers, type LobbySeat } from '../state';
 import { screenHead } from './head';
+import { browseCardHtml, browseHtml, browseMapStill, type BrowseCard, type BrowseFact, type BrowseRow } from './browse';
 import { rowHtml, type Row } from './rows';
 import { aside, checksOf } from './profile';
 
@@ -82,6 +83,9 @@ const keyOf = (x: LobbyItem): string => x.id ?? `${x.kind}:${x.title}`;
 interface Seen { all: string; ids: readonly string[]; id: string | null }
 const seen = new WeakMap<ConsoleState, Partial<Record<'rooms' | 'room' | 'custom', Seen>>>();
 
+/** LUI-9: the briefing room tab shown at the last draw (`normalizeLobbies` keeps a poll's focus inside it). */
+const roomTabShown = new WeakMap<ConsoleState, number>();
+
 /** A screen pushed or returned to with its focus set on purpose: its list's last draw forgotten, so nothing moves it. */
 export function forgetFocus(s: ConsoleState, list: 'rooms' | 'room' | 'custom'): void {
   const book = seen.get(s);
@@ -129,9 +133,22 @@ export function normalizeLobbies(s: ConsoleState, a: Adapters): void {
     lb.game = null;
   }
   if (s.screen === 'room' && (lb.room === null || a.rooms.room?.(lb.room).kind !== 'ok')) { s.screen = 'rooms'; lb.room = null; }
+  if (s.screen !== 'room' && s.screen !== 'game' && lb.card !== undefined) delete lb.card;   // LUI-12: the room left, its card view forgotten
   if (s.screen === 'room') {
     const keys = lobbyRoomItems(a, lb.room).map(keyOf);
-    lb.row = keepFocus(s, 'room', [lb.room ?? '', ...keys], keys, lb.row);
+    const all = [lb.room ?? '', ...keys];
+    const prev = seen.get(s)?.room;
+    const changed = prev !== undefined && prev.all !== all.join('\n');
+    const tab = roomTabShown.get(s);
+    lb.row = keepFocus(s, 'room', all, keys, lb.row);
+    // LUI-9: a poll that changed the list keeps the focus inside the tab that was shown -- a vanished last game hands it
+    // to the game before it, not to the first player -- as each tab always holds a row ("No games yet" at least). A press
+    // changes no list, so L1 / R1 still switch the tab.
+    if (changed && tab !== undefined && roomTabOf(a, lb.room, lb.row) !== tab) {
+      const [lo, hi] = roomTabRows(a, lb.room, tab);
+      lb.row = Math.max(lo, Math.min(hi, lb.row));
+    }
+    roomTabShown.set(s, roomTabOf(a, lb.room, lb.row));
   }
   if (s.screen === 'game') lb.grow = Math.max(0, Math.min(lb.grow, lobbyGameItems(a, lb.game).length - 1));
   if (s.screen === 'custom' && !a.custom) s.screen = 'home';
@@ -183,20 +200,212 @@ const targetCheck = (s: ConsoleState, id: string): { text: string; ok: boolean }
 const empty = (key: string, label: string, eyebrow: string, back: string): string =>
   `<section class="cx-screen" aria-label="${esc(label)}" data-key="${key}">${head(eyebrow, label, '', back)}<div class="cx-screen__body">${rlist(`${key}-list`, label, '')}</div></section>`;
 
-/** A briefing room's detail: its count, ranks and lock in the head; its games, then its players by name. */
+/**
+ * LUI-9 (docs/plans/2026-12-09-launcher-submenus.md, "Briefing room"; LUI.R3): the briefing room on the Browse template
+ * (`./browse`, LUI-0) -- its items (`lobbyRoomItems`, unchanged: the games, then the players) under two tabs L1 / R1 step,
+ * Games and Players, each the run of items it holds, so the pad's row (`ConsoleState.lb.row`) says which tab is shown and
+ * every row keeps its index for the click. A browser adaptation: the launcher look, nothing of the game.
+ */
+export const BRIEFING_TABS = ['Games', 'Players'] as const;
+/**
+ * LUI-9: the card's views by name. LUI-12 (LUI.R4; the owner: "while hovering a briefing room allow l2/r2 to swithc the
+ * cards area, with the new view being the players on each side and the spectators above or below"): Details, and
+ * Players -- the focused game's seats by side, the spectators below. L2 / R2 switch them on a game (`../grammar`
+ * `pressLobbies`); they no longer page the room's list, which scrolls by its focus.
+ */
+export const BRIEFING_CARD_VIEWS = ['details', 'players'] as const;
+export type BriefingCardView = (typeof BRIEFING_CARD_VIEWS)[number];
+
+/** LUI-12: the view the room's card shows -- Players while `lb.card` names the open room, else Details. */
+export const briefingCardView = (s: ConsoleState): BriefingCardView => (s.lb.card !== undefined && s.lb.card === s.lb.room ? 'players' : 'details');
+
+/** LUI-12: L2 / R2 switch the card only with a game focused that the rooms adapter reads (on a player row the card is the room). */
+export function briefingCardFlips(s: ConsoleState, a: Adapters): boolean {
+  const it = lobbyRoomItems(a, s.lb.room)[s.lb.row];
+  return it?.kind === 'game' && it.id !== undefined && a.rooms.game?.(it.id).kind === 'ok';
+}
+
+/** LUI-12: L2 or R2 on a game: Details to Players, or back; remembered while the room is open (`normalizeLobbies`). */
+export function flipBriefingCard(s: ConsoleState): void {
+  if (briefingCardView(s) === 'players') delete s.lb.card;
+  else if (s.lb.room !== null) s.lb.card = s.lb.room;
+}
+
+/** LUI-12: the hint bar names the view L2 / R2 switch to. */
+export const briefingCardHint = (s: ConsoleState): string => (briefingCardView(s) === 'players' ? 'Details' : 'Players');
+
+/** LUI-12: the players view's words -- the sides as the launcher names them elsewhere (`../adapters/loadouts`, `./replays`). */
+export const BRIEFING_PLAYERS_WORDS = {
+  seal: 'SEALs', terrorist: 'Terrorists', players: 'Players', spectators: 'Spectators', joining: 'Joining',
+  emptySide: 'No players yet', noSpectators: 'No spectators', label: 'Players by side',
+} as const;
+/**
+ * LUI-12: the most rows a side's column draws -- 8 v 8 whole when nobody is joining; past it, its last row says how many
+ * more ("+N more"). One row fewer while a Joining line is drawn too, so the card's height is the same either way
+ * (`briefingRoomFit.test.ts`). The one list of a game with no side named fills two columns of as many rows.
+ */
+export const BRIEFING_SIDE_ROWS = 8;
+/** LUI-12: the most names the spectators' or Joining line draws before its "+N more" (its heading counts them all). */
+export const BRIEFING_LINE_NAMES = 6;
+const moreWords = (n: number): string => `+${n} more`;
+
+/**
+ * LUI-12: a side's column (`seal`, `terrorist`), or the one list of a game whose seats name no side (`all`, across both
+ * columns): its heading with its count, its names (one a row, at most `most`), or that it is empty.
+ */
+function sideHtml(side: 'seal' | 'terrorist' | 'all', names: readonly string[], most: number): string {
+  const title = side === 'all' ? BRIEFING_PLAYERS_WORDS.players : BRIEFING_PLAYERS_WORDS[side];
+  const shown = names.length > most ? names.slice(0, most - 1) : names;
+  const rows = names.length === 0
+    ? `<li class="cx-bplayers__empty">${esc(BRIEFING_PLAYERS_WORDS.emptySide)}</li>`
+    : shown.map((n) => `<li>${esc(n)}</li>`).join('') + (shown.length < names.length ? `<li class="cx-bplayers__more">${esc(moreWords(names.length - shown.length))}</li>` : '');
+  return `<section class="cx-bplayers__side is-${side}" aria-label="${esc(`${title}, ${names.length}`)}">`
+    + `<h3 class="cx-bplayers__head">${esc(title)} <span class="cx-bplayers__n">${names.length}</span></h3><ul class="cx-bplayers__names${side === 'all' ? ' is-two' : ''}">${rows}</ul></section>`;
+}
+
+/** LUI-12: the spectators' or Joining line: its heading with its count, then its names in one line (or that there are none). */
+function lineHtml(kind: 'spectators' | 'joining', names: readonly string[]): string {
+  const shown = names.slice(0, BRIEFING_LINE_NAMES);
+  const words = names.length === 0 ? BRIEFING_PLAYERS_WORDS.noSpectators
+    : [...shown, ...(shown.length < names.length ? [moreWords(names.length - shown.length)] : [])].join(' · ');
+  return `<p class="cx-bplayers__line is-${kind}"><span class="cx-bplayers__head">${esc(BRIEFING_PLAYERS_WORDS[kind])} <span class="cx-bplayers__n">${names.length}</span></span> `
+    + `<span class="cx-bplayers__who">${esc(words)}</span></p>`;
+}
+
+/**
+ * LUI-12: the players view's own part, from the seats the wire gives (LUI-11): the SEALs and the Terrorists in two
+ * columns, then the spectators (LUI.R4: below the sides, as the original's GAME LOBBY lists SEALS, TERRORISTS,
+ * SPECTATORS), then a seat with no side named under Joining. Every name escaped here: the card's `html` slot takes it as
+ * markup. Null where the wire withholds the names (a private game, the names route not answering): the caller says the
+ * counts instead.
+ */
+function seatsHtml(g: Extract<LobbyGameView, { kind: 'ok' }>): string | null {
+  const seats: readonly LobbySeat[] | null = g.seats && g.seats.length > 0 ? g.seats
+    : g.players.kind === 'names' ? g.players.names.map((name): LobbySeat => ({ name, side: null, spectator: false }))
+      : g.players.line === LOBBY_WORDS.nobody ? [] : null;
+  if (seats === null) return null;
+  const on = (side: LobbySeat['side']): string[] => seats.filter((x) => !x.spectator && x.side === side).map((x) => x.name);
+  const watching = lineHtml('spectators', seats.filter((x) => x.spectator).map((x) => x.name));
+  const open = `<div class="cx-bplayers" role="group" aria-label="${esc(BRIEFING_PLAYERS_WORDS.label)}">`;
+  // The review F1: no player seat names a side (an older central, sides not picked yet): one list, never two empty sides.
+  if (!seats.some((x) => !x.spectator && x.side !== null)) {
+    return `${open}<div class="cx-bplayers__sides">${sideHtml('all', on(null), 2 * BRIEFING_SIDE_ROWS)}</div>${watching}</div>`;
+  }
+  const joining = on(null);
+  const most = joining.length > 0 ? BRIEFING_SIDE_ROWS - 1 : BRIEFING_SIDE_ROWS;
+  return `${open}<div class="cx-bplayers__sides">${sideHtml('seal', on('seal'), most)}${sideHtml('terrorist', on('terrorist'), most)}</div>`
+    + `${watching}${joining.length > 0 ? lineHtml('joining', joining) : ''}</div>`;
+}
+
+/** How many of a room's items its Games tab holds: its games, or the one "No games yet" line; 0 for a room not read. */
+function gamesSpan(a: Adapters, id: string | null): number {
+  const v = id === null ? null : a.rooms.room?.(id) ?? null;
+  return v && v.kind === 'ok' ? Math.max(1, v.games.length) : 0;
+}
+
+/** LUI-9: the first and the last item index a room's tab holds (0 Games, 1 Players). */
+export function roomTabRows(a: Adapters, id: string | null, tab: number): [number, number] {
+  const last = Math.max(0, lobbyRoomItems(a, id).length - 1);
+  const g = gamesSpan(a, id);
+  return tab === 0 ? [0, Math.max(0, Math.min(last, g - 1))] : [Math.min(g, last), last];
+}
+
+/** LUI-9: the tab a room's item index is in. */
+export const roomTabOf = (a: Adapters, id: string | null, row: number): number => (row < gamesSpan(a, id) ? 0 : 1);
+
+/**
+ * LUI-9 (the render fold, words): what Cross does on a game of the room, said by the card's action and the legend alike.
+ * Cross opens the game's screen (`../grammar` `openGame`) and, on the launcher, makes the game the launch target
+ * (`setTarget`) -- unless it is the target already, it is full (refused with its toast), the rooms adapter has no row
+ * for it (nothing is set), or the console is over a game page (the overlay sets none). The plan's words "Set as launch
+ * target" name only the second half: the press opens the game first, so both are said where both happen.
+ */
+export const BRIEFING_CROSS_WORDS = { open: 'Open this game', target: 'Open and set as target' } as const;
+export function briefingCrossWords(s: ConsoleState, a: Adapters, id: string): string {
+  if (s.mode === 'overlay' || s.rooms.selected === id) return BRIEFING_CROSS_WORDS.open;
+  const r = a.rooms.row?.(id) ?? null;
+  return r && !roomFull(r) ? BRIEFING_CROSS_WORDS.target : BRIEFING_CROSS_WORDS.open;
+}
+
+/** A count fact of a game, by its label, when the game has it. */
+const factOf = (lines: readonly LobbyLine[], label: string): BrowseFact[] =>
+  lines.filter((l) => l.kind === 'fact' && l.label === label).map((l) => ({ label: l.label, value: l.value }));
+
+/**
+ * LUI-9: the card of the game the focus is on, Details: the map still as its hero (`./browse` `browseMapStill`, by the
+ * game's stem; none, the map's name in words), the game's name over it under its state, GAME DETAILS' facts in their order
+ * (`../adapters/lobbies` `gameDetail`), then the players and the spectators as counts -- only the facts the game has --
+ * and a note line where GAME DETAILS has one. Cross opens the game (and, on the launcher, makes it the launch target, as
+ * the row's Cross does). On a player's row, or a room with no game, the card is the room: its name, its facts, its games.
+ */
+export function briefingCard(s: ConsoleState, a: Adapters, view: BriefingCardView): BrowseCard | null {
+  const v = s.lb.room === null ? null : a.rooms.room?.(s.lb.room) ?? null;
+  if (!v || v.kind !== 'ok') return null;
+  const it = lobbyRoomItems(a, s.lb.room)[s.lb.row];
+  const g = it?.kind === 'game' && it.id !== undefined ? a.rooms.game?.(it.id) ?? null : null;
+  if (view === 'players' && it?.kind === 'game' && g && g.kind === 'ok') {
+    // LUI-12: the same hero and Cross; the seats by side in place of the facts -- or, the names withheld, the counts the
+    // wire gives (Players, Spectators) and its line saying why.
+    const map = g.details.find((l) => l.kind === 'fact' && l.label === 'Map')?.value ?? it.title;
+    const html = seatsHtml(g);
+    const why = g.players.kind === 'note' ? g.players.line : '';
+    return {
+      label: `Game ${g.name}, players`, title: g.name, kicker: BRIEFING_PLAYERS_WORDS.label,
+      still: browseMapStill(g.stem ?? null, g.variant, map),
+      ...(html !== null ? { html } : { facts: [...factOf(g.facts, 'Players'), ...factOf(g.facts, 'Spectators')], ...(why ? { note: why } : {}) }),
+      actions: [{ button: 'cross', label: briefingCrossWords(s, a, g.id), act: 'lbrow', i: s.lb.row }],
+    };
+  }
+  if (it?.kind === 'game' && g && g.kind === 'ok') {
+    const map = g.details.find((l) => l.kind === 'fact' && l.label === 'Map')?.value ?? it.title;
+    const facts: BrowseFact[] = [
+      ...g.details.filter((l) => l.kind === 'fact').map((l) => ({ label: l.label, value: l.value })),
+      ...factOf(g.facts, 'Players'), ...factOf(g.facts, 'Spectators'),
+    ];
+    const note = g.details.filter((l) => l.kind === 'note').map((l) => l.label).join(' ');
+    return {
+      label: `Game ${g.name}`, title: g.name, kicker: g.inProgress ? LOBBY_WORDS.inProgress : LOBBY_WORDS.inLobby,
+      still: browseMapStill(g.stem ?? null, g.variant, map), facts, ...(note ? { note } : {}),
+      actions: [{ button: 'cross', label: briefingCrossWords(s, a, g.id), act: 'lbrow', i: s.lb.row }],
+    };
+  }
+  return {
+    label: `Briefing room ${v.name}`, title: v.name, kicker: 'Briefing room',
+    facts: [...v.facts.filter((l) => l.kind === 'fact').map((l) => ({ label: l.label, value: l.value })), { label: 'Games', value: String(v.games.length) }],
+  };
+}
+
+/** LUI-9: the card's markup for a view (empty when the room is not read). */
+export function briefingCardHtml(s: ConsoleState, a: Adapters, view: BriefingCardView): string {
+  const c = briefingCard(s, a, view);
+  return c ? browseCardHtml(c) : '';
+}
+
+/** LUI-9: an item as a Browse row: a game opens (its line under its name); a player or a note is read only (muted). */
+const briefingRow = (x: LobbyItem, at: number): BrowseRow => ({
+  id: x.id ?? `${x.kind}-${at}`, title: x.title, ...(x.sub ? { sub: x.sub } : {}), at, ...(x.kind === 'game' ? {} : { muted: true }),
+});
+
+/**
+ * A briefing room's detail (LUI-9): its count, ranks and lock in the head (as before); under it the Browse template --
+ * the tabs, the shown tab's rows (each its item's index, the click `lbrow` as before), and the card of the focused row.
+ */
 export function lobbyRoomHtml(s: ConsoleState, a: Adapters): string {
   const v = s.lb.room === null ? null : a.rooms.room?.(s.lb.room) ?? null;
   if (!v || v.kind !== 'ok') return empty('lobby-room', 'Briefing room', 'Play online · Browse rooms', 'Browse rooms');
   const items = lobbyRoomItems(a, s.lb.room);
-  const f = items[s.lb.row];
+  const tab = roomTabOf(a, s.lb.room, s.lb.row);
+  const [lo, hi] = roomTabRows(a, s.lb.room, tab);
+  const rows = items.slice(lo, hi + 1).map((x, k) => briefingRow(x, lo + k));
   const checks = [...v.facts.map((x) => ({ text: `${x.label}: ${x.value}`, ok: true })), ...(v.locked ? [{ text: 'Password', ok: false }] : []), ...targetCheck(s, v.id)];
-  const about = f?.kind === 'game' ? aside('About this game', f.title, f.sub, 'Cross opens its players and its settings.')
-    : aside('About this room', 'Briefing room', 'Its games, then who is in it, by name only.', '');
+  const card = briefingCard(s, a, briefingCardView(s));                // LUI-12: the view L2 / R2 last chose in this room
   return `<section class="cx-screen" aria-label="${esc(`Briefing room ${v.name}`)}" data-key="lobby-room">
     ${head('Play online · Browse rooms', v.name, checksOf(checks), 'Browse rooms')}
     <div class="cx-screen__body">
-      ${rlist('lobby-room-list', 'Games and players', sections('lbrow', s.lb.row, items, (x) => x.kind === 'game', [['Games', Math.max(1, v.games.length)], ['Players', items.length - Math.max(1, v.games.length)]]))}
-      ${about}
+      ${browseHtml(rows, {
+        key: 'lobby-room', act: 'lbrow', focus: s.lb.row - lo, label: BRIEFING_TABS[tab] ?? 'Games',
+        tabs: { items: BRIEFING_TABS, current: tab, act: 'lbtab', label: 'Games and players' }, card,
+      })}
     </div>
   </section>`;
 }

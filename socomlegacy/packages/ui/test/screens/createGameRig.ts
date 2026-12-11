@@ -140,6 +140,7 @@ export function createGameRig(o: CreateGameRigOptions = {}) {
   const commands = mountCreateGame(host, {
     uiVars, valves: () => m.valves, event, missions: discMissions, roomWorldId: () => o.roomWorldId ?? ROOM.worldId,
     respawnRules: o.respawnRules,
+    ownerDefaults: () => m.createGameDefaults === 'applied',            // OT.R230's tie, as the page's session mounts it
     ...(o.offered ? { offered: o.offered } : {}),
     service: {
       createGame: (req) => {
@@ -154,7 +155,9 @@ export function createGameRig(o: CreateGameRigOptions = {}) {
   slot.connect(parts.makePopup);
   const movie = { service: { background: { on: () => true, off: () => true }, play: () => {} } as unknown as MovieService, frame: () => 'menu' as const, unload: () => {}, load: () => input.built() };
   const lookup = dialogLookup([readerc]);
+  const warnings: string[] = [];                                      // OT.R230: FrontEndMachine's CREATE GAME defaults warning
   m = new FrontEndMachine({
+    warn: (msg) => { warnings.push(msg); },
     dialog: (n) => { opened = n; return lookup(n); }, sets, host, popups: slot, startDialog: WORLD,
     build: { face, captions },
     built: (b) => { parts.built(b); builtName = opened; builds.push(opened); }, draw: skb.drawOver(parts.draw), widgetsTick: parts.widgetsTick, setEnabled: parts.setEnabled,
@@ -190,6 +193,6 @@ export function createGameRig(o: CreateGameRigOptions = {}) {
   const go = (name: string): void => { for (let i = 0; i < 16 && focused() !== name; i++) press('DOWN', 6); };
   return {
     m, parts, input, skb, uiVars, loc, run, settle, frame, press, type, outcomes, node, text, valve, str, focused, list, shown, popupText, current, enter, go,
-    builds, sound, events, requests, created, lost, commands, host, frames: () => frames, last: () => last, dialog: CREATE_GAME,
+    builds, sound, events, requests, created, lost, commands, host, frames: () => frames, last: () => last, dialog: CREATE_GAME, warnings,
   };
 }

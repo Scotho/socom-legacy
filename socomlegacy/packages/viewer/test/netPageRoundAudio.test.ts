@@ -56,6 +56,7 @@ function page(o: PageOpts = {}) {
     playStream: (n: string): StreamPlay => { calls.push(`${clock.t} voice ${n}`); return 'played'; },
     stopMusic: () => undefined,
     stopTransient: vi.fn(),
+    dropSceneSlots: vi.fn(),
   };
   const hud = { postMessage: () => undefined, setTimer: () => undefined, setHealth: () => undefined, setScoreRows: () => undefined, setRoundScreen: () => undefined, startRound: () => undefined };
   const walk = {
@@ -238,6 +239,24 @@ describe('the round\'s result on the page: the map\'s script, once a round (INT.
     expect(b.audio.stopTransient).toHaveBeenCalledTimes(1);
     expect(a.calls).toEqual(['5 music MUS_MP_SEAL_INTRO_4', '20 voice ^PH_0014']);
     expect(b.calls).toEqual(['5 music MUS_MP_SEAL_INTRO_4', '20 voice ^PH_0014']);
+  });
+});
+
+describe("R653 (Codex; seat-door's mend): the page's close keeps the world's held sounds, the level's end drops them", () => {
+  it("NetPage.close() (a Play-mode switch in the online test room reopens the page on the SAME world) stops the voices and keeps the held slots; an abandoned round drops them", () => {
+    const b = page({ map: 'MP51', cues: MP51 });
+    b.server(START);
+    b.run(2);
+    b.audio.stopTransient.mockClear(); b.audio.dropSceneSlots.mockClear();
+    b.net.close();
+    expect(b.audio.stopTransient, "the voices stop").toHaveBeenCalledTimes(1);
+    expect(b.audio.dropSceneSlots, "the held slots stay: the world runs on").not.toHaveBeenCalled();
+    const a = page({ map: 'MP51', cues: MP51 });
+    a.server(START);
+    a.run(2);
+    a.audio.dropSceneSlots.mockClear();
+    a.server({ type: 'abandoned' } as ServerEvent);
+    expect(a.audio.dropSceneSlots, "the level left: the held slots go").toHaveBeenCalledTimes(1);
   });
 });
 

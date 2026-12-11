@@ -873,6 +873,59 @@ describe("LATER 109: the trigger held through the own release's reversed clip", 
   });
 });
 
+/**
+ * LATER 1678 (`./net/emplacement` DISMOUNT_FIREARM_UNDER_ITEM_READING 'primary'; the atlas triage B3-25, reading, pending
+ * review): r0004's release (0x54a900, D4:L452157-452169) draws the primary over the pistol under an item kept at the mount
+ * and writes `+0xf79` from it with no swap clip -- the part's `drawn` lays that firearm in the hand (`MatchFirearm.place`),
+ * as the room's `releaseTurret` does on its mover. No game data: a synthetic clip and turret.
+ */
+describe('LATER 1678: the own release confirmed lays the chosen firearm in the hand, through the part both pages mount', () => {
+  const PARAMS: GridParams = { atomCount: 8192, posts: 16, cellDim: 200, cellsX: 10, cellsZ: 10, originX: -1000, originZ: -1000 };
+  const FLOOR: WorldPoly = { modelName: 'worldmodel', path: 'worldmodel/floor', region: 0, ditype: 3, material: 25, ptcount: 4, cameratype: 0,
+    points: Float32Array.from([-1000, 0, 1000, 1000, 0, 1000, 1000, 0, -1000, -1000, 0, -1000]) };
+  const OWNERS: CollisionOwner[] = [{ modelName: 'worldmodel', path: 'worldmodel/floor0', first: 0, count: 1 }];
+  const DEG = Math.PI / 180, AFTER = 40;
+  const clip = (name: string, keys: number): MotionClip => ({ name, version: 0, duration: keys / 30, frameCount: keys,
+    parts: [{ index: 0, name: 'skel_root', flags: 0x0c, translations: new Float32Array(keys * 3), rotations: new Float32Array(keys * 4) }] } as unknown as MotionClip);
+  const release = (kept: 'item' | 'secondary', item: 'rifle' | 'pistol'): string[] => {
+    const place = {
+      id: 0, root: 'worldmodel/syn_turret', name: 'syn_turret', origin: [0, 13.5, 0], facing: 0,
+      parts: { turret: 'syn/turret', gun: 'syn/turret/gun', firepoint: 'syn/turret/gun/firepoint' },
+      gunOrigin: [0, 13.5, 0], firepointOrigin: [0, 13.5, -9.7], limits: { yaw: [-70 * DEG, 70 * DEG], pitch: [-45 * DEG, 45 * DEG] },
+      mountRange: 22, mountAngleCos: Math.cos(35 * DEG), weapon: null, ammoInit: 750,
+    };
+    const map = { turrets: [place] } as unknown as LoadedMap;
+    let seq = AFTER;
+    const client = { state: 'open', role: 'player', id: 1, send: () => {}, lastSeq: () => seq, viewTick: () => 3 };
+    const entry = { playback: 0.3, refPt: [0, 0, 0] };
+    const placed: string[] = [];
+    const { acts } = rig({
+      map: () => map, net: () => ({ client }) as unknown as NetPage,
+      firearm: { held: () => {}, fire: { subscribe: () => () => {} }, item: () => item, place: (to) => { placed.push(to); } },
+      turret: {
+        clips: () => ({ clips: [clip('seal_stand2turret', 26), clip('seal_p_stand2turret', 26), clip('seal_turret_poses', 3)], table: [['seal_stand2turret', entry], ['seal_p_stand2turret', entry], ['seal_turret_poses', { playback: 1 }]] as never }),
+        hand: () => 1, kit: () => ({ kept, hasPrimary: true, hasSecondary: true }),
+      },
+    });
+    let tell = null as ((ev: unknown) => void) | null;
+    acts.follow({ on: (l: (ev: unknown) => void) => { tell = l; return () => {}; } } as never);
+    tell!({ type: 'turret', id: 0, occupant: 1, ammo: 750, steer: { ticks: 0, after: AFTER } });
+    const w = { state: { x: 0, y: 0, z: 8.5, yaw: 0, vx: 0, vz: 0, pitch: 0 }, grid: groundGrid(packGround(PARAMS, [FLOOR], OWNERS)) };
+    while (seq < AFTER + 75) { acts.turrets.holdTick(w); seq++; }    // LATER 151: past the release's wait
+    expect(acts.turrets.action(), 'the dismount sent').toBe(true);
+    expect(acts.turrets.mounted(), 'released at the press (predicted)').toBeNull();
+    expect(placed, 'nothing laid before the room confirms').toEqual([]);
+    tell!({ type: 'turret', id: 0, occupant: null, ammo: 750 });
+    return placed;
+  };
+
+  it('an item kept over the pistol: the rifle laid in the hand at the release; the bare pistol kept: nothing laid', () => {
+    expect(release('item', 'pistol')).toEqual(['rifle']);
+    expect(release('secondary', 'pistol')).toEqual([]);
+    expect(release('item', 'rifle'), 'the primary already in the hand').toEqual([]);
+  });
+});
+
 describe("LATER 175 (research 215 s8.6): the mount's kit lock wired from the firearm, through the part both pages mount", () => {
   it("TurretPageDeps.kitLocked from Fire.state: a reloading or after-shot firearm offers no mount (no target, no prompt), an idle one offers it; a firearm with no state never locks (was: offered under the lock)", () => {
     const DEG = Math.PI / 180;
@@ -924,6 +977,27 @@ describe("LATER 175 (research 215 s8.6): the mount's kit lock wired from the fir
     expect(acts.turrets.prompt()).toBeNull();
     set = false;
     expect(acts.turrets.target(), 'the set given back: offered again').toBe(0);
+  });
+  it("LATER 1483 (the review's F2): while Place claymore plays no mount is offered (r0004's action 10, 0x5baed4-0x5baef0; MOUNT_DURING_PLACEMENT_READING) -- the page's half of the room's 'mount: placing'", () => {
+    const DEG = Math.PI / 180;
+    const place = {
+      id: 0, root: 'worldmodel/syn_turret', name: 'syn_turret', origin: [0, 0, 0], facing: 0,
+      parts: { turret: 'syn/turret', gun: 'syn/turret/gun', firepoint: 'syn/turret/gun/firepoint' },
+      gunOrigin: [0, 0, 0], firepointOrigin: [0, 0, -5], limits: { yaw: [-70 * DEG, 70 * DEG], pitch: [-45 * DEG, 45 * DEG] },
+      mountRange: 22, mountAngleCos: Math.cos(35 * DEG), weapon: null, ammoInit: 750,
+    };
+    const map = { turrets: [place] } as unknown as LoadedMap;
+    let hold: string | null = null;
+    const { acts, walk } = rig({ map: () => map });
+    Object.assign(walk, { feet: () => [0, 0, 8.5], holdingClip: () => hold });
+    expect(acts.turrets.target(), 'no hold: offered').toBe(0);
+    hold = 'seal_place_claymore';
+    expect(acts.turrets.target(), 'Place claymore playing: none').toBeNull();
+    expect(acts.turrets.prompt()).toBeNull();
+    hold = 'seal_throw_grenade';
+    expect(acts.turrets.target(), 'another hold: offered').toBe(0);
+    hold = null;
+    expect(acts.turrets.target(), 'the placing over: offered again').toBe(0);
   });
   it("P37 (the review's F3): the turret page's `moveBusy` reads the walk's traversal `busy()` -- a move holding the mover offers no mount, none or an idle one offers it (the room's 'mount: busy')", () => {
     const DEG = Math.PI / 180;
@@ -1251,25 +1325,25 @@ describe('A1: the take of this page\'s own reservation, through the part both pa
     expect(s.starts[0]).toBeCloseTo(want, 9);
   });
 
-  it('refused on its own body: the word sent, nothing taken', () => {
+  it('refused on its own body: the word sent, saying so (`refused`, LATER 1886), nothing taken', () => {
     const s = seated({ refused: true });
     s.acts.turrets.action(); s.step(2);
     s.tell({ type: 'turret', id: 0, occupant: 1, ammo: 750, reserved: true });
     expect(s.order).toEqual(['walk.mountRefused']);
-    expect(s.sent.at(-1)).toEqual({ type: 'mountTake', seq: 103, turret: 0 });
+    expect(s.sent.at(-1)).toEqual({ type: 'mountTake', seq: 103, turret: 0, refused: true });
     expect(s.acts.mounted()).toBe(false);
   });
 
-  it("a reload's delay carried (1 s, pressed on 100 + 1 = 101: the window 161): the turret's trigger held through the room's own end, 101 + turretReloadCountdown(1) = 162, the round after it the turret's", () => {
-    expect(turretReloadCountdown(1).commands).toBe(61);
+  it("a reload's delay carried (1 s, pressed on 100 + 1 = 101: the window 161): the turret's trigger held through the room's own end, 101 + turretReloadCountdown(1) = 161 (LATER 1858: 60 on the game frame, was 61 at 1/60), the round after it the turret's", () => {
+    expect(turretReloadCountdown(1).commands).toBe(60);
     const s = seated({ carried: { kind: 'reload', seconds: 0.9, until: 161, delay: 1 } });
     s.acts.turrets.action(); s.step(4);
     s.tell({ type: 'turret', id: 0, occupant: 1, ammo: 750, reserved: true });
     expect(s.acts.turrets.reloading()).toBe(true);
-    s.step(162 - 104);
-    expect(s.acts.turrets.reloading(), 'through 162').toBe(true);
+    s.step(161 - 104);
+    expect(s.acts.turrets.reloading(), 'through 161').toBe(true);
     s.step(1);
-    expect(s.acts.turrets.reloading(), 'from 163').toBe(false);
+    expect(s.acts.turrets.reloading(), 'from 162').toBe(false);
   });
 
   it("fold 3: nothing carried (Fire.mountTake null: a swap, a ring replaced) -- the turret's trigger is not held at the take", () => {

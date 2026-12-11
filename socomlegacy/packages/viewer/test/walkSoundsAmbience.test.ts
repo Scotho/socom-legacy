@@ -71,7 +71,7 @@ describe('mountSound: the dead cycle keeps the beds (leaveSelf -> fly, resumeBod
     const audio = new GameAudio(silentOut(), () => 0.5, { inline: false });
     const on = vi.spyOn(audio, 'setAmbience'), env = vi.spyOn(audio, 'setEnvironment');
     const walk = {
-      mode: () => mode, drawnFeet: (): [number, number, number] => [0, 0, 0], posture: () => 'stand' as const,
+      mode: () => mode, drawnFeet: (): [number, number, number] => [0, 0, 0], posture: () => 'stand' as const, stance: () => 'stand' as const,
       grid: () => (mode === 'walk' ? GRID : null), gridOfGround: () => GRID,
     };
     const sound = mountSound({

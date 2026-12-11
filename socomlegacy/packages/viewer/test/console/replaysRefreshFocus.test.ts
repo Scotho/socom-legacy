@@ -97,7 +97,7 @@ async function toList(ctl: ConsolePage['ctl']): Promise<void> {
   ctl.press('cross');
   expect(ctl.S.screen).toBe('replays');
 }
-const focusedId = (): string | undefined => document.querySelector<HTMLElement>('#stage .cx-room.is-focused')?.dataset['fk']?.replace('replay-', '');
+const focusedId = (): string | undefined => document.querySelector<HTMLElement>('#stage .cx-browse__row.is-focused')?.dataset['fk']?.replace('replay-', '');
 
 describe('Square (Refresh) on the replays list keeps the focus on its row', () => {
   it.each(['page', 'overlay'] as const)('%s mode, the pad: Down to the second row, Square -- the list asked again, the focus still there', async (mode) => {
@@ -110,7 +110,7 @@ describe('Square (Refresh) on the replays list keeps the focus on its row', () =
     tap(p, SQUARE);
     expect(src.list).toHaveBeenCalledTimes(2);
     await flush();
-    expect(document.querySelectorAll('#stage .cx-room')).toHaveLength(2);
+    expect(document.querySelectorAll('#stage .cx-browse__row')).toHaveLength(2);
     expect(ctl.S.rp.row).toBe(1);
     expect(focusedId()).toBe(id(1));
   });
@@ -136,7 +136,7 @@ describe('Square (Refresh) on the replays list keeps the focus on its row', () =
     expect(focusedId()).toBe(id(1));
     tap(p, SQUARE);
     await flush();
-    expect(document.querySelectorAll('#stage .cx-room')).toHaveLength(3);
+    expect(document.querySelectorAll('#stage .cx-browse__row')).toHaveLength(3);
     expect(focusedId()).toBe(id(1));
     expect(ctl.S.rp.row).toBe(2);
   });

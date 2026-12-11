@@ -38,7 +38,7 @@ const command = (fn: string, arg: string, recipientVar: string): ZAnimUiCommand 
 const fwd = (name: string, message: string, messageType = 0, id = 7): ChatFwdLine => ({ originatorAccountId: id, originatorAccountName: name, messageType, message });
 const strings = (v: UiVarValue | undefined): string[] => (v?.type === 'array' ? v.value.map((e) => (e.type === 'string' ? e.value : `<${e.type}>`)) : []);
 
-function rig(o: { state?: number; up?: boolean; found?: (name: string) => { status: number; accountId: number; accountName: string }; ticket?: () => string | null } = {}) {
+function rig(o: { state?: number; up?: boolean; found?: (name: string) => { status: number; accountId: number; accountName: string }; ticket?: () => string | null; censor?: (t: string) => string } = {}) {
   const uiVars = new UiVarManager();
   lobbySessionStart(uiVars);
   uiVars.set(uiVars.add(MEDIUS_LOBBY_NAME_VAR, null, 2), { type: 'string', value: 'Alpha' });
@@ -58,7 +58,7 @@ function rig(o: { state?: number; up?: boolean; found?: (name: string) => { stat
       const out = waiting; waiting = []; return Promise.resolve(out);
     },
   };
-  const chat = new BriefingRoomChat({ uiVars, lobby, service, rooms: () => ROOMS, event: (k) => { events.push(names[k]!); }, ticket: o.ticket });
+  const chat = new BriefingRoomChat({ uiVars, lobby, service, rooms: () => ROOMS, event: (k) => { events.push(names[k]!); }, ticket: o.ticket, ...(o.censor ? { censor: o.censor } : {}) });
   const host = new UiCommandHost({});
   chat.register(host);
   const set = (name: string, value: string): void => { uiVars.set(uiVars.add(name, null, 2), { type: 'string', value }); };
@@ -210,6 +210,50 @@ describe('the lines received (FUN_002f4ef0, the screen\'s line FUN_001f4d20)', (
     r.chat.received(fwd('carol', 'psst', 1));
     expect(r.panel()).toEqual([]);
     expect(r.lobbyPanel()).toEqual([`${CHAT_COLOUR.whisper}carol: psst\n`]);
+  });
+});
+
+/**
+ * PSR-6 (R4P.R11; product track, a browser adaptation with no original): the page's profanity filter, a `censor` the
+ * viewer hands in (its `censorIfOn`). The room's history keeps the line as received and masks it at each draw, so the
+ * switch applies to the lines already there; only a received line's message is masked, never its name, the page's own
+ * line or a line with no sender.
+ */
+describe('PSR-6: the profanity filter (`censor`) on the received lines', () => {
+  const darn = (t: string): string => t.replace(/\bdarn\b/gi, (w) => '*'.repeat(w.length));
+  it('the room\'s history masked at draw time: a live toggle over the stored lines; the name, the own line and a nameless line untouched', async () => {
+    let on = false;
+    const r = rig({ censor: (t) => (on ? darn(t) : t) });
+    r.chat.received(fwd('darn', 'darn it all'));
+    await r.send('darn mine');
+    r.chat.screenLine('darn notice', null, 1, CHAT_KIND.universe);
+    const off = [`${CHAT_COLOUR.room}darn: darn it all`, '\n', `${CHAT_COLOUR.room} socomc: darn mine`, '\n', `${CHAT_COLOUR.universe}darn notice`];
+    expect(r.panel()).toEqual(off);
+    on = true;
+    r.chat.drawRoom();
+    expect(r.panel()).toEqual([`${CHAT_COLOUR.room}darn: **** it all`, '\n', `${CHAT_COLOUR.room} socomc: darn mine`, '\n', `${CHAT_COLOUR.universe}darn notice`]);
+    expect(r.chat.roomLines()[0]!.text).toBe('darn: darn it all');   // the history keeps the line as received
+    on = false;
+    r.chat.drawRoom();
+    expect(r.panel()).toEqual(off);
+  });
+  it('out of state 11, the game lobby\'s panel: the message masked as it is drawn, the name not', () => {
+    const r = rig({ state: 17, censor: darn });
+    r.chat.received(fwd('darn', 'darn it', 1));
+    expect(r.lobbyPanel()).toEqual([`${CHAT_COLOUR.whisper}darn: **** it\n`]);
+  });
+  it('no censor: every line as before', () => {
+    const r = rig();
+    r.chat.received(fwd('bob', 'darn it'));
+    expect(r.panel()).toEqual([`${CHAT_COLOUR.room}bob: darn it`]);
+  });
+  it('a round\'s line is handed on as received: the round\'s sink masks it (the viewer\'s `mountRoundChat`)', () => {
+    const uiVars = new UiVarManager();
+    lobbySessionStart(uiVars);
+    const taken: { text: string; name: string; kind: number }[] = [];
+    const chat = new BriefingRoomChat({ uiVars, lobby: { up: true, state: () => 17 }, rooms: () => ROOMS, round: () => (l) => { taken.push(l); }, censor: darn });
+    chat.received(fwd('carol', 'darn it', 1));
+    expect(taken).toEqual([{ text: 'carol: darn it', name: 'carol', kind: CHAT_KIND.whisper }]);
   });
 });
 
@@ -406,6 +450,21 @@ describe('R4P-324: censorHashC, r0004 Censor\'s #C rewrite, on the room line and
     await flush(); await flush();
     expect(sent).toEqual([{ messageType: 1, targetId: 42, message: '#\u00b2xyz go' }]);
     expect(taken).toEqual([{ text: '#Cxyz go', name: 'socomc', kind: CHAT_KIND.whisper, own: true }]);
+  });
+
+  it('R416: a whisper to oneself received while a round runs reaches the round sink as the OWN line (never masked)', () => {
+    const uiVars = new UiVarManager();
+    lobbySessionStart(uiVars);
+    const taken: unknown[] = [];
+    const chat = new BriefingRoomChat({
+      uiVars, lobby: { up: true, state: () => 17, account: () => 'socomc' }, rooms: () => ROOMS, round: () => (l) => { taken.push(l); },
+    });
+    chat.received(fwd('socomc', 'coon', 1));
+    chat.received(fwd('bob', 'coon', 1));
+    expect(taken).toEqual([
+      { text: 'socomc: coon', name: 'socomc', kind: CHAT_KIND.whisper, own: true },
+      { text: 'bob: coon', name: 'bob', kind: CHAT_KIND.whisper },
+    ]);
   });
 });
 

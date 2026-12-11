@@ -149,15 +149,23 @@ export async function inLobby(p: Page): Promise<void> {
 
 /**
  * CREATE GAME: the game's name, the map captioned `caption` (FROSTFIRE by default; `menuSides.spec.ts` plays VIGILANCE
- * and CROSSROADS too) the play list's one map, SQUARE to create (`create_game`).
+ * and CROSSROADS too) the play list's one map, SQUARE to create (`create_game`). With `minutes`, ROUND TIME is stepped
+ * to it first (CROSS on `RoundTime_btn`, `SetRT_valve` 4 to 10, checked on `mp_max_round_time`); without, the screen's
+ * default (4 minutes since OT.R230).
  */
-export async function createGame(p: Page, name: string, caption = 'FROSTFIRE'): Promise<void> {
+export async function createGame(p: Page, name: string, caption = 'FROSTFIRE', minutes?: number): Promise<void> {
   await key(p, 'ArrowUp');
   await at(p, 'dlgMPBriefingRoom.rdr', 'CRgame');
   await pressUntil(p, 'Enter', 'CREATE GAME', (s) => s.dialog === 'dlgCreateGame.rdr');
   await at(p, 'dlgCreateGame.rdr', 'gamename_btn');
   await pressUntil(p, 'Enter', 'the soft keyboard', (s) => s.keyboard);
   await typeIn(p, name);
+  if (minutes !== undefined) {
+    const roundTime = (): Promise<number | null> => p.evaluate(() => (window as Hooked).__frontEnd?.session.opener.valves.find('mp_max_round_time')?.value ?? null);
+    await focusOn(p, 'dlgCreateGame.rdr', 'RoundTime_btn');
+    for (let i = 0; i < 8 && (await roundTime()) !== minutes * 60; i++) await key(p, 'Enter');
+    expect(await roundTime(), 'CREATE GAME ROUND TIME: mp_max_round_time').toBe(minutes * 60);
+  }
   await focusOn(p, 'dlgCreateGame.rdr', 'SelectGames');                // by the ring, never a count of rows
   await pressUntil(p, 'Enter', 'the available maps', (s) => s.focused === 'AVAILABLE_MISSIONS' && s.ready);
   const captions = await p.evaluate(() => {

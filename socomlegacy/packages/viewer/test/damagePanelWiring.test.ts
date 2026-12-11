@@ -17,7 +17,7 @@ describe("main.ts wires the damage panel's gate in order", () => {
   it("padFrame: the buttons read, then the gate, then WEAPON EXCHANGE's edges, then the R2 inventory's frame", () => {
     const order = [
       'const down = new Set([...padButtonsDown(polled), ...padButtonsDown(touch.pad)]);',
-      'input = damagePanelFrame(hud, net, down, input, scoreboardKeys.held(), promptDevice());',
+      'input = damagePanelFrame(hud, net, down, input, scoreboardKeys.hold(), promptDevice());',   // LATER 2020: the board and Tab + D
       'const edges = exchangePart.edges(down);',
       'const game = menu || !walking ? input : inventory.frame(padMerged, input, dt, frameTime.real());',
     ].map(at);
@@ -32,5 +32,12 @@ describe("main.ts wires the damage panel's gate in order", () => {
     const up = at('damagePanelKey(hud, net, e.code, false, scoreboardKeys.held());');
     expect(up).toBeGreaterThan(at("globalThis.addEventListener('keyup', testroomKeys("));
     expect(up).toBeLessThan(at('if (exchangeInput.key(e.code, false, false))'));
+  });
+});
+
+describe('LATER 2020: both pages hand the gate the scoreboard hold and its Tab + D (OT.R192\'s page binds)', () => {
+  it('main.ts and matchMount.ts pass scoreboardKeys.hold() to damagePanelFrame', () => {
+    expect(src('main.ts')).toContain('damagePanelFrame(hud, net, down, input, scoreboardKeys.hold(), promptDevice())');
+    expect(src('matchMount.ts')).toContain('damagePanelFrame(hud, net, down, mergeInput(touch.input, pad), scoreboardKeys.hold(), promptDeviceOf(pads.count(), \'pad\'))');
   });
 });

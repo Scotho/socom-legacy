@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { createPrototypeLobbySession } from '../src/xboxPrototype/lobbySession';
 
 const BASE = 'https://experiment.example';
@@ -56,6 +57,55 @@ describe('experiment-only authenticated lobby session', () => {
     const { session, calls } = rig(c => c.path === '/account/create' ? json({ status: -989 }) : undefined);
     await expect(session.login('RendererTest', PASSWORD, true)).rejects.toThrow('status -989');
     expect(calls.map(c => c.path)).toEqual(['/account/create']);
+  });
+
+  // LATER 2061 (R573 / R586): a refused sign-in reads as the sign-in panel's words, never '/account/login: status -972'.
+  it('a banned sign-in reads as the ban words with the ticket line (and the public reason), not a status number', async () => {
+    const ticketLine = 'Any questions or concerns? Open a ticket on the SOCOM II Legacy Discord.';
+    const banned = rig(c => c.path === '/account/login' ? json({ status: -972, ban: { until: null } }) : undefined);
+    const plain = await banned.session.login('RendererTest', PASSWORD).then(() => '', (e: Error) => e.message);
+    expect(plain).toBe(`This account is banned. ${ticketLine}`);
+    const reasoned = rig(c => c.path === '/account/login' ? json({ status: -972, ban: { until: null, reason: 'cheating' } }) : undefined);
+    const withReason = await reasoned.session.login('RendererTest', PASSWORD).then(() => '', (e: Error) => e.message);
+    expect(withReason).toBe(`This account is banned.\nReason: cheating\n${ticketLine}`);
+    const noBan = rig(c => c.path === '/account/login' ? json({ status: -972 }) : undefined);   // an older central: no `ban`
+    expect(await noBan.session.login('RendererTest', PASSWORD).then(() => '', (e: Error) => e.message)).toBe(`This account is banned. ${ticketLine}`);
+    for (const m of [plain, withReason]) expect(m).not.toMatch(/status|-972/);
+  });
+
+  // LATER 2061, Codex's FAIL: a refused HTTP answer (429 when rate limited) reads as the modern panel reads it -- the body's
+  // Medius status when carried, else MediusFail (ACCOUNT_HTTP_REFUSAL_ADAPTATION) -- never '/account/login: HTTP 429'.
+  it('a rate-limited sign-in (HTTP 429) shows the panel words, never the HTTP code', async () => {
+    const said = async (body: unknown) => {
+      const { session } = rig(c => c.path === '/account/login' ? json(body, 429) : undefined);
+      return session.login('RendererTest', PASSWORD).then(() => '', (e: Error) => e.message);
+    };
+    expect(await said({})).toBe('Sign-in failed. Try again');                       // no status carried: MediusFail
+    expect(await said({ status: -978 })).toBe('Wrong password');                     // a status carried: its words
+    for (const m of [await said({}), await said({ error: 'slow down' })]) expect(m).not.toMatch(/HTTP|429|slow down/);
+  });
+
+  // LATER 2061, seat-door's nit (17:37Z): the page shows the words in #lobby-status (main.ts, textContent); a ban with its
+  // public reason is three lines, and the status line keeps them three (white-space: pre-line), never one run-on line.
+  it('the Lite page keeps a ban message\'s three lines: #lobby-status is white-space: pre-line', async () => {
+    const reasoned = rig(c => c.path === '/account/login' ? json({ status: -972, ban: { until: null, reason: 'cheating' } }) : undefined);
+    const message = await reasoned.session.login('RendererTest', PASSWORD).then(() => '', (e: Error) => e.message);
+    expect(message.split('\n')).toHaveLength(3);
+    const page = readFileSync(new URL('../xbox-renderer/index.html', import.meta.url), 'utf8');
+    expect(page).toMatch(/#lobby-status\{[^}]*white-space:\s*pre-line/);
+    expect(page).toContain('<p id="lobby-status" role="status">');
+  });
+
+  it('the other refused sign-ins read as the panel words: wrong password, no such account, any other a plain failure', async () => {
+    const said = async (status: number) => {
+      const { session } = rig(c => c.path === '/account/login' ? json({ status }) : undefined);
+      return session.login('RendererTest', PASSWORD).then(() => '', (e: Error) => e.message);
+    };
+    expect(await said(-978)).toBe('Wrong password');
+    expect(await said(-998)).toBe('No account by that name');
+    expect(await said(-966)).toBe('Sign-in failed. Try again');
+    const { session } = rig(c => c.path === '/account/login' ? json({ status: 'x' }) : undefined);
+    await expect(session.login('RendererTest', PASSWORD)).rejects.toThrow('/account/login: invalid status');
   });
 
   it('uses a validated placed-game door with its seat token and no login ticket', async () => {

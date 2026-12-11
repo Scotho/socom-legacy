@@ -336,7 +336,11 @@ PLAT-08's table rows 92 `GetLadderInfo` (0x2784d0, fn2 0x278750) and 173 `GetPla
   D:L192014-192019), else ONLINE (`%d min.` of +0x0c, S:0x3f4d38), BRIEFING ROOM (MAIN MENU, S:0x3f4d50, for a world
   whose name opens "Medius" -- `strncmp` 6, D:L192027 -- else the name) and GAME (D:L192038-192056: in a game, 3, its
   name; in a room, 2, "In Lobby" S:0x3f4da0 as a keyed cell in 91, 72, 36; 1 "Logging In" S:0x3f4d88; 0 "Disconnecting"
-  S:0x3f4d78, unreachable under the outer test; else " ").
+  S:0x3f4d78, unreachable under the outer test; else " "). The game's name is the whole `<name>$~<room>` the list
+  holds, drawn to its "$~" by the cell's text setter: the port's row carries the cut (`drawnGameName`,
+  `GAME_NAME_DRAWN_CUT_READING`, research 154 §7) -- before 2026-11-25 it carried the whole name, whose room ran over
+  TOTAL PLAYING TIME in the right list (the GAME row, list 1's last, and TOTAL PLAYING TIME, list 2's last, share the
+  frame's y 381 in `dlgMPBriefingRoom`; the list cuts no cell at its column, §4.4). Reading, pending review.
 - **PLAYER_INFO_DESCRIPTION** (D:L192061-192068): `[["DESCRIPTION:\n" (S:0x3f4de0), the description +0x9f]]`.
 - **PLAYER_INFO_VAR2** (D:L192069-192135): KILLS (+0x1c), DEATHS (+0x2a), SUICIDES (+0x2c), BOMBS PLANTED (+0x2e), BOMBS
   DEFUSED (+0x30), HOSTAGES RESCUED (+0x24), VIPs RESCUED (+0x26), VIPs KILLED (+0x28), BONUS OBJECTIVES (+0x22 `>> 6`),

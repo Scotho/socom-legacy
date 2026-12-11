@@ -223,9 +223,27 @@ slid. The game plays `seal_run_90r/l` at full stick (1.18x), `seal_rstrafe_fast`
 - **`NoInterrupt`** (`FUN_00587c20`, decomp 445514-445576; the stick test in `FUN_00550ef0`, 418180-418190): an action
   whose play is not ending this tick and whose phase is past its motion's `NoInterrupt` (`+0x30`: the loader's 0 when
   the key is absent, 1 when bare) gives way when a move axis passes 0.1 -- `FUN_005870e0(actor, 1)` runs the ground
-  state. So the soft landing (no `NoInterrupt`) is cut the moment the stick moves, the hard landing past 0.35 of its
+  state. So the soft landing (no `NoInterrupt`) is cut on the ask after the stick moves (LATER 1710: the phase read before the advance), the hard landing past 0.35 of its
   phase (0.33 s), the standing jump past 0.7 (0.73 s), the hits and the get-up past 0.8; the launch (`NoInterrupt ()`)
-  never. When the controller's `+0x30` answers ~~(read as the player's)~~ -- *corrected 2026-10-31 (SEP-POP, §6f):
+  never. **The phase is read BEFORE the update advances it** (LATER 1710, 2026-11-28; reading, pending review --
+  atlas-parity's r0004 read, non-author Opus, `w-later1710-jumplength/reading.md` sha256 f2845f21...: CanInterrupt
+  `FUN_0058d250` in CZSealBody::Tick, D4:L456866-456895): JUMP-CLIMB-OFFER-r0004's Table 6 (measured, one console) holds
+  the standing Jump on top while its phase reads 0.68653 and lets it go the update after it reads 0.71846 -- 22 game
+  frames under a held stick at a steady rate (its 23rd row a half-length update recurring every 57-58 rows, the game's
+  or PCSX2's: OPEN). The port's `Walker.interrupted` tests the clock as it stood before the tick's `runClocks`, so each
+  cut comes the tick after the port's former post-advance test (the jump on the 45th tick, was the 44th; the hard
+  landing on the 21st, was the 20th); the stance transitions pass through the same CanInterrupt call (D4:L486195-486202)
+  and keep `STANCE_CUT_TICK_READING`'s frame-behind rule, which meets the original's once-a-frame ask for their ODD
+  threshold tick counts as the one-tick rule does for the jump's and landHard's EVEN ones; for ODD-count clips (land,
+  hitStomach, getUp, getUpBackwards) the one-tick rule cuts mid-frame, half a frame before the original's ask (named;
+  landHard's 21 is the rule's consequence, the landings' push against Tick unread). It assumes the action clock's unit
+  rate (`a.t += dt`). NOT YET (part 2, v0.4.35; atlas-parity's per-site read `w-later1710-pt2-sites/reading.md` sha256
+  86dd6273...): the holds' cut (`holdCut`, both passes one tick early), the reload's (`reloadCuttable`, one tick early
+  for NoInterrupt > 0), the net's command count (`noInterruptCommands`, the same if the push lands before the driver),
+  not the peek's (`actionInterruptible` is asked before `runClocks`, so it already reads the pre-advance clock: part 1's
+  Fable review F2); the climb's (`traversal.ts`) cuts
+  on the right update already (it holds the clip at key 0 on the press tick; W5 b1 #3). The jump's sideways control is the owner's
+  OT.R108, not a target (r0004's Tick_0 writes the forward speed only, D4:L479494-479507). When the controller's `+0x30` answers ~~(read as the player's)~~ -- *corrected 2026-10-31 (SEP-POP, §6f):
   `+0x30` is `IsAi`, the AI's controller answers and the player's does not* -- actions 100, 99, 25 (Stand -> Prone), 19
   (Crouch -> Prone), 17 (Stand -> Crouch) and `Pistol stand -> Prone` are never cut. ~~A transition played backwards
   (getting up) has its node's bit 1 cleared (`FUN_00580b70`, `FUN_00581c10`): never cut either.~~ *Corrected
@@ -271,6 +289,24 @@ slid. The game plays `seal_run_90r/l` at full stick (1.18x), `seal_rstrafe_fast`
     harness's Q16 rows (b0's fl0 run, table (vi)) read 0.0788 on the original (stand-turnL; stand-turnR 0.0683
     against the law's 0.0677; crouch-turnL 0.0641 against 0.0641) and 0.0386 / 0.0313 on the port before this
     change (half). `turnStepSpeed` (viewer `src/animator.ts`) takes the 2; `animator.test.ts` holds the arithmetic.
+  - **2026-11-28 (TURN-CLIP-GATE; reading, pending review): "off rest" is past 0.025, not any turn.** `FUN_00586570`
+    sets `cVar5 = FUN_0052eb60(&word, 0x650538, DAT_003f3420)` (D:L444863) -- `FUN_0052eb60` is an inclusive "within":
+    `-c <= a - b <= c` (D:L397713-397722) -- and with the move stick at rest calls `FUN_00586240`, the idle hold, while
+    the word is within 0.025f of rest (the float 0x3ccccccd at r0004 0x41eb00 = 0.02500000037252903, inclusive; the port's `TURN_IN_PLACE` is `Math.fround(0.025)` since the Codex second read cx-turn-clip), `FUN_00586050` (the Step) only past it (D:L444891-444896 and its two twins; the Fable review's F2).
+    Crouched (`FUN_00584c60`, action 0x15, D:L444196) and prone (`FUN_005845c0`, 0x1c, D:L443907) gate the same.
+    r0004: `FUN_0058bba0` calls the gate `FUN_00531c80(word, 0x64ecb8, DAT_0041eb00)` (D4:L485525); the predicate is
+    D4:L435981-435991 (gate D4:L435987) (r0001 D:L397713-397722); the idle/step picks `FUN_0058b870` / `FUN_0058b680` (the twins of
+    `FUN_00586240` / `FUN_00586050`) are D4:L485553-485558, D4:L485580-485585, D4:L485605-485610 (r0001 D:L444891-444896,
+    D:L444918-444923, D:L444943-444948); crouch `FUN_0058a290` D4:L484858 (r0001 D:L444196); prone `FUN_00589bc0`
+    D4:L484569 (r0001 D:L443907); the constant 0.025f is bytes `cd cc cc 3c` at r0004 0x41eb00 (`DAT_0041eb00`). The r0004
+    twins were read beside r0001 and are unchanged (only addresses moved); reading, re-read in r0004 by a Fable reviewer. The
+    body still turns at the slower word (the look law turns it; the gate is the clip's alone). The port's animator
+    played the step for any non-zero turn (`turn !== 0`); it now asks `|turn / turn_maxrate| > TURN_IN_PLACE` (viewer
+    `src/mover.ts`, the mover's own turn-memory gate). Seen by the owner in an EPH live session (r0004 against v0.4.33,
+    analog sticks, 2026-11-28: "the animation for turning kicks in far sooner and more aggressively in legacy"); the
+    capture (`eph-run-38` 20261128T175950Z, a capture comparison, unscored): standing, 0 of 1,430 PCSX2 frames with
+    |word| <= 0.025 in action 16 and all 427 above it, against 571 of the page's 579 in its step; prone 0 of 76 against
+    31 of 36; the yaw the same within ~0.1 deg over every segment. `animator.test.ts` TURN-CLIP-GATE holds the gate.
 - **The spine's nodes** (`FUN_00553ea0` 419595-419660, the ELF's names at 0x65c4c0...): `actor+0x2e8` skel_root,
   `+0x2ec` aimnodes, `+0x2f0` lfoot, `+0x2f4` rfoot, `+0x2f8` lhand, **`+0x2fc` spinelo**, `+0x300` rhand, `+0x304`
   hips (the headroom ray's start), `+0x308` head, `+0x30c` neck, `+0x310` spinehi, then the thighs, calves, arms,
@@ -361,7 +397,7 @@ slid. The game plays `seal_run_90r/l` at full stick (1.18x), `seal_rstrafe_fast`
   action stack. The port now carries the dead state into the body's snapshot (`MoverSnapshot.dead`: the page's own from
   `Walker.dead`, another page's copy from its snapshot's `alive`) and refuses the look on it (`Animator.aim`); no clip,
   list or timing changes. The two rotators the same block runs outside that gate (D:L439179-439190: the eyeballs and the
-  lids above) are LATER 990.
+  lids above) are LATER 990. *reading (reviewed at r0004, W5 B9 2026-11-28): r0004 twins r4 0x57f580 and 0x58d170 gate the rotator as r0001 does. ADDED: `DAT_0066ad60` (D4:L494957; W13 G3-1) only removes the HUMAN controller's look requests upstream, so this claim still binds AI bodies (`CSealCtrlAi::Tick` calls ScanTick at D4:L473610, ungated); the byte is in bss with one read (0x59ca54), and captures/head-look-r0004 logs it 0 on every row. UNTRACED: what drives a remote human body's look.*
 - **The raise weight** (`FUN_00286b80(actor+0x1160)`, the WEAPON workstream's `./weaponRaise`) now reaches the
   animator (`MoverSnapshot.aimWeight`): the twist runs only over 0 (439192) and is scaled by it; with the rifle down --
   5 s after the trigger, or after the last enemy the perception marked (research 321 s4.1.1 point 7) -- the upper body no longer takes the pitch, and the head look runs. The launcher anim set
@@ -477,6 +513,7 @@ EPH capture (`agent-mail/evidence/eph-tilt-measured-2026-10-31/FINDINGS.md` Q3, 
   (`FUN_0028c6e0` D:L134298-134305). The driver takes it when a move axis or the turn axis passes 0.1 (D:L418181-418185)
   and `FUN_005870e0` (D:L445113-445170) pops the play, sets the posture from the play left on top (+0x2b), and -- that
   play looped, bit 0x40 (D:L445158-445160) -- runs the stance's ground state (D:L445161-445168).
+- **Reviewed at r0004 (W5 B3 2026-11-28; reading (reviewed at r0004, W5 B3 2026-11-28)):** the cut reads the pre-advance phase -- `CanInterrupt` `FUN_0058d250` is called at D4:L456872 and the phase read at D4:L486212, and only Tick_0 (D4:L457158) stores the advance. `IsAi` is confirmed from the r0004 vtables (`CSealCtrl` 0x668e30, slot `+0x30` -> 0; `CSealCtrlAi` 0x668d70 -> 1). The `NoInterrupt` values off `motion.rdr` equal `ACTION_CLIPS` (COMBINED-CUT's cut is this reading applied to one more walker).
 - **The disc's `NoInterrupt`** (`motion.rdr` through `motionTable.ts`, the fixture): `seal_stand2crouch` absent (0),
   `seal_crouch2prone` absent (0), `seal_stand2prone` 0.9, `seal_dive2prone` bare (1: never). `ACTION_CLIPS` now holds
   them, pinned by `locomotion.test.ts` and `movementTables.parity.test.ts` with no exemption.
@@ -558,7 +595,7 @@ beside page v0.4.2 in SEPARATE, 3 trials each; capture, unscored).
   the velocity `+0x2c` (D:L416435-416455). T is the clip's `anim+0x10` (its `playback`) times `FUN_0028ada0`'s
   (n - 1) / n (D:L133349-133366): 0.9 x 32/33 = 0.8727 s. r0004: `FUN_0054d9a0`'s twin is 0x552790, the block at
   0x552800-0x5528b8 the same instructions (the 8.0 and -8.0 at 0x552880 and 0x55285c); `FUN_0028ada0`'s is 0x28c130,
-  unchanged.
+  unchanged. *Reviewed at r0004 (W5 B3 2026-11-28; reading (reviewed at r0004, W5 B3 2026-11-28)):* T = 0.9 x 32/33 = 0.8727 s off the disc; the MOVE-S6 re-arm block at D4:L494268-494367 is identical.
 - **What it does.** 8 / T of local z (behind) each second the clip is current, against the clip's own root travel
   (-8.39 forward, `MOTION_P.ZAR`). Over the port's one-shot (`ACTION_SECONDS`, playback x ((n - 1) / n)^2 = 0.8463 s)
   that is 7.76 u: net (0.99, -0.63), about 1.17 u. Capture: 0.9-1.1 u in each 0x13 on r0004 (crouch-then-full-mid,
@@ -622,7 +659,9 @@ beside page v0.4.2 in SEPARATE, 3 trials each; capture, unscored).
   D:L134092-134100). r0004 twins: `FUN_00552ec0` 0x558080 -- the three refusals unchanged (0x5581e4, 0x55827c,
   0x558474); r0004 adds, online only (`m_bNetwork` 0x45d481), a re-arm of the request to the posture when the crouch
   and prone branches' controller tests fail (0x5583a4-0x5583d8, 0x558524-0x558558), and clears the request and the
-  obstacle slot on an obstacle refusal (0x558334-0x558364, 0x5584d4-0x5584e4); and, on the outer gate's refuse path
+  obstacle slot on an obstacle refusal (0x558334-0x558364, 0x5584d4-0x5584e4) -- *corrected W5 B3 2026-11-28:* the
+  request is reset after an obstacle refusal only when `FUN_00287f10(+0x1160)` == 0 (D4:L457709-457713); (MOVE-1, 2 and 4
+  reviewed at r0004, W5 B3 2026-11-28: reading (reviewed at r0004, W5 B3 2026-11-28); the note has no MOVE-3); and, on the outer gate's refuse path
   (a top neither looped nor a transition -- where a press under the dive goes), 0x5580c0-0x558180: an unconditional
   `0x5b69e0(actor, 0)` (`FUN_005b0bb0`'s twin: the obstacle slot cleared), then, with `+0x174` == 3 and a prone peek on
   top (0x409cd0 / 0x409cd8), the request written 1 and the peek left (0x582e60), returning 1 (the r0004 movement
@@ -746,28 +785,17 @@ beside page v0.4.2 in SEPARATE, 3 trials each; capture, unscored).
   0x12 after a full-stick pop let go, and its posture crouch through the run. The release is built (LATER 678,
   2026-11-04, 'stand-to-crouch': `FUN_00584c60`'s idle branch, research 217 §2.9; SEPARATE only, OT.R93's gate);
   the posture stand through the run is not (the hull and hit volumes follow it). Owed: the run's posture write.
-- **`CROUCH_RUN_SPEED_READING`** (`mover.ts`, `'standing run 65 u/s (original: about 0.82 of it, cause unread)'`;
-  MOVE-PARITY finding 19's Q2, 2026-11-14; named, no value change; reading, pending review): the crouched full-stick
-  run's ground speed. The port's crouch run past `CROUCH_RUN` sets `posture` stand and runs the standing blend, so it
-  covers 65 u/s. **Settled, 2026-11-14: the port's 65 is the original's; the 0.82 below was an obstruction.** The rig's
-  matrix (F154, the Shadow relay's 03:33Z line; records under the bucket's
-  `gate-runner/shadow/out/2026-11-14/q10-hitreg/move-parity/`, relayed, not yet re-scored by the harness) found the
-  capture start c1 obstructed past about 40 u on +z and +x, and ran again from open spots ((900, 600) for D/W, (960, 690)
-  for A/W): crouched, full W 64.9 u/s and full W+D 64.3 -- not slower. So the value holds and nothing in the port
-  changes; the constant's own text (`'original: about 0.82 of it'`) is stale, and its retirement (the constant, this
-  row and research 101's) is owed in the next batch -- a code change, not made on 2026-11-14. The Q15/Q16 runs below,
-  kept as they were read: *Measured* (AH-4's Q15/Q16 rig runs, capture, from c1): crouched, full W, 52.0-53.2 u/s (3 runs) and full W+D
-  54.8 at travel -47.4 against -45.0, the velocity word's |vel| 65 in all -- about 0.82 of it; standing, full W+D from
-  the same start, 64.4-64.6 at -45.0, so not a block of the path (inferred). *Read*: `FUN_00584c60`'s run branch
-  (D:L444171 on) plays the standing run with the stance word `+0x174` still 1 (its play type 2 push, D:L444184); the
-  slope and water factor scales the stick before the band (|vel| stays 65) and `DAT_0064fc80` is 1 forward, so neither
-  explains it. *Not read*: the cause -- the move or collision step taking the stance word 1 through the run, or a
-  per-tick stall the mean hides. Owed: the rig's per-sample position deltas of crouch-diag against stand-diag (a
-  uniform 0.82 or stalls); a per-tick trace of the position against `+0x2c..+0x34` x dt and `+0x174` through a crouched
-  run; a read of the move and collision step's use of the stance word. The 2.4-degree heading offset goes with it.
-  (Those owed items are void with the matrix's open-ground runs; the moving rows the harness scored from c1 -- Q15's
-  three crouched forward speeds and Q16's crouch-diag and st-halfL rows -- want a re-run from the open spots before they
-  are read as gaps.)
+- **`CROUCH_RUN_SPEED_READING`, RETIRED 2026-11-28** (LATER 1039; no behaviour change): the crouched full-stick run
+  covers the standing run's 65 u/s in the original as in the port. r0004's `FUN_0058a290` sends a stick at or over
+  0.838 to the run branch, asks OKToStand when the posed root is under 9 (D4:L484807-484809), pushes action 2, the
+  standing run, with the stance word `+0x174` passed through (D4:L484846), and calls MoveControl (D4:L484854), which
+  reads only the set's run clips -- no stance scale (atlas-parity's W5 b3 #20, w5-sweep/b3/80-crouch-run-speed.md sha256 29e610b0...; reading, pending review; r0001 the same,
+  `FUN_00584c60` D:L444171 on). Measured: the EPH hunt 2026-11-01's crouched runs 65.0 u/s in every trial, and the
+  rig's open-ground matrix (F154, 2026-11-14) 64.9 full W, 64.3 full W+D. The earlier 'about 0.82' was the capture
+  start c1's obstruction past about 40 u. The constant (its text stale) is removed from `mover.ts`. Still owed, not
+  part of this: the crouch run sets `posture` stand where the original keeps posture word 1 (its hull, headroom and
+  hit volumes crouched; `CROUCH_RUN_RETURN_READING`'s row and the crouch-run posture read), and the run's gate tests
+  `STANCE[posture].rootY >= 9` where the original tests the posed root's y (`+0x2e8`, D4:L484808).
 - **`STANCE_PRESS_REARM_READING`** (`stanceButton.ts`, 1; MOVE-S6 §6g; SEPARATE only; research 373's row): a new
   stance press needs one idle game frame after its release frame (`FUN_00594cf0` D:L453332-453333, `+7` at 0; r0004
   0x59b448-0x59b458). **Proven** by capture 2026-11-03 (S6-PROVEN, §6g: the light press about 67 ms after the full
@@ -816,6 +844,7 @@ beside page v0.4.2 in SEPARATE, 3 trials each; capture, unscored).
   (its fin, held at -2.5 from the first tick; the playtest fall landing at 57.55, farther back before the fin) and
   `segmentBody.test.ts`'s step-up during a fall (feet 7 and over land on the rim; feet 6 from 2.1 short only) --
   re-pinned 2026-11-08 with these reasons in each test. Owed: a capture of a fall past a rim.
+  *Reviewed at r0004 (W5 B3 2026-11-28; reading (reviewed at r0004, W5 B3 2026-11-28)):* the r0004 image words at 0x54fee8-0x54ff30 (PostPreTick `FUN_0054f700`, no decomp body) are identical to r0001's but for the stack offsets, one register and the twin-mapped calls; `+0xf44` carries the vertical (`FUN_00552790`, D4:L455096-455115).
 - **`AIR_STEP_UP_READING`** (`traversal.ts`, `'not-in-launch'`; the same batch; **proven** for the running jump's launch
   at one face by the capture-scored spec, the code's cause unread): the automatic step-up (class 4, 5 < h <= 10) does
   not start in the launch; the press's jump-grab is unchanged. The capture's 6.95 case swept the whole band with the
@@ -982,6 +1011,7 @@ beside page v0.4.2 in SEPARATE, 3 trials each; capture, unscored).
   only writes (FUN_00546cf0 D:L412487-412520), and the actor's NEXT update (r0004 0x555800; FUN_005506a0
   D:L417822-417826) runs the order whatever the controller holds; whether that update falls in the TeleportTo's own frame
   is unread -- the port's running it at the spawn is the nearest reading, and a respawn capture's first rows settle it.
+  **Reading (reviewed at r0004, W5 B8 2026-11-28):** TeleportTo only writes (no probe, no move); the next update runs the movement step, then queues the down probe from the moved `+0xf54`, and PostTick flushes it, picks and snaps y. Added: TeleportTo also zeroes the body's velocities; the pick runs in PostTick (r4 0x5556d0); the y snap needs `+0x1061` bit 0. Not re-read: the face probe's VU0 micro-programs (the "no slope refusal" still rests on this note) and whether a face's query flag is set by slope. The MP64 capture proves the end position, not the order.
   Both were the gate's reds (match netcode x4, botTeamTactics, roomDamageReport x3; viewer weaponExchangePlacement x3,
   twoRoundsFixture), green at the base and green again after this.
   **The sweep and its two big rows (2026-11-23; seat-kill's reads `pilot/kill/keyjob-l208-mp8-mp64-read.md` and
@@ -1094,7 +1124,7 @@ beside page v0.4.2 in SEPARATE, 3 trials each; capture, unscored).
   **Prone (LATER 661, 2026-11-18; reading, pending review):** a prone body's aim frame stands on its posed root
   whatever it plays, outside this constant (`aimRoot`'s prone branch): `FUN_0029a950` (D:L142448-142487) reads the
   skeleton root's posed height through `FUN_002869d0` on the actor's root node for EVERY stance and lays its ramp on it
-  (5.5 + 4.5 x clamp((root - 2.169155) x 0.2914734)), and the page's camera already stands there (`setPosedRoot`). So the
+  (5.5 + 4.5 x clamp((root - 2.169155) x 0.2914734)), and the page's camera already stands there (`setPosedRoot`). *Reviewed at r0004 (W5 B3 2026-11-28; reading (reviewed at r0004, W5 B3 2026-11-28)):* r0004's camera eye `FUN_0029bee0` (D4:L150341-150377) stands on the posed root through `FUN_00287d60`, the same 5.5 + 4.5 x clamp((root - 2.169155) x 0.2914734) ramp for every stance; the "crouched" scope above (the jump action, the blend-out) is the port's own tolerance choice, not the original's. So the
   crawl's 2.289, the turn's 2.266 and the strafes' 1.602 / 1.863 (`MOTION_P.ZAR`) stand the eye, where it stood on
   `PRONE_ROOT` 2.168 (up to 0.566 u off the camera). The hit half was already the play's: HIT-POSE's A = B holds prone
   (match `test/hitPoseProne.test.ts`, worst 0 u, roots 2.168 / 2.289 / 1.602 / 1.863). No poser: the stance root, as before.
@@ -1233,3 +1263,7 @@ the overlay.
 The flight time and top of a flat running jump (22 game frames, 0.734 s; 11.485 over the floor -- research 208 §4,
 PF-03); the wind-up's 0.785 sink over two frames; the standing
 jump's 0.99 s; the landing clip choice with the stick held; the transitions' holds; the crouch idle's draw.
+
+**W13's leads B-E, refuted or dead online (atlas-parity, ATLAS w13-anim-audit leads-B-E.md sha256 95c9fbc9...055c; reading, pending review; filed by the merge seat 2026-11-28 on the main controller's word):** (B) the same-frame order -- as the port; (C) +0x14cc (m_last_foot) is a dead store; (D) 0x44D3F8 is the defusebomb animation set, offline only (no online path); (E) m_carry is set only by the offline restrain / stab / pickup. And +0x105d bit 2, which socom2-decomp names m_limp after SOCOM 1 (atlas zseal.h ~:3098), is in SOCOM II the push's own in-progress bit: set on entry by FUN_0058e160 (D4:L486720), cleared only on a refused push (D4:L486724-486944), so seal_body's StandTurning / StandMove early return fires only on a refused push; the atlas's reconstruction now calls it m_push_in_progress.
+
+**W13 G1-5, DEAD unless a reader turns up (atlas-parity's G1 read, sha256 629f9db6...; reading, pending review):** the turn envelope at +0x12f0 is started with (0.8, 3000, 0.4) on a taken turn push and cleared on stop and move; no reader of it exists in the r0004 text, and the port has none. W13 G1-1 is TURN-CLIP-GATE (agent/turn-clip-38 de96c1b08c).

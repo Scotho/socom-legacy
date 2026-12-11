@@ -1,7 +1,7 @@
-import { parseBankFile, renderSound, SampleBudget, SampleCache, type MixOutput, type RenderedSound, type SoundBank } from '@s2u/sound';
+import { parseBankFile, renderSound, SampleBudget, SampleCache, VoiceScratch, type MixOutput, type RenderedSound, type RenderedTone, type SoundBank } from '@s2u/sound';
 
 /**
- * OFF_THREAD_RENDER_ADAPTATION (a browser adaptation for the Xbox class, opt-in; no original -- the console's voices
+ * OFF_THREAD_RENDER_ADAPTATION (a browser adaptation, no original -- the console's voices
  * play on its sound processor, at no cost to the frame): a one-shot's render moved from the page's thread to a worker.
  *
  * Every play is rendered when it is asked (`@s2u/sound` `renderSound`: the console's own mix of that sound, at that
@@ -12,7 +12,10 @@ import { parseBankFile, renderSound, SampleBudget, SampleCache, type MixOutput, 
  * at the call as before, the worker runs the same `renderSound` on the same bank file, and the mix is played when it
  * comes back -- a few milliseconds after the call. The grains' random picks are the worker's own draws
  * (`Math.random`), and its RAND_PLAY / PLAY_CYCLE memory is its own, kept across its plays as the page keeps its own.
- * Unset (the default, every page but the lightweight match): each play renders at its call, exactly as before.
+ * Set on every page that mounts the match's sound (SOUND-WORKER, the owner's "Yes, worker on everywhere", 2026-11-28;
+ * the lightweight match's since XBOX-INTEGRATE), started with the map's sound data (`./matchSound`). Without a renderer
+ * -- no `Worker`, or one that cannot start -- and for an AI voice (`GameAudio.play`, its queue needs the length at the
+ * call), each play renders at its call, exactly as before.
  */
 export interface OneShotRequest {
   /** The bank's index in the set last given to `setBanks`, and the sound's in the bank. */
@@ -22,6 +25,8 @@ export interface OneShotRequest {
 
 export interface OffThreadStats {
   asked: number; played: number; failed: number;
+  /** SOUND-WORKER review F3: the renders waiting when the worker died (each a play that did not sound); a change of banks loses none. */
+  lost: number;
   /** The most renders waiting at once, and the request-to-mix wait: its mean and its longest, ms. */
   waitingMax: number; waitMeanMs: number; waitMaxMs: number;
 }
@@ -49,14 +54,22 @@ export type RenderHostReply =
 
 /** The worker's decoded samples, in bytes: the least recently used let go past it (decoded again at their next use). */
 export const OFF_THREAD_DECODE_BYTES = 16 * 1024 * 1024;
+/**
+ * The worker's voice scratch, in bytes: each voice's samples before the mix are written into one kept block rather than
+ * into arrays of their own (`@s2u/sound` `VoiceScratch`; a render past it makes its own as before). The worker's
+ * collector runs as seldom as the page's (`./shotBufferPool`), and those arrays stood uncollected.
+ */
+export const OFF_THREAD_SCRATCH_BYTES = 8 * 1024 * 1024;
 /** The most output storage the worker keeps for reuse, in bytes, and the smallest block it makes. */
 const POOL_BYTES = 8 * 1024 * 1024, MIN_BLOCK_BYTES = 64 * 1024;
 
 /**
  * The worker's side: banks parsed from their files, one-shots rendered into pooled storage and posted with it.
- * `post` is the worker's `postMessage`; `random` the grains' generator (the tests fix it).
+ * `post` is the worker's `postMessage`; `random` the grains' generator (the tests fix it); `scratch` the voice scratch,
+ * `OFF_THREAD_SCRATCH_BYTES` unless given (the tests pass their own, of another size, to hold the path exact).
  */
-export function renderHost(post: (reply: RenderHostReply, transfer: ArrayBuffer[]) => void, random: () => number = Math.random): (message: RenderHostMessage) => void {
+export function renderHost(post: (reply: RenderHostReply, transfer: ArrayBuffer[]) => void, random: () => number = Math.random,
+  scratch: VoiceScratch = new VoiceScratch(OFF_THREAD_SCRATCH_BYTES)): (message: RenderHostMessage) => void {
   let epoch = -1, banks: ({ bank: SoundBank; samples: SampleCache } | null)[] = [];
   const state = new Map<string, number>();
   const pool: ArrayBuffer[] = [];
@@ -91,7 +104,7 @@ export function renderHost(post: (reply: RenderHostReply, transfer: ArrayBuffer[
     if (!held) { post({ id, left: null }, []); return; }
     try {
       const sound = renderSound(held.bank, request.index, held.samples, {
-        vol: request.vol, pan: request.pan, globals: request.globals, modifier: request.modifier, random, state,
+        vol: request.vol, pan: request.pan, globals: request.globals, modifier: request.modifier, random, state, scratch,
         output: (frames, send): MixOutput => ({ left: take(frames), right: take(frames), sendLeft: send ? take(frames) : null, sendRight: send ? take(frames) : null }),
       });
       // A silent sound (no frames) asked for no storage: its empty arrays are its own.
@@ -102,6 +115,22 @@ export function renderHost(post: (reply: RenderHostReply, transfer: ArrayBuffer[
       post({ id, left: null }, []);
     }
   };
+}
+
+/**
+ * SOUND-WORKER (seat-perf, 2026-11-28; OFF_THREAD_RENDER_ADAPTATION on every class, the owner's "Yes, worker on
+ * everywhere" through the main controller; a browser adaptation, product track): the page's one renderer over a worker
+ * running `./soundRenderWorker`, or null where there is no `Worker` (the tests) or it cannot start -- the plays then
+ * render at their call, as before. `make` is the tests' own; unset, the page's module worker (Vite bundles the
+ * `new Worker(new URL(...))` form as written).
+ */
+export function startRenderWorker(make: (() => RenderWorker) | undefined = pageRenderWorker()): OffThreadRenderer | null {
+  if (!make) return null;
+  try { return workerRenderer(make()); } catch { return null; }
+}
+function pageRenderWorker(): (() => RenderWorker) | undefined {
+  if (typeof Worker !== 'function') return undefined;
+  return () => new Worker(new URL('./soundRenderWorker.ts', import.meta.url), { type: 'module' }) as unknown as RenderWorker;
 }
 
 /** What the page's side needs of a `Worker`. */
@@ -116,10 +145,10 @@ export interface RenderWorker {
 /** The page's side: requests numbered and awaited, the banks sent as copies, the mixes' storage sent back after use. */
 export function workerRenderer(worker: RenderWorker, now: () => number = () => performance.now()): OffThreadRenderer {
   const waiting = new Map<number, { done: (sound: RenderedSound | null) => void; at: number }>();
-  const counts = { asked: 0, played: 0, failed: 0, waitingMax: 0, waitMs: 0, waitMaxMs: 0 };
+  const counts = { asked: 0, played: 0, failed: 0, lost: 0, waitingMax: 0, waitMs: 0, waitMaxMs: 0 };
   let next = 1, epoch = 0, gone = false;
   const letGo = (): void => { const all = [...waiting.values()]; waiting.clear(); for (const { done } of all) { counts.failed++; done(null); } };
-  const fail = (): void => { if (gone) return; gone = true; letGo(); try { worker.terminate(); } catch { /* already gone */ } };
+  const fail = (): void => { if (gone) return; gone = true; counts.lost += waiting.size; letGo(); try { worker.terminate(); } catch { /* already gone */ } };
   worker.onerror = fail;
   worker.onmessageerror = fail;
   worker.onmessage = ({ data }) => {
@@ -152,7 +181,7 @@ export function workerRenderer(worker: RenderWorker, now: () => number = () => p
       counts.asked++; counts.waitingMax = Math.max(counts.waitingMax, waiting.size);
       return true;
     },
-    stats: () => ({ asked: counts.asked, played: counts.played, failed: counts.failed, waitingMax: counts.waitingMax,
+    stats: () => ({ asked: counts.asked, played: counts.played, failed: counts.failed, lost: counts.lost, waitingMax: counts.waitingMax,
       waitMeanMs: counts.played > 0 ? counts.waitMs / counts.played : 0, waitMaxMs: counts.waitMaxMs }),
     dispose() { if (gone) return; gone = true; waiting.clear(); try { worker.terminate(); } catch { /* already gone */ } },
   };

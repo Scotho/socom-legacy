@@ -17,6 +17,9 @@ import { startPwa } from './pwa/boot';
 // listener; the pages' own installs after this are no-ops (one install a window).
 installClientErrorBeacon(window, pageClientErrorBeacon());
 installInputSources(window);   // XBOX-DIAG (`./inputSources`): which input drove the menus and the match, counts only
+// LATER 2013 (i) (a browser adaptation, OT.R28): a DualShock 3 this origin already granted is re-opened and re-selected
+// (`./padBinding` `reopenPressurePad`: WebHID's granted list, no chooser); nothing to do or a failure changes nothing.
+void import('./padBinding').then((m) => m.reopenPressurePad()).catch(() => undefined);
 startPwa(window);
 const boot = (): Promise<unknown> => bootPage(location.pathname + location.search).catch(bootFailure);
 // Browser adaptation: install the bounded local recorder before any load only on the explicit diagnostic URL.

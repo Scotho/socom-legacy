@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// R591 (1): runs in '@s2u/viewer (alone)' (vitest.alone.config.ts), after every other file: its sweeps are wall-clock.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { codModernChosen } from '../../src/controllerModern';
 import { CardSlots } from '@s2u/card';
@@ -60,6 +61,14 @@ describe('one shared Controller page', () => {
     }
   });
 
+  /**
+   * The sweeps' time budget (the workflow's, not the game's; R634 / R635). Each sweep is 202 pointer positions. Box-sw2
+   * (oc4, 8e2bf8cb7c, the alone project under load, three runs) measured 26.3-30.5 s against the old 30 s budget:
+   * S1 27.6 / 26.3 / 26.5, S2 27.8 / 28.9 / 27.8, S3 DEADZONE timed out at 30.5 s, with 28.5 / 29.4 for the other two.
+   * 60 s is twice the worst run, at the same coverage (every percent stays). Why one optSlide costs ~130 ms under load
+   * is a LATER row (seat-merge's, read with the narrow-screen slider fault).
+   */
+  const STICK_SWEEP_TIMEOUT_MS = 60_000;
   for (const id of ['STICK_SENSITIVITY', 'STICK_INERTIA', 'STICK_DEADZONE']) {
     it(id + ': pointer positions sweep every percent down and back up, pad steps stay 2%, and close saves', () => {
       const { slots, options, rows } = boot();
@@ -76,7 +85,7 @@ describe('one shared Controller page', () => {
       options.set(id, 73);
       options.dispose();
       expect(cardOptionStore(slots).tuner(id)).toBeCloseTo(.73);
-    }, 30000);
+    }, STICK_SWEEP_TIMEOUT_MS);
   }
 
   it('all aiming presets supply their original values and only Custom unlocks the sliders', () => {

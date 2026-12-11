@@ -34,14 +34,21 @@ export const DEFAULT_SIDEARM = 'a_mark23';
 /** The two members of a map archive the weapons live in (research 72 §0-§2: the asset library's stem is `WEAP`). */
 export const WEAPON_MEMBERS = { geo: 'WEAP_GEO.ZED', mdl: 'WEAP_MDL.ZED' } as const;
 
-/** One decoded packet of a weapon, with the two flags a renderer needs, as `loadMap`'s props carry them. */
-export type WeaponMesh = MeshData & { cull: boolean; lit: boolean };
+/**
+ * One decoded packet of a weapon, with the flags a renderer needs, as `loadMap`'s props carry them -- a visual's packets
+ * as meshes. `band` is the visual's `vparams` byte 5 (`LOD_VISUAL_BAND_READING`): 0 drawn at
+ * every range, else a 1-based index into the map's `LOD_Object` -- the jackhammer's near copy (band 1, 0-60 u) and far
+ * copy (band 2, 60-800 u), research 459 / the controller's R610; the viewer resolves it against the map's table.
+ */
+export type WeaponMesh = MeshData & { cull: boolean; lit: boolean; band: number };
 
 /** One visual-bearing node of a weapon, decoded: its name, its `nparams` bbox and its packets in model space. */
 export interface WeaponPart {
   node: string;
   /** min xyz then max xyz, model space: `nparams`' bbox, which every decoded vertex lies inside. */
   bbox: Float32Array;
+  /** The node's origin in the weapon's frame: where a banded visual's range is measured from (`LOD_BAND_ANCHOR_READING`). */
+  origin: Pnt3D;
   meshes: WeaponMesh[];
 }
 
@@ -126,7 +133,7 @@ function decodeWeapon(models: SceneNode[], library: ModelLibrary, model: SceneNo
     }
     if (lod === 'high' && LOW_LOD.test(f.node.name)) continue;
     const lit = ((f.node.flags | model.flags) & NODE_FLAGS_LIT) !== 0;
-    const part: WeaponPart = { node: f.node.name, bbox: f.node.bbox, meshes: [] };
+    const part: WeaponPart = { node: f.node.name, bbox: f.node.bbox, origin: origin(f), meshes: [] };
     for (let v = 0; v < f.node.visuals; v++) {
       const key = chunkKey(f.nodeIndex, f.instanceIndex, v);
       out.chunks++;
@@ -136,12 +143,13 @@ function decodeWeapon(models: SceneNode[], library: ModelLibrary, model: SceneNo
         continue;
       }
       const cull = ((f.node.visualParams[v] ?? VISUAL_FLAG_CULL) & VISUAL_FLAG_CULL) !== 0;
+      const band = f.node.visualBands?.[v] ?? 0;   // R610: the visual's LOD band, kept for the viewer's band test
       try {
         // The weapon's packets are command 0x70's: ITOF15 times TOP+3.w (see the file's comment); the UI's, 0x68's.
         const { meshes, lines } = interpretChainPartsAs(walkChain(entry.buffer, at.offset, key), form);
         if (lines.length > 0) out.diagnostics.push(`chunk ${key}: ${lines.length} line strip(s), which a weapon is not drawn with`);
         for (const mesh of meshes) {
-          part.meshes.push({ ...mesh, cull, lit: lit || at.lit });
+          part.meshes.push({ ...mesh, cull, lit: lit || at.lit, band });
           out.vertices += mesh.positions.length / 3;
           out.triangles += mesh.indices.length / 3;
           if (mesh.textureName !== null) textures.add(mesh.textureName);

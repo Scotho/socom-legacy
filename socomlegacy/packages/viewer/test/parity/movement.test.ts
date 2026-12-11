@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { materialTable, modelGate, segmentHit, type WorldPoly } from '@s2u/scene';
+import { GameFrameAccumulator, materialTable, modelGate, segmentHit, type WorldPoly } from '@s2u/scene';
+import { stanceGateMeets, TICK } from '../../src/mover';
 import { Button, type Command } from '../../src/net/protocol';
 import { flat, floor, poly, scene, still } from './world';
 /** Research 230 §3: source movement predicates, reading, pending review.
@@ -29,7 +30,9 @@ describe('research 230: movement gaps', () => {
         s.walker.state.vx = 40;
         s.walker.state.vz = 30;
         expect(s.walker.jump()).toBe(true);
-        s.walker.tick(still);
+        // LATER 1713 (`AIR_WALLS_PER_TICK_READING` 'per-frame'): the carry is cut once a game frame, at its end -- the
+        // flight's first frame spans three ticks (the air clock reset at the take-off) -- so the ticks run to that end.
+        for (const c = new GameFrameAccumulator(); ;) { s.walker.tick(still); if (c.advance(TICK) > 0) break; }
         expect(s.walker.airborne).toBe(true);
         expect(s.walker.state.vx).toBeCloseTo(0, 8);
         expect(s.walker.state.vz).toBeCloseTo(30, 8);
@@ -209,4 +212,68 @@ describe('research 230 §3.4: the camera-class cast of the headroom and jump ray
             expect(typeOne.walker.jump(), `speed ${vx}: type 1 nearest`).toBe(true);
         }
     });
+});
+
+/**
+ * LATER 2134 (R769 (b), R774: a player on Crossroads' L-roof potted plants cannot change stance from standing; simulation
+ * track; RED first; a reading, pending review): the stance gates' two segments (`FUN_0054d620`, cast by `FUN_005ab590`
+ * D:L464475-464560) count a hit only through the material filter at D:L464532-464548: the polygon's material
+ * (`FUN_002dc1d0`, then `DAT_0044f358[m]`; an index past the end -> 0) is PASSED OVER when its `+0x3c` has bit 0
+ * (VOLUMETRIC) or bit 1 (LIQUID), or its PENETRATION (+0x24) is exactly 1.0 without bit 4 (PICKUP); an empty entry counts.
+ * The SOILS flag keys: VOLUMETRIC 0x3f3798, LIQUID 0x3f37c8, PICKUP 0x3f37e0 (`FUN_002dde40` D:L181403-181421). So a
+ * bush (BUSH_VOL), a leafy tree, volumetric grass or water never refuses a stance. Whether the L-roof planters' faces are
+ * such materials is STANCE-PLANTER-r0004's / the disc's (not read here).
+ * THE PENETRATION CLAUSE IS NOT APPLIED (`STANCE_GATE_PENETRATION_PASS_PLACEHOLDER`, the main controller's ruling,
+ * 2026-12-05): M51's fence g15582 is INVISIBLE_DI (flags 0, PENETRATION 1; box-prb1's probe, a dev-disc read) and ac's
+ * capture shows the original REFUSING the prone press 7.00-7.75 u from it (research 217 :1222-1226, proven); the planter
+ * capture needs only the VOLUMETRIC clause (LEAFY_TREE). So an INVISIBLE_DI or ACTION face (PENETRATION 1, no PICKUP)
+ * refuses a stance as any other wall -- was: passed over (bf4b085ac7).
+ */
+describe('LATER 2134: the stance gates pass over the materials FUN_005ab590 skips', () => {
+  const ACTIVE_DI = 0x1001;
+  const idx = (name: string) => materialTable().findIndex((m) => m.name === name);
+  const wallOf = (material: number) => {
+    const face = poly('wall', [6, -10, -100, 6, -10, 100, 6, 100, 100, 6, 100, -100], 2);
+    const s = flat([{ ...face, material }]);
+    s.owners[1]!.flags = ACTIVE_DI;
+    s.grid.revision++;
+    return s;
+  };
+  for (const name of ['BUSH_VOL', 'LEAFY_TREE', 'GRASS_VOL', 'WATER']) {
+    it(`a ${name} face beside the feet refuses no stance (prone and crouch gates)`, () => {
+      expect(idx(name)).toBeGreaterThan(1);
+      const s = wallOf(idx(name));
+      expect(s.walker.proneRefused()).toBe(false);
+      expect(s.walker.crouchRefused('stand')).toBe(false);
+    });
+  }
+  // Re-pinned (the ruling above): INVISIBLE_DI and ACTION were passed over by the penetration clause; the fence capture
+  // (research 217 :1222-1226) shows an INVISIBLE_DI face counted, so both now refuse as STONE does.
+  for (const name of ['STONE', 'ITEM', 'METAL_THICK', 'INVISIBLE_DI', 'ACTION']) {
+    it(`a ${name} face beside the feet still refuses prone (PENETRATION 1 counted: INVISIBLE_DI, ACTION; ITEM)`, () => {
+      expect(wallOf(idx(name)).walker.proneRefused()).toBe(true);
+    });
+  }
+
+  // `stanceGateMeets` itself, on one wall face by each material's own values (box-prb1's probe printed them on the disc's
+  // faces: M51 g15582 INVISIBLE_DI flags 0 PENETRATION 1; MP72 planter1 LEAFY_TREE flags 1 PENETRATION 0.8; MP72 b4_wc02
+  // CHAINLINK_FENCE flags 0 PENETRATION 0.98).
+  const face = (name: string): WorldPoly => ({ ...poly('wall', [6, -10, -100, 6, -10, 100, 6, 100, 100, 6, 100, -100], 2), material: idx(name) });
+  it('RED: stanceGateMeets MEETS a flags-0 PENETRATION-1.0 wall (INVISIBLE_DI: the fence capture, research 217 :1222-1226)', () => {
+    const m = materialTable()[idx('INVISIBLE_DI')]!;
+    expect([m.volumetric, m.liquid, m.pickup, m.penetration]).toEqual([false, false, false, 1]);
+    expect(stanceGateMeets(face('INVISIBLE_DI'))).toBe(true);
+  });
+  it('stanceGateMeets passes over a VOLUMETRIC wall (LEAFY_TREE, PENETRATION 0.8: the planter capture STANCE-PLANTER-r0004)', () => {
+    expect(materialTable()[idx('LEAFY_TREE')]!.volumetric).toBe(true);
+    expect(stanceGateMeets(face('LEAFY_TREE'))).toBe(false);
+  });
+  it('stanceGateMeets passes over a LIQUID wall (WATER)', () => {
+    expect(materialTable()[idx('WATER')]!.liquid).toBe(true);
+    expect(stanceGateMeets(face('WATER'))).toBe(false);
+  });
+  it('stanceGateMeets meets a flags-0 PENETRATION-0.98 wall (CHAINLINK_FENCE: the planter capture\'s railing, counted)', () => {
+    expect(materialTable()[idx('CHAINLINK_FENCE')]!.penetration).toBe(0.98);
+    expect(stanceGateMeets(face('CHAINLINK_FENCE'))).toBe(true);
+  });
 });

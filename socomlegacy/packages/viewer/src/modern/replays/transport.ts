@@ -145,12 +145,37 @@ export type TransportClient = Pick<ReplayClient,
 export { END_OF_RECORDING, HELD_STATUS, MU_REPLAY_JUMP_SECONDS_ADAPTATION, SEEK_NOTE, roundText };
 
 export type TransportAction = 'toggle' | 'back' | 'forward' | 'jump-back' | 'jump-forward' | 'slower' | 'faster' | 'start' | 'end'
-  | 'round-back' | 'round-forward';
+  | 'round-back' | 'round-forward' | 'next-kill';
 
 /** RV2-05 (RV2.R2): the actions the hold refuses -- the toggle, the steps and the jumps (RV2-07: the round steps); the speed stays. */
 const HELD_REFUSES: ReadonlySet<TransportAction> = new Set([
-  'toggle', 'back', 'forward', 'jump-back', 'jump-forward', 'start', 'end', 'round-back', 'round-forward',
+  'toggle', 'back', 'forward', 'jump-back', 'jump-forward', 'start', 'end', 'round-back', 'round-forward', 'next-kill',
 ]);
+
+/**
+ * LUI-17 (RB.R9; the launcher submenus plan, `docs/plans/2026-12-09-launcher-submenus.md`, "The replay pad map"; a
+ * browser adaptation with no original): an action run on the bar from outside it -- the console, which holds the viewer
+ * only as a page (`../../console/adapters/replays.ts`) -- is a `CustomEvent` of this type on the bar's host (the viewer's
+ * box), its `detail` the action's name. One run of `act`, as its control or its key runs it; a name that is no action
+ * does nothing.
+ */
+export const TRANSPORT_ACT_EVENT = 'cx-transport-act';
+const ACTIONS: ReadonlySet<string> = new Set<TransportAction>([
+  'toggle', 'back', 'forward', 'jump-back', 'jump-forward', 'slower', 'faster', 'start', 'end', 'round-back', 'round-forward', 'next-kill',
+]);
+
+/**
+ * LUI-17 (RB.R9, the pad map's L3): the tick of the first recorded `kill` event after `after` whose killer is seat `killer`
+ * (the followed body, `SpectatorControls.followed`; a kill event names its seats by the same ids as the roster), or null:
+ * none left. A death is not a kill, a fall (no killer) is nobody's, and a self-kill does not count. Pure.
+ */
+export function nextKillTick(records: readonly ReplayRecord[], killer: number, after: number): number | null {
+  for (const r of records) {
+    if (r.kind !== 'event' || r.event.type !== 'kill' || r.tick <= after) continue;
+    if (r.event.killer === killer && r.event.victim !== killer) return r.tick;
+  }
+  return null;
+}
 /** RV2-07: the round steps, refused with fewer than two spans. */
 const ROUND_STEPS: ReadonlySet<TransportAction> = new Set(['round-back', 'round-forward']);
 /** RVK-A: the actions a hold repeats -- the two jumps, << and >> (the owner named them); the snapshot steps do not. */
@@ -323,6 +348,17 @@ export interface TransportOptions {
    * once, at its release). Given, the bar draws no note of its own (no second `data-seek-state`). Absent, its own note.
    */
   onSeekNote?: (landed: number) => void;
+  /**
+   * The caller's own controls, drawn at the readout's end after the speed, in their order (the viewer's: the private
+   * build's replay extra's radio group and its narrow cycle button, `./extra`; the sheet's neutral `.cx-replay-seg`). The
+   * bar only places them: their state, keys and clicks stay the caller's. Absent, none.
+   */
+  tools?: readonly HTMLElement[];
+  /**
+   * LUI-17 (RB.R9, the pad map's L3): the seat the world follows now (`SpectatorControls.followed`), read at the press:
+   * `next-kill` seeks to its next kill (`nextKillTick`). Absent or null -- free, scenic, no world -- `next-kill` does nothing.
+   */
+  followed?: () => number | null;
 }
 
 export interface Transport {
@@ -435,7 +471,7 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
   controls.append(...mainButtons, divider, ...snapshots);
   const readout = el('div', 'cx-replay-controls__readout');
   readout.dataset['line'] = 'readout';
-  readout.append(time, chip, speed);
+  readout.append(time, chip, speed, ...(opts.tools ?? []));
   row.append(controls, readout);
   /** RB-33: each action's button, for the press scale. */
   const byAction = new Map<TransportAction, HTMLButtonElement>(
@@ -525,9 +561,21 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
         if (to !== null) client.seek(to);
         break;
       }
+      case 'next-kill': {                                    // LUI-17 (RB.R9): L3, the followed player's next kill
+        const who = opts.followed?.() ?? null;
+        const to = who === null ? null : nextKillTick(client.segment?.records ?? [], who, at);
+        if (to !== null) client.seek(to);
+        break;
+      }
     }
     render();
   }
+  /** LUI-17: an action sent to the bar from outside it (`TRANSPORT_ACT_EVENT`), run as its control runs it. */
+  const onActEvent = (e: Event): void => {
+    const a = (e as CustomEvent<unknown>).detail;
+    if (typeof a === 'string' && ACTIONS.has(a)) act(a as TransportAction);
+  };
+  host.addEventListener(TRANSPORT_ACT_EVENT, onActEvent);
 
   // RV-3: the range input's own change -- the walker's D-pad step (`data-pad-step`), a reader's, the browser's own keys
   // the bar does not take (Page Up, Page Down) -- seeks to its value.
@@ -866,6 +914,7 @@ export function mountTransport(host: HTMLElement, client: TransportClient, opts:
       off();
       offSeek();
       host.removeEventListener('keydown', onKey);
+      host.removeEventListener(TRANSPORT_ACT_EVENT, onActEvent);   // LUI-17
       input.removeEventListener('input', onInput);
       slider.removeEventListener('pointerdown', onDown);
       slider.removeEventListener('pointermove', onMove);

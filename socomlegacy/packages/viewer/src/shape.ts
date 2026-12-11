@@ -54,14 +54,16 @@ export function shapeBox(shape: VideoShape, area: Size): { box: Size; buffer: Si
  * The ceiling row's words with the size drawn (VIDEO-SETTINGS.md, "How 4:3 fits the resolution rows"): the shape's buffer
  * at the ratio the match gives it at 100 % (`./videoSettings` `renderCapForV2`, as `./matchMount` `fit` hands it: under a
  * height ceiling at most ratio 1 and at most the ceiling tall; Native the device's ratio, at most 2 on a desktop and 1.5 on
- * a touch device), rounded -- e.g. "1440p (1920 x 1440)". The batch review's F1: it was the full device ratio, which the
+ * a touch device), rounded -- e.g. "Up to 1440p (drawing 1920 x 1440)" (LUI-5). The batch review's F1: it was the full device ratio, which the
  * match never draws. Resolution scale is its own row and is not applied here.
  */
 export function ceilingWords(ceiling: number, shape: VideoShape, area: Size, devicePixelRatio: number | undefined, touch = false): string {
   const { buffer } = shapeBox(shape, area);
   const ratio = renderCapForV2(100, ceiling as Parameters<typeof renderCapForV2>[1], devicePixelRatio, touch, buffer.width, buffer.height).ratioCap;
-  const word = ceiling > 0 ? `${ceiling}p` : ceiling === CEILING_DEVICE ? 'Device' : 'Native';   // BUG-I5: Device, the full ratio
-  return `${word} (${Math.round(buffer.width * ratio)} x ${Math.round(buffer.height * ratio)})`;
+  // LUI-5 (a real render read "1440p (1920 x 1080)": the cap beside the size drawn): a height cap reads as a cap, "Up to
+  // 1440p", and the size as what is drawn -- "Up to 1440p (drawing 1920 x 1080)"; Native and Device keep their name.
+  const word = ceiling > 0 ? `Up to ${ceiling}p` : ceiling === CEILING_DEVICE ? 'Device' : 'Native';   // BUG-I5: Device, the full ratio
+  return `${word} (drawing ${Math.round(buffer.width * ratio)} x ${Math.round(buffer.height * ratio)})`;
 }
 
 /**

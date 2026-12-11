@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
-import { panel as dockPanel, expectBase, newLayoutOn, openSaves, showPanel, showTab } from './forgeBase';
+import { panel as dockPanel, expectBase, newLayoutOn, openSaves, pressMenubar, showPanel, showTab } from './forgeBase';
 import { forgeAuthoringText } from '../src/forge/rulesAuthoring';
 import { vaultLayout } from '../test/forge/rulesFixture';
 
@@ -33,10 +33,10 @@ const open = async (page: Page, size: { width: number; height: number }): Promis
   await page.setViewportSize(size);
   await page.goto('/forge?devmode');
   await expectBase(page);                                              // OT.R112: the base named (`./forgeBase`)
-  if (size.width <= 760) await page.locator('.fx-top button[aria-label="Docks"]').click();
+  if (size.width <= 760) await pressMenubar(page, 'View', 'Toggle Docks');   // PR #6: no Docks button on the row (crispy: "put them in the dropdown")
 };
 /**
- * FC2-4 (EDITOR-MAP D2, D6, D8): the Rules panel is under his Map tab (`../src/forge/panels/rulesPanel.ts`: `tab: 'Map'`),
+ * FC2-4 (EDITOR-MAP D2, D6, D8): the Rules panel is under his Content tab (PR #6; `../src/forge/panels/rulesPanel.ts`: `tab: 'Content'`),
  * no longer under Object with the Outliner -- the two are tabs of one group, so one is drawn at a time (`showOutliner`).
  */
 const rules = (page: Page) => dockPanel(page, 'rules');
@@ -64,7 +64,8 @@ const nameLayout = async (page: Page, name: string): Promise<void> => {
   // while the boot's map still decoded opened nothing, and the fill below waited out the test's 300 s): the prompt's heading
   // shown, else this fails here, fast, and says so -- a press refused while loading is said in the line (`page.ts`
   // `layoutToSave`).
-  await expect(page.locator('.fx-modal form.fx-card h2'), 'Save as opened its prompt').toHaveText('Save this layout', { timeout: 10_000 });
+  // PR #6: the Saves card's Save as asks under its own word (`../src/forge/page.ts` `onSaveAs`: `askText('Save as', ...)`).
+  await expect(page.locator('.fx-modal form.fx-card h2'), 'Save as opened its prompt').toHaveText('Save as', { timeout: 10_000 });
   // The Save as prompt's own field (`../src/forge/page.ts` `askText`: a `form.fx-card` on the card stack): the Saves card
   // under it now holds a read-only share-link input too (`./savesPanel` `data-share-link`), which a bare `.fx-modal input`
   // found first (the clean-box run at 5bb940f20: "element is not editable").
@@ -72,7 +73,8 @@ const nameLayout = async (page: Page, name: string): Promise<void> => {
   await page.locator('.fx-modal').getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.locator('.fx-saves-list')).toContainText(name);
   await page.locator('.fx-modal').getByRole('button', { name: 'Close' }).click();
-  await expect(page.getByLabel('Layout name')).toHaveValue(name);
+  // PR #6: the layout's name is a read-only span (crispy: "just make it a readonly text"): its text is read, not a value.
+  await expect(page.getByLabel('Layout name')).toHaveText(name);
 };
 /** A virtual pad (the Gamepad API read by `../src/forge/pad`), before the page loads. */
 const withPad = async (page: Page): Promise<void> => {
@@ -136,7 +138,9 @@ for (const size of [{ width: 1280, height: 720 }, { width: 760, height: 720 }]) 
     // Download (the layout and its rules), a new layout, the file opened again: the rules and the zone return.
     await openSaves(page);                                              // FC2-4 (EDITOR-MAP T4): File > Saves...
     const download = page.waitForEvent('download');
-    await page.locator('.fx-modal').getByRole('button', { name: 'Download' }).click();
+    // PR #6: each named save's row has its own Download (`../src/forge/savesPanel.ts` `onDownloadSave`); the layout's is
+    // the card's footer one (`onDownload`).
+    await page.locator('.fx-modal .fx-saves > footer').getByRole('button', { name: 'Download' }).click();
     const file = await (await download).path();
     if (!file) throw new Error('the layout file was not downloaded');
     await page.locator('.fx-modal').getByRole('button', { name: 'Close' }).click();

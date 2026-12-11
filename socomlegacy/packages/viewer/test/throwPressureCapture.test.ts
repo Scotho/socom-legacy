@@ -91,8 +91,8 @@ describe('PAD-DS3 part 5 against the original: the release law (PADR1-PC2, PADR1
  * pitch atan(vy / |v_xz|) -- `throwVelocity`'s aim (0 here, level) plus 10..12 degrees by the power, so it reads the
  * power off the capture -- and the speed |v|.
  *
- * LATER 1302, modelled here explicitly: the original's chase takes its first step on the third frame that sees R1 down,
- * the port's on the press's own update, so a hold of N frames is N - 2 chase steps in the original and N in the port.
+ * LATER 1302: the original's chase takes its first step on the third frame that sees R1 down -- since LATER 1302's fix the
+ * port's too (`THROW_POWER_DEAD_FRAMES_READING`), so a hold of N frames is N - 2 chase steps in both (it was N in the port).
  * The capture's pitch picks N - 2: for L4, 43 steps give 11.97855 deg against the capture's 11.97854, the port's own 45
  * give 11.98254 (0.004 off). The pitch's tolerance, 0.001 deg, is about three times what the capture's 3-decimal
  * components carry (0.0005 / 90 rad, about 0.0003 deg). (L1 cannot tell 58 steps from 60 at that tolerance: the power
@@ -131,20 +131,20 @@ describe('PAD-DS3 part 5 against the original: the launch (PADR1-PC2 L1, L4)', (
   for (const leg of ['L1', 'L4'] as const) {
     it(`${leg}: the power the original released at (N - 2 chase steps) gives the capture's launch pitch within 0.001 deg`, () => {
       const c = capture[leg];
-      const info = portLaunch(c.byte, c.held - 2);
+      const info = portLaunch(c.byte, c.held);           // LATER 1302: the port's own N frames (was N - 2 fed by hand)
       expect(info.anim).toBe(c.clip);                    // L1 a toss (power < 0.6, level aim), L4 a throw: clips 50 / 49
       expect(info.fromHand).toBe(false);                 // the table point
       expect(Math.abs(deg(info.launch.pitch) - pitchOf(c.v))).toBeLessThan(0.001);
     });
   }
 
-  it('L4 without the two-frame start (45 chase steps, the port\'s own count) misses the capture\'s pitch: LATER 1302 shows', () => {
-    const info = portLaunch(255, 45);
+  it('L4 without the two-frame start (45 chase steps: a 47-frame hold now) misses the capture\'s pitch: the dead frames show', () => {
+    const info = portLaunch(255, 47);
     expect(Math.abs(deg(info.launch.pitch) - pitchOf(capture.L4.v))).toBeGreaterThan(0.003);
   });
 
   it('L4 (full R1, the speed clamped to ComputeMaxVel\'s): the capture\'s |v| 238.17 lies inside the port\'s release-point span', () => {
-    const info = portLaunch(255, 43);
+    const info = portLaunch(255, 45);                     // LATER 1302: 45 frames held, 43 chase steps
     const [table, posed] = speeds('L4', info);
     const v = Math.hypot(...capture.L4.v);
     expect(info.launch.speed).toBe(info.launch.maxSpeed);
@@ -161,14 +161,14 @@ describe('PAD-DS3 part 5 against the original: the launch (PADR1-PC2 L1, L4)', (
   // `POSED_RELEASE_HAND_READING` read at the game frame k x `GAME_FRAME_DT` the posed hand gives 90.541, the table point
   // 91.230, the capture 90.549 -- inside the span. The numbers stay pinned.
   it("L1 (byte 127, a toss): the port's speeds, pinned beside the capture's |v| 90.549 (LATER 1428)", () => {
-    const [table, posed] = speeds('L1', portLaunch(127, 58));
+    const [table, posed] = speeds('L1', portLaunch(127, 60));   // LATER 1302: 60 frames held, 58 chase steps
     expect(table).toBeCloseTo(91.230, 2);
     expect(posed).toBeCloseTo(90.541, 2);
     expect(Math.hypot(...capture.L1.v)).toBeCloseTo(90.549, 3);
   });
 
   it('L1 (byte 127, a toss): the capture\'s |v| 90.55 inside the port\'s release-point span', () => {
-    const [table, posed] = speeds('L1', portLaunch(127, 58));
+    const [table, posed] = speeds('L1', portLaunch(127, 60));   // LATER 1302: 60 frames held, 58 chase steps
     const v = Math.hypot(...capture.L1.v);
     expect(v).toBeGreaterThanOrEqual(Math.min(table, posed));
     expect(v).toBeLessThanOrEqual(Math.max(table, posed));

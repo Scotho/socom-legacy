@@ -1,6 +1,11 @@
 /** Browser adaptation: fullscreen on the menu and match, movable through the touch layout editor. */
 export const FULLSCREEN_BUTTON_MARKUP = '<button id="fullscreen" class="s2u-fab mobile-fullscreen" type="button" aria-label="Enter fullscreen" title="Enter fullscreen"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 5V1h4M11 1h4v4M15 11v4h-4M5 15H1v-4"/></svg></button>';
 
+/** Browser adaptation requested for iPhone only. Do not classify touch-capable Macs/iPads as phones. */
+export function isIPhone(nav: Pick<Navigator, 'userAgent' | 'platform'> | undefined): boolean {
+  return /\biPhone\b/i.test(nav?.userAgent ?? '') || /^iPhone$/i.test(nav?.platform ?? '');
+}
+
 type FullscreenDocument = Document & {
   webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => Promise<void> | void; webkitFullscreenEnabled?: boolean;
 };
@@ -58,6 +63,8 @@ export function toggleFullscreen(fullscreen: DocumentFullscreen, refused: () => 
 /** One activation path for the menu/match control and the existing test-room button in every build. */
 export function bindFullscreenButton(button: HTMLButtonElement): () => void {
   const doc = button.ownerDocument;
+  // Also covers the test room's static button. The other platforms retain their existing behavior.
+  if (isIPhone(doc.defaultView?.navigator)) { button.remove(); return () => {}; }
   const fullscreen = documentFullscreen(doc);
   const status = doc.createElement('p');
   status.dataset['fullscreenStatus'] = ''; status.className = 'mobile-fullscreen-status';
@@ -126,7 +133,7 @@ export function bindFullscreenButton(button: HTMLButtonElement): () => void {
 
 export function mountMobileFullscreen(root: HTMLElement): () => void {
   // The test room's existing button is bound by Ui.onFullscreen with the same handler.
-  if (root.querySelector('[id="fullscreen"]')) return () => {};
+  if (isIPhone(root.ownerDocument.defaultView?.navigator) || root.querySelector('[id="fullscreen"]')) return () => {};
   const template = root.ownerDocument.createElement('template'); template.innerHTML = FULLSCREEN_BUTTON_MARKUP;
   const button = template.content.firstElementChild as HTMLButtonElement;
   root.append(button);

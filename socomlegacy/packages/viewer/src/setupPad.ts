@@ -67,6 +67,7 @@ function crossThroughSeam(p: PadLike | null, owns: boolean): PadLike | null {
     ...(p.stanceOff !== undefined ? { stanceOff: p.stanceOff } : {}),
     ...(p.triangleFromProneOnly !== undefined ? { triangleFromProneOnly: p.triangleFromProneOnly } : {}),
     ...(p.stickZone !== undefined ? { stickZone: p.stickZone } : {}),   // PZG review F2: the zone the sticks were guarded with
+    ...(p.stickZones !== undefined ? { stickZones: p.stickZones } : {}),   // LATER 1962: each stick's
   };
 }
 

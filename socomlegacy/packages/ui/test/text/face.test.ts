@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RdrNode } from '@s2u/archive';
 import { engineCodes, faceNames, glyphWidth, lookupGlyph, readTextFace, readTextFaces } from '../../src/index';
-import { FONTS } from './fixtures';
+import { FONTS, glyph } from './fixtures';
 
 // Web research 111 §1-§2. Every expectation is transcribed from the retail decompilation (D:L<line> = a line of
 // game/analysis/socom2_game.elf.decomp.c) on a hand-built fonts.rdr shaped as parseRdr returns it; none was produced by
@@ -95,11 +95,17 @@ describe('a face as FUN_00359c40 loads it (D:L255324-255480)', () => {
 
 describe('FUN_0035a3a0: the glyph a code draws with (D:L255682-255798)', () => {
   const f = readTextFace(FONTS, 'font_t');
-  it('its own; none for 0x0D; else the letter A + code % 26; else the map\'s lowest code', () => {
+  // LATER 1783 (r0004; reading, pending review; atlas-s2d's L356): past its own and 0x0D, r0004 draws the face's '?'
+  // (D4:L277155), not r0001's letter 'A' + code % 26 (D:L255755); the map's lowest code when the face lacks '?'.
+  it("RED (LATER 1783): its own; none for 0x0D; else the face's '?'; else the map's lowest code", () => {
     expect(lookupGlyph(f, 65)).toEqual({ glyph: f.glyphs.get(65), fallback: 'none' });
     expect(lookupGlyph(f, 0x0d)).toEqual({ glyph: null, fallback: 'none' });
-    expect(lookupGlyph(f, 26 * 3 + 1)).toEqual({ glyph: f.glyphs.get(66), fallback: 'letter' });   // 79 % 26 = 1: 'B'
-    expect(lookupGlyph(f, 200)).toEqual({ glyph: f.glyphs.get(32), fallback: 'first' });           // 'S' absent
+    // font_t holds no '?': an unknown code falls to the lowest code (was: 79 % 26 = 1, 'B', the letter).
+    expect(lookupGlyph(f, 26 * 3 + 1)).toEqual({ glyph: f.glyphs.get(32), fallback: 'first' });
+    expect(lookupGlyph(f, 200)).toEqual({ glyph: f.glyphs.get(32), fallback: 'first' });
+    const qf = readTextFace([['faces', ['q', ['textures', ['a.tif'], 'charoffsets', [glyph(32, [0, 0], [4, 10]), glyph(63, [5, 0], [9, 10]), glyph(66, [10, 0], [14, 10])]]]]], 'q');
+    expect(lookupGlyph(qf, 79)).toEqual({ glyph: qf.glyphs.get(63), fallback: 'question' });
+    expect(lookupGlyph(qf, 0x2014)).toEqual({ glyph: qf.glyphs.get(63), fallback: 'question' });
     expect(lookupGlyph(readTextFace(FONTS, 'none'), 65).glyph).toBeNull();
   });
 });

@@ -286,7 +286,7 @@ SOCOM II has no in-round auto-balance: the host places each joiner once, on the 
 | MaxPlayersValve default 16 | join refused ("Too many players", code 3) when SEALs + Terrorists >= it | `FUN_002bc620` L161329-161334; `FUN_002f83b0` L197194 |
 | MaxSpectatorsValve default 8 | refused at it ("Too many spectators", code 2); 8, or 4 in a ladder game | L161397-161401; `FUN_002f83b0` L197370-197385; `FUN_002baf30` L160324 |
 | host's own team | SEALs, unless the clan option is "Terrorist team" or the host spectates | `FUN_002c5450` L166238-166262; frame `A_55` (host socomp under SEALS) |
-| joiner's team (no clan option) | Terrorists if Terrorists < SEALs, or SEALs = 8, or both empty; else SEALs (ties to SEALs); refused if the chosen side is full | `FUN_002bc620` L161359-161395; frame `A_55` (joiner socomq under TERRORISTS) |
+| joiner's team (no clan option) | Terrorists if Terrorists < SEALs, or SEALs = 8, or both empty; else SEALs (ties to SEALs); refused if the chosen side is full. The port departs on the tie by the owner's word: `JOIN_TIE_SIDE_ADAPTATION` (section 20.1; OT.R199) | `FUN_002bc620` L161359-161395; frame `A_55` (joiner socomq under TERRORISTS) |
 | clan options | 1 "Terrorist team", 2 "SEAL team" (clan's members forced), 3 "Members only" (others refused, code 4 "Closed clan game"), 4 "Alternate teams" (swap each full game) | `FUN_002bc620` L161256-161299; UIMnLOC 264-272 |
 | lobby SWITCH TEAMS | host toggles the record between teams if the other has < 8, re-slotting; no score or count condition | `FUN_002c4290` L165516-165570 (`FUN_002bae70` L160288) |
 | "All Switch" | a registered network message whose handler (0x2badc0) returns 4 and does nothing, and which nothing sends -- not the swap (corrected 2026-10-14, research 309 R309.5); the swap's toggle of `DAT_004412d8` is `ClanGameSwapSides(FINISH)`'s, `FUN_002bada0` -> `FUN_002c0040`, reached only from that row | `FUN_0030cff0` L159141 (the registration); `FUN_002bada0` L160255 -> `FUN_002c0040` L162973; research 309 §4.2 |
@@ -1114,6 +1114,23 @@ decoders (match `replay/format.ts`). Because the rule changes what a page's roun
 the hello ("protocol 18, this server speaks 19"), and a 19 page by an 18 room the same way; the page and the match server
 ship together. The readings are research 441's; this paragraph records the port's version (a product-track record).
 
+Protocol 20 (LATER 1805, 2026-11-30; research 436 s4, the owner's ruling of 2026-11-29T23:45:06Z, "Append + bump to 20"):
+the world's instance ids (`EnvWire.states[].id`, PF.R15) extend past the own graph's walk -- a library model's nodes the
+map's joined graph places are appended from `MapMeta.libraryFrom`, every own id unchanged -- so a run-time switch into a
+library part reaches the wire, and a Forge piece's id moves up by the map's library count. No frame changes: a 19 `.s2r`
+decodes on the live decoders (match `replay/format.ts`; its env ids are own ids, and a Forge room records nothing). A
+protocol-19 page is refused at the hello ("protocol 19, this server speaks 20"), and a 20 page by a 19 room the same way;
+the page and the match server ship together. This paragraph records the port's version (a product-track record).
+
+Protocol 21 (GUARD-ANIM-SET, PR #1033, LATER 1024, 2026-12-05; research 460, the owner's ruling of 2026-12-05 ~23:31Z,
+"forced reload call is made, bring it in"): a Terrorist's body walks, jogs, idles and dives on the Guard anim set, the
+dive's clip `guard_dive2prone` appended to the traversal clips as code 25, and the room poses a Terrorist for hits on the
+same set. No frame's layout changes: a 20 `.s2r` decodes on the live decoders (match `replay/format.ts`; a 20 room never
+wrote code 25). Because a 20 page would draw code 25 as no move and a Terrorist on the Seal set while the room judges
+hits on the Guard set, a protocol-20 page is refused at the hello ("protocol 20, this server speaks 21"), and a 21 page by a 20 room the
+same way: the page shows the original's abort dialog, no reload words (LATER 1976); the page and the match server ship together. The readings are research
+460's; this paragraph records the port's version (a product-track record).
+
 The owner's rulings of 2026-10-01 add, without a new version (both additive): the launch countdown's `countdown` event (`{ seconds }`, null when called off) and the welcome's and promotion's `countdown` (the seconds left); see the table's "launch countdown" row. The same play test found that the room's shape check took a `fire`'s `viewTick` for an integer while the page sends its interpolation clock, a fraction of a tick (`NetClient.viewTick`): every page's round was dropped unread. The check is now a finite number (`room.ts` `text`), which the rewind interpolates (`past`).
 
 The `objectives` script was read again for this section from `MP51.ZDB:MZANIM.ZAR`, with `parseAnimSets` and
@@ -1194,7 +1211,7 @@ The room runs `solo` (`RoomOptions.solo`, the only change to the room besides th
 |---|---|---|
 | the player's side | the host's: the SEALs | `FUN_002c5450` L166238-166262 (section 7: "host: SEALs"); `Lobby.join(..., host)` |
 | the idle kick | none | the owner's W3.R13 kick is the server's guard; a page alone takes no seat from anyone |
-| classic's launch | round 1 starts with the one player | `SOLO_ROUND_PLACEHOLDER`: the game launches only with both sides seated (`FUN_002c3cf0` L165325-165352), so it has no one-player round |
+| classic's launch | round 1 starts with the one player | `SOLO_ROUND_PLACEHOLDER`: the game launches only while CheckStateSwitch's unbalance valve (`+0x54`, `mp_team_unbalance`) reads 0, and with a side empty that valve is 0 only when the net game's `+0xa8` byte is set (its writer unread; a fresh lobby reads 0), the team-too-big valve `+0x60` is set, or a launch countdown already runs (r0001 `FUN_002c3cf0` D:L165327-165352, the launch gate D:L165373-165385; r0004 `FUN_002c5960` D4:L174088-174112, D4:L174150-174162; LAN and online alike), so an unmodified game has no one-player round (2026-11-29, R62: both lone-round captures in LATER 1793 were RIGGED -- a PINE poke of game `+0xa8`; an unmodified lone host never launches, r4 `FUN_002c5960` D4:L174157, so no network-room change is owed; reading, pending review) |
 | classic's elimination | a side with nobody on it is never eliminated: the round runs to its clock (a draw at 00:00, `mission_timer` -> `abort`); the lone SEAL dead eliminates the SEALs, the Terrorists win the round | the `objectives` script's tests (section 18.2) with `SOLO_ROUND_PLACEHOLDER`'s empty side (the script's `aiteam_08 == 0` would give the SEALs every round at 15 s) |
 | the rules | classic, as online (`RESPAWN_RULES_ENABLED` off): no respawn; the lone SEAL's death ends the round for the Terrorists and the next round stands a fresh SEAL at its start slot. With the switch on (the loopback's respawn tests) the respawn match: one timed round, the press after 10 s, the respawn records | sections 4, 18, 19 |
 
@@ -1209,8 +1226,32 @@ L241137-241172). Offline and online, through `resolveBlast` in the room.
 ### 20.1 Placeholders: one added, three resolved from `.data`
 
 - `SOLO_ROUND_PLACEHOLDER` (`net/rules.ts`, the room's `solo`): classic's round 1 starts with the one player, and a
-  side with nobody on it is never eliminated (the table above); the game launches only with both sides seated
-  (`FUN_002c3cf0` L165325-165352), so it has no one-player round.
+  side with nobody on it is never eliminated (the table above); the game launches only while CheckStateSwitch's unbalance valve (`+0x54`, `mp_team_unbalance`) reads 0, and with a side empty that valve is 0 only when the net game's `+0xa8` byte is set (its writer unread; a fresh lobby reads 0), the team-too-big valve `+0x60` is set, or a launch countdown already runs (r0001 `FUN_002c3cf0` D:L165327-165352, the launch gate D:L165373-165385; r0004 `FUN_002c5960` D4:L174088-174112, D4:L174150-174162; LAN and online alike), so an unmodified game has no one-player round.
+  *2026-11-29, R62 (reading, pending review; V0435-READS-2 later1793-one-player-round.md):* both lone-round captures (LATER 1793) were
+  RIGGED, a PINE poke of game `+0xa8`; an unmodified lone host never launches (r4 `FUN_002c5960` D4:L174157), so no network-room
+  change is owed.
+  *2026-12-05:* the original's rule stands as read; the network rooms now depart from it for respawn games on the owner's
+  order (`RESPAWN_LONE_START_ADAPTATION`, the next row), so for respawn game lobbies the "no network-room change" above no
+  longer holds. Classic games, the Forge and the FF 24/7 lobby keep the original's rule.
+- `RESPAWN_LONE_START_ADAPTATION` (match `respawnLoneStart.ts`, re-exported by `gameLobby.ts`; the room option `RoomOptions.loneStart`, match `room.ts`): the
+  owner's DEPARTURE from the original on his word, not the original's behaviour -- 2026-12-05, "oh, and allow people to
+  start respawn matches by themselves.no other players required in the lobby."; asked which games, "Every respawn game".
+  A game lobby's game whose played rules are respawn (`playedRules`) launches with one player seated: the lobby's READY
+  and START (`PreMatch`, its respawn predicate), the room's launch, waiting clock, call-off and welcome (`loneStart`, set
+  by match `game.ts` for a game that is no FF lobby and by central `bridge.ts`), and the page's `mp_team_unbalance`
+  (0 on the `gameLobby` view's `loneStart`). The rule it departs from is `SOLO_ROUND_PLACEHOLDER`'s launch gate above
+  (r0001 `FUN_002c3cf0` D:L165327-165385; r4 `FUN_002c5960` D4:L174157). Not taken by classic games, the Forge's lobby
+  and room, or the FF 24/7 lobby. False restores the original's rule. Tests: match `test/gameLobby.test.ts`,
+  `test/respawnLoneStart.test.ts`; ui `test/screens/gameLobbyScreen.test.ts`.
+- `JOIN_TIE_SIDE_ADAPTATION` (viewer `net/lobby.ts`, `placeJoiner`; match `roomBots.ts`): the owner's DEPARTURE from the
+  original on his word, not the original's behaviour -- 2026-12-05, MISSION OT.R199 (his words there, verbatim; LATER 2140).
+  The original sends a joiner into two even, non-empty teams to the SEALs (section 7's joiner row: `FUN_002bc620`
+  L161359-161395, a reading; `assignTeam` keeps it, cited). Here an AUTOMATICALLY placed player on a tie (0/0 included)
+  goes to the Terrorists: `Lobby.join`, the queue's promotion, the 24/7 lobby's human balance and a CPU yielding to a
+  queued human. Nothing chosen moves: the host's side, a forced clan side, SWITCH TEAMS, the swap queue, a resume, a
+  takeover, the rotation's retained side. No setting. Tests: viewer `test/netLobby.test.ts`; match
+  `test/joinTieSide.test.ts`, `test/ffSeatSwap.test.ts`. Tests written for the original's seating force it
+  (match `test/helpers/originalSeating.ts`).
 - `SOLO_IS_NETWORK_READING` (`net/loopback.ts`, 2026-09-30): the single-player match runs the network branch of every
   `DAT_0045a0c1` rule. With the flag clear the game's death camera is mode 2 (`FUN_002980d0` 141363-141369: `+0x168`
   1.0, `+0x14c` 2.5 s, `DAT_004365dc |= 1`, no orbit turn in `FUN_00297a30` 141143-141221, then the campaign's failure

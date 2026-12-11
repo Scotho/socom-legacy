@@ -8,6 +8,7 @@ import {
   ACCOUNT_HTTP_REFUSAL_ADAPTATION, ACCOUNT_SERVICE_ABSENT_LABEL, ACCOUNT_SERVICE_OWN_ORIGIN_ADAPTATION, KEEPALIVE_REFUSAL_IS_LOSS_ADAPTATION, PAGEHIDE_LOGOUT_ADAPTATION,
   SAVED_PASSWORD_BY_COOKIE_ADAPTATION, SAVED_PASSWORD_REGISTER_LINE_ADAPTATION, SAVED_PASSWORD_REGISTER_LINE_ID, SAVED_PASSWORD_REGISTER_REFUSED_ADAPTATION,
   SAVED_PASSWORD_LOGIN_LINE_ADAPTATION, SAVED_PASSWORD_LOGIN_LINE_ID, savedPasswordLoginLine,
+  NAME_TOO_CLOSE_LINE_ADAPTATION, NAME_TOO_CLOSE_LINE_ID, nameTooCloseLine,
   accountServiceBase, savedPasswordRegisterLine, connectLobby, fetchAccountService, matchSocketUrl,
   pageAccountService, pageLoginService, savedPasswordLogin,
 } from '../src/connectHost';
@@ -147,7 +148,8 @@ describe('fetchAccountService (SVC-03\'s endpoint as it answers today)', () => {
     // a plain service -- the default's, as above -- and an 'include' one, picked per login (the line and this check
     // changed together, SAVE-PASSWORD).
     const fe = readFileSync(resolve(fileURLToPath(import.meta.url), '../../src/frontEnd.ts'), 'utf-8');
-    expect(fe).toMatch(/guardInviteLogin\(pageLoginService\(search, win\.location, devBuild\(\)\), invite,/);
+    // MODERATION-CORE (LATER 1682): the call's last argument is the moderation messages' hook only
+    expect(fe).toMatch(/guardInviteLogin\(pageLoginService\(search, win\.location, devBuild\(\), undefined, undefined, undefined, \(list\) => \{ modTold\?\.\(list\); \}\), invite,/);
   });
 
   it("OT.R61: a service made with credentials 'include' and no forget logs out as step 5, omitted (its logout and every pagehide plain)", async () => {
@@ -296,18 +298,23 @@ describe('SAVE-PASSWORD: the game\'s LOGIN picks its service per login (SAVED_PA
   const sent = (f: ReturnType<typeof fakeFetch>) => f.calls.map((c) => [c.url.slice(BASE.length), c.init.credentials, JSON.parse(c.init.body as string)]);
 
   /** The rows over `connectLobby` with the game's service, the strip (`SecurePassword`) and the form's two variables set. */
-  async function login(o: { strip: 0 | 1; password: string; status?: number; registerLine?: { show(): void; clear(): void }; loginLine?: { show(): void; clear(): void } }) {
+  async function login(o: {
+    strip: 0 | 1; password: string; status?: number; registerLine?: { show(): void; clear(): void }; loginLine?: { show(): void; clear(): void };
+    /** LATER 2232 F1: the create's answer (absent: Success) and NAME_TOO_CLOSE_LINE_ADAPTATION's line. */
+    createStatus?: number; nameTakenLine?: { show(): void; clear(): void };
+  }) {
     const valves = new ValveStore();
     const uiVars = new UiVarManager();
     const host = new UiCommandHost();
     const events: Array<[number, string | null]> = [];
-    const f = fakeFetch((c) => (c.url.endsWith('/account/login') ? { http: 200, body: o.status === undefined ? { status: 0, ticket: 'tkt' } : { status: o.status } } : { http: 200, body: { status: 0 } }));
+    const f = fakeFetch((c) => (c.url.endsWith('/account/login') ? { http: 200, body: o.status === undefined ? { status: 0, ticket: 'tkt' } : { status: o.status } }
+      : c.url.endsWith('/account/create') && o.createStatus !== undefined ? { http: 200, body: { status: o.createStatus } } : { http: 200, body: { status: 0 } }));
     const db = new PageAcctDb();
     db.update('lobby.test', 10075, 'socomc', o.password, null, 0, o.strip);
     const at = { dialog: 'dlgNetConnect.rdr' };
     const c = connectLobby(host, {
       valves: () => valves, uiVars, service: both(f), event: (k, t) => { events.push([k, t]); }, dialog: () => at.dialog, db: () => db,
-      registerLine: o.registerLine ?? null, loginLine: o.loginLine ?? null,
+      registerLine: o.registerLine ?? null, loginLine: o.loginLine ?? null, nameTakenLine: o.nameTakenLine ?? null,
     });
     valves.set('SecurePassword', o.strip, VALVE_TYPE.PERM);   // the SAVE PASSWORD strip at the press
     c.lobby.connect('lobby.test', 10075);                     // the record's universe: `LobbyConnect` hands the form and the connection one DNS and port
@@ -476,6 +483,61 @@ describe('SAVE-PASSWORD: the game\'s LOGIN picks its service per login (SAVED_PA
     await t.frames();
     expect(sent(t.f).map((x) => x[0])).toEqual(['/account/login', '/account/create', '/account/login']);
     expect(line.shown).toBe(0);
+  });
+
+  // LATER 2232 F1 (product track, a browser adaptation): a name that only looks like a held one (central's lookalike fold,
+  // NAMES-MIDDLE) is answered -998 at login and -999 at create; the original's state 6 says nothing more, so the player
+  // looped. The page now says, in its own labelled line, that the name is taken or too close to one in use.
+  it("LATER 2232 F1: a typed password's -998, the question's YES, then -999: the page says the name is taken, once; the next attempt takes it down", async () => {
+    const line = { shown: 0, cleared: 0, show() { this.shown++; }, clear() { this.cleared++; } };
+    const t = await login({ strip: 1, password: TYPED, status: MEDIUS_STATUS.AccountNotFound, createStatus: MEDIUS_STATUS.AccountAlreadyExists, nameTakenLine: line });
+    expect(line.shown).toBe(0);                                         // -998 alone says nothing: the register question asks
+    expect(t.host.dispatch(cmd('LobbyRegister')).answer).toBe(true);    // the question's YES
+    await t.frames();
+    expect(sent(t.f).map((x) => x[0])).toEqual(['/account/login', '/account/create']);
+    expect(line.shown).toBe(1);
+    expect(NAME_TOO_CLOSE_LINE_ADAPTATION).toMatch(/taken/);
+    expect(NAME_TOO_CLOSE_LINE_ADAPTATION).toMatch(/another Player Name/);
+    const cleared = line.cleared;
+    t.typed(TYPED);
+    t.host.dispatch(cmd('LobbyLogin'));
+    expect(line.cleared).toBeGreaterThan(cleared);                     // the next attempt takes the line down
+    const before = line.cleared;
+    t.c.lobby.disconnect();
+    expect(line.cleared).toBeGreaterThan(before);
+  });
+
+  it('LATER 2232 F1: -998 then a create refused -994, or a create that succeeds: no taken line', async () => {
+    for (const createStatus of [MEDIUS_STATUS.RegistrationFailed, MEDIUS_STATUS.Success]) {
+      const line = { shown: 0, cleared: 0, show() { this.shown++; }, clear() { this.cleared++; } };
+      const t = await login({ strip: 1, password: TYPED, status: MEDIUS_STATUS.AccountNotFound, createStatus, nameTakenLine: line });
+      expect(t.host.dispatch(cmd('LobbyRegister')).answer).toBe(true);
+      await t.frames();
+      expect(sent(t.f).map((x) => x[0])).toContain('/account/create');
+      expect(line.shown).toBe(0);
+    }
+  });
+
+  it("LATER 2232 F1: a saved password's -998 and YES (no request, LATER 332's line) shows no taken line", async () => {
+    const line = { shown: 0, cleared: 0, show() { this.shown++; }, clear() { this.cleared++; } };
+    const t = await login({ strip: 1, password: SAVED, status: MEDIUS_STATUS.AccountNotFound, createStatus: MEDIUS_STATUS.AccountAlreadyExists, nameTakenLine: line });
+    expect(t.host.dispatch(cmd('LobbyRegister')).answer).toBe(true);
+    await t.frames();
+    expect(sent(t.f).map((x) => x[0])).toEqual(['/account/login']);
+    expect(line.shown).toBe(0);
+  });
+
+  it("LATER 2232 F1: the page's taken line -- one labelled line, the page's words, no pointer; clear takes it down", () => {
+    const line = nameTooCloseLine(document);
+    line.show();
+    line.show();
+    const els = document.querySelectorAll(`#${NAME_TOO_CLOSE_LINE_ID}`);
+    expect(els).toHaveLength(1);
+    const el = els[0] as HTMLElement;
+    expect(el.textContent).toBe(`${ACCOUNT_SERVICE_ABSENT_LABEL}${NAME_TOO_CLOSE_LINE_ADAPTATION}`);
+    expect([el.dataset['adaptation'], el.getAttribute('role'), el.style.pointerEvents]).toEqual(['NAME_TOO_CLOSE_LINE_ADAPTATION', 'status', 'none']);
+    line.clear();
+    expect(document.getElementById(NAME_TOO_CLOSE_LINE_ID)).toBeNull();
   });
 
   it("the review's F1: -998, then the question's NO (the screen left): the typed password is let go, never kept as a stand-in", async () => {

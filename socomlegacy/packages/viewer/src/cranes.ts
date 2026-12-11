@@ -4,6 +4,7 @@ import {
   type CollisionOwner, type EffectProgram, type Footprint, type SceneNode, type ZAnimAnimation,
 } from '@s2u/scene';
 import { apply4 } from './doorMath';
+import { ownersAtRest, restInHull, type OwnerRest } from './doors';
 import { readActionRecords, ACTION_TYPE_CODES } from './mapActions';
 import { under } from './mapMeta';
 import { groundPolygons, type GroundData } from './mover';
@@ -18,8 +19,8 @@ import type { CraneWire } from './net/protocol';
  * (`CRANE_CYCLE_REPEAT_READING`). A SWITCH (`epan_N` / `crane_onoff_N`) pauses and resumes the translation and keeps
  * the phase (research 176 §9.1). `swingplate`, the hook's child, keeps turning about its local X. The control meshes
  * live under `hcont_N`, where `control_pause_N` is rooted, and that swap is the lever (`CRANE_SWITCH_MESH_READING`).
- * `epan_N` and `hcont_N` are not children of the hook, so they take the same translation themselves
- * (`CRANE_PANEL_WITH_HOOK_READING`). A pause holds that translation on the hook and on both panels.
+ * `epan_N` (the press) and `hcont_N` (the lever) are not children of the hook and stay at their disc rest
+ * (`CRANE_CONTROL_AT_REST_READING`). A pause holds the hook's translation.
  *
  * What the disc check left open is named below and listed in research 176 §11.
  */
@@ -82,11 +83,23 @@ export const CRANE_CONTROL_ROOT_READING = 'hcont';
 /** The instance under `CRANE_CONTROL_ROOT_READING` that holds the two meshes: `control_switch=control_switch`. */
 export const CRANE_CONTROL_SWITCH_READING = 'control_switch';
 /**
- * `epan_N` and `hcont_N` are placed beside `hookN`, not under it (the disc paths). `translate_hook_N` is the hook's
- * translation. Those two roots take that same translation, so their pieces stay the hook's offset from rest. The
- * swing stays on `swingplate`. A pause holds the translation on the hook and on both panels (research 176 §9.2).
+ * LATER 2025 (1), the main controller's ruling R523, reading (A) (reading, pending review; research 176 §9.2, §11):
+ * the controls stay where the disc places them. `MP81_GEO.ZED` (`parseSceneGraph` / `flattenScene`) holds `hookN`,
+ * `hcont_N` and `epan_N` as three sibling children of `worldmodel`, none under another. `MZANIM.ZAR`'s
+ * `translate_hook_N` has the node references `NA` and `hookN` only, and both of its `OBJECT_MOTION_FROM_TO` commands
+ * carry node byte 1 (+6), `hookN`; no program on the map moves `epan_N` or `hcont_N` (the only ones naming `hcont_N`
+ * are `control_pause_N` / `control_resume_N`, active state only). The command writes one node: r0001 `FUN_0025fe70`
+ * resolves the byte at +6 once (D:L109093), `FUN_0025f9b0` once (D:L108905) and writes that node's position
+ * (D:L108977, D:L108999) through `FUN_003157d0` (D:L215063-215074); the SWITCH loader `FUN_002b4f40` binds the action
+ * to the one node it names (D:L157292, D:L157316). r0004 (the twins re-read, D4 = the r0004 decompilation): `FUN_002609e0` D4:L115523 / L115572-115573,
+ * `FUN_00260520` D4:L115334 / L115406 / L115428, `FUN_00332d70` D4:L236127-236131 (its base UpdateGrid attaches no sibling,
+ * D4:L236159-236165), and the SWITCH loader `FUN_002b69b0` (CHANGED: 0x44 bytes) binding one node, D4:L165990 /
+ * L166014; research 176 s9.2. THE REST IS MEASURED on the original: the r0004 memory trace MP81-CRANE-LEVERS-r0004
+ * (IQ-259) reads every control root constant (spread 0.0000) over round 1, every hook reaching both leg ends; proven
+ * once a golden-trace test lands. A press was not captured: what a press does stays a reading. Was
+ * `CRANE_PANEL_WITH_HOOK_READING` (both roots took the hook's translation), withdrawn.
  */
-export const CRANE_PANEL_WITH_HOOK_READING = 'epan and hcont take the hook translation; swing stays on swingplate' as const;
+export const CRANE_CONTROL_AT_REST_READING = 'epan and hcont stay at their disc rest; translate_hook moves hookN only' as const;
 /**
  * `crane_onoff_N`'s set-2 commands 16, 20 and 5 -- `ai::MOVE`, `ai::ANIMATE` and `ai::EVENT` by the decoder's names
  * (research 92 section 2 read them on the doors: the presser ordered toward the node, `Open door` pushed on it, an AI
@@ -98,23 +111,23 @@ export const CRANE_ONOFF_UNDECODED_READING = 'set 2 cmd 16, 20, 5' as const;
 export const CRANE_RIDE_PLACEHOLDER = 'not carried';
 /** No capture shows crush damage from the hook (research 176 §9.2: do not add damage because a hook moves). */
 export const CRANE_CRUSH_PLACEHOLDER = 'no damage';
-/** `sound_hook_N` and `~CRANE` need the conditional WHILE the effect decoder does not reproduce (research 176 §9.1). */
-export const CRANE_SOUND_PLACEHOLDER = 'not played';
-
 /** Which control meshes are drawn (`CRANE_SWITCH_MESH_READING`). */
 export type CraneMesh = 'both' | 'on' | 'off';
 
-/** The contact and the sound the disc check left open, and the unread `crane_onoff` commands (research 176 §11). */
+/**
+ * The contact the disc check left open, and the unread `crane_onoff` commands (research 176 §11). The sound is no longer
+ * one (LATER 2025 (2), its placeholder retired 2026-12-04): `sound_hook_N` runs on the page's world, its WHILE tested
+ * (`./effectRunner`), its `~CRANE` held in one slot (`./worldState` `heldSlotNames`), on `hookN_moving` (`CraneControl.moving`,
+ * `./cranePage`) at the hook's live origin (`nodeMoved`).
+ */
 export function craneUnresolved(): {
   ride: typeof CRANE_RIDE_PLACEHOLDER;
   crush: typeof CRANE_CRUSH_PLACEHOLDER;
-  sound: typeof CRANE_SOUND_PLACEHOLDER;
   onoff: typeof CRANE_ONOFF_UNDECODED_READING;
 } {
   return {
     ride: CRANE_RIDE_PLACEHOLDER,
     crush: CRANE_CRUSH_PLACEHOLDER,
-    sound: CRANE_SOUND_PLACEHOLDER,
     onoff: CRANE_ONOFF_UNDECODED_READING,
   };
 }
@@ -129,7 +142,7 @@ export function craneDisc(): {
   valve: typeof CRANE_VALVE_START_READING;
   moving: typeof CRANE_MOVING_START_READING;
   mesh: typeof CRANE_SWITCH_MESH_READING;
-  panel: typeof CRANE_PANEL_WITH_HOOK_READING;
+  control: typeof CRANE_CONTROL_AT_REST_READING;
 } {
   return {
     flags: CRANE_TRANSLATE_FLAGS_READING,
@@ -140,7 +153,7 @@ export function craneDisc(): {
     valve: CRANE_VALVE_START_READING,
     moving: CRANE_MOVING_START_READING,
     mesh: CRANE_SWITCH_MESH_READING,
-    panel: CRANE_PANEL_WITH_HOOK_READING,
+    control: CRANE_CONTROL_AT_REST_READING,
   };
 }
 
@@ -169,6 +182,12 @@ export interface CraneLeg {
 /** The SWITCH that pauses the hook (research 176 §9.1). */
 export interface CraneControl {
   valve: string;
+  /**
+   * LATER 2025 (2): the hook's moving valve, `hookN_moving` -- the VALVE `sound_hook_N`'s `callbeast` writes 1 and
+   * `crane_onoff_N` writes 0 / 1 with the pause / resume (MZANIM.ZAR, the crane-sound read s1), which `sound_hook_N` tests.
+   * The page writes it from the hook's state (`CranePage`; a presentation run writes no valve, PF.R26). Absent: not read.
+   */
+  moving?: string;
   at: readonly [number, number, number];
   range: number;
   elevation: number;
@@ -188,14 +207,11 @@ export interface CraneSpec {
   onMesh: string;
   /** `CRANE_SWITCH_OFF_NODE_READING` under the control. */
   offMesh: string;
-  /**
-   * `epan_N` and `hcont_N` (`CRANE_PANEL_WITH_HOOK_READING`). The same translation as `path`, not the swing.
-   * A child of `path` is not listed: `moveNode` already carries it.
-   */
-  panels: readonly string[];
   /** Which meshes are drawn at a round's start (`CRANE_SWITCH_MESH_READING`). */
   mesh: CraneMesh;
   control: CraneControl;
+  /** LATER 2001 (a port fix, as `DoorSpec.rest`): the hook's polygons as the load placed them; absent, the hull's as they stand. */
+  rest?: OwnerRest[];
 }
 
 /**
@@ -203,9 +219,9 @@ export interface CraneSpec {
  * (`readCranes`); this table is the test's and the note's, not a substitute for a disc that is present.
  */
 const CHAIN_REACTION_HOOKS = [
-  { node: 'hook1', path: 'worldmodel/hook1', z: 230, valve: 'crane_v1', at: [1118.335, 75.5, 1889.718] as const },
-  { node: 'hook2', path: 'worldmodel/hook2', z: -320, valve: 'crane_v2', at: [1118.335, 75.5, 1801.718] as const },
-  { node: 'hook3', path: 'worldmodel/hook3', z: 280, valve: 'crane_v3', at: [1118.335, 75.5, 1321.718] as const },
+  { node: 'hook1', path: 'worldmodel/hook1', z: 230, valve: 'crane_v1', moving: 'hook1_moving', at: [1118.335, 75.5, 1889.718] as const },
+  { node: 'hook2', path: 'worldmodel/hook2', z: -320, valve: 'crane_v2', moving: 'hook2_moving', at: [1118.335, 75.5, 1801.718] as const },
+  { node: 'hook3', path: 'worldmodel/hook3', z: 280, valve: 'crane_v3', moving: 'hook3_moving', at: [1118.335, 75.5, 1321.718] as const },
 ] as const;
 
 /** `worldmodel/hcont_N/control_switch=control_switch`, the parent the two meshes are placed under. */
@@ -228,18 +244,19 @@ export function chainReactionCraneSpecs(owners: readonly (readonly number[])[] =
     swing: `${h.path}/${CRANE_SWING_NODE_READING}`,
     onMesh: `${switchRoot(i)}/${CRANE_SWITCH_ON_NODE_READING}`,
     offMesh: `${switchRoot(i)}/${CRANE_SWITCH_OFF_NODE_READING}`,
-    panels: [`worldmodel/epan_${i + 1}`, `worldmodel/${CRANE_CONTROL_ROOT_READING}_${i + 1}`],
     mesh: 'on',
-    control: { valve: h.valve, at: h.at, range: 15, elevation: 15 },
+    control: { valve: h.valve, moving: h.moving, at: h.at, range: 15, elevation: 15 },
   }));
 }
 
 /**
- * A placement the hook's translation carries (`CRANE_PANEL_WITH_HOOK_READING`): the hook's own path, or `epan_N` /
- * `hcont_N`. The swing is not part of this test; `spinLocalX` still turns `swingplate` after the translation.
+ * A placement a crane drives on its own, so the load keeps it out of the static or shared draw: the hook's subtree,
+ * which the hook's translation carries (`spinLocalX` still turns `swingplate` after it), and the crane's two switch
+ * meshes, shown and hidden per crane (`CRANE_SWITCH_MESH_READING`). Nothing else under `hcont_N`, and nothing under
+ * `epan_N`: the controls stay at their disc rest (`CRANE_CONTROL_AT_REST_READING`).
  */
-export function craneRides(spec: Pick<CraneSpec, 'path' | 'panels'>, path: string): boolean {
-  return under(path, spec.path) || spec.panels.some((panel) => under(path, panel));
+export function craneRides(spec: Pick<CraneSpec, 'path' | 'onMesh' | 'offMesh'>, path: string): boolean {
+  return under(path, spec.path) || under(path, spec.onMesh) || under(path, spec.offMesh);
 }
 
 /**
@@ -249,7 +266,7 @@ export function craneRides(spec: Pick<CraneSpec, 'path' | 'panels'>, path: strin
  */
 export function splitCranePlacements<T extends { path: string }>(
   group: readonly T[],
-  specs: readonly Pick<CraneSpec, 'path' | 'panels'>[],
+  specs: readonly Pick<CraneSpec, 'path' | 'onMesh' | 'offMesh'>[],
 ): T[][] {
   if (specs.length === 0 || group.length === 0) return [group.slice()];
   const riding: T[][] = [];
@@ -293,7 +310,7 @@ export const CRANE_PRESS_LAG_BOUND_ADAPTATION = 'MAX_REWIND_MS' as const;
  * word: a snapshot whose valve is the predicted one is the room's toggle, and the hook takes the snapshot again (a jump
  * of the hook's travel over about the up-link delay, the room having toggled that much later); a snapshot acking a
  * command past the press's (`NetClient.acked`) on the old valve, or one with no own body (a dead seat's), is a refusal,
- * and the snapshot's state is laid back at once (the hooks play no sound, `CRANE_SOUND_PLACEHOLDER`). No original: the
+ * and the snapshot's state is laid back at once (the hook's `~CRANE` follows its `hookN_moving`, `./cranePage`). No original: the
  * original has no refusal to run back. Costs: a refused press's swap was seen; another's toggle of the same hook just
  * before this press reads as this press's (the room then refuses or toggles back, and the next snapshot says which).
  */
@@ -376,17 +393,10 @@ export class CraneSet {
   private readonly hull: Float32Array | null;
 
   constructor(readonly specs: readonly CraneSpec[], ground: GroundData | null, private readonly hooks: CraneHooks = {}) {
+    // LATER 2001: the rest is the load's (`CraneSpec.rest`), written back into the hull, as `DoorSet`'s (`restInHull`).
     const polys = ground ? groundPolygons(ground) : [];
-    const base = ground ? ground.points.byteOffset : 0;
     this.cranes = specs.map((spec) => {
-      const rest: CraneRun['rest'] = [];
-      for (const o of spec.owners) {
-        const owner = ground?.owners[o];
-        if (!owner) continue;
-        for (const p of polys.slice(owner.first, owner.first + owner.count)) {
-          rest.push({ offset: (p.points.byteOffset - base) / 4, points: Float32Array.from(p.points) });
-        }
-      }
+      const rest: CraneRun['rest'] = restInHull(ground, polys, spec.owners, spec.rest);
       return { spec, leg: 0, t: 0, swingT: 0, paused: false, mesh: spec.mesh, rest, predicted: null };
     });
     this.hull = ground?.points ?? null;
@@ -616,10 +626,8 @@ export function readCranes(
     const onFlags = meshFlags(anims, rootName, i, CRANE_SWITCH_ON_NODE_READING);
     const offFlags = meshFlags(anims, rootName, i, CRANE_SWITCH_OFF_NODE_READING);
     if (!onFlags.seen || !offFlags.seen) diagnostics.push(`cranes: hook${i} switch meshes have no deactivate/saveActive flags under ${rootName ?? CRANE_CONTROL_ROOT_READING}`);
-    const panels = panelRoots(placed?.path ?? null, rootPath, at.path);
-    for (const root of panels) {
-      owners.forEach((o, k) => { if (under(o.path, root) && !mine.includes(k)) mine.push(k); });
-    }
+    // The hook's own polygons only: `epan_N`'s press polygon and anything under `hcont_N` stay at their disc rest
+    // (`CRANE_CONTROL_AT_REST_READING`), so they are neither posed nor swept with the hook.
     const travel = travelOf(legs);
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (const k of mine) {
@@ -640,6 +648,8 @@ export function readCranes(
       maxZ: (Number.isFinite(maxZ) ? maxZ : 0) + travel.maxZ,
     };
     for (const k of mine) owners[k]!.sweep = sweep;
+    const moving = movingValveOf(programs.get(`sound_hook_${i}`), programs.get(`crane_onoff_${i}`));
+    if (moving === null) diagnostics.push(`cranes: hook${i} has no moving valve (sound_hook_${i} / crane_onoff_${i} agree on none)`);
     const fallback = switchRoot(i - 1);
     cranes.push({
       index: cranes.length,
@@ -647,13 +657,14 @@ export function readCranes(
       path: at.path,
       legs,
       owners: mine,
-      panels,
+      rest: ownersAtRest(owners, polys, mine),                       // LATER 2001: the hook as the load placed it
       swing: swing ?? `${at.path}/${CRANE_SWING_NODE_READING}`,
       onMesh: onMesh ?? `${fallback}/${CRANE_SWITCH_ON_NODE_READING}`,
       offMesh: offMesh ?? `${fallback}/${CRANE_SWITCH_OFF_NODE_READING}`,
       mesh: openingMesh(onFlags.seen && onFlags.deactivate, offFlags.seen && offFlags.deactivate),
       control: {
         valve: record?.valve || `crane_v${i}`,
+        ...(moving !== null ? { moving } : {}),
         at: origin ?? [0, 0, 0],
         range: record?.range ?? 15,
         elevation: record?.elevation ?? 15,
@@ -661,6 +672,19 @@ export function readCranes(
     });
   }
   return { cranes, diagnostics };
+}
+
+/**
+ * LATER 2025 (2): the hook's moving valve off the disc -- the named (not context) VALVE `sound_hook_N` writes, which
+ * `crane_onoff_N` writes too (MP81: `hookN_moving`, the crane-sound read s1); null when either program is missing or
+ * they name different valves.
+ */
+function movingValveOf(sound: EffectProgram | undefined, onoff: EffectProgram | undefined): string | null {
+  const written = (p: EffectProgram | undefined): Set<string> =>
+    new Set((p?.sequences ?? []).flatMap((q) => q.ops).flatMap((o) => (o.op === 'valve' && !o.context ? [o.valve] : [])));
+  const fromSound = written(sound), fromOnoff = written(onoff);
+  const both = [...fromSound].filter((v) => fromOnoff.has(v));
+  return both.length === 1 ? both[0]! : null;
 }
 
 /**
@@ -698,19 +722,6 @@ function openingMesh(onHidden: boolean, offHidden: boolean): CraneMesh {
 function animRoot(anim: ZAnimAnimation): string | null {
   const ref = anim.nodeRefs[anim.params.rootNodeIndex];
   return ref && ref.name !== 'NA' ? ref.name : null;
-}
-
-/**
- * `epan_N` and `hcont_N` when the scene places them beside the hook (`CRANE_PANEL_WITH_HOOK_READING`). A path under
- * the hook is omitted: the hook's own translation already carries it, and a second move would clear the swing.
- */
-function panelRoots(epan: string | null, hcont: string | null, hook: string): string[] {
-  const out: string[] = [];
-  for (const path of [epan, hcont]) {
-    if (!path || under(path, hook) || under(hook, path) || out.includes(path)) continue;
-    out.push(path);
-  }
-  return out;
 }
 
 /** A node named `name` at or under `parent`, or null. */

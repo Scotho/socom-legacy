@@ -1,6 +1,6 @@
 import { partMatrix, partMatrixInto, sampleClipInto, SEAL_TUNING, type MotionClip, type PartPose, type SampleOptions, type Skeleton } from '@s2u/scene';
 import {
-  BLEND_TIME_DEFAULT, blendWeight, LAUNCHER_ANIMS, PISTOL_ANIMS, MOTION_CLIPS, SEAL_ANIM_SET, SEAL_ANIMS, SEAL_SETS, crouchPlay, entryOf, motionOf, nodeSpeed, setsOf,
+  BLEND_TIME_DEFAULT, blendWeight, GUARD_SETS, LAUNCHER_ANIMS, PISTOL_ANIMS, MOTION_CLIPS, SEAL_ANIM_SET, SEAL_ANIMS, SEAL_SETS, crouchPlay, entryOf, motionOf, nodeSpeed, setsOf,
   type AnimSet,
   phaseRate, pronePlay, standPlay, type DirectionClass, type Motion, type MotionSets, type PlayNode,
 } from './locomotion';
@@ -9,8 +9,8 @@ import { bendTable, layBend } from './recoilBend';
 import type { MotionTable } from './motionTable';
 import type { LandingKind } from './physics';
 import type { Mount } from './heldItem';
-import { holdFamily, isHoldClip, STICK_SNAP_BLEND, type GroundMotion, type MoverAction, type Stance } from './mover';
-import { TRAVERSAL_CLIP } from './traversal';
+import { holdFamily, isHoldClip, STICK_SNAP_BLEND, TURN_IN_PLACE, type GroundMotion, type MoverAction, type Stance } from './mover';
+import { DIVE_CLIPS } from './rootTilt';
 
 /**
  * The SEAL's clips on the mover, played the game's way (web sprint 2 W2.2b; the motion workstream's port, socomlegacy/docs/
@@ -48,9 +48,12 @@ export function layerName(clip: string): string {
   return clip.replace(/^seal_/, 'seal_p_');
 }
 
-/** The locomotion clips: every set's, and the prone crawl and strafes (a pistol version counts as its rifle clip's). */
+/**
+ * The locomotion clips: every set's -- the Seal set's and, GUARD-ANIM-SET (LATER 1024), the Guard set's Walk and Jog -- and
+ * the prone crawl and strafes (a pistol version counts as its rifle clip's).
+ */
 const CYCLES = new Set<string>([
-  ...Object.values(SEAL_SETS).flat(), SEAL_ANIMS.proneCrawl, SEAL_ANIMS.proneRight, SEAL_ANIMS.proneLeft,
+  ...Object.values(SEAL_SETS).flat(), ...Object.values(GUARD_SETS).flat(), SEAL_ANIMS.proneCrawl, SEAL_ANIMS.proneRight, SEAL_ANIMS.proneLeft,
 ]);
 
 /** Whether a clip is a locomotion cycle: one a locomotion play's footfalls come from (`FUN_005a3570`). */
@@ -259,8 +262,9 @@ export interface NodeLayer { parts: readonly PartPose[]; weight: number }
  * turn there). On the disc (b0's box run, fl0 at 5b99c2d3ce; `fireSubNode.disc.test.ts` holds it) such parts are only
  * `do_not_use`, no node of the play skeleton (never posed), and `pistol`, the sidearm's held node: drawn, the pistol's
  * version laid first (`PISTOL_ANIMS`) carries it, so the fold is the ordinary one, except under a base clip with no
- * pistol version in `PISTOL_ANIMS` (the alert idles, `seal_walk`, `seal_jog`, `seal_alert_step`,
- * `seal_crouchwalk_bw`); with the rifle in hand the `pistol` node is posed by its mount. At a weight of 0.999 or more
+ * pistol version in `PISTOL_ANIMS` (the alert idles, `seal_alert_step`, `seal_crouchwalk_bw`; GUARD-ANIM-SET gave the
+ * Guard set's walk and jog, `seal_walk` and `seal_jog`, their `Pistol walk` / `Pistol jog` rows); with the rifle in hand the
+ * `pistol` node is posed by its mount. At a weight of 0.999 or more
  * both copy, so the two differ only on that node while the raise eases.
  */
 export const FIRE_SUB_MISSING_BONE_READING = 'whole' as const;   // 'leftover' not built (re-review 2)
@@ -682,7 +686,8 @@ export function showsPronePop(seen: PopSeen | null, now: MoverSnapshot): boolean
   if ((now.stance ?? (now.crouched ? 'crouch' : 'stand')) !== 'stand' || (now.action ?? null) || (now.traversal?.clip ?? null) || now.airborne) return false;
   const a = seen.action;
   if (a && !((a.name === 'standToProne' || a.name === 'crouchToProne') && !a.reversed)) return false;
-  return seen.traversal === null || seen.traversal === TRAVERSAL_CLIP.dive;
+  // GUARD-ANIM-SET: either set's dive -- a Terrorist's is `guard_dive2prone` (`./rootTilt` `DIVE_CLIPS`)
+  return seen.traversal === null || DIVE_CLIPS.has(seen.traversal);
 }
 
 /**
@@ -986,7 +991,15 @@ export class Animator {
       return { key: `loco:prone:${cls}`, locomotion: true, rebuild: true, nodes: () => pronePlay(g.forward, g.right, cls, motions) };
     }
     const turn = mover.turnRate ?? 0;
-    if (turn !== 0 && !mover.airborne) {
+    // TURN-CLIP-GATE (the owner's live session, 2026-11-28: "the animation for turning kicks in far sooner"): the turn
+    // word (`actor+0x23c`, the turn over `turn_maxrate`) within 0.025 of rest keeps the idle -- `FUN_0052eb60(word, 0,
+    // DAT_003f3420)`, inclusive (D:L397713-397722): the gate is D:L444863 (the stick slew D:L444864-444869); the idle/step
+    // picks `FUN_00586240` / `FUN_00586050` D:L444891-444896, 444918-444923, 444943-444948; crouched D:L444196, prone
+    // D:L443907. r0004 (twins, unchanged, only addresses moved): `FUN_0058bba0`, gate `FUN_00531c80(word, 0x64ecb8,
+    // DAT_0041eb00)` D4:L485525, predicate D4:L435981-435991, picks `FUN_0058b870` / `FUN_0058b680` D4:L485553-485558,
+    // 485580-485585, 485605-485610, crouch `FUN_0058a290` D4:L484858, prone `FUN_00589bc0` D4:L484569; `DAT_0041eb00` is
+    // 0.025f (`cd cc cc 3c`), beside `DAT_003f3420`. The body still turns (the look law), only the clip waits. Was `turn !== 0`: the step from any turn.
+    if (Math.abs(turn / SEAL_TUNING.turnMaxRate) > TURN_IN_PLACE && !mover.airborne) {
       // Turning in place, the move stick at rest (FUN_00586570 -> FUN_00586050, FUN_00584c60, FUN_005845c0): the
       // stance's step clip, its speed set each tick by the turn (FUN_00583960).
       const name = stance === 'prone' ? this.anims.proneTurn : stance === 'crouch' ? this.anims.crouchStep : this.anims.step;

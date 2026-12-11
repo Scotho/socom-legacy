@@ -35,7 +35,7 @@ export function r0004DropsClutter(stem: string, modelName: string, matrix: Array
 }
 
 /** One clutter model's realised collision, model space, walked once and composed per instance. */
-interface Prototype {
+export interface ClutterPrototype {
   owners: { path: string; modelName: string; flags: number; world: Float32Array; polys: WorldPoly[]; nodes: NodeBox[] }[];
   /** LATER 1094: the master root's `nparams` box, model space: what an instance is filed by (`clutterFiled`). */
   rootBox: Float32Array;
@@ -61,16 +61,17 @@ export const CLUTTER_FREE_ROOT_BOX_READING = 'the root\'s own nparams box' as co
  * A clutter model realised as `placeCollision` and `collisionOwners` realise the worldmodel (`flattenScene` rooted at
  * the model, `worldDi`), or null when the graph has no such model (`flattenScene` throws, as `placeClutter` takes it).
  * Rooted at a clutter model, a direct instance child is at depth 0 (`nested` false), so it keeps its own `di` as an
- * instance child of the worldmodel root does (`worldDi`).
+ * instance child of the worldmodel root does (`worldDi`). Exported for the Forge's own clutter (`Piece.clutter`), composed
+ * by `clutterInstanceCollision` exactly as a map's record is.
  */
-function prototypeOf(models: SceneNode[], name: string): Prototype | null {
+export function clutterPrototype(models: SceneNode[], name: string): ClutterPrototype | null {
   let flat;
   try {
     flat = flattenScene(models, name);
   } catch {
     return null;
   }
-  const owners: Prototype['owners'] = [];
+  const owners: ClutterPrototype['owners'] = [];
   // LATER 1094: the walk starts at the master root (`FUN_002d3cf0` D:L175692-175703 hands the instance's model, `+100`),
   // so every node from the root down is on an owner's chain (`collisionOwners`' pre-order rule).
   const above: typeof flat = [];
@@ -109,45 +110,59 @@ export const CLUTTER_PATH_ROOT = 'clutter/';
  * (`r0004DropsClutter`). A dropped or skipped record keeps its index for the paths of the others.
  */
 export function clutterCollision(models: SceneNode[], instances: ClutterInstance[], firstPoly: number, stem = ''): { polys: WorldPoly[]; owners: CollisionOwner[]; missing: string[] } {
-  const prototypes = new Map<string, Prototype | null>();
+  const prototypes = new Map<string, ClutterPrototype | null>();
   const polys: WorldPoly[] = [];
   const owners: CollisionOwner[] = [];
   const missing: string[] = [];
-  let first = firstPoly;
   instances.forEach((instance, record) => {
     if (!isAffineRowVector(instance.matrix)) return;                                 // CLT.R1: as the drawing skips it
     if (r0004DropsClutter(stem, instance.modelName, instance.matrix)) return;
     let proto = prototypes.get(instance.modelName);
     if (proto === undefined) {
-      proto = prototypeOf(models, instance.modelName);
+      proto = clutterPrototype(models, instance.modelName);
       if (proto === null) missing.push(instance.modelName);
       prototypes.set(instance.modelName, proto);
     }
     if (proto === null) return;
-    const root = `${CLUTTER_PATH_ROOT}${instance.modelName}#${record}`;
-    const m = instance.matrix;
-    const filed = clutterFiled(proto.rootBox, m, instance.scaleInverse);
-    for (const o of proto.owners) {
-      const path = root + o.path.slice(instance.modelName.length);                    // CLT.R3: the path below the model root
-      for (const p of o.polys) {
-        const points = new Float32Array(p.points.length);
-        for (let i = 0; i < p.points.length; i += 3) {
-          const q = transformPoint(m, p.points[i]!, p.points[i + 1]!, p.points[i + 2]!);
-          points[i] = q[0]; points[i + 1] = q[1]; points[i + 2] = q[2];
-        }
-        polys.push({ ...p, path, points });
-      }
-      const frame = multiply(o.world, m);
-      owners.push({
-        modelName: o.modelName, path, first, count: o.polys.length, flags: o.flags,
-        ...((o.flags & 1) === 0 ? { switchedOff: true as const } : {}), ...(uprightFrame(frame) ? {} : { frame }),
-        // LATER 1094: each node's frame through the instance's matrix (the walk pushes it, D:L175693-175697).
-        nodes: o.nodes.map((n) => ({ ...n, world: multiply(n.world, m) })), filed, filedByCover: true,
-      });
-      first += o.polys.length;
-    }
+    const one = clutterInstanceCollision(proto, instance.modelName, `${CLUTTER_PATH_ROOT}${instance.modelName}#${record}`,
+      instance.matrix, instance.scaleInverse, firstPoly + polys.length);
+    polys.push(...one.polys);
+    owners.push(...one.owners);
   });
   return { polys, owners, missing };
+}
+
+/**
+ * One clutter instance's polygons and owners in the world (CLT-2, as above): `proto`'s polygons through the instance's
+ * matrix `m` (row-major, row-vector: three's `Matrix4.elements` as they are), one owner per prototype owner named
+ * `root` plus the node's path below the model root (CLT.R3), every owner filed by the master root's box
+ * (`clutterFiled`, LATER 1094) and its walk's nodes carried through `m`; the owners' `first` count on from `first`.
+ */
+export function clutterInstanceCollision(proto: ClutterPrototype, modelName: string, root: string, m: Float32Array, scaleInverse: number,
+  first: number): { polys: WorldPoly[]; owners: CollisionOwner[] } {
+  const polys: WorldPoly[] = [];
+  const owners: CollisionOwner[] = [];
+  const filed = clutterFiled(proto.rootBox, m, scaleInverse);
+  for (const o of proto.owners) {
+    const path = root + o.path.slice(modelName.length);                              // CLT.R3: the path below the model root
+    for (const p of o.polys) {
+      const points = new Float32Array(p.points.length);
+      for (let i = 0; i < p.points.length; i += 3) {
+        const q = transformPoint(m, p.points[i]!, p.points[i + 1]!, p.points[i + 2]!);
+        points[i] = q[0]; points[i + 1] = q[1]; points[i + 2] = q[2];
+      }
+      polys.push({ ...p, path, points });
+    }
+    const frame = multiply(o.world, m);
+    owners.push({
+      modelName: o.modelName, path, first, count: o.polys.length, flags: o.flags,
+      ...((o.flags & 1) === 0 ? { switchedOff: true as const } : {}), ...(uprightFrame(frame) ? {} : { frame }),
+      // LATER 1094: each node's frame through the instance's matrix (the walk pushes it, D:L175693-175697).
+      nodes: o.nodes.map((n) => ({ ...n, world: multiply(n.world, m) })), filed, filedByCover: true,
+    });
+    first += o.polys.length;
+  }
+  return { polys, owners };
 }
 
 /**

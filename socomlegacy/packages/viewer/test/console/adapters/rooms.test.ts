@@ -182,8 +182,10 @@ describe('the rooms adapter: signed in', () => {
     const { ctl } = boot(signedInRoutes(), { signedIn: true });
     await flush();
     expect([...document.querySelectorAll('#stage .cx-filter')].map((e) => e.textContent)).toEqual(['All', 'Has room', 'No password']);
-    ctl.press('r2');
-    ctl.press('r2');
+    ctl.press('triangle');                                // LUI-9: the filter under Triangle, Search and filter
+    ctl.press('r1');
+    ctl.press('r1');
+    ctl.press('circle');
     expect(rows()).toEqual(['Channel 1', 'Channel 2']);
   });
 

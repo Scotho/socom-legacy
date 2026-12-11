@@ -70,4 +70,47 @@ describe('prototype combat browser input boundary', () => {
     input.frame(noInput(), true, 0.02, true); input.frame(held, true, 0.02, true);
     expect(actions.trigger.mock.calls).toEqual([[true], [false], [true]]); expect(actions.stepZoom).toHaveBeenCalledTimes(2);
   });
+  // OT.R210 (2), "Use wins" (a browser adaptation): COD Modern's one reload/use press is the use alone while one is
+  // offered, as the standard page's `../src/matchLanes` `playerLanes` (`LaneParts.useOffered`, test/matchLanes.test.ts).
+  describe("COD Modern reload/use on one button: use wins (OT.R210 (2))", () => {
+    const rig = (offered: () => boolean, withOffer = true) => {
+      const actions = { trigger: vi.fn(), reload: vi.fn(), select: vi.fn(), stepZoom: vi.fn(), switchFireMode: vi.fn(),
+        ...(withOffer ? { useOffered: vi.fn(offered) } : {}) };
+      return { actions, input: new PrototypeCombatInput(actions) };
+    };
+    const paired = { ...noInput(), action: true, reload: true, pairedReload: true };
+    it("an action on offer: the press is the use alone, no reload", () => {
+      const { input, actions } = rig(() => true);
+      input.frame(paired, true); input.frame(paired, true); input.frame(noInput(), true);
+      expect(actions.reload).not.toHaveBeenCalled();
+    });
+    it("nothing on offer: the press reloads, once", () => {
+      const { input, actions } = rig(() => false);
+      input.frame(paired, true); input.frame(paired, true); input.frame(noInput(), true);
+      expect(actions.reload).toHaveBeenCalledTimes(1);
+    });
+    it("no offer reader (absent): the paired press reloads as before", () => {
+      const { input, actions } = rig(() => true, false);
+      input.frame(paired, true); expect(actions.reload).toHaveBeenCalledTimes(1);
+    });
+    it("separate buttons (an original layout): Reload reloads even with an action on offer", () => {
+      const { input, actions } = rig(() => true);
+      input.frame({ ...noInput(), reload: true }, true); input.frame(noInput(), true);
+      expect(actions.reload).toHaveBeenCalledTimes(1);
+      input.frame({ ...noInput(), action: true, reload: true }, true); input.frame(noInput(), true);   // two buttons, one frame
+      expect(actions.reload).toHaveBeenCalledTimes(2);
+      input.frame({ ...noInput(), action: true }, true); input.frame(noInput(), true);                // the use's own button
+      expect(actions.reload).toHaveBeenCalledTimes(2);
+    });
+    it("the edge is the press: a hold across the offer coming or going fires no late reload on the release", () => {
+      let offered = false;
+      const { input, actions } = rig(() => offered);
+      input.frame(paired, true); expect(actions.reload).toHaveBeenCalledTimes(1);   // nothing on offer at the press: the reload
+      offered = true; input.frame(paired, true); input.frame(paired, true); input.frame(noInput(), true);
+      expect(actions.reload).toHaveBeenCalledTimes(1);
+      input.frame(paired, true); expect(actions.reload).toHaveBeenCalledTimes(1);   // on offer at the press: the use alone
+      offered = false; input.frame(paired, true); input.frame(paired, true); input.frame(noInput(), true);
+      expect(actions.reload).toHaveBeenCalledTimes(1);
+    });
+  });
 });

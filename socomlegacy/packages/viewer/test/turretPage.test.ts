@@ -1995,11 +1995,11 @@ describe("A1: the mount word on the page -- the take at M, the re-key, another s
     expect(r.page.claimSeq(), 'from M on, lastSeq').toBe(45);
   });
 
-  it("its own refusal (dead, a knock-down fall): the word still sent, nothing taken here -- no hold, no sound, no `took`; the room's release frees the wire silently", () => {
+  it("its own refusal (dead, a knock-down fall): the word still sent, saying so (`refused`, LATER 1886), nothing taken here -- no hold, no sound, no `took`; the room's release frees the wire silently", () => {
     const r = rig({ refused: true });
     r.page.action(); r.step(2);
     r.page.event({ type: 'turret', id: 0, occupant: 1, ammo: 750, reserved: true });
-    expect(r.words()).toEqual([{ type: 'mountTake', seq: 43, turret: 0 }]);
+    expect(r.words()).toEqual([{ type: 'mountTake', seq: 43, turret: 0, refused: true }]);
     expect([r.page.mounted(), r.took, r.locks, r.heard]).toEqual([null, [], [], []]);
     expect(r.page.occupant(0)).toBe(1);
     r.page.event({ type: 'turret', id: 0, occupant: null, ammo: 750 });           // the room's 'mount: fall'

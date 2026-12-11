@@ -138,7 +138,8 @@ describe('LATER 185: the raise once a game frame, in float32 (FUN_005dfc80 D:L41
   const FIRING = { trigger: true, aiming: false }, IDLE = { trigger: false, aiming: false };
 
   it('RED: names the step: once a game frame, in float32 toward zero', () => {
-    expect(RAISE_ENVELOPE_STEP_READING).toBe('once a game frame, in float32 toward zero');   // today: "the page's step, in doubles"
+    // LATER 1806: re-filed as measured (RAISE-POSE v2): the tick cut to the time left's grid; was 'in float32 toward zero'
+    expect(RAISE_ENVELOPE_STEP_READING).toBe("once a game frame, in float32; the tick cut to the time left's grid (measured)");
     expect(EE_FPU_ROUNDING_READING).toBe('toward zero, each step');
   });
 
@@ -153,9 +154,10 @@ describe('LATER 185: the raise once a game frame, in float32 (FUN_005dfc80 D:L41
     const r = new WeaponRaise();
     const remaining: number[] = [], weights: number[] = [];
     for (let k = 0; k < 4; k++) { weights.push(r.frame(GAME_FRAME_DT, FIRING)); remaining.push(r.envelope.remaining); }
-    // research 215 s8.4's count: 5/128 s a tick toward zero from 100000.59375; the fourth tick snaps it to out + hold
-    expect(remaining).toEqual([100000.5546875, 100000.515625, 100000.4765625, 100000.5]);   // today: doubles
-    expect(weights).toEqual([0.3051757216453552, 0.9042968153953552, 1, 1]);
+    // LATER 1806 (r0004's words 0x47c35048 / 44 / 40, measured): 4/128 s a tick from 100000.59375 -- the tick cut to the
+    // time left's grid; was research 215 s8.4's 5/128 s toward zero -- and the fourth tick snaps it to out + hold
+    expect(remaining).toEqual([100000.5625, 100000.53125, 100000.5, 100000.5]);
+    expect(weights).toEqual([0.19531245529651642, 0.7187498807907104, 1, 1]);
     for (const w of weights) expect(Math.fround(w)).toBe(w);                  // single precision
     expect(weights.indexOf(1)).toBe(RAISE_REFUSAL_FRAMES);
     expect(RAISE_REFUSAL_FRAMES).toBe(2);
@@ -179,7 +181,7 @@ describe('LATER 185: the raise once a game frame, in float32 (FUN_005dfc80 D:L41
     expect(step(r, 1 / 60, IDLE)).toBe(0);                                    // 34 us short
     expect(r.stats().state).toBe('down');
     expect(step(r, 1 / 60, IDLE)).toBe(1);                                    // the tap's game frame: asked up, one tick
-    expect(r.stats()).toMatchObject({ state: 'up', moving: true, weight: 0.3051757216453552 });
+    expect(r.stats()).toMatchObject({ state: 'up', moving: true, weight: 0.19531245529651642 });   // LATER 1806: was 0.3052
   });
 
   // LATER 1147 (research 443), restated: was RAISE_REFUSAL_FRAMES game frames after the press's, the raise led alone. The

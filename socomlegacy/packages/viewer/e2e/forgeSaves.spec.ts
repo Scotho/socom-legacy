@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { recordOfLayout } from '../src/forge/record';
 import { encodeShare } from '../src/forge/share';
-import { expectBase, openSaves, OUTLINER_ROW, placingTool } from './forgeBase';
+import { expectBase, openSaves, OUTLINER_ROW, pressPlacingTool } from './forgeBase';
 
 /**
  * FORGE: named saves and a share link on a blank floor (a browser adaptation, no original). No disc: the palette is
@@ -53,11 +53,11 @@ const LOCKED = /(^|\s)is-locked(\s|$)/;
 const field = (page: Page, label: string) => page.locator(`.fx-fields input[data-label="${label}"]`);
 
 async function place(page: Page, team: 'A' | 'B', x: string, y: string, z: string, yaw: string): Promise<void> {
-  // OT.R112: the placing tools are on their own row with their labels shown at every width (`./forgeBase` `placingTool`).
+  // LATER 2218 (PR #6, OT.R112): a spawn tool is a row of the Spawn section's list (`./forgeBase` `pressPlacingTool`).
   // PR #5: the button spawns at the view's centre and selects the spawn, with Select left as the tool
   // (test/forge/spawnAtOnce.test.ts). No click on the view follows: one there is a Select click, which on empty ground
   // would let the spawn go before its fields are written. The spawn's own fields are waited for instead.
-  await placingTool(page, team === 'A' ? 'Spawn SEAL' : 'Spawn Terrorist').click();
+  await pressPlacingTool(page, team === 'A' ? 'Spawn SEAL' : 'Spawn Terrorist');
   await expect(field(page, MARKER_FIELDS[0]!)).toBeVisible();
   const values = [x, y, z, yaw];
   for (let i = 0; i < values.length; i++) {
@@ -208,25 +208,21 @@ test('a share link over an autosave this build cannot read sets it aside and ope
   await expect(page.locator('.fx-fields input').nth(0)).toHaveValue('7');
 });
 
-test('a locked spawn survives a reload and a share link', async ({ page }) => {
+// Public PR #6 (OT.R112; the Forge's owner, 2026-12-02): the editor has no lock (no Lock / Unlock in the Outliner, a
+// file's lock dropped at its load), so this case keeps what it can of its property: the spawn itself, at its place,
+// survives a reload and a share link. That a LOCK survives them is no longer held.
+test('a spawn survives a reload and a share link', async ({ page }) => {
   await ready(page);
   await place(page, 'A', '100', '0', '200', '0');
-  const row = page.locator(OUTLINER_ROW, { hasText: 'Spawn A' });
-  // FC2-4: his row's lock is an icon shown under the pointer, always while locked (`../src/forge/forge.css`
-  // `.fx-outliner li > .fx-lock-icon`: hidden until the row is hovered), so the pointer is put on the row first, as a
-  // person's is.
-  await row.hover();
-  await row.getByRole('button', { name: 'Lock' }).click();
-  await expect(row).toHaveClass(LOCKED);
-  await expect(row.getByRole('button', { name: 'Unlock' })).toBeVisible();
-  await expect.poll(() => storedList(page, 'autosave')).toContain(',true]');
+  await expect(page.locator(OUTLINER_ROW, { hasText: 'Spawn A' })).toBeVisible();
+  await expect.poll(() => storedList(page, 'autosave')).toContain('["A",');
 
   await page.reload();
   await expect(page.locator('.fx-status-msg')).toHaveText(/layout open/, { timeout: 60_000 });
   await expect(page.locator('.fx-loading')).toBeHidden();
   const kept = page.locator(OUTLINER_ROW, { hasText: 'Spawn A' });
-  await expect(kept).toHaveClass(LOCKED);
-  await expect(kept.getByRole('button', { name: 'Unlock' })).toBeVisible();
+  await expect(kept).toBeVisible();
+  await expect(kept).not.toHaveClass(LOCKED);
 
   await openSaves(page);                                                // FC2-4 (EDITOR-MAP T4): File > Saves...
   await page.locator('.fx-modal').getByRole('button', { name: 'Share link' }).click();
@@ -241,8 +237,9 @@ test('a locked spawn survives a reload and a share link', async ({ page }) => {
   await expect(shared).not.toHaveURL(/#forge=/);
   await expect(shared.locator('.fx-status-msg')).toHaveText(/layout open/, { timeout: 60_000 });
   const opened = shared.locator(OUTLINER_ROW, { hasText: 'Spawn A' });
-  await expect(opened).toHaveClass(LOCKED);
-  await expect(opened.getByRole('button', { name: 'Unlock' })).toBeVisible();
+  await expect(opened).toBeVisible();
+  await opened.click();
+  await expect(shared.locator('.fx-fields input').nth(0)).toHaveValue('100');
 });
 
 test('a share link says how many pieces this disc does not have', async ({ page }) => {
@@ -263,7 +260,10 @@ test('a share link says how many pieces this disc does not have', async ({ page 
 });
 
 // #348's re-review: only a spawn's lock was taken through a reload; a piece's and an NPC's go through the page's own write.
-test("a locked piece and a locked NPC survive a reload through the page's own autosave", async ({ page }) => {
+// Public PR #6 (OT.R112; the Forge's owner, 2026-12-02): the editor has no lock, and a file's lock is dropped at its
+// load. Held still: a piece (one this disc lacks) and an NPC from a file survive the page's own autosave and a reload,
+// with no lock shown. That their LOCK survives is no longer held.
+test("a piece and an NPC seeded locked survive a reload through the page's own autosave, unlocked", async ({ page }) => {
   test.setTimeout(240_000);                                         // MP2 opens twice, as the map-based forge specs allow
   const seeded = recordOfLayout({
     forge: 1,
@@ -281,8 +281,8 @@ test("a locked piece and a locked NPC survive a reload through the page's own au
   await expect(page.locator('.fx-loading')).toBeHidden();
   const piece = (): ReturnType<Page['locator']> => page.locator(OUTLINER_ROW, { hasText: 'does_not_exist' });
   const npc = (): ReturnType<Page['locator']> => page.locator(OUTLINER_ROW, { hasText: 'NPC ·' });
-  await expect(piece()).toHaveClass(LOCKED);
-  await expect(npc()).toHaveClass(LOCKED);
+  await expect(piece()).toBeVisible();
+  await expect(npc()).toBeVisible();
   await place(page, 'A', '100', '0', '200', '0');                   // an edit: the page writes the autosave itself
   // R7-A (the Forge batch's first rendered pass, case 10): "changed" can be met by a write before the spawn's (the reload
   // then read a layout without it). Polled until the stored record holds the team-A spawn (its `SpawnRow`,
@@ -293,9 +293,10 @@ test("a locked piece and a locked NPC survive a reload through the page's own au
   await expect(page.locator('.fx-status-msg')).toHaveText(/layout open|not found on this disc/, { timeout: 60_000 });
   await expect(page.locator('.fx-loading')).toBeHidden();
   await expect(page.locator('.fx-outliner')).toContainText('Spawn A');
-  await expect(piece()).toHaveClass(LOCKED);
-  await expect(npc()).toHaveClass(LOCKED);
-  await expect(npc().getByRole('button', { name: 'Unlock' })).toBeVisible();
+  await expect(piece()).toBeVisible();
+  await expect(npc()).toBeVisible();
+  await expect(piece()).not.toHaveClass(LOCKED);
+  await expect(npc()).not.toHaveClass(LOCKED);
 });
 
 // #348's re-review: a share link naming a map this disc lacks used to open a fallback whose autosave replaced the earlier work.

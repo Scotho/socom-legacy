@@ -261,6 +261,12 @@ standing torso kill in eight (and the hostages' limb kill, `deaths.ts` `HOSTAGE_
 None added, none changed. The figures are pinned by `deathPoses.test.ts` (each clip's chest on both bodies, its travel
 and height); a change to the reader, the skeletons or the port's posing shows there.
 
+LATER 1747 (2026-11-30; reading, pending review):
+
+| name | where | what | level |
+|---|---|---|---|
+| `DEATH_FORCED_PRONE_READING` | viewer `net/deaths.ts` | `'not modelled'`: the death pick's forced prone (`+0x1060` bit 0x10, r0004 `FUN_005a61b0` D4:L499881-499883; r0001 D:L458859-458861), set only by the blast knock (r0004 `FUN_00583ad0` D4:L481621-481623 / D4:L481699-481701 under `DAT_0045d481 == 0`; r0001 `FUN_0057e770` D:L441031-441033 under `DAT_0045a0c1 == 0`), the port's reading of offline; owed: a capture of a blast death online (the flag unset) and offline | reading |
+
 ## 11. The original read (2026-11-12, 21:18-21:45Z): `Die` rests face up
 
 **The read** (O, a memory trace of the original: the Shadow PC, relayed by the "Shadow relay setup" session; r0004, our
@@ -500,8 +506,11 @@ three player bullet kills (match `room.ts` `bulletHit`, `volleyHit`, `directHit`
 `test/roomCrouchRunDeath.test.ts` holds it, a crouch-runner's BODY and HEAD kills drawing from the crouched lists for
 every draw, a crouch-walker's, a standing runner's and a prone player's picks unchanged. The hostage calls and the blast
 paths keep theirs. Not covered by that one change, and named for its own reading: the transition plays' phase rule
-(D:L458862-458891; the port's `stance_` takes the target posture from the transition's first tick; LATER 984) and the
-`+0x1060` prone flag (LATER 985). Owed on the original, to measure it: a
+(D:L458862-458891; the port's `stance_` takes the target posture from the transition's first tick; LATER 984 -- BUILT
+2026-11-30 as LATER 1747: viewer `net/deaths.ts` `deathStanceOf`, r0004 `FUN_005a61b0` D4:L499884-499914) and the
+`+0x1060` prone flag (LATER 985 -- its setter READ 2026-11-30: the blast knock, r0004 `FUN_00583ad0` D4:L481621-481623 /
+D4:L481699-481701 under `DAT_0045d481 == 0`, r0001 `FUN_0057e770` D:L441031-441033 under `DAT_0045a0c1 == 0`, offline; named
+`DEATH_FORCED_PRONE_READING`, not modelled). Owed on the original, to measure it: a
 crouch-running SEAL killed on the rig, `+0x174` and `+0x534` read at death (the post-kill read of section 12).
 
 **Measured** (2026-11-13; O, a memory trace of the original compared value for value: the Shadow PC's F6 read, r0004,

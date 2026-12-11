@@ -11,7 +11,7 @@ import type { CustomMapRecord } from '../../src/packs/customMaps';
 import type { LoadedMap } from '../../src/loadMap';
 import { MAP_PACK, minimalMapJson } from '../../../creator-contracts/test/contentMapFixtures';
 import { freshSavesDb, readStoredList, storedSaves, writeStoredSaves } from './fakeSaves';
-import { pressNew, pressSaves } from './helpers/editor';   // FC2-4: his editor's ways in (EDITOR-MAP.md)
+import { pressMenubar, pressNew, pressSaves } from './helpers/editor';   // FC2-4: his editor's ways in (EDITOR-MAP.md)
 
 /**
  * FP-6 (FP.R4, FP.R12; product track, a browser adaptation with no original -- the Forge's picker is Crispy's, OT.R112):
@@ -64,6 +64,9 @@ const choose = (sel: HTMLSelectElement, value: string): void => {
   sel.closest('.fx-card')!.querySelector<HTMLButtonElement>('button.fx-primary')!.click();
 };
 
+/** A base map's load under a loaded run can pass vitest's default 1 s wait (public PR #6's import: red in two scoped runs, green alone). */
+const MAP_LOAD_WAIT = 10_000;
+
 describe('FP-6: Custom Maps on the mounted Forge', () => {
   beforeEach(() => {
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -104,7 +107,7 @@ describe('FP-6: Custom Maps on the mounted Forge', () => {
     expect([...sel.querySelectorAll('optgroup')].at(-1)!.querySelector('option')!.textContent).toMatch(/^Sample Yard/);
     // A bare content map opens on its own base.
     choose(sel, `content:${OTHER.id}@${OTHER.version}/dunes`);
-    await vi.waitFor(() => expect(api.status().map).toBe(`content:${OTHER.id}@${OTHER.version}/dunes`));
+    await vi.waitFor(() => expect(api.status().map).toBe(`content:${OTHER.id}@${OTHER.version}/dunes`), { timeout: MAP_LOAD_WAIT });
     // A save opens as the Saves card opens it.
     choose(await openNew(), 'save:s1');
     await vi.waitFor(() => expect(api.read().layout!.name).toBe('My floor'));
@@ -128,7 +131,7 @@ describe('FP-6: Custom Maps on the mounted Forge', () => {
     expect(row.textContent).toBe('Sample Yard · needs 1 pack');
     expect(row.title).toBe(`Needs 1 pack not here: ${OTHER.id} ${OTHER.version}`);
     choose(sel, 'custom:abc123');
-    await vi.waitFor(() => expect(api.status().map).toBe(`content:${MAP_PACK.id}@${MAP_PACK.version}/yard`));
+    await vi.waitFor(() => expect(api.status().map).toBe(`content:${MAP_PACK.id}@${MAP_PACK.version}/yard`), { timeout: MAP_LOAD_WAIT });
     await vi.waitFor(() => expect(messages()).toContain(`Needs 1 pack not here: ${OTHER.id} ${OTHER.version}`));
     expect(messages().filter((m) => m.startsWith('Needs 1 pack')).length).toBe(1);
     // The Check's rows as pageMissingPacks has them: the missing pack named, the layout open whole.
@@ -181,13 +184,13 @@ describe('FP-6: Custom Maps on the mounted Forge', () => {
     await vi.waitFor(async () => expect((await readStoredList('autosave')).text ?? '').not.toBe(''));   // the floor's own autosave
     const before = (await readStoredList('autosave')).text;
     choose(await openNew(), 'custom:abc123');
-    await vi.waitFor(() => expect(api.status().map).toBe(`content:${MAP_PACK.id}@${MAP_PACK.version}/yard`));
+    await vi.waitFor(() => expect(api.status().map).toBe(`content:${MAP_PACK.id}@${MAP_PACK.version}/yard`), { timeout: MAP_LOAD_WAIT });
     // FC2-4: dropped -- the toolbar button's word 'Save as' (EDITOR-MAP T4); Save as is what the press below opens.
     // Item 6's development hook (`__forgeContentProps`): the yard's own content props drawn -- the fixture's map has none.
     expect((globalThis as { __forgeContentProps?: () => number }).__forgeContentProps?.()).toBe(0);
     await new Promise((r) => setTimeout(r, 500));                    // past the autosave's 300 ms
     expect((await readStoredList('autosave')).text).toBe(before);   // the bundle is never autosaved
-    pressSaves(document);                                         // EDITOR-MAP T4: File > Saves... (Save as for a bundle)
+    pressMenubar(document, 'File', 'Save as…');                   // PR #6: File > Save as... (a bundle's Save as, `saveLayoutAs`)
     await vi.waitFor(() => expect(document.querySelector('.fx-card input')).not.toBeNull());
     const card = document.querySelector('.fx-card input')!.closest('.fx-card')!;
     expect(document.querySelector<HTMLInputElement>('.fx-card input')!.value).toBe('Sample Yard');
@@ -206,5 +209,27 @@ describe('FP-6: Custom Maps on the mounted Forge', () => {
     const sel = await openNew();
     expect(groupsOf(sel).at(-1)).toEqual(['Custom Maps', [`save:${copy!.id}`]]);
     expect((await storedSaves()).length).toBe(1);
+  }, 90_000);
+
+  // LATER 1961 (PR #6's import review): File > Open's card can open while a bundle is open; its Save as must copy the
+  // bundle and open the copy as File > Save as does (`saveBundleAs`), never save a copy and leave the read-only bundle open.
+  it("4: RED: the Open card's Save as on an open bundle copies it and opens the copy, as File > Save as does", async () => {
+    const records = [needy()];
+    const api = await mount({ ...source(), customMaps: () => records }, [MAP_PACK]);
+    await vi.waitFor(async () => expect((await readStoredList('autosave')).text ?? '').not.toBe(''));
+    choose(await openNew(), 'custom:abc123');
+    await vi.waitFor(() => expect(api.status().map).toBe(`content:${MAP_PACK.id}@${MAP_PACK.version}/yard`), { timeout: MAP_LOAD_WAIT });
+    pressSaves(document);                                           // File > Open... (the card)
+    const saveAs = (): HTMLButtonElement | undefined =>
+      [...document.querySelectorAll<HTMLButtonElement>('.fx-modal .fx-saves footer button')].find((b) => b.textContent === 'Save as');
+    await vi.waitFor(() => expect(saveAs()).toBeDefined(), { timeout: 3000 });
+    saveAs()!.click();
+    await vi.waitFor(() => expect(document.querySelector('.fx-modal form.fx-card input')).not.toBeNull(), { timeout: 3000 });
+    const form = document.querySelector<HTMLFormElement>('.fx-modal form.fx-card')!;
+    form.querySelector<HTMLInputElement>('input')!.value = 'Sample Yard';
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(async () => expect((await storedSaves()).map((x) => x.name)).toEqual(['Sample Yard']), { timeout: 3000 });
+    // The copy is open, an ordinary layout: its autosave on (a bundle is never autosaved).
+    await vi.waitFor(async () => expect((await readStoredList('autosave')).text).toContain('Sample Yard'), { timeout: 5000 });
   }, 90_000);
 });

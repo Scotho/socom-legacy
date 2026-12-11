@@ -17,8 +17,13 @@ import { EffectRun, type EffectHost } from '../src/effectRunner';
  * on -- so a chain ends on floor(60 x the sum) + 1): 256 of 256 (WAIT_EQUALITY_HOLD_READING). A loop that repeats is held
  * to the same rule's period from a whole tick. Information, not pinned: against the port before LATER 1426 the 256 end
  * 168 later, 70 the same and 18 earlier (the leftover carried between WAITs); the refused options measured 98 / 130 / 28
- * (the f32 sum) and 243 of 256 (a plain double sum with a 1e-6 margin: 173 / 70 / 13, its 13 near-boundary ends a tick late). Of the 80 looping sequences 63 never repeat in the
- * port: a conditional WHILE taken as false (LATER 1435, out of this row).
+ * (the f32 sum) and 243 of 256 (a plain double sum with a 1e-6 margin: 173 / 70 / 13, its 13 near-boundary ends a tick late). Of the 80 looping sequences 63 never
+ * repeat in this census -- not for the runner's WHILE: its host answers every test false (`test: () => false`), so a WAIT
+ * inside a conditional WHILE never runs; since LATER 1347 / 2025 (2) the runner tests a disc program's WHILE as the
+ * original does (`FUN_0025e630`), and the count stands, run after that change (2026-12-04). Of the 63, 57 are
+ * `objectives` sequences (no `EffectRun` runs them) and 56 hold their WAIT outside a wait-until loop, where not repeating
+ * is right; 7 hold it inside a conditional WHILE (M63 `flash_red_nuke1/2/3`, two each; M71 `objectives` `Timer_1`),
+ * which repeat on a host that answers their valves (pilot/reads/while-census s7: 21 / 59). LATER 1435, re-filed.
  * Off the dev disc (`SOCOM_DISC`, else `<SOCOM_PC_ROOT>/game/disc`), skipped -- and said so.
  */
 
@@ -157,7 +162,7 @@ describe.skipIf(!HAVE_DISC)(`LATER 1426: the disc's plain WAIT sequences under t
     }
   });
 
-  it("a looping one that repeats keeps the rule's period; 63 never repeat (LATER 1435: a conditional WHILE)", () => {
+  it("a looping one that repeats keeps the rule's period; 63 never repeat on this all-false host (LATER 1435, re-filed: 57 are objectives)", () => {
     let repeat = 0, never = 0;
     for (const p of plain.filter((q) => q.looping)) {
       const period = originalEnd(p.seconds);                      // from a whole tick after the restart

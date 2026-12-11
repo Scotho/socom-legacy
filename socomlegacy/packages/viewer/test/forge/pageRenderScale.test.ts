@@ -68,6 +68,7 @@ describe('FP-2: the mounted Forge viewport draws at the player\'s render scale (
     const { mountForge } = await import('../../src/forge/page');
     let api!: ForgeAgentApi;
     await mountForge(document, { onAgentReady: (a) => { api = a; } });
+    clock = performance.now();   // #969: the test's frames count from the page's own clock (its `last`, set at the mount's end)
     return api;
   }
 
@@ -105,5 +106,16 @@ describe('FP-2: the mounted Forge viewport draws at the player\'s render scale (
     ps2.dispatchEvent(new Event('change'));
     for (let i = 0; i < 40; i++) frame(100);
     expect(ratio.now).toBeLessThan(capOf('quality'));
+  }, 90_000);
+
+  it('#969: a mount that takes longer than the first frame still moves the cap at the next tick', async () => {
+    // A loaded box mounts the page in >= 250 ms (oc1's proof: ~340 ms). The test's first frame must not land before the
+    // page's own clock (`last`, set at the mount's end): a negative frame time is no tick (`AdaptiveRatio.frame`).
+    await new Promise((done) => setTimeout(done, 300));
+    await mounted();
+    expect(ratio.now).toBe(capOf('balanced'));                                  // review F3: a real step, from CPS.R7's default
+    videoSettingsKeeper().set({ renderScale: 'quality' });
+    frame(250); frame(16);                                                      // B1-RATIO-ORDER: put on at the next frame's start
+    expect(ratio.now).toBe(capOf('quality'));
   }, 90_000);
 });

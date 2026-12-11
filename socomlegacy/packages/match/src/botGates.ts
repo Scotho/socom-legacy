@@ -7,12 +7,41 @@
  *   only, as Frostfire: "respawn bots on vigilance can work, just like ff - not normal games");
  * - H315 ("yes respawn only to start"): a respawn game only;
  * - BTL.R9 (the merge controller, 2026-10-24, provisional; H317 to confirm): no clan game.
+ * - DGR A3 (Desert Glory respawn, `docs/plans/2026-11-22-desert-glory-respawn.md`; MISSION OT.R137, the owner's
+ *   intentional divergence of 2026-11-22: Desert Glory as RESPAWN with no hostages, "in the 24/7 bot rotation once the
+ *   bot profile passes"; his order of 2026-12-05: "the next allowable respawn map to be day desert glory ... available
+ *   for the 24/7 respawn rotation on sunday"): MP6, respawn games only, as Frostfire and Vigilance. Merged only once
+ *   the owner's "Short bar for Sunday (Recommended)" passes on A1's room (DGR.R2; relayed by the controller,
+ *   2026-12-05): no part of the map unreachable for bots; 0 bots stuck in 2 headless and 2 real-graphics 10-minute
+ *   runs; no seat killed again and again right after respawning; the room's tick in budget. The full soak (DGR.R4's
+ *   10 seeds, the networked run, the 3-hour soak) runs after Sunday. Ladders and climbs stay off (DGR.R4).
  * The current extension changes the map list only; the respawn and clan restrictions remain.
  * P537-L2: under `CREATE_GAME_ALL_MAPS=1` (`allMapsSwitch`, a developer's test server only) the map and rules gates
  * lift for every disc multiplayer map; the clan gate stays. Unset -- every public server -- they are as above.
  */
-/** Authored multiplayer-bot adaptation: the explicitly supported maps, shared by access and preparation. */
-export const BOT_MAPS: readonly string[] = ['MP2', 'MP51'];
+/**
+ * Authored multiplayer-bot adaptation: the explicitly supported maps, shared by access and preparation -- the room's
+ * gate, central's placement and graph reads (`central/src/bridge.ts`), the hosts' start-up build (`host/src/navigation.ts`
+ * `HOST_NAV_MAPS`), the 24/7 lobby's play-list bound (`central/src/ffLobby.ts` `ffLobbyMapsError`) and the tools.
+ */
+export const BOT_MAPS: readonly string[] = ['MP2', 'MP51', 'MP6'];
+
+/**
+ * DGR A3 (an adaptation; OT.R137): the disc's own game type of a `BOT_MAPS` map other than SUPPRESSION (5) that the
+ * room's CPU gate admits -- Desert Glory's EXTRACTION (4; `missionlist.rdr` TYPE 4, research 192), whose respawn room is
+ * the owner's divergence (DGR.R1). Read only behind `botGatesAdmit`, so only a respawn game reaches it.
+ */
+const BOT_MAP_OWN_GAME_TYPES: Readonly<Record<string, number>> = Object.freeze({ MP6: 4 });
+
+/**
+ * The room's game-type gate (`roomBots.ts` `RoomBots.for`, H314: "its own game type"): SUPPRESSION (5) or an unread
+ * type on any map; a `BOT_MAP_OWN_GAME_TYPES` map's own type (MP6's 4); and, under `CREATE_GAME_ALL_MAPS=1`
+ * (P537-L2), any type.
+ */
+export function botGameTypeAdmits(stem: string, gameType: number | undefined, all: boolean = allMapsSwitch()): boolean {
+  if (all || gameType === undefined || gameType === 5) return true;
+  return BOT_MAP_OWN_GAME_TYPES[stem.toUpperCase()] === gameType;
+}
 
 /**
  * P537-L2 (product track, an adaptation with no original: a developer's test server; PR #537's switch, Fuse's name,
@@ -57,7 +86,9 @@ const BOT_BEHAVIOURS_ON: BotBehaviours = Object.freeze({ pursuit: true, ladders:
 /**
  * BTL.R11 (the owner, 2026-10-31, relayed by 5d: "On for FF and Vig"; the bots plan): a Frostfire or Vigilance respawn
  * room's default -- pursuit on (its gate (b): kills up, stuck flat, routes completed down, accepted as the behaviour),
- * ladders, climbs and routes off (their gates failed or are not run).
+ * ladders, climbs and routes off (their gates failed or are not run). DGR A3: Desert Glory's (MP6) the same, ladders and
+ * climbs off by DGR.R4 ("ladders and climbs stay off for bots"), with or without `CREATE_GAME_ALL_MAPS` (a `BOT_MAPS` map
+ * takes this branch before the switch's all-on one).
  */
 const BOT_MAPS_RESPAWN_BEHAVIOURS: BotBehaviours = Object.freeze({ ...BOT_BEHAVIOURS_OFF, pursuit: true });
 

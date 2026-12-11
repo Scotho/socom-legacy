@@ -1,17 +1,21 @@
-import { mapDisplayName } from '@s2u/archive/mapNames';
+import { mapVariant, mapVariantLabel } from '@s2u/archive/mapNames';
 import { accountServiceBase, replayDevDoors } from '../../connectHost';
 import { noteKeptDisc } from '../../discPrompt';
 import { durationText, fetchPublicReplayEntry, type ReplayEntry } from '../../modern/replays/data';
 import type { ReplayStage } from '../../modern/replays/stage';
-import { mountReplayViewer, type ReplayViewer } from '../../modern/replays/view';
+import { PAD_L3, PAD_START, startFrame, VIEWER_START_HOLD_MS, type StartHold } from '../../modern/replays/viewerKeys';   // LUI-20
 import { clanTagText } from '../../site/playerLink';
 import { liveDisc } from '../adapters/disc';
+import { mountReplayWatch, type ReplayWatchHandle } from '../adapters/replays';   // LUI-20: the launcher's watch handle
 import { fit } from '../fit';
-import { esc, ico } from '../icons';
+import { handledKeys, viewerOwner, viewerPress, type HandledKeys } from '../grammar';           // LUI-20: the one table, the one viewer branch
+import { btn, dpad, esc, ico, shoulders, type FaceButton } from '../icons';
+import { padFrame, type Held, type PadLike } from '../input';                       // LUI-20: the console's pad edge and repeat
 import type { ReplayPageRoute } from '../routes';
-import type { DiscState } from '../state';
+import type { Adapters, Button, ConsoleState, DiscState } from '../state';
 import { screenHead } from './head';
 import { BRAND_LOGO_ALT, BRAND_LOGO_URL } from './header';
+import { fitLegend, prompts, PROMPT_RANK, type BarView, type Prompt } from './legend';                     // LUI-20: the one hint derivation
 // RV2-04 (RV2.R4): the viewer's chrome is the console's own sheet, as the launcher's Watch loads it (`../adapters/replays`).
 import '../replay.css';
 // LCM-RP's render fold (REPLAY_PUBLIC_LAYOUT_ADAPTATION): this page's own layout -- one scrolling document, the stage, the board
@@ -48,8 +52,19 @@ import '../replayPage.css';
  *   background is the map's still (the design's Part 7/8: "use these images for the replay background as well"; LCM-9's
  *   `/api/maps/<STEM>/still.png`), in the console's backdrop.
  *
- * Not here (the controller's to rule): the console's pad walk -- the page's controls are the pointer's and the keyboard's
- * own; the launcher's grammar is not booted on this page.
+ * - **The pad** (LUI-20; the launcher submenus plan, row LUI-20; LATER 861; a browser adaptation): the launcher's Watch
+ *   pad map (LUI-17, RB.R9) on this page, with no second map. The launcher's grammar is not booted here; what the page
+ *   shares with it is the watch handle (`../adapters/replays` `mountReplayWatch`: the walk, the pad ring, the replay
+ *   menu, the pad gate the framed world reads, LUI-15), the table (`../grammar` `handledKeys`, its viewer entry, read
+ *   through `publicViewerKeys`) and the hint derivation (`./legend` `prompts`, `publicViewerPrompts`). The page polls the
+ *   pad itself (`../input` `padFrame`, the console's own edge and repeat) and hands each press to the handle as the
+ *   console does, through the console's own viewer branch (`../grammar` `viewerPress`; START's tap and hold and L3 read
+ *   each frame, as `viewerFrame`). With the world focused (LUI-17 mend) only Circle is the viewer's: the way back.
+ *   Circle backs out -- the world (the focus back on the controls), the replay menu, the keys list, then the page's
+ *   Back (the match's page, else `/watch`), which is what the viewer's Escape does here. Outside the viewer (loading, not
+ *   found, failed, the disc prompt) Circle is Back alone; the disc choosers stay the pointer's (a pad press opens no file
+ *   chooser). The hint bar (`#legend`) is drawn while a controller is connected, every hint a handled button (the world's
+ *   drawn, not clickable); nothing is asked of a server.
  */
 export const REPLAY_PUBLIC_PAGE_ADAPTATION = 'the replay page /replay/<id>[?match=]: central\'s public entry, the names and the match\'s scoreboard always, the existing viewer with the visitor\'s own disc (else the disc prompt in its place), Back to the match\'s page when the match is known, else /watch' as const;
 
@@ -96,7 +111,69 @@ export interface ReplayPageDeps {
    * development build's only). Its Escape is then Back here, the page having no console Escape of its own.
    */
   keys?: boolean;
+  /** LUI-20: the pads the page reads; absent, `navigator.getGamepads()`. */
+  pads?: () => readonly PadLike[];
+  /** LUI-20: the pad poll's scheduler (one run a frame); absent, `requestAnimationFrame`. */
+  poll?: (run: (now: number) => void) => void;
 }
+
+/**
+ * LUI-20: the watch handle as this page holds it (`../adapters/replays` `ReplayWatchHandle`): the console's `ReplayWatch`,
+ * its inner-layer Back and the pad map's side.
+ */
+export type PublicWatch = ReplayWatchHandle;
+
+/**
+ * LUI-20: the one table's viewer entry, reached with no console booted: `handledKeys` reads, for the viewer, only that the
+ * overlay is the viewer, that no account menu is open, and the handle (`A.replays.watching`); `prompts` reads beside them
+ * only the sign-in (none here) and, to fit a short bar, the interface size (this page's `fit` is at 0). Nothing else of a
+ * console state or its adapters is made up: `replayPublicPad.test.ts` holds both equal to the launcher's for a handle.
+ */
+const VIEWER_STATE = { overlay: 'viewer', accountOpen: false } as unknown as ConsoleState;
+const viewerAdapters = (w: PublicWatch): Adapters => ({
+  replays: { watching: () => w }, session: { signedIn: () => false }, options: { value: () => 0 },
+}) as unknown as Adapters;
+
+/** LUI-20: what each button does in the viewer on this page -- the launcher's table (`../grammar` `handledKeys`). */
+export function publicViewerKeys(w: PublicWatch): HandledKeys {
+  return handledKeys(VIEWER_STATE, viewerAdapters(w)) ?? {};
+}
+
+/**
+ * LUI-20: the viewer's hints on this page -- the launcher's (`./legend` `prompts`: the same table, the same ranks and
+ * fitting, Circle named Back in every state since the LUI-17 mend, the world's hints drawn with no press).
+ */
+export function publicViewerPrompts(w: PublicWatch, view?: BarView): Prompt[] {
+  return prompts(VIEWER_STATE, viewerAdapters(w), false, view);
+}
+
+/** LUI-20: outside the viewer the page's pad does one thing, Back (the head's), and its bar says so. */
+const OUTSIDE_PROMPTS: readonly Prompt[] = [{ k: 'circle', label: 'Back', act: 'circle' }];
+
+const FACE: readonly string[] = ['cross', 'circle', 'square', 'triangle'];
+
+/**
+ * LUI-20: the hint bar's markup, as the launcher's legend draws its prompts (`./legend` `promptsHtml`): a glyph and the
+ * word, a button where the prompt has a press (its click is that press). Every word through `esc` (a control's name can
+ * come from the recording); empty, nothing (`../replayPage.css` hides the empty bar).
+ */
+export function padBarHtml(list: readonly Prompt[]): string {
+  if (list.length === 0) return '';
+  const item = (p: Prompt): string => {
+    const glyph = FACE.includes(p.k) ? btn(p.k as FaceButton) : p.k === 'dpad-h' ? dpad('h') : p.k === 'dpad-v' ? dpad('v') : shoulders(esc(p.k));
+    const open = p.act ? `<button type="button" class="cx-prompt" data-act="press" data-b="${esc(p.act)}">` : '<span class="cx-prompt">';
+    // the hint's button (`data-hint`, the prompt's key) on its item, so a reader finds a hint by its button, never its place
+    // HINT-BAR-FIT on this page (LUI-20): each item's rank (`data-rank`), as the launcher's, for the one fit (`fitLegend`)
+    return `<li data-hint="${esc(p.k)}" data-rank="${p.rank ?? PROMPT_RANK.keep}">${open}${glyph}<span class="cx-label">${esc(p.label)}</span>${p.act ? '</button>' : '</span>'}</li>`;
+  };
+  return `<ul class="cx-prompts" aria-label="Controller prompts">${list.map(item).join('')}</ul>`;
+}
+
+/** LUI-20: a pad button down (a `Gamepad`'s, or a number's), as the console's viewer frame reads START and L3. */
+const downAt = (pads: readonly PadLike[], i: number): boolean => pads.some((p) => {
+  const b = p.buttons[i];
+  return b !== undefined && (typeof b === 'number' ? b > 0.5 : b.pressed || b.value > 0.5);
+});
 
 const withSlash = (b: string): string => (b.endsWith('/') ? b : `${b}/`);
 const SIDE_NAMES: readonly [string, string] = ['SEALs', 'Terrorists'];
@@ -258,15 +335,18 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
   let state: 'loading' | 'ok' | 'missing' | 'failed' = 'loading';
   let entry: ReplayEntry | null = null;
   let board: ReplayBoard | null = null;
-  let viewer: ReplayViewer | null = null;
+  let viewer: PublicWatch | null = null;                            // LUI-20: the launcher's watch handle over the viewer
   let disposed = false;
   let gen = 0;
 
-  const stillOf = (map: string | null): string | null => (map !== null && /^MP\d{1,2}$/.test(map) ? `${base}/api/maps/${map}/still.png` : null);
-  const backdrop = (map: string | null): void => {
+  // REPLAY-MAP-VARIANT: a Day record asks its own still (`/api/maps/<STEM>/day/still.png`; central falls back to the night
+  // one where it has none); a night record, or one with no variant, the map's plain (night) still -- never a Day still.
+  const stillOf = (map: string | null, variant?: string): string | null => (map !== null && /^MP\d{1,2}$/.test(map)
+    ? `${base}/api/maps/${map}${variant === 'day' && mapVariant(map, 'day') ? '/day' : ''}/still.png` : null);
+  const backdrop = (map: string | null, variant?: string): void => {
     const img = doc.querySelector<HTMLImageElement>('#backdrop img');
     if (!img) return;
-    const src = stillOf(map);
+    const src = stillOf(map, variant);
     if (src === null) { img.removeAttribute('src'); return; }
     img.addEventListener('error', () => { img.removeAttribute('src'); }, { once: true });   // no still: the plain ground
     img.src = src;
@@ -274,14 +354,14 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
   /** The stage's own still, dimmed behind the prompt or the viewer (the render fold); one that fails is removed. */
   const stageStill = (): void => {
     const img = stageEl.querySelector<HTMLImageElement>('img[data-replay-still]');
-    const src = stillOf(entry?.map ?? null);
+    const src = stillOf(entry?.map ?? null, entry?.variant);
     if (!img) return;
     if (src === null) { img.remove(); return; }
     img.addEventListener('error', () => { img.remove(); }, { once: true });
     img.src = src;
   };
 
-  const closeViewer = (): void => { viewer?.dispose(); viewer = null; };
+  const closeViewer = (): void => { const w = viewer; viewer = null; if (w) { w.close(); drawBar(); } };   // LUI-20: the bar follows
 
   /** The world's place: the viewer with the disc in (opened once), else the prompt. */
   const drawWorld = (): void => {
@@ -299,17 +379,14 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
     if (viewer) return;
     if (head) head.hidden = true;                                   // the viewer's head says the same, with its own Back
     world.dataset['world'] = 'viewer';
-    const layer = doc.createElement('div');
-    layer.setAttribute('data-cx-viewer', '');
-    layer.dataset['replays'] = '';
-    layer.dataset['mode'] = 'viewer';
-    layer.setAttribute('role', 'region');
-    layer.setAttribute('aria-label', 'Replay viewer');
-    const body = doc.createElement('div');
-    body.className = 'cx-replay-host';
-    layer.append(body);
-    slot.replaceChildren(layer);
-    viewer = mountReplayViewer(body, entry, {
+    // LUI-20: the launcher's layer and watch handle (`../adapters/replays` `mountReplayWatch`), in the stage's slot and
+    // without the launcher's full-stage mark: the same markup as before (`[data-cx-viewer]`, `data-replays`, `data-mode`,
+    // the region and its name, `.cx-replay-host`), now with the walk, the replay menu and the pad gate the world reads
+    viewer = mountReplayWatch(doc, {
+      id: entry.id, entry, fullStage: false,
+      keyboard: deps.keys ?? true,                                  // RVK-B: the viewer's keys and mouse, every build
+      notify: () => { drawBar(); },
+      attach: (layer) => { slot.replaceChildren(layer); },
       ...(deps.stage ? { stage: deps.stage } : {}),
       ...(deps.frame ? { frame: deps.frame } : {}),
       context: {
@@ -317,11 +394,167 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
         ...(deps.fetch ? { fetch: deps.fetch } : {}),
       },
       discReading: () => disc.state() === 'reading',
-      keys: deps.keys ?? true,                                      // RVK-B: the viewer's keys and mouse, every build
-      onClose: back,
-      backLabel: backLabel(),                                       // the render fold: the head's Back, the same place
+      onClose: () => { back(); },                                   // its Back control by the pointer: one click leaves
+      escape: () => { leave(); },                                    // LUI-20: Escape past the ladder, the two-step
+      keyed: () => { touched(); },                                   // LUI-20: any other key reaching the viewer ends it
+      viewer: {
+        backLabel: backLabel(),                                     // the render fold: the head's Back, the same place
+        // REPLAY-LINK-TIME (`../../replay/linkTime`, a browser adaptation): the link's tick= or t=, read once into the route
+        // at boot, so it survives the disc prompt and the entry's read; a viewer opened again (the disc back in) starts there too
+        ...(route.start ? { start: route.start } : {}),
+      },
     });
+    drawBar();
   };
+
+  /*
+   * LUI-20 (the module's doc, "The pad"): the pad, polled each frame while the page is up -- START's tap and hold and L3
+   * read off it as the console's `viewerFrame` reads them, then the console's own presses (`../input` `padFrame`: the edge,
+   * the held directions' and L1 / R1's repeat) -- and the hint bar, drawn while a controller is connected.
+   */
+  const legend = doc.getElementById('legend');
+  const readPads = deps.pads ?? ((): readonly PadLike[] => {
+    const nav = win.navigator as Navigator & { getGamepads?: () => (Gamepad | null)[] };
+    return nav.getGamepads ? Array.from(nav.getGamepads()).filter((p): p is Gamepad => !!p) : [];
+  });
+  const padsNow = (): readonly PadLike[] => { try { return readPads(); } catch { return []; } };
+  const held: Held = {};
+  let vStart: StartHold | null = null;
+  let vL3 = false;
+  let padOn = false;
+  let rafId = 0;
+  /** LUI-20 (B): who held the viewer's pad at the last frame's end (`../grammar` `viewerOwner`); null with no viewer. */
+  let owner: string | null = null;
+  const ownerNow = (): string | null => (viewer ? viewerOwner(viewer) : null);
+  const pageView = (): BarView | undefined => (typeof win.innerWidth === 'number' && typeof win.innerHeight === 'number' ? { w: win.innerWidth, h: win.innerHeight } : undefined);
+  /** The markup last drawn in the bar (the coordinator's mend (a)). */
+  let barDrawn = '';
+  /** The bar: nothing with no controller; the viewer's hints (the launcher's) with the viewer open, else Back alone. */
+  const drawBar = (): void => {
+    if (!legend || disposed) return;
+    padOn = padsNow().length > 0;
+    const list = !padOn ? [] : viewer ? publicViewerPrompts(viewer, pageView()) : OUTSIDE_PROMPTS;
+    const html = padBarHtml(list);
+    // the coordinator's mend (a): compared with the last markup drawn, never the bar's own (which carries the `hidden` marks
+    // `fitLegend` writes): a draw that changes nothing replaces no node, so a press never loses its click to a rebuild
+    if (html !== barDrawn) { legend.innerHTML = html; barDrawn = html; }
+    fitLegend(doc);                                                  // LUI-20: a hint whole or hidden whole, by rank
+  };
+  /*
+   * LUI-20, the coordinator's decision (a matter of taste on the product track, logged for the owner, his to flip): on
+   * this page the ladder's last rung would leave the page and lose the replay just opened, so it has one more rung, with
+   * no dialog -- at rest (no menu, no keys list, the world not focused: what `viewerPress` and the handle's `back` leave
+   * to `close`), Circle or Escape puts the focus on the viewer's own Back control (the bar then names it on Cross), and a
+   * second one while that stand holds leaves (`back`); Cross on it leaves too (its click, `onClose`). Any other input
+   * between -- another press, a seek, START's or L3's act, a key that reaches the viewer (the joint review of
+   * 0a66205bc1), the focus moved to another control, a pointer press off the bar -- ends the stand. The pointer's click
+   * on that Back control leaves at once; the launcher's Watch keeps one Circle.
+   * The stand is one check at the second press, not a flag each path must clear: every input path bumps `inputs`
+   * (`touched`), the first press notes the count it stood on Back at (`stoodAt`), and the second leaves only if nothing
+   * bumped it since and the focus is still Back's (a hint pressed by the pointer takes no focus, `onBarPress`).
+   */
+  let inputs = 0;
+  let stoodAt = -1;
+  const touched = (): void => { inputs++; };
+  const backControl = (): HTMLElement | null => stageEl.querySelector<HTMLElement>('[data-replay-world] [data-cx-viewer] [data-back]');
+  const leave = (): void => {
+    const w = viewer;
+    const b = backControl();
+    if (!w || !b || b.closest('[hidden]') || b.matches(':disabled')) { stoodAt = -1; back(); return; }
+    const at = doc.activeElement;
+    if (stoodAt === inputs && at === b) { stoodAt = -1; back(); return; }
+    if (w.focusOn) w.focusOn(b); else b.focus({ preventScroll: true });
+    stoodAt = inputs;
+    drawBar();
+  };
+  const onStageFocus = (e: Event): void => { if (e.target !== backControl()) touched(); };
+  stageEl.addEventListener('focusin', onStageFocus);
+  /** One press, the pad's or a hint's click: the viewer's map with the viewer open, else Circle the page's Back. */
+  const pressPad = (b: Button): void => {
+    if (disposed) return;
+    if (b !== 'circle') touched();                                  // LUI-20: any other press ends the stand on Back
+    if (viewer) viewerPress(viewer, b, { close: leave, startDown: vStart !== null });   // the console's own branch
+    else if (b === 'circle') back();
+    drawBar();
+  };
+  /** START's tap and hold and L3's press (the console's `viewerFrame`), with the viewer open; let go elsewhere. */
+  const viewerFrame = (pads: readonly PadLike[], now: number): void => {
+    const w = viewer;
+    if (!w) { vStart = null; vL3 = false; return; }
+    const s = startFrame(vStart, downAt(pads, PAD_START), now, VIEWER_START_HOLD_MS);
+    vStart = s.h;
+    const l3 = downAt(pads, PAD_L3);
+    const l3Press = l3 && !vL3;
+    vL3 = l3;
+    if (s.fire === 'menu' || (s.fire === 'toggle' && w.menuOpen())) w.pad('menu');
+    else if (s.fire === 'toggle') w.pad('toggle');
+    if (l3Press && !w.menuOpen()) w.pad('next-kill');
+    if (s.fire !== null || l3Press) { touched(); doc.documentElement.dataset['input'] = 'pad'; drawBar(); }
+  };
+  const schedule = (): void => {
+    if (disposed) return;
+    if (deps.poll) deps.poll(poll);
+    else if (typeof win.requestAnimationFrame === 'function') rafId = win.requestAnimationFrame(poll);
+  };
+  function poll(now: number): void {
+    if (disposed) return;
+    const pads = padsNow();
+    if ((pads.length > 0) !== padOn) drawBar();
+    viewerFrame(pads, now);
+    // LUI-20 (B), as the console poll (`../input`): the pad changed owner since the last frame (START held's menu just
+    // above, a click on the world or a hint): what was held across the change is spent before its repeats are read; a
+    // press here that changes it (the world handed back by Circle): the frame's later presses dropped, everything held spent
+    const atStart = ownerNow();
+    if (atStart !== owner) for (const h of Object.values(held)) h.spent = true;
+    let handed = false;
+    const presses = padFrame(pads, held, now);
+    if (presses.length > 0) doc.documentElement.dataset['input'] = 'pad';   // the pad ring shows (shared/ds `is-focused`)
+    for (const b of presses) {
+      if (handed) break;
+      pressPad(b);
+      if (disposed) return;
+      if (ownerNow() !== atStart) handed = true;
+    }
+    if (handed) for (const h of Object.values(held)) h.spent = true;
+    owner = ownerNow();
+    schedule();
+  }
+  /** A hint is a button, as on the launcher's bar: its click is its press. */
+  const onBarClick = (e: Event): void => {
+    const el = e.target as Element | null;
+    const t = el && typeof el.closest === 'function' ? el.closest<HTMLElement>('[data-act="press"][data-b]') : null;
+    if (t && legend?.contains(t)) pressPad(t.dataset['b'] as Button);
+  };
+  legend?.addEventListener('click', onBarClick);
+  /**
+   * The coordinator's mend (b): a resize draws the bar again -- derived anew for the new width (the short bar's model drops
+   * hints by it, `prompts`' `fitBar`), then fitted (`fitLegend`) -- so hints dropped narrow come back widened with no press.
+   * The markup that changes is rebuilt; a resize is never between a press and its click.
+   */
+  const onBarResize = (): void => { drawBar(); };
+  win.addEventListener('resize', onBarResize);
+  /**
+   * A pointer press: the page is the pointer's again (no pad ring), as the console's input mode turns -- but a press on a
+   * shown hint keeps the mode (`../input`, LUI-16: its click does what the button does).
+   */
+  const onPointer = (e: Event): void => {
+    const el = e.target as Element | null;
+    if (el && typeof el.closest === 'function' && el.closest('.cx-prompts .cx-prompt')) return;   // LUI-20: an act-less hint too
+    touched();                                                       // LUI-20: a pointer press off the bar ends the stand on Back
+    if (doc.documentElement.dataset['input'] === 'pad') doc.documentElement.dataset['input'] = 'pointer';
+  };
+  doc.addEventListener('pointerdown', onPointer, true);
+  /**
+   * LUI-20 (the real render of a827fbf1ba; the joint review of a0b6431662): a press anywhere on the bar takes no focus --
+   * a hint with no act (the world's own, drawn, not clickable), its gaps, and its buttons too (their click still fires and
+   * does its act, `onBarClick`) -- so the focus stays in the viewer: the world keeps its own, and Escape and every viewer
+   * key keep reaching it after a hint is clicked.
+   */
+  const onBarPress = (e: Event): void => {
+    const el = e.target as Element | null;
+    if (el && typeof el.closest === 'function' && el.closest('.cx-prompts')) e.preventDefault();
+  };
+  doc.addEventListener('mousedown', onBarPress, true);
 
   const draw = (): void => {
     if (disposed) return;
@@ -342,7 +575,7 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
       stageEl.innerHTML = shell('Replay', '', note(`${ico('alert')}<h2 class="cx-item__title">The replay could not be loaded</h2><p class="cx-item__sub" role="alert">The replay service did not answer. Try again in a moment.</p><button type="button" class="cx-item" data-replay-retry><span class="cx-item__icon">${ico('refresh')}</span><span class="cx-item__text"><span class="cx-item__title">Try again</span></span></button>`));
     } else if (entry) {
       // the stage (the still dimmed, the prompt or the viewer in it), then the board under it; the document scrolls
-      stageEl.innerHTML = shell(mapDisplayName(entry.map), factsOf(entry),                // MN-1 (OT.R113): the one name table
+      stageEl.innerHTML = shell(mapVariantLabel(entry.map, entry.variant), factsOf(entry),                // MN-1 (OT.R113): the one name table
         `<div class="cx-rp-stage" data-replay-world><img class="cx-rp-stage__still" data-replay-still alt="" decoding="async"><div class="cx-rp-stage__body" data-replay-slot></div></div>${boardHtml(entry, board)}`,
         resultHtml(board));
       stageStill();
@@ -359,7 +592,7 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
       if (mine !== gen || disposed) return;
       if (a.kind !== 'ok') { state = a.kind === 'missing' ? 'missing' : 'failed'; backdrop(null); draw(); return; }
       entry = a.entry;
-      backdrop(entry.map);
+      backdrop(entry.map, entry.variant);
       if (entry.matchId) {
         const get = deps.fetch ?? win.fetch.bind(win);
         board = await get(`${base}/api/stats/match/${encodeURIComponent(entry.matchId)}`, { credentials: 'omit', redirect: 'error', headers: { accept: 'application/json' } })
@@ -382,6 +615,8 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
   stageEl.addEventListener('click', onClick);
   const off = disc.onChange(() => { if (state === 'ok') drawWorld(); });
   load();
+  drawBar();                                                        // LUI-20: the bar, and the pad's poll
+  schedule();
 
   return {
     dispose(): void {
@@ -390,6 +625,15 @@ export function mountReplayPage(doc: Document, win: Window, route: ReplayPageRou
       closeViewer();
       stageEl.removeEventListener('click', onClick);
       win.removeEventListener('resize', refit);
+      // LUI-20: the poll stopped (an injected one's pending run schedules none), the bar and its listeners gone
+      if (!deps.poll && rafId && typeof win.cancelAnimationFrame === 'function') win.cancelAnimationFrame(rafId);
+      legend?.removeEventListener('click', onBarClick);
+      doc.removeEventListener('pointerdown', onPointer, true);
+      doc.removeEventListener('mousedown', onBarPress, true);
+      stageEl.removeEventListener('focusin', onStageFocus);
+      win.removeEventListener('resize', onBarResize);
+      if (legend) legend.innerHTML = '';
+      barDrawn = '';
       delete doc.documentElement.dataset['replayPublic'];
     },
   };

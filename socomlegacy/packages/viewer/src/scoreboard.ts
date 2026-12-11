@@ -209,6 +209,18 @@ export interface DamageBoardReport {
   titles: readonly [string, string];
   headers: readonly { text: string; x: number }[];
   rows: readonly [readonly DamageBoardRow[], readonly DamageBoardRow[]];
+  /**
+   * W11 task 2 (a browser adaptation, `./damagePanel` `DAMAGE_POPOVER_ADAPTATION`): the highlighted row -- its block (0
+   * YOU DEALT, 1 YOU TOOK) and row -- drawn as one band of the board's backing over the stripes' span and height, under
+   * the row's text. Absent: none.
+   */
+  highlight?: { block: 0 | 1; row: number; rgba: readonly [number, number, number, number] };
+  /**
+   * W11 task 2: the highlighted row's hits, listed in the left column's SPECTATORS box -- `title` where SPECTATORS is
+   * drawn, each line at the spectators' pitch (`SPECTATOR_LINES`), its cells at their x (moved with the left column);
+   * no spectator is drawn under it. Absent: the box as it is.
+   */
+  popover?: { title: string; lines: readonly { cells: readonly DamageBoardCell[] }[] };
 }
 
 /** One player's scoreboard row; KILLS / DEATH / SCORE are the match totals (91 §18). */
@@ -239,6 +251,21 @@ export interface ScoreRowInfo {
    * the page (`NetPage`'s `score`).
    */
   clan?: string;
+  /** SCOREBOARD-LATE-SEAT: the room's mark of a late seat not yet loaded (`ScoreRow.awaitingLoad`), handed here whole; see `onBoard`. */
+  awaitingLoad?: true;
+}
+
+/**
+ * SCOREBOARD-LATE-SEAT (reading, pending review): whether a board lists the row. The original's SELECT board lists
+ * actors (`GetTeamMembers`, `FUN_0022de60` D:L80575-80625: named, on the side asked, not departed, no online spectator;
+ * research 179 §6.13, research 87 §12) and the round lists read the same actors' blocks (research 216 §8). A late
+ * console has no actor on any other console until its own load (`LATE_SEAT_ACTOR_READING`, LATER 85), so a row the room
+ * marks `awaitingLoad` -- a late joiner still in the game lobby or loading -- is on no board until its load drops the mark.
+ * The page's own row (`self`) is always listed: a page that draws a board has loaded, and its own console makes its actor
+ * at that load (`LATE_SEAT_ACTOR_READING`), where the room's mark goes only with its next `score` after the `loaded`.
+ */
+export function onBoard(row: { awaitingLoad?: true; self?: boolean }): boolean {
+  return row.awaitingLoad !== true || row.self === true;
 }
 
 /** WM-DATA: the bars' bitmap -- the HUD's plain white texel (`./hud` `WHITE`, named here to keep `./hud` a type import). */
@@ -448,10 +475,13 @@ export function pingBarsPlace(): {
   return { x0, x1, tagX, nameX, hoverEnd: x0 - PING_HOVER_GAP_ADAPTATION, satchelX0, satchelX1, grow };
 }
 
-/** A team's rows as the board lists them: sorted by score descending, ties in the given (join) order, cut to 8. */
+/**
+ * A team's rows as the board lists them: in the game (`onBoard`), sorted by score descending, ties in the given (join)
+ * order, cut to 8.
+ */
 function teamRows(rows: readonly ScoreRowInfo[], team: 'seal' | 'terrorist'): ScoreRowInfo[] {
   // Array.prototype.sort is stable: equal scores keep the given (join) order.
-  return rows.filter((r) => r.team === team).sort((a, b) => b.score - a.score).slice(0, SCORE_LAYOUT.rows.max);
+  return rows.filter((r) => r.team === team && onBoard(r)).sort((a, b) => b.score - a.score).slice(0, SCORE_LAYOUT.rows.max);
 }
 
 /**
@@ -594,6 +624,13 @@ export function scoreboardLayout(
       for (const col of damage.headers) text(col.text, col.x, t.y + L.title.dy, L.title.scale, [1, 1, 1, L.title.alpha], 'centre');
       damage.rows[i]!.slice(0, L.rows.max).forEach((row, k) => {
         const base = t.y + L.rows.dy + L.rows.pitch * k;
+        // W11 task 2 (a browser adaptation): the highlighted row's band, the board's backing at its centre texel, under the
+        // row -- over the odd rows' stripes' span as they are drawn (`dl`/`dr`: a room's board is wider each side; review F2)
+        const lit = damage.highlight;
+        if (lit && panel && lit.block === i && lit.row === k) {
+          const cu = panel.width / 2, cv = panel.height / 2;
+          rect('newweapnbkrnd.tif', L.stripe.x0 + dl, base - L.stripe.up, L.stripe.x1 + dr, base + L.stripe.down, [...lit.rgba], [cu, cv, cu + 0.01, cv + 0.01]);
+        }
         for (const m of row.meters) {
           const y0 = base - m.up, y1 = y0 + m.h;
           rect(PING_BAR_TEXTURE, m.x0, y0, m.x1, y1, [...m.track], [0, 0, 1, 1]);
@@ -661,11 +698,21 @@ export function scoreboardLayout(
   // The detail lines, then the spectators' header.
   const details = shownDetailLines(info.details ? gameDetailLines(info.details, info.type) : [LAN_GAME_LINE, info.game, info.type]);   // STREAMER-P1
   details.forEach((d, i) => text(cutLine(d, C.lines.scale, C.lines.width), C.lines.x + dl, C.lines.ys[i]!, C.lines.scale, rowRgba));
-  text(C.spectators.title, C.spectators.titleAt[0] + dl, C.spectators.titleAt[1], 1, [1, 1, 1, L.title.alpha]);
-  // In the order given (SPECTATOR_ORDER_READING), in SPECTATOR_RGB_READING at the details' alpha 110.
-  const spectatorRgba = c128(SPECTATOR_RGB_READING, L.rowAlpha);
-  (info.spectators ?? []).slice(0, SPECTATOR_LINES.max).forEach((n, i) =>
-    text(cutLine(n, C.lines.scale, C.lines.width), SPECTATOR_LINES.x + dl, SPECTATOR_LINES.y0 + SPECTATOR_LINES.pitch * i, C.lines.scale, spectatorRgba));
+  // W11 task 2 (a browser adaptation, `./damagePanel`): the highlighted row's hits in the SPECTATORS box's place -- its
+  // title where SPECTATORS is, its lines at the spectators' pitch, moved with the column (`dl`); no spectator under it.
+  const list = info.damage?.popover;
+  if (list) {
+    text(list.title, C.spectators.titleAt[0] + dl, C.spectators.titleAt[1], 1, [1, 1, 1, L.title.alpha]);
+    list.lines.slice(0, SPECTATOR_LINES.max).forEach((line, i) => {
+      for (const c of line.cells) text(c.text, c.x + dl, SPECTATOR_LINES.y0 + SPECTATOR_LINES.pitch * i, C.lines.scale, [...c.rgba], c.align);
+    });
+  } else {
+    text(C.spectators.title, C.spectators.titleAt[0] + dl, C.spectators.titleAt[1], 1, [1, 1, 1, L.title.alpha]);
+    // In the order given (SPECTATOR_ORDER_READING), in SPECTATOR_RGB_READING at the details' alpha 110.
+    const spectatorRgba = c128(SPECTATOR_RGB_READING, L.rowAlpha);
+    (info.spectators ?? []).slice(0, SPECTATOR_LINES.max).forEach((n, i) =>
+      text(cutLine(n, C.lines.scale, C.lines.width), SPECTATOR_LINES.x + dl, SPECTATOR_LINES.y0 + SPECTATOR_LINES.pitch * i, C.lines.scale, spectatorRgba));
+  }
   // WM-13 (DAMAGE_HINT_ADAPTATION): the hint above the panel, in the board's place and scale (the Modern lift and fit with it).
   if (info.damageHint && info.damageHint.trim() && sizes[FONT_TEXT_01.texture]) {
     const H = DAMAGE_HINT_ADAPTATION, box = damageHintBox(info.damageHint);

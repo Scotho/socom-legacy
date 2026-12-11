@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LoadedMap } from '../../src/loadMap';
 import { freshSavesDb } from './fakeSaves';
-import { menuOpen, toolbarButton } from './helpers/editor';
+import { pressMenubar } from './helpers/editor';
 
 /**
  * The early tap (product track, a browser adaptation with no original -- the game has no editor): a press on the Forge's
@@ -49,19 +49,11 @@ function holdRenderer(): { release: () => void } {
   return { release: () => release() };
 }
 
-/**
- * FC2-4: the contributor's toolbar has no forge-menu button (EDITOR-MAP T1: built, never attached; his menu's pointer way
- * in is Controls > "Forge menu (M)", whose card sits outside the toolbar the early press holds). The press held while the
- * renderer starts is shown on a toolbar button of his that is on screen then and not inert: Docks (EDITOR-MAP D10), held
- * by `holdEarlyPresses` on the toolbar (page.ts:2170) and pressed at `release` (page.ts:13560), its press turning the docks
- * off (page.ts:11751) after the page has drawn them on (page.ts:12277).
- */
-const docksButton = (): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>('header.fx-top button[aria-label="Docks"]');
 const docksOff = (): boolean => document.body.classList.contains('fx-docks-off');
 const loadingCard = (): HTMLElement | null => document.querySelector<HTMLElement>('.fx-loading');
 /**
- * The controls held inert until wired: the placing tools' row, the viewport, Play. (Open is inert too while the renderer
- * starts, then leaves the toolbar for his File menu once wired: page.ts:12233, EDITOR-MAP T3.)
+ * The controls held inert until wired: the placing tools' row, the viewport, Play. (Open is not on the toolbar at all since
+ * LATER 1986: the old row leaves before the header joins the page; it is File > Open, EDITOR-MAP T3.)
  */
 const sceneControls = (): (HTMLElement | null)[] => [
   document.querySelector<HTMLElement>('nav.fx-tools-row'),
@@ -89,64 +81,40 @@ describe('the early tap: a press on the shell while the renderer starts is not l
     vi.unstubAllGlobals();
   });
 
-  it('a toolbar button (Docks) pressed while the renderer starts is pressed once the page is wired', async () => {
+  /*
+   * PR #6 (crispy): Controls and Docks left the toolbar for the View menu (the Forge's owner (crispy, OT.R112), 2026-11-25:
+   * "remove these two buttons, put them in the dropdown menu View ... See Controls, and Toggle Docks"; page.ts keeps
+   * `helpBtn` and `docksBtn` off the page), and the menu bar is drawn only once the page is wired (after the renderer's
+   * await). Neither can be pressed while the renderer starts, so the three cases that pressed them then are retired:
+   * "a toolbar button (Docks) pressed while the renderer starts is pressed once the page is wired", "Controls > "Forge menu
+   * (M)" pressed while the renderer starts opens the forge menu once the page is wired (FC2-6)" and "Controls pressed while
+   * the renderer starts opens its card on the editor's tab, and throws nothing (FC2-6)". No toolbar button that stays on
+   * the toolbar once wired is left pressable meanwhile (the case below). What is left to hold: neither of
+   * the two is on the page to take a press that would be lost, and once wired View's rows press them.
+   */
+  it('while the renderer starts Controls and Docks are not on the page (PR #6: View\'s rows); once wired, View presses them', async () => {
     const start = holdRenderer();
     const { mountForge } = await import('../../src/forge/page');
     const mounted = mountForge(document, {});
     await new Promise((r) => setTimeout(r, 0));
-    const docks = docksButton();
-    expect(docks, 'the shell is on the page while the renderer starts (the trace: the button drawn)').not.toBeNull();
-    docks!.click();                                        // the trace's tap, inside the renderer's start
+    expect(document.querySelector('header.fx-top'), 'the shell is on the page while the renderer starts').not.toBeNull();
+    for (const label of ['Controls', 'Docks']) expect(document.querySelector(`button[aria-label="${label}"]`), label).toBeNull();
+    // LATER 1986 (was: the menu bar drawn only once wired, so the old toolbar row showed meanwhile): the menu bar is drawn
+    // with the header, its menus not ready; a title pressed meanwhile is held and opened once the page is wired
+    const bar = document.querySelector<HTMLElement>('header.fx-top nav.fx-menubar');
+    expect(bar, 'the menu bar is on the page while the renderer starts').not.toBeNull();
+    expect(bar!.dataset['ready'], 'its menus not ready while the renderer starts').toBeUndefined();
+    const view = [...bar!.querySelectorAll<HTMLElement>('summary.fx-menubar-title')].find((t) => t.textContent?.trim() === 'View')!;
+    view.click();
+    expect(view.closest('details')!.open, 'a title pressed while the renderer starts is held').toBe(false);
     start.release();
     await mounted;
-    await vi.waitFor(() => expect(docksOff(), 'the press held and pressed: the docks off').toBe(true), { timeout: 5000 });
-  }, 60_000);
-
-  /**
-   * FC2-6, the Forge menu's early press from Controls: Controls (wired early, page.ts:2303) then the help card's "Forge
-   * menu (M)" (`data-help-menu`, page.ts:2112) while the renderer starts. The card's listener (page.ts:2304) presses the
-   * menu's own button, which is never on the page (EDITOR-MAP T1) and whose listener is wired only after the await
-   * (page.ts:12650): without the hold the press reached nothing and the menu never opened.
-   */
-  it('Controls > "Forge menu (M)" pressed while the renderer starts opens the forge menu once the page is wired (FC2-6)', async () => {
-    const start = holdRenderer();
-    const { mountForge } = await import('../../src/forge/page');
-    const mounted = mountForge(document, {});
-    await new Promise((r) => setTimeout(r, 0));
-    toolbarButton(document, 'Controls').click();
-    const way = document.querySelector<HTMLButtonElement>('.fx-help footer button[data-help-menu]');
-    expect(way, 'the help card\'s Forge menu button is on the page while the renderer starts').not.toBeNull();
-    way!.click();                                          // inside the renderer's start
-    start.release();
-    await mounted;
-    await vi.waitFor(() => expect(menuOpen(document), 'the press held and pressed: the forge menu open').toBe(true), { timeout: 5000 });
-    expect(document.querySelector('.fx-help')!.closest<HTMLElement>('.fx-modal')!.hidden, 'the help card hidden').toBe(true);
-  }, 60_000);
-
-  /**
-   * FC2-6, found by the runner's `fc2-early-8c51788df` (an unhandled error in every run of the case above): Controls is
-   * wired before the renderer's await (page.ts:2303), and his `setHelp` reads `playing` to pick the card's tab
-   * (page.ts:2302), declared only after the await (page.ts:3431), so an early press of Controls threw (`Cannot access
-   * 'playing' before initialization`) and the card never opened. On `main` `setHelp` read nothing of the kind.
-   */
-  it('Controls pressed while the renderer starts opens its card on the editor\'s tab, and throws nothing (FC2-6)', async () => {
-    const thrown: unknown[] = [];
-    const onError = (e: ErrorEvent): void => { thrown.push(e.error ?? e.message); e.preventDefault(); };
-    window.addEventListener('error', onError);
-    try {
-      const start = holdRenderer();
-      const { mountForge } = await import('../../src/forge/page');
-      const mounted = mountForge(document, {});
-      await new Promise((r) => setTimeout(r, 0));
-      toolbarButton(document, 'Controls').click();                // inside the renderer's start
-      expect(thrown.map(String), 'the press threw nothing').toEqual([]);
-      expect(document.querySelector('.fx-help')!.closest<HTMLElement>('.fx-modal')!.hidden, 'the card open').toBe(false);
-      expect(document.querySelector('.fx-help [data-help-tab="editor"]')?.getAttribute('aria-selected'), 'on the editor\'s tab').toBe('true');
-      start.release();
-      await mounted;
-    } finally {
-      window.removeEventListener('error', onError);
-    }
+    expect(bar!.dataset['ready'], 'ready once wired').toBe('true');
+    expect(view.closest('details')!.open, 'the held press opens View once wired').toBe(true);
+    pressMenubar(document, 'View', 'Toggle Docks');
+    expect(docksOff(), 'View > Toggle Docks: the docks off').toBe(true);
+    pressMenubar(document, 'View', 'See Controls');
+    expect(document.querySelector('.fx-help')!.closest<HTMLElement>('.fx-modal')!.hidden, 'View > See Controls: the card open').toBe(false);
   }, 60_000);
 
   it('the scene\'s controls are inert and the loading card says so while the renderer starts; neither once the page is wired', async () => {
@@ -154,16 +122,21 @@ describe('the early tap: a press on the shell while the renderer starts is not l
     const { mountForge } = await import('../../src/forge/page');
     const mounted = mountForge(document, {});
     await new Promise((r) => setTimeout(r, 0));
-    for (const c of [...sceneControls(), openButton()]) {
+    // LATER 1986: Open is never on the toolbar now -- the old row leaves before the header joins the page (File > Open)
+    expect(openButton(), 'Open is not on the toolbar while the renderer starts').toBeNull();
+    for (const c of sceneControls()) {
       expect(c, 'each scene control is on the page').not.toBeNull();
       expect(c!.hasAttribute('inert'), `${c!.className}: inert while the renderer starts`).toBe(true);
     }
-    expect(docksButton()!.hasAttribute('inert'), 'Docks takes the press (held), never inert').toBe(false);
-    expect(docksButton()!.closest('[inert]'), 'nor inside an inert container').toBeNull();
+    // PR #6: with Controls and Docks off the bar, a toolbar button left pressable while the renderer starts is one that
+    // leaves the toolbar once wired (New and Saves, for his File menu): none that stays is pressable meanwhile.
+    // (LATER 1986: the menu bar's own buttons are left out -- a press on its titles is held until ready, the case above)
+    const pressable = [...document.querySelectorAll<HTMLButtonElement>('header.fx-top button')].filter((x) => !x.closest('[inert]') && !x.closest('nav.fx-menubar'));
     expect(loadingCard()!.hidden, 'the loading card is shown while the renderer starts').toBe(false);
     expect(document.querySelector('.fx-loading-title')!.textContent).toBe('Starting the Forge');
     start.release();
     await mounted;
+    for (const x of pressable) expect(document.querySelector('header.fx-top')!.contains(x), `${x.textContent}: off the toolbar once wired`).toBe(false);
     for (const c of sceneControls()) expect(c!.hasAttribute('inert'), `${c!.className}: not inert once wired`).toBe(false);
     await vi.waitFor(() => expect(loadingCard()!.hidden, 'the loading card gone once the first layout is open').toBe(true), { timeout: 5000 });
     expect(docksOff(), 'nothing pressed: the docks stay shown').toBe(false);

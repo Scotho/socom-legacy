@@ -64,7 +64,7 @@ vi.mock('../src/play', async () => { const { Group: G } = await import('three');
   heldNode() { return this.hand; }
   setRifleStowed(on: boolean) { output.stowed.push(on); }
   stopVictory() {}
-  setBody() {} setFlyToggle() {} setClips() {} setWeaponInput() {}
+  setBody() {} setFlyToggle() {} setAnimSet() {} setClips() {} setWeaponInput() {}
   setItem(item: string) { output.items.push(item); }
   setMounts(m: { rifle: string; pistol: string }) { output.mounts.push({ ...m }); }
   setWeapon(o: Object3D | null) { output.weapons.push(o); }

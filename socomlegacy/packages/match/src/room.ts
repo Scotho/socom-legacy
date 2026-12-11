@@ -2,7 +2,8 @@ import { probeGround, SEAL_TUNING, selectFloor } from '@s2u/scene';
 import { stanceBody, type MoverActionName } from '../../viewer/src/mover';
 import { victoryEligibility, type VictoryEligibility } from '../../viewer/src/victory';
 import { chooseVictory } from '../../viewer/src/victoryData';
-import { playedRules, RESPAWN_MAX_ROUNDS, RESPAWN_ROUND_SECONDS } from '../../viewer/src/net/rules';   // LATER 229: the constructor's own call
+import { playedGameType, playedRules, RESPAWN_MAX_ROUNDS, RESPAWN_ROUND_SECONDS } from '../../viewer/src/net/rules';   // LATER 229: the constructor's own call
+import { respawnLoneStart } from './respawnLoneStart';          // RESPAWN-LONE-START (the owner's departure, 2026-12-05)
 import { oneShotSeconds } from '../../viewer/src/locomotion';
 import type { OtherBody } from '../../viewer/src/pushApart';
 import { TauntRequests } from '../../viewer/src/taunts';
@@ -11,22 +12,23 @@ import {
   actorToWorldDir, actorToWorldPoint, AN_M8, applyPicks, armoryTypeAllowed, backblastAxis, DEFAULT_ARMORY_TYPE, CLAYMORE, CLAYMORE_RULES, claymoreCone, countsTowardClaymoreLimit, GAME_FRAME_DT, GameFrameAccumulator, gridCast, HE, ITEM, itemClass, launchGrenade, M67, MARK141,
   materialTable, maxThrowDistance, maxThrowSpeed, PISTOL_HAND_ANIMS, PISTOL_HAND_SWAP_CLIPS, proximityTripped, releaseSeconds, segmentHit, SOILS, stepGrenade, THROW_AIM_CLAMP, THROW_ANIMS,
   ROOM_START_TIE_RENDER_GRID_ADAPTATION, throwAnim, throwAnimKey, throwClipSeconds, throwVelocity, UNITS_PER_METRE, CHARGE_HIT_RADIUS_PLACEHOLDER, raySphere, surfaceMaterial, volatileQueues,
-  type Grenade, type HullCast, type HullHit, type KitTable, type Loadout, type Pick, type SpawnSlot, type ThrowableRecord, type ThrowStance, type WeaponRecord, type WorldPoly,
+  type Grenade, type HullCast, type HullHit, type KitTable, type Loadout, type Pick as LoadoutPick, type SpawnSlot, type ThrowableRecord, type ThrowStance, type WeaponRecord, type WorldPoly,
 } from '@s2u/scene';
 import { blastLine } from '../../viewer/src/sceneHealth';
 import { gameValves } from '../../viewer/src/gameValves';
 import { apply4 } from '../../viewer/src/doorMath';
 import { C4_KIT_TIMER_SECONDS, throwClear, type ThrowAimArg } from '../../viewer/src/throwCommit';
-import { THROW_AIM_CONE_READING } from '../../viewer/src/throwAim';   // B-06 B1: the cone the aims past the clamp reach to
+import { THROW_AIM_CONE_READING, throwConeLimits } from '../../viewer/src/throwAim';
+import { kickPresserCell } from '../../viewer/src/doors';   // H345 review F3: the presser's +0xe8   // B-06 B1: the cone the aims past the clamp reach to
 import { holdFamily, holdOf,
   applyFall, applyHit, bodyOf, fallKills, bulletDamage, DAMAGE_SCALE, quantiseHit, fragmentCount, fragmentDamage, fragmentPart, decodeCommands, encodeSnapshot, feetOriginOf, Frame, frameKind, freshHealth, groundPolygons, isDead, Lobby,
   ACTION_TYPE_CODES, actionAtPick, bareMeta, CraneSet, cranePressSlack, DoorSet, doorInReach, doorPick, GateSet, openDoorClip, type DoorActor, LOOK_KIT_LEAD_PLACEHOLDER, lookContextOf, lookScaleOf, looserLookContext, MoverSim, OPEN_LOOK_CONTEXT, ROOM_SKIP_EFFECTS_READING, under, WorldState, overall, ringFor, roundPath, shortTurn, Traversal, Walker, wrapYaw, type MagazineRing,
   fallDamageFraction, DIVE_LANDING_SPEED_FACTOR, MP_HEALTH, PART, type Landing, decodeVoiceUp, encodeVoiceDown,
   healthTold, PART_HEALTH_INTERVAL_TICKS_READING, partHealthBytes, viewTold, viewState, qSway, dqSway,
-  BUILT_AT_PATTERN, Button, HOLD_SHIFT, STANCE_CODES, isSessionToken, MAX_LOADOUT_PICKS, MAX_REWIND_MS, REWIND_CEILING_MS_ADAPTATION, INTERP_DELAY_MS, PROTOCOL_VERSION, SESSION_REPLACED_CLOSE, SNAPSHOT_HZ, TICK_HZ,
+  BUILT_AT_PATTERN, type PageKind, Button, HOLD_SHIFT, STANCE_CODES, isSessionToken, MAX_LOADOUT_PICKS, MAX_REWIND_MS, REWIND_CEILING_MS_ADAPTATION, INTERP_DELAY_MS, PROTOCOL_VERSION, SESSION_REPLACED_CLOSE, SNAPSHOT_HZ, TICK_HZ,
   eliminatedHoldS, eliminationWatchS, eliminationWinner, ESCORT_ELIMINATION_HOLD_READING, isMatchOver, MAX_ROUNDS, modeRules, OWNER_LAUNCH_COUNTDOWN_S, timeoutHoldS, type Rules,
   EYE_HEIGHT, HEAD_EYE_WALL_BACK_PLACEHOLDER, headEye, localCamera, rootY, toWorld, probeLiftOf, headPoint, hipPoint, reloadHoldPeriod, reloadLockSeconds, reloadMoving, reloadSeconds, ShotCone, lookFitsPoint,
-  ROOT_POSE_SLACK_PLACEHOLDER, SEAL_ANIMS, type AimFrame, aimRoot,
+  ROOT_POSE_SLACK_PLACEHOLDER, SEAL_ANIMS, type AimFrame, aimRoot, type ShotClaim,
   BAKED_LOADOUT, kitRecords, typeLoadout, type SimKits,
   afterShotLock, isCarrier, KitRounds, pelletDamage, pelletsOf, reloadDelayOf, reloadFamily, roundFits, shotgunPellets,
   backblastReaches, actionLine, c4InReach, c4Line, plantPickFrom, craneActionMiss, craneSurfaceOffRay, C4_PLANT_SECONDS, C4_REFUSED_MATERIAL, C4_START_EYE_FEET_PLACEHOLDER, C4_START_EYE_TICKS_PLACEHOLDER, equipmentKind, equipmentSlotsOf, type EquipmentSlots, EQUIPMENT_SLOTS, LAUNCHER_BODY_READING, wadingDepth, launcherLowerSeconds, launcherRaiseSeconds, rocketRoundOf, slotSelectable, serverNameOf, type CraneActionMiss,
@@ -34,7 +36,7 @@ import { holdFamily, holdOf,
   launcherBaseCommand, launcherClipName, launcherMovingLowerCommands, launcherMovingLowerSeconds, launcherStickLowers, SCOPED_STICK, type LauncherUp, type HoldPass,
   isPushedClip, type PushedClip,
   type BodyState, type ClientEvent, type EnvWire, type LookContext, type Command, type ExtraSurface, type Health, type KillHow, type LobbyChange,
-  type LoadoutRefusal, type Member, type PlaySnapshot, type RoomPhase, type ScoreRow, type ServerEvent, type SimClips, type SimMap, type SimSkeleton, type Team,
+  type GhostPlace, type LoadoutRefusal, type Member, type PlaySnapshot, type RoomPhase, type ScoreRow, type ServerEvent, type SimClips, type SimMap, type SimSkeleton, type Team,
 } from '../../viewer/src/sim';
 import { fourthArmoryTypeOpen } from '@s2u/scene';
 import { countsHit } from '@s2u/scene';                         // R4P-105: the hit filter (r0004 0x3f2670)
@@ -44,20 +46,20 @@ import { equipmentLimit, equipmentLimitKit, equipmentLimitValves } from '../../v
 import { firearmSlotPresent, heldWeaponModels, initialFirearmSlot } from '../../viewer/src/loadout';
 import { WEAPON_LINE_BOTS_READING } from '../../viewer/src/weaponLine';
 import { handGrenade } from '../../viewer/src/weaponRaise';    // GRENADE-LOWERS: the hand's class 'y'
-import { roundStartAdmits, startLines, startWalled, type StartAdmits } from '../../viewer/src/net/startLine';   // LATER 366 (OT.R80): the start lines, one source
+import { roundStartAdmits, startLines, startWalled, throwStartWalled, type StartAdmits } from '../../viewer/src/net/startLine';   // LATER 366 (OT.R80): the start lines, one source
 import { detonationOf } from '../../viewer/src/smoke';
-import { bodyRecords, bodyVolumes, NO_PART, placedVolumes, rayBody, rayRecords, stanceVolumes, type BoneBox, type HitBody as PlacedBody, type StanceVolumes, type V3 } from '../../viewer/src/net/hitVolumes';
+import { bodyRecords, bodyVolumes, NO_PART, placedVolumes, rayBody, rayBodyFace, rayRecords, stanceVolumes, type BoneBox, type HitBody as PlacedBody, type StanceVolumes, type V3 } from '../../viewer/src/net/hitVolumes';
 import { EscorteeTransition, HIT_POSE_MOUNT_READING, HitPoser } from '../../viewer/src/net/hitPose';
-import { CIV_ANIM_SET } from '../../viewer/src/locomotion';
-import { corpseShownS, deathCause, deathClip, DEATH_CAUSE, flinchBodyOf, flinchClip, flinchLoopedTop, flinchRefused, flinchStartRefused, VOICE_GATE_S } from '../../viewer/src/net/deaths';
-import { applyKnock, blastExposed, blastFlashLevel, BLAST_HEAD_OVER_READING, blastLine1, BLAST_LINE1_END_PLACEHOLDER, blastPoint, BLAST_RING_SECONDS, blastSeen, BLAST_RING_VOLUME, KNOCK_COVER_RELOAD_READING, lethalKnockLaid, mountFallRefuses, mountPop, releaseMove, resolveBlast, type Knock } from '../../viewer/src/net/blast';
+import { animSetOf, CIV_ANIM_SET } from '../../viewer/src/locomotion';
+import { corpseShownS, deathCause, deathClip, deathStanceOf, DEATH_CAUSE, flinchBodyOf, flinchClip, flinchLoopedTop, flinchRefused, flinchStartRefused, VOICE_GATE_S } from '../../viewer/src/net/deaths';
+import { applyKnock, blastExposed, blastFlashLevel, BLAST_HEAD_OVER_READING, blastLine1, BLAST_LINE1_END_PLACEHOLDER, blastPoint, BLAST_RING_SECONDS, blastSeen, BLAST_RING_VOLUME, KNOCK_COVER_RELOAD_READING, lethalKnockLaid, mountFallRefuses, mountPop, releaseMove, resolveBlast, topMountKnock, type Knock } from '../../viewer/src/net/blast';
 import { CHARGE_GROUND_SLACK_PLACEHOLDER, chargeRests, restsOn, worldColumn } from '../../viewer/src/net/placing';
 import { combatHealthSummary } from '../../viewer/src/net/combatHealth';
 import { fireAllowed, fireCapability } from '../../viewer/src/net/fireCapability';
 import { fastestWait, fireCycleTicks, FIRE_GATE_NONE, launchedRoundWaitTicks, rocketWaitTicks, scheduleAfter, scheduleOpen } from '../../viewer/src/net/fireGate';   // LATER 588 (a)
 import { actionGateWhy } from '../../viewer/src/net/actionGate';
 import { reloadCutAt, reloadCutOf, reloadEnded, reloadLifeSpec, type ReloadLifeSpec } from '../../viewer/src/reloadLock';
-import { STANCE_POP_FRAME_COMMANDS } from '../../viewer/src/reloadClip';
+import { isReloadingClip, reloadClip, STANCE_POP_FRAME_COMMANDS } from '../../viewer/src/reloadClip';
 import { fallCovers, flinchOnTop, landingPops, stillClipClock, stillClipCuttable, stillClipFlight, stillClipSeconds, type StillClipClock } from '../../viewer/src/stillReloadLife';
 import { CLIMB_RELOAD_REFUSED_READING, reloadRefusedBy } from '../../viewer/src/traversal';
 import { flinchCommands, flinchCovered, flinchCutAt, flinchLanded, pushedWindow } from '../../viewer/src/net/flinchReload';
@@ -76,7 +78,7 @@ import type { CombatReport, DecidedWire, JoinResultWire, JoinWire, MatchStats, T
 import { SEAT_HOLD_MS_ADAPTATION } from '../../viewer/src/net/protocol';
 import type { ShotLedgerFields } from '../../viewer/src/net/protocol';
 import { lineBodyDistance, shotLedgerFields } from '../../viewer/src/net/shotLedger';   // SHOT-LEDGER, an adaptation: a playtest instrument (B-16; it never changes the game)
-import { LookGate, type LookGateMode } from '../../viewer/src/net/lookGate';
+import { aimPitchLimitsOf, LookGate, type LookGateMode } from '../../viewer/src/net/lookGate';
 import { JOIN_ORPHAN_OWNER, joinWire } from './joinState';
 import { guarded } from './shotgunGuard';
 import { bodyApplications, walkOrder } from './bodyWalk';
@@ -89,9 +91,10 @@ import { LIMB_SPILL_PIERCING } from '../../viewer/src/net/damage';
 import { damagePoints } from '../../viewer/src/net/damagePoints';
 import { actionPoints, BREACH_JOINER_CREDIT_PLACEHOLDER, breachRoundCredit, carriesTeam, creditsTeammates, objectivePoints, statKind, teamCarry, type ObjectiveEvent } from '../../viewer/src/net/objectiveScore';
 import { MAX_PITCH_RATE, PITCH_HARD } from '../../viewer/src/look';
-import { canMount, clampAim, dismountSlot, gunLine, holdStep, mountClipOf, mountHandOf, mountShape, MOUNT_WORD_BOUND_TICKS, muzzleAt, onTurretSet, ReleaseTravel, releaseHandOf, SeatSteer, TURRET_RELEASE_WAIT_TICKS, TURRET_RETICLE_STANCE_READING, turretPour, turretReloadCountdown } from '../../viewer/src/net/emplacement';
+import { canMount, clampAim, dismountFirearm, dismountSlot, gunLine, holdStep, mountClipOf, mountHandOf, mountShape, MOUNT_WORD_BOUND_TICKS, muzzleAt, onTurretSet, ReleaseTravel, releaseHandOf, SeatSteer, takeVetoed, TURRET_RELEASE_WAIT_TICKS, TURRET_RETICLE_STANCE_READING, turretPour, turretReloadCountdown } from '../../viewer/src/net/emplacement';
 import type { EffectOp, TurretPlacement } from '@s2u/scene';
 import { noticeHeldAt, type KeptNotice } from './noticeHold';      // LATER 261: the host's restart notice, held for a welcome
+import { VOICE_MUTED_SEVERITY_ADAPTATION, VOICE_MUTED_WORDS_ADAPTATION } from './voiceMuted';   // LATER 1971: a muted seat's voice line
 import { RoomHitboxTrace, type HitboxTraceSink } from './hitboxTrace';   // HITBOX-TRACE: a dev instrument (null unless the option)
 import { botProfiler } from './bots/botProfile';   // BOP-1: the bot profiler (an instrument; null unless S2U_BOT_PROFILE=1)
 import {
@@ -142,6 +145,13 @@ export interface Conn {
    * a 'skipped' frame is the room's `voice_skip` (`takeVoiceDrops`).
    */
   sendLossy?(frame: Uint8Array): 'sent' | 'skipped' | void;
+  /**
+   * THE SNAPSHOT SEAL (a BROWSER ADAPTATION with no original; obfuscation, not cryptography; `../../viewer/src/net/seal`):
+   * the connection's snapshot-seal nonce (32 hex characters), set by the server before the hello reaches the room when the
+   * page said `seal: true`; the room only names it in the welcome (`seal`), and the server's `send` seals the snapshots.
+   * Absent: the page's loopback, a test's fake, an older page -- the welcome as before.
+   */
+  seal?: string;
 }
 
 /**
@@ -150,9 +160,10 @@ export interface Conn {
  * `bucket` (past his `VOICE_FRAMES_PER_S_PLACEHOLDER` bucket), `floor` (not the holder of his channel's floor entry:
  * dropped, and counted nowhere before this), `relayed` (sent on to every member that hears him); and what the relayed
  * ones made: `sends`, one a listener the frame went to, and `skipped`, one a listener whose socket held past
- * `VOICE_BACKLOG_SKIP_PLACEHOLDER` (VOICE-LATE's `voice_skip`). A playtest instrument, no original.
+ * `VOICE_BACKLOG_SKIP_PLACEHOLDER` (VOICE-LATE's `voice_skip`). A playtest instrument, no original. LATER 1971: `muted`,
+ * a frame from a seat the staff muted (`RoomOptions.voiceMuted`), dropped before the floor's check.
  */
-export interface VoiceTalkerCounts { received: number; bad: number; bucket: number; floor: number; relayed: number; sends: number; skipped: number }
+export interface VoiceTalkerCounts { received: number; bad: number; bucket: number; floor: number; relayed: number; sends: number; skipped: number; muted: number }
 
 /** SVC-12c (research 261 §5): a seated player's line of `RoundOverReport` -- its side and its match counters (PF-26, PF-14, HX-5). */
 export interface RoundOverSeat {
@@ -202,7 +213,59 @@ export type RoomLoadEvent =
   | { kind: 'loaded'; seat: number; tick: number; sinceHold: number | null; counted: boolean; pending: number; late: boolean; sinceSeatMs: number | null }
   | { kind: 'passed'; tick: number; sinceHold: number; by: 'all' | 'ceiling'; waiting: number[] };
 
+/**
+ * An optional read-only observer of the room (a service adaptation with no original; product track): made once a
+ * room, in its constructor (`RoomOptions.tap`), from the room's read-only view (`RoomTapView`), and told each moment below
+ * where it happens, every seat's alike. It is never asked for anything: nothing the room sends or decides reads it.
+ * Absent: nothing is made, called or built.
+ */
+export interface RoomTap {
+  /** A refused round: the seat that fired it and the reason (`noteRefusal`). */
+  shotRefused(seat: number, why: string): void;
+  /** A seat parked: its connection gone, its place held (`park`). */
+  seatParked(seat: number): void;
+  /** A seat's own state gone: a leave, or a takeover (`drop`). */
+  seatDropped(seat: number): void;
+  /**
+   * A judged round (`fire`), in scalars only, nothing built for it: the shooter's seat, the room's tick, the round's `seq`,
+   * the tick it was judged at, the tick its page showed (NaN: none), its `viewTick`, the bodies it struck, and the first
+   * one's id and part (NaN: none) and whether that body is a hostage.
+   */
+  shotJudged(seat: number, tick: number, seq: number, at: number, shown: number, viewTick: number, bodies: number, body: number, part: number, hostage: boolean): void;
+  /** A kill: the killer's seat (null: none, or the victim's own) and the victim's seat (`kill`). */
+  killed(killer: number | null, victim: number): void;
+  /** A round's start, just after its `roundStart` is broadcast (`startRound`). */
+  roundOpening(): void;
+  /** A round's start, last (`startRound`): the seats connected then. */
+  roundStarted(seats: Iterable<number>): void;
+  /** A round's end, last (`endRound`): the seats connected then. */
+  roundOver(seats: Iterable<number>): void;
+}
+
+/** What a `RoomTap` may read of its room, read only: the room's own state, as the room holds it now. */
+export interface RoomTapView {
+  /** Whether a connection holds seat `seat` now. */
+  connected(seat: number): boolean;
+  /** Each connection's account (null a guest's). */
+  readonly accounts: ReadonlyMap<number, number | null>;
+  /** The room's players by seat. */
+  readonly players: ReadonlyMap<number, { readonly id: number; readonly team: Team; readonly loadout: Loadout }>;
+  /** The round's number. */
+  round(): number;
+  /** Whether a round is in play. */
+  inPlay(): boolean;
+  /** The room's clock (`RoomOptions.now`). */
+  now(): number;
+}
+
 export interface RoomOptions {
+  /**
+   * LATER 1971 MOD-MUTE-COVERS-VOICE (product track, an operations adaptation -- no original; the main controller's R541):
+   * whether the staff muted the seat now (a mute or a timeout in force: match `game.ts`'s `muteChanged` set, central
+   * `bridge.ts`'s `chatRefused`), asked at each talk press and each voice frame (`voiceTalk`, `voiceFrame`). Absent:
+   * nobody is muted (the test room, the standing rooms).
+   */
+  voiceMuted?: (id: number) => boolean;
   /**
    * DAY-7b (DAY.R6, no bump; product track, an adaptation): the map's variant this room draws -- `MAP_VARIANTS`'s, from
    * the game that made it (match `game.ts` `roomVariant`, central `bridge.ts` `roomVariant`). Read only by `hello`: a
@@ -241,8 +304,11 @@ export interface RoomOptions {
   /**
    * The page's single-player match (`../../viewer/src/net/loopback`, offline): the one player is the host, a SEAL
    * (`FUN_002c5450` L166238-166262); no idle kick; classic's round starts with one side seated and runs to its clock,
-   * a side with nobody on it never eliminated (SOLO_ROUND_PLACEHOLDER: the game launches only with both sides seated,
-   * `FUN_002c3cf0` L165325-165352, so it has no one-player round of its own).
+   * a side with nobody on it never eliminated (SOLO_ROUND_PLACEHOLDER: the game launches only while CheckStateSwitch's
+   * unbalance valve `+0x54` reads 0, which with a side empty takes the net game's `+0xa8`, the `+0x60` valve or a
+   * running countdown -- r0001 `FUN_002c3cf0` D:L165327-165352, the gate D:L165373-165385; r0004 `FUN_002c5960`
+   * D4:L174088-174112, D4:L174150-174162; research 91 :1197 -- so an unmodified game has no one-player round of its
+   * own; LATER 1901).
    */
   solo?: boolean;
   /**
@@ -296,9 +362,18 @@ export interface RoomOptions {
   /**
    * WM-DATA (a) (protocol 17; a product-track READ, no original): a seat's assists this match and this round from the
    * match record (`MatchRecorder.assistsOf`, wired by `game.ts`), carried on the `score` rows as `assists` / `roundAssists`.
-   * The room counts none itself and scores none. Absent, or null for a seat, or a throw: that row carries neither field.
+   * The room counts none itself; it scores an assist only through `assistersAt` (LATER 1974, OT.R186). Absent, or null
+   * for a seat, or a throw: that row carries neither field.
    */
   assistsOf?: (seatId: number) => { match: number; round: number } | null;
+  /**
+   * LATER 1974 ASSIST-SCORE-PLUS-ONE (the owner's intentional divergence, R427 / MISSION OT.R186): the room ids of the
+   * assisters of the death of `victimId` by `killerId`, read from the match record (`MatchRecorder.assistersAt`, wired by
+   * `game.ts` and central `bridge.ts` beside `assistsOf`) -- the seats that death's assist count credited, one decision.
+   * Asked by `kill` at an enemy kill only, after its `kill` broadcast (which the record observes synchronously) and before
+   * its `score`; each assister still seated gets `ASSIST_SCORE_OWNER`. Absent, or a throw: no assist point (the kill stands).
+   */
+  assistersAt?: (victimId: number, killerId: number) => readonly number[];
   /**
    * A development build's disc check (a browser adaptation, no original): told when a crane press is dropped `missed`,
    * with the room's faces at that tick (`craneActionMiss`). Absent, the room records nothing and the press is unchanged.
@@ -317,6 +392,14 @@ export interface RoomOptions {
    * its idle clock waits too, until round 1 starts.
    */
   heldLaunch?: boolean;
+  /**
+   * RESPAWN-LONE-START (the owner's departure, `RESPAWN_LONE_START_ADAPTATION` in `respawnLoneStart.ts`): a game lobby's room
+   * whose played rules are respawn takes one seat for both sides seated -- its launch, its waiting clock (no call-off, no
+   * abandon in the load hold), its call-off and its welcome's `waiting`. Set by the game lobbies alone (match `game.ts`
+   * for a game that is no FF lobby, central `bridge.ts`); the Forge's room and the FF 24/7 lobby's room are made without
+   * it and keep the original's both-sides rule, as does every room without it.
+   */
+  loneStart?: boolean;
   /**
    * LATER 752 (`LOBBY_PARK_MS_ADAPTATION`; its box's reds): a `heldLaunch` room that is a GAME lobby parks a dropped seat while
    * it waits (the controller's ruling: game lobbies only). The game lobbies set it (match `game.ts`, central `bridge.ts`); a Forge lobby
@@ -427,6 +510,13 @@ export interface RoomOptions {
    */
   recorder?: RoomRecorder;
   /**
+   * An optional read-only observer of the room (`RoomTap`; a service adaptation with no original, product track):
+   * called once, in the constructor, with the room's read-only view (`RoomTapView`); the tap it returns is the room's for
+   * its life and is told the moments `RoomTap` lists. Read only: nothing the room sends or decides changes. Absent:
+   * nothing is made or called.
+   */
+  tap?: (view: RoomTapView) => RoomTap;
+  /**
    * FCW-31 (`./creator/rules`; RULES_ADAPTATION, a browser adaptation with no original): the creator rules host -- the page's
    * own room only until S5 (`onlineCreatorLayoutRefusal` refuses a rules pack online). Told the room's outcomes as typed
    * events (`ruleEvent`) and each step's end. Absent: no event is built, and no outcome path changes.
@@ -446,7 +536,7 @@ export function variantOption(variant: 'day' | 'night' | null): { variant?: 'day
 
 // LATER 229: LATER 153's rule lives beside the page's own rules (`../../viewer/src/net/rules`), so the page keys its
 // standing room by it too (`connectHost.ts` `roomKeyOf`) -- one implementation; re-exported here for its importers.
-export { playedRules, RESPAWN_TYPE0_KEEPS_CHOICE_ADAPTATION } from '../../viewer/src/net/rules';
+export { playedGameType, playedRules, RESPAWN_TYPE0_KEEPS_CHOICE_ADAPTATION } from '../../viewer/src/net/rules';
 
 /**
  * RB-2 (`RoomOptions.lookRate`; RB.R4, RB.R6 -- a browser adaptation): the gate a room's movers run -- 'free' only for the
@@ -455,6 +545,24 @@ export { playedRules, RESPAWN_TYPE0_KEEPS_CHOICE_ADAPTATION } from '../../viewer
 export function roomLookGateMode(opts: { solo?: boolean; lookRate?: LookGateMode }): LookGateMode {
   return opts.solo && opts.lookRate === 'free' ? 'free' : 'law';
 }
+
+/**
+ * LATER 1974 ASSIST-SCORE-PLUS-ONE -- the owner's INTENTIONAL DIVERGENCE (R427, 2026-12-02, verbatim: "did the +1 score on
+ * assist bit make it in?" and "yes, it is an intentional divergence. i was hoping to get it in for the next patch but it
+ * might be after"; R505, 2026-12-04, verbatim: "2. everywhere. i answered above, it should actually give one additional
+ * score in the same way other kills/objectives give score. i assume that becomes part of the ranking too."; MISSION
+ * OT.R186): the score an assist adds to the assisting player's match and round score, at the enemy kill it assisted
+ * (`Room.kill`, from `RoomOptions.assistersAt`). The original scores no assist: its kill adds the killer's +2 alone
+ * (`FUN_00545290` on the round block +0x58c), and assists are LCM-6a's product adaptation (`stats/matchRecord.ts`
+ * `ASSIST_MIN_DAMAGE_ADAPTATION`). A REAL SCORE POINT, EVERYWHERE (R505): added to `score` and `roundScore` as a kill's
+ * or an objective's points are, and read by all that reads them -- the score rows, the respawn round's winner
+ * (`endRound`), the rating's input (`ratingSeat`), the match block (`matchSeat`), the round parts and close the match
+ * record sends central (career figures, the ranked boards); one score, no second count. THE COST: a room with no match
+ * record wired, or one whose record is neither kept nor sent (SA-7a's `live`), scores no assist -- the loopback test
+ * room, the standing map rooms, the Forge's rooms, and central's own local host when it has no intake (`bridge.ts`
+ * `recorded` hands the room no record without `localMatchRecords`). 0 is the way back.
+ */
+export const ASSIST_SCORE_OWNER = 1;
 
 export const DEFAULT_OPTIONS: RoomOptions = {
   // Classic's CREATE GAME defaults; the constructor selects respawn's original clock/count after `playedRules`.
@@ -1009,6 +1117,14 @@ export function clientBuiltAtOf(raw: unknown): string | undefined {
   return typeof raw === 'string' && BUILT_AT_PATTERN.test(raw) ? raw : undefined;
 }
 /**
+ * LATER 2031 (an instrument with no original, the product track): a hello's `page` as the room keeps it -- exactly
+ * 'lite' or 'standard' (`PageKind`, the page's engine CHOICE at the hello), else undefined, never a refusal; central's
+ * reader checks the same. Read by nothing judged or flagged.
+ */
+export function clientPageOf(raw: unknown): PageKind | undefined {
+  return raw === 'lite' || raw === 'standard' ? raw : undefined;
+}
+/**
  * NCW-2 B-bound (the owner's OT.R105; simulation track, reading pending review; research 223 §4, LOW-9): the allowance,
  * ms, a seat's rewind cap (`rewindCapMs`) grants past the page's interpolation and its measured round trip. A round's
  * rewind age at the room is the round trip, the interpolation (`INTERP_DELAY_MS`) and the room's own wait and wander:
@@ -1052,9 +1168,47 @@ export function rewindCapMs(rttMs: number): number {
  * draws them on the same clock).
  */
 export const ORDER_REWIND_ADAPTATION = 'the hostages at the order\'s viewTick, capped as a round\'s rewind' as const;
+
+/**
+ * ORDER_RANGE_AT_COMMAND_ADAPTATION (LATER 1792, the audit of the room's order re-checks; a browser and network
+ * adaptation): the order's range is judged on the issuer's feet at the command the order names (its `seq`: the frame the
+ * page offered on, `ShotCone.frame`, as the eye trust reads it), not on the walker's present feet -- the order is decided
+ * once the command after it has run (`timed`), and a SEAL walking away carried his present feet across the 20-cell edge
+ * (`ORDER_RANGE_CELLS_READING`) between the page's offer and the room's judgement: one honest order in 23 refused 'range'
+ * on a walk out (`roomHostageOrderReach.test.ts`). r0004's host repeats none of the issuer's tests (it gates on the
+ * net game's +0x117 == 3 and both lookups non-null; r0004 `FUN_002bd580` D4:L169504-169508; LATER 1889); the issuer's
+ * console judges on its own frame. Its frame gone (past the cone's history), the present feet. The hostage's side the same
+ * (the Codex second reader's F1 on 1497ca4a): her feet where the order's pick meets her (`ORDER_REWIND_ADAPTATION`'s
+ * rewound `viewTick`, `orderViewTick`), not her present ones -- a hostage walking out across the edge between the offer
+ * and the judgement was refused 'range' at 19 cells drawn; without a `viewTick` or a past, her present feet.
+ */
+export const ORDER_RANGE_AT_COMMAND_ADAPTATION = 'the issuer\'s feet at the order\'s command' as const;
+/**
+ * LATER 2000 (a network adaptation; research 85 s6.3): a thrown hand grenade meets the other bodies where its thrower's page
+ * drew them (`Room.throwSeen`), under a round's own rewind cap. The original's grenade is its thrower's console's: it flies it
+ * and tells the others where it went (`FUN_002c1420` D:L163600-163640; r0004 0x002c3070 D4:L172355-172401; research 193
+ * s2.3, s4.3) -- by inference, against the bodies as that console has them. The room flies it here, so it takes that picture.
+ */
+export const THROW_SEEN_BODIES_ADAPTATION = "the other bodies at the thrower's displayed tick, capped as a round's rewind" as const;
 /** NCW-2 B-bound: a seat's rewind cap in whole ticks (`rewindCapMs`, rounded up; 12 at the floor, 24 at the ceiling). */
 export function rewindCapTicks(rttMs: number): number {
   return Math.ceil((rewindCapMs(rttMs) / 1000) * TICK_HZ - 1e-9);
+}
+/**
+ * LATER 1709 SPECTATE-POV-FIDELITY (a BROWSER ADAPTATION for the player's view, research 402 s2 -- our own wire, the
+ * owner's approval of 2026-11-28 via the controller; product track): what the others' `shot` adds for a watcher's view
+ * (`../../viewer/src/net/protocol` the `shot`'s doc). `viewTick`: `at`, the tick `rewoundBodies` judged the round's bodies
+ * at. `cone`: the shooter's cone size as the room holds it when the `shot` is built (`ShotCone.state().size`, the
+ * reticle's pixels: the unit of `../../viewer/src/povLens` `PovReticle.size` before its state-0 halving) -- after the
+ * round's bloom AND the re-run of the commands since its own (`ShotCone.round`'s replay), so the size at the seat's newest
+ * command, normally one command past the round's (a round is decided once the command after it has run; the review's
+ * F3) -- rounded and clamped to one byte -- none for a
+ * scoped round (`AimFrame.scoped`: the cone is the sway's point, no size) or a size that is not a number. Read after the
+ * judgement; nothing the room judges, blooms or simulates reads either.
+ */
+export const SHOT_POV_FIELDS_ADAPTATION = "the others' shot names its judged tick and the shooter's cone byte, for the player's view" as const;
+export function shotPovFields(at: number, scoped: boolean, size: number): { viewTick: number; cone?: number } {
+  return { viewTick: at, ...(!scoped && Number.isFinite(size) ? { cone: Math.max(0, Math.min(255, Math.round(size))) } : {}) };
 }
 /**
  * Ticks of history kept for the rewind: the ceiling of any seat's cap (`REWIND_CEILING_MS_ADAPTATION`, NCW-2 B-bound;
@@ -1176,14 +1330,16 @@ export const LOADOUT_BURST = 8, LOADOUT_EVERY = 6;
 export const KEPT_RECONNECT_READING = 60_000;
 
 /**
- * LATER 205 (research 215 §8.7; reading, pending review): a mount asked while a charge is being placed (the claymore's,
- * the PMN's, the satchel's, the bomb's or C4's clip and the kit's timer, D:L475321-475486). As read, neither the offer
- * (`FUN_005a88c0`), `FUN_005b4340(actor, 10)`, the press (`FUN_00546210`) nor the mount (`FUN_005463c0`) asks it, so
- * the room takes the mount (the take pops the clip and hands the timer over, A1's `mountPop`). Open: the turret's offer
- * vfunc `+0x5c` (D:L463034), whether `FUN_005c4600` / `FUN_005c6980` / `FUN_005c8a20` clear the kit's pending bit or
- * `+0x87c`, and whether a popped C4 clip runs its 0.45 callback `LAB_005bfe40` (`FUN_00589aa0` D:L446479-446731).
+ * LATER 205 (research 215 §8.7, research 392 s1; reading, pending review): a mount asked while a charge is being
+ * placed. 'refused' at r0004: the turret's mount asks the action gate with action 10 (r4 0x5ba680, the twin of r0001
+ * `FUN_005b4340`), and r0004's action 10 gains a test of the `Place claymore` blend (r4 0x5baed4-0x5baef0, the
+ * halfword 0x409d18 the claymore's and the PMN's branches push) and of IsChangingWeapons(actor, 1) (r4 0x5ad660): no
+ * mount while either answers (lead L366). The room refuses 'placing' while the hold is `seal_place_claymore` (the
+ * claymore's, the PMN's, the bomb's plant: one clip); the swap is the common gate's 'swap' (LATER 220). C4's `Put on
+ * wall` is not that blend and stays taken. Was 'taken' (r0001: neither the offer `FUN_005a88c0`, `FUN_005b4340(actor,
+ * 10)`, the press `FUN_00546210` nor the mount `FUN_005463c0` asks it, D:L412130-412166, D:L469307-469560).
  */
-export const MOUNT_DURING_PLACEMENT_READING = "taken: the grant's checks ask no placement (D:L412130-412166, D:L469307-469560)";
+export const MOUNT_DURING_PLACEMENT_READING = 'refused' as 'taken' | 'refused';
 /**
  * LATER 205: the Detonator across a mount. Its fire is instant (`FUN_005be9a0` 0xc1 -> `FUN_005c0130`,
  * D:L475477-475478, D:L476010-476035) and a mounted body takes up no item (`FUN_005a8cb0` D:L463174), so the room judges
@@ -1214,7 +1370,8 @@ export const MOUNT_ONLINE_C4_WINDOW_READING = "none: no equipment from a mounted
  * A page that leaves says `bye` first and is never parked; one whose `bye` never gets out (the browser kills the page
  * before its pagehide's send) stands parked up to the window, 20 s, then leaves as today. A page put in the back-forward
  * cache fires its pagehide (persisted) too, so it says `bye` and leaves at once, not parked; restored, it rejoins as
- * today (a reconnect's ghost in a classic round in play).
+ * today (a reconnect's ghost in a classic round in play; its resume is not built, R383). The server's rate close parks
+ * once a round and its send-backlog close always (LATER 1955).
  */
 export const RECONNECT_ALIVE_WINDOW_MS_ADAPTATION = 20_000;
 
@@ -1352,6 +1509,73 @@ export const TAKEOVER_ROW_READING = 'the row kept' as const;
  * takes its copy away silently (`GrenadeCore.removeRemote`; research 235 s10.3).
  */
 export const DEAD_OWNER_MINES_CLEAR_READING = { afterS: 5.0, items: [ITEM.CLAYMORE, ITEM.PMN] as readonly number[] } as const;
+
+/**
+ * LATER 1859 (AUDIT-1807 Finding 4; READ-1807-ROUND-RESTART; reading, pending review; pending capture
+ * L1807-MISSION-CLOCK-WORD): the mission's clock, `CMission +0xe0`. `CMission::Tick` r0004 `FUN_002abf30` D4:L159631 adds
+ * the frame's dt to it, a float32, once a game frame. MISSION_CLOCK_DT_READING: the port's room ticks at 60 Hz
+ * (`TICK_HZ`), the original's frame is `GAME_FRAME_DT`; the clock is fed the tick's real seconds through a
+ * `GameFrameAccumulator` and adds `GAME_FRAME_DT` once per game frame due (PF.R8's shape), so it sits on the original's
+ * float grid per add. Unread: the dt word itself (`0x3d08ac13` or `0x3d08ac14`, AUDIT-1807 s4.6) and the scheduler's
+ * stepping (`FUN_0036b720`, its rate 0.98 at D4:L160649; READ-1807 s2.3).
+ */
+export const MISSION_CLOCK_DT_READING = { dt: GAME_FRAME_DT, per: 'game frame' } as const;
+
+/**
+ * MISSION_CLOCK_PAUSE_READING (READ-1807 s2.3; reading, pending review): the clock's only adder is a task of the
+ * scheduler that only `CCoreState::Tick` runs (D4:L55604); under `CMPExitState` (pushed at D4:L159237 / D4:L159662-159668,
+ * the round-end screen) it does not move, and it is not zeroed at the round change (`CMission::OnMissionStart` resets
+ * +0xe4, D4:L157972, never +0xe0). The port's round-end screen is the room's `over` phase (`roundOver` told at its
+ * start); in every other phase -- the waiting room, play, and the holds after a decision or the clock's end, which the
+ * original's 3.0 s wait `FUN_002ab5d0` D4:L159197-159200 runs on this clock -- it adds.
+ */
+export const MISSION_CLOCK_PAUSE_READING = 'over' as const;
+
+/**
+ * MISSION_CLOCK_ROUNDING_READING: each add rounded to single precision as the EE rounds -- toward zero (the repository's
+ * `EE_FPU_ROUNDING_READING`, `@s2u/ui` `text/f32.ts`; like-sign addition, which the guard-bit cut of LATER 1806 does not
+ * change). Round-to-nearest (`Math.fround`) would put the clock above the truncated one past 512 s and shows no late frame.
+ */
+export const MISSION_CLOCK_ROUNDING_READING = 'toward zero, each add' as const;
+
+const MISSION_F32 = new Float32Array(1);
+const MISSION_BITS = new Uint32Array(MISSION_F32.buffer);
+/** `x` to single precision toward zero (MISSION_CLOCK_ROUNDING_READING; the same rule as `@s2u/ui`'s `f32`). */
+function missionF32(x: number): number {
+  const r = Math.fround(x);
+  if (!Number.isFinite(x) || r === x || Math.abs(r) <= Math.abs(x)) return r;
+  MISSION_F32[0] = r;
+  MISSION_BITS[0] = MISSION_BITS[0]! - 1;
+  return MISSION_F32[0]!;
+}
+/** A float32 add, rounded toward zero. */
+export const missionAdd = (a: number, b: number): number => missionF32(a + b);
+
+/**
+ * The mission's clock (+0xe0): a float32 summed a game frame at a time (`FUN_002abf30` D4:L159631), from 0 at the map's
+ * load (`CMission::Open` D4:L160647: the room's creation) and never zeroed between rounds. `start` is for a test alone.
+ */
+export class MissionClock {
+  /** The clock, seconds, on the float32 grid. */
+  value: number;
+  /** Game frames added since the start. */
+  frames = 0;
+  private frameDue = new GameFrameAccumulator();
+
+  constructor(start = 0) { this.value = missionF32(start); }
+
+  /** A map / match load: `CMission::Open` zeroes +0xe0 (r0004 `FUN_002addd0` D4:L160647; the controller's R85 (2)). */
+  reset(): void { this.value = 0; this.frames = 0; this.frameDue = new GameFrameAccumulator(); }
+
+  /** One game frame: +0xe0 += dt (D4:L159631). */
+  step(): void { this.value = missionAdd(this.value, MISSION_CLOCK_DT_READING.dt); this.frames++; }
+
+  /** `realS` real seconds of the room's tick: one `step` per game frame due (MISSION_CLOCK_DT_READING). */
+  advance(realS: number): void { for (let n = this.frameDue.advance(realS); n > 0; n--) this.step(); }
+
+  /** The clock less a stamp taken on it, single precision (`FUN_0054cbb0` D4:L453342-453356). */
+  since(stamp: number): number { return missionF32(this.value - stamp); }
+}
 
 /**
  * CHARGE_NODE_DEACTIVATION_READING (R4P-224, R4-EXP-PLACED; lead L131; research 235 s10; reading, pending review): the
@@ -1528,6 +1752,34 @@ export const REFUSED_ROUND_BLOOM_TICKS = 1;
  * page also held its trigger for the room's command count -- a gate the original does not have, left out.
  */
 export const REFUSED_ROUND_CONE_ADAPTATION = 'a round refused one tick short of the cycle, or at the muzzle, blooms the cone once (a pull: once a ray), and is told stale' as const;
+
+/**
+ * [adaptation] LATER 1652 W8 (1), THE REFUSAL CASCADE (v0.4.34; reading, pending review; the network's, with no
+ * original: the game has no server and refuses no round, research 91 -- the cone itself is the room's anti-cheat
+ * adaptation, and this keeps it refusing no honest input, as the parity rule asks). A round the room refuses at the cone
+ * (`fire: cone: *`, `ShotCone.check`: 'cone', 'eye', 'at', 'bind', 'stale') that passed the rate check and every check
+ * before the cone -- not a 'rate', 'dir', 'swapping', 'nofire', 'binoculars' or other early refusal, whose round blooms
+ * nothing here (the page's kit fires no round mid-swap, under a `NoFire` clip or in the binoculars: `../../viewer/src/
+ * fireCore` `tryFire`'s `ready` and `fireRefused`) -- blooms the room's cone as a taken round does (`ShotCone.round(seq,
+ * depth)`, the same arguments as `fireAt`'s taken round, its depth through `ShotCone.aimPoint`'s clamp), and so does a
+ * round refused at the muzzle (`muzzle *`) whose claim is outside the cone too (the review's F3: the page fired and
+ * bloomed it); it ends the throw's request as a taken round does (F4). The console blooms every round that
+ * leaves: each adds `Dilate x (1 + s)` (`FUN_005c3360` from `FUN_005c5340` D:L479542, r0004 Fire 0x5cc9d0 with its
+ * Recoil call at 0x5cdbc0; research 84 s3, "Each round"; reading), and the page -- the console -- keeps the refused
+ * round spent and bloomed (LATER 876's S6: `roundRefused` gives nothing back). Without the room's bloom the page's cone
+ * is a step ahead of the room's after one refusal and the rest of the burst is refused `cone` (LATER 1652: 79-100% of
+ * the rounds after a cone refusal in 16 live replays, against 1-3% after a take). The bound against junk (the "outside,
+ * do not bloom" of `REFUSED_ROUND_CONE_ADAPTATION`'s review, LATER 326): the round stands as the cadence's last round
+ * (`Player.lastFire`), so a spray of cone-refused claims blooms at most once a `cycle - 1` commands, an honest burst's
+ * own bound. A shotgun pull's first ray opens a cone-refused pull (`Player.volley`, `cone`) whose next ray is judged as
+ * the pull's first, against the cadence's last round before the pull (the review's F1: the first later ray the cone
+ * passes is taken -- the shell spent, the schedule and the lock laid -- and the rays before it carried into its pull;
+ * was, before the review, every later ray rode the refused pull and was dropped, the whole shell lost to one ray), at
+ * most its pellets (`v.rays < pellets`), and a cone-refused later ray of a taken pull is counted in its rays (`v.rays`),
+ * so forged rays at the shell's command bloom no more than its pellets. Nothing is spent, fired or scheduled (the room's
+ * magazine as it was, S6), and the page is told `roundRefused` as before (no `stale`: its round stays spent).
+ */
+export const CONE_REFUSED_ROUND_BLOOM_ADAPTATION = "a round refused at the cone, past the rate and every check before the cone, blooms the room's cone once (a pull: once a ray) and stands as the cadence's last round" as const;
 
 /**
  * ROOM_RAISE_TRUST_ADAPTATION (P13, the online-parity sweep's AR-3 = WK-4; an adaptation -- the room's trust, no original:
@@ -1836,7 +2088,8 @@ export const THROW_AIM_FLOOR_MARGIN_ADAPTATION = Object.freeze({
 });
 /** THROW_AIM_FLOOR_ADAPTATION: the lowest aim, in radians (never above 0), tried for a throw whose frames look at `pitch`. */
 export function throwAimFloor(pitchDegrees: number, posture: PlaySnapshot['stance']): number {
-  const cone = posture === 'prone' ? THROW_AIM_CONE_READING.prone : THROW_AIM_CONE_READING.stand;
+  // LATER 1791 (its review F1): the cone's effective down bound (`throwConeLimits`; prone 90, never held on pitch).
+  const cone = throwConeLimits(posture);
   const s = Math.sin((pitchDegrees * Math.PI) / 180) - THROW_AIM_FLOOR_MARGIN_ADAPTATION[posture];
   return Math.min(0, Math.max((-cone.down * Math.PI) / 180, Math.asin(Math.max(-1, s))));
 }
@@ -1918,7 +2171,34 @@ interface Flying {
    * `flyGrenades`; absent: none.
    */
   late?: { ticks: number; inStep: boolean; dateBack: boolean };
+  /**
+   * LATER 1965 (GRENADE-PAGE-FOLLOWS-ROOM): the game frames the room has flown it (`flyFrame`), the `projectile` event's
+   * `frame` -- what a page re-flies its copy from (`GRENADE_CORRECT_REFLY_ADAPTATION`, viewer `grenadeCore.ts`).
+   */
+  frames?: number;
+  /**
+   * LATER 2000 (`Room.throwSeen`): the tick the thrower's page drew the others at when the hand throw was
+   * let go, how far behind the room's present that page draws them, and the thrower's rewind cap, in ticks; absent, the
+   * flight meets the bodies at the room's present.
+   */
+  seen?: { at: number; lag: number; cap: number };
+  /** LATER 1965: the owner update last told the pages (`ownerUpdates`): each field's value and its room-clock tick. */
+  told?: { posTick: number; pos: V3; velTick: number; vel: V3 };
 }
+
+/**
+ * LATER 1965 (research 85 s6.2, research 193 s2.3 / s12 (a), research 206 s1 row 23; reading, pending review): the owner's
+ * send policy for its grenade ONLINE, the room being the owner (as MINES-ROOM moved the trip, research 235 s8). The
+ * thrower's console packs its live projectile every pass (`FUN_002c1420` D:L163600-163640; r0004 0x002c3070
+ * D4:L172355-172401) and the DME sends a field when its interval has run and its change test passes (`FUN_0061a488`
+ * D:L526642-526706). The fields register through the selectors `FUN_002bd060` / `FUN_002bd020` / `FUN_002bd0a0`
+ * (`FUN_002c1850` D:L163785-163790), which pick the online records when `ComeFromLan` is 0 (D:L161503-161556): position
+ * 0x440d30 (a vec3 distance past 5.0, at most every 50 ms), velocity 0x440d40 (past 0.1, at most every 50 ms), state
+ * 0x440d20 (on change, every pass); the LAN set 0x440dd0 / de0 / dc0 is 100 / 100 / 50 ms. Values from the static
+ * initialiser at 0x400400 (r0001), decoded by the 2026-12-02 review; r0004's online records 0x44d750 / 0x44d760 /
+ * 0x44d740 hold the same. Told here as `projectile` to every page, the thrower's included (`ownerUpdates`).
+ */
+export const GRENADE_SEND_POLICY_READING = { posDistance: 5, velDistance: 0.1, intervalMs: 50 } as const;
 
 /**
  * PF-22 (research 179 s8.2 (a), 219 s1; ruling PF.R40): a projectile whose owner has left the room before it hits
@@ -1979,7 +2259,7 @@ export function ffRefuses<B extends { readonly team: Team }>(attacker: B | null,
  * scoreboard row (`TAKEOVER_ROW_READING`).
  */
 interface KeptRecord {
-  team: Team; picks: Pick[]; next: Loadout | null; char: number; spawnedIn: number; at: number;
+  team: Team; picks: LoadoutPick[]; next: Loadout | null; char: number; spawnedIn: number; at: number;
   /** ARMORY-SAVE: the seat's own lobby choice (`Player.lobbyChoice`, the console's `IDFromBriefing`), kept with its type and picks. */
   lobbyChoice?: boolean;
   /** HX-5: `roundRescued` (this round's brought out) too, so the round's-end sum counts a taken-over seat's rescues. */
@@ -2014,6 +2294,14 @@ const resultCountersOf = (p: ResultCounters): ResultCounters => ({
   playedMs: p.playedMs, roundsWon: p.roundsWon, roundsLost: p.roundsLost, roundsDrawn: p.roundsDrawn, bombsPlanted: p.bombsPlanted,
   bombsDefused: p.bombsDefused, joinedInProgress: p.joinedInProgress, seatedAt: p.seatedAt,
 });
+
+/**
+ * FIX A (LATER 1619): a hand grenade -- class 'y', the ids 121-140 (`handGrenade`; the category OnWeaponHit r0004
+ * `FUN_005b2360` D4:L506112-506115 tests) -- the page's `GrenadeCore.bodyCast` rule, so the room and the page meet the same
+ * bodies. Not a launched bouncing round (the smoke rounds 0xac/0xad/0xb2/0xb6: their body contact unread, the hull as
+ * before -- FIX A's room review, F1), not a round that goes off on impact, not a placed charge.
+ */
+const handThrown = (r: { id: number }): boolean => handGrenade(r.id);
 
 /** A body a round met along a tick's segment (`bodyCast`): whose (the player object, never its id: an id is handed on after a leave), which part, where. */
 interface BodyHit { player: Player; part: number; point: V3 }
@@ -2171,6 +2459,12 @@ const RELEASE_HELD_BUTTONS = Button.Jump | Button.Stance | Button.LeanLeft | But
 class Player {
   sim: MoverSim;
   /**
+   * H345 review F3 (`KICK_PRESSER_CELL_READING`): the body's +0xe8, the last traversable AI cell located under it
+   * (`kickPresserCell`; `CZSealBody::UpdateAiMapLoc`, r0004 `FUN_005be100` D4:L512716-512763), updated once a tick after
+   * the tick's commands (`step`) -- the side the kick reads (`useDoor`). Null until one is accepted.
+   */
+  kickCell: ReturnType<typeof kickPresserCell> = null;
+  /**
    * HIT-POSE (research 217 s3.6): the page's animator on this player's own skeleton, stepped once a tick while it lives
    * (`Room.hitPose`), and what it was made for -- its hit body and its seat's `sim` (a new `sim` is a spawn: the page's
    * copy is rebuilt there too, `REMOTE_RESPAWN_REBUILD_READING`); null while dead, away or without motion. `hitAt`, the
@@ -2241,6 +2535,13 @@ class Player {
    * or dead by no kill. A dead shooter's round named within `tradeWindowTicks` commands of it is judged on its frame.
    */
   diedSeq = -1;
+  /**
+   * LATER 1650 (TRADE_LOOK_STEP_ADAPTATION, `Room.tradeLookStep`): the look a dead body's commands step from inside the
+   * trade window -- the last alive frame's at the first such command, then each gated look -- and each command's gated
+   * look by its `seq`, which `tradeFrame` judges a traded round on. Cleared at the kill and the spawn.
+   */
+  tradeRef: { yaw: number; pitch: number } | null = null;
+  tradeLook = new Map<number, { yaw: number; pitch: number }>();
   /**
    * NCW-2 B-trade, Codex's P1 on PR #698: the rounds in each weapon's magazine (`mags[w].rounds()`, the magazine in the
    * weapon only) when `kill` took the body, read before its classic drop empties the rings (`worldDrops.death` ->
@@ -2390,7 +2691,7 @@ class Player {
    */
   next: Loadout | null = null;
   /** The picks `next` was replayed from (the list a reconnect re-sends), empty for the type's own kit. */
-  picks: Pick[] = [];
+  picks: LoadoutPick[] = [];
   /** The `loadout` requests left in the budget (`LOADOUT_BURST`, one back each `LOADOUT_EVERY` ticks). */
   loadoutCredit = LOADOUT_BURST;
   /**
@@ -2478,6 +2779,12 @@ class Player {
    * D:L462522-462523; was: it replaced the timer).
    */
   reloadUntil: [number, number] = [-1, -1];
+  /**
+   * LATER 1801 (reading, pending review): the last command (`ran`) at which the lean's start was asked of `Walker.reloading`
+   * (`peekHeld`, `leanOn` null) -- a peek held now began on exactly that command, which no later ask overwrites while it
+   * holds. `Room.reload` ends a peek begun at or after the command a late-learnt reload names. -1: never asked.
+   */
+  peekAskedAt = -1;
   /** LATER 175 (the review's F1): per weapon, the command count its lock was armed at (`setLock`), the span's start. */
   lockStart: [number, number] = [-1, -1];
   /** LATER 249: per weapon, the arrival (`arrivals`) of the event whose decision armed the lock (`setLock`); -1 none or
@@ -2502,6 +2809,13 @@ class Player {
    */
   reloadLife: [ReloadLife | null, ReloadLife | null] = [null, null];
   /**
+   * L50 fold (the fable review's F1; PTW.R3 with `../../viewer/src/fire` `Fire.isReloading`): per weapon, whether
+   * IsReloading (`FUN_005a7ab0` D:L462512-462565) counts the lock's clip (`lockLife`: `../../viewer/src/reloadClip`
+   * `isReloadingClip` -- not the shotgun's moving reload or pump), for the lean's gate in `watchMoves`. True until a clip
+   * is picked (`setLock`).
+   */
+  reloadCounted: [boolean, boolean] = [true, true];
+  /**
    * B-18 (research 150 section 5, "B-18"; the KILL2 capture): per weapon, the command its `reloadLife` ended on in `run`
    * (`watchCut`: the clip's end or the stick's cut), -1 none: a stance request still waits for the commands of one game
    * frame from it (`STANCE_POP_FRAME_COMMANDS`; `watchMoves`' `stillClip`), as the page's `stillClipPopAt`.
@@ -2518,6 +2832,13 @@ class Player {
    */
   flinchFrom = -1;
   flinchUntil = -1;
+  /**
+   * LATER 1747 (cx-1747 F1; its re-reads' D1 / F1): the serial of the mover's action when the room last took a flinch past
+   * its gate (`Room.flinch`), -1 none -- the death pick's arm is off while THAT action is still the current one (the flinch
+   * replaced the play, `FUN_005a2690` D:L460018-460025; `deathStanceOf`'s `flinchedSince`). By identity, not a start rebuilt
+   * from seq and elapsed time: seq jumps over commands lost past `GAP_WAIT` while the mover advances once a run command.
+   */
+  flinchActionSerial = -1;
   /**
    * LATER 560 (its review F1): the command whose run heard a climb's start or a ladder's mount (`Room.watchMoves`); its
    * pop ends the flinch's window at that command, laid after the command (`Room.watchCut`). -1: none.
@@ -2603,6 +2924,11 @@ class Player {
      */
     gate?: string | null;
   } | null = null;
+  /**
+   * The CanStartAction fix (research 392 s3): `sim.placeRefusals` as of this player's last placed charge, so a claymore
+   * or PMN whose placing hold the mover refused since (r0004's action gate 0, `MoverSim`) is told 'action gate'.
+   */
+  placeRefusalsSeen = 0;
   /** The weapon in hand as last seen (a change is a swap: the cone takes the record). */
   weapon: 0 | 1 = 0;
   /** The accuracy cone, run from the commands (OWNER-3, `ShotCone`). */
@@ -2728,9 +3054,13 @@ class Player {
    * M4: the shotgun's pull in progress (its weapon, command count, rays so far, and the victims it has hit once). LATER 170
    * (3), LATER 510: `refused`, a pull whose first ray the room refused ('rate' early or near, or at the muzzle) -- its
    * later rays bloom and are refused the same, under its word `why` (`Room.refuseRound`; LATER 510's review F2).
+   * LATER 1652 W8 (the review's F1, CONE_REFUSED_ROUND_BLOOM_ADAPTATION): `cone`, a pull every ray of which so far was
+   * refused at the cone (or at the muzzle outside it) after passing the rate -- each bloomed, none spent. Its next ray is
+   * judged as the pull's first (`lastBefore`, the cadence's last round before the pull, for its rate), so the first ray
+   * the cone passes is taken, spends the shell and opens the pull its later rays ride, its rays carried (`rays`).
    */
   volley: {
-    w: 0 | 1; count: number; rays: number; hit: Set<number>; refused?: boolean; why?: string;
+    w: 0 | 1; count: number; rays: number; hit: Set<number>; refused?: boolean; why?: string; cone?: { lastBefore: number };
     /**
      * NCW-1 (B-count): the pull's rewind reads so far -- each ray's (`RewindRay`), its age (the first ray's), whether it
      * is past the kept history (`e`), and `counted` once its class is final and counted (`Room.settleRewind`): a ray
@@ -2779,8 +3109,10 @@ class Player {
   /**
    * A1 (LATER 239, 217, 218, 243; MOUNT_GRANT_CHECKS_ADAPTATION, MOUNT_WORD_BOUND_ADAPTATION): the turret reserved for this
    * seat at its ask's command `k` and not yet taken. `at` is the room tick of the grant (the bound's start), `m` the command
-   * the page named its take on (`mountTake`; null until it comes), and `word` whether the ask carried it. The body runs on
-   * foot until `run` takes it before command `m` (`takeMount`). Null otherwise.
+   * the page named its take on (`mountTake`; null until an accepted word), and `word` whether the ask carried it.
+   * The body runs on foot until `run` takes it before command `m` (`takeMount`); a word naming a command already run is
+   * refused and releases (`mountWord`, R165); with no take by the bound, the turret is released (LATER 1886, R143(a); a
+   * worded one too). Null otherwise.
    */
   reserved: { turret: number; k: number; at: number; m: number | null; word: boolean } | null = null;
   /**
@@ -2858,6 +3190,35 @@ type RoundState =
  * simulates or broadcasts reads it.
  */
 export const DAMAGE_REPORT_AT_WIN_REASONS: ReadonlySet<DecidedWire['reason']> = new Set(['elimination', 'rescue', 'hostageKills', 'bomb', 'timeout']);
+
+/**
+ * DAMAGE_REPORT_SHOTS_CAP (W11 task 1, v0.4.34; the owner, 2026-11-28 ~14:45Z; product track, part of
+ * `DAMAGE_REPORT_ADAPTATION`, a browser adaptation with no original): the most `shots` one damage report line carries --
+ * the latest hits kept, so the last (a kill's) is always listed; the line's `hits` and `health` still count every hit.
+ * A size bound on a line sent to one page, chosen for the panel's popover, not a game value. Nothing the room simulates
+ * reads it.
+ */
+export const DAMAGE_REPORT_SHOTS_CAP = 32;
+/**
+ * LATER 1915 (the owner's R239; part of `DAMAGE_REPORT_ADAPTATION`, a browser adaptation): one part a shot struck -- the
+ * part, its share of the shot's DMG points, and how many pellets, fragments or records of the shot landed there (absent: one).
+ */
+type DamageBox = { part: number; dmg: number; n?: number };
+/**
+ * W11 task 1: one shot behind a damage report line -- the part the room applied it to (null when it named none), its DMG
+ * points, the weapon `kill` would name. LATER 1915 (R239, R240): a trigger shot -- a round, a shotgun pull, an explosion
+ * (a launched round's impact and its own blast one) -- and `boxes` its parts one by one, grouped by part, kept only where
+ * they say more than `part` does (two parts or more, or a count): a shot that struck one part once is today's three keys.
+ */
+type DamageShot = { part: number | null; dmg: number; weapon: string; boxes?: DamageBox[] };
+/**
+ * WM-DATA task 3 / W11 task 1: one book entry -- the hits that took health, their DMG points summed, and the latest
+ * `DAMAGE_REPORT_SHOTS_CAP` of them one by one. LATER 1915: `hits` counts shots; `last` the private key of the entry's last
+ * shot (`Room.damageTook`), never sent (the reports build their lines field by field).
+ */
+type DamageTally = { hits: number; health: number; shots: DamageShot[]; last?: string };
+/** W11 task 1: the latest `DAMAGE_REPORT_SHOTS_CAP` of `shots`, in order. */
+const capShots = (shots: DamageShot[]): DamageShot[] => (shots.length > DAMAGE_REPORT_SHOTS_CAP ? shots.slice(-DAMAGE_REPORT_SHOTS_CAP) : shots);
 
 /**
  * Research 303 (a network adaptation, no original: the console's request is a local call): the least time between two
@@ -2991,8 +3352,8 @@ export function bodyVariants(): BodyVariants {
  */
 export function recipientBodies(
   list: readonly BodyState[], recipient: number, mask: (recipientId: number, bodyId: number) => number, variants: BodyVariants,
-  // Not `Pick<RoomFog, 'placeless'>`: this file imports the loadout's `Pick` (@s2u/scene), which hides TypeScript's own.
-  fog: { placeless: RoomFog['placeless'] } | null,
+  // TypeScript's own `Pick`: the loadout's is imported as `LoadoutPick` (@s2u/scene), so it no longer hides the built-in (TS2315).
+  fog: Pick<RoomFog, 'placeless'> | null,
 ): BodyState[] {
   const out: BodyState[] = [];
   for (let i = 0; i < list.length; i++) {
@@ -3017,6 +3378,19 @@ export function recipientBodies(
 
 /** PV-2: a command's sway as the seat holds it -- the wire's i8 step (`qSway`, `VIEW_SWAY_STEP_ADAPTATION`), clamped to its range; a non-number 0. */
 const heldSway = (v: unknown): number => (typeof v === 'number' ? dqSway(qSway(v)) : 0);
+
+/**
+ * ESCORTEE_HEALTH_WIRE_READING (HOSTAGE-VIP-HEALTH-BAR, LATER 1622; research 321 s7.11; reading, pending review): how
+ * every page holds a hostage's or an ESCORT VIP's health for the reticle's bar. The original draws the special actor's
+ * bar from its own `+0x1044` for any observer (`FUN_00215c10` D:L70137-70158, D:L70213-70219; shown on a hostage and on
+ * the VIP, wounded or not: the capture HOSTAGE-BAR-r0004, 2880d3de, proven); how an original console that does not own
+ * the escortee comes by that health was not read. The room carries it as a seat's: the six part bytes
+ * (`partHealthBytes`, `FUN_002bd640`), each on its own clock (`PART_HEALTH_INTERVAL_TICKS_READING`), in the `health`
+ * event under the escortee's body id, to every connection; the page reads them over the escortee's maxima
+ * (`viewer/src/net/damage.ts` `HOSTAGE_PART_MAX`). Settled by a two-console capture of a wounded hostage's bar on the
+ * console that does not host it (its fill and when it moves).
+ */
+export const ESCORTEE_HEALTH_WIRE_READING = "the seat's six part bytes on their clock, to every page" as const;
 
 export class Room {
   /**
@@ -3176,6 +3550,11 @@ export class Room {
    * as a joining console takes the whole object (research 193 section 2.4).
    */
   private readonly healthSent = new Map<number, Map<number, readonly number[]>>();
+  /**
+   * HOSTAGE-VIP-HEALTH-BAR (LATER 1622; `ESCORTEE_HEALTH_WIRE_READING`): each escortee's published part bytes and each
+   * byte's tick, by its body id (from `HOSTAGE_ID_BASE`), as a seat's `partBytes` / `partTold` (`tellHealth`).
+   */
+  private readonly escorteeParts = new Map<number, { bytes: number[] | null; told: number[] }>();
   private readonly players = new Map<number, Player>();
   private readonly opts: RoomOptions;
   round = 1;
@@ -3338,6 +3717,14 @@ export class Room {
    */
   readonly extraction: ExtractionAuthority | null;
   /**
+   * DGR A1 (MISSION OT.R137, `DESERT_GLORY_RESPAWN_ADAPTATION`): the game type this room plays -- the map's read type
+   * (`SimMap.gameType`), but SUPPRESSION's (5) in a respawn room on the owner's respawn map (`playedGameType`: Desert
+   * Glory, MP6). What the room keys on the game type reads it: the extraction authority (none), the welcome's `gameType`
+   * (the page's PROTECT and its caption), the tactical gate, the objective scoring, the round's report and the
+   * `mp_game_type` valve. Set in the constructor before any of them.
+   */
+  readonly playedType: SimMap['gameType'];
+  /**
    * HX-1: the round's total in seconds from its start (`opts.roundSeconds` at `startRound`), less a minute for each
    * observed rise of `mp_penalty` (`PENALTY_MINUTE_READING`): the clock's end is its start plus this.
    */
@@ -3426,8 +3813,12 @@ export class Room {
     this.bomb?.on('detonated', () => { this.scoreObjective(this.bombPlanter, { kind: 'detonate' }); this.bombPlanter = null; });
     // XR-08 (research 213 s5): the detonation reaches the bases (`bombBlast`); BOMB-DAMAGE (research 332): the players too.
     this.bomb?.on('detonated', (e) => this.bombBlast(e.pos));
+    // DGR A1 (OT.R137): the type the room plays, off the rules it is asked -- before the extraction authority reads it. A
+    // variant room passes no stem (OT.R139: Desert Glory (Night) stays parked), so it keeps the map's type.
+    this.playedType = playedGameType(opts.rules ?? DEFAULT_OPTIONS.rules, map.gameType, opts.variant ? undefined : map.stem);
     // HX-1 (research 237 s2): the hostages, stepped while the level runs; the watch sees every seated living body.
-    this.extraction = ExtractionAuthority.of(map, {
+    // DGR A1 (OT.R137): none in the owner's respawn room -- the authority is built on the played type, not the map's.
+    this.extraction = ExtractionAuthority.of(this.playedType === map.gameType ? map : { ...map, gameType: this.playedType }, {
       clips: this.clips,
       tick: () => this.tick,
       live: () => this.state.phase === 'play' || this.state.phase === 'decided' || this.state.phase === 'expired',
@@ -3437,7 +3828,15 @@ export class Room {
       bodies: () => [...this.players.values()].map((p) => {
         const w = p.sim.walker.state;
         const posture = p.sim.walker.stance;
-        return { id: p.id, feet: [w.x, w.y, w.z] as V3, alive: p.alive, team: p.team === 'seal' ? SEAL_TEAM_MASK : TERRORIST_TEAM_MASK,
+        // FISHHOOK-TRAIL (research 404 s38; reading, pending review): a HUMAN seat's (not a CPU's, `Conn.cpu`; the
+        // controller slot +0x2c) jump fields from its walker's action (`MoverAction`, the serial stamped by `start`):
+        // `launch` the running jump's launch serial (the forced add, r0001 FUN_0057e1b0 D:L440838), `jumpBlend` blends
+        // 8-11 (launch, fall incl. the walk-off, land, landHard; FUN_005be100 D4:L512769-512777); the standing `jump`
+        // excluded. Every human seat, by the controller's ruling (2026-11-26T11:20Z: the leader is the host-local human).
+        const a = this.conns.get(p.id)?.cpu === true ? undefined : p.sim.walker.action;
+        const jump = a === undefined ? {} : { launch: a?.name === 'launch' ? a.serial : 0,
+          jumpBlend: a?.name === 'launch' || a?.name === 'fall' || a?.name === 'land' || a?.name === 'landHard' };
+        return { ...jump, id: p.id, feet: [w.x, w.y, w.z] as V3, alive: p.alive, team: p.team === 'seal' ? SEAL_TEAM_MASK : TERRORIST_TEAM_MASK,
           // WM-HOSTAGE task 1 (research 435): the follow heading's run test reads the body's pre-wall velocity (+0x38 = +0x64,
           // D:L413963-413965), not the post-wall one; airborne it falls back to w.vx/w.vz (FOLLOW_LEADER_VELOCITY_AIR_READING).
           // The same velocity feeds the follower's leaderSpeed (arrival < 10, followThrottle, fallback goal; D:L508611-508613,
@@ -3448,12 +3847,32 @@ export class Room {
           placement: p.sim.walker.placement };                  // LATER 960: each placing zeroes the body's trail
       }),
       send: (ev) => this.broadcast(ev),
+      // HOSTAGE-SOLID (research 426 s8): the living seats' bodies a hostage's walker is slid against, as `seatBodies` gives them.
+      pushBodies: () => [...this.players.values()].filter((q) => q.alive).map((q) => {
+        const w = q.sim.walker;
+        return { id: q.id, x: w.state.x, y: w.state.y, z: w.state.z, stance: w.stance, ai: q.sim.ai };
+      }),
       // HX-4a (research 239 s9.1): the orders' seats, pick and tally.
       seat: (id) => {
         const p = this.players.get(id);
         if (!p) return undefined;
         const w = p.sim.walker.state;
         return { id, alive: p.alive, spectator: this.lobby.member(id)?.role === 'spectator', team: p.team, feet: [w.x, w.y, w.z] as V3 };
+      },
+      // LATER 1792 (`ORDER_RANGE_AT_COMMAND_ADAPTATION`): an order's issuer on his feet at the command the order names.
+      seatAt: (id, seq) => {
+        const p = this.players.get(id);
+        if (!p) return undefined;
+        const f = p.cone.frame(seq), w = p.sim.walker.state;
+        return { id, alive: p.alive, spectator: this.lobby.member(id)?.role === 'spectator', team: p.team, feet: (f ? [...f.feet] : [w.x, w.y, w.z]) as V3 };
+      },
+      // LATER 1792's Codex F1 (`ORDER_RANGE_AT_COMMAND_ADAPTATION`): the hostage's feet where the order's pick meets her --
+      // her kept past at the pick's tick (`orderViewTick`, `hostagePast`); without a tick or a past, her present.
+      hostageFeetAt: (issuer, h, viewTick) => {
+        const p = this.players.get(issuer);
+        const at = p ? this.orderViewTick(p, viewTick) : null;
+        const past = at !== null ? this.hostagePast(h, at) : null;
+        return (past ? [...past.feet] : [...h.at]) as V3;
       },
       // HX-OBEY: the page's eye (the wire's, always given: `text()`'s shape check), trusted within a bound of the body's
       // camera locus and the walls (`orderPickTrusted`).
@@ -3502,13 +3921,24 @@ export class Room {
       gunYaw: place.facing, gunPitch: 0, mags: null, reloading: false, lockUntil: -1e9, lockFrom: -1e9, released: null, lands: true, mountCount: -1e9, reserved: false, word: false,
     }));
     this.opts = { ...DEFAULT_OPTIONS, ...opts };
+    // The optional read-only tap (`RoomOptions.tap`): made once, here, from the room's read-only view; absent, nothing.
+    this.tap = this.opts.tap?.({
+      connected: (seat) => this.conns.has(seat),
+      accounts: this.accounts,
+      players: this.players,
+      round: () => this.round,
+      inPlay: () => this.state.phase === 'play',
+      now: () => this.opts.now(),
+    });
     if (this.opts.hitboxTrace) this.hitboxTrace = new RoomHitboxTrace(this.opts.hitboxTrace);   // HITBOX-TRACE: only on the option
     this.opts.eqLimit = equipmentLimit(opts.eqLimit);
     // LATER 153: respawn is SUPPRESSION's alone -- `FUN_002a7560` (D:L149405-149431) sets the `Respawn` valve only with the
     // host option and game type 5 (research 91 §1, 192 §2.2) -- so a respawn room on another read type (DEMOLITION,
     // BREACH, ESCORT, EXTRACTION) plays classic, its bomb's clock (LATER 148, 152) a classic round's. Type 0 keeps the
     // room's choice (`RESPAWN_TYPE0_KEEPS_CHOICE_ADAPTATION`). Before anything reads the rules (the state, below).
-    this.opts.rules = playedRules(this.opts.rules, map.gameType);
+    // DGR A1 (OT.R137): the owner's respawn map keeps respawn (`DESERT_GLORY_RESPAWN_ADAPTATION`, by its stem; a variant
+    // room passes none), and then plays respawn's original clock and count below, as on SUPPRESSION.
+    this.opts.rules = playedRules(this.opts.rules, map.gameType, this.opts.variant ? undefined : map.stem);
     if (this.opts.rules === 'respawn') {
       this.opts.roundSeconds = opts.roundSeconds ?? RESPAWN_ROUND_SECONDS;
       this.opts.maxRounds = opts.maxRounds ?? RESPAWN_MAX_ROUNDS;
@@ -3655,6 +4085,7 @@ export class Room {
   private ruleBlastScaled(h: Health, out: NonNullable<ReturnType<typeof resolveBlast>>, scale: number, hp: readonly number[], armour: readonly number[], piercing: number): NonNullable<ReturnType<typeof resolveBlast>> {
     h.hp.splice(0, h.hp.length, ...hp);
     h.armour.splice(0, h.armour.length, ...armour);
+    delete h.atDeath;                                             // LATER 1707 F3: the unscaled pass's kill snapshot goes with its hits
     let died = false;
     const hits = out.hits.map((x) => ({ part: x.part, damage: x.damage * scale }));
     for (const x of hits) if (applyHit(h, x.part, x.damage, piercing)) died = true;
@@ -3862,9 +4293,11 @@ export class Room {
     this.accounts.set(id, as.account ?? null);                  // OT.R59: the bridge's seat account, null a guest's
     this.types.set(id, Room.helloTypes(ev.types));
     // NCW-10 (an instrument): the page's build and build time for the seat's round signals; malformed or absent, none
-    const build = clientBuildOf(ev.build), builtAt = clientBuiltAtOf(ev.builtAt);
-    if (build !== undefined || builtAt !== undefined) this.builds.set(id, { ...(build !== undefined ? { build } : {}), ...(builtAt !== undefined ? { builtAt } : {}) });
-    else this.builds.delete(id);
+    // LATER 2031 (an instrument): and its page kind, the same way
+    const build = clientBuildOf(ev.build), builtAt = clientBuiltAtOf(ev.builtAt), page = clientPageOf(ev.page);
+    if (build !== undefined || builtAt !== undefined || page !== undefined) {
+      this.builds.set(id, { ...(build !== undefined ? { build } : {}), ...(builtAt !== undefined ? { builtAt } : {}), ...(page !== undefined ? { page } : {}) });
+    } else this.builds.delete(id);
     if (ev.armory === true && !watch) this.armoryPages.add(id);
     if (ev.cranes === true) this.cranePages.add(id); else this.cranePages.delete(id);   // #337: watchers draw the hooks too
     const m = joined.member;
@@ -3893,6 +4326,7 @@ export class Room {
     const hold = this.state.phase === 'waiting' ? this.state.hold : undefined;
     if (seat && hold && session !== null && hold.loading.has(session)) hold.pending.add(id);
     this.toldCountdown(id, countdown);
+    const ghostPlace = seat !== null ? this.ghostPlace(seat) : undefined;   // GHOST-OWN-PLACE: a classic ghost's only
     const env = this.world.wireAll(this.roundSerial);
     this.envSent.set(id, { revision: env.revision, epoch: env.epoch });   // NET-WIRE: the welcome's environment, whole
     this.send(id, {
@@ -3900,10 +4334,12 @@ export class Room {
       type: 'welcome', id, version: PROTOCOL_VERSION, map: this.map.stem, tick: this.tick, role: m.role, team: m.role === 'player' ? m.team : null,
       queue: this.lobby.queuePosition(id), name: m.name, players,
       rules: this.opts.rules, round: this.round, rounds: this.opts.maxRounds, ghost: m.role === 'player' && this.seatsGhosts() && resumed === null,
+      ...(ghostPlace ? { ghostPlace } : {}),                    // GHOST-OWN-PLACE: the ghost's own place (its seat's start slot)
       ...(this.equipmentLimit() !== 0 ? { eqLimit: this.equipmentLimit() } : {}),
       ...(waiting ? { waiting: true } : {}), ...(seat ? { char: seat.nextChar } : resumed !== null ? { char: this.players.get(id)!.nextChar } : {}),
       ...(seat?.arming ? { armory: true } : {}), ...(resumed !== null ? { resumed: true as const } : {}),
       ...(countdown !== null ? { countdown } : {}), server: serverNameOf(this.opts.serverName),
+      ...(conn.seal ? { seal: conn.seal } : {}),                  // THE SNAPSHOT SEAL (a browser adaptation): the nonce
       ...(this.opts.variant ? { variant: this.opts.variant } : {}),   // DAY-7b (DAY.R6): the room's map variant
       // Protocol 10 (MAP-03): the world whole, the round epoch, the tick the round began (absent while none has: a
       // classic room waiting; a respawn room's first round began at its construction, tick 0), the map's game type.
@@ -3917,8 +4353,10 @@ export class Room {
       // round audio and bomb -- a plant or a defuse there takes the hold's own rule.
       ...(this.state.phase === 'decided' ? { decided: { winner: this.state.winner, reason: this.state.reason } } : {}),
       join: this.joinWire(),                                    // PF-28 (research 231 s4.3): the join envelope, laid once
-      ...(this.map.gameType !== undefined ? { gameType: this.map.gameType } : {}),
+      ...(this.playedType !== undefined ? { gameType: this.playedType } : {}),   // DGR A1 (OT.R137): the played type
       ...(this.bomb ? { objective: this.bomb.wire() } : {}),   // XR-05: the bomb as it stands, for the joiner
+      ...(this.extraction?.chopper() ? { chopper: this.extraction.chopper()! } : {}),   // item 4: the called chopper, for a late joiner
+      ...(this.extraction?.timerBar() ? { timerBar: this.extraction.timerBar()! } : {}),   // ESCORT-TIMER-BAR: the HUD's bar, for a late joiner
       ...(this.extraction ? { hostages: this.extraction.wire() } : {}),   // HX-1: the hostages as they stand (191 s6)
       // RESUME-MOUNTED (PB-2c's review F1): the occupied turrets, and a free one whose gun was left turned, with its yaw.
       ...(this.turrets.some(welcomeTurret) ? { turrets: this.turrets.filter(welcomeTurret).map(turretWire) } : {}),
@@ -4064,19 +4502,85 @@ export class Room {
    * page opens its panel through the hold; WM.R10 (nothing until the round is over) knowingly set aside for that
    * window only, the live round unchanged. Reads nothing back into the simulation.
    */
-  private readonly damageRound = new Map<number, Map<number, { hits: number; health: number }>>();
-  private readonly damageLifeTaken = new Map<number, Map<number, { hits: number; health: number }>>();
-  private readonly damageLifeDealt = new Map<number, Map<number, { hits: number; health: number }>>();
+  private readonly damageRound = new Map<number, Map<number, DamageTally>>();
+  private readonly damageLifeTaken = new Map<number, Map<number, DamageTally>>();
+  private readonly damageLifeDealt = new Map<number, Map<number, DamageTally>>();
   /** WM-DATA-WIN: the reasons whose decision sends the round's report (`DAMAGE_REPORT_AT_WIN_REASONS`). */
   private readonly damageAtWin: ReadonlySet<DecidedWire['reason']> = DAMAGE_REPORT_AT_WIN_REASONS;
   /** WM-DATA task 3b: the next departed id (`depart`): a leaver's rows move to it, below every seat's, so a joiner on his id starts clean. */
   private departedDamageId = -1;
-  private damageTook(attacker: number, victim: number, health: number): void {
-    const add = (book: Map<number, Map<number, { hits: number; health: number }>>, key: number, entry: number): void => {
-      let by = book.get(key);
-      if (!by) book.set(key, by = new Map());
-      const t = by.get(entry);
-      if (t) { t.hits++; t.health += health; } else by.set(entry, { hits: 1, health });
+  /**
+   * LATER 1915 (`DAMAGE_REPORT_ADAPTATION`): the count behind each trigger shot's private key (`damageTook`'s `shot.key`,
+   * `combat()`'s `data.shot`) -- `r<n>` a round or a shotgun ray (`fireAt`), `x<n>` an explosion (`blastPlayers`); a
+   * launched round's flight keys `f<n>`, one per flight object (LATER 1916, `flightShotKeys`), its impact and its own blast one shot (R240 (2)). Reads nothing back.
+   */
+  private damageShotSerial = 0;
+  /**
+   * LATER 1916 (`DAMAGE_REPORT_ADAPTATION`, display only): a launched round's flight key, one per flight OBJECT, `f<n>`
+   * from `damageShotSerial` -- not its `pid`, which `clearAir` restarts while `abandon` and `returnToLobby` keep the books
+   * (a new flight on an old pid would merge into the old shot). Its impact (`directHit`) and its own blast (`blast`) read
+   * the same key: one shot (R240 (2)). Reads nothing back into the game.
+   */
+  private readonly flightShotKeys = new WeakMap<Flying, string>();
+  private flightShotKey(f: Flying): string {
+    let key = this.flightShotKeys.get(f);
+    if (key === undefined) this.flightShotKeys.set(f, (key = `f${++this.damageShotSerial}`));
+    return key;
+  }
+  /**
+   * One booked application. W11 task 1: `shot` names its part and weapon (absent: a part of none and no weapon); each
+   * book's entry keeps it in its `shots`, the latest `DAMAGE_REPORT_SHOTS_CAP`. LATER 1915 (the owner's R239, R240): an
+   * entry counts trigger shots -- `shot.key` the same as the entry's last shot's adds this application to that shot (its
+   * DMG and its boxes; `hits` unchanged), else it is a new shot and a hit (no key: a shot of its own). One shot's
+   * applications on one victim run within one tick, nothing between them. `shot.struck` an application of many parts
+   * (a shell's pellets, a blast's fragments): its boxes grouped by part, each part's DMG its share of `health` in
+   * proportion to that part's own fall on the HUD bar (`damagePoints` of that part alone, every other held clear of a death).
+   */
+  private damageTook(
+    attacker: number, victim: number, health: number,
+    shot?: { part: number | null; weapon: string; key?: string | undefined; struck?: { parts: readonly number[]; before: readonly number[]; after: readonly number[] } },
+  ): void {
+    const weapon = shot?.weapon ?? '', key = shot?.key, struck = shot?.struck;
+    const counted = (part: number, dmg: number, n: number): DamageBox => (n > 1 ? { part, dmg, n } : { part, dmg });
+    let boxes: DamageBox[] = shot?.part == null ? [] : [{ part: shot.part, dmg: health }];
+    if (struck && struck.parts.length > 0) {
+      const fall = (part: number): number => {
+        const a = struck.before.map(() => 1), b = struck.before.map(() => 1);
+        a[part] = Math.max(0, struck.before[part] ?? 0) + 1;
+        b[part] = Math.max(0, struck.after[part] ?? 0) + 1;
+        return damagePoints(a, b);
+      };
+      const order: number[] = [], count = new Map<number, number>();
+      for (const p of struck.parts) { if (!count.has(p)) order.push(p); count.set(p, (count.get(p) ?? 0) + 1); }
+      const falls = order.map(fall), total = falls.reduce((n, f) => n + f, 0);
+      boxes = order.map((part, i) => counted(part, total > 0 ? (health * falls[i]!) / total : 0, count.get(part)!));
+    }
+    const shotOf = (dmg: number, list: DamageBox[], named: string, none: number | null): DamageShot => {
+      const part = list.length === 1 ? list[0]!.part : list.length === 0 ? none : null;
+      return list.length > 1 || list.some((b) => b.n !== undefined) ? { part, dmg, weapon: named, boxes: list } : { part, dmg, weapon: named };
+    };
+    const merge = (into: readonly DamageBox[], more: readonly DamageBox[]): DamageBox[] => {
+      const out = into.map((b) => ({ ...b }));
+      for (const m of more) {
+        const o = out.find((b) => b.part === m.part);
+        if (o) { o.dmg += m.dmg; o.n = (o.n ?? 1) + (m.n ?? 1); } else out.push({ ...m });
+      }
+      return out;
+    };
+    const one = shotOf(health, boxes, weapon, shot?.part ?? null);
+    const add = (book: Map<number, Map<number, DamageTally>>, row: number, entry: number): void => {
+      let by = book.get(row);
+      if (!by) book.set(row, by = new Map());
+      const t = by.get(entry), s = t?.shots[t.shots.length - 1];
+      if (t && s && key !== undefined && t.last === key) {
+        // the same shot again: a new copy of it (a report already sent keeps its own), its boxes and DMG grown
+        const had = s.boxes ?? (s.part === null ? [] : [{ part: s.part, dmg: s.dmg }]);
+        t.health += health;
+        t.shots = [...t.shots.slice(0, -1), shotOf(s.dmg + health, merge(had, boxes), s.weapon, s.part)];
+      } else if (t) {
+        t.hits++; t.health += health; t.shots = capShots([...t.shots, one]);
+        if (key === undefined) delete t.last; else t.last = key;
+      } else by.set(entry, { hits: 1, health, shots: [one], ...(key === undefined ? {} : { last: key }) });
     };
     add(this.damageRound, victim, attacker);
     if (this.opts.rules !== 'respawn') return;                  // WM-DATA task 3b: the life books, a respawn room's only
@@ -4086,12 +4590,13 @@ export class Room {
   private resetDamage(): void { this.damageRound.clear(); this.damageLifeTaken.clear(); this.damageLifeDealt.clear(); this.departedDamageId = -1; }
   /**
    * WM-DATA task 3b (review finding 1 of task 3): a seat taken over under a new id (`takeOver`) keeps its rows -- every
-   * book's row of `old` and every entry naming `old` move to `id`, summed into any already there.
+   * book's row of `old` and every entry naming `old` move to `id`, summed into any already there (W11 task 1: the moved
+   * shots first -- `old`'s hits landed before the takeover -- then those already under `id`, capped; W11 review nit 1).
    */
   private rekeyDamage(old: number, id: number): void {
-    const merge = (by: Map<number, { hits: number; health: number }>, key: number, t: { hits: number; health: number }): void => {
+    const merge = (by: Map<number, DamageTally>, key: number, t: DamageTally): void => {
       const u = by.get(key);
-      if (u) { u.hits += t.hits; u.health += t.health; } else by.set(key, t);
+      if (u) { u.hits += t.hits; u.health += t.health; u.shots = capShots([...t.shots, ...u.shots]); } else by.set(key, t);
     };
     for (const book of [this.damageRound, this.damageLifeTaken, this.damageLifeDealt]) {
       const own = book.get(old);
@@ -4108,17 +4613,17 @@ export class Room {
     }
   }
   /** WM-DATA task 3: a book's entries in a fixed order -- the most health first, then the lower id. */
-  private damageEntries(by: Map<number, { hits: number; health: number }> | undefined): [number, { hits: number; health: number }][] {
+  private damageEntries(by: Map<number, DamageTally> | undefined): [number, DamageTally][] {
     return [...(by ?? [])].sort(([a, x], [b, y]) => y.health - x.health || a - b);
   }
   /** WM-DATA task 3: each player's report -- the round's damage taken and dealt -- to his own page alone. */
   private reportRoundDamage(): void {
     for (const p of this.players.values()) {
       if (this.ghostOf(p)) continue;
-      const taken = this.damageEntries(this.damageRound.get(p.id)).map(([from, t]) => ({ from, hits: t.hits, health: t.health }));
-      const dealtBy = new Map<number, { hits: number; health: number }>();
+      const taken = this.damageEntries(this.damageRound.get(p.id)).map(([from, t]) => ({ from, hits: t.hits, health: t.health, shots: t.shots.map((s) => ({ ...s })) }));
+      const dealtBy = new Map<number, DamageTally>();
       for (const [victim, by] of this.damageRound) { const t = by.get(p.id); if (t) dealtBy.set(victim, t); }
-      const dealt = this.damageEntries(dealtBy).map(([to, t]) => ({ to, hits: t.hits, health: t.health }));
+      const dealt = this.damageEntries(dealtBy).map(([to, t]) => ({ to, hits: t.hits, health: t.health, shots: t.shots.map((s) => ({ ...s })) }));
       this.send(p.id, { type: 'damageReport', round: this.round, taken, dealt });
     }
   }
@@ -4131,8 +4636,8 @@ export class Room {
    * page alone (`send`), then his two life books cleared. Called by `kill` in a respawn room only, after the kill is final.
    */
   private reportLifeDamage(victim: Player): void {
-    const taken = this.damageEntries(this.damageLifeTaken.get(victim.id)).map(([from, t]) => ({ from, hits: t.hits, health: t.health }));
-    const dealt = this.damageEntries(this.damageLifeDealt.get(victim.id)).map(([to, t]) => ({ to, hits: t.hits, health: t.health }));
+    const taken = this.damageEntries(this.damageLifeTaken.get(victim.id)).map(([from, t]) => ({ from, hits: t.hits, health: t.health, shots: t.shots.map((s) => ({ ...s })) }));
+    const dealt = this.damageEntries(this.damageLifeDealt.get(victim.id)).map(([to, t]) => ({ to, hits: t.hits, health: t.health, shots: t.shots.map((s) => ({ ...s })) }));
     this.damageLifeTaken.delete(victim.id);
     this.damageLifeDealt.delete(victim.id);
     this.send(victim.id, { type: 'damageReport', round: this.round, life: true, taken, dealt });
@@ -4146,25 +4651,47 @@ export class Room {
    * cap). The health and armour after are the target's as the room holds them now; `damageApplied` the six parts'
    * health before less after.
    */
-  private combat(attacker: Player | null, target: Player | null, data: Partial<CombatReport> & { status: CombatReport['status']; request: string }): void {
+  private combat(
+    attacker: Player | null, target: Player | null,
+    // LATER 1915: `shot` the trigger shot's private key (`damageTook`), never a report field -- the report is built field by field below
+    data: Partial<CombatReport> & { status: CombatReport['status']; request: string; shot?: string },
+  ): void {
     // NET-RES.R11 (a): an applied hit or blast from an enemy that took health or armour is the target's last damage
     // (RECENT_HIT_DEATH_MS_ADAPTATION); the re-read's N1: its own damage (a fall), and a teammate's, record nothing.
+    // LATER 1707 F3 (b) (the controller's correction, from seat-dmg's case): a hit on a body already dead before it still
+    // writes its parts (the original's), but it is no damage dealt -- no last hurt, no observer, no board row (damagePoints
+    // would book the whole bar left in the living parts, and +1 hit, for every hit on the corpse).
     if (data.status === 'applied' && target && attacker && attacker !== target && attacker.team !== target.team && data.healthBefore && data.armourBefore
+      && !isDead({ hp: [...data.healthBefore], armour: [...data.armourBefore] })
       && (sum(data.healthBefore) > sum(target.health.hp) || sum(data.armourBefore) > sum(target.health.armour))) {
       target.lastHurt = { session: this.sessions.get(attacker.id) ?? null, at: this.opts.now(), weapon: data.weapon ?? null };
-      const taken = sum(data.healthBefore) - sum(target.health.hp);   // LCM-6a: the observer, health only (an adaptation)
-      if (taken > 0 && this.opts.onCombatApplied) try {
-        // WM-DATA task 4: the hit as the fourth argument -- the weapon named as `kill` names it (`weaponName(record.id,
-        // record.name)`, the record the hit was dealt with: the attacker's firearm, else the kit table's firearm, round
-        // or throwable, else the baked throwable of that id), the part, the tick
-        const id = data.weapon;
-        const record = id == null ? undefined : attacker.records.find((r) => r.id === id) ?? this.kits?.table.records.get(id)
-          ?? this.kits?.table.rounds.get(id)?.record ?? this.kits?.table.throwables?.get(id)?.record
-          ?? [...BAKED_THROWN.values()].find((b) => b.record.id === id)?.record;
-        const weapon = id == null ? '' : this.weaponName(id, record?.name ?? '');
-        this.opts.onCombatApplied(attacker.id, target.id, taken, { weapon, part: data.part ?? null, tick: this.tick });
-      } catch { /* the observer's own */ }
-      if (taken > 0) this.damageTook(attacker.id, target.id, damagePoints(data.healthBefore, target.health.hp));   // WM-DATA task 3: the damage report's ledger (DAMAGE_REPORT_ADAPTATION); intake item 2 (C): DMG points
+      // LATER 1707 F3 (the controller's ruling): hits after the death still write `hp`, so the observer is told only what
+      // landed while the victim lived -- measured to the parts the kill left (`Health.atDeath`), read once.
+      const after = target.health.atDeath ?? target.health.hp;
+      delete target.health.atDeath;
+      const taken = sum(data.healthBefore) - sum(after);   // LCM-6a: the observer, health only (an adaptation)
+      if (taken > 0) {
+        // WM-DATA task 4: the hit's weapon named as `kill` names it (`weaponName(record.id, record.name)`, the record the
+        // hit was dealt with: the attacker's firearm, else the kit table's firearm, round or throwable, else the baked
+        // throwable of that id) -- the observer's fourth argument, and (W11 task 1) the damage report's shot's weapon
+        let weapon = '';
+        try {
+          const id = data.weapon;
+          const record = id == null ? undefined : attacker.records.find((r) => r.id === id) ?? this.kits?.table.records.get(id)
+            ?? this.kits?.table.rounds.get(id)?.record ?? this.kits?.table.throwables?.get(id)?.record
+            ?? [...BAKED_THROWN.values()].find((b) => b.record.id === id)?.record;
+          weapon = id == null ? '' : this.weaponName(id, record?.name ?? '');
+        } catch { /* a lookup only: the hit goes unnamed */ }
+        if (this.opts.onCombatApplied) try {
+          this.opts.onCombatApplied(attacker.id, target.id, taken, { weapon, part: data.part ?? null, tick: this.tick });
+        } catch { /* the observer's own */ }
+        // WM-DATA task 3: the damage report's ledger (DAMAGE_REPORT_ADAPTATION); intake item 2 (C): DMG points; W11 task 1: the shot's part and weapon
+        // LATER 1915: the trigger shot's key, and a many-part application's parts (pellets, fragments) for its boxes
+        this.damageTook(attacker.id, target.id, damagePoints(data.healthBefore, target.health.hp), {
+          part: data.part ?? null, weapon, key: data.shot,
+          ...(data.hitLocations?.length ? { struck: { parts: data.hitLocations.map((h) => h.part), before: data.healthBefore, after: target.health.hp } } : {}),
+        });
+      }
     }
     if (!this.opts.combatReport) return;
     const friendly = data.reason === FRIENDLY_FIRE;
@@ -4204,10 +4731,15 @@ export class Room {
    * (`ShotCone.eyeLocus`), the body at that command (feet, floor normal's y, airborne, stance) -- to the recorder (a
    * replay-only `refusal`, never broadcast) and, the first `REFUSAL_LINES_PER_ROUND` of the seat's round, a log line
    * (`takeRefusals`); past them, counted. Reads only: no verdict, clock or cone changes.
+   * LATER 1652 W8 (2) (the same instrument; product track): and the claim's direction (`dir`, normalised as judged),
+   * muzzle point (`from`) and aim point (`at`, null when the round names none), and the room's own aim point for it
+   * (`roomAt`, `ShotCone.aimPoint` with the bodies and hull the check used; null with no `at`) -- optional fields, so a
+   * file written before them reads as before. LATER 1767 (the same instrument): the look judged on (`look`, the frame's)
+   * and, on a traded round, its own command's gated look (`tradeLook`, LATER 1650; null otherwise).
    */
   private readonly refusalLines: RefusalLine[] = [];
   private readonly refusalsOver = new Map<number, number>();
-  private noteRefusal(p: Player, ev: Extract<ClientEvent, { type: 'fire' }>, frame: AimFrame, why: string): void {
+  private noteRefusal(p: Player, ev: Extract<ClientEvent, { type: 'fire' }>, frame: AimFrame, why: string, claim: ShotClaim): void {
     // NCW-2 B-trade (the re-check's fold): a traded round's line and record under the tally's own key (`dropped`).
     if (p === this.trading && why.startsWith('fire: ')) why = `fire: trade: ${why.slice('fire: '.length)}`;
     const near = p.cone.eyeLocus(ev.seq, ev.eye);
@@ -4215,8 +4747,13 @@ export class Room {
       seat: p.id, seq: ev.seq, why, eye: [...ev.eye], aim: [...ev.aim],
       locus: near ? [...near.locus] : null, distance: near ? near.distance : null, lens: near?.lens ?? frame.lens,
       feet: [...frame.feet], groundNormalY: frame.groundNormalY ?? 1, airborne: frame.airborne, stance: frame.posture,
+      dir: [...claim.dir], from: [...claim.from], at: claim.at ? [...claim.at] : null,
+      roomAt: claim.at ? [...p.cone.aimPoint(claim.eye, claim.aim, claim.at)] : null,
+      look: { yaw: frame.yaw, pitch: frame.pitch },
+      tradeLook: p === this.trading ? (p.tradeLook.get(this.tradingSeq) ?? null) : null,
     };
     this.opts.recorder?.refusal?.(this.tick, r);
+    this.tap?.shotRefused(p.id, why);                              // the optional tap (`RoomOptions.tap`): every seat alike
     if (p.refusalsLogged < REFUSAL_LINES_PER_ROUND) { p.refusalsLogged++; this.refusalLines.push({ tick: this.tick, ...r }); }
     else this.refusalsOver.set(p.id, (this.refusalsOver.get(p.id) ?? 0) + 1);
   }
@@ -4256,6 +4793,25 @@ export class Room {
    * and the server's hook for the park's end (`whenUnparked`).
    */
   private readonly parked = new Map<number, { until: number; body: number | null; drop: number; end: ((how: 'resumed' | 'taken' | 'left') => void) | null }>();
+  /**
+   * LATER 1955 RECONNECT-SHORT-DROP (`./server` `RATE_CLOSE_PARKS_ONCE_A_ROUND_ADAPTATION`, a labelled adaptation): each
+   * seat's rate closes (4005) this round, by its session token -- a hand-back keeps it, as a takeover does -- zeroed at
+   * the round's start (`startRound`).
+   */
+  private readonly rateCloses = new Map<string, number>();
+
+  /**
+   * LATER 1955: the server's rate close of seat `id`, counted -- how many it has had this round, this one included (the
+   * server parks the first, `RATE_CLOSE_PARKS_ONCE_A_ROUND_ADAPTATION`). A seat with no session token is never parked
+   * (`parkable`): Infinity.
+   */
+  rateClosed(id: number): number {
+    const session = this.sessions.get(id);
+    if (session === undefined) return Infinity;
+    const n = (this.rateCloses.get(session) ?? 0) + 1;
+    this.rateCloses.set(session, n);
+    return n;
+  }
   /** OT.R59 (step 2): the parked id the last hello took, else null; its hook fired by the server once seated (`settleUnparked`). */
   lastUnparked: number | null = null;
   private unparkedEnd: { end: ((how: 'resumed' | 'taken' | 'left') => void) | null; how: 'resumed' | 'taken' } | null = null;
@@ -4472,6 +5028,7 @@ export class Room {
   private park(id: number): void {
     // The review's F4: a seat talking at the drop talks no more (as a takeover's and a resume's talk ends).
     this.voiceTell({ changed: this.voiceFloor.talkOff(id, this.opts.now()), moved: new Set() });
+    this.tap?.seatParked(id);                                    // the optional tap (`RoomOptions.tap`): every seat alike, nothing sent
     const heard = this.heard.get(id)!;
     const body = this.bodyHoldable(id) ? heard + RECONNECT_ALIVE_WINDOW_MS_ADAPTATION : null;
     this.conns.delete(id);
@@ -4630,6 +5187,7 @@ export class Room {
     if (session !== undefined && this.live.get(session) === id) this.live.delete(session);
     this.sessions.delete(id);
     this.accounts.delete(id);
+    this.tap?.seatDropped(id);                                   // the optional tap (`RoomOptions.tap`): every seat alike, nothing sent
     this.conns.delete(id);
     this.claimAt.delete(id); this.claimDue.delete(id);           // SEAT_CLAIM: its repeat floor and hold go with it (a takeover's hold moved first)
     this.botAppearances.delete(id);
@@ -4638,6 +5196,7 @@ export class Room {
     for (const sent of this.healthSent.values()) sent.delete(id);   // NU-3c: a seat gone is told to no one again
     this.clientIndex.delete(id);
     this.heard.delete(id);
+    this.voiceMutedTold.delete(id);                              // LATER 1971: its id may be the next seat's (`freeId`), who is told afresh
     this.pageStallsBySeat.delete(id);                            // lag read v4 s6 (an instrument)
     const asked = this.mounts.findIndex((m) => m.id === id);     // LATER 124: a waiting mount goes with the seat (its id may
     if (asked >= 0) this.mounts.splice(asked, 1);                // be the next seat's, `freeId`)
@@ -4696,7 +5255,7 @@ export class Room {
    * joiner. A record is taken once.
    */
   private seat(id: number, team: Team): Player {
-    const p = new Player(id, team, this.newSim(this.conns.get(id)?.cpu === true), this.opts.now());
+    const p = new Player(id, team, this.newSim(this.conns.get(id)?.cpu === true, team), this.opts.now());
     p.sim.walker.bodies = this.seatBodies(id);                   // LATER 711: slid against the other seats (research 426)
     this.watchMoves(p);                                          // PAR-28: its mover's climbs and ladders
     const session = this.sessions.get(id), record = session !== undefined ? this.kept.get(session) : undefined;
@@ -4738,6 +5297,11 @@ export class Room {
       if (held.body.awayAlive) p.returnFrom = held.body;
       else p.deadOnReturn = true;
     }
+    // LATER 1859 (the review's F2): an empty room has no mission open; the first seat's entry is its load (CMission::Open
+    // zeroes +0xe0, r0004 `FUN_002addd0` D4:L160647), so the room's empty time is never the clock's. A bot or a resumed-away
+    // body counts as a seat; a lone seat's side change (switchTeam / tradeTeams / swapSides reseat) zeroes it in the waiting
+    // room only, where the launch's startRound(true) zeroes it anyway.
+    if (this.players.size === 0) { this.missionClock.reset(); this.deathStamps.clear(); }
     this.players.set(id, p);
     return p;
   }
@@ -4806,7 +5370,12 @@ export class Room {
    * LATER 711 (research 426; reading, pending review): the other live seats' bodies a seat's walker is slid against
    * (`Walker.bodies`, `FUN_0054f7e0`'s contact slide) -- players and bots alike, each at its feet now, with its stance
  * word (`Walker.stance`, the original's `+0x174`) and whether its controller is an AI's (`MoverSim.ai`, for the 0.65 pair).
-   * Hostages are not offered (`PUSH_APART_HOSTAGE_PLACEHOLDER`). Nothing new goes on the wire.
+   * HOSTAGE-SOLID (research 426 s8; reading, pending review): the living hostages too, as AI bodies at their AI's stance
+   * (a hostage is a `CSealCtrlAi` on a `CZSealBody`, research 191 Q1; `FUN_0054f7e0`'s neighbours, D:L417475-417479) --
+   * not a dead or faded one. The one following this seat is offered too: HOSTAGE-SOLID-r0004 measured a leader and his
+   * own follower collide (`HOSTAGE_ESCORT_PAIR_SKIP_PLACEHOLDER` false; the `+0xeac` pair skip, D:L417479-417480, unread).
+   * They come from `ExtractionAuthority.seatPushBodies`, each still one carrying the shove the seat's slide hands it
+   * (`PUSH_APART_HOSTAGE_SHOVE_PLACEHOLDER`, round 3). Nothing new goes on the wire.
    */
   private seatBodies(id: number): () => readonly OtherBody[] {
     const out: OtherBody[] = [];
@@ -4818,15 +5387,19 @@ export class Room {
         const w = q.sim.walker;
         out.push({ x: w.state.x, y: w.state.y, z: w.state.z, stance: w.stance, ai: q.sim.ai });
       }
+      if (this.extraction) out.push(...this.extraction.seatPushBodies(id));   // HOSTAGE-SOLID: the living hostages, each shoved (round 3)
       return out;
     };
   }
 
-  private newSim(ai: boolean): MoverSim {
+  private newSim(ai: boolean, team: Team): MoverSim {
     const w = new Walker(this.map.grid);
     if (this.clips) w.actionRoots = this.clips.roots;
     const moves = new Traversal(this.map.grid, this.polys);
     if (this.clips) moves.setClips(this.clips.clips, this.clips.table);
+    // GUARD-ANIM-SET (LATER 1024): the seat's side's anim set -- a Terrorist's dive draws `guard_dive2prone`, the clip the
+    // wire carries and the drawn root the hit volume follows. A seat's side is fixed for its mover: SWITCH TEAMS seats anew.
+    moves.setAnimSet(animSetOf(team));
     const sim = new MoverSim(w, moves);
     sim.ai = ai;
     // RB-2: the page's own room's open gate where it asked (`roomLookGateMode`); every other room keeps the law. RB-47
@@ -4848,7 +5421,8 @@ export class Room {
     for (const c of all) {
       if (c.kind === 'joined') {
         const m = this.lobby.member(c.id)!;
-        if (c.role === 'player') this.broadcast({ type: 'joined', id: c.id, name: m.name, team: c.team!, ...this.botMark(c.id), ...(this.botCharacter(c.id) ? { character: this.botCharacter(c.id)! } : {}) }, except);
+        // JOIN-LEAVE-LINE (a browser adaptation, additive): a takeover's join carries the seat's old id (`Lobby.rekey`).
+        if (c.role === 'player') this.broadcast({ type: 'joined', id: c.id, name: m.name, team: c.team!, ...this.botMark(c.id), ...(this.botCharacter(c.id) ? { character: this.botCharacter(c.id)! } : {}), ...(c.from !== undefined ? { from: c.from } : {}) }, except);
       } else if (c.kind === 'left') {
         this.broadcast({ type: 'left', id: c.id });
         all.push(...this.heldSeatsOnEmptySides());               // SEAT_CLAIM: a side this leave emptied takes its held seats now
@@ -4873,12 +5447,14 @@ export class Room {
         // late joiner (research 91 section 12, `FUN_001f97b0` L57047-57097).
         const ghost = this.seatsGhosts();
         const seat = this.addPlayer(c.id, c.team);
+        const ghostPlace = ghost ? this.ghostPlace(seat) : undefined;   // GHOST-OWN-PLACE: the ghost's own place
         const keptKit = this.lastSeatKeptPicks;                    // KIT-HELD: told after `promoted`
         // S2 round 3: the type the seat took (`char`), so the page holds the room's, not the one it last sent.
         const countdown = this.countdownWith(null);
         this.toldCountdown(c.id, countdown);
         this.send(c.id, {
           type: 'promoted', team: c.team, ghost, char: seat.nextChar, ...(this.waitingWith(null) ? { waiting: true } : {}), ...(seat.arming ? { armory: true } : {}),
+          ...(ghostPlace ? { ghostPlace } : {}),
           ...(countdown !== null ? { countdown } : {}),
           ...(c.claim ? { claim: true as const } : {}),           // SEAT_CLAIM_ADAPTATION: a watcher's claim's seat, said by the room
         });
@@ -5186,7 +5762,7 @@ export class Room {
         // taunts'); a tactical order the game type refuses (`FUN_0022fa90`: DEFUSE in types 1-2, PROTECT in 3-4) is dropped.
         const p = this.players.get(id), member = this.lobby.member(id);
         if (!p?.alive || p.arming || member?.role !== 'player') return;
-        if (ev.kind === 'tactical' && !tacticalAllowed(ev.command, this.map.gameType)) return;
+        if (ev.kind === 'tactical' && !tacticalAllowed(ev.command, this.playedType)) return;   // DGR A1: the played type
         const request = this.communicationRequests.accept(id, ev, this.opts.now());
         if (!request) return;
         const event: Extract<ServerEvent, { type: 'communication' }> = {
@@ -5325,8 +5901,9 @@ export class Room {
         if (isInt(ev.seq) && isInt(ev.turret)) this.turretRequest(id, ev.type, ev.seq, ev.turret, ev.type === 'mount' && ev.word === true);
         return;
       case 'mountTake':
-        // A1 (MOUNT_WORD_BOUND_ADAPTATION): the page's take word -- a whole command number and a whole turret id, or ignored.
-        if (isInt(ev.seq) && isInt(ev.turret)) this.mountWord(id, ev.seq, ev.turret);
+        // A1 (MOUNT_WORD_BOUND_ADAPTATION): the page's take word -- a whole command number and a whole turret id, or ignored;
+        // LATER 1886: `refused` read only as `true` (the page's own take refused at its take).
+        if (isInt(ev.seq) && isInt(ev.turret)) this.mountWord(id, ev.seq, ev.turret, ev.refused === true);
         return;
       case 'bombAction':                                          // MAP-10b: not from a turret; LATER 116: at its command
         if (ev.action === 'aim') {                                // PLANT-AIM: the page's pick, kept and judged each tick (`plantAimSees`)
@@ -5445,17 +6022,23 @@ export class Room {
     if (t && t.occupant === p.id) t.ammoDirty = true;
   }
 
+  /**
+   * `decide`'s stale refusal: the refusal told to the page alone, so its magazine and kit reconcile (`stale`), and
+   * tallied. Also the dev teleport's (`devTeleport`, LATER 1934) for an event waiting on a command it dropped.
+   */
+  private refuseStale(p: Player, ev: Timed['ev']): void {
+    // LOW-2 (research 223 s6): the refusal told to the page alone, so its magazine and kit reconcile (`stale`).
+    // An order, and an immediate ask (LATER 116), has nothing on the page to reconcile (no `stale` told): tallied only.
+    if (ev.type === 'fire' || ev.type === 'reload' || ev.type === 'throw') this.send(p.id, { type: 'stale', request: ev.type, seq: ev.seq });
+    if (ev.type === 'fire') p.roundTold = ev.seq;                // LATER 876: told (`stale`), no `roundRefused` for it after
+    if (ev.type === 'throwStart') p.throwStart = null;
+    this.turretFireOwed(p, ev);                                  // the re-read's N1: the page's `stale` refund misses a turret round
+    this.dropped(ev.type, 'stale', p, false, ev.type === 'fire' ? ev.seq : undefined);   // SHOT-LEDGER: a round's seq
+  }
+
   private decide(p: Player, ev: Timed['ev'], n = -1): void {
     // SVC-23b: judged as of the room's latest command, never one the page picks from the history (`FIRE_ARRIVAL_JITTER_TICKS`).
-    // LOW-2 (research 223 s6): the refusal told to the page alone, so its magazine and kit reconcile (`stale`).
-    if (p.sim.seq - ev.seq > FIRE_ARRIVAL_JITTER_TICKS) {
-      // An order, and an immediate ask (LATER 116), has nothing on the page to reconcile (no `stale` told): tallied only.
-      if (ev.type === 'fire' || ev.type === 'reload' || ev.type === 'throw') this.send(p.id, { type: 'stale', request: ev.type, seq: ev.seq });
-      if (ev.type === 'fire') p.roundTold = ev.seq;              // LATER 876: told (`stale`), no `roundRefused` for it after
-      if (ev.type === 'throwStart') p.throwStart = null;
-      this.turretFireOwed(p, ev);                                // the re-read's N1: the page's `stale` refund misses a turret round
-      return this.dropped(ev.type, 'stale', p, false, ev.type === 'fire' ? ev.seq : undefined);   // SHOT-LEDGER: a round's seq
-    }
+    if (p.sim.seq - ev.seq > FIRE_ARRIVAL_JITTER_TICKS) return this.refuseStale(p, ev);
     if (ev.type === 'hostageOrder') {
       // LATER 220's fifth head (research 369 §2): a hostage's orders (0x4000, 0x8000) are built by `FUN_00593d00`
       // (D:L452494, D:L452498) past the prompts' common gate (D:L452277): refused by why at the order's command.
@@ -5563,6 +6146,7 @@ export class Room {
     for (const p of this.players.values()) {
       const ran = p.ran;
       this.run(p, now);
+      const w = p.sim.walker.state; p.kickCell = p.alive ? kickPresserCell(this.map.ai, [w.x, w.y, w.z], p.kickCell) : p.kickCell;   // H345 F3: +0xe8
       p.signals.commands += p.ran - ran;                         // SVC-12d: the seat's commands run, and a step of
       if (p.ran - ran > 1) {                                     // more than one: a burst on the saved credit (CREDIT_MAX),
         p.signals.bursts++;                                      // SVC-23b: counted by its size (a stall-and-burst's flag)
@@ -5593,8 +6177,20 @@ export class Room {
     this.tellAmmo();                                             // MAP-10b: each occupant its rounds, once a tick
     this.clock();
     this.ruleHost?.endStep();                                    // FCW-31: the tick's rule events handled (RULES_ADAPTATION)
+    // LATER 1971: a muted seat's talk (a hold, or a press waiting) ended before the sweep -- no frame needed, so the sweep
+    // never grants it and a silent holder never keeps it to the cap -- told with the sweep's, he once a mute. Only a seat
+    // whose flag is on is asked (`wanting`, a hold included); without the option, no pass at all.
+    let mutedTalk: number[] | null = null;
+    if (this.opts.voiceMuted) {
+      for (const id of this.voice.keys()) {
+        if (!this.voiceFloor.wanting(id) || !this.opts.voiceMuted(id)) continue;
+        (mutedTalk ??= []).push(...this.voiceFloor.talkOff(id, now));
+        this.voiceMutedTell(id);
+      }
+    }
     // SVC-20b-relay: the floor's tick -- the 10 s cut, the hold-off, the 15 s expiry, the 1 s re-ask (`VoiceFloor.sweep`).
-    const swept = this.voiceFloor.sweep(now);
+    let swept = this.voiceFloor.sweep(now);
+    if (mutedTalk) swept = [...new Set([...mutedTalk, ...swept])].sort((a, b) => a - b);
     if (swept.length) this.voiceTell({ changed: swept, moved: new Set() });
     // A game's room kicks no one while it waits for its lobby's launch or holds round 1 for the load, and the idle clock
     // waits with it (the 2026-10-06 playtest: a host 4 min in the game lobby was kicked on round 1's first tick, 4001,
@@ -5895,6 +6491,21 @@ export class Room {
   }
 
   /**
+   * `run`'s charge for command `seq` taken off the queue with `behind` still queued after it (review 3 B1, review 4,
+   * HIGH-1, LATER 157: the comments at its call in `run`): the numbers lost before it, at most what the credit buys,
+   * told to the gate; it and they counted as run and charged to the credit (when `charged`) and to the window's time.
+   * Also the dev teleport's (`devTeleport`, LATER 1934) for each command it drops.
+   */
+  private charge(p: Player, seq: number, slot: number, charged: boolean, behind: number): void {
+    const lost = charged ? Math.max(0, Math.min(seq - p.sim.seq - 1, Math.floor(p.credit) - 1 - behind)) : 0;
+    if (lost > 0) p.sim.gate.skipped(lost, this.sinceSpawn(p));   // LATER 157: numbers lost past the wait, charged against the credit
+    if (charged) p.credit -= lost + 1;
+    p.slack -= lost + 1;
+    p.spent[slot]! -= lost + 1;
+    p.ran += lost + 1;
+  }
+
+  /**
    * A player's commands, in order, as far as its credit goes -- and past it, a backlog drained on the window's unspent
    * time (HIGH-1, `CATCHUP_PER_TICK_PLACEHOLDER`); a backlog with nothing left to run on dropped (`dropBacklog`).
    */
@@ -5926,12 +6537,8 @@ export class Room {
       // queued behind it (the backlog the wait built), so a steady client drains its backlog rather than keeping it.
       // HIGH-1: a catch-up command (past the credit) buys no lost numbers and is charged to the window's unspent time.
       // NET-WIRE (protocol 11): lost numbers buy the look no cover (NET-LOOK round 3's, then option (c)'s, now zero).
-      const lost = charged ? Math.max(0, Math.min(cmd.seq - p.sim.seq - 1, Math.floor(p.credit) - 1 - p.queue.length)) : 0;
-      if (lost > 0) p.sim.gate.skipped(lost, this.sinceSpawn(p));   // LATER 157: numbers lost past the wait, charged against the credit
-      if (charged) p.credit -= lost + 1; else extra++;
-      p.slack -= lost + 1;
-      p.spent[slot] -= lost + 1;
-      p.ran += lost + 1;
+      this.charge(p, cmd.seq, slot, charged, p.queue.length);
+      if (!charged) extra++;
       // SVC-23b: the line's best offset, for the stall's dating of the timed events (`eventClock`).
       if (this.serverClock - p.lagFloor.since >= LAG_FLOOR_WINDOW_TICKS / 2) p.lagFloor = { cur: Infinity, prev: p.lagFloor.cur, since: this.serverClock };
       p.lagFloor.cur = Math.min(p.lagFloor.cur, this.serverClock - p.ran);
@@ -5941,6 +6548,7 @@ export class Room {
       p.lastYaw = cmd.yaw; p.lastPitch = cmd.pitch;
       if (!p.alive) {
         p.sim.seq = cmd.seq;
+        this.tradeLookStep(p, cmd);                                // LATER 1650: the look alone, inside the trade window
         // The dead's controller (`FUN_00592560` L451642-451730) reads the respawn press alone: no stick, no look.
         if ((cmd.buttons & Button.Action) && this.respawnReady(p)) this.spawn(p, 'respawn');
         this.settle(p);
@@ -6018,6 +6626,12 @@ export class Room {
       // FALL-DEATH-LAND: the landing asks the fall's damage before its pick (`FUN_005af590` D:L466656-466664), as `fallDamage` will lay it.
       p.sim.walker.fallKills ??= (speed) => fallKills(p.health, speed) && !this.deathless(p);
       this.heldOn(p, c.seq);                                   // NU-6 F1: a raise's or a lower's item with its clip
+      // LATER 1632, the computed bound: a switch's re-pitch checked against the room's own computation of the original's,
+      // from the frame of the view being left (the cone's last), on the map's own grid (never absent in a match).
+      if (c.repitch === true) {
+        const v = c.view, toFirst = typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= 12;   // as the gate reads it
+        p.sim.repitchExpect = p.cone.expectRepitch(toFirst, this.map.grid, this.map.defaultMaterial ?? '');
+      }
       p.sim.apply(swapOff || jumpOff ? { ...c, buttons: c.buttons & ~((swapOff ? Button.Swap : 0) | (jumpOff ? Button.Jump : 0)) } : c);
       if (seated) { sw.state.x = seated[0]; sw.state.y = seated[1]; sw.state.z = seated[2]; sw.state.vx = 0; sw.state.vz = 0; }   // T81-4: the steer's place, the push-out undone
       if (travelled) { sw.state.x = travelled[0]; sw.state.y = travelled[1]; sw.state.z = travelled[2]; sw.state.vx = 0; sw.state.vz = 0; }   // LATER 109: the travel's place, walls off
@@ -6032,6 +6646,8 @@ export class Room {
       const looked = p.sim.looked;
       if (looked.clampedYaw) this.dropped('look', 'turn');
       if (looked.clampedPitch) this.dropped('look', 'pitch');
+      if (looked.repitchRefusal) this.dropped('look', `repitch ${looked.repitchRefusal}`);   // LATER 1632: the computed bound, the tick floor
+      if (looked.repitchFallback) this.dropped('look', 'repitch fallback', undefined, true);   // LATER 1632: no expectation -- never in a room (LATER 1755: a life's first command is the grace's)
       this.aim(p, { ...c, yaw: looked.yaw, pitch: looked.pitch, turn: looked.turn });   // the cone on the look the room let
       // LATER 144: the placing's start eye, from the frame `aim` just laid, never the level fallback.
       if (p.placeStart?.seq === c.seq && p.cone.frame(c.seq)) { p.placeStart.eye = this.orderOrigin(p, c.seq); p.placeStart.frames = p.cone.framesAround(c.seq); }   // LATER 139: its look too
@@ -6246,7 +6862,12 @@ export class Room {
     p.cone.tick(cmd, {
       // AS-34 (STANDING_JUMP_RISE_READING): the standing jump's seal_jump root rise, for the cone's bloom alone (`rise`; the
       // page's `airBloomFeed`); the frame's velocity stays the mover's. The running jump's carried vector is not fed: the
-      // room's sum is the larger.
+      // room's sum is the larger. A DELIBERATE SLACK (the main controller's ruling, 2026-11-29, on atlas-waves'
+      // WALKJUMP-AIRBODY read): the original zeroes the body term through every jump's flight (r0004 FUN_00552790
+      // D4:L455096-455109, action 8 / 9 or the dive on the stack), as the page does, so a 26 u/s walking jump blooms to
+      // ~10.4 there (RIFLE-RANGE-T's T1walk rows, 10.4119); the room keeps the body's velocity in, ~20.8 near the 26 cap
+      // (approximate: the room walker's air speed not traced). It errs lenient -- the room's bound can only be wider than
+      // the page's cone, so no honest round is refused -- and stands as the room's adaptation.
       feet: [s.x, s.y, s.z], velocity: [s.vx, s.vy, s.vz], rise: walker.carriedAir.rise, airborne: walker.airborne, posture: walker.posture,
       stance: walker.stance, stanceInUse: walker.stanceInUse, moveRoot: this.aimRootOf(p), peek: moves?.peek() ?? 0, weapon: w,   // JUMP-AIM-ROOT
       peeking: moves?.peeking() ?? 0,                            // LATER 1178 (ii): the held lean, the throw gate's
@@ -6300,7 +6921,10 @@ export class Room {
   private hitPose(p: Player): number {
     const body = p.alive && !p.away ? this.hitBodyOf(p) : null;
     if (!body?.motion) { p.poser = null; p.hitAt = 0; return 0; }
-    if (!p.poser || p.poser.body !== body || p.poser.sim !== p.sim) p.poser = { pose: new HitPoser(body.skeleton, body.motion, HISTORY + 1), body, sim: p.sim };
+    // GUARD-ANIM-SET (LATER 1024): posed on the seat's side's anim set, as the shooter's page draws the body (a Terrorist's
+    // walk, jog, crouch idle and dive on the Guard set), with the hands of either side (PRONE-THROW-HITBOX; a hostage's has none)
+    if (!p.poser || p.poser.body !== body || p.poser.sim !== p.sim) p.poser = { pose: new HitPoser(body.skeleton, body.motion, HISTORY + 1, animSetOf(p.team), true), body, sim: p.sim };
+    if (p.mounted !== null) p.poser.pose.clearFlinch();         // LATER 1883 fold 1: as the page clears its copy's on the turret's pose
     p.poser.pose.stepBody(1 / TICK_HZ, this.body(p), p.sim.walker.rootTilt.q);
     // HIT_POSE_MOUNT_READING 'idle': a mounted gunner is met on the idle set, as the page aims on it (the poser runs on)
     if (HIT_POSE_MOUNT_READING === 'idle' && p.mounted !== null) { p.hitAt = 0; return 0; }
@@ -6376,13 +7000,29 @@ export class Room {
     return best;
   }
 
+  /**
+   * GHOST-OWN-PLACE (reading, pending review; research 314 §4.3 item 3, `GHOST_OWN_PLACE_READING`): a classic ghost's own
+   * place, told with its `ghost` (the welcome's, the promotion's) -- the start slot its side gives its seat (`pick`'s
+   * classic branch, `+0xfc8`: no draw), where the next round's start spawns it. The original places the ghost's unseen
+   * actor at that slot (`FUN_002b7d60` D:L158619-158624 -> `FUN_002b8100` D:L158758-158763), its view on it until the
+   * first cycle. At the point the next round's living spawn seeds (`spawn`, L208: the record's cell y + 1, as
+   * `FUN_002b8100` lifts its point a unit), so both start from one height; the page picks its floor from there
+   * (`WalkMode.resume`), never seeding it (L208 covers a living spawn's first update, which a ghost never runs).
+   * The room still places no body for a ghost (`seatsGhosts`): only the page's own view stands there.
+   */
+  private ghostPlace(p: Player): GhostPlace | undefined {
+    if (!this.seatsGhosts()) return undefined;
+    const slot = this.pick(p, 'start');
+    return slot ? { at: [slot.position[0], (slot.cellY ?? slot.position[1]) + SPAWN_LIFT, slot.position[2]], yaw: wrapYaw(-slot.step * 45) } : undefined;
+  }
+
   /** A spawn at its slot (`pick`), or `place` given: the waiting room's rebuild in place (`rebuildWaiting`). */
   private spawn(p: Player, kind: 'start' | 'respawn', place?: { at: V3; yaw: number }): void {
     this.stopVictory(p.id);
     this.victoryOffers.delete(p.id);
     const slot = place ? null : this.pick(p, kind);
     const after = p.sim.seq;
-    const sim = this.newSim(p.sim.ai);
+    const sim = this.newSim(p.sim.ai, p.team);
     sim.seq = after;
     // L208: a spawn seeds at the record's CELL y + 1 (`SpawnSlot.cellY`), as r0004's TeleportTo; the slot's floor y only
     // where the file stores no cell (seat-kill's read, kill/keyjob-l208-mp8-mp64-read.md; reading, pending review).
@@ -6414,6 +7054,7 @@ export class Room {
     p.view = 0; p.swayX = 0; p.swayY = 0;                        // PV-2: a new body has no view until its page's command says
     p.deadAtLoad = false;
     p.diedSeq = -1;                                              // NCW-2 B-trade: a new life trades nothing of the last
+    p.tradeRef = null; p.tradeLook.clear();                      // LATER 1650: nor its looks
     p.tradeRounds = [0, 0];                                      // nor spends its last life's rounds (Codex's P1, PR #698)
     p.deathClip = null; p.deathCause = null;                     // PF-28: no corpse once alive
     p.spawnedIn = this.roundSerial;
@@ -6473,8 +7114,9 @@ export class Room {
     p.lockTimer = [-1, -1];
     p.lockKind = [null, null];
     p.reloadLife = [null, null];                                 // PF-18: no clip and no flinch on a new body
+    p.reloadCounted = [true, true];                              // L50 fold F1: no clip picked on a new body
     p.reloadLifePopAt = [-1, -1];                                // B-18: nor a life's end to wait a frame past
-    p.flinchFrom = -1; p.flinchUntil = -1; p.flinchAir = -1; p.flinchGatesReload = true; p.flinchCutFrom = -1;
+    p.flinchFrom = -1; p.flinchUntil = -1; p.flinchAir = -1; p.flinchGatesReload = true; p.flinchCutFrom = -1; p.flinchActionSerial = -1;
     p.flinchKeptFrom = -1; p.flinchKeptUntil = -1;                // N1: no cut flinch's span on a new body
     p.flinchUnder = null;                                         // LATER 363: nor a covered flinch
     p.volley = null;
@@ -6705,6 +7347,8 @@ export class Room {
   private readonly sessions = new Map<number, string>();
   /** OT.R59 (RECONNECT-GHOST): each connection's account (`hello`'s `as.account`, the bridge's seat account); null a guest's. */
   private readonly accounts = new Map<number, number | null>();
+  /** The optional read-only tap (`RoomOptions.tap`), made once in the constructor; undefined without one. */
+  private readonly tap: RoomTap | undefined;
   /**
    * Each connection's client index (`+0xfc8`, DME's "get client ID" `FUN_0030d5a0`; research 179 section 9.2, V1 #6):
    * room-wide, the lowest free from 0 at the join, kept for the seat's life -- a takeover hands it on, a leave frees
@@ -6731,8 +7375,8 @@ export class Room {
   private lastSeatKeptPicks = false;
   /** Protocol 9: each connection's hello types, one a side (`helloTypes`), read when the room seats it (`seat`). */
   private readonly types = new Map<number, { seal?: number; terrorist?: number }>();
-  /** NCW-10 (an instrument): each connection's page build and build time, its hello's (`clientBuildOf`, `clientBuiltAtOf`), for `roundReport`'s signals. */
-  private readonly builds = new Map<number, { build?: string; builtAt?: string }>();
+  /** NCW-10 (an instrument): each connection's page build and build time, its hello's (`clientBuildOf`, `clientBuiltAtOf`), for `roundReport`'s signals; LATER 2031: and its page kind (`clientPageOf`). */
+  private readonly builds = new Map<number, { build?: string; builtAt?: string; page?: PageKind }>();
   /**
    * LATER 85 / 266 (the review's F3): the connections the room was told are late (`hello`'s `as.late`, +0xcc), whatever
    * their role, until their `loaded` -- so a seat made later (a promotion) awaits its console's load too (`seat`).
@@ -7080,7 +7724,49 @@ export class Room {
     if (!(past >= 0 && past < tradeWindowTicks(p.pingExact))) return null;
     const f = p.cone.frame(p.diedSeq);
     if (!f || (f.turret ?? null) !== null) return null;
-    return { ...f, count: f.count + past };
+    // LATER 1650: the round's own command's gated look (`tradeLookStep`); its feet, eye, posture, weapon and cone the last
+    // alive frame's (TRADE_MUZZLE_LAST_ALIVE_PLACEHOLDER). The round at `diedSeq` itself is the alive frame's.
+    const look = p.tradeLook.get(seq);
+    return look ? { ...f, yaw: look.yaw, pitch: look.pitch, count: f.count + past } : { ...f, count: f.count + past };
+  }
+
+  /**
+   * LATER 1650 TRADED-ROUND-CONE -- TRADE_LOOK_STEP_ADAPTATION (the room's adaptation: the original has no server,
+   * research 91; reading, pending review). In the original the shooter's own console decides a hit and sends it
+   * (`FUN_005a1ff0` -> `FUN_002bbda0`, D:L459658); the receiving console applies it reading no alive bit of the
+   * attacker (`FUN_005a1b80` tests it for non-null only, D:L459519; research 193 s12.11). So a round fired as the shooter
+   * died is aimed by the look his console had then, stepped by its own look law: it does not know it died. Here, a dead
+   * body's command inside the trade window (the window `tradeFrame` takes rounds in, before `tradeExpiryTicks`) steps the
+   * LOOK ALONE through the seat's own `LookGate` -- its bank and slack carried across the death unchanged, as the
+   * shooter's console's law runs on (the main controller's ruling) -- from `tradeRef`, never the dead walker's facing (the
+   * corpse's wire stays as it lay); no mover, no stick, no hold: the dead's controller still reads only the respawn press
+   * (`FUN_00592560`). The cone is NOT loosened: a look past the law is clamped as a living one's is, and a round claimed
+   * from the unclamped look is refused at the cone (`fire: trade: cone`).
+   *
+   * TRADE_MUZZLE_LAST_ALIVE_PLACEHOLDER (named, not built): the feet, eye and muzzle stay the last alive frame's, so a
+   * trade while strafing can still meet `muzzle far` or the eye's bound; the shooter's console moved them too. Settles it:
+   * the movement stepped beside the look, with its own review.
+   *
+   * Named (the review's 6): a death inside the shooter's own run of a command (a fall: `kill` from `fallDamage`, after
+   * the command's look and before its `settle`; `diedSeq` is then the command BEFORE it, `ownRun.before`). That command's
+   * look was already gated by the living mover, and it lays no cone frame, so it records no trade look: a round named at
+   * it is judged on `diedSeq`'s frame and look (the old rule), and the steps after it start from `diedSeq`'s look while
+   * the gate's bank holds that command's spend. At most one command's look; not built.
+   */
+  private tradeLookStep(p: Player, cmd: Command): void {
+    if (p.diedSeq < 0 || p.mounted !== null) return;
+    if (p.diedAt < 0 || this.tick - p.diedAt > tradeExpiryTicks(p.pingExact)) return;
+    const past = cmd.seq - p.diedSeq;
+    if (!(past > 0 && past < tradeWindowTicks(p.pingExact))) return;
+    if (!p.tradeRef) {
+      const f = p.cone.frame(p.diedSeq);
+      if (!f) return;
+      p.tradeRef = { yaw: f.yaw, pitch: f.pitch };
+    }
+    const ctx = p.sim.lookContext?.(p.sim.weapon) ?? OPEN_LOOK_CONTEXT;
+    const looked = p.sim.gate.step(p.tradeRef, cmd, ctx, false, aimPitchLimitsOf(p.sim.walker));
+    p.tradeRef = { yaw: looked.yaw, pitch: looked.pitch };
+    p.tradeLook.set(cmd.seq, { yaw: looked.yaw, pitch: looked.pitch });
   }
 
   /**
@@ -7093,17 +7779,39 @@ export class Room {
    * round (`lastFire`); a shotgun's opens a refused volley its later rays ride; it ends the throw's request as an accepted
    * round's does (THROW-INTERRUPT F1); and the page, which predicted it, is told `stale` once (request 'fire': its journal
    * refunds it, `../../viewer/src/netPage` `case 'stale'` -- the network's bookkeeping, as a refused reload, LATER 194).
-   * Returns the refusal's word.
+   * Returns the refusal's word. `carry`: the rays of a cone-refused pull this ray was judged the first of (LATER 1652 W8,
+   * `Player.volley`'s `cone`), counted in the pull it opens.
    */
-  private refuseRound(p: Player, seq: number, w: 0 | 1, count: number, pellets: number, why: string, ride: Player['volley'], depth?: number | null): string {
+  private refuseRound(p: Player, seq: number, w: 0 | 1, count: number, pellets: number, why: string, ride: Player['volley'], depth?: number | null, carry = 0): string {
     p.cone.round(seq, depth);                                    // LATER 1141: bloomed at the round's own f, as the page did
     if (ride) { ride.rays++; return ride.why ?? why; }
     p.lastFire[w] = count;
-    p.volley = pellets > 1 ? { w, count, rays: 1, hit: new Set(), refused: true, why } : null;
+    p.volley = pellets > 1 ? { w, count, rays: 1 + carry, hit: new Set(), refused: true, why } : null;
     p.throwStart = null;
     this.send(p.id, { type: 'stale', request: 'fire', seq });
     p.roundTold = seq;                                           // LATER 876: told (`stale`), no `roundRefused` for it after
     return why;
+  }
+
+  /**
+   * CONE_REFUSED_ROUND_BLOOM_ADAPTATION (LATER 1652 W8): a round on foot refused at the cone -- or at the muzzle with its
+   * claim outside the cone (the review's F3) -- after it passed the rate and every check before the cone. Bloomed as a
+   * taken round (`ShotCone.round`, its depth); `ride`, a later ray of an opened pull (`ofVolley`), counted in its rays;
+   * else the round: the cadence's last round (`lastFire`), the throw's request ended (the review's F4), and a shotgun's
+   * opens a cone-refused pull (`Player.volley`'s `cone`, the cadence's last round before it kept as `lastBefore` --
+   * `opened`'s when this ray was itself judged the first of one -- and `carry` its rays so far) whose next ray is judged
+   * as its first (the review's F1). Nothing spent; refused as `refusedRound` refuses (S6).
+   */
+  private coneRefusedRound(p: Player, seq: number, w: 0 | 1, count: number, pellets: number, why: string, ride: Player['volley'], opened: { lastBefore: number } | null, carry: number, depth?: number | null): void {
+    p.cone.round(seq, depth);
+    if (ride) ride.rays++;
+    else {
+      const lastBefore = opened ? opened.lastBefore : p.lastFire[w];
+      p.lastFire[w] = count;
+      p.throwStart = null;
+      p.volley = pellets > 1 ? { w, count, rays: 1 + carry, hit: new Set(), refused: true, why, cone: { lastBefore } } : null;
+    }
+    this.refusedRound(p, seq, why);
   }
 
   /**
@@ -7129,7 +7837,13 @@ export class Room {
     // the rays after the first ride the volley the first opened -- no rate, no second shell.
     const pellets = pelletsOf(record);
     const v = p.volley;
-    const ofVolley = pellets > 1 && v !== null && v.w === w && v.count === frame.count && v.rays < pellets;
+    const pullRay = pellets > 1 && v !== null && v.w === w && v.count === frame.count && v.rays < pellets;
+    // LATER 1652 W8 (the review's F1): a later ray of a pull whose rays so far the cone refused is judged as the pull's
+    // first (`Player.volley`'s `cone`): the rate against the cadence's last round before the pull, its rays carried. Was
+    // (W8 before the review): it rode the refused pull and was dropped, so one ray outside the cone lost the whole shell.
+    const opened = pullRay && v!.cone !== undefined ? v!.cone : null;
+    const ofVolley = pullRay && opened === null;
+    const carry = opened ? v!.rays : 0;
     const rate = fastest * TICK_HZ;                              // LATER 326: the record's rate, in ticks
     const cycle = fireCycleTicks(record);                        // the gap gate's: the rate less a tick for the page's rounding
     const firedAt = this.eventClock(p);                          // SVC-23b: the round's time on the room's clock
@@ -7137,7 +7851,7 @@ export class Room {
     let near = false;                                            // REFUSED_ROUND_CONE_ADAPTATION: one tick inside the cycle
     let lockLate = false;                                        // LOCK_END_RELIEF_ADAPTATION: refused last, below
     if (!ofVolley && !aimed) {
-      const gap = frame.count - p.lastFire[w];
+      const gap = frame.count - (opened ? opened.lastBefore : p.lastFire[w]);
       // Further inside than one tick: refused, and not bloomed (LATER 105 (b), a spray). One tick inside waits for the
       // cone check below and blooms there (`near`).
       if (gap < cycle - REFUSED_ROUND_BLOOM_TICKS) return this.refusedRound(p, ev.seq, 'rate');
@@ -7224,24 +7938,38 @@ export class Room {
       // LATER 1141 (protocol 19): the round's aim point `at`, when it names one (`ShotCone.check`, `claimDepth`).
       const claim = { eye: ev.eye, aim: ev.aim, from, dir, ...(ev.at ? { at: ev.at } : {}) };
       depth = p.cone.depthOf(claim);
-      const verdict = p.cone.check(ev.seq, claim, ofVolley);
+      // A later ray of the page's pull (`pullRay`, a cone-refused pull's too) is drawn from the cone its earlier rays bloomed.
+      // LATER 1650: a traded round judged on its own command's gated look (`tradeLookStep`), the cone not loosened.
+      const tradeLook = this.trading === p ? p.tradeLook.get(this.tradingSeq) : undefined;
+      const verdict = p.cone.check(ev.seq, claim, pullRay, tradeLook);
+      // CONE_REFUSED_ROUND_BLOOM_ADAPTATION (LATER 1652 W8): past the rate and every check before the cone, a round the
+      // cone refuses blooms as a taken one (the console blooms every round fired, `FUN_005c3360` from `FUN_005c5340`
+      // D:L479542) and stands as the cadence's last round, ending the throw's request as a taken round does (the review's
+      // F4); a later ray of an opened pull counts in its rays -- so a spray blooms no faster than an honest burst. A pull's
+      // first ray opens a cone-refused pull whose next ray is judged as its first (the review's F1, `Player.volley`'s
+      // `cone`). Nothing spent: the page keeps its own round spent and bloomed (S6, `refusedRound`). `coneRefusedRound`.
       // REFUSED_ROUND_CONE_ADAPTATION (LATER 326): the console bloomed this round (`FUN_005c3360`). The room's muzzle
-      // check has no original. Inside the cone, bloom and keep the reason; outside, do not bloom. Not a volley's later
-      // ray: those skip the rate and are counted only when taken (`v.rays`), so a bloom there would be unbounded -- K
-      // forged rays at the shell's command took a Spas 12's burst from 1 to K + 1 for one shell (the takeover's review F1).
-      // LATER 510, as LATER 170's early path (`refuseRound`): a refused pull's later rays (at most its pellets) bloom.
+      // check has no original. Inside the cone, bloom and keep the reason. Outside it too (the review's F3): the page fired
+      // and bloomed it, so it blooms as a cone-refused round (`coneRefusedRound`), under the muzzle's word. Not a taken volley's
+      // later ray inside the cone: those skip the rate and are counted only when taken (`v.rays`), so a bloom there would be
+      // unbounded -- K forged rays at the shell's command took a Spas 12's burst from 1 to K + 1 for one shell (the
+      // takeover's review F1). LATER 510, as LATER 170's early path (`refuseRound`): a refused pull's later rays (at most
+      // its pellets) bloom.
       if (start) {
         if (verdict === null && (!ofVolley || v!.refused === true)) {
-          return this.dropped('fire', this.refuseRound(p, ev.seq, w, frame.count, pellets, `muzzle ${start}`, ofVolley ? v : null, depth), p, false, ev.seq);
+          return this.dropped('fire', this.refuseRound(p, ev.seq, w, frame.count, pellets, `muzzle ${start}`, ofVolley ? v : null, depth, carry), p, false, ev.seq);
         }
+        if (verdict !== null) return this.coneRefusedRound(p, ev.seq, w, frame.count, pellets, `muzzle ${start}`, ofVolley ? v : null, opened, carry, depth);
         return this.refusedRound(p, ev.seq, `muzzle ${start}`);
       }
       if (verdict !== null) {
-        this.noteRefusal(p, ev, frame, `fire: cone: ${verdict}`);   // SIMDROP-INSTR: recorded and logged, nothing judged
-        return this.refusedRound(p, ev.seq, `cone: ${verdict}`);
+        this.noteRefusal(p, ev, frame, `fire: cone: ${verdict}`, claim);   // SIMDROP-INSTR: recorded and logged, nothing judged
+        return this.coneRefusedRound(p, ev.seq, w, frame.count, pellets, `cone: ${verdict}`, ofVolley ? v : null, opened, carry, depth);
       }
       // SEC-F1 (OT.R98 step 1; product track, a statistic -- it decides nothing): read at the cone the claim was checked
-      // against, before this round's bloom; counted below only if the round is taken.
+      // against, before this round's bloom; counted below only if the round is taken. LATER 1650 (its review's 3, named, a
+      // statistic only): a traded round's centring is read on the death frame's look, not its own command's gated look
+      // (`ShotCone.centring` takes none); it decides nothing.
       centring = p.cone.centring(ev.seq, claim);
     }
     // LATER 170 (3): a refused pull's later ray, at most its pellets (`ofVolley`'s bound) -- bloomed and refused as the first.
@@ -7249,11 +7977,11 @@ export class Room {
     if (lockLate && !aimed) {
       // LOCK_END_RELIEF_ADAPTATION: the lock's refusal on the room's clock alone, as the early round's below. Nothing spent.
       // A first ray only (`lockLate` is set outside a volley): it opens the refused pull its later rays ride.
-      return this.dropped('fire', this.refuseRound(p, ev.seq, w, frame.count, pellets, 'reload or empty', null, depth), p, false, ev.seq);
+      return this.dropped('fire', this.refuseRound(p, ev.seq, w, frame.count, pellets, 'reload or empty', null, depth, carry), p, false, ev.seq);
     }
     if ((early || near || refusedRay) && !aimed) {
       // RIFLE_JITTER_BLOOM_ADAPTATION (LATER 105) or one tick inside the cycle (LATER 326). Nothing spent or scheduled.
-      return this.dropped('fire', this.refuseRound(p, ev.seq, w, frame.count, pellets, 'rate', refusedRay ? v : null, depth), p, false, ev.seq);
+      return this.dropped('fire', this.refuseRound(p, ev.seq, w, frame.count, pellets, 'rate', refusedRay ? v : null, depth, carry), p, false, ev.seq);
     }
     if (ofVolley) v!.rays++;
     else if (!aimed) {
@@ -7270,7 +7998,8 @@ export class Room {
       if (p === this.trading) p.tradeRounds[w]--;                // B-trade: from the rounds kept at the death, never the rings
       else p.mags[w].fire();
       p.throwStart = null;                                       // THROW-INTERRUPT (F1): its own round taken ends its request
-      p.volley = pellets > 1 ? { w, count: frame.count, rays: 1, hit: new Set() } : null;
+      // LATER 1652 W8 (the review's F1): the rays a cone-refused pull bloomed before this one count in it (`carry`).
+      p.volley = pellets > 1 ? { w, count: frame.count, rays: 1 + carry, hit: new Set() } : null;
       // M4: the bolt's or the pump's lock (`FUN_005c5340` L479321-479343) and then its after-shot clip, which holds the
       // fire as a reload does (`FUN_005a7ab0`): the weapon's lock runs on to their end, on the command clock.
       const lock = afterShotLock(record.id, record, p === this.trading ? p.tradeRounds[w] : p.mags[w].rounds(), record.id);
@@ -7363,7 +8092,18 @@ export class Room {
     // FIRE-LAYER FL-2 (REPLAY_ADAPTATION): the round's rewind and each struck body's raise, to the recorder only,
     // just before its `shot` -- read after the judgement, it changes nothing above or below.
     if (this.opts.recorder?.rewind) this.opts.recorder.rewind(this.tick, this.rewindRecord(p, ev, at, shown, bodies));
-    this.broadcast({ ...shot, ...(through.length ? { through } : {}), ...past }, id);
+    // The optional tap (`RoomOptions.tap`): the judged round as one call of scalars, nothing built for it, the same call
+    // whoever fires; the room's own, one a room, the same for every seat.
+    if (this.tap) {
+      const b0 = bodies.length > 0 ? bodies[0]!.tag as { id: number; part: number; hostage?: true } | undefined : undefined;
+      this.tap.shotJudged(p.id, this.tick, ev.seq, at, shown ? ev.shownTick as number : Number.NaN, ev.viewTick, bodies.length,
+        b0 ? b0.id : Number.NaN, b0 ? b0.part : Number.NaN, b0?.hostage === true);
+    }
+    // LATER 1709 (SHOT_POV_FIELDS_ADAPTATION; the owner's approval of 2026-11-28): the tick the bodies were judged at and
+    // the shooter's cone at his newest command after the round's re-run, for a watcher's player's view -- read after the judgement, for the others'
+    // `shot` only (never the shooter's `impact`); nothing in the room reads them.
+    const pov = shotPovFields(at, frame.scoped, p.cone.state().size);
+    this.broadcast({ ...shot, ...(through.length ? { through } : {}), ...past, ...pov }, id);
     if (body !== null) this.send(id, { ...shot, type: 'impact', body });   // the shooter's page walked the rest itself
     // PF-36 (PF.R56; research 235 s4): the resting `Volitile` charges the round met (their damage interface, `FUN_003c8920`
     // D:L319417-319418) -- inside CHARGE_HIT_RADIUS_PLACEHOLDER's sphere, entered before where the walk stopped (the
@@ -7386,7 +8126,10 @@ export class Room {
     const ledger = this.opts.combatReport
       ? { seq: ev.seq, rewindTick: at, rewindLead: shown?.lead ?? null, rewindClass, worldAt: worldHit ? worldHit.distance : null }
       : {};
-    const report = { request: 'fire', weapon: record.id, direction: dir, ...ledger } as const;
+    // LATER 1915 (`DAMAGE_REPORT_ADAPTATION`): the round's trigger-shot key, once a round taken (a limb and the trunk one
+    // shot); it rides `report` into `bulletHit`'s rows and on to `combat()`'s ledger, never a report field. A shotgun ray
+    // takes its own: `volleyHit` books a pull once a victim (its `hit` set), so the pull is one shot on each.
+    const report = { request: 'fire', weapon: record.id, direction: dir, ...ledger, shot: `r${++this.damageShotSerial}` } as const;
     this.countShot(p, !ofVolley, undefined);                     // PF-26: the shot (HIT_COUNT_READING); its hit below
     if (!first) {
       // SHOT-LEDGER: a miss names the nearest rewound body's distance from the round's line at `at` (`ledgerMissBy`).
@@ -7594,7 +8337,7 @@ export class Room {
    * forger who sends an ancient one gets `earliest`, which a `viewTick` at the cap already gets him. Without one, or a
    * bad one (not a finite number, or past `viewTick`), the round is judged at its `viewTick`.
    */
-  private shownOf(ev: Extract<ClientEvent, { type: 'fire' }>, earliest: number): { lead: number; at: number } | null {
+  private shownOf(ev: Pick<Extract<ClientEvent, { type: 'fire' }>, 'viewTick' | 'shownTick'>, earliest: number): { lead: number; at: number } | null {
     const s = ev.shownTick as unknown;
     if (typeof s !== 'number' || !Number.isFinite(s) || s > ev.viewTick) return null;   // F3: an old one is clamped, below
     return { lead: ev.viewTick - s, at: Math.max(earliest, Math.min(this.tick, s)) };
@@ -7845,8 +8588,7 @@ export class Room {
     if (!(l > 0) || !p) return { picked: null, blocked: [] };
     // LATER 853 (ORDER_REWIND_ADAPTATION): the hostages where the page drew them -- at its playout clock when it ordered,
     // clamped as a round's rewind is (the seat's cap back, never ahead of the room); without one, at their present.
-    const at = viewTick !== undefined && Number.isFinite(viewTick)
-      ? Math.max(this.tick - rewindCapTicks(p.pingExact), Math.min(this.tick, viewTick)) : null;
+    const at = this.orderViewTick(p, viewTick);
     const eye = origin ?? this.orderOrigin(p, seq);
     const d: V3 = [dir[0] / l, dir[1] / l, dir[2] / l], reach = ORDER_PICK_REACH_READING;
     const bodies: PickBody[] = [];
@@ -7872,6 +8614,16 @@ export class Room {
     if (this.hitboxTrace) this.orderTraced ??= { at, bodies: [] };
     const far: V3 = [eye[0] + d[0] * reach, eye[1] + d[1] * reach, eye[2] + d[2] * reach];
     return crosshairPick(bodies, pickSurfaces(this.map.grid, eye, far, this.map.defaultMaterial ?? ''));
+  }
+
+  /**
+   * LATER 853 (`ORDER_REWIND_ADAPTATION`): the tick an order's pick meets the hostages at -- its `viewTick`, clamped as a
+   * round's rewind is (the seat's cap back, never ahead of the room); null without one (the present). LATER 1792's Codex
+   * F1: the range's hostage feet are read at the same tick (`hostageFeetAt`), so the pick and the range judge one moment.
+   */
+  private orderViewTick(p: Player, viewTick?: number): number | null {
+    return viewTick !== undefined && Number.isFinite(viewTick)
+      ? Math.max(this.tick - rewindCapTicks(p.pingExact), Math.min(this.tick, viewTick)) : null;
   }
 
   /**
@@ -7971,7 +8723,10 @@ export class Room {
       if (raw === null) return;
       const { damage, piercing } = quantiseHit(raw, record.piercing);
       const n = shotgunPellets(distance, this.opts.random);
-      for (let i = 0; i < n && !died; i++) { part = fragmentPart(this.opts.random); died = applyHit(h.health, part, damage, piercing); }
+      // LATER 1707: the pellet loop does not stop at death (D4:L500582-500600, D4:L505771-505790); `applyHit` answers the
+      // lethal pellet alone, so the kill is that pellet's. The death's cause and clip are the LAST pellet's part (the
+      // review F1: `FUN_005ab040` after the loops, D4:L500602-500604 / D4:L505793-505795).
+      for (let i = 0; i < n; i++) { part = fragmentPart(this.opts.random); if (applyHit(h.health, part, damage, piercing)) died = true; }
     } else {
       const raw = bulletDamage(record, distance);
       if (raw === null) return;
@@ -8001,6 +8756,7 @@ export class Room {
     if (flinchRefused({ action: h.motion?.action ?? null, overlay: null, traversal: h.motion?.traversalPose ?? null })) return;
     const clip = flinchClip(part, this.extraction!.posture(h), this.opts.random);
     this.broadcast({ type: 'flinch', id: h.id, clip });
+    this.hostagePosers.get(h.id)?.pose.startFlinch(clip);        // LATER 1883 fold 1: as the pages start it; its pose kept after (`rememberHostages`)
   }
 
   /**
@@ -8057,8 +8813,18 @@ export class Room {
     const died = applyHit(this.woundable(victim), part, laid, piercing) && !this.deathless(victim);   // CPS cell-alive
     this.hurtTo(victim, [...from], part);
     this.combat(p, victim, { ...onBody, status: 'applied', rawDamage: laid, healthBefore, armourBefore, killed: died });
-    if (died) this.kill(victim, p, this.weaponName(record.id, record.name), 'weapon', deathCause('bullet', part), deathClip('bullet', part, victim.sim.walker.stance, this.opts.random), undefined, part);
+    if (died) this.kill(victim, p, this.weaponName(record.id, record.name), 'weapon', deathCause('bullet', part), deathClip('bullet', part, deathStanceOf(victim.sim.walker, this.flinchedSinceAction(victim)), this.opts.random), undefined, part);
     else this.flinch(victim, part, was);
+  }
+
+  /**
+   * LATER 1747 (cx-1747 F1, its re-reads' D1 / F1): whether the room took a flinch during the victim's CURRENT action (the
+   * same action serial): the flinch replaced that play in the original, so the death pick's arm no longer sees it. A
+   * flinch before the action began (another serial, or none) leaves the arm on.
+   */
+  private flinchedSinceAction(p: Player): boolean {
+    const a = p.sim.walker.action;
+    return !!a && p.flinchActionSerial >= 0 && p.flinchActionSerial === a.serial;
   }
 
   /**
@@ -8079,6 +8845,7 @@ export class Room {
     // so it holds no reload window either; the row is a stance change's origin while under half done (FUN_005a0270
     // L458746-458775, FLINCH_STANCE_READING).
     if (this.flinchRefusedOn(victim)) return;
+    victim.flinchActionSerial = victim.sim.walker.action?.serial ?? -1;   // LATER 1747: the play this flinch replaced
     this.stopVictory(victim.id);   // research 303: the accepted flinch clears the action stack (0x005a2ee0 -> FUN_0058a4d0)
     // NU-1b B7 (research 313 s4; `CLIMB_HIT_CANCELS_READING`; PTW.R3 with `../../viewer/src/walk` `setFlinchPose`): the
     // flinch taken pops a running climb first (`FUN_005a2690` D:L460018-460019) -- settled on the floor pick, `Stand ->
@@ -8090,6 +8857,8 @@ export class Room {
     const held = this.flinchState(victim, clip);
     this.broadcast({ type: 'flinch', id: victim.id, clip, ...(held ? { from: victim.flinchFrom, until: victim.flinchUntil } : {}) });
     victim.poser?.pose.stopReload('flinch');                     // RELOAD-HITPOSE: as the pages end it (`Play.stopRemoteReload`)
+    // LATER 1883: as the pages start it (`RemotePlayers.flinch`), at the hit tick; a tick on when this tick's pose is kept already (fold 1: `flyGrenades`)
+    victim.poser?.pose.startFlinch(clip, victim.history.at(-1)?.tick === this.tick ? 1 / TICK_HZ : 0);
   }
 
   /**
@@ -8145,6 +8914,7 @@ export class Room {
    * command after its own) are read from `cutLog`, the rest as they run (`watchCut`). Without the clips: the start's length.
    */
   private lockLife(p: Player, w: 0 | 1, posture: AimFrame['posture'], moving: boolean, family: ReloadLifeSpec['family'], seconds: number): void {
+    p.reloadCounted[w] = isReloadingClip(reloadClip(posture, moving, family));   // L50 fold F1: FUN_005a82e0's pick
     const spec = reloadLifeSpec(this.clips?.clips ?? null, this.clips?.table ?? null, posture, moving, family, seconds);
     p.reloadLife[w] = spec && !spec.moving ? { ...stillClipClock(p.lockTimer[w]), spec } : null;
     for (const e of p.cutLog) this.cutAt(p, w, e.count, e.push, e.airborne, e.bare);
@@ -8386,13 +9156,17 @@ export class Room {
     const healthBefore = [...victim.health.hp], armourBefore = [...victim.health.armour];
     const hits: { part: number; rawDamage: number }[] = [];
     // CPS cell-alive (the batch-3 review, F4): one health the shell's pellets are laid on -- the victim's own, or the
-    // deathless seat's one copy -- so its loop stops at the lethal pellet as a mortal seat's does; its death masked after
+    // deathless seat's one copy -- so its loop runs as a mortal seat's does; its death masked after
+    // LATER 1707 (the main controller's ruling, 2026-11-28: the same reading at every site): the loop does not stop at
+    // death (D4:L500582-500600, D4:L505771-505790) and a hit still writes on a dead body (`FUN_005ab3a0`); `applyHit`
+    // answers the lethal pellet alone, so the kill is that pellet's. The death's cause and clip are the LAST pellet's part,
+    // as the note above says (the review F1: `FUN_005ab040` after the loops, D4:L500602-500604 / D4:L505793-505795).
     const wounded = this.woundable(victim);
     let lethal = false;
-    for (let i = 0; i < n && !lethal; i++) {
+    for (let i = 0; i < n; i++) {
       part = fragmentPart(this.opts.random);
       hits.push({ part, rawDamage: laid });
-      lethal = applyHit(wounded, part, laid, piercing);
+      if (applyHit(wounded, part, laid, piercing)) lethal = true;
     }
     died = lethal && !this.deathless(victim);
     if (part < 0) return;
@@ -8400,7 +9174,7 @@ export class Room {
     this.combat(p, victim, {
       ...report, status: 'applied', part: hits.length === 1 ? part : null, hitLocations: hits, rawDamage: laid * hits.length, healthBefore, armourBefore, killed: died,
     });
-    if (died) this.kill(victim, p, this.weaponName(record.id, record.name), 'weapon', deathCause('bullet', part), deathClip('bullet', part, victim.sim.walker.stance, this.opts.random), undefined, part);
+    if (died) this.kill(victim, p, this.weaponName(record.id, record.name), 'weapon', deathCause('bullet', part), deathClip('bullet', part, deathStanceOf(victim.sim.walker, this.flinchedSinceAction(victim)), this.opts.random), undefined, part);
     else this.flinch(victim, part, was);
   }
 
@@ -8475,7 +9249,8 @@ export class Room {
    * A client's action on the door under its reticle: taken from a living player within the door's reach of its leaf
    * (the client picked it as the game does, `pickDoor`; the server, which does not see the view, checks the reach);
    * `DoorSet.use` refuses it mid-swing, as `FUN_002b44e0` does. LATER 362: the animation is the room's pick from the
-   * press the page chased and sent (`doorPick`: the kick at 0.5 or more on a two-animation door; the network's
+   * press the page chased and sent (`doorPick`: the kick at 0.5 or more on a two-animation door, shut, its bound marker's
+   * side holding the presser's AI cell -- H345; the network's
    * bookkeeping, the room seeing no pad) -- clamped to [0, 1], missing or not a number an older page's: 0, the open --
    * and every page is told it (`doorUse`) for the swing it follows.
    */
@@ -8495,7 +9270,7 @@ export class Room {
     if (node !== undefined && !this.world.isActive(node)) return this.dropped('door', 'inactive', p, true);
     const level = typeof press === 'number' && Number.isFinite(press) ? Math.min(1, Math.max(0, press)) : 0;
     const spec = this.doors.specs[door];
-    const pick = spec ? doorPick(spec, level) : 0;
+    const pick = spec ? doorPick(spec, level, p.kickCell, this.doors.state(door).valve) : 0;   // H345: the presser's +0xe8 (F3), the door's valve (F2)
     if (this.doors.use(door, [s.x, s.y, s.z], p.id, pick)) {
       this.broadcast({ type: 'doorUse', door, pick });
       if (spec) this.ruleEvent({ name: 'interact', player: p.id, id: spec.node });   // FCW-31: the door by its node's name
@@ -8584,7 +9359,7 @@ export class Room {
     this.ruleEvent({ name: 'objective.change', fields: objectiveFields(event.kind) });   // FCW-31: scored or not, it happened
     const p = typeof who === 'number' ? this.players.get(who) : who;
     if (!p || this.players.get(p.id) !== p) return;
-    const type = this.map.gameType ?? 0;
+    const type = this.playedType ?? 0;                     // DGR A1 (OT.R137): the played type
     const points = objectivePoints(event, type);
     if (event.kind === 'action' && points <= 0) return;
     p.score += points; p.roundScore += points;
@@ -8658,7 +9433,12 @@ export class Room {
     // LATER 121, 139: the camera's eye where it looks; LATER 305: and the page's own eye at the press, where it counts
     // (`pageEye`: added, never in place of the room's).
     const eyes = [...(p.cone.lookAt(ev.seq, surface.point) ? [this.orderOrigin(p, ev.seq)] : []), ...this.pageEye(p, p.cone.framesAround(ev.seq), ev.eye, surface.point)];
-    // A crane press names a point on the hook as the page drew it -- its newest snapshot plus one frame -- while this
+    // NAMED DEPARTURE since LATER 2025 (1) (CRANE_CONTROL_AT_REST_READING): the press polygon epan_N no longer moves, so
+    // the reason below -- a press naming a point on a MOVING face -- is moot, and the crane slack now only widens a crane
+    // press past an ordinary switch's (3.1 u at no lag, 7.4 u at the 200 ms bound, against 1; review-crane-stay-fable.md
+    // F1). No honest page names a point off the polygon, so nothing player-visible changes; its removal (the lag and frame
+    // terms, craneSurfaceOffRay, craneActionMiss, viewTick's crane reader, the synthetic moving-face tests) is LATER 325.
+    // Was: a crane press names a point on the hook as the page drew it -- its newest snapshot plus one frame -- while this
     // hull is the room's now: the room is ahead by about the round trip plus the snapshot's age (the #337 review's F1).
     const crane = this.cranes.indexByValve(a.valve);
     // The hull is this grid as the previous tick's crane step left it (`room.step` runs the crane after the players).
@@ -8847,7 +9627,8 @@ export class Room {
    * `FIRE_ARRIVAL_JITTER_TICKS` of the room's count when it came, `staleAt` -- one from the last round is not), holding
    * none, the turret free, no traversal move holding the body, within reach and facing the gun's way. Every page is told
    * the occupant. A1 (MOUNT_GRANT_CHECKS_ADAPTATION): these are the grant's checks, at the ask's command K; the granted turret
-   * is reserved (`reserve`) -- an ask with `word` taken at its page's word or the bound (`takeMount`), one without at once.
+   * is reserved (`reserve`) -- an ask with `word` taken at its page's word (`takeMount`) or released at the bound, one
+   * without taken at once.
    */
   private resolveMounts(): void {
     for (const t of this.turrets) {
@@ -8856,10 +9637,17 @@ export class Room {
       // A1: a reservation stands while its seat holds it (`Player.reserved`); a take, while its seat is mounted on it.
       if (t.reserved ? q?.reserved?.turret !== t.place.id : q?.mounted !== t.place.id) this.releaseTurret(t);
     }
-    // A1 (MOUNT_WORD_BOUND_ADAPTATION): a reservation whose page named no take inside the ask's window is taken at the bound,
-    // on the room's count, before this step's commands (`steer.after` the last command run).
+    // A1 (MOUNT_WORD_BOUND_ADAPTATION; LATER 1886, R143(a)): a reservation not taken inside the ask's window is RELEASED at
+    // the bound, before this step's commands, every page told; the body never taken (was: taken on the room's count). The
+    // original's ownership with no take ends only in a release (`FUN_0054ae60` D4:L452353-452372). LATER 1886's fold (B2,
+    // Fable O1 / Codex 2): a worded one too -- a word accepted whose command never runs (the page silent, its socket open)
+    // no longer holds the turret past the bound. Named in the drop log alone: 'mountTake: no word' (none came: an honest
+    // page whose word was lost meets it) apart from 'mountTake: no take' (a word, its command never run).
     for (const p of this.players.values()) {
-      if (p.reserved !== null && p.reserved.m === null && this.tick - p.reserved.at >= MOUNT_WORD_BOUND_TICKS) this.takeMount(p, p.sim.seq + 1, false);
+      if (p.reserved === null || this.tick - p.reserved.at < MOUNT_WORD_BOUND_TICKS) continue;
+      if (p.reserved.m === null) this.dropped('mountTake', 'no word', p, true);
+      else this.dropped('mountTake', 'no take', p, true);
+      this.releaseTurret(this.turrets[p.reserved.turret]!);
     }
     if (!this.mounts.length) return;
     const ready: MountAsk[] = [];
@@ -8903,9 +9691,13 @@ export class Room {
       // LATER 205 (research 215 §8.7): the offer refuses the mount under the launcher's set -- raised, rising or lowering
       // (`FUN_005a88c0` -> `FUN_005b4340(actor, 10)` D:L463019, D:L469528-469531) -- judged at the ask's command K + 1, the
       // command the page's offer asks it on (`WalkMode.launcherSetOn`, taps + 1; the ask names taps) and the raise's own
-      // convention (its set from its command + 1): the review's F1, one edge on both sides. A placement is not asked
-      // (`MOUNT_DURING_PLACEMENT_READING`).
+      // convention (its set from its command + 1): the review's F1, one edge on both sides. A placement is asked
+      // next (r0004's action 10, `MOUNT_DURING_PLACEMENT_READING`).
       if (flinchOnTop(p.launcherSet, ask.seq + 1)) { this.dropped('mount', 'launcher', p); continue; }
+      // The CanStartAction fix (c) (r0004's action 10, r4 0x5baed4-0x5baef0; research 392 s1, lead L366): no mount while
+      // `Place claymore` is the current blend -- the claymore's, the PMN's or the bomb's plant (the same clip)
+      // (MOUNT_DURING_PLACEMENT_READING 'refused'). Its IsChangingWeapons half is the common gate's 'swap' below.
+      if (MOUNT_DURING_PLACEMENT_READING === 'refused' && p.sim.walker.holding?.clip === 'seal_place_claymore') { this.dropped('mount', 'placing', p); continue; }
       // LATER 175: the offer's gate at its command; LATER 249: by arrival on it; LATER 220: the whole common gate.
       const shut = this.actionGateShut(p, ask.seq, ask.n);
       if (shut !== null) { this.dropped('mount', shut, p); continue; }
@@ -8919,8 +9711,9 @@ export class Room {
    * A1 (LATER 239, 217, 218, 243; MOUNT_GRANT_CHECKS_ADAPTATION; research 215 s8.6): the turret granted at the ask's command
    * `k`. The occupant is set, so every later ask is refused 'occupied' (`FUN_0061e6d0` D:L529427-529430: the master's first
    * grant wins), and every page is told at once (`reserved`, the original's one word: D:L529433 -> each peer
-   * `FUN_0061e7f0` D:L529455-529466). The body runs on foot until its page's take (`mountWord`, `run` -> `takeMount`) or
-   * the bound. An older page's ask (`word` false) is taken at once, exactly as before A1, with no reservation told.
+   * `FUN_0061e7f0` D:L529455-529466). The body runs on foot until its page's take (`mountWord`, `run` -> `takeMount`); a
+   * reservation no word takes is released at the bound (LATER 1886). An older page's ask (`word` false) is taken at once,
+   * as before A1, with no reservation told.
    */
   private reserve(p: Player, t: TurretState, k: number, word: boolean): void {
     t.occupant = p.id;
@@ -8932,29 +9725,65 @@ export class Room {
 
   /**
    * A1 (MOUNT_WORD_BOUND_ADAPTATION): the page's take word -- `m`, the command its take is on, for the turret reserved for
-   * it. Refused when it names a command at or below the ask's ('stale') or past the seat's newest + FIRE_ARRIVAL_JITTER_TICKS
-   * ('ahead'); the bound then stands. A word for a command already run is taken before the next (the room's count; the page
-   * re-keys on the take's `steer.after`). One word a reservation.
+   * it. A word with no matching reservation (none, another turret's, an older page's, or one already worded) is dropped
+   * 'not reserved', nothing kept. LATER 1886 (R143(a); reading, pending review): a word saying `refused` -- the page's own
+   * take refused at its take, the taker's console deciding (r0004 `FUN_0054ae60` D4:L452298-452319) -- releases the
+   * reservation at once, every page told, the body never taken, as the taker's refusal releases the ownership inside the
+   * grant's callback (D4:L452353-452372). Its cause is the room's own read of the body, kept apart ('not alive', 'fall',
+   * else 'reach'; Fable's N1) and named in the drop log alone (the page's own report, not a request refused). A plain word is
+   * dropped when it names a command at or below the ask's ('stale': not this reservation's word) or past the seat's newest
+   * + FIRE_ARRIVAL_JITTER_TICKS ('ahead'), keeping nothing: the bound then stands. The controller's R165 (option b; LATER
+   * 1886's second fold, Fable F1 / Codex 1; an adaptation of the port's transport, reading, pending review): a plain word
+   * naming a command the room's body has ALREADY RUN (`sim.seq >= m`, a LATE word) is refused -- the reservation released
+   * at once, every page told, the body never taken, 'mountTake: late' in the drop log alone -- and the page un-takes on
+   * that release tell (`TurretPage`'s untook). Page and room share one ordered socket and the page sends its word at the
+   * reservation's tell, before command M is ever sent (`TurretPage.takeOwn`), so an honest word is never late on the real
+   * transport (only the `?lag=` injector, its JSON and commands delayed apart, makes one); no take is made from a body
+   * that has already run its M. The discarded-stretch path (Codex's fold-1 FAIL; the controller's fold-2 addition): a
+   * stretch the room drops unrun (`dropStretch`, a backlog's or the flood cut's) moves `sim.seq` past its commands and
+   * moves no body. (i) A word accepted before it: `run` takes before the next command it runs above M (`cmd.seq >= m`),
+   * re-asked on that body (`takeMount`), as after a lost M; with no command after it the bound releases ('no take').
+   * (ii) A word landing after the stretch passed its M is refused 'late' here, as any late word: unreachable for an honest
+   * page, since the server hands each socket message to the room as it arrives (`server.ts` `frame`: `binary` / `text`,
+   * in order), the drops happen only at a step (`run`'s `dropBacklog`, the cut at the step's top), and the page's word
+   * precedes command M on the socket -- so the word is decided before command M is even queued. One word a reservation.
    */
-  private mountWord(id: number, m: number, turret: number): void {
+  private mountWord(id: number, m: number, turret: number, refused = false): void {
     const p = this.players.get(id), r = p?.reserved;
     if (!p) return;
     if (!r || !r.word || r.turret !== turret || r.m !== null) return this.dropped('mountTake', 'not reserved', p);
+    if (refused) {
+      this.dropped('mount', !p.alive || this.state.phase === 'over' ? 'not alive' : mountFallRefuses(p.sim.walker) ? 'fall' : 'reach', p, true);
+      return this.releaseTurret(this.turrets[r.turret]!);
+    }
     let newest = p.sim.seq;
     for (const c of p.queue) if (c.seq > newest) newest = c.seq;
     if (m <= r.k) return this.dropped('mountTake', 'stale', p);
+    if (m <= p.sim.seq) {                                        // R165: a late word, its M already run
+      this.dropped('mountTake', 'late', p, true);
+      return this.releaseTurret(this.turrets[r.turret]!);
+    }
     if (m > newest + FIRE_ARRIVAL_JITTER_TICKS) return this.dropped('mountTake', 'ahead', p);
-    r.m = Math.max(m, p.sim.seq + 1);
+    r.m = m;
   }
 
   /**
    * A1: the reserved body taken before command `seq`. This happens in `run`, before the command the page named (`inRun`),
-   * or at a step's top: at once for an older page's ask (`reserve`), or at the bound (MOUNT_WORD_BOUND_ADAPTATION). The take
-   * trusts the grant (`FUN_005463c0` D:L412095-412318: no occupancy, reach, facing or gate test). For a worded ask it refuses
-   * only on its own terms: dead or dying (D:L412134-412139), or a knock-down fall on top (`FUN_00588030` D:L445700-445713,
-   * `mountFallRefuses`). On a refusal the turret is released and every page told (`FUN_002c7a60(turret, 1)`
-   * D:L412167-412186 -> each peer `FUN_00545ee0`). Holding none and no mount clip playing (D:L412130-412133,
-   * D:L412151-412163) hold by construction. Taken, the kit (`mountKit`) and the body (`mountPop`; the push read,
+   * or at a step's top at once for an older page's ask (`reserve`); never at the bound, which releases (LATER 1886). For a
+   * worded ask it refuses on its own terms first: dead or dying (D:L412134-412139), or a knock-down fall on top
+   * (`FUN_00588030` D:L445700-445713, `mountFallRefuses`). Then (LATER 1673 / 1886, TURRET_MOUNT_VETO_READING; reading,
+   * pending review) the turret's re-ask: r0004's take re-asks the turret's mount test for the taker's own body
+   * (`FUN_0054ae60` D4:L452298-452319, after the grant; r0001's `FUN_005463c0` D:L412095-412318 trusted the grant) -- the
+   * room replays the taker's commands, so it asks `takeVetoed` (`canMount` on the room's body before command `seq`, the
+   * reservation the taker's own) at every take (TURRET_MOUNT_VETO_READING's WHEN and WHAT): the body has never run the
+   * accepted word's M -- the on-time take before M; a take after a LOST M (the queue gone past it at GAP_WAIT) or after a
+   * dropped stretch that held M (`dropStretch` moves no body), on the body before the next command run -- and an older
+   * page's take is on the grant's own body. A word naming an M already run never reaches here: `mountWord` refuses it
+   * and releases (the controller's R165; the first fold's record of the body at each command, `notePose`, is gone with
+   * the late take it judged). A 0 refuses 'reach' before any of the take's steps: the body on foot where it stands, the
+   * kit and the rounds untouched. Every term refuses the take alike, so their order changes only the drop's word. On a refusal the turret is released and every page told
+   * (`FUN_002c7a60(turret, 1)` D:L412167-412186 -> each peer `FUN_00545ee0`). Holding none and no mount clip playing
+   * (D:L412130-412133, D:L412151-412163) hold by construction. Taken, the kit (`mountKit`) and the body (`mountPop`; the push read,
    * `FUN_005a6fc0` D:L462175-462200 -> `FUN_0058c350` D:L447957-447994) are taken first; an older page's take is today's,
    * untouched. Then the hold, as the take always was. `seatOff`, `mountCount`, `steer.after` (the command before `seq`)
    * and the cone's record are all the take's.
@@ -8971,6 +9800,14 @@ export class Room {
         this.releaseTurret(t);
         return;
       }
+    }
+    const s0 = p.sim.walker.state;
+    if (takeVetoed(t.place, [s0.x, s0.y, s0.z], s0.yaw, false, true)) {   // LATER 1673 / 1886: the turret's re-ask (the doc above)
+      this.dropped('mount', 'reach', p);
+      this.releaseTurret(t);
+      return;
+    }
+    if (r.word) {
       carry = this.mountKit(p, seq, count);
       mountPop(p.sim.walker, p.sim.moves);                       // MOUNT_TRAVERSAL_POP_READING
       p.flinchUnder = null;                                      // LATER 512: the stack to its base (D:L446796-446798), a covered flinch with it
@@ -9013,8 +9850,8 @@ export class Room {
     p.mountHand = mountHandOf(p.sim.weapon);
     p.mountKept = item !== null ? 'item' : p.sim.weapon === 1 ? 'secondary' : 'primary';
     p.seat = SeatSteer.start(t.place, mountShape(this.clips?.clips ?? null, this.clips?.table ?? null, p.mountHand), [s.x, s.y, s.z], t.gunYaw);
-    // TURRET-STEER-SEQ (LATER 96): `after`, the command before `seq` in the page's numbering (an older page's and the bound's:
-    // the room's count at the send, `sim.seq`; a worded take in `run`: M - 1): the steer steps on each command `run` runs above it.
+    // TURRET-STEER-SEQ (LATER 96): `after`, the command before `seq` in the page's numbering (an older page's: the room's
+    // count at the send, `sim.seq`; a worded take in `run`: M - 1): the steer steps on each command `run` runs above it.
     const after = seq - 1;
     // LATER 104 (`TURRET_RELEASE_SEQ_ADAPTATION`): the window end in the page's numbering -- `after` +
     // `SeatSteer.ends` (the steer's own ticks and the hold's command), the command on which the page's own keyed clip comes off.
@@ -9037,8 +9874,8 @@ export class Room {
    * D:L478836, D:L478926) -- so it runs on and ends on the slot in the hand, the turret's (`FUN_005c0fd0` D:L476549-476563 ->
    * `FUN_005c2a90`). A reload's delay (its press, `pressLock`, LATER 72) lands the turret's next magazine, and the rifle's
    * reload is lost; the timer ends where the room's own kit-timer model ends it -- from the press's count, the record's
-   * `ReloadDelay` run down as `FUN_005c0fd0` runs it (`turretReloadCountdown`, D:L476549-476563: 61 commands for 1 s) --
-   * not at the press window's end (LATER 72's rounding, 60). A bolt's or a pump's after-shot holds the turret's trigger to its end and lands nothing
+   * `ReloadDelay` run down as `FUN_005c0fd0` runs it (`turretReloadCountdown`, D:L476549-476563: 60 commands for 1 s on the game frame,
+   * LATER 1858; was 61 at 1/60) -- equal to the press window's end (LATER 72's rounding, 60). A bolt's or a pump's after-shot holds the turret's trigger to its end and lands nothing
    * (MOUNT_CARRIED_AFTERSHOT_PLACEHOLDER: `FUN_005c3000` on a turret slot unread). The throw's release request goes: nothing
    * thrown (the take-up's power 0, `FUN_00592d40` D:L478915). Returned: the count the turret's timer stops on and whether it
    * lands, or null.
@@ -9272,8 +10109,11 @@ export class Room {
    * laid, or null when the mover refused it. The room's one knock path: `blast()` calls it, and PF-23's shotgun
    * blowback is to reuse it (one reaction event a knock: the caller's `blast`).
    */
-  private layKnock(q: Player, knock: Knock): Knock | null {
+  private layKnock(q: Player, knock0: Knock, dead = false): Knock | null {
     if (q.mounted !== null) this.releaseTurret(this.turrets[q.mounted]!);
+    // LATER 1644 (KNOCK-TOP-MOUNT-R4): r0004's top-mount clause, read on the blend before the pop (D4:L481563/481585);
+    // the knock it gives is the one laid and sent, so the page lays it as it is.
+    const knock = topMountKnock(knock0, q.sim.moves, q.sim.walker.state.yaw, dead);
     const laid = applyKnock(q.sim.walker, q.sim.moves, knock) ? knock : null;
     if (laid) this.endStillReload(q, true);                              // PAR-28: the second channel and the stack (FUN_0057e770)
     if (laid) q.release = null;                                          // LATER 109 (the review's F1): the knock pops the reversed clip
@@ -9330,12 +10170,21 @@ export class Room {
       // there (`MoverSim.prepare`), as the page's `taps + 1`; the form `swapRefused` uses (its review's F1: was `seq + 1`).
       || p.sim.seq < p.movingLowerUntil;
     p.sim.walker.launcherSetOn = () => flinchOnTop(p.launcherSet, p.sim.seq);   // LATER 504: the set kneels the room's mover too
+    // L50 (PTW.R3 with `../../viewer/src/walk` `kitReloading`; `LEAN_RELOAD_GATE_READING`): IsReloading for the lean's
+    // start, a held peek kept, as on the page (`peekHeld` is the one gate for both) (r0004 FUN_0059a6e0 D4:L494382-494399; r0001 `FUN_005a7ab0` D:L462512-462565) -- the kit's timer (the press's
+    // window; an after-shot's lock before its clip, `lockTimer`), else the lock's clip when IsReloading counts it
+    // (`reloadCounted`: the fable review's F1, not the shotgun's moving reload or pump, D:L462548-462553).
+    p.sim.walker.reloading = () => {
+      const w = p.sim.weapon;
+      p.peekAskedAt = p.ran;                                      // LATER 1801: the start's ask (peekHeld asks only while no peek is held)
+      return this.pressLocked(p) || (p.ran < p.reloadUntil[w] && (p.ran < p.lockTimer[w] || p.reloadCounted[w]));
+    };
     // R4P-R2 (L106; reading, pending review): the turret set on the room's mover -- mounted, or the release's reversed clip
     // (`onTurretSet`) -- which refuses the walk-off's `Jump fall` (r0004 0x583400, D4:L481315; D4:L538271-538273 names the set).
     p.sim.walker.turretSetOn = () => onTurretSet(p.mounted !== null, p.release !== null);
     p.sim.walker.launcherMountOn = () => p.held !== null;         // WEAPON-LINE: the launcher the mount until its put-away
     // GRENADE-LOWERS (viewer `Walker.handGrenadeUp`; PC 2's L1578-PROBE-WEAPONS, GRENADE-LOWER-r0004; reading, pending review):
-    // no weapon line while the seat's hand (ROOM-HAND, at the command running) holds a hand grenade, as the page's walk
+    // whether the seat's hand (ROOM-HAND, at the command running) holds a hand grenade -- the line kept (LATER 1616) -- as the page's walk
     p.sim.walker.handGrenadeUp = () => handGrenade(this.handAt(p, p.sim.seq));
     // LATER 512c (research 92 section 4, "LATER 512c's reading"; PTW.R3 with `../../viewer/src/walk` `oneShotOnTop`): the
     // flinch's slot -- the flinch, a door's `Open door` over it (`doorMotion`), the flinch handed back at its pop
@@ -9417,6 +10266,12 @@ export class Room {
       // own convention, `handTake`), unless the kit has no firearm to choose (`dismountSlot`'s 'saved'). Every release of a
       // held turret runs it (the original's `FUN_00545ee0` from the press, the knock, a death alike).
       if (p.mountKept === 'item' && this.dismountChoice(p) !== 'saved') this.handTake(p, null, p.sim.seq + 1);
+      // LATER 1678 (DISMOUNT_FIREARM_UNDER_ITEM_READING 'primary'; triage B3-25, reading, pending review): the chosen firearm
+      // laid in the hand at once, with no swap clip -- r0004 writes `+0xf79` from it (D4:L452169) -- so an item over the
+      // pistol comes up on the primary (`dismountFirearm`, the page's own rule); `aim` takes the record and the locks from
+      // the command after, as for a swap (r0001's put-back of the kept slot, D:L412005, left the pistol).
+      const to = dismountFirearm(this.dismountChoice(p), p.sim.weapon);
+      if (to !== null) { p.sim.weapon = to; p.sim.walker.hand = to; }
     }
     if (p) { p.dismount = null; p.seatOff = null; }              // LATER 104: none pending past the release
     if (p && p.reserved?.turret === t.place.id) p.reserved = null;   // A1: a reservation dropped (a refusal, a death, a leave, a resume)
@@ -9659,7 +10514,7 @@ export class Room {
     const asked: readonly PlaySnapshot['stance'][] = request.posture === 'stand' ? ['stand', 'crouch'] : [request.posture];
     const frames = request === frame ? [frame] : [request, frame];
     const step = (THROW_AIM_CLAMP[1] - THROW_AIM_CLAMP[0]) / THROW_AIM_STEPS, deg = Math.PI / 180;
-    const cone = request.posture === 'prone' ? THROW_AIM_CONE_READING.prone : THROW_AIM_CONE_READING.stand;
+    const cone = throwConeLimits(request.posture);                    // LATER 1791 F1: the page's pass-through bounds
     const sides = THROW_AIM_SIDE_ADAPTATION[request.posture];
     const floor = throwAimFloor(Math.min(request.pitch, frame.pitch), request.posture);
     let tied = false;
@@ -9747,28 +10602,71 @@ export class Room {
     // is) and the original's own clearance (`throwCleared`), which casts a lean like any state (r0004; LATER 1178 (ii)).
     const start = this.startRefused(frame, ev.from, false, undefined, false);
     if (start) return told(`hand ${start}`);
+    // DG-JAIL-DOORWAY (viewer `net/startLine.ts` `throwStartWalled`, `DG_JAIL_DOORWAY_OWNERS_ADAPTATION`; an intentional
+    // divergence APPROVED by the owner (OT.R170), not the original's -- research 256 section 5.5): a start with one of
+    // Desert Glory's jail-doorway walls between it and the body, on the start lines no other hand throw is asked (ruling
+    // "D" above stands for every other wall and map). The page skips the same launch (`grenadeCore.ts` `letGo`).
+    if (throwStartWalled(this.map.grid, frame, ev.from)) return told('hand through wall');
     if (!throwLaunchAllowed(frame.feet, frame.yaw, frame.posture, ev.from, ev.velocity)) return told('launch');
     // The release request's clearance (r0004 `0x54e6f0`, asked at 0x5c5d6c before the throw clip is pushed; r0001's
     // `FUN_005499e0` superseded, OT.R97; research 256 §5, D12): the page's own transcription (`throwClear`), at the request's body
     // -- the `throwStart` this throw names (an older page names none, and a request gone from the cone falls back the
     // same: the throw's own frame). The power is not on the wire: THROW_CLEARANCE_PAIRS_ADAPTATION. A start tied to no
-    // hand is `hand walled` (the start-tie), a tied one the clearance refuses `unclear`.
+    // hand is `hand untied` (the start-tie), a tied one the clearance refuses `unclear`. HAND-WALLED-KEYS (the main
+    // controller's (A), 2026-11-28; product track, an instrument): was `hand walled`, the key the placed charges' path
+    // shares (`placeCharge`, now `charge walled`), so the two rules' drops could not be told apart; the seat's
+    // `signals.refused` total is unchanged (central `stats/signals.ts` sums every key).
     const release = this.throwRelease(pending ? p.cone.frame(pending.seq) ?? frame : frame, frame, ev);
-    if (release === 'walled') return told(`hand ${release}`);
+    if (release === 'walled') return told('hand untied');
     if (release === 'unclear') return told('unclear');
     p.lastThrow = frame.count;
     p.throwClock = Math.max(at, p.throwClock + repeat);
     p.equipmentSlots.spend(ev.kind, slot);
     p.throwStart = null;                                         // THROW-INTERRUPT (F1): a throw taken ends any request, whatever its `start`
     const f = this.flyer(p, ev.kind, launchGrenade([...ev.from], [...ev.velocity], t.record));
+    const late = this.commandAge(p, ev.seq), seen = this.throwSeen(p, ev, late);
+    if (seen) f.seen = seen;
     // HOTFIX grenade fuse: the fuse runs from the release (`SetProjectile`, research 85 §6), the page's own -- its age at
     // this decision settled at the next `flyGrenades` (THROW_DATE_BACK_TICKS_ADAPTATION).
-    this.born(f, this.commandAge(p, ev.seq), true);
+    this.born(f, late, true);
     this.flying.push(f);
     // LATER 643: the others' pages start their copies at the age the room flies its own from (`throwAge`).
     const age = f.late ? this.throwAge(f.late) : undefined;
     this.broadcast({ type: 'grenade', id: p.id, kind: ev.kind, from: [...ev.from], velocity: [...ev.velocity], pid: f.pid, ...(age !== undefined ? { age } : {}) }, p.id);
     this.send(p.id, { type: 'placed', pid: f.pid, kind: ev.kind, from: [...ev.from] });   // PF-36: OWN_PID_READING
+  }
+
+  /**
+   * LATER 2000 (`THROW_SEEN_BODIES_ADAPTATION`; the owner's approval of 2026-12-03): where the thrower's page drew the
+   * others when it let the grenade go -- the throw's displayed tick, else its view tick, held to the thrower's own rewind
+   * cap, as a round's bodies are (`shownOf`, `rewindCapTicks`). One that clears a teammate on the thrower's screen clears
+   * them; the room's present met a teammate jumping into the line that the page drew ~100 ms back (research 85 s6.3). The
+   * room still decides. Null without a usable tick: the present. `at` is not held to the cap here: a throw its line held
+   * is flown on from its release, and `seenTick` caps each frame (the fresh review's F1). `lag`: how far behind the room
+   * that page draws, less what the line held the throw (`late`, `commandAge`) -- the interpolation at least, but no more
+   * than the throw names.
+   */
+  private throwSeen(p: Player, ev: Extract<ClientEvent, { type: 'throw' }>, late: number | null): { at: number; lag: number; cap: number } | null {
+    const viewTick = ev.viewTick as unknown;
+    if (typeof viewTick !== 'number' || !Number.isFinite(viewTick)) return null;
+    const shown = this.shownOf({ viewTick, ...(ev.shownTick !== undefined ? { shownTick: ev.shownTick } : {}) }, -Infinity);
+    const at = shown?.at ?? Math.min(this.tick, viewTick), back = this.tick - at;
+    const lag = Math.max(Math.min(back, (INTERP_DELAY_MS / 1000) * TICK_HZ), back - Math.max(0, late ?? 0));
+    return { at, lag, cap: rewindCapTicks(p.pingExact) };
+  }
+
+  /**
+   * LATER 2000: the tick the thrower's page draws the others at on this frame of the hand grenade's flight --
+   * `seen.at` run on by the frames flown, so the room's frame meets what the page's same frame met. The half frame: the
+   * page's flight clock stands anywhere in a game frame at the release, so the middle is within a tick of it. Never nearer
+   * the room's present than that page draws (`seen.lag`: after a hitch of the room's the flight catches up its wall time
+   * in one tick, and the pages still draw that far behind it; the fresh review's F2), nor further back than the cap. Null:
+   * the present.
+   */
+  private seenTick(f: Flying): number | null {
+    if (!f.seen) return null;
+    const at = f.seen.at + ((f.frames ?? 0) + 0.5) * GAME_FRAME_DT * TICK_HZ;
+    return Math.max(this.tick - f.seen.cap, Math.min(this.tick - f.seen.lag, at));
   }
 
   /**
@@ -9931,6 +10829,40 @@ export class Room {
   }
 
   /**
+   * LATER 1859: the mission's clock (+0xe0, `MissionClock`), from 0 at the room's creation, zeroed at each match load
+   * (`resetMatch`) and at the first seat into an empty room (`seat`) -- the map's load -- never between rounds
+   * (MISSION_CLOCK_PAUSE_READING). Read here by a death's age alone; the respawn waits (`RESPAWN_PRESS_S`),
+   * the corpse's and the trade's still count room ticks.
+   */
+  readonly missionClock = new MissionClock();
+  /** Each dead player's stamp on the mission clock (the body's `+0xfb4`, `CZSealBody::OnDeath` D4:L453231), by `diedAt`. */
+  private readonly deathStamps = new Map<Player, { diedAt: number; clock: number }>();
+
+  /**
+   * Once a tick, from `clearDeadOwnersMines`: a death since the last tick stamped with the clock as it stood at it (no add
+   * between the death and here), then the tick's game frames added -- none on the round-end screen.
+   */
+  private tickMissionClock(): void {
+    for (const q of this.players.values()) {
+      if (q.alive || q.diedAt < 0) { this.deathStamps.delete(q); continue; }
+      if (this.deathStamps.get(q)?.diedAt !== q.diedAt) this.deathStamps.set(q, { diedAt: q.diedAt, clock: this.missionClock.value });
+    }
+    for (const q of this.deathStamps.keys()) if (!this.players.has(q.id) || this.players.get(q.id) !== q) this.deathStamps.delete(q);
+    if (this.state.phase !== MISSION_CLOCK_PAUSE_READING) this.missionClock.advance(1 / TICK_HZ);
+  }
+
+  /**
+   * A death's age on the mission clock, seconds (`FUN_0054cbb0` D4:L453342-453356: the clock less the death's stamp; r0001
+   * `FUN_00548050` D:L413160-413174), or null while alive, not yet stamped, or no such seat. By the player or its id.
+   */
+  deathAgeS(who: Player | number): number | null {
+    const p = typeof who === 'number' ? this.players.get(who) : who;
+    if (!p || p.alive || p.diedAt < 0) return null;
+    const s = this.deathStamps.get(p);
+    return s && s.diedAt === p.diedAt ? this.missionClock.since(s.clock) : null;
+  }
+
+  /**
    * R4P-224 (`DEAD_OWNER_MINES_CLEAR_READING`; `FUN_00592560` D:L451696-451697, `FUN_005b88c0` D:L471683-471696,
    * `FUN_003cceb0` D:L321661-321679): in a respawn game, each tick, the placed claymores and PMNs of every player dead
    * strictly more than 5.0 s (`diedAt`, the body's `+0xfb4`) are removed -- out of the list, never set off. By the player
@@ -9938,9 +10870,10 @@ export class Room {
    * as `chargeGone {pid}` -- the clear's send on the wire (`FUN_003c7170`, D:L321674) -- so their copies go silently too.
    */
   private clearDeadOwnersMines(): void {
+    this.tickMissionClock();                                     // LATER 1859: the clock first, then the age read on it
     if (this.opts.rules !== 'respawn' || !this.flying.length) return;
     const { afterS, items } = DEAD_OWNER_MINES_CLEAR_READING;
-    const dead = new Set([...this.players.values()].filter((q) => !q.alive && q.diedAt >= 0 && (this.tick - q.diedAt) / TICK_HZ > afterS));
+    const dead = new Set([...this.players.values()].filter((q) => { const age = this.deathAgeS(q); return age !== null && age > afterS; }));
     if (!dead.size) return;
     for (let i = this.flying.length - 1; i >= 0; i--) {
       const f = this.flying[i]!;
@@ -10059,6 +10992,14 @@ export class Room {
       this.send(p.id, { type: 'stale', request: 'throw', seq: ev.seq });
       this.dropped('throw', why, p);
     };
+    // The CanStartAction fix (research 392 s3; reading, pending review): r0004 asks its action gate 0 before the
+    // claymore's and the PMN's push (r4 0x5c5780-0x5c578c, 0x5c58b8-0x5c58c4), and the room's mover asked it at the hold's
+    // command (`MoverSim.placeRefusals`). A charge with no placing hold seen since a refusal was never placed: refused
+    // 'action gate'. The telling (the charge given back) is the room's ADAPTATION over the original's silent skip; the
+    // page refuses first, silently (`GrenadeThrower.startPlacing`), so an honest page never sends one.
+    const gated = t.record.id !== ITEM.C4 && start === null && p.sim.placeRefusals > p.placeRefusalsSeen;
+    if (t.record.id !== ITEM.C4) p.placeRefusalsSeen = p.sim.placeRefusals;
+    if (gated) return told('action gate');
     if (t.record.id !== ITEM.C4 && this.netCapRefused(p, t.record.id)) return told('net cap');
     // LATER 220's third head (research 369 §2): C4's offer (0x40000) is built past the prompts' common gate (D:L452383; its
     // press D:L452029): judged on the command the press read -- the one before its placing's start the room saw, else the
@@ -10124,6 +11065,8 @@ export class Room {
         ];
         line = c4Line(this.map.grid, headEye(this.map.grid, b.feet, headPoint(b), () => true), surface, this.map.defaultMaterial ?? '', eyes);   // LATER 121, 144: the camera's eyes
       }
+      // LATER 2063 (R611): `c4Line` passes walls (two captures of the original plant through them: research 440); its only
+      // refusal is `missed`, the pick's first-hit rule (LATER 121). Was: 'c4 walled' as well, an invented rule.
       if (!line.clear) return told(`c4 ${line.why}`);
       if (line.material === C4_REFUSED_MATERIAL) return told('c4 surface');
       // FUN_005c1970 D:L476979-476985: launch at the validated target-ray point (research 209 §16).
@@ -10137,7 +11080,9 @@ export class Room {
     // ground's check, so a point no surface holds is refused for that).
     if (t.record.id !== ITEM.C4) {
       const start = this.startRefused(this.startBody(p), ev.from, true);
-      if (start) return told(`hand ${start}`);
+      // HAND-WALLED-KEYS (the main controller's (A), 2026-11-28; an instrument): `charge far` / `charge walled`, apart from
+      // the hand throw's `hand far` / `hand untied`; was `hand ${start}` for both.
+      if (start) return told(`charge ${start}`);
     }
     p.equipmentSlots.spend(ev.kind, slot);
     const g = launchGrenade(pos, [0, 0, 0], t.record);
@@ -10566,7 +11511,35 @@ export class Room {
       const origins = living();
       for (const f of this.flying) if (!alone.has(f)) this.flyFrame(f, hull, origins);
     }
+    this.ownerUpdates();
     for (let i = this.flying.length - 1; i >= 0; i--) if (this.flying[i]!.g.state === 'removed') this.flying.splice(i, 1);
+  }
+
+  /**
+   * LATER 1965 (`GRENADE_SEND_POLICY_READING`): after the step's frames, each flying or resting hand grenade's owner
+   * update as the original's DME sends it online -- the position when it moved more than 5.0 since the last told and 50 ms
+   * have passed, the velocity when it changed more than 0.1 and 50 ms have passed (a come-to-rest is the velocity's exact
+   * zero, `FUN_003c8f50` zeroing it, under the same test: `FUN_003c7060`'s at-rest signal on the copy) -- to every page,
+   * the thrower's included. The state field's only told value here is the burst (`flyFrame`, at once: every pass). The launched rounds, rockets
+   * and charges are not told (LATER 1965: the original's object for them unread). The burst is `flyFrame`'s.
+   */
+  private ownerUpdates(): void {
+    const P = GRENADE_SEND_POLICY_READING, every = (P.intervalMs / 1000) * TICK_HZ, now = this.serverClock;
+    for (const f of this.flying) {
+      const g = f.g;
+      if (!handThrown(g.record) || (g.state !== 'flight' && g.state !== 'rest')) continue;
+      const pos: V3 = [g.pos[0], g.pos[1], g.pos[2]];
+      const vel: V3 = g.state === 'rest' ? [0, 0, 0] : [g.vel[0], g.vel[1], g.vel[2]];
+      const t = f.told;                                          // seeded at its first frame (`flyFrame`): the launch
+      if (!t) continue;
+      // `FUN_0061a488` D:L526672-526674: the interval has run when last + interval < now (strict).
+      const posDue = Math.hypot(pos[0] - t.pos[0], pos[1] - t.pos[1], pos[2] - t.pos[2]) > P.posDistance && now - t.posTick > every;
+      const velDue = Math.hypot(vel[0] - t.vel[0], vel[1] - t.vel[1], vel[2] - t.vel[2]) > P.velDistance && now - t.velTick > every;
+      if (!posDue && !velDue) continue;
+      if (posDue) { t.pos = pos; t.posTick = now; }
+      if (velDue) { t.vel = vel; t.velTick = now; }
+      this.broadcast({ type: 'projectile', pid: f.pid, frame: f.frames ?? 0, ...(posDue ? { pos } : {}), ...(velDue ? { velocity: vel } : {}) });
+    }
   }
 
   /** One game frame of one projectile (`flyGrenades`): the proximity, the step, a direct hit, a blast. */
@@ -10574,13 +11547,21 @@ export class Room {
     if (f.g.state === 'removed') return;
     const tripped = f.g.record.proximity !== undefined && proximityTripped(f.g, origins);   // MINES-ROOM: told below
     const bodies: (BodyHit | HostageBodyHit)[] = [];
-    const cast = f.g.record.impact && f.g.state === 'flight' ? this.bodyCast(hull, f.owner, bodies) : hull;
+    // FIX A (LATER 1619): a hand grenade in flight meets the bodies too (`handThrown`), and bounces off them.
+    const hand = handThrown(f.g.record);
+    const cast = (f.g.record.impact || hand) && f.g.state === 'flight' ? this.bodyCast(hull, f.owner, bodies, hand, hand ? this.seenTick(f) : null) : hull;
     const start: V3 = [f.g.pos[0], f.g.pos[1], f.g.pos[2]];       // where the frame began (GRENADE_CONTACT_RANGE_READING)
+    // LATER 1965 (the review r2): the last told starts as what the pages were sent -- the launch, before its first frame.
+    if (handThrown(f.g.record)) f.told ??= { posTick: this.serverClock, pos: [f.g.pos[0], f.g.pos[1], f.g.pos[2]], velTick: this.serverClock, vel: [f.g.vel[0], f.g.vel[1], f.g.vel[2]] };
     const events = stepGrenade(f.g, GAME_FRAME_DT, cast);
+    f.frames = (f.frames ?? 0) + 1;                              // LATER 1965: the frame the owner update names
     // The body the round met this frame -- where it went off, or bounced as a dud -- takes its direct hit first.
     const met = events.find((e) => e.kind === 'explode' || e.kind === 'dud' || e.kind === 'bounce');
     const body = met && 'point' in met ? bodies.find((b) => b.point.every((v, i) => Math.abs(v - met.point[i]!) < 1e-6)) : undefined;
-    if (body) { if ('hostage' in body) this.hostageDirectHit(f, body); else this.directHit(f, body); }
+    // FIX A: an undetonated hand grenade's contact deals a body nothing -- OnWeaponHit (r0004 `FUN_005b2360`
+    // D4:L506112-506115) returns before HandleDamage for a category-'y' round not yet gone off (capture GRENADE-RANGE-r0004:
+    // the struck one's health stayed 1.0). The M67's ImpactDamage 0.2 still breaks a pane (`sceneContact`).
+    if (body && !hand) { if ('hostage' in body) this.hostageDirectHit(f, body); else this.directHit(f, body); }
     // LATER 851: every contact this frame, bounce or pass, in the order met, is a hit on the struck node -- before the
     // frame's timers (`HandleIntersections` in `PostTick`, then `HandleTimers` 0x3c99a0).
     for (const e of events) if ((e.kind === 'bounce' || e.kind === 'pass') && e.owner !== undefined) this.sceneContact(f, e.owner, e.point, start);
@@ -10597,6 +11578,9 @@ export class Room {
       // `by` with it -- this frame too (`queued`, set earlier in the frame's walk, holds the trip's second word: the
       // MINES-ROOM fold). The page still trips its own copy (LATER 930); `detonateRemote` passes over a copy gone off.
       if (f.kind === 'C4' || (tripped && !f.queued)) this.broadcast({ type: 'detonate', pid: f.pid, by: null });
+      // LATER 1965: the owner's state 2 with its position (a whole-object update, `FUN_002c16a0` applies pos then state):
+      // every copy, the thrower's included, bursts here, on the room's word (`FUN_003c6f60` D:L318419-318439).
+      if (handThrown(f.g.record)) this.broadcast({ type: 'projectile', pid: f.pid, frame: f.frames, pos: [e.point[0], e.point[1], e.point[2]], velocity: [0, 0, 0], state: 'detonated' });
       this.blast(f, e.point);
     }
   }
@@ -10630,12 +11614,17 @@ export class Room {
    * PENETRATION 0.97, a hit `HandleImpact` 0x3c8920 sets an explosive round off at, research 85 §5), through the same
    * bone boxes a round meets (`bodyVolumes`, `rayBody`; BONE-BOXES, research 398 s13.1: a round that goes off leaves the
    * walk at its first record, D:L319477-319485, its range 0 and the result 4 -- so each body gives its nearest box, any
-   * bone's, and the flight takes the nearest of all). Only a round that goes off on impact asks it: the hand grenades
-   * keep the hull (their bounce off a body, `DAT_003e14f8`, is not modelled here). The owner's own body is passed
+   * bone's, and the flight takes the nearest of all). A round that goes off on impact asks it, and since FIX A a hand
+   * grenade (`handThrown`) (LATER 1619; research 458 s3): `hand` set, a body is met at the face of the box it enters
+   * (`rayBodyFace`, GRENADE_BODY_NORMAL_READING; captures GRENADE-CONTACT-NORMAL(-B)-r0004), and `stepGrenade`'s PERSON
+   * branch bounces it off (HandleBounce r0004 `FUN_003eb0e0` D4:L345466-345479); a round that goes off on impact keeps the
+   * ray reversed (it goes off where it meets the body). The owner's own body is passed
    * over, as a bullet leaves its shooter's (`fire`: `q === p` skipped) -- the body itself, not its id: a departed
    * shooter's round meets the next page handed its id (`DEPARTED_CHARGES_READING`).
+   * LATER 2000: `seen` (a hand grenade's, `seenTick`), each body where the thrower's page drew it then --
+   * its past's volumes, alive in that picture -- as `rewoundBodies` judges a round; null, where it stands now.
    */
-  private bodyCast(hull: HullCast, owner: Player, met: (BodyHit | HostageBodyHit)[]): HullCast {
+  private bodyCast(hull: HullCast, owner: Player, met: (BodyHit | HostageBodyHit)[], hand = false, seen: number | null = null): HullCast {
     const person = SOILS.find((m) => m.name === 'PERSON')!;
     return (a, b) => {
       const hits: HullHit[] = hull(a, b);
@@ -10643,21 +11632,33 @@ export class Room {
       if (!(reach > 0)) return hits;
       const dir: V3 = [d[0] / reach, d[1] / reach, d[2] / reach];
       for (const q of this.players.values()) {
-        if (!q.alive || q === owner) continue;
-        const w = q.sim.walker.state, feet: V3 = [w.x, w.y, w.z];
-        const hit = rayBody(a, dir, reach, this.liveVolumes(q, feet));   // PRONE-TILT; HIT-POSE: the live pose's where held
+        if (q === owner) continue;
+        let volumes: PlacedBody;
+        if (seen !== null) {
+          const then = this.past(q, seen);
+          if (!then?.alive) continue;
+          const boxes = pastBoxes(then);
+          volumes = boxes ? placedVolumes(then.feet, then.yaw, boxes) : bodyVolumes(then.feet, then.yaw, then.posture, this.volumesOf(q), then.tilt, then.peek ?? 0);
+        } else {
+          if (!q.alive) continue;
+          const w = q.sim.walker.state;
+          volumes = this.liveVolumes(q, [w.x, w.y, w.z]);          // PRONE-TILT; HIT-POSE: the live pose's where held
+        }
+        const hit: { part: number; t: number; normal?: V3 } | null = hand ? rayBodyFace(a, dir, reach, volumes) : rayBody(a, dir, reach, volumes);
         if (!hit) continue;
         const point: V3 = [a[0] + dir[0] * hit.t, a[1] + dir[1] * hit.t, a[2] + dir[2] * hit.t];
-        hits.push({ point, normal: [-dir[0], -dir[1], -dir[2]], material: person, t: hit.t / reach });
+        hits.push({ point, normal: hit.normal ?? [-dir[0], -dir[1], -dir[2]], material: person, t: hit.t / reach });
         met.push({ player: q, part: hit.part, point });
       }
       // HX-1: after the players, the hostages where they stand (their own capsules at their stance).
       for (const h of this.extraction?.hostages ?? []) {
-        if (!this.extraction!.targetable(h)) continue;
-        const hit = rayBody(a, dir, reach, this.hostageLiveVolumes(h));   // PRONE-TILT-2 (5); LATER 831: the live pose's where held
+        const then = seen !== null ? this.hostagePast(h, seen) : null;
+        if (!(then ? then.alive : this.extraction!.targetable(h))) continue;   // LATER 2000 (Codex F1): alive and shown in the picture, where there is one
+        const volumes = then ? this.hostagePastVolumes(h, then) : this.hostageLiveVolumes(h);   // PRONE-TILT-2 (5); LATER 831: the live pose's where held
+        const hit: { part: number; t: number; normal?: V3 } | null = hand ? rayBodyFace(a, dir, reach, volumes) : rayBody(a, dir, reach, volumes);
         if (!hit) continue;
         const point: V3 = [a[0] + dir[0] * hit.t, a[1] + dir[1] * hit.t, a[2] + dir[2] * hit.t];
-        hits.push({ point, normal: [-dir[0], -dir[1], -dir[2]], material: person, t: hit.t / reach });
+        hits.push({ point, normal: hit.normal ?? [-dir[0], -dir[1], -dir[2]], material: person, t: hit.t / reach });
         met.push({ hostage: h, part: hit.part, point });
       }
       return hits.sort((x, y) => x.t - y.t);
@@ -10680,7 +11681,8 @@ export class Room {
     f.struck.add(q);
     if (body.part === NO_PART && IMPACT_NO_PART_READING === 'nothing') return;   // BONE-BOXES: a no-damage bone's box first
     const distance = Math.hypot(body.point[0] - f.g.launch[0], body.point[1] - f.g.launch[1], body.point[2] - f.g.launch[2]);
-    const report = { request: 'impact', weapon: r.id, part: body.part, distance, point: [body.point[0], body.point[1], body.point[2]] as V3 };   // INT.R5
+    // INT.R5; LATER 1915, 1916: the flight's trigger-shot key (`flightShotKey`), its own blast's too (`blast`): one shot (R240 (2))
+    const report = { request: 'impact', weapon: r.id, part: body.part, distance, point: [body.point[0], body.point[1], body.point[2]] as V3, shot: this.flightShotKey(f) };
     if (this.refuses(thrower, q, r.id) !== null) {               // PF-22: the gate, the owner's side at the hit
       this.combat(thrower, q, { ...report, status: 'rejected', reason: FRIENDLY_FIRE });
       return;
@@ -10707,7 +11709,7 @@ export class Room {
     this.combat(thrower, q, { ...report, status: 'applied', rawDamage: laid, healthBefore, armourBefore, killed: died });
     if (died) {
       const how: KillHow = q === f.owner ? 'suicide' : thrower ? 'weapon' : 'orphan';
-      this.kill(q, thrower, this.weaponName(r.id, r.name), how, deathCause('bullet', body.part), deathClip('bullet', body.part, q.sim.walker.stance, this.opts.random), how === 'orphan' ? f.name : undefined);
+      this.kill(q, thrower, this.weaponName(r.id, r.name), how, deathCause('bullet', body.part), deathClip('bullet', body.part, deathStanceOf(q.sim.walker, this.flinchedSinceAction(q)), this.opts.random), how === 'orphan' ? f.name : undefined);
     } else {
       // Alive, it flinches for the others as a bullet's hit does (`flinch`; FUN_005a54d0 L461397-461405): under
       // IMPACT_HIT_READING the hit is a bullet's (cause 5, as FUN_005abbc0 L464731 passes), not a blast's (cause 4,
@@ -10764,7 +11766,7 @@ export class Room {
     if (!t) return;
     const thrower = this.thrower(f);
     const point: V3 = [at[0]!, at[1]!, at[2]!];                  // the round's point (its node); LATER 992's lift is the consumers' (`blastPoint`)
-    this.blastPlayers(t, point, () => thrower, f.facing, f.name);
+    this.blastPlayers(t, point, () => thrower, f.facing, f.name, false, this.flightShotKey(f));   // LATER 1915, 1916: the flight's key, its impact's
     this.blastHostages(t, point, f.facing, thrower, f.name);   // HX-1, LATER 354
     this.blastCharges(t, point, f.facing, () => thrower, f);   // PF-36
     // MAP-06: after the players, the scene's destructibles (`sceneBlast`). AD-5: the backblast's cone and the claymore's
@@ -10821,7 +11823,7 @@ export class Room {
       const lifted = blastPoint(point);                          // LATER 992: the walk's lines and the handler's +0x48 terms
       const seen = record.ignoreExplosionDI === true || this.blastLines(lifted, feet, posture, record.explosionRadius);   // NADE-BLAST
       const out = resolveBlast(h.health, { feet, posture, yaw: h.yaw }, lifted, { record, piercing: t.piercing, fragments: t.fragments, flash: record.id === FLASHBANG_ID }, this.opts.random, seen, point);
-      if (out?.knock) h.motion?.knock(out.knock);
+      if (out?.knock) h.motion?.knock(out.knock, out.died);   // LATER 1644: the top-mount clause in `knock`
       // LATER 1188: a flashbang past the gate and the line: the cower test (`FUN_005a5250` -> ctrl vtable +0x50).
       if (record.id === FLASHBANG_ID && seen) this.extraction!.flashCower(h, lifted, record.explosionRadius);
       if (!out?.died) continue;
@@ -10902,7 +11904,10 @@ export class Room {
    * victim himself (`MPBOMB_BLAST_OWNER_READING`). `name` the departed thrower's, told with an orphan kill. `localRound`
    * a scene round's (`fireSceneRounds`; WM-SWITCH): the friendly-fire gate passes it (`ffRefuses`).
    */
-  private blastPlayers(t: { record: ThrowableRecord; piercing: number; fragments: boolean }, point: V3, ownerOf: (q: Player) => Player | null, facing: V3 | undefined, name: string, localRound = false): void {
+  private blastPlayers(
+    t: { record: ThrowableRecord; piercing: number; fragments: boolean }, point: V3, ownerOf: (q: Player) => Player | null, facing: V3 | undefined, name: string, localRound = false,
+    shot = `x${++this.damageShotSerial}`,                       // LATER 1915: the explosion's trigger-shot key, one over every victim
+  ): void {
     for (const q of [...this.players.values()]) {
       if (!q.alive) continue;
       const thrower = ownerOf(q);
@@ -10910,7 +11915,7 @@ export class Room {
       const feet: V3 = [s.x, s.y, s.z];
       // INT.R5 (research 127): the combat report's account of the blast on this SEAL -- nothing here changes for it.
       const distance = Math.hypot(feet[0] - point[0], feet[1] - point[1], feet[2] - point[2]);
-      const report = { request: 'blast', weapon: t.record.id, distance, point };
+      const report = { request: 'blast', weapon: t.record.id, distance, point, shot };
       // PF-22: the gate (`ffRefuses`): the thrower's side at the hit; a departed thrower's blast lands on anyone; the
       // backblast never on its firer or his side. Friendly fire is told the thrower inside the radius, as before.
       const refused = this.refuses(thrower, q, t.record.id, localRound);
@@ -10958,7 +11963,7 @@ export class Room {
       // PF-19: the knock through the room's one path (`layKnock`), lethal or not, in a move or not: it releases the move
       // first (D:L440993) and knocks the dead too (D:L441000-441001; KNOCK_LETHAL_IN_MOVE_READING 'knock'), before `kill`.
       // Under the old 'kill-releases' a lethal blast in a move laid none (`lethalKnockLaid`); the living's knock never.
-      const k = out.knock && lethalKnockLaid(out.died, q.sim.moves?.busy() ?? false) ? this.layKnock(q, out.knock) : null;
+      const k = out.knock && lethalKnockLaid(out.died, q.sim.moves?.busy() ?? false) ? this.layKnock(q, out.knock, out.died) : null;
       // P2 (TB-1; research 85 s9.5): a flashbang's white-out only here, past the gate and the line (`FUN_005a5250`'s
       // slot 0 from `FUN_005a0e70` D:L459228 alone; FLASH_FRIENDLY_FIRE_READING): its level told the victim (`flash`).
       const flash = kind.flash ? blastFlashLevel({ feet, yaw: s.yaw }, lifted) : null;   // FUN_005a5250 from +0x48 (D:L459228)
@@ -11189,9 +12194,17 @@ export class Room {
       if (!netRefills(record.id, { respawn: this.opts.rules === 'respawn' })) return;
       p.mags[w].refill();
     }
-    this.stopVictory(p.id); // Accepted still reload clears the prior action (ISO FUN_005a86b4).
     const posture = frame?.posture ?? p.sim.walker.posture;
     const v = frame?.velocity ?? [p.sim.walker.state.vx, p.sim.walker.state.vy, p.sim.walker.state.vz];
+    // LATER 1773: CZSealBody::Reload pops to the base (ClearToBase, which ends a dance) only when the body is still and
+    // settled -- r0001 `FUN_005a82e0` D:L462925-462926, r0004 `FUN_005ae000` D4:L503998-503999 (the still test
+    // D4:L503894-503896, `reloadMoving`'s; the compare D4:L503906-503907). SETTLED, the actor state `+0x174` against
+    // PeekBaseState (r0004 `FUN_00582e00` D4:L481062-481081, the topmost play's posture that is not 3), holds under a dance
+    // (its push stores `+0x174` as the entry's posture, r0004 `FUN_00582ea0` D4:L481112) unless a lean (state 3) is held --
+    // and the port leans under no dance (`Traversal.step`). So the still test decides: a stick past 0.1 cuts the dance
+    // first, but the rodeo's own root runs over 20 u/s for about half a second, and a reload then plays over the dance.
+    // Was: every accepted reload stopped the dance.
+    if (!reloadMoving(v[0]!, v[1]!, v[2]!)) this.stopVictory(p.id);
     // M4 (research 94 §C1.1-§C1.2): the record's `ReloadDelay` before it lands (`FUN_005c32b0`), then its class's clip
     // (`reloadFamily`: the shotgun reload for the 870 and the bolts), over its `ReloadTime` still (`FUN_005a82e0`).
     const family = reloadFamily({ item: w ? 'pistol' : 'rifle', id: record.id });
@@ -11204,6 +12217,14 @@ export class Room {
     this.layLock(p, w, count, 0, seconds, 'reload');             // LATER 336: in the offset the lock is dated with
     p.pressLock = null;                                          // LATER 72: the clip's lock takes the climb's over
     this.lockLife(p, w, posture, reloadMoving(v[0], v[1], v[2]), family, seconds);   // PF-18: the lock is the clip's life
+    // LATER 1801 (reading, pending review; the Fable re-review's G1): a reload learnt late -- the lean key on R's own command,
+    // or within FIRE_ARRIVAL_JITTER_TICKS of it, the reload's text after -- finds a peek the room started on or after R's
+    // command, which the page (knowing its R) refused: r0004 writes no lean request while IsReloading answers (FUN_0059a6e0,
+    // D4:L494382-494385, the atlas's read; r0004 not on every host). Ended here, the held key refused under the lock as the
+    // page's. A peek begun BEFORE R's command is the kept one (PEEK_HOLD_CONTINUES_READING, H506), untouched.
+    // Fold P1: only where the page's gate (`IsReloading`, `reloadCounted`: no `Moving shotgun reload`, F1) would have refused the start; the lock's timer part is 0 here.
+    const moves = p.sim.moves;
+    if (moves instanceof Traversal && moves.peeking() !== 0 && p.peekAskedAt >= count && p.reloadCounted[w]) moves.endPeek();
     // A1 (LATER 218): a rifle reload named before a worded take and decided after it -- its clip cut at the take.
     const holding = p.mounted !== null ? this.turrets[p.mounted] : undefined;
     const late = holding?.word === true && count <= holding.mountCount;
@@ -11290,6 +12311,7 @@ export class Room {
     // NCW-2 B-trade: the last command run alive -- inside the victim's own run of a command (F3: a fall's death), the one
     // before it, which completed alive.
     victim.diedSeq = !victim.synced ? -1 : this.ownRun?.p === victim ? this.ownRun.before : victim.sim.seq;
+    victim.tradeRef = null; victim.tradeLook.clear();            // LATER 1650: the trade's looks start at this death
     victim.deathClip = clip; victim.deathCause = cause;          // PF-28: a joiner's corpse (`joinWire`)
     const moves = victim.sim.moves;
     if (moves) {
@@ -11306,6 +12328,7 @@ export class Room {
     if (this.opts.rules === 'classic' && this.inRound()) this.worldDrops.death(victim);   // PF-34: DROP_RESPAWN_RULE_READING
     victim.deaths++; victim.roundDeaths++;                        // +0x556 and the round block's +0x59e
     let line: KillHow = how;
+    let enemyKill: Player | null = null;                         // LATER 1974: the one death an assist scores at
     if (how === 'orphan') {
       // no one's: the victim is not charged a suicide, and nobody left in the room takes the kill
     } else if (!killer || killer === victim) {
@@ -11316,6 +12339,7 @@ export class Room {
       killer.teamKills++;                                         // PF-26: +0x16 / +0x5a2 (FUN_00545c10 L411850)
     } else {
       killer.kills++; killer.roundKills++; killer.score += 2; killer.roundScore += 2;   // FUN_00545290 on +0x58c: +0xc, +0x3c
+      enemyKill = killer;
     }
     // PF-26, HEADSHOT_COUNT_READING (research 216): a kill whose fatal part is the head (part 0, cause 3, research 91 s1
     // L464739-464743) counts its killer a headshot (+0x544); the writer of the round block's +0x58c was not traced.
@@ -11323,6 +12347,7 @@ export class Room {
     // The death voice through the gate (`FUN_0053b710`): withheld within `VOICE_GATE_S` of the body's last voice.
     const voiced = this.tick >= victim.voiceGateUntil;
     this.broadcast({ type: 'kill', killer: killer?.id ?? null, victim: victim.id, weapon, how: line, clip, ...(killerName !== undefined ? { killerName } : {}), cause, voiced });
+    if (enemyKill) this.scoreAssists(victim, enemyKill);         // LATER 1974 (OT.R186): after the record saw the kill, before its score
     this.broadcast(this.scoreEvent());                         // the rows change: the scoreboard follows (research 91 §11)
     if (this.opts.rules === 'respawn') this.reportLifeDamage(victim);   // WM-DATA task 3b: to the victim alone, the kill final (DAMAGE_REPORT_ADAPTATION)
     this.voiceDeath(victim.id);                                  // SVC-20c: the flag cleared; 0x22's ask without respawn or for a ghost
@@ -11335,6 +12360,8 @@ export class Room {
       if ('attacker' in by) this.ruleEvent({ name: 'player.kill', attacker: by.attacker, victim: victim.id, ...named });
       if (this.opts.rules === 'classic' || this.ruleOut.has(victim.id)) this.ruleEvent({ name: 'player.eliminated', player: victim.id });
     }
+    // The optional tap (`RoomOptions.tap`): every kill alike, last -- the killer's seat (none, or the victim's own: null)
+    this.tap?.killed(killer && killer !== victim ? killer.id : null, victim.id);
   }
 
   // ---- the clock (W3.R11; classic: the maps' `objectives` script, research 91 section 18) ----
@@ -11810,6 +12837,9 @@ export class Room {
     if (this.state.phase !== 'waiting' || this.opts.solo) return false;
     let seal = joining === 'seal' ? 1 : 0, terrorist = joining === 'terrorist' ? 1 : 0;
     for (const p of this.players.values()) { if (p.team === 'seal') seal++; else terrorist++; }
+    // RESPAWN-LONE-START (the owner's departure, `RESPAWN_LONE_START_ADAPTATION`): a game lobby's respawn room (`loneStart`)
+    // waits for no second side
+    if (this.opts.loneStart === true && respawnLoneStart(this.opts.rules === 'respawn', seal + terrorist)) return false;
     return seal === 0 || terrorist === 0;
   }
 
@@ -11868,7 +12898,11 @@ export class Room {
     if (this.opts.solo) return this.players.size > 0;
     let seal = 0, terrorist = 0;
     for (const p of this.players.values()) { if (p.team === 'seal') seal++; else terrorist++; }
-    return seal > 0 && terrorist > 0;
+    // RESPAWN-LONE-START (the owner's departure, `RESPAWN_LONE_START_ADAPTATION`): in a game lobby's respawn room
+    // (`loneStart`; never the Forge's or the FF lobby's) one seat is both sides seated -- the launch, the waiting clock (no
+    // call-off, no abandon in the load hold) and the call-off read it; the classic-only readers (`abandonIfSideEmpty`,
+    // the between-rounds abandon) never reach this in a respawn room
+    return (seal > 0 && terrorist > 0) || (this.opts.loneStart === true && respawnLoneStart(this.opts.rules === 'respawn', seal + terrorist));
   }
 
   /** NET-RES-2b (NET-RES.R6): both sides have a seat not held away (`away`): a classic round may start. */
@@ -11908,6 +12942,7 @@ export class Room {
     this.victoryRequests.clear();                                // LATER 327 (#456): the page numbers from 1 again at each match's mount
     this.tauntRequests.renumber(); this.communicationRequests.renumber();   // OBF-20: the Chat menu's sends, numbered from 1 by each mount too
     this.matchLeavers = [];                                      // SVC-07: the match's leavers go with its counters
+    this.missionClock.reset(); this.deathStamps.clear();         // LATER 1859 (R85 (2)): CMission::Open zeroes +0xe0 at each map load
   }
 
   /** SVC-12d: a new match's id (research 155 §4.2): the next serial in this room, its start on the room's clock. */
@@ -11931,6 +12966,7 @@ export class Room {
     this.round++;
     this.roundSerial++;
     this.roundLeavers = [];                                      // SVC-12d
+    this.rateCloses.clear();                                     // LATER 1955: a round's rate closes (`rateClosed`)
     this.state = { phase: 'play', startedAt: this.tick, endsAt: this.tick + this.opts.roundSeconds * TICK_HZ };
     this.ruleOut.clear(); this.ruleMatchOver = false;            // FCW-31: a rule's elimination and match end are the round's
     if (newMatch) this.ruleEvent({ name: 'match.start' });      // FCW-31: before the round's spawns
@@ -11975,6 +13011,7 @@ export class Room {
       type: 'roundStart', round: this.round, seconds: this.opts.roundSeconds, wins: { ...this.wins }, rounds: this.opts.maxRounds,
       epoch: this.roundSerial & 0xffff, startTick: this.roundStartTick, ...(passedBy.length ? { ghosts: passedBy } : {}),
     });
+    this.tap?.roundOpening();                                    // the optional tap (`RoomOptions.tap`): the round's start, every seat alike
     // The page's round UI resets its help. Re-tell this existing death with its room age, never restart its wait.
     if (keepLoadDeaths) for (const p of this.players.values()) if (p.deadAtLoad) this.tellLoadDeath(p, this.tick - p.diedAt);
     this.voiceRoundStart(newMatch);                              // SVC-20b-relay / SVC-20c: the level's 0 or the rebuild's +0xc4
@@ -11985,6 +13022,9 @@ export class Room {
     this.opts.onRoundStart?.(this.round);
     this.tellSeats();                                            // SEAT_CLAIM_ADAPTATION: a game's launch opens its claims
     this.broadcast(this.scoreEvent());
+    // The optional tap (`RoomOptions.tap`), last: the round started for every seat connected (a second call, after
+    // `roundOpening` above: the sends between them stay before it)
+    this.tap?.roundStarted(this.conns.keys());
   }
 
   /**
@@ -11995,7 +13035,7 @@ export class Room {
    * a fresh source re-read; research 348 §2 records that limit.
    */
   private endRound(decided?: Team | null): void {
-    this.roundPrimaryObjectives(this.map.gameType ?? 0);       // R4P-252: FUN_00224d10 for every player at the end (D:L76026-76028)
+    this.roundPrimaryObjectives(this.playedType ?? 0);         // DGR A1: the played type; R4P-252: FUN_00224d10 for every player at the end (D:L76026-76028)
     const side = { seal: 0, terrorist: 0 };
     // Research 348 §2: `objectives/success2` compares the round points before the MP exit state's bonuses.
     for (const p of this.players.values()) side[p.team] += p.roundScore;
@@ -12028,10 +13068,12 @@ export class Room {
     this.lastResult = { ...over, at: this.tick };                // PF-28: a joiner's result panel (RESULT_CLOCK_READING)
     if (matchOver) this.ruleEvent({ name: 'match.end', fields: { winner: this.wins.seal > this.wins.terrorist ? 'seal' : this.wins.terrorist > this.wins.seal ? 'terrorist' : 'none' } });
     this.broadcast({ type: 'roundOver', ...over });
-    this.reportRoundDamage();                                    // WM-DATA task 3: each player's own, sent, never broadcast
+    this.reportRoundDamage();                                   // WM-DATA task 3: each player's own, sent, never broadcast
     this.broadcast(this.scoreEvent());
     this.opts.onRoundOver?.(this.roundReport(winner, matchOver, over.stats));   // SVC-12c / SVC-12d (FUN_00223970)
     this.voteKickAt = this.tick + voteKickDelayS(screens) * TICK_HZ;   // SVC-23d: VOTE_KICK_POINT_READING's screen
+    // The optional tap (`RoomOptions.tap`), last: the round's end for every seat connected
+    this.tap?.roundOver(this.conns.keys());
   }
 
   /**
@@ -12043,7 +13085,7 @@ export class Room {
     this.settleRewind();                                         // NCW-1: the open pulls counted in this round's signals
     const results = this.handOverOf(winner, matchOver, emptied);
     return {
-      round: this.round, matchOver, respawn: this.opts.rules === 'respawn', gameType: this.map.gameType ?? 0, wins: { ...this.wins },
+      round: this.round, matchOver, respawn: this.opts.rules === 'respawn', gameType: this.playedType ?? 0, wins: { ...this.wins },
       roundMs: Math.round(((this.tick - (this.roundStartTick ?? this.tick)) * 1000) / TICK_HZ),
       seats: [...this.players.values()].map((p) => ({ id: p.id, team: p.team, kills: p.kills, roundKills: p.roundKills, deaths: p.deaths, score: p.score, stats: stats[p.id]! })),
       signals: [...this.players.values()].map((p) => ({
@@ -12084,6 +13126,27 @@ export class Room {
   /** SVC-12d: a seat as the round's result carries it (SVC-13a's `RatingSeat` but the rating, the store's). */
   private ratingSeat(p: Player, account: number): RoomRatingSeat {
     return { id: String(account), account, side: p.team, score: p.score, joinedInProgress: p.joinedInProgress, spectator: false, ghost: this.ghostOf(p) };
+  }
+
+  /**
+   * LATER 1974 ASSIST-SCORE-PLUS-ONE (the owner's intentional divergence, R427 / R505 / OT.R186): at an enemy kill, after its
+   * `kill` broadcast -- which the match record observes synchronously (`broadcast` -> `opts.recorder.event`), crediting
+   * the death's assists there (`MatchRecorder.died`) -- each assister the record names for THIS death (`assistersAt`) who
+   * is still a player here gets `ASSIST_SCORE_OWNER` on his match and round score, once; never the killer or the victim --
+   * a real score point (R505), read by every reader of `score` / `roundScore`. No reader, or a throw: none, the kill stands.
+   */
+  private scoreAssists(victim: Player, killer: Player): void {
+    const read = this.opts.assistersAt;
+    if (!read) return;
+    let ids: readonly number[];
+    try { ids = read(victim.id, killer.id); } catch { return; }
+    const paid = new Set<Player>();
+    for (const id of ids) {
+      const p = this.players.get(id);
+      if (!p || p === killer || p === victim || paid.has(p)) continue;
+      paid.add(p);
+      p.score += ASSIST_SCORE_OWNER; p.roundScore += ASSIST_SCORE_OWNER;
+    }
   }
 
   /**
@@ -12154,7 +13217,7 @@ export class Room {
     });
     if (!matchOver || emptied) return [round];
     const final: RoomMatchResult = {
-      kind: 'match', match, gameType: this.map.gameType ?? 0, respawn, roundsPlayed: this.round,
+      kind: 'match', match, gameType: this.playedType ?? 0, respawn, roundsPlayed: this.round,
       sealRoundWins: this.wins.seal, terroristRoundWins: this.wins.terrorist,
       seats: this.matchSeats(players, accounts),
     };
@@ -12582,6 +13645,9 @@ export class Room {
     const rows: ScoreRow[] = [...this.players.values()].map((p) => ({
       id: p.id, name: this.lobby.member(p.id)?.name ?? '', team: p.team, kills: p.kills, deaths: p.deaths, score: p.score,
       alive: p.alive, ping: p.ping, ...this.botMark(p.id),
+      // SCOREBOARD-LATE-SEAT: a late console not loaded has no actor, so no board lists it (`ScoreRow.awaitingLoad`;
+      // `GetTeamMembers` FUN_0022de60 D:L80575-80625, `LATE_SEAT_ACTOR_READING`); the row stays for the consoles' count.
+      ...(p.awaitingLoad ? { awaitingLoad: true as const } : {}),
       roundKills: p.roundKills, roundDeaths: p.roundDeaths, roundScore: p.roundScore,   // the round block (additive): the round lists
       ...assists(p.id),                                          // WM-DATA (a), protocol 17: absent without a match record
       ...(this.clans.has(p.id) ? { clan: this.clans.get(p.id)! } : {}),   // CLAN-TAG-ROUND: additive (research 275 §2.1)
@@ -12622,6 +13688,14 @@ export class Room {
     // relay. A stall's flushed talk is so dropped, not a 4005.
     if (seat.tokens < 1) { this.voiceDrops.bucket++; counts.bucket++; return true; }   // VOICE-LATE: counted (`takeVoiceDrops`)
     seat.tokens -= 1;
+    // LATER 1971: a muted seat's frame dropped and counted, no strike; any talk it holds ended (a mute landing mid-talk, or
+    // a press the sweep granted before it), and it told why, once a mute
+    if (this.opts.voiceMuted?.(id) === true) {
+      counts.muted++;
+      this.voiceTell({ changed: this.voiceFloor.talkOff(id, now), moved: new Set() });
+      this.voiceMutedTell(id);
+      return true;
+    }
     if (this.voiceFloor.holder(seat.channel)?.owner !== id) { counts.floor++; return true; }
     counts.relayed++;
     const down = encodeVoiceDown({ speaker: id, seq: up.seq, packets: up.packets });
@@ -12639,7 +13713,7 @@ export class Room {
   /** VOICE-LATE-3: `id`'s line of `voiceCounts`, made at his first frame. */
   private voiceTalker(id: number): VoiceTalkerCounts {
     let c = this.voiceTalkers.get(id);
-    if (!c) { c = { received: 0, bad: 0, bucket: 0, floor: 0, relayed: 0, sends: 0, skipped: 0 }; this.voiceTalkers.set(id, c); }
+    if (!c) { c = { received: 0, bad: 0, bucket: 0, floor: 0, relayed: 0, sends: 0, skipped: 0, muted: 0 }; this.voiceTalkers.set(id, c); }
     return c;
   }
 
@@ -12648,7 +13722,29 @@ export class Room {
     const seat = this.voice.get(id);
     if (!seat) return;
     const now = this.opts.now();
+    // LATER 1971: a muted seat's press never reaches `talkOn` -- which would keep it waiting for the sweep to grant -- but
+    // `talkOff` (a press already waiting cleared), and the seat told why, once a mute. Unmuted, the line is re-armed.
+    const muted = this.opts.voiceMuted?.(id) === true;
+    if (!muted) this.voiceMutedTold.delete(id);
+    if (on && muted) {
+      this.voiceTell({ changed: this.voiceFloor.talkOff(id, now), moved: new Set() });
+      this.voiceMutedTell(id);
+      return;
+    }
     this.voiceTell({ changed: on ? this.voiceFloor.talkOn(id, seat.channel, now) : this.voiceFloor.talkOff(id, now), moved: new Set() });
+  }
+
+  /** LATER 1971: the seats told `VOICE_MUTED_WORDS_ADAPTATION` since their last unmuted talk press. */
+  private readonly voiceMutedTold = new Set<number>();
+
+  /**
+   * LATER 1971: the muted seat's line -- a private `system` event (`send`, as the hello's restart notice: never broadcast,
+   * never recorded), once a mute: sent at its first refused press or dropped frame, again only after an unmuted press.
+   */
+  private voiceMutedTell(id: number): void {
+    if (this.voiceMutedTold.has(id)) return;
+    this.voiceMutedTold.add(id);
+    this.send(id, { type: 'system', severity: VOICE_MUTED_SEVERITY_ADAPTATION, text: VOICE_MUTED_WORDS_ADAPTATION });
   }
 
   /**
@@ -12985,19 +14081,21 @@ export class Room {
    * does not hold yet that `healthTold` gives it (`TEAM_HEALTH_RECIPIENTS_ADAPTATION`: the seat's side and the
    * spectators), never its own seat's (its `hurt` holds them). Every connection here has its welcome: `hello` enters it
    * (`conns.set`) only past every refusal and sends the welcome in the same call, and `drop` takes it out. Sent, not
-   * broadcast: a `.s2r` does not record it (no replay page reads it; research 321 section 4.2.1).
+   * broadcast: a `.s2r` does not record it (no replay page reads it; research 321 section 4.2.1). HOSTAGE-VIP-HEALTH-BAR
+   * (LATER 1622; `ESCORTEE_HEALTH_WIRE_READING`): each escortee's bytes too (the room's hostages, ESCORT's VIPs), published
+   * the same way and sent to every connection, either side and the spectators.
    */
   private tellHealth(): void {
     for (const p of this.players.values()) {
-      const now = partHealthBytes(p.health);
-      if (p.partBytes === null) { p.partBytes = now; p.partTold.fill(this.tick); continue; }
-      let next: number[] | null = null;
-      for (let i = 0; i < now.length; i++) {
-        if (now[i] === p.partBytes[i] || this.tick - p.partTold[i]! < PART_HEALTH_INTERVAL_TICKS_READING) continue;
-        (next ??= [...p.partBytes])[i] = now[i]!;
-        p.partTold[i] = this.tick;
-      }
-      if (next) p.partBytes = next;
+      const next = this.publishParts(p.health, p.partBytes, p.partTold);
+      if (next !== p.partBytes) p.partBytes = next;
+    }
+    // HOSTAGE-VIP-HEALTH-BAR (LATER 1622; ESCORTEE_HEALTH_WIRE_READING): each escortee's bytes, published as a seat's.
+    for (const h of this.extraction?.hostages ?? []) {
+      if (!h.health) continue;                                  // a thin escortee with no Health (a rig's stand-in): skipped
+      let e = this.escorteeParts.get(h.id);
+      if (!e) this.escorteeParts.set(h.id, (e = { bytes: null, told: [0, 0, 0, 0, 0, 0] }));
+      e.bytes = this.publishParts(h.health, e.bytes, e.told);
     }
     for (const [id, conn] of this.conns) {
       const me = this.players.get(id);
@@ -13010,7 +14108,35 @@ export class Room {
         conn.send(told);
         if (conn.cpu === true) botProfiler()?.cpuHealth(told.length);   // BOP-1: a CPU's received work, counted
       }
+      // HOSTAGE-VIP-HEALTH-BAR: every escortee's to every connection -- no side test, as the reticle's special branch has
+      // none (FUN_00215c10 D:L70137-70158, D:L70213-70219) -- under the seat's own ids (an escortee's from HOSTAGE_ID_BASE).
+      for (const [hid, e] of this.escorteeParts) {
+        if (e.bytes === null || sent?.get(hid) === e.bytes) continue;
+        if (!sent) this.healthSent.set(id, (sent = new Map()));
+        sent.set(hid, e.bytes);
+        const told = JSON.stringify({ type: 'health', id: hid, parts: [...e.bytes] } satisfies ServerEvent);
+        conn.send(told);
+        if (conn.cpu === true) botProfiler()?.cpuHealth(told.length);
+      }
     }
+  }
+
+  /**
+   * NU-3c pass 1 for one body: its six part bytes now (`partHealthBytes`), each published when it differs from the last
+   * published and its own last publication is `PART_HEALTH_INTERVAL_TICKS_READING` back (`FUN_0061a488`
+   * D:L526672-526674, D:L526693); the first publication whole. Answers the published bytes -- the same array while none
+   * changed (pass 2 compares by identity), a new one when any did -- and stamps `told` in place.
+   */
+  private publishParts(health: Health, last: readonly number[] | null, told: number[]): number[] {
+    const now = partHealthBytes(health);
+    if (last === null) { told.fill(this.tick); return now; }
+    let next: number[] | null = null;
+    for (let i = 0; i < now.length; i++) {
+      if (now[i] === last[i] || this.tick - told[i]! < PART_HEALTH_INTERVAL_TICKS_READING) continue;
+      (next ??= [...last])[i] = now[i]!;
+      told[i] = this.tick;
+    }
+    return next ?? (last as number[]);
   }
 
   /**
@@ -13104,7 +14230,7 @@ export class Room {
     this.valveFeed(ev);
     if (ev.type === 'roundStart') {
       // What a page's welcome tells it (`gameValves`' welcome): the map's type and the rules, the room's own.
-      this.world.setKeptValve('mp_game_type', this.map.gameType ?? 0);
+      this.world.setKeptValve('mp_game_type', this.playedType ?? 0);   // DGR A1 (OT.R137): the played type
       this.world.setKeptValve('mp_allow_respawn', this.opts.rules === 'respawn' ? 1 : 0);
     }
     // NCW-7 (the review F1, Codex P2): the ping the whole room was sent, from the rows themselves; a score built for one
@@ -13188,6 +14314,42 @@ export class Room {
     const p = this.players.get(id);
     if (!p || !p.alive) return false;
     this.kill(p, p, null, 'suicide', DEATH_CAUSE.BULLET);
+    return true;
+  }
+
+  /**
+   * LATER 1934. Browser adaptation, `?devmode` only (the page's dev `teleport`, `viewer/src/main.ts`, in the test room's own
+   * match): no original -- the game has no teleport. Not a game rule. The seat's mover stood at the feet facing `yaw` as
+   * the page's respawn stands its own (seeded, the facing laid before the seed frame), and what the seat had queued
+   * before it -- made at the old feet under the old look, which the page forgot with its old mover -- dropped unrun, so
+   * it never runs at the new feet. Each dropped command, in order, is charged as `run` charges a command it runs
+   * (`charge`: the numbers lost before it, at most what the credit buys less the dropped commands behind it, told to the
+   * gate; it and they counted as run, charged to the credit while the credit holds a command, and to the window's time);
+   * a seat not yet synced is charged nothing. The mover's number moves past them, so the intake's floor refuses their
+   * late copies and no gap is waited on. Every event then waiting on a command at or under that number -- a dropped one,
+   * or the last one run (a round waits for the command after its own) -- is refused as `decide`'s stale bound refuses it
+   * (`refuseStale`: the page told `stale`, its prediction refunded), never decided at the new feet. False when the seat
+   * is missing.
+   */
+  devTeleport(id: number, x: number, y: number, z: number, yaw: number): boolean {
+    const p = this.players.get(id);
+    if (!p) return false;
+    const gone = [...p.cut, ...p.queue];
+    p.queue.length = 0; p.queued.clear(); p.cut.length = 0; p.gapSince = -1;
+    const slot = this.tick % CATCHUP_WINDOW_TICKS_PLACEHOLDER;
+    gone.forEach((cmd, i) => {
+      if (cmd.seq <= p.sim.seq) return;                          // never back (the intake keeps the queue above it)
+      if (p.synced) this.charge(p, cmd.seq, slot, p.credit >= 1, gone.length - 1 - i);
+      p.sim.seq = cmd.seq;
+    });
+    for (let i = 0; i < p.pending.length;) {
+      const ev = p.pending[i]!.ev;
+      if (ev.seq <= p.sim.seq) { p.pending.splice(i, 1); this.refuseStale(p, ev); continue; }
+      i++;
+    }
+    p.sim.walker.seed(x, y, z);
+    p.sim.walker.state.yaw = yaw;
+    p.sim.walker.runSeedFrame();
     return true;
   }
 
@@ -13351,6 +14513,7 @@ function setLock(p: Player, w: 0 | 1, count: number, timer: number, clip: number
   p.reloadUntil[w] = count + lockTicks(timer, clip);
   p.lockClock[w] = clock + lockTicks(timer, clip);
   p.lockKind[w] = kind;
+  p.reloadCounted[w] = true;                                     // L50 fold F1: until its clip is picked (`lockLife`)
 }
 
 /**
@@ -13378,9 +14541,9 @@ function isSurface(v: unknown): v is { path: string; point: V3 } {
 }
 
 /** A `loadout` request's picks off the wire: a list of at most `MAX_LOADOUT_PICKS` whole slots and ids, or null. */
-function picksOf(raw: unknown): Pick[] | null {
+function picksOf(raw: unknown): LoadoutPick[] | null {
   if (!Array.isArray(raw) || raw.length > MAX_LOADOUT_PICKS) return null;
-  const out: Pick[] = [];
+  const out: LoadoutPick[] = [];
   for (const v of raw) {
     const o = v as Record<string, unknown> | null;
     if (!o || typeof o !== 'object' || !isInt(o.slot) || !isInt(o.id)) return null;

@@ -88,6 +88,43 @@ describe('the pointer', () => {
     expect(page.ctl.S.screen).toBe('rooms');
   });
 
+  // LATER 2078 (probe 2, three runs alike on a box): at the phone rule the stage is one scrolling column with the help
+  // panel under the list, and the panel's height follows the focused row (126 / 158 / 189 px measured). A hover that
+  // moved the focus changed that height, the scrolled stage re-clamped, the rows moved ~31 px under a pointer that had
+  // not moved, the NEXT row took the hover, and the focus flipped between the two every frame; the press then landed on
+  // whichever was there (a slider's track took a value). As the Home list since LR-28: where the draw of the new focus
+  // moves the rows, the hover moves no focus -- at the phone rule no list takes it; a press focuses the row it lands on.
+  it('at the phone rule a hover moves no focus on a list; above it the hover still does (LATER 2078)', () => {
+    const width = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+    try {
+      page = bootConsole(document, window, sampleAdapters(), { keymap: true });
+      page.ctl.doAct('opt:display');
+      page.ctl.S.input = 'pointer';
+      page.render();
+      const rows = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#stage [data-key="options"] [data-act="optrow"]')];
+      const focused = (): number => rows().findIndex((r) => r.classList.contains('is-focused'));
+      expect(rows().length).toBeGreaterThan(2);
+      rows()[2]!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      page.render();
+      expect(focused()).toBe(2);                              // above the rule: CX-51's hover stands
+      Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+      rows()[1]!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      page.render();
+      expect(focused()).toBe(2);                              // at the rule: the hover moved nothing
+      // The rule's own edge (`NARROW_PX`, 760): at 760 the list is the phone's and takes no hover; at 761 it does.
+      Object.defineProperty(window, 'innerWidth', { value: 760, configurable: true });
+      rows()[0]!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      page.render();
+      expect(focused()).toBe(2);
+      Object.defineProperty(window, 'innerWidth', { value: 761, configurable: true });
+      rows()[0]!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      page.render();
+      expect(focused()).toBe(0);
+    } finally {
+      if (width) Object.defineProperty(window, 'innerWidth', width); else delete (window as unknown as { innerWidth?: number }).innerWidth;
+    }
+  });
+
   it('in pad mode hover does not move focus', () => {
     page = bootConsole(document, window, sampleAdapters(), { keymap: true });
     page.ctl.S.input = 'pad';
@@ -103,6 +140,164 @@ describe('the pointer', () => {
     expect(page.ctl.S.cat).toBe(settings);
     (document.querySelector('#legend [data-act="press"][data-b="cross"]') as HTMLElement).click();
     expect(page.ctl.S.screen).toBe('options');
+  });
+});
+
+/**
+ * The launcher's mouse on every list (the owner's order: "roll in a broader mouse works for all ui through the menus"; a
+ * browser adaptation, product track). Two holes the source showed: the mouseover handler's row selector left out the rows
+ * `hoverNow` already knows -- Server Information's (`svrow`), Mods' (`mdrow`), the Pressure controller setup's steps
+ * (`pssrow`), Button mapping's slots (`remapslot`) -- and the Replays list (`replay`) had no hover at all; and a press
+ * whose rows moved before its release (a focus drawn between them) did the Cross of whatever row the release found. Now
+ * every list's row takes the hover above the phone rule (none at it, LATER 2078), and a click is the pressed row's: where
+ * the row at the release is not the row at the press, the pressed row takes the focus and nothing is crossed.
+ */
+describe('the launcher\'s mouse on every list', () => {
+  type Screen = ReturnType<typeof createState>['screen'];
+  const width = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+  let detach: (() => void) | undefined;
+  let ctl: ConsoleController | undefined;
+  afterEach(() => {
+    detach?.(); ctl?.dispose(); detach = ctl = undefined;
+    document.getElementById('mouse-rows')?.remove();
+    if (width) Object.defineProperty(window, 'innerWidth', width); else delete (window as unknown as { innerWidth?: number }).innerWidth;
+  });
+  const setWidth = (px: number): void => { Object.defineProperty(window, 'innerWidth', { value: px, configurable: true }); };
+
+  /** A controller on `screen` in pointer mode, the page's inputs attached, and three rows of `act` (no renderer: the rows are the input's). */
+  function rig(screen: Screen, act: string, boxClass = '') {
+    const A = sampleAdapters();
+    const S = createState(A);
+    const c = new ConsoleController(S, A, { render() {}, announce() {}, fit() {} });
+    ctl = c;
+    detach = attachInput(document, window, c, { keymap: false, frame: { request() { return 1; }, cancel() {} } });
+    S.screen = screen;
+    S.input = 'pointer';
+    const box = document.createElement('div');
+    box.id = 'mouse-rows';
+    if (boxClass) box.className = boxClass;
+    for (let i = 0; i < 3; i++) {
+      const r = document.createElement('div');
+      r.dataset.act = act; r.dataset.i = String(i);
+      if (act === 'remapslot') r.dataset.c = '0';
+      box.append(r);
+    }
+    document.body.append(box);
+    return { S, c, rows: [...box.children] as HTMLElement[] };
+  }
+  const over = (el: HTMLElement): void => { el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); };
+
+  const LISTS: [string, Screen, string, (S: ReturnType<typeof createState>) => number][] = [
+    ['Server Information', 'server', 'svrow', (S) => S.sv.row],
+    ['Mods', 'mods', 'mdrow', (S) => S.md.row],
+    ['the Pressure controller setup', 'pressureSetup', 'pssrow', (S) => S.ps.row],
+    ['Replays', 'replays', 'replay', (S) => S.rp.row],
+    ['Button mapping\'s slots', 'remap', 'remapslot', (S) => S.rm.row],
+  ];
+  // box-ml1 at 05076dd763: these two read the list's row in the state after the hover, but every draw normalizes it to
+  // the rows its data holds (`normalize`, state.ts: Server Information, Mods, Replays and Button mapping by their data;
+  // the Pressure controller setup to a fixed 7), and this rig draws three rows the sample data does not hold, so a hover
+  // on row 2 snapped back. What the input owns is the call it makes: which list's row, at which width. The grammar's
+  // own move (`hoverNow`, `pressedRowFocus`) is held by grammar.test.ts and by the move-cue case below.
+  it.each(LISTS)('a hover focuses a row of %s above the phone rule (761 px) and none at it (760 px)', (_name, screen, act) => {
+    const { c, rows } = rig(screen, act);
+    const hovers = vi.spyOn(c, 'hover').mockImplementation(() => {});
+    setWidth(760);
+    over(rows[2]!);
+    expect(hovers).not.toHaveBeenCalled();                        // at the rule: LATER 2078's, unchanged
+    setWidth(761);
+    over(rows[2]!);
+    over(rows[1]!);
+    expect(hovers.mock.calls).toEqual([[act, 2], [act, 1]]);
+  });
+
+  it('a click whose row at the release is not the row at the press focuses the pressed row and crosses nothing', () => {
+    const { c, rows } = rig('server', 'svrow');
+    const presses = vi.spyOn(c, 'press').mockImplementation(() => {});
+    const focuses = vi.spyOn(c, 'pressedRowFocus').mockImplementation(() => {});
+    setWidth(1024);
+    rows[0]!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    rows[2]!.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));   // the rows moved under the pointer
+    rows[2]!.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+    expect(focuses.mock.calls).toEqual([['svrow', 0]]);
+    expect(presses).not.toHaveBeenCalled();
+    // At the phone rule too: the press's row, not the release's (the hover's narrow return is the hover's only).
+    setWidth(390);
+    rows[1]!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    rows[0]!.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    rows[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+    expect(focuses.mock.calls).toEqual([['svrow', 0], ['svrow', 1]]);
+    expect(presses).not.toHaveBeenCalled();
+  });
+
+  it('a click whose release is on the pressed row is that row\'s Cross, as before; a click no press began is its own row\'s', () => {
+    const { S, c, rows } = rig('server', 'svrow');
+    const presses = vi.spyOn(c, 'press').mockImplementation(() => {});
+    rows[1]!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    rows[1]!.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    rows[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+    expect(S.sv.row).toBe(1);
+    expect(presses.mock.calls).toEqual([['cross']]);
+    rows[2]!.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));   // synthetic: no press of its own
+    expect(S.sv.row).toBe(2);
+    expect(presses.mock.calls).toEqual([['cross'], ['cross']]);
+  });
+
+  // The review's fold (1): the pressed row's focus is a click's focus move, so it plays the move cue a click's move plays
+  // (CX-51, `pointer`), once, and no act's cue (nothing is crossed).
+  it('a click whose rows moved plays the move cue once for the pressed row\'s focus, and no confirm', () => {
+    const { S, c, rows } = rig('server', 'svrow');
+    const played: string[] = [];
+    c.A.cue = { selection: () => { played.push('move'); }, play: (k) => { played.push(k); } };
+    const presses = vi.spyOn(c, 'press');
+    setWidth(1024);
+    S.sv.row = 2;
+    rows[0]!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    rows[2]!.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    rows[2]!.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+    expect(S.sv.row).toBe(0);
+    expect(presses).not.toHaveBeenCalled();
+    expect(played).toEqual(['move']);
+  });
+
+  // The review's fold (2): a release anywhere inside the pressed row is that row's -- on Button mapping a slot sits inside
+  // its row (`render/remap.ts`), so a press on the slot released on the row's own label is the row's Cross as before.
+  function remapRows() {
+    const t = rig('remap', 'remaprow');
+    for (const r of t.rows) {
+      const label = document.createElement('span'); label.className = 'label';
+      const slot = document.createElement('span'); slot.dataset.act = 'remapslot'; slot.dataset.i = r.dataset.i!; slot.dataset.c = '0';
+      r.append(label, slot);
+    }
+    const acts = vi.spyOn(t.c as unknown as { remapAct: () => void }, 'remapAct').mockImplementation(() => {});
+    const part = (row: number, sel: string): HTMLElement => t.rows[row]!.querySelector<HTMLElement>(sel)!;
+    const click = (down: HTMLElement, up: HTMLElement): void => {
+      down.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+      up.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+      up.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+    };
+    return { ...t, acts, part, click };
+  }
+  it('on Button mapping a press on a row\'s slot released on that row\'s label is one Cross of that row', () => {
+    const { S, acts, part, click } = remapRows();
+    click(part(1, '[data-act="remapslot"]'), part(1, '.label'));
+    expect(S.rm.row).toBe(1);
+    expect(acts).toHaveBeenCalledTimes(1);
+  });
+  it('on Button mapping a press on one row\'s slot released on another row\'s label focuses the pressed row, no Cross', () => {
+    const { S, acts, part, click } = remapRows();
+    S.rm.row = 2;
+    click(part(0, '[data-act="remapslot"]'), part(2, '.label'));
+    expect(S.rm.row).toBe(0);
+    expect(acts).not.toHaveBeenCalled();
+  });
+
+  it('the page\'s Home list still takes no hover (LR-24 / LR-28)', () => {
+    const { S, rows } = rig('home', 'item', 'cx-home is-page');
+    setWidth(1024);
+    const at = S.item[S.cat] ?? 0;
+    over(rows[2]!);
+    expect(S.item[S.cat] ?? 0).toBe(at);
   });
 });
 

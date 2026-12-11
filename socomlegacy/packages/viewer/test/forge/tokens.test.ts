@@ -86,9 +86,10 @@ describe('FUI-7: the Forge reads the design system through one alias block (FUI.
     expect(reads.filter((r) => r.fallback).map((r) => `${r.name} in ${show(r.d)}`)).toEqual([]);
   });
 
-  // FC2 (H453, the owner's FUI.R4 question): his look's raw values, left as he wrote them, fail this case until the owner
-  // chooses (tokens at his values, his rules exempted by name, or his look changed): held as `it.fails`, registered.
-  it.fails('the one alias block: every colour, type role, radius, shadow and z-index of the forge is a token', () => {
+  // FC2 (H453, the owner's FUI.R4 question): held as `it.fails` while his look's raw values failed it. PR #6 (the Forge's
+  // owner, OT.R112), 2026-12-06: his alias block now reads tokens throughout (tokens.css; the box's run on 7fb9611827
+  // reported the `it.fails` passing), so the case is held as a plain test again.
+  it('the one alias block: every colour, type role, radius, shadow and z-index of the forge is a token', () => {
     const own = decls({ tokens: TOKENS }).filter((d) => d.prop.startsWith('--fx-'));
     expect(own.length).toBeGreaterThan(20);
     // Each value reads a system or forge token; the only bare numbers are the forge's own stacking steps (FUI-7: the
@@ -187,6 +188,84 @@ describe('FUI-7: the type floor (VP-8)', () => {
     const sized = new Set(panel.filter((d) => (d.prop === 'font' || d.prop === 'font-size') && (size(d) ?? 0) >= 13).map((d) => d.selector));
     const dimText = panel.filter((d) => d.prop === 'color' && /var\(--agent-dim\)/.test(d.value)).map((d) => d.selector);
     expect(dimText.filter((s) => !sized.has(s) && !INHERITS_CARD_BODY.has(s))).toEqual([]);
+  });
+
+  // The owner, 2026-12-06, R1003: the Forge keeps its own type scale inside the Forge; the 13 px floor for dim text binds
+  // everything outside it unchanged. The alias block serves three scopes, so each is read on its own: a scope's token is
+  // the last declaration in tokens.css whose selector list names that scope exactly (the same selector, so the same
+  // specificity: source order decides), over the system's own tokens.
+  const FORGE_SCOPE = 'body.forge-page';
+  const OUT_OF_FORGE = ['body:not(.forge-page) .agent-panel', 'body:not(.forge-page) .agent-testroom-dock'];
+  const scoped = (scope: string): Map<string, string> => {
+    const map = new Map<string, string>();
+    for (const d of declarations('ds', ds('tokens.css') + ds('base.css'))) if (!map.has(d.prop)) map.set(d.prop, d.value);
+    for (const d of decls({ tokens: TOKENS })) if (d.selector.split(',').map((s) => s.trim()).includes(scope)) map.set(d.prop, d.value);
+    return map;
+  };
+  /** `size` above, against one scope's tokens. */
+  const sizeIn = (map: Map<string, string>, d: Decl): number | null => {
+    let v = d.value;
+    for (let i = 0; i < 4; i++) {
+      const m = /^var\((--[a-z0-9-]+)\)$/.exec(v);
+      if (!m) break;
+      v = map.get(m[1]!) ?? v;
+    }
+    const px = d.prop === 'font' || d.prop.startsWith('--fx-type') ? /(\d+(?:\.\d+)?)px\s*(?:\/|\s)/.exec(v) : /^(\d+(?:\.\d+)?)px$/.exec(v);
+    return px ? Number(px[1]) : null;
+  };
+  const caption = (scope: string): number | null => sizeIn(scoped(scope), { file: 'tokens', selector: scope, prop: 'font', value: 'var(--fx-type-caption)' });
+
+  it('the caption token: the Forge\'s own scale inside the Forge, 13 px or more outside it (R1003)', () => {
+    // Inside the Forge its own scale stands (R1003): the caption may be the Forge's 11 px, never under it.
+    expect(caption(FORGE_SCOPE), FORGE_SCOPE).not.toBeNull();
+    expect(caption(FORGE_SCOPE)!, FORGE_SCOPE).toBeGreaterThanOrEqual(11);
+    // Outside it -- the /agent page's card and the test room's dock -- the caption is dim text's 13 px or more.
+    for (const scope of OUT_OF_FORGE) expect(caption(scope) ?? 0, scope).toBeGreaterThanOrEqual(13);
+    // A rule that sets the caption and does not serve the Forge names out-of-Forge scopes only, so it never matches
+    // under `body.forge-page`.
+    const others = decls({ tokens: TOKENS }).filter((d) => d.prop === '--fx-type-caption' && !d.selector.split(',').map((s) => s.trim()).includes(FORGE_SCOPE));
+    for (const d of others) for (const s of d.selector.split(',').map((x) => x.trim())) expect(s, show(d)).toMatch(/^body:not\(\.forge-page\) /);
+  });
+
+  it('outside the Forge, the agent card\'s dim text is never under 13 px in either scope (R1003; REVIEW-3-SHADOW 3)', () => {
+    const panel = decls({ panel: SHEETS.panel });
+    const dimRules = new Set(panel.filter((d) => d.prop === 'color' && /var\(--agent-dim\)/.test(d.value)).map((d) => d.selector));
+    const typed = panel.filter((d) => dimRules.has(d.selector) && (d.prop === 'font' || d.prop === 'font-size'));
+    expect(typed.length).toBeGreaterThan(0);
+    for (const scope of OUT_OF_FORGE) {
+      const map = scoped(scope);
+      expect(typed.filter((d) => (sizeIn(map, d) ?? 99) < 13).map((d) => `${scope}: ${show(d)}`)).toEqual([]);
+    }
+  });
+
+  it('outside the Forge, every type token resolves in its own scope, and title, body and control are the pre-import values (R1003)', () => {
+    // The 941801b98a re-review's finding 3: `--fx-font-ui` is declared only under `body.forge-page` and the theme swatch
+    // (themes.css), so a token reading it outside the Forge is invalid at computed-value time and the card takes the host
+    // page's font. Each out-of-Forge scope's `--fx-type-*` reads, followed to the bottom, name only what that scope declares.
+    const themesOnly = new Set(declarations('themes', read(src('forge/themes.css'))).filter((d) => d.prop.startsWith('--fx-')).map((d) => d.prop));
+    expect(themesOnly.has('--fx-font-ui'), 'themes.css declares the Forge\'s UI face').toBe(true);
+    const unresolved = (map: Map<string, string>, value: string, seen = new Set<string>()): string[] =>
+      [...value.matchAll(/var\((--[a-z0-9-]+)/g)].flatMap((m) => {
+        const name = m[1]!;
+        if (!map.has(name)) return [name];
+        if (seen.has(name)) return [];
+        seen.add(name);
+        return unresolved(map, map.get(name)!, seen);
+      });
+    for (const scope of OUT_OF_FORGE) {
+      const map = scoped(scope);
+      const types = [...map.keys()].filter((k) => k.startsWith('--fx-type-'));
+      expect(types.length, scope).toBeGreaterThanOrEqual(5);
+      for (const t of types) {
+        expect(unresolved(map, map.get(t)!), `${scope}: ${t}: ${map.get(t)}`).toEqual([]);
+        expect(map.get(t), `${scope}: ${t}`).not.toMatch(/var\(--fx-font-ui\)/);
+        for (const name of themesOnly) if (!map.has(name)) expect(map.get(t), `${scope}: ${t} reads themes.css's ${name}`).not.toContain(`var(${name})`);
+      }
+      // The block's values before PR #6's import (`git show aa447c605d:socomlegacy/packages/viewer/src/forge/tokens.css`).
+      expect(map.get('--fx-type-title'), scope).toBe('var(--s2u-type-panel-heading)');
+      expect(map.get('--fx-type-body'), scope).toBe('400 13px/18px var(--s2u-font-body)');
+      expect(map.get('--fx-type-control'), scope).toBe('400 12px/16px var(--s2u-font-body)');
+    }
   });
 });
 

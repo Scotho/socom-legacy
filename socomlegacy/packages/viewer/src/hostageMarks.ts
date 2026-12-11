@@ -1,5 +1,5 @@
 import { zoneCentre, type AiMaps } from '@s2u/scene';
-import type { CompassMark } from './hud';
+import type { CompassMark } from './hudLayout';
 
 /**
  * HX-5 (web sprint 31; socomlegacy/docs/research/239 s5; research 190 D): EXTRACTION's compass marks, pure -- the page
@@ -16,7 +16,10 @@ import type { CompassMark } from './hud';
  * HOSTAGE_MARK_READING (190 D): a hostage's mark is type 4, `ret_hostage`, made at its AI's set-up (`FUN_005434b0(actor,
  * 4, 0)` D:L434920) when its fireteam word shares a bit with the local player's (D:L410155) -- both sides, a hostage's
  * 0xC0020000 meeting each -- and on a remote by the AI word's bit 29 (`FUN_0056f4c0` D:L432836-432841); drawn in (62, 49,
- * 36), always, pulsing. [reading]
+ * 36), always, pulsing. ESCORT-VIP-MARKS (2026-11-30): the same test on ESCORT's VIPs, 0x40020000, meets the SEALs'
+ * 0x40000001 alone and never the Terrorists' 0x80000100 -- a Terrorist's compass shows no VIP (`NetPage.hostageMarks`;
+ * the decompilation's tree, `gamez/zseal/seal.cpp` `CZSealBody::CreateCompassAnchor`, `gamez/zseal/seal_ai.cpp`
+ * `CRemoteCtrl::SetAiNetState`). [reading]
  */
 export const HOSTAGE_MARK_READING = 'type 4, (62,49,36), always, pulsing';
 

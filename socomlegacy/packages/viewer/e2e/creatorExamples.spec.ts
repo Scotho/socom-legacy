@@ -39,26 +39,27 @@ test('a static starter previews, imports once, undoes, and survives download/reo
   // The name field is shown, not typed, since the owner's 2026-11-06 ruling (`../src/forge/page.ts` `layoutNameIn.readOnly`,
   // daed4f539): the layout is named as a file opened names it -- its own name, the undo's start (`openLayout` resets the
   // history) -- on the same base. Saves > Save as names it too, but records no step for Undo to come back to.
+  // PR #6: the layout's name is a read-only span (crispy: "just make it a readonly text"): its text is read, not a value.
   const name = page.getByLabel('Layout name');
   const before = info.outputPath('before-starter.json');
   mkdirSync(info.outputPath(), { recursive: true });
   writeFileSync(before, JSON.stringify(recordOfLayout({ forge: 1, base: { kind: 'map', archive: 'MP2' }, pieces: [], spawns: [] }, 'Before starter')));
   await page.locator('input[type=file][accept=".json,application/json"]').setInputFiles(before);
-  await expect(name).toHaveValue('Before starter');
+  await expect(name).toHaveText('Before starter');
   await expectBase(page, /frostfire/i);
   await openStarters(page);
   const panel = page.locator('[data-creator-examples]');
   await panel.locator('[data-starter-id="static-mood"]').click();
   await expect(panel.getByRole('status')).toContainText('ready to apply');
-  await expect(name).toHaveValue('Before starter');
+  await expect(name).toHaveText('Before starter');
   await panel.locator('[data-apply-starter]').click();
   await expect(panel.getByRole('status')).toContainText('Starter applied');
   await panel.getByRole('button', { name: 'Close', exact: true }).click();
-  await expect(name).toHaveValue('Static dusk settings');
+  await expect(name).toHaveText('Static dusk settings');
   await page.locator('header.fx-top').getByRole('button', { name: /^Undo\b/ }).click();
-  await expect(name).toHaveValue('Before starter');
+  await expect(name).toHaveText('Before starter');
   await page.locator('header.fx-top').getByRole('button', { name: /^Redo\b/ }).click();
-  await expect(name).toHaveValue('Static dusk settings');
+  await expect(name).toHaveText('Static dusk settings');
   await openSaves(page);                                                // FC2-4 (EDITOR-MAP T4): File > Saves...
   const download = page.waitForEvent('download');
   await page.locator('.fx-modal').getByRole('button', { name: 'Download', exact: true }).click();
@@ -72,8 +73,8 @@ test('a static starter previews, imports once, undoes, and survives download/reo
   await page.locator('.fx-modal').getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.locator('.fx-saves-list')).toContainText('After export');
   await page.locator('.fx-modal').getByRole('button', { name: 'Close', exact: true }).click();
-  await expect(name).toHaveValue('After export');
+  await expect(name).toHaveText('After export');
   await page.locator('input[type=file][accept=".json,application/json"]').setInputFiles(file);
-  await expect(name).toHaveValue('Static dusk settings');
+  await expect(name).toHaveText('Static dusk settings');
   expect(errors).toEqual([]);
 });

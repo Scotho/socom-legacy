@@ -1,3 +1,4 @@
+import { slideKindOfFlags } from '../../steepSlide';
 import type { CollisionOwner, GridParams } from '@s2u/scene';
 import { packGround, type GroundData } from '../../mover';
 import { displacementGrid } from './displacement';
@@ -61,7 +62,8 @@ export function packCollision(c: CollisionMesh): GroundData {
   // `packGround` reads the words as a `WorldPoly`'s fields; the sixth splits back into app flags, inside, reverb.
   const ground = packGround(c.grid, c.polys.map((p) => ({
     modelName: '', path: '', ptcount: p.points.length, ditype: p.surface[0], material: p.surface[1], cameratype: p.surface[2], region: p.surface[3],
-    appflags: p.surface[4] & 7, inside: (p.surface[4] >> 3) & 1, reverbZone: (p.surface[4] >> 4) & 1, points: Float32Array.from(p.points.flat()),
+    appflags: p.surface[4] & 7, inside: (p.surface[4] >> 3) & 1, reverbZone: (p.surface[4] >> 4) & 1, slideKind: slideKindOfFlags(p.surface[4]),
+    points: Float32Array.from(p.points.flat()),
   })), owners, c.defaultMaterial);   // FLE-2 (ours): the map's default soil
   // The flag word's bits past the reverb zone, which the split above drops, go back as they were read.
   c.polys.forEach((p, i) => { ground.fields[i * FIELDS + 5] = p.surface[4] >>> 0; });

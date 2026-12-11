@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { emptyLayout } from '../src/forge/layout';
-import { placingTool } from './forgeBase';
+import { pressPlacingTool } from './forgeBase';
 import { forgeStoredList } from './forgeStore';
 
 /**
@@ -67,7 +67,7 @@ test('LATER 215: a joiner back from the lobby keeps an unreadable autosave aside
   await expect.poll(async () => JSON.parse((await stored()).aside || '[]'), { timeout: 10_000, message: 'the return set the unreadable autosave aside' }).toEqual([UNREADABLE]);
   // The next write: an edit of the layout left open (the host's), autosaved after its 300 ms. PR #5: the button spawns at
   // once and selects it (`../test/forge/spawnAtOnce.test.ts`); no click on the view follows.
-  await placingTool(page, 'Spawn SEAL').click();                  // OT.R112: the tools row's label (`./forgeBase`)
+  await pressPlacingTool(page, 'Spawn SEAL');                  // LATER 2218: Spawn's list, then its tool (`./forgeBase`)
   await expect(page.locator('.fx-outliner')).toContainText('Spawn A');
   // The edit itself, not merely "readable": the store held '' at the join, so a poll for "not UNREADABLE" would pass at once.
   await expect.poll(async () => (await stored()).layout, { timeout: 10_000, message: 'the edit was autosaved (the write this spec is about)' }).toContain('["A",');

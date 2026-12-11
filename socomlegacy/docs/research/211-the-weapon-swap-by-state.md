@@ -363,6 +363,20 @@ code's own constants (§1), a reading pending review; the name keeps its suffix 
   which swap clip plays there (C3); what `Normalize` does on `seal_prone_rifle2pistol` (the loader key is not traced);
   whether `FUN_005a7de0(actor,1,1)` refuses a swap mid-throw (206 §1.2); how the lowered swap's frame-0 rifle jump
   looks on the original (C1).
+- **Capture-scored on r0004 (SEAT-CAPTESTS, 2026-11-29; fresh Fable reviews: captests-M-turnair FAIL on F1, folded at aac8897876; its delta re-read PASS WITH FINDINGS, mega-2026-11-28-reviews/captests-fold-aac8897876-REVIEW.md; the record-backed run of the fold's assertions owed at the box).** `viewer/test/rifleRangeM.capture.test.ts`
+  runs the port's room mover (`MoverSim`, `Walker.swapWeapon`) against RIFLE-RANGE-M-r0004's M2 cells and
+  RIFLE-RANGE-M2B-r0004 (PCSX2 PC runs of r0004, NOT the box configuration; the M82A1A standing still, one round, then
+  L2; blind to the port; EXTERNAL, `S2U_RIFLE_RANGE_M_RECORD` / `S2U_RIFLE_RANGE_M2B_RECORD`, zips sha256
+  75245fe2...af5f / 61fc9ff8...7a41). Measured: the slot word `K+0x824` changes on the very row the pad buffer first
+  shows L2 (6 of 6 switches), so the switch acts in the update that reads the press; the swap action (53) holds 37 / 38
+  / 38 frame-counter steps, within one update of the standing clip's seconds `swapStand` 1.32 x (31/32)^2 = 1.2388 s
+  (37.13 game frames) -- PROVEN to an update (0.033 s): its playback is held (1.25 reds the test), its key count only to
+  that (31 or 33 keys stay green). The clip's END is the driver's end test (`swapPlayedOut`: it ends once t passes
+  P x e^2 less half a game frame, 1.2221 s), which predicts the 37 / 38 / 38 spans and is the port's 74 ticks (1.2333 s)
+  on the room's 60 Hz clock exactly -- not a tick short (the review's F3); pinned at 74 ticks, which reds if the
+  half-frame term is dropped or the playback is 1.34. A press inside the clip (+0.97 s, the same slot
+  asked) changes nothing and the port's clip ends on the same tick; after the clip (+2.0 s) a press of the slot in hand
+  is a no-op (no clip), the port's mover starting nothing (`MoverSim`'s same-slot guard; dropping it reds that test).
 
 ## 10. The fire button held through a swap (TRIGGER-SWAP, 2026-11-09)
 
@@ -541,6 +555,7 @@ the outcomes measured (upload pending).
   2), `takeSlot` (keys 3-5), the inventory's open (`kitChangeGate`) and take (`shoulderGate`), and `Kit.select`'s
   `canSwap`. Tests: `throwAgain.test.ts` ("LATER 792", and the GRENADE-RETHROW fold's two last-grenade cases, whose
   "the firearm taken" was the stand-in firearm's, corrected), on the page's assembly (the one firearm, a real `Play`).
+- **r0004's gate on the pistol peek tosses (W5 B7 2026-11-28; LATER 1484).** The swap refusal under a held R1 holds at r0004 (`CanChangeItem` r4 `FUN_005ae9d0`; edge clause D4:L504247-504248), but r0004's throw-start gate `FUN_005a3350` calls `IsThrowing(actor, 0)`, whose r0004 list adds 'Pistol peek right/left toss' (0x661630 / 0x661660): those tosses are GATED at r0004, and the port's `throwReleaseOf` (`weaponRaise.ts:510-513`) files them ungated -- after a pistol peek toss with R1 held, r0004 accepts L1 for about 67 ms after the clip ends and the port refuses it. Owed as LATER 1484 (a port fix, not applied here).
 - **Consequences.** §10.4's firearm swap under a held button and an item taken up over a held firearm trigger
   (`suspendTrigger`) are reached now only through a press on the swap's own update (the edge 2), as in the original.
   The room (`packages/match/src/room.ts` `swapRefused`) has no edge clause and needs none here: the page is the authority

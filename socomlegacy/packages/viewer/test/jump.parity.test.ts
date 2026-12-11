@@ -151,10 +151,13 @@ describe('movement.jump: the standing jump (FUN_0057e1b0 under 15, seal_jump 1.1
     expect(w.action).toBeNull();
   });
 
-  it('gives way to the stick past NoInterrupt 0.7 of its phase: on tick 44 (0.733 s), not on tick 43', () => {
+  // LATER 1710 (reading, pending review; atlas-parity's read w-later1710-jumplength): the cut reads the phase BEFORE the
+  // tick's advance (D4:L456866-456895), so the first tick whose pre-advance phase is past 0.7 cuts: the 45th (was the 44th,
+  // the phase tested after the advance).
+  it('gives way to the stick past NoInterrupt 0.7 of its phase, read before the tick advances it: on tick 45 (0.750 s), not on tick 44', () => {
     const w = flat();
     w.jump();
-    for (let i = 0; i < 43; i++) w.tick(FORWARD);
+    for (let i = 0; i < 44; i++) w.tick(FORWARD);
     expect(w.action?.name).toBe('jump');
     w.tick(FORWARD);
     expect(w.action).toBeNull();
@@ -246,7 +249,8 @@ describe('movement.landing: the landing clips and the lock (FUN_005af590, FUN_00
     expect(high.action?.name).toBe('landHard');
   });
 
-  it('Jump land hard holds 55 ticks (0.903 s) and gives way to the stick past NoInterrupt 0.35: tick 20, not 19', () => {
+  // LATER 1710: the cut's phase is read before the tick's advance -- tick 21 (was 20).
+  it('Jump land hard holds 55 ticks (0.903 s) and gives way to the stick past NoInterrupt 0.35, read before the advance: tick 21, not 20', () => {
     const fall = (): Walker => {
       const w = new Walker(world([floorPoly(-200, -200, 0, 200, 42), floorPoly(-200, -200, 600, 200, 0)]));
       w.place(-30, 43, 0);
@@ -265,7 +269,7 @@ describe('movement.landing: the landing clips and the lock (FUN_005af590, FUN_00
     still.tick(STILL);
     expect(still.action).toBeNull();
     const cut = fall();
-    for (let i = 0; i < 19; i++) cut.tick(FORWARD);
+    for (let i = 0; i < 20; i++) cut.tick(FORWARD);
     expect(cut.action?.name).toBe('landHard');
     cut.tick(FORWARD);
     expect(cut.action).toBeNull();

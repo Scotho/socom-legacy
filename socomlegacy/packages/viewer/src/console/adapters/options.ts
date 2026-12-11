@@ -5,6 +5,7 @@ import { codModernChosen, COD_MODERN_VALUE } from '../../controllerModern';
 import { CONTROLLER_LABEL_CHOICES, readControllerLabels, saveControllerLabels, STEAM_CONTROLLER_HELP } from '../../controllerLabels';
 import { stickTunersOfPreset, VIDEO_PICTURES, type ValveEntry } from '@s2u/ui';
 import { MOBILE_LAYOUT_ROW } from '../../mobileLayout';
+import { setTouchControlsHidden, TOUCH_CONTROLS_ROW, TOUCH_CONTROLS_VALUES, touchControlsHidden } from '../../touchControlsSetting';
 import { gameMicrophoneOn, MIC_DEVICE_KEY, MIC_ENABLED_KEY } from '../../gameMicrophone';
 import { launcherState, type LauncherState } from '../../modern/launcherState';
 import { CONTROLS, SLIDER_RANGE_PERCENT, SLIDER_STEP_PERCENT, STICK_PRESET_CUSTOM, tunerDefault, type Control } from '../../modern/settings/model';
@@ -12,7 +13,7 @@ import { cardOptionStore, TUNER_SAVE_SETTLE_MS_ADAPTATION, type OptionStore } fr
 import { pageSettings } from '../../pageStore';
 import { PAD_SELECTION_KEY } from '../../setupPad';
 import { TOUCHPAD_CROUCH_TOAST } from '../../controllerInput';
-import { STANCE_MODE_ABOUT, STANCE_MODE_WORDS, STANCE_SEPARATE_BINDS_TIP, controllerStanceMode, defaultController, readPreference, savePreference, setControllerStanceMode } from '../../startupSettings';
+import { AUTO_STEP_UP_ABOUT, STANCE_MODE_ABOUT, STANCE_MODE_WORDS, STANCE_SEPARATE_BINDS_TIP, controllerAutoStepUp, controllerStanceMode, defaultController, readPreference, savePreference, setControllerAutoStepUp, setControllerStanceMode } from '../../startupSettings';
 import { pagePicture, pictureDefault, ps2ProfileApplies } from '../../picture';
 import { ceilingWords, effectiveShape, pageShape, VIDEO_SHAPES, type VideoShape } from '../../shape';
 import { CHAT_IN_CHOICES, FROM_OTHERS_WORDS, MY_VOICE_CHOICES, MY_VOICE_WORDS, VOICE_IN_CHOICES, DETAILS_CHOICES, DETAILS_WORDS, onStreamerChange, readStreamer, saveStreamerRow, setStreamerMode, STREAMER_DEFAULTS_ADAPTATION } from '../../streamerMode';
@@ -20,28 +21,45 @@ import { CLAN_TAGS_CHOICES, CLAN_TAGS_DEFAULT_ADAPTATION, CLAN_TAGS_WORDS, readC
 import { NAME_TAGS_DEFAULT_ADAPTATION, NAME_TAGS_LOOKS, NAME_TAGS_WORDS, readNameTags, saveNameTags } from '../../nameTags';
 import { AMBIENCE_VOLUME_DEFAULT_ADAPTATION, AMBIENCE_VOLUME_VALUES, readAmbienceVolume, saveAmbienceVolume } from '../../ambienceVolume';
 import { RANGE_READOUT_DEFAULT_ADAPTATION, RANGE_READOUT_VALUES, RANGE_READOUT_WORDS, readRangeReadout, saveRangeReadout } from '../../rangeReadout';
+import { PROFANITY_FILTER_DEFAULT_ADAPTATION, PROFANITY_FILTER_VALUES, PROFANITY_FILTER_WORDS, PROFANITY_LIST_ATTRIBUTION, readProfanityFilter, saveProfanityFilter } from '../../profanityFilter';
 import { JOIN_LEAVE_LINE_DEFAULT_ADAPTATION, JOIN_LEAVE_LINE_VALUES, JOIN_LEAVE_LINE_WORDS, readJoinLeaveLine, saveJoinLeaveLine } from '../../joinLeaveLine';
+import { CROSSHAIR_COLOUR_DEFAULT_ADAPTATION, CROSSHAIR_COLOUR_VALUES, CROSSHAIR_COLOUR_WORDS, crosshairHexLabel, crosshairSwatch, parseCrosshairHex, readCrosshairColour, readCrosshairCustom, saveCrosshairColour, saveCrosshairCustom } from '../../crosshairColour';
 import { CEILING_DEVICE, isCustom, PRESET_VALUES, resolveAutomatic, VIDEO_SCHEMA, videoSettingsKeeperV2, type Preset, type Rows, type VideoRow, type VideoSettingsV2 } from '../../videoSettings';
 import { asksForWebGPU, GRAPHICS_BACKEND_APPLY_NOTE, GRAPHICS_BACKEND_KEY, graphicsBackendOverride, readGraphicsBackend, type GraphicsBackendPreference } from '../../graphicsBackend';
 import { LIGHTWEIGHT_MATCH_DEFAULT_ADAPTATION, LIGHTWEIGHT_MATCH_KEY, lightweightMatchEligible, lightweightMatchSavedChoice } from '../../lightweightMatchOptIn';
-import { appleGraphics, pageAppleGpu, pageDeviceClass, type DeviceClass } from '../../deviceClass';
+import { appleGraphics, detectDeviceClass, pageAppleGpu, pageDeviceClass, pageDeviceSignals, type DeviceClass } from '../../deviceClass';
+import { XBOX_HOST_ABOUT, xboxHostLinks, type XboxHostLinks } from '../xboxHostLinks';
 import { wantsTouchControls } from '../../touch';
-import { presetOfRows } from '../../autoQuality';
+import { autoSavedAge, autoSavedHow, detectedProbeWords, presetOfRows } from '../../autoQuality';
 import { clearGraphicsDemoted, readGraphicsDemoted } from '../../graphicsDemotion';
 import type { IconName } from '../icons';
 import { BACKEND_WORDS } from '../render/extract';
-import { PAD_DEAD_ZONE_ABOUT, PAD_DEAD_ZONE_LABEL } from '../render/remap';
+import { PAD_DEAD_ZONE_ABOUT, PAD_DEAD_ZONE_LABEL, PAD_DEAD_ZONE_LABELS } from '../render/remap';
 import { APPEARANCE, THEMES, hex } from '../render/theme';
 import { BACKDROP_URL } from '../backdrop';
 import { installAction, readInstallSurface, type InstallSurface } from '../../pwa/install';
 import { UPDATE_NOTICE } from '../../pwa/update';
 import { pageVersion } from '../pageVersion';
 import { pagePerfLine } from '../../perfLine';
-import { INSTALL_APP_ROW, KEPT_DISC_ROW, REMAP_ROW, SHARE_SEND_ROW, THEME_PANEL_ROW, type Adapters, type KeptDisc, type OptCat, type OptRow } from '../state';
+import { pagePackReport } from '../../packs/packReport';
+import { renderingAtWords } from '../../matchViewport';
+import { INSTALL_APP_ROW, KEPT_DISC_ROW, MAP_BRIGHTNESS_LIST_ROW, REMAP_ROW, SETTINGS_EXPORT_ROW, SETTINGS_IMPORT_ROW, SHARE_SEND_ROW, THEME_PANEL_ROW, XBOX_HOST_DOWNLOAD_ROW, XBOX_HOST_GUIDE_ROW, type Adapters, type KeptDisc, type OptCat, type OptRow } from '../state';
 import { SHARE_SEND_ROW_ABOUT, SHARE_SEND_ROW_ACTION, SHARE_SEND_ROW_LABEL, SHARE_SEND_ROW_NOTE } from '../../discShareWords';
 import type { LivePad } from './pad';
 import { SKIP_MENU_HINT, SKIP_MENU_LABEL, SKIP_MENU_ROW, setSkipMenu, skipMenuOn } from '../skipMenu';
 import { texturePackSpecs } from '../texturePackSetting';
+import { domTransferFiles, settingsTransferPanels, type TransferFiles } from '../settingsTransferPanel';
+import { domColourPicker, rowAnchor, type ColourPicker } from '../colourPicker';
+import { pageSettingKeys } from '../../pageStore';
+import { MAP_BRIGHTNESS_PERCENTS_ADAPTATION, MAP_BRIGHTNESS_ROW, mapBrightnessList, mapInPlay, readMapBrightness, resetAllMapBrightness, saveMapBrightness } from '../../mapBrightness';
+import { PICTURE_SATURATION_DEFAULT, PICTURE_SATURATION_ROW, PICTURE_SATURATION_VALUES, readSaturation, saturationLabel, saveSaturation } from '../../pictureSaturation';
+
+/**
+ * LATER 1913 MAP-BRIGHTNESS-LIST (`../../mapBrightness` `MAP_BRIGHTNESS_LIST_ADAPTATION`; a browser adaptation): the
+ * pushed 'Brightness per map' panel's rows -- one per offered map, by the key the match writes -- and its reset of them all.
+ */
+export const mapBrightnessListRow = (archive: string): string => `map-brightness:${archive}`;
+export const MAP_BRIGHTNESS_LIST_RESET_ROW = 'map-brightness-reset';
 
 /**
  * The console launcher's Options (slice 2, part i; CX-5): the options that really exist, and none of the prototype's
@@ -195,10 +213,22 @@ export const VIDEO_ROW_LABELS: Readonly<Record<VideoRow['key'], string>> = {
   shadows: 'Shadows', detailDistance: 'Detail distance', antialias: 'Antialias', filtering: 'Texture filtering',
   graphics: 'Renderer', power: 'Graphics chip', colourFilter: 'Colour filter',
 };
-/** The groups' headings; the first group's row carries the tab's "This browser" heading instead. */
-export const VIDEO_GROUP_HEADINGS: Readonly<Record<VideoRow['group'], string>> = { quality: 'Quality', display: 'Display', detail: 'Detail', renderer: 'Renderer', picture: 'Picture' };
+/**
+ * The groups' headings on the Video tab. LUI-2 (the launcher submenus plan's row-to-tab map; a browser adaptation): Preset
+ * and the resolution rows lead the tab with no heading (`quality`, `display`: ''), the schema's detail group is headed
+ * Quality, then Renderer and Picture.
+ */
+export const VIDEO_GROUP_HEADINGS: Readonly<Record<VideoRow['group'], string>> = { quality: '', display: '', detail: 'Quality', renderer: 'Renderer', picture: 'Picture' };
 /** Restore defaults: Automatic, every row its values, the readout off (the keeper's `restoreDefaults`). */
 export const VIDEO_RESTORE_ROW = 'video-restore';
+/**
+ * LUI-2 (the plan: "Restore defaults says it resets every row above it but resets the video group only"): the row's words
+ * say what it resets -- the video settings the keeper holds (Preset, the resolution, quality and renderer rows, the colour
+ * filter, Dynamic resolution and the HUD tab's Performance overlay) -- and what it keeps. A browser adaptation.
+ */
+export const VIDEO_RESTORE_LABEL = 'Restore video defaults';
+export const VIDEO_RESTORE_HINT = 'Preset, resolution, quality and renderer back to Automatic';
+export const VIDEO_RESTORE_ABOUT = 'Puts Preset and the resolution, quality and renderer rows and the colour filter back to Automatic -- what this device was found to suit -- turns Dynamic resolution back on and the performance overlay (on the HUD tab) off. Brightness, Saturation, Sharpness, Shape, the screen position, Head bob, the texture pack and every other tab keep their values. The next match tries this device again.';
 /** This device (the spec §4.2): the readouts and the Xbox pick's way out. */
 export const DEVICE_GROUP_HEADING = 'This device';
 export const DEVICE_MEMORY_ROW = 'device-memory';
@@ -222,6 +252,20 @@ const ADDRESS_WORDS: Readonly<Record<GraphicsBackendPreference, string>> = { aut
  * draws these same rows, so it works mid-match. It changes nothing the game does.
  */
 export const PERF_LINE_ROW = 'perf-line';
+
+/**
+ * RENDER-SCALE-CLIMB (the owner, 2026-12-09, "yes please"; product track, a browser adaptation with no original): Options >
+ * Display's "Dynamic resolution" under "This browser", after Max resolution -- Off / On (On by default,
+ * `../../videoSettings` `DYNAMIC_RESOLUTION_DEFAULT_ADAPTATION`): On, the match's governor trades pixels for frames as
+ * before; Off, it holds the resolution chosen above. And under it a read-only line, "Rendering at 75% (1440 x 810)", from
+ * the running match's governor (`../../matchViewport` `renderingAtWords`), redrawn while it changes
+ * (`RENDERING_AT_REFRESH_MS_ADAPTATION`). Both are drawn in the launcher and over a match. Neither changes the game.
+ */
+export const DYNAMIC_RESOLUTION_ROW = 'dynamic-resolution';
+export const RENDERING_AT_ROW = 'rendering-at';
+export const DYNAMIC_RESOLUTION_ABOUT = 'A browser option, not part of the game. On, the picture draws fewer pixels when the frame rate falls and climbs back when it recovers. Off, it always draws at the resolution chosen above. The frame cap and the other rows are the same either way.';
+/** RENDER-SCALE-CLIMB: how often, ms, the Rendering at line is read while a match runs; the rows are redrawn only when its words change. */
+export const RENDERING_AT_REFRESH_MS_ADAPTATION = 1000;
 
 /**
  * SS-2 (H422 answered (a), the owner, Craig, 2026-11-07; product track, a browser adaptation with no original): Options >
@@ -265,8 +309,42 @@ export const RANGE_READOUT_ROW = 'range-readout';
  * at a match's mount, as the Range readout is.
  */
 export const JOIN_LEAVE_LINE_ROW = 'join-leave-line';
+/**
+ * CROSSHAIR-COLOUR (product track, a browser adaptation with no original; proposed for the owner's ruling): Options >
+ * Display's "Crosshair color" under "This browser", after Join/leave lines -- Original first and by default
+ * (`../../crosshairColour` `CROSSHAIR_COLOUR_DEFAULT_ADAPTATION`, the game's own resting colour), then the named colours,
+ * then Custom. It replaces the reticle's resting colour alone; the game's colours on a target, a blocked muzzle, a climb
+ * and an empty weapon are drawn as before. A match follows a pick live (`../../matchFirearm`).
+ */
+export const CROSSHAIR_COLOUR_ROW = 'crosshair-colour';
+/**
+ * CROSSHAIR-COLOUR: the two rows drawn under Crosshair colour only while that is Custom, both setting the player's own
+ * colour (`../../crosshairColour` `CROSSHAIR_CUSTOM_KEY`). A browser adaptation.
+ * - "Pick a color" opens the browser's own colour picker (`../colourPicker`): any colour by eye, drawn as it is chosen.
+ *   It needs a mouse, a keyboard or a touch; on a pad's press it says so (`CROSSHAIR_PICK_NEEDS_CLICK`).
+ * - "Color code" shows the kept hex code and is typed in the console's text field (the adapter's `typed`; a keyboard,
+ *   or the on-screen keys on a pad): the way to an exact code, and the pad's way to any colour.
+ */
+export const CROSSHAIR_PICK_ROW = 'crosshair-pick';
+export const CROSSHAIR_CUSTOM_ROW = 'crosshair-custom';
+/** What "Pick a color" says where the browser would open no picker: a pad's press is no click. */
+export const CROSSHAIR_PICK_NEEDS_CLICK = 'Click or tap this row to open the color picker: a controller cannot open it. Color code, below, works with a controller.';
+/** The Colour code field's lines, and its refusals (a code that is not one; a store that did not keep it). */
+export const CROSSHAIR_CUSTOM_TITLE = 'Color code';
+export const CROSSHAIR_CUSTOM_LEAD = 'A hex color code: six digits like FF8800, or three like F80. The # is optional.';
+export const CROSSHAIR_CUSTOM_BAD = 'Not a hex color code: use six digits like FF8800, or three like F80.';
+export const CROSSHAIR_CUSTOM_NOT_KEPT = 'This browser did not keep it.';
+/** `#rrggbb` at most: the `#` and six digits. */
+export const CROSSHAIR_CUSTOM_CAP = 7;
 /** LATER 1177(b): Audio's "Ambience volume" under "This browser" (`../../ambienceVolume`, a browser adaptation). */
 export const AMBIENCE_VOLUME_ROW = 'ambience-volume';
+/**
+ * PSR-6 (R4P.R11, the owner, Craig, 2026-11-23; product track, a browser adaptation with no original): Communication's
+ * "Profanity filter" under "This browser", after Microphone, Off / Slurs only / All listed words (Slurs only by default
+ * since the owner's 2026-12-02 words, Off before: `../../profanityFilter` `PROFANITY_FILTER_DEFAULT_ADAPTATION`): other
+ * players' chat text masked word for word, never a name. Read at each line.
+ */
+export const PROFANITY_FILTER_ROW = 'profanity-filter';
 
 /** SS-1's D2: Controller's browser dead zone row, named apart from the card's Dead zone (`../render/remap`'s, one name). */
 export { PAD_DEAD_ZONE_LABEL };
@@ -327,6 +405,19 @@ export interface OptionsDeps {
   perfLine?: () => string;
   /** CPS-5: the clipboard the line is written to; absent, `navigator.clipboard`; null, none. */
   clipboard?: () => { writeText(text: string): Promise<void> } | null;
+  /** LATER 1795: how System's Export / Import settings save and open a file; absent, the page's (`../settingsTransferPanel`). */
+  files?: TransferFiles;
+  /** LATER 1795: the browser's key list the export reads; absent, the page's (`../../pageStore` `pageSettingKeys`). */
+  settingKeys?: () => readonly string[];
+  /** CROSSHAIR-COLOUR: the colour picker "Pick a color" opens; absent, the browser's own (`../colourPicker` `domColourPicker`). */
+  colourPicker?: ColourPicker;
+  /** Lane X2: the Xbox host app's two addresses; absent, the build's (`../xboxHostLinks`); null, none (no rows). */
+  xboxHostLinks?: XboxHostLinks | null;
+  /**
+   * Lane X2: whether the page runs on an Xbox -- the device's own class with the saved Xbox preset left out, as
+   * `../../roundTextLine` `roundChatDeviceClass` reads it; absent, the page's (asked only when the build has both links).
+   */
+  onXbox?: () => boolean;
 }
 
 /** LR-5: App's version row (the badge's, LP.R7) and the update notice's row (CX.R18; shown only while a build waits). */
@@ -394,7 +485,7 @@ const ABOUT: Readonly<Record<string, string>> = {
   STEREO_CONTROLLER: 'Stereo, mono or Dolby.',
   BRIGHTNESS: 'The picture’s brightness.',
   BOBBING_1ST_PERSON: 'Head bob on or off.',
-  DISPLAY_MP_TEAM_NAMES: 'Teammate names on or off. Their look is Name tags, under This browser.',
+  DISPLAY_MP_TEAM_NAMES: 'Teammate names on or off. Their look is Name tags, below.',
   VIBRATION_CONTROLLER: 'Vibration on or off, where your controller has it.',
   AutoAim: 'Aim assist on or off.',
   INVERT_PITCH_CONTROLLER: 'Pitch normal or inverted.',
@@ -527,7 +618,71 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
     lock: () => store.usable() && store.setControllerLayout ? undefined : 'Card cannot be read',
     set: i => { const selected = CONTROLLER_LAYOUTS[i]; return !!selected && !!store.setControllerLayout?.(selected.value); },
   };
+  // LATER 1666 BRIGHTNESS-PER-MAP (a browser adaptation, `../../mapBrightness`): while a map is in play, one row directly
+  // after the card's BRIGHTNESS -- the map's own value over it, saved in this browser per map, 100% (the original's
+  // picture) by default. The card's BRIGHTNESS row keeps the original's meaning and its 0.5 default.
+  const mapBrightness = (): Spec[] => {
+    const map = mapInPlay();
+    if (map === null) return [];
+    const at = (): number => MAP_BRIGHTNESS_PERCENTS_ADAPTATION.indexOf(Math.round(readMapBrightness(map) * 100));
+    return [{
+      row: { id: MAP_BRIGHTNESS_ROW, label: 'Brightness on this map', about: 'This map’s own brightness, on top of Brightness above: 100% is the map as the game draws it. A browser option, not part of the game.', note: 'Saved to this browser, for this map. Applies now.' },
+      values: () => MAP_BRIGHTNESS_PERCENTS_ADAPTATION.map((p) => `${p}%`),
+      get: () => at(), def: () => MAP_BRIGHTNESS_PERCENTS_ADAPTATION.indexOf(100), lock: () => undefined,
+      set: (i) => {
+        const p = MAP_BRIGHTNESS_PERCENTS_ADAPTATION[i];
+        if (p === undefined || mapInPlay() !== map || i === at()) return false;
+        saveMapBrightness(map, p / 100);
+        return true;
+      },
+    }];
+  };
+  // LATER 1899 PICTURE-SATURATION-SETTING (a browser adaptation, `../../pictureSaturation`): the test room's Saturation, after
+  // BRIGHTNESS (and the map's row when it shows), 0.00-1.60 in 0.02, 1.00 (the game's own picture) by default; a match follows it.
+  const saturation: Spec = {
+    row: { id: PICTURE_SATURATION_ROW, label: 'Saturation', about: 'The picture’s colour strength: 1.00 is the game’s own picture, lower is greyer, higher is more vivid. A browser option, not part of the game.', note: 'Saved to this browser. Applies now.' },
+    values: () => PICTURE_SATURATION_VALUES.map(saturationLabel),
+    get: () => PICTURE_SATURATION_VALUES.indexOf(readSaturation()), def: () => PICTURE_SATURATION_VALUES.indexOf(PICTURE_SATURATION_DEFAULT), lock: () => undefined,
+    set: (i) => {
+      const v = PICTURE_SATURATION_VALUES[i];
+      if (v === undefined) return false;
+      return saveSaturation(v);   // false when the store refuses it (the review fold, F3)
+    },
+  };
+  // LATER 1913 MAP-BRIGHTNESS-LIST (a browser adaptation, `../../mapBrightness` `MAP_BRIGHTNESS_LIST_ADAPTATION`; the owner,
+  // 2026-11-30: "we were meant to have a launcher sub-ui with each maps per map brightness"): after Saturation, a link row
+  // pushing the 'Brightness per map' panel -- every offered map's own LATER 1666 value, written under the match's key (the
+  // store applies it to the map in play), and Reset all. The card's BRIGHTNESS and the in-match row are unchanged.
+  const LIST_ABOUT = '100% is the map as the game draws it. Saved to this browser. A browser option, not part of the game.';
+  const mapBrightnessLink: Spec = {
+    row: { id: MAP_BRIGHTNESS_LIST_ROW, label: 'Brightness per map', link: true, action: 'Adjust', about: 'Each map’s own brightness, on top of Brightness: 100% is the map as the game draws it. A browser option, not part of the game.', note: 'Saved to this browser.' },
+    values: () => [], get: () => undefined, def: () => undefined, lock: () => undefined, set: () => false,
+  };
+  const mapBrightnessPanel = (): Spec[] => [
+    ...mapBrightnessList().map(({ archive, name }): Spec => {
+      const at = (): number => MAP_BRIGHTNESS_PERCENTS_ADAPTATION.indexOf(Math.round(readMapBrightness(archive) * 100));
+      return {
+        row: { id: mapBrightnessListRow(archive), label: name, about: LIST_ABOUT, note: 'Saved to this browser, for this map.' },
+        values: () => MAP_BRIGHTNESS_PERCENTS_ADAPTATION.map((p) => `${p}%`),
+        get: () => at(), def: () => MAP_BRIGHTNESS_PERCENTS_ADAPTATION.indexOf(100), lock: () => undefined,
+        set: (i) => {
+          const p = MAP_BRIGHTNESS_PERCENTS_ADAPTATION[i];
+          if (p === undefined || i === at()) return false;
+          saveMapBrightness(archive, p / 100);               // the in-match row's write: the map in play follows
+          return true;
+        },
+      };
+    }),
+    { row: { id: MAP_BRIGHTNESS_LIST_RESET_ROW, label: 'Reset all to 100%', action: 'Reset', about: LIST_ABOUT, note: 'Every map back to 100%.' }, values: () => [], get: () => undefined, def: () => undefined, lock: () => undefined, set: () => false },
+  ];
   const cards = (group: Control['group']): Spec[] => CONTROLS.filter((c) => c.group === group).map(cardSpec).filter((s): s is Spec => s !== null);
+  // LUI-2 (the Settings rail, a browser adaptation): the card's rows by id, each where its tab shows it -- the row, its
+  // valve or tuner and its write unchanged; Brightness's own rows follow it on Video (`videoRows`).
+  const cardRows = (...ids: readonly string[]): Spec[] => ids.flatMap((id) => {
+    const c = CONTROLS.find((x) => x.id === id);
+    const s = c ? cardSpec(c) : null;
+    return s ? [s] : [];
+  });
 
   const own = (key: keyof typeof CONSOLE_KEYS, label: string, values: readonly string[], def: number, about: string): Spec => ({
     row: { id: key, label, about, note: 'Saved to this browser. Applies now.' },
@@ -570,15 +725,18 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
     def: () => 0, lock: () => undefined,
     set: i => { const choice = CONTROLLER_LABEL_CHOICES[i]; if (!choice) return false; saveControllerLabels(choice.id); return true; },
   };
-  const padDead: Spec = {
-    // SS-1's D2 (a browser adaptation): named for what it is -- this browser's pad calibration, before the game's own curve
-    // -- so it cannot be read as the card's Dead zone under "In the game" (CONTROLLER OPTIONS' DEAD ZONE). Id and key kept.
-    row: { id: 'pad-dead', label: PAD_DEAD_ZONE_LABEL, about: PAD_DEAD_ZONE_ABOUT, note: 'Saved to this browser, for this controller.' },
+  // SS-1's D2 (a browser adaptation): named for what it is -- this browser's pad calibration, before the game's own curve
+  // -- so it cannot be read as the card's Dead zone under "In the game" (CONTROLLER OPTIONS' DEAD ZONE). LATER 1962 (R386):
+  // one row per stick, the left keeping the id 'pad-dead'; each writes its own stick's value, a reset both sticks' default.
+  const padDeadOf = (side: 'left' | 'right'): Spec => ({
+    row: { id: side === 'left' ? 'pad-dead' : 'pad-dead-right', label: PAD_DEAD_ZONE_LABELS[side], about: PAD_DEAD_ZONE_ABOUT, note: 'Saved to this browser, for this controller.' },
     values: () => Array.from({ length: 41 }, (_, i) => `${i}%`),
-    get: () => (deps.pad ? Math.round(deps.pad.deadZone() * 100) : undefined), def: () => Math.round(defaultController().deadZone * 100),   // WM-PAD-DEADZONE: 5
+    get: () => (deps.pad ? Math.round(deps.pad.deadZones()[side === 'left' ? 0 : 1] * 100) : undefined), def: () => Math.round(defaultController().deadZone * 100),   // WM-PAD-DEADZONE: 5
     lock: () => (deps.pad?.connected() ? undefined : 'Connect a controller'),
-    set: (i) => { deps.pad?.setDeadZone(i / 100); return true; },
-  };
+    set: (i) => { deps.pad?.setDeadZone(side, i / 100); return true; },
+    reset: () => { deps.pad?.resetDeadZones(); return true; },
+  });
+  const padDead = padDeadOf('left'), padDeadRight = padDeadOf('right');
   // PP-5 (OT.R67; PP.R1: the fallback "available as an option in controller settings and rebindings"): the browser's
   // Stance mode, COMBINED by default; the Crouch and Prone binds are the Button mapping's (`../render/remap`). STM.R1 (the
   // owner, 2026-10-30, reversing OBF-11): offered again, COMBINED / SEPARATE, its tooltip one line per mode
@@ -601,6 +759,14 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
       setControllerStanceMode(to);
       return true;
     },
+  };
+  // AUTO-STEP-UP-SETTING (the owner's setting, 2026-12-05; a browser row, product track): the original's automatic step-up
+  // on low ledges On (the default) or Off (the step-up waits for the Action press; `../../mover` `AUTO_STEP_UP_OWNER_SETTING`).
+  // A browser row: the card's options (`@s2u/ui` optionsSchema, `@s2u/card` settings) are the original's and carry none.
+  const autoStepUp: Spec = {
+    row: { id: 'auto-step-up', label: 'Automatic step-up', about: AUTO_STEP_UP_ABOUT, note: 'Saved to this browser. Applies now.' },
+    values: () => OFF_ON, get: () => (controllerAutoStepUp() ? 1 : 0), def: () => 1, lock: () => undefined,
+    set: (i) => { setControllerAutoStepUp(i === 1); return true; },
   };
   const remap: Spec = {
     // CX-14 (CX.R13, OT.R60): the console's own mapping screen (`../render/remap`), pushed by the grammar's `optAction`
@@ -636,6 +802,17 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
     get: () => { const k = readPreference(MIC_DEVICE_KEY) ?? ''; const i = mics.findIndex((m) => m.id === k); return i < 0 ? 0 : i + 1; },
     def: () => 0, lock: () => undefined,
     set: (i) => { savePreference(MIC_DEVICE_KEY, i === 0 ? '' : mics[i - 1]?.id ?? ''); return true; },
+  };
+  // PSR-6 (R4P.R11, a browser adaptation, `../../profanityFilter`): this browser's key, read at each received line.
+  const profanityFilter: Spec = {
+    row: {
+      id: PROFANITY_FILTER_ROW, label: 'Profanity filter',
+      about: `Not part of the game: a browser addition. Hides words in other players’ chat with stars, never names, and never your own lines. Slurs only (the default): slurs (racial, ethnic, anti-gay, anti-trans, disability) and hate phrases. All listed words: every word on the list, swearing included. Off: nothing hidden. An English list, whole words only. ${PROFANITY_LIST_ATTRIBUTION}`,
+      note: 'Saved to this browser. Applies now.',
+    },
+    values: () => PROFANITY_FILTER_VALUES.map((v) => PROFANITY_FILTER_WORDS[v]),
+    get: () => PROFANITY_FILTER_VALUES.indexOf(readProfanityFilter()), def: () => PROFANITY_FILTER_VALUES.indexOf(PROFANITY_FILTER_DEFAULT_ADAPTATION), lock: () => undefined,
+    set: (i) => { const v = PROFANITY_FILTER_VALUES[i]; if (!v) return false; saveProfanityFilter(v); return true; },
   };
   // STREAMER-P1 (a browser adaptation): the master row, and its sub-rows while it is On (`../../streamerMode`).
   const streamerMode: Spec = {
@@ -676,7 +853,7 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
       // XBOX-INTEGRATE: #810's PS2 shortcut is the Xbox class's only (`../../picture` `applyPs2Profile`); elsewhere the row
       // says what it always said. VIDEO-SHAPE: worded Sharpness, Modern / PS2 pixels (the same key and keeper).
       ...(ps2ProfileApplies() ? {
-        about: 'Modern draws at your screen\u2019s resolution. PS2 pixels selects 640 x 448, 30 FPS, WebGL2, shadows off and anti-aliasing off; Modern gives your own settings back. You can still change the individual graphics settings.',
+        about: 'Modern draws at your screen\u2019s resolution. PS2 pixels selects 640 x 448, 30 FPS, WebGL2, your character\u2019s shadow off and anti-aliasing off; Modern gives your own settings back. You can still change the individual graphics settings.',
         note: 'Saved to this browser. Sharpness, FPS and shadows apply now; graphics and anti-aliasing apply from the next match.',
       } : {
         about: 'How sharp a match is drawn: Modern at your screen\u2019s resolution, or PS2 pixels, PS2\u2019s 640 x 448 frame on a 4:3 box. The same choice as VIDEO MODE in the game\u2019s own Options.',
@@ -721,6 +898,15 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
     set: (i) => { if (i !== 0 && i !== 1) return false; savePreference(LIGHTWEIGHT_MATCH_KEY, i === 0 ? '1' : '0'); return true; },
     reset: () => { savePreference(LIGHTWEIGHT_MATCH_KEY, ''); return true; },
   }] : []);
+  // RENDER-SCALE-CLIMB (a browser adaptation): Dynamic resolution and its Rendering at line (`DYNAMIC_RESOLUTION_ROW`). The
+  // line is read again every second while a match runs and the rows redrawn when its words change.
+  let renderingWords = '';
+  const renderingTimer = typeof globalThis.window === 'undefined' ? null : setInterval(() => {
+    const facts = pagePackReport().renderScaleFacts();
+    if (!facts) return;
+    const words = renderingAtWords(facts);
+    if (words !== renderingWords) { renderingWords = words; notify(); }
+  }, RENDERING_AT_REFRESH_MS_ADAPTATION);
   // CPS-5 (a browser adaptation): Copy performance line -- "Copied" for two seconds, or the line in the aside if refused.
   let perfCopied = false;
   let perfRefused: string | null = null;
@@ -808,6 +994,38 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
     get: () => JOIN_LEAVE_LINE_VALUES.indexOf(readJoinLeaveLine()), def: () => JOIN_LEAVE_LINE_VALUES.indexOf(JOIN_LEAVE_LINE_DEFAULT_ADAPTATION), lock: () => undefined,
     set: (i) => { const v = JOIN_LEAVE_LINE_VALUES[i]; if (!v) return false; saveJoinLeaveLine(v); return true; },
   };
+  // CROSSHAIR-COLOUR (a browser adaptation, proposed for the owner's ruling): the reticle's resting colour, this browser's
+  // key; Original draws the game's own. A running match hears the save (`../../crosshairColour` `observeCrosshairColour`).
+  const crosshairColour = (): Spec => ({
+    row: {
+      id: CROSSHAIR_COLOUR_ROW, label: 'Crosshair color', swatch: crosshairSwatch(readCrosshairColour(), readCrosshairCustom()),   // the chosen colour's chip, read at each draw
+      about: 'The color of your crosshair while it rests on nothing: Original is the game\u2019s own yellow, and Custom is a color of your own, picked by eye or typed as a hex code on the rows below. Whichever you choose, it still turns green on a teammate and red on an enemy, grey when your shot is blocked and black when you have nothing left to fire, as the game draws it. A browser option, not part of the game.',
+      note: 'Saved to this browser. Applies now.',
+    },
+    values: () => CROSSHAIR_COLOUR_VALUES.map((c) => CROSSHAIR_COLOUR_WORDS[c]),
+    get: () => CROSSHAIR_COLOUR_VALUES.indexOf(readCrosshairColour()), def: () => CROSSHAIR_COLOUR_VALUES.indexOf(CROSSHAIR_COLOUR_DEFAULT_ADAPTATION), lock: () => undefined,
+    set: (i) => { const c = CROSSHAIR_COLOUR_VALUES[i]; if (!c) return false; return saveCrosshairColour(c); },   // false when the store refuses it
+  });
+  // CROSSHAIR-COLOUR: the player's own colour, its two rows drawn only while the row above is Custom -- action rows, no
+  // values. Pick a colour opens the browser's picker (`action`, below); Colour code's line is the kept code, read at each
+  // draw, and Cross opens the console's text field on it (`typed`, below).
+  const colourPicker = deps.colourPicker ?? domColourPicker();
+  const crosshairPick = (): Spec => ({
+    row: {
+      id: CROSSHAIR_PICK_ROW, label: 'Pick a color', action: 'Pick', hint: 'Opens your browser\u2019s color picker',
+      about: 'Choose any color by eye in your browser\u2019s own color picker; your crosshair follows as you choose. It opens with a click, a tap or a keyboard, not a controller: with a controller, type a code on the row below. A browser option, not part of the game.',
+      note: 'Saved to this browser. Applies now.',
+    },
+    values: () => [], get: () => undefined, def: () => undefined, lock: () => undefined, set: () => false,
+  });
+  const crosshairCustom = (): Spec => ({
+    row: {
+      id: CROSSHAIR_CUSTOM_ROW, label: 'Color code', action: 'Change', hint: crosshairHexLabel(readCrosshairCustom()), swatch: readCrosshairCustom(),
+      about: 'Your own crosshair color as a hex code: six digits like FF8800, or three like F80. Type one you already have, or read here the code of the color you picked. It is drawn while Crosshair color is Custom. A browser option, not part of the game.',
+      note: 'Saved to this browser. Applies now.',
+    },
+    values: () => [], get: () => undefined, def: () => undefined, lock: () => undefined, set: () => false,
+  });
   // VS-2: the video rows from the schema, through the page's v2 keeper (a running match and a prepared one hear it).
   const v2 = videoSettingsKeeperV2();
   // A change from elsewhere (the native VIDEO rows, a match, another tab's keeper) redraws the rows; this adapter's own
@@ -927,24 +1145,63 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
     // back to WebGL2 past the adapter's wait), in the Graphics row's own words; MAC-FLOOR: WebGL2 on an Apple GPU
     // (`../../deviceClass` `appleGraphics`).
     const backend = VIDEO_SCHEMA.find((r) => r.key === 'graphics')?.values?.find((w) => w.value === (asksForWebGPU(appleGraphics(rows.graphics, rows.graphics === 'auto' && pageAppleGpu())) ? 'webgpu' : 'webgl2'))?.word;
-    return `${DEVICE_CLASS_WORDS[pageDeviceClass()]} \u00b7 Automatic chose: ${chose}${backend ? ` \u00b7 ${backend}` : ''}`;
+    // PROBE-EXPIRY (a browser adaptation): when the first-match probe measured what is drawn, and "(sustained)" when the
+    // bound's sustained rule took it, if a result stands (`autoSavedAge`, `autoSavedHow`).
+    return `${DEVICE_CLASS_WORDS[pageDeviceClass()]} \u00b7 Automatic chose: ${chose}${detectedProbeWords(autoSavedAge(), autoSavedHow())}${backend ? ` \u00b7 ${backend}` : ''}`;
   };
   const xboxPicked = (): boolean => readPreference(GRAPHICS_BACKEND_KEY) === 'xbox';
   const sectioned = (specs: Spec[], section: string): Spec[] => specs.map((sp, i) => (i === 0 ? { ...sp, row: { ...sp.row, section } } : sp));
-  /** Display's browser rows: the schema's groups (the first unheaded: `headed` gives it "This browser"), Restore defaults, This device. */
-  const videoRows = (): Spec[] => {
+  /**
+   * LUI-2 (the Settings rail, a browser adaptation): the video schema's rows split by tab -- Video's (Preset and the
+   * resolution rows unheaded, then Quality, Renderer, Picture with the card's picture rows, Textures, Restore defaults),
+   * the HUD's Performance overlay, and System's This device. Each row's id, key and write are the schema's as before.
+   */
+  const videoRows = (): { video: Spec[]; overlay: Spec[]; device: Spec[] } => {
     const custom = isCustom(v2.get());
     const shown = VIDEO_SCHEMA.filter((r) => r.surfaces.includes('launcher') && (!r.customOnly || custom));
     const group = (g: VideoRow['group']): Spec[] => shown.filter((r) => r.group === g).map(videoSpec);
-    const groups: [VideoRow['group'], Spec[]][] = [
-      ['quality', group('quality')], ['display', group('display')], ['detail', group('detail')], ['renderer', group('renderer')],
-      ['picture', [...(deps.videoPicture === false ? [] : [videoPicture, videoShape, ...matchEngineSpecs()]), clanTags, nameTags, rangeReadout, joinLeaveLine, ...group('picture')]],   // the spec §4.2: Sharpness, (VIDEO-SHAPE) Shape, (LW-DEFAULT) Match engine on the Xbox class, Name tags, (HUD-ALIVE C) Range readout, (PRS-888) Join/leave lines, then the colour filter
+    // RENDER-SCALE-CLIMB: Dynamic resolution and its Rendering at line, after Max resolution in the Display group.
+    const dynamicResolution: Spec = {
+      row: { id: DYNAMIC_RESOLUTION_ROW, label: 'Dynamic resolution', about: DYNAMIC_RESOLUTION_ABOUT, note: 'Saved to this browser. Applies now, in a match too.' },
+      values: () => ['Off', 'On'],
+      get: () => (v2.dynamicResolution() ? 1 : 0), def: () => 1, lock: () => undefined,
+      set: (i) => {
+        if (i !== 0 && i !== 1) return false;
+        if ((i === 1) === v2.dynamicResolution()) return false;
+        quiet(() => { flushPct(); v2.setDynamicResolution(i === 1); });
+        return true;
+      },
+    };
+    const renderingAt: Spec = {
+      row: {
+        id: RENDERING_AT_ROW, label: 'Resolution now', info: { value: renderingAtWords(pagePackReport().renderScaleFacts()) },
+        about: 'The share of the chosen resolution the match draws at now, and the size of the picture in pixels. With Dynamic resolution On it is lowered automatically when the frame rate falls, and climbs back.',
+        note: 'Read from the running match; nothing is saved.',
+      },
+      values: () => [], get: () => undefined, def: () => undefined, lock: () => undefined, set: () => false,
+    };
+    // LUI-2: the schema's display group without the Performance overlay (the HUD tab's), with Dynamic resolution and its
+    // line after Max resolution as before.
+    const display = group('display').filter((sp) => sp.row.id !== SHOW_FPS_ROW);
+    const afterCeiling = display.findIndex((sp) => sp.row.id === VIDEO_ROW_IDS.ceiling) + 1;
+    display.splice(afterCeiling > 0 ? afterCeiling : display.length, 0, dynamicResolution, renderingAt);
+    const overlay = group('display').filter((sp) => sp.row.id === SHOW_FPS_ROW);
+    // LUI-2 (the plan's row-to-tab map): Preset and the resolution rows first, unheaded; Quality (the schema's detail group);
+    // Renderer with the Match engine on the Xbox class; Picture -- Brightness and its own rows, Saturation, Sharpness, Shape,
+    // the colour filter, the card's screen position and Head bob.
+    const ownPicture = deps.videoPicture !== false;
+    const groups: [string, Spec[]][] = [
+      ['', [...group('quality'), ...display]],
+      [VIDEO_GROUP_HEADINGS.detail, group('detail')],
+      [VIDEO_GROUP_HEADINGS.renderer, [...group('renderer'), ...(ownPicture ? matchEngineSpecs() : [])]],
+      [VIDEO_GROUP_HEADINGS.picture, [...cardRows('BRIGHTNESS'), ...mapBrightness(), mapBrightnessLink, saturation, ...(ownPicture ? [videoPicture, videoShape] : []), ...group('picture'), ...cardRows('ScreenOriginX', 'ScreenOriginY', 'BOBBING_1ST_PERSON')]],
     ];
     const none = { values: () => [], get: () => undefined, def: () => undefined, lock: () => undefined, set: () => false };
+    // LUI-2: worded for what it resets -- the video settings alone (the keeper's `restoreDefaults`), not every row above it.
     const restore: Spec = {
       row: {
-        id: VIDEO_RESTORE_ROW, label: 'Restore defaults', action: 'Restore', hint: 'Every row above back to Automatic', launcherOnly: true,
-        about: 'Every video row above back to Automatic -- what this device was found to suit -- and the performance overlay off. The next match tries this device again.',
+        id: VIDEO_RESTORE_ROW, label: VIDEO_RESTORE_LABEL, action: 'Restore', hint: VIDEO_RESTORE_HINT, launcherOnly: true,
+        about: VIDEO_RESTORE_ABOUT,
         note: `Saved to this browser. Applies now; Antialias, Renderer and Graphics chip: ${GRAPHICS_BACKEND_APPLY_NOTE.toLowerCase()}`,
       },
       ...none,
@@ -961,7 +1218,7 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
       {
         row: {
           id: DEVICE_DETECTED_ROW, label: 'Detected', info: { value: detectedWords() }, launcherOnly: true,
-          about: 'The kind of device Automatic found -- Xbox, Touch, Low memory, Software renderer, Standard or High -- and the preset it chose for it.',
+          about: 'The kind of device Automatic found -- Xbox, Touch, Low memory, Software renderer, Standard or High -- and the preset it chose for it; once a match has measured this device, how long ago. A measurement is taken again after a week or a new version.',
           note: 'Read on this browser; nothing is sent.',
         },
         ...none,
@@ -976,11 +1233,12 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
       }] : []),
       perfLineSpec(),
     ];
-    return [
-      ...groups.flatMap(([g, specs], i) => (i === 0 || specs.length === 0 ? specs : sectioned(specs, VIDEO_GROUP_HEADINGS[g]))),
-      restore,
-      ...sectioned(device, DEVICE_GROUP_HEADING),
-    ];
+    return {
+      // WM-PACKS-SETTING: the Textures rows (their own heading) after Picture; Restore defaults last.
+      video: [...groups.flatMap(([heading, specs], i) => (i === 0 || specs.length === 0 ? specs : sectioned(specs, heading))), ...texturePackSpecs(), restore],
+      overlay,
+      device: sectioned(device, DEVICE_GROUP_HEADING),
+    };
   };
   const remember: Spec = {
     // PERSONA-PERSIST (a) (OT.R61 (b)): chosen at each sign-in (ticked by default); this row says where.
@@ -1024,6 +1282,18 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
   const none = { values: () => [], get: () => undefined, def: () => undefined, lock: () => undefined, set: () => false };
   const shareSpec: Spec = { row: { id: SHARE_SEND_ROW, label: SHARE_SEND_ROW_LABEL, action: SHARE_SEND_ROW_ACTION, about: SHARE_SEND_ROW_ABOUT, note: SHARE_SEND_ROW_NOTE }, ...none };
   const versionSpec: Spec = { row: { id: VERSION_ROW, label: 'Version', info: { value: `v${pageVersion()}` }, about: 'The launcher\u2019s version, as the badge beside its name shows it.', note: 'This build of the launcher.' }, ...none };
+  // Lane X2 (the plan's section 1, the owner's R1146 / R1148; a browser adaptation with no original -- the game is not
+  // changed): the Xbox host app as a quiet test download. Two launcher-only rows, the guide's then the app's, only when the
+  // build carries both https addresses AND the page runs on an Xbox (the device's own class, `xboxPick: false`, as
+  // `roundChatDeviceClass`); the note shows the address, which the console's browser may not open itself. Cross opens
+  // `opens` in a new tab (`../grammar`, as the Discord link).
+  const hostLinks = deps.xboxHostLinks !== undefined ? deps.xboxHostLinks : xboxHostLinks();
+  let onXboxKnown: boolean | undefined;
+  const onXbox = (): boolean => (onXboxKnown ??= deps.onXbox ? deps.onXbox() : detectDeviceClass({ ...pageDeviceSignals(), xboxPick: false }) === 'xbox');
+  const xboxHostSpecs = (): Spec[] => (hostLinks && onXbox() ? [
+    { row: { id: XBOX_HOST_GUIDE_ROW, label: 'Xbox app setup guide (test build)', action: 'Open', about: XBOX_HOST_ABOUT, note: hostLinks.guide, opens: hostLinks.guide, launcherOnly: true }, ...none },
+    { row: { id: XBOX_HOST_DOWNLOAD_ROW, label: 'Xbox app (test build)', action: 'Download', about: XBOX_HOST_ABOUT, note: hostLinks.download, opens: hostLinks.download, launcherOnly: true }, ...none },
+  ] : []);
   const updateSpecs = (): Spec[] => (update.waiting() ? [{
     row: { id: UPDATE_ROW, label: UPDATE_NOTICE.replace(/, restart$/, ''), action: 'Restart', tone: 'primary', about: 'A new build of the launcher is ready. Restart loads it; until then this one keeps running.', note: 'The same notice as the one over the page (Later there dismisses it).' }, ...none,
   }] : []);
@@ -1055,16 +1325,21 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
     },
     values: () => [], get: () => undefined, def: () => undefined, lock: () => undefined, set: () => false,
   });
-  const appearance = (): Spec[] => [
+  // CX-52 (CX.R19, the owner: "On, with a toggle"): the launcher's own sounds, never the game's. LUI-2: on the Audio tab,
+  // their keys kept.
+  const launcherSounds = (): Spec[] => [
+    ownSet('sounds', 'Launcher sounds', OFF_ON, 1, 'Short sounds as you move, choose and go back in the launcher. The game’s own sound is not changed.'),
+    ownSet('soundVolume', 'Launcher sound volume', Array.from({ length: 11 }, (_, i) => `${i * 10}%`), 7, 'How loud the launcher’s sounds are.'),
+  ];
+  // LUI-2 (the Launcher tab; LR-5's Appearance): Theme & background, Backdrop motion, the clock, Interface size and
+  // Scanline overlay (LR-13 (LR.R16 (5)): moved from App, their keys and defaults kept), then Skip menu.
+  const launcherTab = (): Spec[] => [
     themeLink(),
     drift,
     own('clock', 'Clock', ['24-hour', '12-hour'], 0, 'The clock in the launcher\u2019s header, 24-hour or 12-hour.'),
-    // CX-52 (CX.R19, the owner: "On, with a toggle"): the launcher's own sounds, never the game's.
-    ownSet('sounds', 'Launcher sounds', OFF_ON, 1, 'Short sounds as you move, choose and go back in the launcher. The game’s own sound is not changed.'),
-    ownSet('soundVolume', 'Launcher sound volume', Array.from({ length: 11 }, (_, i) => `${i * 10}%`), 7, 'How loud the launcher’s sounds are.'),
-    // LR-13 (LR.R16 (5)): Interface size and Scanline overlay, moved from App; their keys and defaults kept.
     own('uiscale', 'Interface size', ['100%', '115%', '130%'], 0, 'Makes every word and control in the launcher larger. Use it if you sit far from the screen.'),
     own('scan', 'Scanline overlay', OFF_ON, 0, 'Faint horizontal lines over the launcher, like the briefing room’s CRT.'),
+    skipMenuSpec,                                                 // SKIP-MENU (LR.R33; the owner's Finding 1 answer (a)): the panel's toggle, here too
   ];
   const pickOf = (id: string): { h: Spec; i: number; label: string } | null => {
     const m = /^(theme|backdrop):(\d+)$/.exec(id);
@@ -1081,36 +1356,65 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
   // Only when rows come before it: with none, the group leads the tab and carries no heading (the spec's slice 3).
   const headed = (before: Spec[], section: string, specs: Spec[]): Spec[] =>
     [...before, ...(before.length === 0 ? specs : specs.map((s, i) => (i === 0 ? { ...s, row: { ...s.row, section } } : s)))];
-  const groups: { id: string; label: string; icon: IconName; family: 'game' | 'launcher'; specs: () => Spec[] }[] = [
-    // WM-PACKS-SETTING (the owner's ruling, 2026-11-15; a browser adaptation, `../texturePackSetting`): the TEXTURES rows last.
-    { id: 'display', label: 'Display', icon: 'display', family: 'game', specs: () => [...headed([...cards('display'), ...cards('console')], 'This browser', videoRows()), ...texturePackSpecs()] },   // VS-2: the video schema's rows (HD-4, PF.R60, CPS-4a, SS-2, CPS-5 among them)
-    { id: 'app', label: 'App', icon: 'install', family: 'launcher', specs: () => [
+  // LATER 1795 (SETTINGS-IMPORT-EXPORT, a browser adaptation): System's two link rows and their pushed panels.
+  const transfer = settingsTransferPanels(notify, {
+    files: deps.files ?? domTransferFiles(),
+    transfer: () => { store.reload?.(); return { settings: pageSettings, keys: deps.settingKeys ?? pageSettingKeys, card: store }; },
+  });
+  const transferLinks = (): Spec[] => [
+    { row: { id: SETTINGS_EXPORT_ROW, label: 'Export settings', link: true, action: 'Choose what to save', launcherOnly: true, about: 'Saves your launcher and game settings -- graphics, audio, every controller binding, communication, appearance -- as a .json file. Mods are not included.', note: 'A file on this device.' }, values: () => [], get: () => undefined, def: () => undefined, lock: () => undefined, set: () => false },
+    { row: { id: SETTINGS_IMPORT_ROW, label: 'Import settings', link: true, action: 'Choose a file', launcherOnly: true, about: 'Reads a settings file made by Export settings and writes the categories you choose. Mods are not changed.', note: 'Nothing is written until Apply.' }, values: () => [], get: () => undefined, def: () => undefined, lock: () => undefined, set: () => false },
+  ];
+  // LUI-2 (the launcher submenus plan, Settings option A; LUI.R1 (1): "keep the exisiting settings players have"; a browser
+  // adaptation): one rail of tabs, grouped by what a player changes -- Controller, Video, HUD, Audio, Voice & chat, Launcher,
+  // System, and Mobile where touch exists -- in `../state` `OPT_FAMILY_ORDER`'s order. Every row keeps its id and the key it
+  // saves under (the card's valve or tuner, this browser's key): a tab is only where a row is shown.
+  const groups: { id: string; label: string; icon: IconName; family: 'settings'; specs: () => Spec[] }[] = [
+    // STANCE-TOP (the owner, 2026-11-02: "move stance mode to the top"; OT.R67, STM.R1): the Stance mode the tab's first row;
+    // LATER 294 slice 1: the browser's controller rows, then Overlay button, then Layout and aiming (the card's rows).
+    { id: 'controller', label: 'Controller', icon: 'pad', family: 'settings', specs: () => headed([stanceMode, autoStepUp, padDevice, padDead, padDeadRight, remap, controllerLabels, ...overlayButton], 'Layout and aiming', [layout, ...cards('controls')]) },
+    // VS-2: the video schema's rows (HD-4, PF.R60, CPS-4a, CPS-5 among them), the card's picture rows, the TEXTURES rows
+    // (WM-PACKS-SETTING), Restore defaults last.
+    { id: 'video', label: 'Video', icon: 'display', family: 'settings', specs: () => videoRows().video },
+    // SS-2, PSR-5, CROSSHAIR-COLOUR, HUD-ALIVE C, PRS-888: what is drawn over the game; the card's Teammate names first.
+    { id: 'hud', label: 'HUD', icon: 'eye', family: 'settings', specs: () => [
+      ...cardRows('DISPLAY_MP_TEAM_NAMES'), nameTags, clanTags, crosshairColour(), ...(readCrosshairColour() === 'custom' ? [crosshairPick(), crosshairCustom()] : []),
+      rangeReadout, joinLeaveLine, ...videoRows().overlay] },
+    // The card's sound rows, LATER 1177(b)'s ambience volume, then the launcher's own sounds (CX-52).
+    { id: 'audio', label: 'Audio', icon: 'volume', family: 'settings', specs: () => [...cardRows('MUSIC_VOLUME', 'SOUND_VOLUME', 'DIALOG_VOLUME', 'STEREO_CONTROLLER'), ambienceVolume, ...launcherSounds()] },
+    // The microphone, the card's headset volume and external whispers, PSR-6's profanity filter, STREAMER-P1 (its master row
+    // last while Off).
+    { id: 'voice', label: 'Voice & chat', icon: 'mic', family: 'settings', specs: () => { askMics(); return [micOn, micDevice, ...cardRows('HEADSET_CONTROLLER', 'EnableExternalWhispers'), profanityFilter, ...streamerSpecs()]; } },
+    { id: 'launcher', label: 'Launcher', icon: 'tune', family: 'settings', specs: launcherTab },   // the sliders mark: Theme keeps the palette (the real render at f31f580234)
+    // LATER 1795 (the owner, 2026-11-29: "change that to system"): System -- this app and its files, the account's two rows
+    // (PERSONA-PERSIST (a)), then This device (VS-2's readouts and CPS-5's Copy performance line).
+    { id: 'system', label: 'System', icon: 'install', family: 'settings', specs: () => [
       { row: { id: INSTALL_APP_ROW, label: 'Install app', action: installAction(surface()), ...(surface() === 'chromium' ? { tone: 'primary' as const } : {}), ...(installAction(surface()) === 'Install' ? { hint: INSTALL_HINT } : {}), about: 'Add SOCOM II Legacy to this device with its own icon and window.', note: 'On iPhone and iPad, installed apps keep storage separate from Safari.' }, values: () => [], get: () => undefined, def: () => undefined, lock: () => undefined, set: () => false },
       // DSH-4 (DSH.R12 leaves the sender's entry without the QR to us): beside Install app, where the launcher's own
       // device-level actions are; the grammar opens the sender's code entry.
       ...(deps.share ? [shareSpec] : []),
+      ...transferLinks(),                                         // LATER 1795: Export settings, Import settings (their panels)
       keptSpec(),
-      skipMenuSpec,                                               // SKIP-MENU (LR.R33; the owner's Finding 1 answer (a)): the panel's toggle, here too
+      ...xboxHostSpecs(),                                         // Lane X2 (a browser adaptation): the Xbox host app's guide and test build, on an Xbox only
       ...updateSpecs(),                                           // after the kept row: a notice mounting never moves a row above it (review-lr-5 F1)
-      versionSpec] },
-    // LR-5: Backdrop motion (from App) and the launcher's sounds (from Audio) moved to Appearance, their keys kept.
-    { id: 'appearance', label: 'Appearance', icon: 'palette', family: 'launcher', specs: appearance },
-    { id: 'audio', label: 'Audio', icon: 'volume', family: 'game', specs: () => headed(cards('audio'), 'This browser', [ambienceVolume]) },   // LATER 1177(b): the ambience volume
-    // LATER 294 slice 1: the browser's controller rows first (Stance, device, dead zone, Button mapping), then Overlay button, then the card's rows.
-    // STANCE-TOP (the owner, 2026-11-02: "move stance mode to the top"; a browser adaptation): the Stance mode the tab's first row.
-    { id: 'controller', label: 'Controller', icon: 'pad', family: 'launcher', specs: () => headed([stanceMode, padDevice, padDead, remap, controllerLabels, ...overlayButton], 'Layout and aiming', [layout, ...cards('controls')]) },
-    { id: 'mobile', label: 'Mobile', icon: 'phone', family: 'launcher', specs: () => [{
+      versionSpec,
+      remember, signOut,
+      ...videoRows().device] },
+    { id: 'mobile', label: 'Mobile', icon: 'phone', family: 'settings', specs: () => [{
       row: { id: MOBILE_LAYOUT_ROW, label: 'Touch layout', action: 'Edit layout', about: 'Drag each button and stick to where your thumbs reach. Portrait and landscape have separate layouts.', note: 'Saved to this browser on this device.' },
       values: () => [], get: () => undefined, def: () => undefined, lock: () => undefined, set: () => false,
+    }, {
+      // A player's request (Samsung DeX with a controller; `../../touchControlsSetting`, a browser adaptation).
+      row: { id: TOUCH_CONTROLS_ROW, label: 'Touch controls', about: 'Auto shows the on-screen sticks and buttons on a touch screen and hides them while a controller is in use. Hidden never shows them: for a phone or tablet on a monitor (Samsung DeX) or any touch device played with a controller.', note: 'Saved to this browser. The Menu button stays on screen, so you can turn them back on here.' },
+      values: () => TOUCH_CONTROLS_VALUES, get: () => (touchControlsHidden() ? 1 : 0), def: () => 0, lock: () => undefined,
+      set: (i) => setTouchControlsHidden(i === 1),
     }] },
-    { id: 'communication', label: 'Communication', icon: 'mic', family: 'game', specs: () => { askMics(); return headed(cards('communication'), 'This browser', [micOn, micDevice, ...streamerSpecs()]); } },
-    { id: 'account', label: 'Account', icon: 'user', family: 'launcher', specs: () => [remember, signOut] },
   ];
   // B61 F3, part 2 (the merge controller's ruling): Options > Mobile only where touch exists, read at each build of the
   // rows (each draw: `categories`).
   const touch = deps.touch ?? touchHere;
   const shown = (): typeof groups => groups.filter((g) => g.id !== 'mobile' || touch());
-  const all = (): Spec[] => [...shown().flatMap((g) => g.specs()), ...themePanel()];
+  const all = (): Spec[] => [...shown().flatMap((g) => g.specs()), ...themePanel(), ...transfer.all(), ...mapBrightnessPanel()];
   const find = (id: string): Spec | undefined => all().find((s) => s.row.id === id) ?? held.find((s) => s.row.id === id);
   const rowsOf = (specs: Spec[]): OptRow[] => specs.map((s): OptRow => {
     const lock = s.lock();
@@ -1124,7 +1428,13 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
       return shown().map((g) => ({ id: g.id, label: g.label, icon: g.icon, family: g.family, rows: rowsOf(g.specs()) }));
     },
     // LR-13 (LR.R16 (2)): the pushed "Theme & background" panel's rows.
-    panel: (id) => (id === 'theme' ? { id: 'theme', label: 'Theme & background', icon: 'palette', rows: rowsOf(themePanel()) } : null),
+    panel: (id) => {
+      if (id === 'theme') return { id: 'theme', label: 'Theme & background', icon: 'palette', rows: rowsOf(themePanel()) };
+      if (id === 'map-brightness') return { id, label: 'Brightness per map', icon: 'display', rows: rowsOf(mapBrightnessPanel()) };   // LATER 1913
+      const rows = transfer.rows(id);                           // LATER 1795: Export settings, Import settings
+      return rows ? { id, label: id === 'settings-export' ? 'Export settings' : 'Import settings', icon: 'install', rows: rowsOf(rows) } : null;
+    },
+    opened: (id) => { transfer.opened(id); },
     value: (id) => find(id)?.get() ?? 0,
     set(id, v): void { const s = find(id); if (s && !s.lock() && s.set(v)) notify(); },
     step(id, d): void {
@@ -1143,7 +1453,26 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
     },
     installSurface: () => surface(),
     takeToast(): string | null { const t = toast; toast = null; return t; },
+    // CROSSHAIR-COLOUR: Display's Colour code is typed -- the kept code without its `#` (the on-screen keys have none)
+    // into the console's text field; a code kept is drawn at once (the row's line here, the reticle by its observer).
+    typed: {
+      text: (id) => (id === CROSSHAIR_CUSTOM_ROW ? crosshairHexLabel(readCrosshairCustom()).slice(1) : null),
+      meta: (id) => (id === CROSSHAIR_CUSTOM_ROW ? { title: CROSSHAIR_CUSTOM_TITLE, lead: CROSSHAIR_CUSTOM_LEAD, cap: CROSSHAIR_CUSTOM_CAP } : null),
+      set: (id, text) => {
+        if (id !== CROSSHAIR_CUSTOM_ROW || parseCrosshairHex(text) === null) return CROSSHAIR_CUSTOM_BAD;
+        if (!saveCrosshairCustom(text)) return CROSSHAIR_CUSTOM_NOT_KEPT;
+        notify();
+        return null;
+      },
+    },
     async action(id): Promise<string | null> {
+      // CROSSHAIR-COLOUR: first, before any await -- the browser opens its picker only inside the click that asked for it.
+      // Each colour chosen is kept and drawn at once (the rows here, the reticle by its observer).
+      if (id === CROSSHAIR_PICK_ROW) {
+        // It opens under the Custom rows (the code row's foot; the pick row's where that is not drawn), not mid-screen.
+        const opened = colourPicker.open(readCrosshairCustom(), (hex) => { if (saveCrosshairCustom(hex)) notify(); }, rowAnchor([CROSSHAIR_CUSTOM_ROW, CROSSHAIR_PICK_ROW]));
+        return opened === 'opened' ? null : CROSSHAIR_PICK_NEEDS_CLICK;
+      }
       if (id === VIDEO_RESTORE_ROW) { stagedPct = null; flushPct(); quiet(() => { v2.restoreDefaults(); }); notify(); return 'Video settings back to Automatic'; }   // VS-2
       if (id === DEVICE_NOT_RIGHT_ROW) {                        // VS-7 F5: the saved Xbox pick forgotten, only while it is saved
         if (!xboxPicked()) return null;
@@ -1152,7 +1481,10 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
         return 'Xbox choice forgotten: Automatic reads this device again';
       }
       if (id === UPDATE_ROW) { if (update.waiting()) update.restart(); return null; }   // LR-5: the notice's Restart
-      if (id === PERF_LINE_ROW) return copyPerfLine();          // CPS-5: the line to the clipboard, or into the aside
+      if (id === PERF_LINE_ROW) return copyPerfLine();
+      if (id === MAP_BRIGHTNESS_LIST_RESET_ROW) { resetAllMapBrightness(); notify(); return 'Every map’s brightness back to 100%'; }   // LATER 1913
+      const moved = transfer.action(id);                        // LATER 1795: Generate, Choose file, Apply
+      if (moved) return moved;          // CPS-5: the line to the clipboard, or into the aside
       const p = pickOf(id);                                     // LR-5: a theme or a picture picked, said as the artifact says it
       if (p) {
         p.h.set(p.i);
@@ -1169,6 +1501,6 @@ export function liveOptions(notify: () => void, deps: OptionsDeps): LiveOptions 
     },
     // review F1: the keeper's observer is let go before the staged step is written, so nothing is drawn into a console torn down;
     // PR #765: the card store's save observer likewise, first.
-    dispose(): void { offStreamer(); offSave?.(); store.flush?.(); offV2(); flushPct(); if (perfTimer !== null) { clearTimeout(perfTimer); perfTimer = null; } noticeObs?.disconnect(); offDisc(); offPicture(); offShape(); offerWin?.removeEventListener('s2u-install-offer', onOffer); },
+    dispose(): void { if (renderingTimer !== null) clearInterval(renderingTimer); colourPicker.dispose(); offStreamer(); offSave?.(); store.flush?.(); offV2(); flushPct(); if (perfTimer !== null) { clearTimeout(perfTimer); perfTimer = null; } noticeObs?.disconnect(); offDisc(); offPicture(); offShape(); offerWin?.removeEventListener('s2u-install-offer', onOffer); },
   };
 }

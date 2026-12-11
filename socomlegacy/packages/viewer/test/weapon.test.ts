@@ -104,7 +104,8 @@ describe('the rifle raised to fire (FUN_005dfe30 / FUN_005dfc80 / FUN_00594cf0)'
     const r = new WeaponRaise();
     expect(run(r, 1, IDLE)).toBe(0);
     expect(r.stats().state).toBe('down');
-    // LATER 185: was (0.2, 0.8) -- the page's step; once a game frame the weight goes 0.305, 0.904, 1 (research 215 s8.4)
+    // LATER 185: was (0.2, 0.8) -- the page's step; once a game frame the weight goes 0.1953, 0.7188, 1 (LATER 1806; was
+    // 0.305, 0.904 before the tick was cut to the time left's grid)
     const half = run(r, 0.05, FIRING);
     expect(half).toBeGreaterThan(0);
     expect(half).toBeLessThan(1);

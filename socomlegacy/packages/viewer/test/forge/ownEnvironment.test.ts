@@ -167,7 +167,9 @@ describe("FC2-2: the contributor's steps run in the chain (composeLayoutObjects)
     expect(chain).toMatch(/withPlacedAccess\([^;]*, layout\.switches \?\? \[\], i\.switchLookOf, pieceOwner, layout\.triggers \?\? \[\]\)/);
     // PR #5: the same step, its condition widened to his map script and scripted objects (`layout.mapScript`,
     // `layout.objects?.some((o) => o.script)`), the line wrapped in two; was the switches' and triggers' alone.
-    expect(chain).toMatch(/if \(layout\.switches\?\.some\(\(sw\) => sw\.script \|\| sw\.piece !== undefined\) \|\| layout\.triggers\?\.length(?: \|\| layout\.mapScript\s+\|\| layout\.objects\?\.some\(\(o\) => o\.script\))?\) accessed\.map = withPieceInstances\(accessed\.map, i\.pieceOwners\)/);
+    // PR #6 (the Forge's owner, OT.R112), 2026-12-06: the step in a block, a clutter piece (CLUTTER_PATH_ROOT) no node,
+    // so the owners filtered (composeLayout.ts ~:93-97); the condition as PR #5's.
+    expect(chain).toMatch(/if \(layout\.switches\?\.some\(\(sw\) => sw\.script \|\| sw\.piece !== undefined\) \|\| layout\.triggers\?\.length \|\| layout\.mapScript\s+\|\| layout\.objects\?\.some\(\(o\) => o\.script\)\) \{[^}]*accessed\.map = withPieceInstances\(accessed\.map, i\.pieceOwners\.filter\(\(o\) => !o\.startsWith\(CLUTTER_PATH_ROOT\)\)\);/);
   });
 });
 

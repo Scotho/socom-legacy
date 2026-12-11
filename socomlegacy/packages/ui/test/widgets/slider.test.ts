@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RdrNode } from '@s2u/archive';
-import { buildDialogScreen, f32, UiVarManager, type UiDrawItem } from '../../src/index';
+import { buildDialogScreen, f32, fsub, UiVarManager, type UiDrawItem } from '../../src/index';
 import { SLIDER_HOLD_REPEAT, SLIDER_STEP_UNIT, SliderWidget, WidgetSet, sliderToUiVar, uiVarToSlider, widgetPad } from '../../src/widgets/index';
 import { textFace } from '../text/fixtures';
 import { RecordingHost, design, nodeCmd, r, rec } from './fixtures';
@@ -35,7 +35,8 @@ describe('SLIDERBAR: the step is NUM_INTERVALS per cent of the track (R117.2)', 
     const { s } = make(), h = new RecordingHost();
     expect(s.position).toBe(0.5);
     expect(s.input(widgetPad({ LEFT: 'FALLING' }), h)).toBe(true);
-    expect(s.position).toBe(f32(0.5 - STEP2));
+    expect(s.position).toBe(fsub(0.5, STEP2));                        // LATER 1857: the step cut to 0.5's ulp first
+    expect(s.position).toBe(0.48000001907348633);                     // (the exact result chopped: 0.47999998927116394)
     expect(h.take()).toEqual(['sound SELECTION', 'event 0x28']);
   });
 
@@ -101,10 +102,11 @@ describe('SLIDERBAR: the value (R117.3, FUN_00371d00 and FUN_00371c50)', () => {
     expect(s.position).toBeCloseTo(0.8, 6);                           // the set-up reads the var (D:L269315-269316)
     const p = s.position;
     s.input(widgetPad({ LEFT: 'FALLING' }), h);
-    expect(s.position).toBe(f32(p - STEP2));
+    expect(s.position).toBe(fsub(p, STEP2));                          // LATER 1857: no-guard sub
+    expect(s.position).toBe(0.7800000309944153);                      // (the exact result chopped: 0.7799999713897705)
     expect(uiVars.find('MUSIC_VOLUME')!.value).toEqual({ type: 'real', value: sliderToUiVar(s.position, 0.5) });
     uiVars.set('MUSIC_VOLUME', { type: 'int', value: 1 });
-    expect(s.position).toBe(f32(p - STEP2));
+    expect(s.position).toBe(fsub(p, STEP2));
     uiVars.set('MUSIC_VOLUME', { type: 'real', value: 0.25 });
     expect(s.position).toBe(0.25);
   });

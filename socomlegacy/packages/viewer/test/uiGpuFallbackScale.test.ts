@@ -275,7 +275,8 @@ describe('the flip review F2: the front surface\'s L4 or L3 is said once, and th
   it('the page: the mount\'s down sets frontGpuDown and re-runs applyHdMenus, whose gate then answers false (source inspection)', () => {
     const src = readFileSync(resolve(fileURLToPath(import.meta.url), '../../src/frontEnd.ts'), 'utf8');
     expect(src).toMatch(/let frontGpuDown = false;/);
-    expect(src).toMatch(/down: \(\) => \{ frontGpuDown = true; applyHdMenus\(\); \}/);
+    // MENUS-SURFACE-RETRY: the callback also takes the level and reason (for the retry, told after both acts).
+    expect(src).toMatch(/down: \(level, reason\) => \{ frontGpuDown = true; applyHdMenus\(\); frontRetry\?\.down\(level, reason\); \}/);
     expect(src).toMatch(/const applyHdMenus = hdMenusApplier\(\{ on: menusHd,/);
   });
 });

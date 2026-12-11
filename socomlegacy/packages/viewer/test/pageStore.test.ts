@@ -15,6 +15,8 @@ import {
 import { readRules, RULES_KEY } from '../src/rules';
 import { PAD_SELECTION_KEY } from '../src/setupPad';
 import { OVERLAY_BUTTON_KEY } from '../src/modern/overlay/binding';
+import { PROFANITY_FILTER_KEY } from '../src/profanityFilter';
+import { PRESSURE_ORDER_KEY } from '../src/pressurePad';
 
 /**
  * The page's storage through `@s2u/card` (PLAT-24; research 99 §2-§4). The page's own keys migrate **in place**: each
@@ -39,6 +41,10 @@ describe('the page\'s keys: the inventory', () => {
     }
     // MU2-16's review F8: the overlay's opening button, beside the pad selection (`modern/overlay/binding.ts`).
     for (const key of [PAD_SELECTION_KEY, OVERLAY_BUTTON_KEY]) expect(PAGE_SETTING_KEYS, key).toContain(key);
+    // PSR-6 (R4P.R11, a browser adaptation): the profanity filter, Communication's "This browser" row.
+    expect(PAGE_SETTING_KEYS).toContain(PROFANITY_FILTER_KEY);
+    // LATER 2018 (a browser adaptation): the DualShock 3 reader's settled button order, per device.
+    expect(PAGE_SETTING_KEYS).toContain(PRESSURE_ORDER_KEY);
   });
 
   it('holds every `s2u.viewer.*` key the viewer\'s sources name, so none is added outside it', () => {

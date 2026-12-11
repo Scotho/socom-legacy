@@ -33,7 +33,7 @@ beforeEach(() => {
     const rect = (top: number, h: number): DOMRect => ({ top, bottom: top + h, height: h, left: 0, right: 800, width: 800, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
     if (this.hasAttribute('data-scroll')) return rect(BOX_TOP, BOX_H);
     const box = this.closest('[data-scroll]');
-    const i = this.hasAttribute('data-more') && box ? box.querySelectorAll('.cx-room').length : Number((this as HTMLElement).dataset?.i);
+    const i = this.hasAttribute('data-more') && box ? box.querySelectorAll('.cx-room, .cx-browse__row').length : Number((this as HTMLElement).dataset?.i);
     if (box && Number.isFinite(i)) return rect(BOX_TOP + PITCH * i - box.scrollTop, ROW_H);
     return rect(0, 0);
   });
@@ -205,8 +205,8 @@ describe('CX-11: Browse rooms\' table and the replays list scroll within the sta
     page.ctl.S.rp.row = 0;
     page.ctl.S.input = 'pad';
     page.render();
-    const box = list('.cx-rooms [data-scroll]');
-    expect(box.querySelectorAll('.cx-room')).toHaveLength(8);
+    const box = list('.cx-browse__list[data-scroll]');
+    expect(box.querySelectorAll('.cx-browse__row')).toHaveLength(8);
     for (let k = 0; k < 7; k++) page.ctl.press('down');
     expect(page.ctl.S.rp.row).toBe(7);
     expect(box.scrollTop).toBe(PITCH * 7 + ROW_H - BOX_H);
@@ -223,12 +223,12 @@ describe('CX-11: Browse rooms\' table and the replays list scroll within the sta
     page.ctl.S.rp.row = 0;
     page.ctl.S.input = 'pad';
     page.render();
-    const box = list('.cx-rooms [data-scroll]');
+    const box = list('.cx-browse__list[data-scroll]');
     const end = (): HTMLElement => box.querySelector<HTMLElement>('[data-more]')!;
     const endInView = (): boolean => { const r = end().getBoundingClientRect(); return r.top >= BOX_TOP && r.bottom <= BOX_TOP + BOX_H; };
     for (let k = 0; k < 7; k++) page.ctl.press('down');
     expect(page.ctl.S.rp.row).toBe(7);
-    expect(end().previousElementSibling).toBe(box.querySelector('.cx-room.is-focused'));
+    expect(end().previousElementSibling).toBe(box.querySelector('.cx-browse__row.is-focused'));
     expect(box.scrollTop).toBe(PITCH * 8 + ROW_H - BOX_H);               // the end line's bottom on the box's bottom
     expect(endInView()).toBe(true);
     expect(inView(box)).toBe(true);
@@ -314,15 +314,15 @@ describe('CX-12: L2 / R2 page a list taller than its pane', () => {
     expect(page.ctl.S.opt.row).toBe(0);
   });
 
-  it('Browse rooms: an overflowing table keeps L2 R2 for its filter and shows no Page', () => {
+  it('Browse rooms (LUI-9): an overflowing table shows no Page; its filter is under Triangle, so R2 steps nothing', () => {
     page = bootConsole(document, window, sampleAdapters(), { keymap: false });
     page.ctl.S.screen = 'rooms';
     page.ctl.S.input = 'pad';
     page.render();
     expect(pageRows(document)).not.toBeNull();
-    expect(legend()).toContain('Filter');
+    expect(legend()).toContain('Search and filter');
     expect(legend()).not.toContain('Page');
     page.ctl.padPress('r2');
-    expect(page.ctl.S.rooms.filter).toBe(1);
+    expect(page.ctl.S.rooms.filter).toBe(0);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assignTeam, guestName, Lobby, NAME_MAX, sanitizeName, uniqueName } from '../src/net/lobby';
+import { assignTeam, guestName, JOIN_TIE_SIDE_ADAPTATION, Lobby, NAME_MAX, placeJoiner, sanitizeName, uniqueName } from '../src/net/lobby';
 import { isNameDrawable } from '../src/net/playerName';
 
 /** A tiny seeded LCG (Numerical Recipes constants), values in [0, 1). */
@@ -20,6 +20,67 @@ describe('assignTeam', () => {
     expect(assignTeam(8, 3)).toBe('terrorist');
     expect(assignTeam(8, 8)).toBeNull();
     expect(assignTeam(3, 8)).toBe('seal');
+  });
+});
+
+describe('placeJoiner (JOIN_TIE_SIDE_ADAPTATION: the owner\'s divergence, 2026-12-05 -- a tie goes to the Terrorists)', () => {
+  it('the constant is the Terrorists (the original ties to the SEALs: research 91 section 7, `assignTeam` above)', () => {
+    expect(JOIN_TIE_SIDE_ADAPTATION).toBe('terrorist');
+  });
+
+  it('the smaller side; on a tie (0/0 too) the constant\'s side; null when that side is full', () => {
+    expect(placeJoiner(5, 5)).toBe('terrorist');
+    expect(placeJoiner(5, 6)).toBe('seal');
+    expect(placeJoiner(6, 5)).toBe('terrorist');
+    expect(placeJoiner(0, 0)).toBe('terrorist');
+    expect(placeJoiner(8, 8, 8)).toBeNull();
+    expect(placeJoiner(8, 7)).toBe('terrorist');
+    expect(placeJoiner(7, 8)).toBe('seal');
+  });
+
+  it('a 5 v 5 room: the next joiner makes it 5 SEALs v 6 Terrorists, the one after 6 v 6', () => {
+    const lobby = new Lobby();
+    for (let i = 1; i <= 5; i++) lobby.join(i, `s${i}`, Math.random, false, undefined, 'seal');
+    for (let i = 6; i <= 10; i++) lobby.join(i, `t${i}`, Math.random, false, undefined, 'terrorist');
+    expect(lobby.teamCounts()).toEqual({ seal: 5, terrorist: 5 });
+    expect(lobby.join(11, 'n11')?.member.team).toBe('terrorist');
+    expect(lobby.teamCounts()).toEqual({ seal: 5, terrorist: 6 });
+    expect(lobby.join(12, 'n12')?.member.team).toBe('seal');
+    expect(lobby.teamCounts()).toEqual({ seal: 6, terrorist: 6 });
+  });
+
+  it('joiners with no host alternate Terrorist, SEAL, Terrorist, SEAL (the third seat a Terrorist now, not a SEAL)', () => {
+    const lobby = new Lobby();
+    const teams = [1, 2, 3, 4, 5].map((id) => lobby.join(id, `p${id}`)?.member.team);
+    expect(teams).toEqual(['terrorist', 'seal', 'terrorist', 'seal', 'terrorist']);
+  });
+
+  it('the host is still a SEAL outright; behind him the joiners go Terrorist, Terrorist, SEAL', () => {
+    const lobby = new Lobby();
+    expect(lobby.join(1, 'host', Math.random, false, 'seal')?.member.team).toBe('seal');
+    expect(lobby.join(2, 'a')?.member.team).toBe('terrorist');
+    expect(lobby.join(3, 'b')?.member.team).toBe('terrorist');    // 1 v 1: the tie, the Terrorists
+    expect(lobby.join(4, 'c')?.member.team).toBe('seal');
+  });
+
+  it('a forced (clan) side is honoured on a tie', () => {
+    const lobby = new Lobby();
+    lobby.join(1, 'a');
+    lobby.join(2, 'b');
+    expect(lobby.teamCounts()).toEqual({ seal: 1, terrorist: 1 });
+    expect(lobby.join(3, 'c', Math.random, false, undefined, 'seal')?.member.team).toBe('seal');
+  });
+
+  it('a queue head promoted into a tie goes to the Terrorists (a leave and an idle kick\'s demote)', () => {
+    const lobby = new Lobby({ maxPlayers: 3 });
+    for (let i = 1; i <= 3; i++) lobby.join(i, `p${i}`);           // Terrorist, SEAL, Terrorist
+    expect(lobby.teamCounts()).toEqual({ seal: 1, terrorist: 2 });
+    expect(lobby.join(4, 'q')?.member.role).toBe('spectator');      // the room full: queued
+    expect(lobby.leave(1)).toContainEqual({ kind: 'promoted', id: 4, team: 'terrorist' });   // 1 v 1 left: the tie
+    const kicked = new Lobby({ maxPlayers: 3 });
+    for (let i = 1; i <= 3; i++) kicked.join(i, `p${i}`);
+    kicked.join(4, 'q');
+    expect(kicked.demote(3)).toContainEqual({ kind: 'promoted', id: 4, team: 'terrorist' });  // 1 v 1 left: the tie
   });
 });
 
@@ -134,7 +195,7 @@ describe('property: random join/leave/rename', () => {
         const r = lobby.join(id, pool[Math.floor(rnd() * pool.length)]!, rnd);
         if (r) {
           const c = r.changes[0]!;
-          if (c.kind === 'joined' && c.role === 'player') expect(c.team).toBe(assignTeam(before.seal, before.terrorist));
+          if (c.kind === 'joined' && c.role === 'player') expect(c.team).toBe(placeJoiner(before.seal, before.terrorist));
         }
       } else if (rnd() < 0.5) {
         const wasPlayer = lobby.member(id)!.role === 'player';
@@ -191,7 +252,7 @@ describe('property: random join/leave/rename', () => {
       expect(promo).toBeDefined();
       if (promo && promo.kind === 'promoted') {
         const rest = { ...c, [promo.team === 'seal' ? 'seal' : 'terrorist']: c[promo.team] - 1 };
-        expect(promo.team).toBe(assignTeam(rest.seal, rest.terrorist));
+        expect(promo.team).toBe(placeJoiner(rest.seal, rest.terrorist));
       }
     }
   });
@@ -287,7 +348,7 @@ describe('the idle kick (W3.R13)', () => {
 });
 
 describe('Lobby.tradeTeams (WM-51: the team swap queue\'s trade, WM.R21 -- a departure from the original on the owner\'s word)', () => {
-  /** 16 joiners, 8 v 8 by the join rule: 1 T, 2 S, 3 S, 4 T, ...; the 17th waits in the queue. */
+  /** 16 joiners, 8 v 8 by the join rule (JOIN_TIE_SIDE_ADAPTATION): 1 T, 2 S, 3 T, 4 S, ...; the 17th waits in the queue. */
   function full(): Lobby {
     const lobby = new Lobby();
     for (let i = 1; i <= 17; i++) lobby.join(i, `p${i}`);
@@ -309,8 +370,8 @@ describe('Lobby.tradeTeams (WM-51: the team swap queue\'s trade, WM.R21 -- a dep
   it('the same side, a spectator, an unknown id: false, nothing changes', () => {
     const lobby = full();
     const before = snapshot(lobby);
-    expect(lobby.member(3)!.team).toBe('seal');
-    expect(lobby.tradeTeams(2, 3)).toBe(false);                 // both SEALs
+    expect(lobby.member(4)!.team).toBe('seal');
+    expect(lobby.tradeTeams(2, 4)).toBe(false);                 // both SEALs
     expect(lobby.tradeTeams(1, 17)).toBe(false);                // 17 a queued spectator
     expect(lobby.tradeTeams(17, 1)).toBe(false);
     expect(lobby.tradeTeams(2, 99)).toBe(false);                // unknown

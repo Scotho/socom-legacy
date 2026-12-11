@@ -154,11 +154,11 @@ consumers reread), 84 s13 (PERSON's 0.97, `materials.rdr`), 91 s23 (the impact o
    again (`+0x78`, D:L319398).
 2. The struck node's handler runs (D:L319418) -- the body's `OnWeaponHit`, the friendly-fire gate inside it (s1.2).
 3. Then (D:L319473-319518) the material's record (`+0x24`, its PENETRATION): for a launched round (class 0xab) or a
-   rocket (0xb9), `FUN_003c5d20` (D:L317260-317274) is true and the round stops (range 0, return 4) unless the material's
-   flag bit 1 is set; for every other class -- the bullets -- the range becomes `min(range, (range + range x piercing x
+   rocket (0xb9), `FUN_003c5d20` (D:L317260-317274) is true and the round stops (return 4) unless the material's
+   flag bit 1 is set; *corrected W5 B3 2026-11-28:* a launched round's stop writes `+0x90`, not the range `+0x94`; for every other class -- the bullets -- the range becomes `min(range, (range + range x piercing x
    0.1) x PENETRATION)` and the round goes on (return 2) while the surface is within it.
 
-PERSON's PENETRATION is 0.97 (`materials.rdr` SOILS, research 84 s13). So a piercing above 0.31 keeps the whole range:
+PERSON's PENETRATION is 0.97 (`materials.rdr` SOILS, research 84 s13). *Reviewed at r0004 (W5 B3 2026-11-28; reading (reviewed at r0004, W5 B3 2026-11-28)):* `HandleImpact` `FUN_003eaab0` is line-identical, and PERSON's PENETRATION 0.97 (byte 13) off `materials.rdr` = `BODY_PENETRATION` (`room.ts`:931). *Minor, said W5 B3 2026-11-28:* the port's `penetrate` skips a surface whose penetration is exactly 1, which the original does not; unreachable for PERSON (0.97). So a piercing above 0.31 keeps the whole range:
 a body barely slows a bullet; a piercing of 0 leaves 0.97 of what was left.
 
 ### 3.2 As built
@@ -178,9 +178,9 @@ value only, and the same-body flag skips `FUN_003d0ba0` (L319421), the block at 
 handler call at L319418 and NOT the range cut at L319505-319515, which runs on every call. What is open is how many calls one body
 produces from the caller's polygon walk and which call (the handler or `FUN_003d0ba0`) applies the damage -- that decides whether the
 original damages a body once; the port's once-per-body is PF.R42's ruling (no difference shows above a piercing of 0.31).
-- **The bodies, in order.** After the walk, MAP-06's destructible pass (`FUN_003c7490`, research 209 s13) hands every
+- **The bodies, in order.** MAP-06's destructible pass (research 209 s13) hands every
   struck world surface the hit, in order, and ends nothing (P11, `agent/p11-room`, 2026-11-02, reading, pending review;
-  research 209 s13): the handler's return is discarded (D:L319417-319418) and the round goes on by the material's
+  research 209 s13; *wording corrected W5 B2 2026-11-28: `FUN_003c7490` is GetDamage, not the destructible pass; the original hands the hits during the walk, interleaved with the bodies, not after it -- the same outcome as the port's pass after the walk*): the handler's return is discarded (D:L319417-319418; **reading (reviewed at r0004, W5 B2 2026-11-28)**: r0004 discards it at D4:L345221-345222, and the handler `FUN_00274960` returns 0, D4:L127701) and the round goes on by the material's
   `PENETRATION` alone (D:L319473-319518), as past a body -- the bodies past a destructible that took the hit are struck.
   *Was* (PF-24 to P11): a scene destructible that took the hit ended the round there, the bodies before it struck, those
   past it not -- the room's stop, not the original's. Then every body the round struck, in the walk's order, once a round (the
@@ -193,7 +193,7 @@ original damages a body once; the port's once-per-body is PF.R42's ruling (no di
   teammate is told the requester as 'friendly fire' (INT.R5's report) and the round goes on to the enemy behind.
 - **One hit counted a shell** (PF.R20, `countShot`): a round through two enemies counts one shot and one hit; through
   a teammate into an enemy, the enemy's is the hit.
-- **The events** (`SHOT_EVENT_BODIES_READING = 'first body'`): one `shot` to the other pages and the shooter's `impact`,
+- **The events** (`SHOT_EVENT_BODIES_READING = 'first body'`; **reading (reviewed at r0004, W5 B2 2026-11-28)**: HandleImpact `FUN_003eaab0` is r0001's `FUN_003c8920` plus 25804 lines): one `shot` to the other pages and the shooter's `impact`,
   both of the first body struck -- its point as `to`, the normal back along the round, the PERSON byte, `body` its id
   -- the same shape as before PF-24 (protocol 10, nothing added). Every body struck gets its own `hurt`, `flinch` or
   `kill` and combat report. The dispatch read `to` as the round's end; the pages draw a round's impact at `to` by its
@@ -362,7 +362,7 @@ setting), the server's rooms per map and the page's solo room (no rules set: off
 room's make** -- a known edge, not refused: nothing of the original writes the host's valve after CREATE GAME
 (`dlgCreateGame.rdr`'s `set_FF_valve` and `SetDefaultStatus` are the only scripts that do, the online chapter's dump;
 the code's other writers are a joiner's, through either branch of the join dispatcher `FUN_0027d730` -- JoinMPGame
-`FUN_002f83b0` D:L197219-197232 and `FUN_003039b0` D:L204116 -- and the receiving consoles' copy; the review's F2), so a modified page's later world report flipping bit 0 changes the record (GAME DETAILS, the filters) and not
+`FUN_002f83b0` D:L197219-197232 and `FUN_003039b0` D:L204116, and at r0004 the JoinGame helper `FUN_00316450` (D4:L218409) with its new caller `FUN_00316220`, a quick-join (D4:L218325) -- and the receiving consoles' copy; the review's F2; **reading (reviewed at r0004, W5 B2 2026-11-28)**: the host's send is `FUN_0030c6c0` at r0004, D4:L212071-212080, the gate at D4:L506105; `gameLobbyCommands.ts` is in `packages/ui/src/screens/`), so a modified page's later world report flipping bit 0 changes the record (GAME DETAILS, the filters) and not
 the room. `room.ts` unchanged. Tests: `central/test/bridge.test.ts` "FRIENDLY-FIRE: ..." (bit 0 on: the room's gate
 passes a teammate's rifle round and the room's body hit lowers his health, one `hurt`; report 0, and no report bit
 over CreateGame1's 0: refused, health unchanged, no `hurt`); the whole path from a page's `fire` stays

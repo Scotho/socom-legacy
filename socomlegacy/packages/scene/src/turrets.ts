@@ -54,11 +54,17 @@ export const TURRET_RATE_UNITS_READING = 'rad/s' as const;
 export const TURRET_TEAM_READING = 'unapplied' as const;
 
 /**
- * [reading] The mount test's vertical bound: `FUN_003a90c0` refuses a mount when the squared vertical separation exceeds
- * `DAT_003e0828` (D:L300487-300489), a constant the decompilation does not give. Null: unread, so no value is recorded and
- * MAP-10b's mount test does not apply it. Owed: the constant's bytes off the ELF, or capture B 13 (a mount from a step).
+ * [reading, pending review] The mount test's vertical bound, squared: `FUN_003a90c0` refuses a mount when the squared
+ * vertical separation exceeds `DAT_003e0828` (D:L300487-300489). Read 2026-11-28 (the ATLAS read `w-turret-bounds`,
+ * atlas-parity, a fresh non-author Opus at the instruction level on the served r0004 image, sha256
+ * 82e2a623c5e52d9c477760954a1e139f60d17372d97644dcb131a5802ee9d498; its addendum before it, sha256 985e1e102ba2...):
+ * r0004's CTurret::Virtual5C (0x003cb220) compares d.y * d.y, d = the turret's placed root (`+0x1c`) minus the actor's
+ * position (`+0x1c`, the port's feet), against `DAT_0040ba50` = 225.0 (D4:L325922), as r0001's `DAT_003e0828` -- two-sided,
+ * equality keeps (|dy| <= 15). Applied by the viewer's `canMount` (`net/emplacement.ts`), at the grant and at the take.
+ * On the disc (the read, all 43 MP placements): the root stands 12.4-13.9 over the floor behind the gun, so a gunner
+ * passes with 1.1-2.6 to spare. Owed for proven: capture B 13 (a mount from a step).
  */
-export const TURRET_VERTICAL_READING: number | null = null;
+export const TURRET_VERTICAL_READING: number | null = 225;
 
 /** One `ai_turrets.rdr` definition, its raw fields as `FUN_003aad20` reads them. */
 export interface TurretDef {
@@ -317,7 +323,9 @@ const ownGeo = (entry: string, stem: string): boolean => entry.replace(/^.*[\\/]
  * at D:L217466); which ones a map registers, and in what order, is unread. The port joins every `*_GEO.ZED` embedded in the
  * map's archive, its own graph first, then the archive's order, a name already present kept (`turretSceneModels`). On the
  * disc's 22 maps no two libraries of one archive name the same model (census cc3, table X3), so the order decides nothing
- * there; a library the original would not register could still resolve a name the original leaves unresolved.
+ * there; a library the original would not register could still resolve a name the original leaves unresolved. The joined
+ * set feeds the hull, the draw (LATER 1238) and, since LATER 1805, the world's instances past the own graph's
+ * (viewer `readMapMeta`'s `joined`, `MapMeta.libraryFrom`; research 436 s4).
  */
 export const LIBRARY_REGISTRY_READING = 'every embedded *_GEO.ZED, own graph first, then archive order, first name kept' as const;
 

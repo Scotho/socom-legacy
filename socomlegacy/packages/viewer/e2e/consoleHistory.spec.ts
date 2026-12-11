@@ -25,7 +25,7 @@ test.describe('launcher Back and Forward (sample adapters)', () => {
     await expect(page).toHaveURL(/\/settings\?sample$/);
     expect(await len()).toBe(home);
 
-    await page.locator('#stage .cx-item__title', { hasText: 'Game' }).click();
+    await page.locator('#stage .cx-item__title', { hasText: 'Audio' }).click();   // LUI-2 (LUI.R7): the Settings list names each tab
     await page.locator('#stage .cx-tab', { hasText: 'Audio' }).click();
     await expect(page.locator('#stage h1.cx-title')).toHaveText('Audio');
     await expect(page).toHaveURL(/\/settings\/audio\?sample$/);

@@ -150,21 +150,111 @@ describe('connectPersona', () => {
     expect(PERSONA_HOST_PLACEHOLDER).toBe('LOBBY_HOST and LOBBY_PORT as the universe entry gives them');
   });
 
-  it('OT.R61: SaveConfig writes a YES login\'s record with SAVEPASSWORD 1 and the typed password\'s length, never the password (FUN_002fc440 D:L199263-199266)', () => {
+  it('OT.R61, LATER 2232 F2: SaveConfig writes a YES record with SAVEPASSWORD 1 and, once its login succeeded, the password\'s length, never the password (FUN_002fc440 D:L199263-199266)', () => {
     const c = card();
     const t = rig(c);
     const typed = 'Zq7secretpw';                                       // made up, distinctive: a leak into a write would show
     t.db.update(H, P, 'socomp', typed, 'Town', 1, 1);                 // typed under SAVE PASSWORD: YES
     c.inFolder();
     expect(t.run('SaveConfig', 'BASCUS-97275SOCOMII').answer).toBe(true);
+    const record = (length: number): PersonaRecord => ({
+      HOST: H, NAME: 'socomp', TOWN: 'Town', GENDER: 1, PORT: P, PASSWORD: { length }, SAVEPASSWORD: 1,
+      PROFILES: { PROFILE_CHECKSUM: new Array(16).fill(0), PROFILE_INFO: [] },
+    });
     const f = c.file();
     expect(f.size).toBe(personaFileSize(1));
-    expect((f.data as { CAcctDB: { AcctInfo: PersonaRecord[] } }).CAcctDB.AcctInfo).toEqual([{
-      HOST: H, NAME: 'socomp', TOWN: 'Town', GENDER: 1, PORT: P, PASSWORD: { length: typed.length }, SAVEPASSWORD: 1,
-      PROFILES: { PROFILE_CHECKSUM: new Array(16).fill(0), PROFILE_INFO: [] },
-    }]);
-    for (const w of c.storage.writes) expect(w).not.toContain(typed);
+    // LATER 2232 F2: a typed password no login has proven keeps no length on the card (a new record: none).
+    expect((f.data as { CAcctDB: { AcctInfo: PersonaRecord[] } }).CAcctDB.AcctInfo).toEqual([record(0)]);
     expect(t.db.records()[0]!.password).toBe(typed);                  // the list in memory is the game's; only the card is cut
+    savedAtSuccess(t.db, { host: H, port: P }, 'socomp');             // the login succeeded: the stand-in of its length
+    c.inFolder();
+    expect(t.run('SaveConfig', 'BASCUS-97275SOCOMII').answer).toBe(true);
+    expect((c.file().data as { CAcctDB: { AcctInfo: PersonaRecord[] } }).CAcctDB.AcctInfo).toEqual([record(typed.length)]);
+    for (const w of c.storage.writes) expect(w).not.toContain(typed);
+  });
+
+  // LATER 2232 F2 (product track; the card's adaptation, OT.R61): a typed YES password reached the card at the CONNECT's
+  // save (`memcard_operations`, research 143 R143.1) before any login was answered, so a name never registered came back
+  // at the next load with a saved password, signed in by the remember cookie, met -998, and its YES could not register.
+  describe('LATER 2232 F2: the card keeps a password\'s length only once a login with it succeeded', () => {
+    const reload = (c: ReturnType<typeof card>): string | null => {
+      const next = rig(c);
+      expect(next.run('LobbyConnect', UNIVERSE.name).answer).toBe(true);
+      return next.str('PLAYERPASSWORD');
+    };
+    const save = (t: ReturnType<typeof rig>, c: ReturnType<typeof card>): void => {
+      c.inFolder();
+      expect(t.run('SaveConfig', 'BASCUS-97275SOCOMII').answer).toBe(true);
+    };
+
+    it('a new name typed under YES, saved at the CONNECT, its login refused (-998, then NO): the next load shows no saved password', () => {
+      const c = card();
+      const t = rig(c);
+      t.db.update(H, P, 'Alpha', 'Zq7typedpw', null, 0, 1);           // UpdateAcctInfo at the CONNECT, under YES
+      save(t, c);                                                      // the CONNECT's save, before the answer
+      t.db.forgetPasswords();                                          // -998, then the question's NO: the typed one let go
+      expect((c.file().data as { CAcctDB: { AcctInfo: PersonaRecord[] } }).CAcctDB.AcctInfo.map((r) => [r.NAME, r.SAVEPASSWORD, r.PASSWORD]))
+        .toEqual([['Alpha', 1, { length: 0 }]]);
+      expect(reload(c)).toBe('');
+    });
+
+    it('a login that succeeded under YES, then a save: the next load brings the stand-in back (as before)', () => {
+      const c = card();
+      const t = rig(c);
+      t.db.update(H, P, 'Alpha', 'Zq7typedpw', null, 0, 1);
+      savedAtSuccess(t.db, { host: H, port: P }, 'Alpha');            // the Success
+      t.db.forgetPasswords();
+      save(t, c);
+      expect(reload(c)).toBe(savedPasswordStandIn('Zq7typedpw'.length));
+    });
+
+    const acct = (c: ReturnType<typeof card>) => (c.file().data as { CAcctDB: { AcctInfo: PersonaRecord[] } }).CAcctDB.AcctInfo.map((r) => [r.NAME, r.SAVEPASSWORD, r.PASSWORD]);
+
+    it('the review (W2): a new account saved at the CONNECT, its first login succeeded under YES -- the card holds the length at once, with no further save', () => {
+      const c = card();
+      const t = rig(c);
+      t.db.update(H, P, 'Alpha', 'Zq7typedpw', null, 0, 1);           // UpdateAcctInfo at the CONNECT, under YES
+      save(t, c);                                                      // the CONNECT's save: no length yet
+      expect(acct(c)).toEqual([['Alpha', 1, { length: 0 }]]);
+      const writes = c.storage.writes.length;
+      savedAtSuccess(t.db, { host: H, port: P }, 'Alpha');            // the Success, as `connectLobby`'s answer calls it
+      expect(c.storage.writes.length).toBeGreaterThan(writes);         // written now, no SaveConfig
+      expect(acct(c)).toEqual([['Alpha', 1, { length: 'Zq7typedpw'.length }]]);
+      for (const w of c.storage.writes) expect(w).not.toContain('Zq7typedpw');
+      expect(reload(c)).toBe(savedPasswordStandIn('Zq7typedpw'.length));
+    });
+
+    it('the review (W2): a login that fails writes nothing to the card', () => {
+      const c = card();
+      const t = rig(c);
+      t.db.update(H, P, 'Alpha', 'Zq7typedpw', null, 0, 1);
+      save(t, c);
+      const writes = c.storage.writes.length;
+      const before = JSON.stringify(c.file().data);
+      t.db.forgetPasswords();                                          // refused: the typed one let go, no savedAtSuccess
+      expect(c.storage.writes.length).toBe(writes);
+      expect(JSON.stringify(c.file().data)).toBe(before);
+      expect(reload(c)).toBe('');
+    });
+
+    it('the review (W2): a Success for a persona the card does not hold (never saved to it) writes no card file', () => {
+      const c = card();
+      const t = rig(c);
+      t.db.update(H, P, 'Alpha', 'Zq7typedpw', null, 0, 1);
+      const writes = c.storage.writes.length;
+      savedAtSuccess(t.db, { host: H, port: P }, 'Alpha');
+      expect(c.storage.writes.length).toBe(writes);
+    });
+
+    it('a saved record whose player types a new password, saved at the CONNECT and refused: the old stand-in still loads', () => {
+      const c = card();
+      c.seed([saved('Alpha', { SAVEPASSWORD: 1, PASSWORD: { length: 6 } })]);
+      const t = rig(c);
+      t.db.update(H, P, 'Alpha', 'Zq7newpassword', null, 0, 1);       // typed over the stand-in, under YES
+      save(t, c);
+      t.db.forgetPasswords();                                          // -978: refused, let go
+      expect(reload(c)).toBe(savedPasswordStandIn(6));
+    });
   });
 
   it('OT.R61: a card record saved under YES loads as its length in the stand-in (SAVED_PASSWORD_STAND_IN_ADAPTATION); LobbyConnect prefills it with the strip on YES (FUN_002fc280 D:L199229; FUN_00276780 D:L122497-122532)', () => {
@@ -257,7 +347,11 @@ describe('connectPersona', () => {
   it('OT.R61: SAVE_PASSWORD_YES_NOT_HONOURED_PLACEHOLDER is retired: the record is written as the strip says', () => {
     expect(Object.keys(personaHost)).not.toContain('SAVE_PASSWORD_YES_NOT_HONOURED_PLACEHOLDER');
     const typed = 'Zq7x';                                              // made up
-    expect(loginFromAcct({ host: H, port: P, name: 'a', password: typed, hometown: '', gender: 0, savePassword: 1 })).toMatchObject({ savePassword: true, password: typed });
+    // LATER 2232 F2: under YES a typed password no login has proven is no new length (null: the card keeps the one it held);
+    // a stand-in (a login succeeded) is its length; an empty one (let go) is none.
+    expect(loginFromAcct({ host: H, port: P, name: 'a', password: typed, hometown: '', gender: 0, savePassword: 1 })).toMatchObject({ savePassword: true, password: null });
+    expect(loginFromAcct({ host: H, port: P, name: 'a', password: savedPasswordStandIn(4), hometown: '', gender: 0, savePassword: 1 })).toMatchObject({ savePassword: true, password: savedPasswordStandIn(4) });
+    expect(loginFromAcct({ host: H, port: P, name: 'a', password: '', hometown: '', gender: 0, savePassword: 1 })).toMatchObject({ savePassword: true, password: '' });
     expect(loginFromAcct({ host: H, port: P, name: 'a', password: typed, hometown: '', gender: 0, savePassword: 0 })).toMatchObject({ savePassword: false, password: null });
   });
 
@@ -386,6 +480,7 @@ describe('connectPersona', () => {
     t.uiVars.add('PLAYERPASSWORD', { type: 'string', value: 'hunter22' }, 3);
     t.uiVars.add('STORE_PASSWORD', { type: 'int', value: 1 }, 3);
     t.db.update(H, P, 'socomp', 'hunter22', null, 0, 1);
+    savedAtSuccess(t.db, { host: H, port: P }, 'socomp');             // LATER 2232 F2: the length is kept once a login succeeded
     t.run('MC_MkDir', 'BASCUS-97275SOCOMII');
     t.run('MC_ChDir', 'BASCUS-97275SOCOMII');
     t.run('SaveConfig', 'BASCUS-97275SOCOMII');
@@ -520,7 +615,7 @@ describe('OPT-04: the MP name\'s migration into the persona record (research 229
 });
 
 describe('OPT-04: a login under SAVE PASSWORD: YES and NO writes neither the password nor a token (R7; OT.R61)', () => {
-  it.each([[1, 'YES'], [0, 'NO']] as const)('SAVE PASSWORD %i (%s): the form\'s rows, then SaveConfig -- every localStorage write and the card\'s file hold no password; the only key written is the card slot\'s; under YES the flag and the length', (yes, _row) => {
+  it.each([[1, 'YES'], [0, 'NO']] as const)('SAVE PASSWORD %i (%s): the form\'s rows, then SaveConfig -- every localStorage write and the card\'s file hold no password; the only key written is the card slot\'s; under YES the flag (the length only once a login succeeded, LATER 2232 F2)', (yes, _row) => {
     const c = card();
     const legacy = legacyOf({ [MP_NAME_KEY]: 'socomp' });
     const t = rig(c, [UNIVERSE], undefined, legacy.settings);
@@ -534,8 +629,9 @@ describe('OPT-04: a login under SAVE PASSWORD: YES and NO writes neither the pas
     c.inFolder();
     expect(t.run('SaveConfig', 'BASCUS-97275SOCOMII').answer).toBe(true);
     const data = c.file().data as { CAcctDB: { AcctInfo: PersonaRecord[] } };
-    // OT.R61 (FUN_002fc440 D:L199263-199266): under YES SAVEPASSWORD 1 and the password's length, under NO 0 and none.
-    expect(data.CAcctDB.AcctInfo.map((r) => [r.NAME, r.SAVEPASSWORD, r.PASSWORD])).toEqual([['socomp', yes, { length: yes ? password.length : 0 }]]);
+    // OT.R61 (FUN_002fc440 D:L199263-199266): under YES SAVEPASSWORD 1, under NO 0; LATER 2232 F2: no login has succeeded
+    // with the typed password yet, so no length either way.
+    expect(data.CAcctDB.AcctInfo.map((r) => [r.NAME, r.SAVEPASSWORD, r.PASSWORD])).toEqual([['socomp', yes, { length: 0 }]]);
     for (const w of [...c.storage.writes, JSON.stringify(data)]) expect(w).not.toContain(password);
     // No token: the page holds none (SVC-03's remember cookie is HttpOnly: no page script reads it), and nothing but the card's slot is written.
     expect(new Set(c.storage.keys)).toEqual(new Set([CARD_SLOT_KEYS[0]]));

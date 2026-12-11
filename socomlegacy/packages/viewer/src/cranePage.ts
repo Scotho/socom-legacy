@@ -6,9 +6,9 @@ import type { CraneWire } from './net/protocol';
 /**
  * Chain Reaction's hooks on the page (`./cranes`, research 176 §9). The room runs them. In a match this copies the
  * snapshot (`CraneWire`) and then steps the fraction of a frame since that snapshot, the same way `DoorPage` follows
- * a swing. The drawn hook moves (`WorldView.moveNode`), and so do `epan_N` and `hcont_N` (`CRANE_PANEL_WITH_HOOK_READING`);
- * `swingplate` then turns about its local X (`WorldView.spinLocalX`); the control meshes show or hide
- * (`WorldView.setNodeActive`). The page's own hull moves with the hook, and the panels' polygons do too.
+ * a swing. The drawn hook moves (`WorldView.moveNode`); `epan_N` and `hcont_N` stay at their disc rest
+ * (`CRANE_CONTROL_AT_REST_READING`); `swingplate` then turns about its local X (`WorldView.spinLocalX`); the control
+ * meshes show or hide (`WorldView.setNodeActive`). The page's own hull moves with the hook, its polygons only.
  *
  * The offline room forks that hull when it is created (`simMapOfLoaded`). `show` poses the page before the armory
  * closes and the room exists, so a page that steps in the meantime hands the room a moved pose as its rest. The page's
@@ -25,7 +25,7 @@ import type { CraneWire } from './net/protocol';
 
 /** What the page lends the hooks. */
 export interface CranePageDeps {
-  /** The drawn hook, and each panel root, moved (`WorldView.moveNode`). */
+  /** The drawn hook moved (`WorldView.moveNode`). */
   move(path: string, delta: Float32Array): void;
   /** `swingplate` turned about its local X, after `move` (`WorldView.spinLocalX`). */
   spin(path: string, angle: number): void;
@@ -42,6 +42,13 @@ export interface CranePageDeps {
    */
   valve?(name: string, value: number): void;
   /**
+   * LATER 2025 (2) / 895: a hook moved from its rest, told to the page's world (`WorldState.nodeMoved`, the same delta as
+   * `move`): `sound_hook_N`'s `~CRANE` is placed at the hook's node, which `FUN_00310980` (D:L212139-212148) carries
+   * through the node's matrix as it stands, so the sound travels the leg with the hook. The hook's own translation, not
+   * the swing's (`swingplate` is its child and not the sound's node).
+   */
+  nodeMoved?(path: string, delta: Float32Array): void;
+  /**
    * A match will own the hooks (the offline room, or a server) even while `net` is still null. The hull stays at the
    * disc rest until that match's snapshot names them (`frame`).
    */
@@ -56,10 +63,7 @@ export class CranePage {
   /** A new map: its hooks on the hull the walk stands on (`LoadedMap.ground`), at rest and moving. */
   setMap(cranes: readonly CraneSpec[] | undefined, ground: GroundData | undefined): void {
     this.set = cranes?.length ? new CraneSet(cranes, ground ?? null, {
-      moved: (spec, delta) => {
-        this.deps.move(spec.path, delta);
-        for (const panel of spec.panels) this.deps.move(panel, delta);
-      },
+      moved: (spec, delta) => { this.deps.move(spec.path, delta); this.deps.nodeMoved?.(spec.path, delta); },
       swung: (spec, angle) => this.deps.spin(spec.swing, angle),
       shown: (spec, mesh) => {
         this.deps.active(spec.onMesh, mesh !== 'off');
@@ -125,19 +129,27 @@ export class CranePage {
       const s = set.state(index);
       return {
         index, paused: s.paused, valve: s.valve, mesh: s.mesh, offset: s.offset,
-        hook: spec.path, panels: spec.panels, onMesh: spec.onMesh, offMesh: spec.offMesh, swingPath: spec.swing,
+        hook: spec.path, onMesh: spec.onMesh, offMesh: spec.offMesh, swingPath: spec.swing,
       };
     });
   }
 
-  /** Each hook's `crane_vN` from the set the snapshot just wrote, so the next press tests that valve. */
+  /**
+   * Each hook's `crane_vN` from the set the snapshot just wrote, so the next press tests that valve; and (LATER 2025 (2))
+   * its `hookN_moving` (`CraneControl.moving`, off the disc): 1 while the hook moves, 0 while it is paused
+   * (`CraneSet.state`), as `callbeast` and `crane_onoff_N` write it in the original -- `sound_hook_N` starts, re-places
+   * and stops `~CRANE` on it (the crane-sound read s1). A presentation run writes neither (PF.R26).
+   */
   private syncValves(): void {
     const set = this.set;
     const write = this.deps.valve;
     if (!set || !write) return;
     for (let i = 0; i < set.count; i++) {
       const spec = set.specs[i];
-      if (spec) write(spec.control.valve, set.state(i).valve);
+      if (!spec) continue;
+      const s = set.state(i);
+      write(spec.control.valve, s.valve);
+      if (spec.control.moving) write(spec.control.moving, s.moving);
     }
   }
 }

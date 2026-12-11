@@ -4,7 +4,7 @@
   the parked PF-23): the shotgun's hit guard kept on the victim and reset once a victim update (§1); the server's
   stance-change tolerance per transition, 37 / 51 / 57 ticks (§2); the rocket launcher's take-up refused wading deeper
   than 8.5 (but for the set `DAT_0044d408`, §3), and the water's stance fallbacks already built given their citations (§3).
-- Status: **reading, pending review.** Every value below is a read of the decompilation (`D:L<n>` of
+- Status: **reading, pending review** (§2, §3); the shotgun guard (§1) is **reading (reviewed at r0004, W5 B1 2026-11-28)**: the class-'Q' guard is the victim's `+0x1048` in `HandleDamageNonExplosive` `FUN_005b1850` (r0004 D4:L505761-505800), cleared per `CZSealBody::Tick` (D4:L456765-456774) and in the constructor (D4:L458566); the 2-tick window holds (the r0001 cites below stand). Every value below is a read of the decompilation (`D:L<n>` of
   `socom2_game.elf.decomp.c` r0001), re-read at the decomp by this task's implementer, or disc data through a read
   formula; nothing here is a capture. Research 194 and 181 grade these STRONG or source-plus-retail-instruction; under
   AGENTS.md a source read is a reading until reviewed (research 206). 194 itself is "reading, pending review -- not
@@ -36,7 +36,7 @@
    tick of its last landed volley (`qHitAt`) and refuses a second volley inside one game frame (`SHOTGUN_GUARD_TICKS`
    2 at 60 Hz) as a `'guard'` miss; a volley two ticks later lands; the shooter's once-a-victim set (M4) stays.
 2. **The stance window is the transition's clip:** 37 ticks stand<->crouch, 51 crouch<->prone, 57 stand<->prone, in
-   place of the flat 60. Getting up is the same clip reversed, the same length. No honest round is refused at a
+   place of the flat 60 (**reading (reviewed at r0004, W5 B5 2026-11-28)**: recomputed from the disc's clips through P x ((n-1)/n)^2, the length function r0004 `FUN_0028d880`, unchanged: 37 / 51 / 57 ticks; the stance pushes at D4:L483067-483307, the same clips both ways. These are UPPER bounds: the stick may cut two of the clips (NoInterrupt 0 / 0 / 0.9), and the pistol's stand<->crouch is 35). Getting up is the same clip reversed, the same length. No honest round is refused at a
    transition's tail (the honest-rounds test), so the per-transition bounds stand; the fallback to one bound of 57 was
    not needed.
 3. **The rocket launcher is not taken up wading deeper than 8.5 units**, page and room (`FUN_005857e0`, the crouch
@@ -140,6 +140,8 @@ was not taken.
 SEAL's set always has both crouch clips (181: `animset.txt` lines 1243/1263). So the slot gate (`FUN_005bdc30`) refuses
 the rocket launcher wading deeper than 8.5 units (0.85 m), for a body whose set is not `DAT_0044d408` (D:L444340;
 the depth test applies only past the set's two clips, D:L444353-444355) *(corrected 2026-11-24, NC-3 r26)*.
+
+**Reading (reviewed at r0004, W5 B8 2026-11-28):** r0004's `FUN_0058ae10` (D4:L484994-485022) and the slot gate `FUN_005c47e0` (D4:L516325-516328) are r0001's line for line: it passes at once under the "launcher anim set" (`DAT_00450798`), else needs both crouch actions and dry or `+0xf88 <= 8.5`. The port omits the set exception, inferred unreachable. Open: whether a raised launcher stays up on entering water.
 
 The port: `LAUNCHER_BODY_READING` re-valued from `true` ("not read", research 94 L1549) to `{ maxWadingDepth: 8.5 }`;
 `slotSelectable` reads `ctx.wadingDepth?.()` (absent: 0); the room's `raiseLauncher` refuses a raise deeper than it as

@@ -41,23 +41,27 @@ describe('the death camera by the network flag (SOLO_IS_NETWORK_READING)', () =>
 });
 
 /**
- * OT.R104 (the owner's ruling against the original, 2026-11-05): the death camera follows the killer for
- * DEATH_KILLER_FOLLOW_S_ADAPTATION from its reset, then goes on as mode 6 about the body -- which, by OT.R116
- * (2026-11-09, DEATH_CAM_SPIN_ADAPTATION), holds still. The original's online state 3 reads the killer's place (+0x154)
- * for as long as the player is dead (`FUN_00297a30` D:L141145-141215, `FUN_002980d0` D:L141369-141376; research 314
- * §5.4 item 4). The tick is the page's (`./playerCamera`): `deathEye`, then `deathFar`.
+ * OT.R104 (the owner's ruling against the original, 2026-11-05): the death camera follows the killer for 5 s from its
+ * reset, then goes on as mode 6 about the body -- which, by OT.R116 (2026-11-09, DEATH_CAM_SPIN_ADAPTATION), holds
+ * still. The original's online state 3 reads the killer's place (+0x154) for as long as the player is dead
+ * (`FUN_00297a30` D:L141145-141215, `FUN_002980d0` D:L141369-141376; research 314 §5.4 item 4). The tick is the page's
+ * (`./playerCamera`): `deathEye`, then `deathFar`. DEATH-TO-TEAMMATE (RULED: OT.R183, 2026-12-01) puts
+ * the page's limit, DEATH_KILLER_FOLLOW_S_ADAPTATION, at 0 (`deathToTeammate.test.ts`); OT.R104's 5 s is held here
+ * through the camera's own `follow` (`newDeathCamera`'s third argument), so restoring it is the constant alone.
  */
 describe('OT.R104: the death camera follows the killer for 5 s, then holds still about the body (mode 6, OT.R116)', () => {
   const DT = 1 / 60;
   const FEET = [0, 0, 0];
   const AIM: [number, number, number] = [0, 0, -1000];
+  /** OT.R104's limit, seconds. */
+  const OT_R104_S = 5;
   /** A killer that walks +x at 50 a second, from (200, 0, -200); `drift` moves it differently after `from` seconds. */
   const walker = (clock: { t: number }, drift = 0, from = Infinity) => (): [number, number, number] =>
     [200 + 50 * clock.t + (clock.t >= from ? drift * (clock.t - from) : 0), 0, -200];
   /** Runs the page's tick to `seconds`, calling `each` with the time, the camera and the look's far point after every tick. */
   function run(seconds: number, drift = 0, from = Infinity, each?: (t: number, cam: ReturnType<typeof newDeathCamera>, far: number[]) => void) {
     const clock = { t: 0 };
-    const cam = newDeathCamera(walker(clock, drift, from));
+    const cam = newDeathCamera(walker(clock, drift, from), true, OT_R104_S);
     const n = Math.round(seconds * 60);
     let far: number[] = AIM;
     for (let i = 1; i <= n; i++) {
@@ -69,8 +73,9 @@ describe('OT.R104: the death camera follows the killer for 5 s, then holds still
     return { cam, far, clock };
   }
 
-  it('the limit is 5 s (OT.R104)', () => {
-    expect(DEATH_KILLER_FOLLOW_S_ADAPTATION).toBe(5);
+  it('the limit is the camera\'s `follow`: 5 s given (OT.R104); the page\'s own default is DEATH_KILLER_FOLLOW_S_ADAPTATION', () => {
+    expect(newDeathCamera(() => [0, 0, 0], true, OT_R104_S).follow).toBe(5);
+    expect(newDeathCamera().follow).toBe(DEATH_KILLER_FOLLOW_S_ADAPTATION);
   });
 
   it('a 6 s death with a moving killer: at 4.9 s the look is on the killer\'s live place; from 5.0 s never; then still (OT.R116)', () => {
@@ -170,7 +175,8 @@ describe('state 7: the stick takes over the death camera (the original\'s manual
   it('a push during the killer follow drops the killer at once: the look is the aim the same tick, no height or reach, a later move nothing', () => {
     const clock = { t: 0 };
     const killer = (): [number, number, number] => [200 + 400 * clock.t, 0, -200];
-    const cam = newDeathCamera(killer), twin = newDeathCamera(killer);
+    // A follow to take over from: OT.R104's 5 s (the page's own limit is 0 by OT.R183).
+    const cam = newDeathCamera(killer, true, 5), twin = newDeathCamera(killer, true, 5);
     for (let i = 1; i <= 60; i++) { clock.t = i / 60; deathEye(cam, EYE, FEET, 0, DT); deathFar(cam, AIM, DT); }
     expect(cam.killer).not.toBeNull();
     const yaw0 = cam.yaw;

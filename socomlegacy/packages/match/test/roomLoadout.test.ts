@@ -12,6 +12,8 @@ import {
 } from '../../viewer/src/sim';
 import { KEPT_RECONNECT_READING, LOADOUT_BURST, LOADOUT_EVERY, RESPAWN_FADE_S, Room, type Conn } from '../src/room';
 import { botLoadout } from '../src/bots/armory';
+import type { Team } from '../../viewer/src/net/protocol';
+import { originalSeating } from './helpers/originalSeating';
 
 /**
  * Protocol 7 (web sprint 4, M9; W4.R6): the weapon select's `loadout` request. The room replays the page's picks from
@@ -101,10 +103,13 @@ function setup(opts: ConstructorParameters<typeof Room>[2] = {}, withKits: SimKi
   let seed = 1;
   const room = new Room(flatMap(), null, { now: () => 0, random: () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }, rules: 'classic', launchCountdownS: 0, ...opts }, null, withKits);   // no launch countdown: room.test.ts `setup`
   const seqs = new Map<number, number>();
-  /** A page's hello: its own session token (`tok(id)`: the same id is the same tab, a reconnect), name and address. */
-  const join = (id: number, version = PROTOCOL_VERSION, types?: unknown, session = tok(id)): Client => {
+  /**
+   * A page's hello: its own session token (`tok(id)`: the same id is the same tab, a reconnect), name and address.
+   * `side`: a forced side, only where given (the original's seating under JOIN_TIE_SIDE_ADAPTATION).
+   */
+  const join = (id: number, version = PROTOCOL_VERSION, types?: unknown, session = tok(id), side?: Team): Client => {
     const c = new Client();
-    room.hello(id, c, { type: 'hello', version, name: `P${id}`, map: 'MP99', session, ...(types !== undefined ? { types } : {}) } as Extract<ClientEvent, { type: 'hello' }>, `10.0.0.${id}`);
+    room.hello(id, c, { type: 'hello', version, name: `P${id}`, map: 'MP99', session, ...(types !== undefined ? { types } : {}) } as Extract<ClientEvent, { type: 'hello' }>, `10.0.0.${id}`, side ? { side } : {});
     return c;
   };
   const cmd = (id: number, over: Partial<Command> = {}): Command => {
@@ -566,7 +571,8 @@ describe('protocol 9: the character types (web sprint 5 S2)', () => {
 
   it('a ghost seated in a round has not spawned in it: its type is taken, for the next round\'s spawn (W5.R1)', () => {
     const s = typedMatch();
-    const g = s.join(3);                                                    // a SEAL (the sides balanced), a ghost
+    // A SEAL (the sides balanced: the original's tie, forced -- the port's goes to the Terrorists, JOIN_TIE_SIDE_ADAPTATION), a ghost
+    const g = s.join(3, PROTOCOL_VERSION, undefined, tok(3), 'seal');
     expect([s.room.player(3)!.team, s.room.player(3)!.alive]).toEqual(['seal', false]);
     s.loadout(3, [], false, 2);
     expect(g.of('loadout').at(-1)).toMatchObject({ refused: null, char: 2, kit: [...SEAL3_KIT] });
@@ -756,21 +762,28 @@ describe('protocol 9: the character types (web sprint 5 S2)', () => {
    * A hello from a tab: its name ('' for an unnamed page: a new guest name each hello), its address (two windows on one
    * machine share one) and its session token (`session`: the tab's own, S2 round 4; undefined for an older page).
    */
-  const helloAt = (s: Setup, id: number, name: string, address: string, types?: unknown, session?: unknown): Client => {
+  const helloAt = (s: Setup, id: number, name: string, address: string, types?: unknown, session?: unknown, side?: Team): Client => {
     const c = new Client();
     s.room.hello(id, c, {
       type: 'hello', version: PROTOCOL_VERSION, name, map: 'MP99', ...(types !== undefined ? { types } : {}), ...(session !== undefined ? { session } : {}),
-    } as Extract<ClientEvent, { type: 'hello' }>, address);
+    } as Extract<ClientEvent, { type: 'hello' }>, address, side ? { side } : {});   // `side`: forced only where given
     return c;
   };
   const killed = (s: Setup, id: number): void =>
     (s.room as unknown as { kill(v: unknown, k: null, w: null, how: string): void }).kill(s.room.player(id)!, null, null, 'fall');
   const LOCAL = '127.0.0.1';
-  /** Six seated (the team rule: SEALs 2, 3, 5; Terrorists 1, 4, 6), the round begun; `tabs` seats 2 and 3 itself. */
+  /**
+   * Six seated (the original's team rule: SEALs 2, 3, 5; Terrorists 1, 4, 6), the round begun; `tabs` seats 2 and 3
+   * itself. The original's seating forced (`originalSeating`; the port's own ties to the Terrorists under
+   * JOIN_TIE_SIDE_ADAPTATION would seat 3 and 5 Terrorists, 4 and 6 SEALs): `tabs`' `join` forces its id's side; a
+   * `helloAt` of 3 passes 'seal'.
+   */
   const sixUp = (tabs: (s: Setup) => void): Setup => {
     const s = setup({}, typed);
-    s.join(1); tabs(s);
-    for (let id = 4; id <= 6; id++) s.join(id);
+    const sides = originalSeating(6);
+    const forcedJoin: Setup['join'] = (id, version, types, session) => s.join(id, version, types, session, sides[id - 1]);
+    forcedJoin(1); tabs({ ...s, join: forcedJoin });
+    for (let id = 4; id <= 6; id++) forcedJoin(id);
     s.room.step();
     return s;
   };
@@ -789,7 +802,7 @@ describe('protocol 9: the character types (web sprint 5 S2)', () => {
   });
 
   it('two tabs from one address, each its own token, keep only their own records', () => {
-    const s = sixUp((t) => { helloAt(t, 2, '', LOCAL, { seal: 2 }, tok('A')); helloAt(t, 3, '', LOCAL, { seal: 1 }, tok('B')); });
+    const s = sixUp((t) => { helloAt(t, 2, '', LOCAL, { seal: 2 }, tok('A')); helloAt(t, 3, '', LOCAL, { seal: 1 }, tok('B'), 'seal'); });
     expect([s.room.player(2)!.team, s.room.player(3)!.team, s.room.player(2)!.char, s.room.player(3)!.char]).toEqual(['seal', 'seal', 2, 1]);
     s.loadout(3, [{ slot: 2, id: 122 }]);                                   // B's pick for its type (dead: WEAPON EXCHANGE's)
     killed(s, 2); killed(s, 3);
@@ -803,7 +816,7 @@ describe('protocol 9: the character types (web sprint 5 S2)', () => {
   });
 
   it('a rename neither takes nor erases another tab\'s record: the record is the token\'s, not the name\'s', () => {
-    const s = sixUp((t) => { helloAt(t, 2, 'A', LOCAL, { seal: 2 }, tok('A')); helloAt(t, 3, 'B', LOCAL, { seal: 1 }, tok('B')); });
+    const s = sixUp((t) => { helloAt(t, 2, 'A', LOCAL, { seal: 2 }, tok('A')); helloAt(t, 3, 'B', LOCAL, { seal: 1 }, tok('B'), 'seal'); });
     killed(s, 2);
     s.room.leave(2);                                                        // A's tab closes: its record waits
     s.room.text(3, { type: 'name', name: 'A' });                            // B takes A's name ...
@@ -865,6 +878,21 @@ describe('protocol 9: the character types (web sprint 5 S2)', () => {
     const kept = helloAt(s, 8, 'P3', LOCAL, { seal: 2 }, tok('A'));        // P3 is another page's
     expect(kept.of('welcome')[0]).toMatchObject({ name: 'Smith' });
     expect(s.room.lobby.member(8)!.name).toBe('Smith');
+  });
+
+  it('JOIN-LEAVE-LINE (a browser adaptation, additive): a takeover\'s `joined` carries `from`, the old id; a plain join none', () => {
+    let other!: Client;
+    const s = sixUp((t) => { helloAt(t, 2, 'Craig', LOCAL, { seal: 2 }, tok('A')); other = t.join(3); });
+    expect(other.of('joined').filter((e) => e.id >= 4).every((e) => !('from' in e))).toBe(true);   // plain joins
+    const seen = other.events.length;
+    helloAt(s, 7, 'Smith', LOCAL, { seal: 2 }, tok('A'));                // the takeover, a new name
+    const told = other.events.slice(seen);
+    expect(told.filter((e) => e.type === 'left')).toEqual([{ type: 'left', id: 2 }]);
+    expect(told.filter((e) => e.type === 'joined')).toEqual([expect.objectContaining({ type: 'joined', id: 7, name: 'Smith', from: 2 })]);
+    helloAt(s, 8, 'Newcomer', LOCAL, { seal: 2 }, tok('B'));             // a fresh join: no `from`
+    const fresh = other.of('joined').find((e) => e.id === 8);
+    expect(fresh).toBeDefined();
+    expect('from' in fresh!).toBe(false);
   });
 
   it('a takeover whose hello watches where the seat played (or plays where it watched) replaces the connection and joins afresh', () => {

@@ -53,10 +53,11 @@ export type SettingsAdvancedScreen = keyof typeof SETTINGS_ADVANCED_DIALOGS;
 type PromptScreen = Exclude<SettingsAdvancedScreen, 'options'>;
 
 /**
- * Each screen's launcher tab (`./console/adapters/options` `optionsAdapter`'s groups: `display`, `audio`, `controller`).
- * OPTIONS opens the first tab, Display.
+ * Each screen's launcher tab (`./console/adapters/options` `optionsAdapter`'s groups). LUI-5 (the launcher submenus plan,
+ * Settings migration (c); OT.R131: the tab argument only, the disc's rows and prompts untouched): the Settings rail's tabs
+ * -- OPTIONS and VIDEO open Video (was Display, whose video rows moved there), AUDIO Audio, CONTROLLER PRESETS Controller.
  */
-export const SETTINGS_ADVANCED_TABS = { options: 'display', video: 'display', audio: 'audio', controller: 'controller' } as const satisfies Record<SettingsAdvancedScreen, string>;
+export const SETTINGS_ADVANCED_TABS = { options: 'video', video: 'video', audio: 'audio', controller: 'controller' } as const satisfies Record<SettingsAdvancedScreen, string>;
 export type SettingsAdvancedTab = (typeof SETTINGS_ADVANCED_TABS)[SettingsAdvancedScreen];
 const TABS: readonly string[] = [...new Set(Object.values(SETTINGS_ADVANCED_TABS))];
 const isTab = (t: string | null): t is SettingsAdvancedTab => t !== null && TABS.includes(t);

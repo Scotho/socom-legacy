@@ -41,7 +41,7 @@ D:L82568-82582), so:
 | dead, following a teammate | VOTE + VOTE ALL | PLAYER n > MUTE alone; SPECTATORS not drawn |
 | an online spectator | RADIO alone (`FUN_00232bc0`, D:L83641-83644) | same (the gate's spectator branch is inert: no vote row there) |
 
-**In the port:** `voteRowsOpen` (viewer `spectatorVote.ts`, `VOTE_ROWS_CAMERA_GATE_READING`) is
+**In the port:** `voteRowsOpenByReading` (viewer `spectatorVote.ts`, `VOTE_ROWS_CAMERA_GATE_READING`; `voteRowsOpen` adds the owner's OT.R168 departure on top) is
 `cameraOnSelf || spectator` over the page's `MatchGate` -- `cameraOnSelf` is the spectator view's `watching` null, the
 same state WEAPON EXCHANGE's gate reads (research 94 §B2). The Chat menu's TEAMMATES builds the VOTE row only then and
 SPECTATORS returns no row otherwise (viewer `matchChat.ts`), and `NetPage.toggleVote` refuses the same, so the developer
@@ -49,6 +49,10 @@ K list cannot pass the menu's gate. The room keeps accepting a vote from a follo
 (the cluster's §1, "Not changed"; a modified client could still send one, inference). The original reads an enable once,
 at the menu's opening; the port's menu reads its rows live, and `DEAD_CYCLE_WHILE_MENU_READING` keeps the camera from
 cycling while the menu is open, so the two agree on every path the port has.
+
+**The owner departs from this reading** (MISSION OT.R168, 2026-11-27; LATER 1621): `SPECTATOR_VOTE_ANY_VIEW_OWNER` (viewer
+`spectatorVote.ts`) keeps both vote rows open for a dead player or a ghost in every spectate view. The reading above stays
+the original's record (`voteRowsOpenByReading`); who may vote, the room's tally and the kick are unchanged.
 
 ## 2. The kick at the deciding vote -- ported
 
@@ -177,7 +181,7 @@ is nothing to change; not in G19's row, noted here only.
 
 | Name | Status and evidence needed |
 |---|---|
-| `VOTE_ROWS_CAMERA_GATE_READING` | viewer `spectatorVote.ts` (`voteRowsOpen`), used by `matchChat.ts` and `netPage.ts`: the vote rows only while the camera views the own body or the page is a spectator (§1: r4 0x2d1710 / 0x2d15c0's prologue 0x2d1720-0x2d1748, bound at 0x234eb8 / 0x234f10); r0001's rows with no camera test (D:L83803, D:L83805) superseded. Reading, pending review. To proven: a PCSX2 `--build r0004` game, a dead player cycled onto a teammate opening the Chat menu (no VOTE row, no SPECTATORS), and on his own body (both). |
+| `VOTE_ROWS_CAMERA_GATE_READING` | viewer `spectatorVote.ts` (`voteRowsOpenByReading`; `voteRowsOpen` adds OT.R168), used by `matchChat.ts` and `netPage.ts`: the vote rows only while the camera views the own body or the page is a spectator (§1: r4 0x2d1710 / 0x2d15c0's prologue 0x2d1720-0x2d1748, bound at 0x234eb8 / 0x234f10); r0001's rows with no camera test (D:L83803, D:L83805) superseded. Reading, pending review. To proven: a PCSX2 `--build r0004` game, a dead player cycled onto a teammate opening the Chat menu (no VOTE row, no SPECTATORS), and on his own body (both). |
 | `VOTE_KICK_AT_ONCE_READING` | match `room.ts` (`vote` -> `removeVoted`): the deciding vote removes its target at once (§2: r4 0x2bbc84-0x2bbcbc); r0001's drop of the result (D:L159767) superseded. Reading, pending review. To proven: a PCSX2 `--build r0004` game of three or more a side, the deciding vote cast mid-round -- the target's dlgNetBanned.rdr at once. |
 | `TEAM_SWITCH_ERROR_SPLIT_READING` | ui `gameLobbyCommands.ts`: "Team Switch Error! \| Continue" (r4 0x41dbe0) handed whole to the ARMORY's `POPUP INPUT_STRING`; how the popup draws the ` \| ` is not read. To proven: a PCSX2 `--build r0004` capture of a SWITCH TEAMS answer landing on the ARMORY, the popup's frame. |
 | `TEAM_SWITCH_STALE_ERRNO_READING` | ui `gameLobbyCommands.ts`: the Team Switch Error writes no `mp_net_errno` (r4 0x2bccb0-0x2bcd04), so a 32 left by an earlier error sends the ARMORY's `OnNetError` to #44 and REBOOT; whether the original clears it is not read. To proven: r0004's `mp_net_errno` writers traced (a clear on REBOOT, the BRIEFING ROOM or `JoinGameServer`), or a PCSX2 `--build r0004` run: a game left by a dropped connection, a new game joined, a SWITCH TEAMS answer on the ARMORY. |

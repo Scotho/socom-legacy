@@ -96,14 +96,14 @@
   },
   {
    "id": "combatfx.grenade.power.held",
-   "claim": "a held digital button's power chases at the original's per-game-frame law, 1 - (1 - 3G)^(t / G) at any step (LATER 1027, research 437 s1; was the 60 Hz step's 1 - 0.95^n): 0.271 at 0.1 s, 0.546 at 0.25 s, 0.794 at 0.5 s, 0.958 at 1 s, 0.998 at 2 s",
+   "claim": "a held digital button's power chases at the original's per-game-frame law, 1 - (1 - 3G)^(t / G) at any step (LATER 1027, research 437 s1; was the 60 Hz step's 1 - 0.95^n), its first two game frames from the press adding nothing (LATER 1302, THROW_POWER_DEAD_FRAMES_READING; IQ-160 3A), 1 - (1 - 3G)^(t / G - 2): 0.100 at 0.1 s, 0.440 at 0.25 s, 0.746 at 0.5 s, 0.948 at 1 s, 0.998 at 2 s",
    "level": "reading",
    "source": "FUN_00594cf0 D:L453025",
    "note": "docs/research/85-grenades.md",
    "tests": [
     {
      "file": "packages/scene/test/grenade.parity.test.ts",
-     "name": "a held digital button's power: 0.271 at 0.1 s, 0.546 at 0.25 s, 0.794 at 0.5 s, 0.958 at 1 s, 0.998 at 2 s",
+     "name": "a held digital button's power: 0.100 at 0.1 s, 0.440 at 0.25 s, 0.746 at 0.5 s, 0.948 at 1 s, 0.998 at 2 s",
      "data": "none"
     },
     {
@@ -115,16 +115,16 @@
   },
   {
    "id": "combatfx.grenade.throw.abort-threshold",
-   "claim": "The hand-grenade release request refuses a power under the dynamics block's abort_threshold (FUN_002ce1a0's float32 0x3e19999a, .15; exactly it clears) before any throw is pushed: the power zeroed, no clip, nothing spent, the grenade still up; the port model's 0-, 1- and 3-tick taps (0, .05, .142625) throw nothing and four ticks (.185494) throw.",
+   "claim": "The hand-grenade release request refuses a power under the dynamics block's abort_threshold (FUN_002ce1a0's float32 0x3e19999a, .15; exactly it clears) before any throw is pushed: the power zeroed, no clip, nothing spent, the grenade still up; the port model's 0-, 1- and 3-tick taps throw nothing, and (since LATER 1302's two dead game frames) eight ticks (0.212) and the hook's four game frames (0.19) throw.",
    "level": "reading",
    "source": "FUN_005be9a0 D:L475490-475511 (the test D:L475496-475497, the refusal D:L475498); FUN_002ce1a0 D:L171500-171513; FUN_00592d40 D:L451964; FUN_005c1970 D:L477039-477042 (the spend at hand-open)",
    "note": "docs/research/256-the-explosives-commit-rules-as-the-originals.md",
    "tests": [
     { "file": "packages/viewer/test/grenade.test.ts", "name": "the threshold is FUN_002ce1a0's float32 0x3e19999a: a power of exactly it clears, the next float32 under it does not (FUN_005be9a0 D:L475497)", "data": "none" },
     { "file": "packages/viewer/test/grenade.test.ts", "name": "a tap under the threshold starts no throw and spends nothing: no throwStart, no throw, the grenade still up, the power zeroed; the next hold throws", "data": "none" },
-    { "file": "packages/viewer/test/grenade.test.ts", "name": "the hook's throw obeys it too: throwNow(0) is refused and spends nothing; four ticks' hold throws", "data": "none" },
+    { "file": "packages/viewer/test/grenade.test.ts", "name": "the hook's throw obeys it too: throwNow(0) is refused and spends nothing; four game frames' hold throws", "data": "none" },
     { "file": "packages/viewer/test/parity/explosives.test.ts", "name": "rejects a 0-tick under-threshold tap", "data": "fixture" },
-    { "file": "packages/viewer/test/parity/explosives.test.ts", "name": "a refused tap starts no throw and spends nothing: no throwStart, no body owner, the grenade still up; four ticks throw and spend one (PAR-20 D10)", "data": "fixture" }
+    { "file": "packages/viewer/test/parity/explosives.test.ts", "name": "a refused tap starts no throw and spends nothing: no throwStart, no body owner, the grenade still up; eight ticks throw and spend one (PAR-20 D10)", "data": "fixture" }
    ],
    "owed": "What a retail tap gives: the frames a real short press holds the pressure and the pressure byte on its way down (the tick counts are the port model's samples); a pad-input capture of the original (research 256 s6)."
   },
@@ -542,14 +542,14 @@
   },
   {
    "id": "combatfx.grenade.blast.knock",
-   "claim": "the push is min(100, f x (dmg/14) x 120 / 90) along the line from the root, its y at least 50 f; prone, no push (alive, Prone cover in place: PF-19); Fall forward or Fall backwards by the side",
+   "claim": "the push is min(100, f x (dmg/14) x KNOCK_PUSH / 90) (KNOCK_PUSH = (235 / 98.1) x 360, LATER 1690) along the line from the root, its y at least 50 f; prone, no push (alive, Prone cover in place: PF-19); Fall forward or Fall backwards by the side",
    "level": "reading",
    "source": "FUN_0057e770 D:L440932",
    "note": "docs/research/85-grenades.md",
    "tests": [
     {
      "file": "packages/viewer/test/netBlast.test.ts",
-     "name": "pushes a standing SEAL from the blast: min(100, f x (dmg/14) x 120 / 90) along the line, up at least 50 f",
+     "name": "pushes a standing SEAL from the blast: min(100, f x (dmg/14) x KNOCK_PUSH / 90) along the line, up at least 50 f (LATER 1690: KNOCK_PUSH = (235 / 98.1) x 360, dynamics.rdr)",
      "data": "none"
     },
     {
@@ -1586,11 +1586,11 @@
     },
     {
      "file": "packages/viewer/test/doorPick.test.ts",
-     "name": "a world wall nearer the eye within PICK_TIE_READING of the leaf ties to the door; 0.06 nearer, the wall takes the pick",
+     "name": "a kept world wall any distance nearer the eye than the kept leaf takes the pick (strict <, no tie allowance)",
      "data": "none"
     }
    ],
-   "owed": "the reticle pick's own surface test and tie rule are not traced (research 92 section 7: PICK_TIE_READING); the elevation case is held on a synthetic elevation, Frostfire's and Desert Glory's doors all reading -1"
+   "owed": "the reticle pick walks the original's ordered records (FUN_005aa6e0), but the list order that decides an exact tie is unread (research 92 section 7: ACTION_RAY_LIST_ORDER_READING); the elevation case is held on a synthetic elevation, Frostfire's and Desert Glory's doors all reading -1"
   },
   {
    "id": "combatfx.doors.kick",

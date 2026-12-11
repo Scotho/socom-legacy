@@ -2,7 +2,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { FsAssetSource } from '@s2u/archive/node';
-import { GAME_FRAME_DT, THROW_POWER_RISE, type Grid, type V3 } from '@s2u/scene';
+import { GAME_FRAME_DT, THROW_POWER_DEAD_FRAMES_READING, THROW_POWER_RISE, type Grid, type V3 } from '@s2u/scene';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import { GrenadeThrower } from '../src/grenade';
 import { loadMap } from '../src/loadMap';
@@ -107,7 +107,8 @@ const TRIALS: readonly Trial[] = [
 const yawOf = (rx: number, rz: number): number => (Math.atan2(-rz, rx) * 180) / Math.PI;
 
 /** The seconds held at full pressure the chase needs to reach `p`: `1 - (1 - rate x frame)^(t / frame) = p`. */
-const holdSecondsFor = (p: number): number => (GAME_FRAME_DT * Math.log(1 - p)) / Math.log(1 - THROW_POWER_RISE * GAME_FRAME_DT);
+// LATER 1302: the hold that reaches power `p` -- the chase's law inverted, plus the hold's two dead game frames from the press.
+const holdSecondsFor = (p: number): number => (GAME_FRAME_DT * Math.log(1 - p)) / Math.log(1 - THROW_POWER_RISE * GAME_FRAME_DT) + THROW_POWER_DEAD_FRAMES_READING * GAME_FRAME_DT;
 
 describe.skipIf(!MP6_ZDB)(`KILL-STANDPICK: the M67 thrown standing at Kill's spot by g66, the port against r0004 at the 18 valid trials on MP6${MP6_ZDB ? '' : ` (${FIXTURES_ABSENT})`}`, () => {
   let loaded: { grid: Grid; material: string } | undefined;

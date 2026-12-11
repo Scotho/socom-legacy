@@ -33,7 +33,7 @@ vi.mock('../src/play', async () => { const { Group: G } = await import('three');
   launcherNode() { return this.launcher; }
   heldNode() { return this.hand; }
   setRifleStowed() {} stopVictory() {}
-  setBody() {} setFlyToggle() {} setClips() {} setWeaponInput() {} setItem() {} setMounts() {}
+  setBody() {} setFlyToggle() {} setAnimSet() {} setClips() {} setWeaponInput() {} setItem() {} setMounts() {}
   setWeapon() {} setSidearm() {} addPoseLayer() {} motionSource() { return null; } onEvent() {}
   respawn() { this.reload = null; }
   remoteReload(posture: string | null, seconds: number, family: string | null, moving: boolean, startAt?: number) {
@@ -157,6 +157,42 @@ describe('RELOAD-HITPOSE F1 (ONE-CLOCK): another body\'s reload starts on the dr
 });
 
 /**
+ * LATER 1883 fold 2 (the design read `pilot/kill/DESIGN-1883-page-clock.md` section B, D7; Codex delta 2): the reload
+ * rides the same queue, so the same life boundary -- each event's life the seat's `spawn` events heard before it
+ * (`NetClient.spawnCount`), an older life dropped at the head of the queue, a newer one held until its body is drawn.
+ * Fold 1 told the lives apart by the mark alone at the drawn spawn (`dropHeard`: kept iff `mark >= drawn`).
+ */
+describe('LATER 1883 fold 2 (D7): the reload through the life boundary, both directions', () => {
+  type Lived = Marked & { reload(id: number, take: typeof CROUCH, mark?: number | null, life?: number): void };
+  function lived() {
+    const { remote } = rig(false);
+    const marked = remote as unknown as Lived, camera = new PerspectiveCamera();
+    const frame = (at: number, spawns: number): Held | null => {
+      marked.frame(1 / TICK_HZ, [{ ...state(), spawns } as BodyState], camera, 1 / TICK_HZ, at);
+      return output.plays.at(-1)!.reload;
+    };
+    frame(T - BEHIND - 1, 0);
+    return { marked, frame };
+  }
+
+  it('direction 1: an old-life reload and the spawn heard under one mark -- at drawn exactly the mark with the spawn counted, and after, never started on the new body', () => {
+    const { marked, frame } = lived();
+    marked.reload(ID, CROUCH, T, 0);
+    expect(frame(T - 0.5, 0)).toBeNull();
+    for (const at of [T, T + 0.5, T + 1, T + 3]) expect(frame(at, 1), `drawn ${at}`).toBeNull();
+  });
+
+  it('direction 2: the spawn heard, then a new-life reload under mark T -- none on the old body; at T + 0.3 the spawn drawn and the reload started, run on by the drawn ticks past T', () => {
+    const { marked, frame } = lived();
+    marked.reload(ID, CROUCH, T, 1);
+    expect(frame(T - 0.5, 0)).toBeNull();
+    const held = frame(T + 0.3, 1);
+    expect(held).toMatchObject({ posture: 'crouch', seconds: 1.9 });
+    expect(held!.startAt).toBeCloseTo(0.3 / TICK_HZ, 9);          // the reload's own start, unchanged by fold 2 (seeded then integrated)
+  });
+});
+
+/**
  * The delta review's G1: the run-on on the REAL layer -- `WeaponPose.startReload(..., startAt)` starts the clip's clock at
  * `startAt` (its `stats().reloadFrame` the key at that time, not 0), and `Play.remoteReload` passes it through
  * (`play.ts` `remoteReload`). This file mocks `../src/play` for `RemotePlayers`; the real one is taken by `importActual`,
@@ -207,5 +243,66 @@ describe('RELOAD-HITPOSE F1 (G1): the start offset reaches the real reload layer
     const stats = play.weaponStats().pose;
     expect(stats?.reload).toBe('seal_crouch_reload');
     expect(stats?.reloadFrame).toBeCloseTo(keyAt(START), 9);
+  });
+});
+
+/**
+ * LATER 1709 (the review's F1; a browser adaptation, the player's view only): in the view the others are drawn the
+ * watched player's lead late (`./netPage` `povBodies`, the frame's drawn tick `shownTick - lead`) while his own body is
+ * today's entry, so his own events heard under a mark are released on today's drawn tick (`frame`'s `subject`), the
+ * others' on the late one.
+ */
+describe('LATER 1709 F1: the watched body\'s heard events on today\'s drawn tick, the others\' on the late one', () => {
+  type Subject = { id: number; drawnTick: number | null | undefined };
+  type Viewed = Omit<Marked, 'frame'> & {
+    frame(dt: number, bodies: readonly BodyState[], camera: PerspectiveCamera, real?: number, drawnTick?: number | null, subject?: Subject): void;
+  };
+  const LEAD = 10, OTHER = ID + 1;
+
+  function viewRig() {
+    const remote = new RemotePlayers(new Scene()), camera = new PerspectiveCamera();
+    remote.setMap({ body: {} } as LoadedMap, DEFAULT_LIGHTING, null);
+    const marked = remote as unknown as Viewed;
+    /** One frame at today's drawn tick `shown`: the others drawn at `shown - LEAD`, the subject (ID) at `shown`. */
+    const frame = (shown: number): void => {
+      marked.frame(1 / TICK_HZ, [state(), { ...state(), id: OTHER }], camera, 1 / TICK_HZ, shown - LEAD, { id: ID, drawnTick: shown });
+    };
+    const n = output.plays.length;
+    frame(T - BEHIND - 1);                                         // both bodies built, in the list's order
+    expect(output.plays.length - n).toBe(2);
+    const [subject, other] = output.plays.slice(n) as [{ reload: Held | null }, { reload: Held | null }];
+    return { marked, frame, subject, other };
+  }
+
+  it('a reload marked at T for each, lead 10: the subject\'s clip released once today\'s drawn tick passes T (its full start), the other\'s 10 ticks later', () => {
+    const { marked, frame, subject, other } = viewRig();
+    marked.reload(ID, CROUCH, T);
+    marked.reload(OTHER, CROUCH, T);
+    for (let at = T - BEHIND; at <= T; at++) { frame(at); expect(subject.reload, `shown ${at}`).toBeNull(); }
+    frame(T + 1);
+    expect(subject.reload).toMatchObject({ posture: 'crouch', seconds: 1.9, family: 'rifle', moving: false });
+    expect(subject.reload!.startAt, 'run on by today\'s ticks past T, not short by the lead').toBeCloseTo(1 / TICK_HZ, 6);
+    expect(other.reload, 'the other body, drawn at T + 1 - 10').toBeNull();
+    for (let at = T + 2; at <= T + LEAD; at++) { frame(at); expect(other.reload, `shown ${at}`).toBeNull(); }
+    frame(T + LEAD + 1);
+    expect(other.reload).not.toBeNull();
+    expect(other.reload!.startAt).toBeCloseTo(1 / TICK_HZ, 6);
+  });
+
+  it('no subject named (outside the view): every body on the frame\'s drawn tick, as before', () => {
+    const remote = new RemotePlayers(new Scene()), camera = new PerspectiveCamera();
+    remote.setMap({ body: {} } as LoadedMap, DEFAULT_LIGHTING, null);
+    const marked = remote as unknown as Viewed;
+    const n = output.plays.length;
+    const frame = (drawn: number): void => { marked.frame(1 / TICK_HZ, [state(), { ...state(), id: OTHER }], camera, 1 / TICK_HZ, drawn); };
+    frame(T - BEHIND - 1);
+    const [subject, other] = output.plays.slice(n) as [{ reload: Held | null }, { reload: Held | null }];
+    marked.reload(ID, CROUCH, T);
+    marked.reload(OTHER, CROUCH, T);
+    frame(T);
+    expect([subject.reload, other.reload]).toEqual([null, null]);
+    frame(T + 1);
+    expect(subject.reload).not.toBeNull();
+    expect(other.reload).not.toBeNull();
   });
 });

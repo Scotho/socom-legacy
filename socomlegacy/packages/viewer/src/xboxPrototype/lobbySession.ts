@@ -1,5 +1,7 @@
+import { MEDIUS_STATUS, shownBanOf } from '@s2u/ui';
 import { gameListOf } from '../briefingRoomHost';
 import { isGameToken, pinnedGameDoor } from '../connectHost';
+import { signInRefusalWords } from '../modern/session';
 import type { NetOptions } from '../net/client';
 
 /** Experiment transport adaptation. Uses the normal account/lobby protocol, but
@@ -43,7 +45,7 @@ export function createPrototypeLobbySession(base: string, options: PrototypeLobb
     tail = next.then(() => {}, () => {});
     return next;
   }
-  async function post(path: string, body: object, authenticated = true, keepalive = false): Promise<Record<string, unknown>> {
+  async function post(path: string, body: object, authenticated = true, keepalive = false, refusal = false): Promise<Record<string, unknown>> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
@@ -53,6 +55,15 @@ export function createPrototypeLobbySession(base: string, options: PrototypeLobb
         headers: { 'content-type': 'application/json', ...(authenticated && ticket ? { authorization: `Bearer ${ticket}` } : {}) },
         body: JSON.stringify(body),
       });
+      if (!response.ok && refusal) {
+        // LATER 2061 (Codex's FAIL): a refused sign-in (a 429 when rate limited, a 403, a 5xx) reads as the modern panel
+        // reads it (`../connectHost` ACCOUNT_HTTP_REFUSAL_ADAPTATION): the body's Medius status when it carries one, else
+        // MediusFail -- never the HTTP code on screen. Only the status and the ban are kept from the body.
+        let b: unknown = null;
+        try { b = await response.json(); } catch { /* no body, or not JSON */ }
+        const o = b !== null && typeof b === 'object' && !Array.isArray(b) ? b as Record<string, unknown> : {};
+        return { status: Number.isSafeInteger(o['status']) ? o['status'] : MEDIUS_STATUS.Fail, ...(o['ban'] !== undefined ? { ban: o['ban'] } : {}) };
+      }
       if (!response.ok) throw new RequestFailure(`${path}: HTTP ${response.status}`, response.status);
       if (response.status === 204) return {};
       const result: unknown = await response.json();
@@ -98,8 +109,11 @@ export function createPrototypeLobbySession(base: string, options: PrototypeLobb
           success('/account/create', await post('/account/create', { name: playerName, password }, false));
           active();
         }
-        const result = await post('/account/login', { name: playerName, password, savePassword: false }, false);
-        success('/account/login', result);
+        const result = await post('/account/login', { name: playerName, password, savePassword: false }, false, false, true);
+        // LATER 2061: a refusal reads as the sign-in panel's words (a ban's sentence, its public reason and the ticket
+        // line; 'Wrong password'; ...), never the bare status.
+        if (!Number.isSafeInteger(result.status)) throw new Error('/account/login: invalid status');
+        if (result.status !== 0) throw new Error(signInRefusalWords(result.status as number, shownBanOf(result.ban)));
         if (typeof result.ticket !== 'string' || !result.ticket) throw new Error('/account/login: missing ticket');
         // Keep the answer before checking Stop, so close() can log it out.
         ticket = result.ticket; name = playerName;

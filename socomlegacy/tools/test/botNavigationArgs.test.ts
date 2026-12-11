@@ -10,8 +10,9 @@ import { parseNavigationArgs } from '../botNavigationArgs';
  */
 
 describe('P537-L1: prepare-bot-navigation\'s arguments', () => {
-  it('no map named: main\'s BOT_MAPS (MP2, MP51), never every disc map', () => {
-    expect(parseNavigationArgs([])).toEqual({ disc: undefined, maps: ['MP2', 'MP51'] });
+  // DGR A3 (OT.R137): Desert Glory (MP6) joins BOT_MAPS, so it is in the default build
+  it('no map named: main\'s BOT_MAPS (MP2, MP51, MP6), never every disc map', () => {
+    expect(parseNavigationArgs([])).toEqual({ disc: undefined, maps: ['MP2', 'MP51', 'MP6'] });
     expect(parseNavigationArgs(['test-fixtures'])).toEqual({ disc: 'test-fixtures', maps: [...BOT_MAPS] });
   });
 

@@ -123,6 +123,12 @@ export const LAUNCH_PARAMS: readonly LaunchParam[] = [
     readIn: ['testroomAntialias.ts'],
   },
   {
+    key: 'side', group: 'where', kind: 'enum', values: ['seal', 'terrorist'], sheet: false, pages: ['testroom'],
+    meaning: "The side the offline test room's player starts on (TESTROOM-SIDE, TESTROOM_SIDE_ADAPTATION; a dev affordance, a browser adaptation with no original): terrorist starts as a Terrorist, with that side's body, character type and kit; seal as a SEAL. Offline only: the page's own room seats the player there, and the free walk (&nomatch) stands at that side's opening stand (an authored map: its first slot of that side); a server room (Online set) seats by its own rule and never reads it. The front end, the forge and the lobby's games never read it.",
+    absent: 'a SEAL, as ever (anything else is a SEAL too)',
+    readIn: ['testroomSide.ts'],
+  },
+  {
     key: 'coplanaroffset', group: 'where', kind: 'enum', values: ['on', '1'], sheet: false, pages: ['testroom'],
     meaning: "The test room's detail and environment passes drawn with the drop shadows' polygon offset (MAC-FLOOR, INTAKE I-3; a test-room instrument, a browser adaptation): on or 1. The fallback to try beside the invariant position for the Mac floor's tiles; a match never reads it.",
     absent: 'no offset: the passes as a match draws them',
@@ -211,7 +217,8 @@ export const LAUNCH_PARAMS: readonly LaunchParam[] = [
     key: 'server', group: 'net', kind: 'string', sheet: true, cli: 'session', pages: ['testroom', 'front end'],
     meaning: 'The match server to join, as its WebSocket URL (ws://127.0.0.1:8787/ws); its origin is also where the universe requests go, and the account requests under devtools (or devmode, which includes it) on a development build.',
     absent: 'with mp, this page\'s host at /ws; else no server from the address',
-    readIn: ['addressOnline.ts', 'netPage.ts', 'universeHost.ts'],
+    // LATER 2057 (b): console/adapters/index.ts reads it too -- whether a same-tab leave drops it (`leavesServer`)
+    readIn: ['addressOnline.ts', 'console/adapters/index.ts', 'netPage.ts', 'universeHost.ts'],
   },
   {
     key: 'mp', group: 'net', kind: 'flag', sheet: true, cli: 'option', pages: ['testroom'],
@@ -333,7 +340,7 @@ export const LAUNCH_PARAMS: readonly LaunchParam[] = [
     key: 'variant', group: 'instruments', kind: 'enum', values: ['day', 'night'], sheet: false, pages: ['testroom', 'xbox renderer'],
     meaning: 'DAY-3\'s development instrument (a browser adaptation; the original has no time-of-day variants): the map drawn as one of the table\'s labelled variants (MP5 day, MP64 day, MP6 night; `@s2u/archive` MAP_VARIANTS) when its profile is built; refused, the map drawn as decoded, when the page joins a real room.',
     absent: 'the map as decoded',
-    readIn: ['main.ts', 'variants/testroomSwitch.ts'],   // main.ts: DAY-PICK's picker shows the drawn variant selected
+    readIn: ['main.ts', 'variants/testroomSwitch.ts', 'variants/testroomLoading.ts'],   // main.ts: DAY-PICK's picker shows the drawn variant selected; testroomLoading: LATER 1612's loading-screen dress
   },
   {
     key: 'expMenu', group: 'instruments', kind: 'enum', values: ['nearest', 'bilinear', 'integer', 'sharpen'], sheet: false, needsDevmode: true, pages: ['front end'],

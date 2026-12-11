@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bootConsole, type ConsolePage } from '../../src/console/app';
-import { serverInfoRows } from '../../src/console/render/server';
+import { serverStatusView } from '../../src/console/render/server';
 import { sampleAdapters } from '../../src/console/sampleAdapters';
 import { BROWSE_KINDS, CATS, browseRows, homeItems, type Adapters, type CustomView } from '../../src/console/state';
 import { captureLauncher } from '../../src/console/history';
@@ -16,7 +16,9 @@ import { mountShell } from './shell';
  *  6. "Remove server news. Put it in server information." -- no Server news row; the Server screen holds the universe's
  *     description and its news chunks (what the news dialog showed) beside the announcement.
  *  7 (amended ~02:20Z). "Online tab should say Browse rooms, ..., Server Information, Sign In" -- and "Merge the custom
- *     lobby and browse room": Browse rooms, Server Information, Sign In (signed in: "Signed in as ...").
+ *     lobby and browse room": Browse rooms, Server Information, Sign In (signed in: "Signed in as ..."). LATER 2047 (the
+ *     owner, 2026-12-04: "add the leaderboard into the launcher itself as a sublink off the online tab, the second entry
+ *     down"; R550 (i)): Browse rooms, Leaderboard, Server Information, Sign In.
  *  9. Browse rooms is one list of the classic rooms and the custom matches, its filter ALL / CLASSIC / CUSTOM on the left,
  *     ALL at every open; Left / Right step it; a custom match row JOINs; custom matches read only while shown.
  */
@@ -32,8 +34,9 @@ const titles = (A: Adapters, cat: string, mode: 'page' | 'overlay' = 'page'): st
 };
 
 describe('LR-37 (3), superseded by layout A (the owner, 2026-10-29)', () => {
-  it('Settings lists Game, Launcher, Theme', () => {
-    expect(titles(sampleAdapters(), 'options')).toEqual(['Game', 'Launcher', 'Theme']);
+  it('Settings lists the adapter tabs, then Theme (LUI-2, LUI.R7: the Game and Launcher doors gone)', () => {
+    const A = sampleAdapters();
+    expect(titles(A, 'options')).toEqual([...A.options.categories().map((c) => c.label), 'Theme']);
   });
 });
 
@@ -48,19 +51,30 @@ describe('LR-37 (4): no Memory card on the launcher page', () => {
 });
 
 describe('LR-37 (6, 7): Play online\'s list', () => {
-  it('signed in: Browse rooms, Server Information, Signed in as ...; no Server news, no Custom matches', () => {
+  it('signed in: Browse rooms, Leaderboard, Server status, Signed in as ...; no Server news, no Custom matches', () => {
     const t = titles(sampleAdapters(), 'online');
-    expect(t).toEqual(['Browse rooms', 'Server Information', 'Signed in as SPECTER']);
+    expect(t).toEqual(['Browse rooms', 'Leaderboard', 'Server status', 'Signed in as SPECTER']);
   });
-  it('signed out: Browse rooms, Server Information, Sign In', () => {
+  it('signed out: Browse rooms, Leaderboard, Server status, Sign In', () => {
     const A = sampleAdapters();
     A.session = { ...A.session, signedIn: () => false };
-    expect(titles(A, 'online')).toEqual(['Browse rooms', 'Server Information', 'Sign In']);
+    expect(titles(A, 'online')).toEqual(['Browse rooms', 'Leaderboard', 'Server status', 'Sign In']);
+  });
+  // LATER 2047 (R550 (i)): the second entry down is the leaderboard's link, the overlay's Online too (its act falls back
+  // to the new-tab page there, `grammar.test.ts`).
+  it('the Leaderboard row: its line, its verb, its act and its icon, on the page and over a game', () => {
+    for (const mode of ['page', 'overlay'] as const) {
+      const p = bootConsole(document, window, sampleAdapters(), { keymap: false, mode });
+      const row = homeItems('online', p.ctl.S, p.ctl.A)[1]!;
+      p.dispose();
+      expect([row.title, row.sub, row.verb, row.act, row.icon], mode).toEqual(['Leaderboard', 'Every ranked player, by score', 'Open', 'leaderboard', 'monitoring']);
+    }
   });
   it('the Server screen shows what the news dialog showed: the universe\'s description and each news chunk', () => {
     const A = sampleAdapters();
     A.server = { ...A.server, news: () => ({ universe: { kind: 'ok', name: 'Main', users: 3, max: 100, description: 'The main universe', news: ['Patch day\n', 'Double XP'] }, announcement: { kind: 'ok', text: 'Hello' } }) };
-    const labels = serverInfoRows(A).map((r) => ('label' in r ? r.label : '') + ('value' in r ? `=${r.value}` : ''));
+    const v = serverStatusView(A);                                       // LUI-6: the news rows and the announcement card
+    const labels = [...v.news, ...(v.announcement ?? [])];
     expect(labels.join('|')).toContain('The main universe');
     expect(labels.join('|')).toContain('Patch day');
     expect(labels.join('|')).toContain('Double XP');
@@ -71,8 +85,8 @@ describe('LR-37 (6, 7): Play online\'s list', () => {
     // SVC-05 cuts one news text into 255-byte chunks, wherever the cut falls (`chunkText`): here inside a word.
     const news = ['Featuring:\n- Frost', 'fire, Night Stalker\n\n- Replays'];
     A.server = { ...A.server, news: () => ({ universe: { kind: 'ok', name: 'Main', users: 3, max: 100, description: 'Welcome!\nHave fun.', news }, announcement: { kind: 'ok', text: 'Line one\nLine two' } }) };
-    const labels = serverInfoRows(A).filter((r) => r.kind === 'info' && 'value' in r && r.value === '').map((r) => ('label' in r ? r.label : ''));
-    expect(labels).toEqual(['Welcome!', 'Have fun.', 'Featuring:', '- Frostfire, Night Stalker', '- Replays', 'Line one', 'Line two']);
+    const v = serverStatusView(A);                                       // LUI-6: the news rows, then the announcement card
+    expect([...v.news, ...(v.announcement ?? [])]).toEqual(['Welcome!', 'Have fun.', 'Featuring:', '- Frostfire, Night Stalker', '- Replays', 'Line one', 'Line two']);
   });
 });
 

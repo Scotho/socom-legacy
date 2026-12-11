@@ -72,8 +72,8 @@
   "source": "s1-MP8.json settings.camera.fogNear"
  },
  "fogFar": {
-  "value": 599,
-  "source": "s1-MP8.json settings.camera.fogFar"
+  "value": 720,
+  "source": "adaptation, no original (SOCOM II has no Rat's Nest Day): the owner's choice 2026-11-28T22:26:31Z, refining OT.R158 -- fogFar = SOCOM II's MP8 camera far plane 720 (s1-MP8.json settings.camera.fogFar is 599)"
  },
  "fogTop": {
   "value": 800,

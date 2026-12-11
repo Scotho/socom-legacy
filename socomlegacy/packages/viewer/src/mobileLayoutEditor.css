@@ -9,3 +9,6 @@ body.mobile-layout-editor { background: transparent; }
 .mobile-layout-editor [data-layout-target], .mobile-layout-editor.touch.is-walking .touch-stick-rest { pointer-events: auto; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
 .mobile-layout-editor [data-layout-target]:focus-visible, .mobile-layout-editor .is-layout-dragging { outline: 2px solid var(--s2u-gold); outline-offset: 3px; }
 .mobile-layout-editor.touch.is-walking #rotate-hint, .mobile-layout-editor #mobile-tip { display: none; }
+
+/* Keep the Inventory preview below the editor toolbar; live default placement is unchanged. */
+.mobile-layout-editor #tw-weapons { top: calc(72px + env(safe-area-inset-top, 0px)); }

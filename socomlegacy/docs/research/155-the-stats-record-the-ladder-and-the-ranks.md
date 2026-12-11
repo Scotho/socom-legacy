@@ -75,7 +75,7 @@ message's field is 256 (`ACCOUNTSTATS_MAXLEN`, `Constants.cs:12`). "Per match" s
 | +0x18 | int32 | rounds lost (ROUNDS LOST:) | per match: += rounds played - my side's wins - drawn rounds | D:L76651; D:L76013, D:L76077; D:L191993-191994 |
 | +0x1c | int32 | kills (KILLS:) | per match: += block +0x0c | D:L76614; D:L192071-192072 |
 | +0x20 bits 0-21 | 22 bits | games (TOTAL # OF GAMES:) | per match: + 1 | D:L76652-76654; D:L191983-191984 |
-| +0x20 bits 22-31 | 10 bits | bonus objectives (BONUS OBJECTIVES:) | per match: **replaced** by block +0x34 (not added: ELF 0x2251d4-0x2251e8 inserts the match's count over the old one) | D:L76635-76636; D:L192111-192112 |
+| +0x20 bits 22-31 | 10 bits | bonus objectives (BONUS OBJECTIVES:) | per match: **added** in r0004, (old + block +0x34) in 10 bits (LATER 1776, 2026-12-07, reading, pending review: `r0004:0x002d19c0` D4:L181710-181712, r0004 ELF 0x2d1b24-0x2d1b44; research 261 s1); r0001 replaced it (ELF 0x2251d4-0x2251e8 inserts the match's count over the old one) | D:L76635-76636; D:L192111-192112 |
 | +0x24 | uint16 (shown unsigned, `lhu`; corrected 2026-10-09 from int16, research 261 §1) | hostages rescued (HOSTAGES RESCUED:) | per match, any type but ESCORT: += block +0x1c | D:L76631-76633; D:L192096-192097 |
 | +0x26 | uint16 (shown unsigned, `lhu`; corrected 2026-10-09 from int16, research 261 §1) | VIPs rescued (VIPs RESCUED:) | per match, ESCORT as a SEAL: += block +0x1c | D:L76619-76629; D:L192101-192102 |
 | +0x28 | uint16 (shown unsigned, `lhu`; corrected 2026-10-09 from int16, research 261 §1) | VIPs killed (VIPs KILLED:) | per match, ESCORT as a Terrorist: += block +0x18 | D:L76622-76625; D:L192106-192107 |
@@ -295,11 +295,11 @@ OT.R33: from the first counted round, the lower id first (research 261 §6, §9.
 
 | medal | rank (the legend's caption) | the legend's band | the rule (`FUN_002eaee0` D:L188934-188970) | image | in the frames |
 |---|---|---|---|---|---|
-| 5 | ADMIRAL | TOP 10 PLAYERS | position under 11 -- or any position while the total is 1 to 11 | `Medal_Black.tif` | a white five-point star |
+| 5 | ADMIRAL | TOP 10 PLAYERS | position under 11 -- or any position while the total is 1 to 11; in r0004 not position 0 from a total of 12 (ENSIGN: LATER 1782) | `Medal_Black.tif` | a white five-point star |
 | 4 | CAPTAIN | TOP 5% | p under 51 | `Medal_Gold.tif` | a spread eagle |
 | 3 | LT. COMMANDER | NEXT 5-30% | p under 301 | `Medal_Silver.tif` | a gold leaf |
 | 2 | LIEUTENANT | NEXT 30-85% | p under 851 | `Medal_Bronze.tif` | two silver bars |
-| 1 | ENSIGN | LOWEST 15% | otherwise | `Medal_Blue.tif` | a gold bar |
+| 1 | ENSIGN | LOWEST 15% | otherwise; in r0004 also position 0 (an unranked member) from a total of 12, before the top-ten rung (r4 0x00307e80, D4:L209615-209617; LATER 1782, reading, pending review) | `Medal_Blue.tif` | a gold bar |
 | 0 | none | -- | the total is 0 (no answer yet) | `null.tif` | nothing |
 
 - **The names and the bands** are `dlgLadderLobby.rdr`'s own TEXT widgets (`rank_desc_text` "RANK INSIGNIA";

@@ -239,23 +239,36 @@ to an empty array there (D:L149536-149539). `FUN_002a76d0` has two callers -- th
   a line received while the ARMORY is up is appended (the receiver has no screen test): the lobby on its return draws
   the lines from before and the ones that came meanwhile.
 
-### 2.3 The panel at the launch: carried
+### 2.3 The panel at the launch: the original's edge UNSETTLED; the port empties it at the launch (OT.R181)
+
+**`LOBBY_CHAT_CLEAR_AT_LAUNCH_READING` (ui `gameLobbyCommands.ts`; OT.R181 as amended by the controller's R271).** The
+owner's words: "please clear lobby chat after a match starts so when they come back to the lobby it doesnt show text
+from the past"; his choice "Clear when the match starts". The port empties BCHATLISTVAR at the launch
+(`GameLobbyCommands.start`: round 1's launch for the lobby, a late seat's READY for that seat) and NOT at the return.
+The evidence, none settling the edge: (1) a capture of r0004 RUNNING shows the returned lobby's chat EMPTY -- ONE trial,
+unreviewed, a LAN game (LATER 1325; `agent-mail/evidence/weekend-mega-2026-11-14/rig/I1-I2-PC3/I1-I2-summary.md:41-46`);
+a capture outranks a reading, so this note does not say the original keeps the list; (2) the ONLINE read of the code
+below (re-read 2026-11-30 at r0004: the one clear `CZNetGame::Initialize` `FUN_002a8e80` D4:L157822-157827, at a game's
+join or create) finds no clear at the launch or the return (reading); (3) the EDGE (launch versus return) and online
+versus LAN are UNSETTLED -- the capture's line was typed before the match. LATER 1325's two-console capture (a line sent
+DURING the round, then the return; online if possible) settles it. The paragraphs below are the code read.
 
 The launch (`check_loop`'s `SWITCHMENU(LOAD_SCREEN)`) calls neither emptier, and BCHATLISTVAR, permanent, outlives the
 state change; so the panel's lines are carried, not cleared, and the next game's `ConnectToGameServer` is what empties
 it (§1.4). The receiver appends every game line while the game object stands (D:L160135) -- the round's included, which is why
 its format has the team scope's `"(Team)"` (S:0x3f2700) -- so on the console the lobby after a match also shows the
 round's lines; the round's chat is SVC-19's (`ROUND_CHAT_SCOPE_PLACEHOLDER`), and the page hands the game socket to the
-match, so its panel after a match holds the lobby's lines only (§7). The page keeps the panel the same way: one
-`UiVarManager` across the match (`packages/viewer/src/frontEnd.ts`), nothing at the launch or at `matchReturned`
-touching BCHATLISTVAR.
+match, so its panel after a match holds the lobby's lines only (§7). The page keeps one `UiVarManager` across the
+match (`packages/viewer/src/frontEnd.ts`) and nothing at `matchReturned` touches BCHATLISTVAR; since OT.R181 the page
+empties it at the launch (`LOBBY_CHAT_CLEAR_AT_LAUNCH_READING`, above).
 
 ### 2.4 The tests
 
 `packages/ui/test/screens/gameLobbyScreen.test.ts`, over the machine with the disc's dialogs: a late joiner -- the
 caption #351, R1's #360 still up at 4 s and gone after 5, no `GetTextInput`, nothing sent, the panel empty, a relay
 line drawn; the lines across SWITCH TEAMS and the ARMORY's open and close, one received while in the ARMORY; the panel
-across the launch (`SWITCHMENU(LOAD_SCREEN)`), the state change's clear of temporary vars (`UiVarManager.clearTemporary`,
+at the launch (`SWITCHMENU(LOAD_SCREEN)`; emptied there since OT.R181, ONL-16 re-expressed and LOBBY-CHAT-CLEAR), the
+state change's clear of temporary vars (`UiVarManager.clearTemporary`,
 the console's `FUN_00385c30`, called by the test where the load state would) and the match's return. All three passed
 on their first run against ONL-23's code: the disc's scripts already held them, so no code row changed (the RED the
 brief asked for was not there to see; a mutation that stops the page writing `late_joiner` fails the first, and one
@@ -614,6 +627,7 @@ original's. Built on `agent/round-chat` (`../plans/2026-11-13-round-chat.md`, RC
 
 | name | value | what it stands in for | what would settle it | status |
 |---|---|---|---|---|
+| `LOBBY_CHAT_CLEAR_AT_LAUNCH_READING` (`packages/ui/src/screens/gameLobbyCommands.ts`; §2.3; OT.R181 as amended) | the game lobby's chat emptied at the launch, not at the return | the original's edge for the returned lobby's chat: a one-trial r0004 LAN capture shows it empty (LATER 1325), the online code read finds no clear at the launch or the return | LATER 1325's two-console capture: a line sent DURING the round, then the return, online if possible | UNSETTLED -- the owner's choice of edge; nothing transcribes a launch clear (LATER 1325's capture settles it) |
 | `CHAT_LINE_ARGS_READING` (`packages/ui/src/screens/briefingRoomChat.ts`) | received: one text "name: message", no name; own: the session's name, kind 5 a whisper else 0; usage: "" and kind 1 | the screen's line call's arguments where the decompiled text drops the stack word (the own line, 0x2f4cc4-0x2f4d34; the usage, 0x281fe0-0x282040) and where the caller has no block (the front end's frame, 0x1f4640, its dequeue 0x1f46b8-0x1f46ec), read from the instructions | a second reader of the three call sites; ONL-32's capture of a briefing room with a received line and an own line (`A_chat_02_entered.png`, `B_chat_A_to_B.png`) | reading, reviewed 2026-10-10 (ONL-23's review re-derived it from the ELF) |
 | `CHAT_POLL_MS_ADAPTATION` (`briefingRoomChat.ts`) | 1000 ms, one request at a time, under the ticket sent with | the lobby server's push of ChatFwdMessage, which the HTTP seam does not make | a push on a socket the page holds in the briefing room (none today) | adaptation (no original value) |
 | `OWN_WHISPER_BY_NAME_ADAPTATION` (`briefingRoomChat.ts`) | the target is the sender when FindPlayer's name is the session's, case-blind | `FUN_002f4ba0`'s compare of the target with the own account id (D:L194700), which the page does not hold | the login's reply carrying the account id | adaptation |

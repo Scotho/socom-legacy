@@ -14,7 +14,8 @@ import { weaponLineLengthOf } from '../src/weaponLine';
  * - PC 2's GRENADE-LOWER-r0004 select legs (a capture of r0004): on the frame the grenade is selected the weapon state
  *   +0xf74 goes 1 -> 2 (down) and the raise envelope +0x1160..+0x116c goes to (0, 0, 0, 0) on that same frame, while the
  *   held item is still the rifle; no envelope follows while the grenade is held (0 to 4.5 s) and no lower clip plays.
- *   The muzzle probe is refused from the select frame on and the weapon line never fires with the grenade up.
+ *   The muzzle probe is refused from the select frame on and the weapon line never fires with the grenade up -- read
+ *   by LATER 1616 as the probe and the push: the line's contact still forms (GRENADE-CLIMB-r0004), its describe below.
  * - PC 2's L1578-PROBE-WEAPONS (r0004): held hand grenades (items 121 / 126) cannot be raised (+0x1160 is 0), their
  *   muzzle probe is refused, no weapon-line push. L1526's reading: SetWeaponState `FUN_005e7600` zeroes the raise when a
  *   grenade is selected.
@@ -108,7 +109,7 @@ describe("GRENADE-LOWERS: a hand grenade selected holds the rifle's raise down (
   });
 });
 
-describe("GRENADE-LOWERS: no weapon line with a hand grenade up (L1578-PROBE-WEAPONS; GRENADE-LOWER-r0004)", () => {
+describe("GRENADE-LOWERS: a hand grenade up keeps the firearm's weapon line (LATER 1616; GRENADE-CLIMB-r0004)", () => {
   const walker = (): Walker => {
     const params: GridParams = { atomCount: 8192, posts: 16, cellDim: 100, cellsX: 4, cellsZ: 4, originX: -200, originZ: -200 };
     const w = new Walker(buildGrid(params, [], [], [], []));
@@ -117,10 +118,10 @@ describe("GRENADE-LOWERS: no weapon line with a hand grenade up (L1578-PROBE-WEA
     return w;
   };
 
-  it("a hand grenade up: weaponLineLength() is null", () => {
+  it("a hand grenade up: weaponLineLength() is the firearm mount's (was null, GRENADE-LOWERS v0.4.32)", () => {
     const w = walker();
     w.handGrenadeUp = () => true;
-    expect(w.weaponLineLength()).toBeNull();
+    expect(w.weaponLineLength()).toBe(weaponLineLengthOf('m4Acarbine_sd'));
   });
 
   it("the firearm up: the firearm's line, as before", () => {
@@ -149,7 +150,7 @@ describe("GRENADE-LOWERS: the page's walk hands every mover it makes the hand gr
     [{ modelName: 'worldmodel', path: 'worldmodel/floor', first: 0, count: 1 }],
   );
 
-  it("setHandGrenadeUp: the page's walker answers it, and its weapon line is null while a hand grenade is up", () => {
+  it("setHandGrenadeUp: the page's walker answers it, its weapon line kept while a hand grenade is up (LATER 1616)", () => {
     const fly = new FlyCamera(canvas());
     const walk = new WalkMode(fly);
     walk.setGround(GROUND, [0, 0, 0]);
@@ -165,7 +166,7 @@ describe("GRENADE-LOWERS: the page's walk hands every mover it makes the hand gr
     expect(w.weaponLineLength()).not.toBeNull();
     up = true;
     expect(w.handGrenadeUp?.()).toBe(true);
-    expect(w.weaponLineLength()).toBeNull();
+    expect(w.weaponLineLength()).toBe(weaponLineLengthOf('m4Acarbine_sd'));
     walk.setHandGrenadeUp(null);
     expect(w.handGrenadeUp?.()).toBe(false);
     walk.unbindKey();

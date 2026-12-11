@@ -126,6 +126,8 @@
  */
 import type { LauncherContext } from '../index';
 import { swallowNextClick } from '../../touchClick';
+import { TOUCH_MENU_MARKUP } from '../../touchMarkup';
+import { applyMobileLayout, layoutOrientation, mobileBounds, MOBILE_LAYOUT_KEY, onMobileLayoutChange, readMobileLayout } from '../../mobileLayout';
 import { launcherState, type LauncherState } from '../launcherState';
 import { endForLaunch, pageSession, type ModernSession } from '../session';
 import { registerBeforeLaunch } from '../launchGate';
@@ -851,9 +853,8 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
 
   const schedule = opts.frame ?? ((cb: () => void): number => win?.requestAnimationFrame(cb) ?? 0);
   // Browser adaptation: the same menu is reachable on a phone without a physical Home button.
-  const touchMenu = doc.createElement('button');
-  touchMenu.type = 'button'; touchMenu.className = 'mu-touch-menu';
-  touchMenu.textContent = 'Menu'; touchMenu.setAttribute('aria-label', 'Open in-game settings');
+  const touchTemplate = doc.createElement('template'); touchTemplate.innerHTML = TOUCH_MENU_MARKUP;
+  const touchMenu = touchTemplate.content.firstElementChild as HTMLButtonElement;
   touchMenu.hidden = !wantsTouchControls() && !(win?.navigator.maxTouchPoints);
   touchMenu.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
   touchMenu.addEventListener('pointerup', (e) => {
@@ -883,8 +884,11 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
   };
   const measureMenu = (): void => {
     if (touchMenu.hidden) return;
-    touchMenu.style.top = '';
     setClear(null);
+    const positions = readMobileLayout()[layoutOrientation(win?.innerWidth ?? 0, win?.innerHeight ?? 0)];
+    applyMobileLayout(touchMenu, positions, mobileBounds(doc));
+    if (positions['touch-menu']) return; // the player's saved placement takes precedence over the default toolbar avoidance
+    touchMenu.style.top = '';
     // Every bar the button would sit on, in turn (the forge's toolbar and its tools' row under it, the owner 2026-11-06):
     // below one, then below the next it lands on, until none covers it.
     const bars = [...doc.querySelectorAll(TOUCH_MENU_BAR_SELECTOR)].map((x) => x.getBoundingClientRect()).filter((b) => b.width > 0 && b.height > 0);
@@ -906,18 +910,24 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
   // shown) and back to the top otherwise -- a class change, no resize -- so a change there measures again; the
   // measure's own class toggles on the body are taken off the watch's queue (`takeRecords`), never measured again.
   const placeMenu = (): void => { measureMenu(); layerWatch?.takeRecords(); };
-  // Only where it can matter -- a shown button and a bar on the page -- so a closed overlay stays inert elsewhere
-  // (OVERLAY-CONSOLE: no listener but F9 at the mount).
-  const watchesBar = !touchMenu.hidden && doc.querySelector(TOUCH_MENU_BAR_SELECTOR) !== null;
+  // Every shown touch Menu follows saved placement and rotation. Bar observation is still only needed with a bar.
+  const watchesLayout = !touchMenu.hidden;
+  const watchesBar = watchesLayout && doc.querySelector(TOUCH_MENU_BAR_SELECTOR) !== null;
   const RO = (win as (Window & { ResizeObserver?: typeof ResizeObserver }) | null)?.ResizeObserver;
   const barWatch = watchesBar && RO ? new RO(() => placeMenu()) : null;
   const MO = (win as (Window & { MutationObserver?: typeof MutationObserver }) | null)?.MutationObserver;
-  const layerWatch = watchesBar && MO ? new MO((records) => {
+  const layerWatch = watchesLayout && MO ? new MO((records) => {
     if (records.some((r) => r.target === doc.body || (r.target as Element).id === 'menu-touch')) placeMenu();
   }) : null;
-  if (watchesBar) {
+  const onLayoutStorage = (event: StorageEvent): void => {
+    if (event.key === MOBILE_LAYOUT_KEY || event.key === null) placeMenu();
+  };
+  const offLayout = watchesLayout ? onMobileLayoutChange(placeMenu) : () => {};
+  if (watchesLayout) {
     placeMenu();
     win?.addEventListener('resize', placeMenu);
+    win?.visualViewport?.addEventListener('resize', placeMenu);
+    win?.addEventListener('storage', onLayoutStorage);
     const bar = doc.querySelector(TOUCH_MENU_BAR_SELECTOR);
     if (bar) barWatch?.observe(bar);
     layerWatch?.observe(doc.body, { attributes: true, attributeFilter: ['class', 'hidden'], subtree: true });
@@ -951,7 +961,12 @@ export function mountOverlay(doc: Document, opts: OverlayOptions): Overlay {
       releaseOwnership();
       if (was) say();
       disposed = true;
-      if (watchesBar) win?.removeEventListener('resize', placeMenu);
+      offLayout();
+      if (watchesLayout) {
+        win?.removeEventListener('resize', placeMenu);
+        win?.visualViewport?.removeEventListener('resize', placeMenu);
+        win?.removeEventListener('storage', onLayoutStorage);
+      }
       barWatch?.disconnect();
       layerWatch?.disconnect();
       if (watchesBar) setClear(null);

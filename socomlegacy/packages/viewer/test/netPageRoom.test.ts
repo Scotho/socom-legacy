@@ -253,7 +253,7 @@ describe('SA-7h S5: the standing room\'s seat (NetPageDeps.room)', () => {
   it('a page without a room: its socket and hello exactly as before (no token, no pass)', () => {
     const p = page(null);
     expect(p.last().url).toBe('wss://site.test/ws');
-    expect(Object.keys(hello(p.last())).sort()).toEqual(['cranes', 'map', 'name', 'rules', 'type', 'variants', 'version']);   // #337: the cranes word; DAY-7a (1033095ae4): `variants: true` beside it (net/client.ts hello, net/protocol.ts)
+    expect(Object.keys(hello(p.last())).sort()).toEqual(['cranes', 'map', 'name', 'rules', 'seal', 'type', 'variants', 'version']);   // #337: the cranes word; DAY-7a (1033095ae4): `variants: true` beside it; the snapshot seal's `seal: true` (a browser adaptation) after it (net/client.ts hello, net/protocol.ts)
   });
 
   // SA-57 (`GAME_HELLO_WAIT_MS_ADAPTATION`, SA-55's wait on the match's own socket; `netPageRetoken.test.ts` has the rest).
@@ -312,5 +312,16 @@ describe('SA-7h S5: the standing room\'s seat (NetPageDeps.room)', () => {
     expect(made).toBe(1);
     expect(replay.sockets[0]!.closed).toBe(false);
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * LATER 2031's fold (the fresh review's SHOULD-FIX 1; an instrument, the product track): the page's `pageKind` dep reaches
+ * its client's hello -- the test room passes 'standard', since it never runs the Lite engine; absent, the client's own.
+ */
+describe('LATER 2031: NetPageDeps.pageKind reaches the hello', () => {
+  it("pageKind: () => 'standard' names 'standard' (unbuilt page); absent, no page key", () => {
+    expect(hello(page(null, 'wss://site.test/ws', { pageKind: () => 'standard' }).last())['page']).toBe('standard');
+    expect('page' in hello(page(null).last())).toBe(false);
   });
 });

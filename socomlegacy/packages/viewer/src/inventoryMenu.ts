@@ -136,6 +136,27 @@ export const INVENTORY_IDLE_CLOSE = 5.0;
 export interface Binds { l1: number; l2: number }
 export const DEFAULT_BINDS: Readonly<Binds> = { l1: 0, l2: 1 };
 
+/**
+ * QUICK_SLOTS_PRESET_ADAPTATION -- a browser adaptation on the owner's word (QSP.R1: Craig, 2026-12-05, seat
+ * redotcom-b1; plan `docs/plans/2026-12-05-quick-slots-preset.md`; MISSION's number at the merge). The original sets the
+ * quick slots only in this menu, alive (`FUN_0021bda0` D:L72629-72660), and a new body starts on 0 / 1 (`FUN_00598280`).
+ * On, a player chooses the pair before the round (the ARMORY) and while dead (WEAPON EXCHANGE) through `assign`, and the
+ * pair stored for the map and side (`./quickSlotsStore`) is the new body's from its first spawn (`firstSpawn`). The
+ * slots stay slot numbers, as the original's are (QSP.R2). Off, nothing is applied or taken, and the port is the original's.
+ */
+export const QUICK_SLOTS_PRESET_ADAPTATION = true;
+
+/** QSP.R2 / VC-7: the last slot a chosen pair may hold -- equipment 3. The Detonator (slot 5) exists only while placed. */
+export const QUICK_SLOT_MAX = 4;
+
+/** A chosen pair, checked: two different integer slots 0..`QUICK_SLOT_MAX` (QSP.R4, VC-3, VC-7); anything else null. */
+export function quickPair(p: unknown): Binds | null {
+  if (!p || typeof p !== 'object') return null;
+  const { l1, l2 } = p as { l1?: unknown; l2?: unknown };
+  const slot = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= QUICK_SLOT_MAX;
+  return slot(l1) && slot(l2) && l1 !== l2 ? { l1, l2 } : null;
+}
+
 /** What the menu sees of the kit. */
 export interface InventoryKit {
   /** The kit's slot count (`FUN_005be030`). */
@@ -579,6 +600,10 @@ export function inventoryLayout(v: MenuVisual, look: InventoryLook): WeaponSelec
 export class InventoryMenu {
   private s: InventoryState = { open: false, slot: 0, idle: 0 };
   private b: Binds = { ...DEFAULT_BINDS };
+  /** QSP.R3: a new body (the constructor, `spawned`) whose first spawn has not yet been offered the stored pair. */
+  private fresh = true;
+  /** R832 (QSP-3 F1): whether this body has had its first spawn; a late joiner (a ghost) has not. */
+  private born = false;
   private v: MenuVisual = closedVisual();
   private readonly held = new Set<PadFlag>();
   private readonly openedFns: (() => void)[] = [];
@@ -619,7 +644,52 @@ export class InventoryMenu {
    * A new body: the SEAL factory `FUN_00599690` (L455422) builds its controller and calls the constructor
    * `FUN_00598280` (L455434), which puts slot 0 on L1 and slot 1 on L2 (L454785-454786); the menu closes.
    */
-  spawned(): void { this.close(); this.b = { ...DEFAULT_BINDS }; }
+  spawned(): void { this.close(); this.b = { ...DEFAULT_BINDS }; this.fresh = true; this.born = false; }
+  /**
+   * QSP.R3 (`QUICK_SLOTS_PRESET_ADAPTATION`): the seat's spawn, every one; only the first after a new body (the
+   * constructor's, an online map's mount; `spawned`, the test room's map) takes the stored pair -- read for the map and
+   * side by the page whatever way the seat was taken (VC-5) -- in place of 0 / 1. A later spawn is a respawn and keeps
+   * what stands (research 212 §12). A live choice made before it (`assign`, the ARMORY's) wins. `on` is the switch.
+   */
+  firstSpawn(stored: Binds | null, on: boolean = QUICK_SLOTS_PRESET_ADAPTATION): void {
+    this.born = true;
+    if (!this.fresh) return;
+    this.fresh = false;
+    const pair = on ? quickPair(stored) : null;
+    if (pair) this.b = pair;
+  }
+  /**
+   * R832 (QSP-3 F1, QSP.R3): the stored pair offered BEFORE the first spawn, to a seat that reads its quick slots
+   * before it has a body -- a late joiner (a ghost) in WEAPON EXCHANGE, or the test room's ARMORY -- so what he sees
+   * and presses starts from his pair. `read` is asked only while the offer stands; nothing to offer (no map yet,
+   * nothing stored) spends nothing, so the first spawn still takes the pair. Taken, it stands as a live choice would:
+   * the first spawn keeps it, and any press made after it. `on` is the switch.
+   */
+  offer(read: () => Binds | null, on: boolean = QUICK_SLOTS_PRESET_ADAPTATION): void {
+    if (!on || !this.fresh) return;
+    const pair = quickPair(read());
+    if (!pair) return;
+    this.b = pair;
+    this.fresh = false;
+  }
+  /** R832 (QSP-3 F1): whether this body has had its first spawn (`firstSpawn`); false again for a new body (`spawned`). */
+  hasSpawned(): boolean { return this.born; }
+  /**
+   * QSP.R4: one shoulder put on a slot from outside this menu -- the ARMORY's L1 / L2 and WEAPON EXCHANGE's
+   * (`QUICK_SLOTS_PRESET_ADAPTATION`; `on` is the switch). As this menu's own (`FUN_0021bda0` D:L72629-72660) it refuses
+   * the slot the other shoulder holds, never swapping; it also refuses any slot past `QUICK_SLOT_MAX` (VC-7). Taken, it
+   * stands for this body: the first spawn's stored pair no longer replaces it (QSP.R3).
+   */
+  assign(button: 'l1' | 'l2', slot: number, on: boolean = QUICK_SLOTS_PRESET_ADAPTATION): boolean {
+    if (!on) return false;
+    if (!Number.isInteger(slot) || slot < 0 || slot > QUICK_SLOT_MAX) return false;
+    if (this.b[button] === slot) return true;
+    // The other shoulder may hold the Detonator (slot 5, this menu's own L1 / L2): only a clash with it refuses.
+    if (slot === (button === 'l1' ? this.b.l2 : this.b.l1)) return false;
+    this.b = { ...this.b, [button]: slot };
+    this.fresh = false;
+    return true;
+  }
   /**
    * A respawn or a round's restart: `CZSealBody_ReCreate` (`FUN_00599b60`) re-makes the body around the controller it
    * keeps (`+0xc0`, handed to `FUN_00599f00`); no `FUN_00598280` runs, so the shoulders stand (the capture: QUICK 2 on
@@ -666,6 +736,7 @@ export class InventoryMenu {
       this.s = { ...this.s, idle: 0 };
       if (this.b[other] === this.s.slot) return [{ kind: 'refused' }];
       this.b = { ...this.b, [button]: this.s.slot };
+      this.fresh = false;                          // QSP.R3 (review R817 F2): a live choice for this body; the stored pair no longer replaces it
       return [{ kind: 'assigned', button, slot: this.s.slot }];
     }
     if (buttons.has('triangle')) { this.shut(); return [{ kind: 'closed' }]; }

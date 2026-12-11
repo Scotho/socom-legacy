@@ -18,6 +18,13 @@ import { CREATE_GAME, clanField } from '../../src/screens/createGameCommands';
 import { VALVE_TYPE, ValveStore } from '../../src/valves';
 import { HAVE } from './worldOfSocomRig';
 import { discMissionVars, gameLobbyRig, seat, type GameLobbyRigOptions } from './gameLobbyRig';
+import { GAME_LOBBY_CHAT_VAR, appendGameLobbyChat } from '../../src/screens/briefingRoomChat';
+import type { UiVarManager as ChatVars } from '../../src/uiVars';
+/** LOBBY-CHAT-CLEAR: the game lobby chat's lines (BCHATLISTVAR) as strings. */
+const chatLines = (u: ChatVars): string[] => {
+  const v = u.find(GAME_LOBBY_CHAT_VAR)?.value;
+  return v?.type === 'array' ? v.value.map((e) => (e.type === 'string' ? e.value : `<${e.type}>`)) : [];
+};
 
 /**
  * ONL-16a over the machine (web research 165): from the BRIEFING ROOM through a listed game's join into the GAME LOBBY
@@ -360,6 +367,26 @@ describe.skipIf(!HAVE)(`the GAME LOBBY over the machine${HAVE ? '' : ' (no disc 
     await r.settle(2);
     expect(r.text('MPgamename')).toEqual(['CROSSROADS']);
     expect(r.uiVars.find('mission_title')!.value).toEqual({ type: 'string', value: 'CROSSROADS' });
+  });
+
+  /**
+   * LOBBY-CHAT-CLEAR (`LOBBY_CHAT_CLEAR_AT_LAUNCH_READING`, OT.R181 as amended by R271 -- the owner's words: "please clear lobby chat after a match
+   * starts so when they come back to the lobby it doesnt show text from the past", his choice "Clear when the match
+   * starts"): the game lobby's chat list (BCHATLISTVAR) empties at the launch (the lobby -> load edge, `start`), NOT at
+   * the return (a line heard during the round stays). The original's edge is unsettled: a one-trial r0004 capture shows
+   * the returned lobby empty (LATER 1325); the online code read finds no clear at the launch or the return.
+   */
+  it('LOBBY-CHAT-CLEAR (the owner\'s choice of edge, OT.R181): the launch empties the lobby chat; a line heard in the round survives the return', async () => {
+    const r = await lobby();
+    appendGameLobbyChat(r.uiVars, 'before the launch\n');
+    expect(chatLines(r.uiVars)).toEqual(['before the launch\n']);
+    r.commands.gameLobby(view(TWO, { launched: true }));
+    await r.settle(SECOND);
+    expect(r.starts).toHaveLength(1);
+    expect(chatLines(r.uiVars), 'emptied at the launch (the departure)').toEqual([]);
+    appendGameLobbyChat(r.uiVars, 'during the round\n');            // a game-session line heard in the match
+    r.commands.matchReturned();
+    expect(chatLines(r.uiVars), 'not cleared at the return').toEqual(['during the round\n']);
   });
 
   it("LOBBY-ONE-BEHIND: the returned view's nextMap, heard while the returned lobby stands, draws the next map", async () => {
@@ -1662,17 +1689,27 @@ describe.skipIf(!HAVE)(`the GAME LOBBY over the machine${HAVE ? '' : ' (no disc 
     expect([r.current(), panel(r)]).toEqual([GAME_LOBBY, [line('host', 'before'), line('host', 'while armed')]]);
   });
 
-  it('ONL-16: the panel at the launch is carried, not cleared -- SWITCHMENU(LOAD_SCREEN), the state change\'s clear of temporary vars and the match\'s return keep BCHATLISTVAR (PERMANENT)', async () => {
+  /**
+   * ONL-16, re-expressed under LOBBY_CHAT_CLEAR_AT_LAUNCH_READING (OT.R181 as amended, R271): the code read finds the
+   * panel carried across the launch (BCHATLISTVAR is PERMANENT; SWITCHMENU(LOAD_SCREEN) and the load state's clear of
+   * temporary vars, FUN_00385c30, leave it, and so does the return -- this test's expectation before OT.R181), while a
+   * one-trial r0004 capture shows the returned lobby empty (LATER 1325). The port empties it at the launch, the owner's
+   * edge; what stays the code read's: the launch's SWITCHMENU(LOAD_SCREEN), the temporary
+   * clear keeping the PERMANENT var, and the return keeping it (a line heard after the launch survives both).
+   */
+  it('ONL-16 (the owner\'s edge, OT.R181): the launch empties the panel; SWITCHMENU(LOAD_SCREEN), the temporary vars\' clear and the return keep BCHATLISTVAR (PERMANENT)', async () => {
     const r = await lobby();
     r.commands.chatLine({ sender: 1, name: 'host', text: 'gl hf' });
+    expect(panel(r)).toEqual([line('host', 'gl hf')]);
     const from = r.outcomes.length;
     r.commands.gameLobby(view(TWO, { launched: true }));
     await r.settle(SECOND);
-    expect([r.starts.length, rowCalls(r, GAME_LOBBY, from, /SWITCHMENU/), panel(r)]).toEqual([1, ['SWITCHMENU(LOAD_SCREEN) table'], [line('host', 'gl hf')]]);
+    expect([r.starts.length, rowCalls(r, GAME_LOBBY, from, /SWITCHMENU/), panel(r)]).toEqual([1, ['SWITCHMENU(LOAD_SCREEN) table'], []]);   // the departure: emptied
+    r.commands.chatLine({ sender: 1, name: 'host', text: 'gg' });                  // a line heard after the launch
     r.uiVars.clearTemporary();                                                       // the load state's FUN_00385c30: longevity 1 freed, BCHATLISTVAR (2) kept
-    expect(panel(r)).toEqual([line('host', 'gl hf')]);
+    expect(panel(r)).toEqual([line('host', 'gg')]);
     r.commands.matchReturned();
-    expect(panel(r)).toEqual([line('host', 'gl hf')]);                              // the next game's ConnectToGameServer empties it (ONL-23's test)
+    expect(panel(r)).toEqual([line('host', 'gg')]);                                 // not cleared at the return; the next game's ConnectToGameServer empties it (ONL-23's test)
   });
 
   it('ONL-16b: CIRCLE\'s three animations run as the disc binds them -- FALLING VCButton(1T), DOWN the icon from can_talk, RISING VCButton(0T) and ChatIconReset; the bar from CheckForcedLaunch', async () => {
@@ -1696,6 +1733,26 @@ describe.skipIf(!HAVE)(`the GAME LOBBY over the machine${HAVE ? '' : ' (no disc 
     r.hold(null);
     await r.settle(1);
     expect([port.on, icon()]).toEqual([[true, false], [false, true]]);               // ChatIconReset on the release
+    expect(rowCalls(r, GAME_LOBBY, from, /VCButton/)).toEqual(['VCButton(1T) table', 'VCButton(0T) table']);
+  });
+
+  it('LATER 1777 (r0004 TickZAnimCmd D4:L289293-289304; L378): a popup over the lobby during a CIRCLE talk runs do_team_button_up -- VCButton(0T) and ChatIconReset -- and a CIRCLE still held does not talk again', async () => {
+    const port = { on: [] as boolean[] };
+    const flag = (): boolean => port.on.at(-1) === true;                             // VCButton's '1' / '0': the talk flag +0x4a
+    const r = await lobby({ voice: { button: (on) => { port.on.push(on); }, recording: () => flag(), holder: () => (flag() ? 2 : null) }, talkFlag: flag });
+    await r.settle(11 * SECOND);
+    const icon = (): boolean[] => [r.node('talk')!.visible, r.node('notalk')!.visible];
+    const from = r.outcomes.length;
+    r.hold('CIRCLE');
+    await r.settle(2 * SECOND);
+    expect([port.on, icon()]).toEqual([[true], [true, false]]);                    // talking: the talk icon up
+    r.hold(['CIRCLE', 'TRIANGLE']);                                                 // TRIANGLE with CIRCLE held: the leave question
+    await r.settle(6);
+    expect(popupText(r)).toBe(loc(r, 362));
+    expect([port.on, icon()]).toEqual([[true, false], [false, true]]);             // the popup's command ended the talk
+    r.hold('CIRCLE');
+    await r.settle(2 * SECOND);                                                      // CIRCLE never let go: no new FALLING edge
+    expect([port.on, popupText(r)]).toEqual([[true, false], loc(r, 362)]);
     expect(rowCalls(r, GAME_LOBBY, from, /VCButton/)).toEqual(['VCButton(1T) table', 'VCButton(0T) table']);
   });
 
@@ -2097,6 +2154,41 @@ describe('WM.R21: the page on a queued seat\'s views (no disc)', () => {
   });
 });
 
+/**
+ * PSR-6 (R4P.R11; product track, a browser adaptation with no original): the page's profanity filter on the game lobby's
+ * chat (`chatLine`, `FUN_002ba9d0`'s draw), a `censor` the viewer hands in (its `censorIfOn`). Another seat's text is
+ * masked, never its name and never the page's own line; the line's form ("(All)", "(Team)") is kept. Synthetic lines.
+ */
+describe('PSR-6: the profanity filter (`censor`) on the game lobby\'s chat lines', () => {
+  const darn = (t: string): string => t.replace(/\bdarn\b/gi, (w) => '*'.repeat(w.length));
+  function page(censor?: (t: string) => string) {
+    const valves = new ValveStore();
+    valves.acquire('player_team', VALVE_TYPE.PERM);
+    const uiVars = new UiVarManager();
+    const c = new GameLobbyCommands({
+      uiVars, valves: () => valves, games: () => [], dialog: () => GAME_LOBBY,
+      socket: { open: () => true, send: () => undefined, close: () => undefined },
+      ...(censor ? { censor } : {}),
+    });
+    c.enterGameLobby(GAME);
+    c.welcomed(2);
+    const lines = (): string[] => { const v = uiVars.find('BCHATLISTVAR')?.value; return v?.type === 'array' ? v.value.map((e) => (e.type === 'string' ? e.value : '')) : []; };
+    return { c, lines };
+  }
+  it('on: another seat\'s text masked, its name not, the (Team) form kept; the page\'s own line (its seat) not masked', () => {
+    const p = page(darn);
+    p.c.chatLine({ sender: 3, name: 'darn', text: 'darn it', team: true });
+    p.c.chatLine({ sender: 3, name: 'darn', text: 'DARN all' });
+    p.c.chatLine({ sender: 2, name: 'Me', text: 'darn mine' });
+    expect(p.lines()).toEqual(['#C@\x80@darn (Team): **** it\n', '#C\x80\x80\x80darn (All): **** all\n', '#C\x80\x80\x80Me (All): darn mine\n']);
+  });
+  it('off (no censor): every line as sent', () => {
+    const p = page();
+    p.c.chatLine({ sender: 3, name: 'darn', text: 'darn it', team: true });
+    expect(p.lines()).toEqual(['#C@\x80@darn (Team): darn it\n']);
+  });
+});
+
 /** STREAMER-P1 slice 2 (a browser adaptation, `../../src/text/chatFilter`): the game lobby's relayed lines under the page's filter. */
 describe.skipIf(!HAVE)(`STREAMER-P1: the game lobby's relayed lines under the page's chat filter${HAVE ? '' : ' (no disc and no fixtures)'}`, () => {
   const lines = (r: { uiVars: { find(n: string): { value: { type: string; value?: unknown } } | undefined } }): string[] => {
@@ -2163,5 +2255,43 @@ describe.skipIf(!HAVE)(`IQ-183: the game lobby draws the own seat’s name by th
       r.commands.chatLine({ sender: -1, name: '', text: 'early' });
       expect(lines(r as never).at(-1)).toBe('#C\x80\x80\x80Unknown (All): early\n');
     } finally { setOwnNameDisplay(null); }
+  });
+});
+
+describe('RESPAWN-LONE-START: the page on a lone respawn seat\'s views (no disc)', () => {
+  // The owner's order, 2026-12-05 (a departure from the original on his word; match `gameLobby.ts`
+  // RESPAWN_LONE_START_ADAPTATION): the room's `loneStart` lets the page's "There must be players on both teams to launch"
+  // valve read 0 with a side empty, so READY and START are not refused with text 356; without it, the original's rule.
+  // Written blind (no run on the hub): the harness is the WM.R21 block's.
+  const listed: GameListEntry = { ...GAME, gameStats: statsHex({ 8: 2 }) };
+  function page() {
+    const valves = new ValveStore();
+    valves.acquire('player_team', VALVE_TYPE.PERM);
+    const c = new GameLobbyCommands({
+      uiVars: new UiVarManager(), valves: () => valves, games: () => [], dialog: () => GAME_LOBBY,
+      socket: { open: () => true, send: () => undefined, close: () => undefined },
+      event: () => undefined,
+    });
+    c.enterGameLobby(listed);
+    c.welcomed(2);
+    return { c, unbalance: (): number | undefined => valves.find('mp_team_unbalance')?.value };
+  }
+  const alone: GameLobbyView['seats'] = [{ id: 2, name: 'Me', team: 'seal', ready: false, host: true, readyIn: 0 }];
+
+  it('a lone seat with `loneStart`: mp_team_unbalance 0', () => {
+    const p = page();
+    p.c.gameLobby({ seats: alone, countdown: null, launched: false, loneStart: true });
+    expect(p.unbalance()).toBe(0);
+  });
+  it('a lone seat without it (a classic game, or an older server): mp_team_unbalance 1, as before', () => {
+    const p = page();
+    p.c.gameLobby({ seats: alone, countdown: null, launched: false });
+    expect(p.unbalance()).toBe(1);
+  });
+  it('both sides seated: 0 either way', () => {
+    const p = page();
+    const both: GameLobbyView['seats'] = [...alone, { id: 3, name: 'Other', team: 'terrorist', ready: false, host: false, readyIn: 0 }];
+    p.c.gameLobby({ seats: both, countdown: null, launched: false });
+    expect(p.unbalance()).toBe(0);
   });
 });

@@ -48,3 +48,29 @@ export function flinchPose(clip: string, seconds: number, clips: PlayClips | nul
   return seconds < oneShotSeconds(playback, c.frameCount) ? keyAt(clip, seconds, clips, oneShotSeconds) : null;
 }
 
+
+/**
+ * The death clip's one-shot length: the seconds `deathPose` reaches its last key in and holds it from --
+ * `oneShotSeconds(playback, n)` of that clip's own `motion.rdr` entry, the same end test `flinchPose` uses. Null with
+ * the clip not loaded, or with no motion-table entry for it (no table loaded, or one lacking the clip): no signal, so
+ * DEATH-TO-TEAMMATE (OT.R183, R316) falls due at the owner's no-clip hold (DEATH_TO_TEAMMATE_NO_CLIP_HOLD_S_OWNER, 2.0 s;
+ * was the ceiling, R317), never at the keys / 30 stand-in `deathPose` draws
+ * with (Codex cx-983-d3 blocker 1).
+ */
+export function deathClipSeconds(clip: string, clips: PlayClips | null): number | null {
+  const c = clips?.clips.find((k) => k.name === clip);
+  if (!c) return null;
+  const playback = clips?.table?.find(([name]) => name === clip)?.[1]?.playback;
+  return playback == null ? null : oneShotSeconds(playback, c.frameCount);   // an entry without a playback: no signal too
+}
+
+/**
+ * DEATH_CLIP_LONGEST_S_READING: the longest one-shot length (`deathClipSeconds`) over every death clip the room can name
+ * (`./net/deaths` `DEATH_CLIPS`: `deathClip`'s HEAD, BODY and TEAMMATE tables, every cause, stance, part and family) --
+ * `death_stand_groin02` ("Crawl death01", BODY STAND's 7th), `motion.rdr`'s `playback` 8.1 over its 40 keys in
+ * `RUN/MOTION_P.ZAR`: 8.1 x (39 / 40)^2 = 7.7000625 s. Read off the disc's clips through the repository's readers
+ * (`motionTableFromArchive`, `clipsFromPack`) and pinned, all 22 clips, by `test/deathClipLongestDisc.test.ts` (a clip
+ * that outgrows it turns the test red), so it holds when the page's clips table is not loaded. DEATH-TO-TEAMMATE's
+ * ceiling is built on it (`./spectatorView` DEATH_TO_TEAMMATE_CEILING_S; OT.R183, R317). [reading]
+ */
+export const DEATH_CLIP_LONGEST_S_READING: number = oneShotSeconds(8.1, 40);

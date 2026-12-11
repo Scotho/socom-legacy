@@ -6,7 +6,6 @@ import { atmosphereTarget, calibrate, previewGain } from './lightingBaseline';
 import type { LayoutSettings } from './layout';
 import type { LoadedMap } from '../loadMap';
 import type { Lighting } from '../lighting';
-import { brightenOf } from '../lighting';
 import { liftFog } from '../matchCore';
 import type { Scene } from 'three';
 
@@ -26,23 +25,27 @@ export function forgeLightingOptions(settings: Pick<LayoutSettings, 'timeOfDay' 
 }
 
 /**
- * Compose before liftFog's lens/flash gain and scope extension, never once per frame. `keepColour` (a new empty map's
+ * Compose before liftFog's gain and scope extension, never once per frame. `keepColour` (a new empty map's
  * own fog colour, the owner 2026-11-06): the time's atmosphere does not tint it -- a colour chosen is the colour shown.
  */
 export function lightingFog(fog: FogSettings, time: number | null, keepColour = false): FogSettings {
   return time === null || keepColour ? fog : { ...fog, color: atmosphereTarget(time).map(v => v * 255) as [number, number, number] };
 }
 
-/** Existing fog lifecycle, including fog-disabled clear colour, composed ahead of the lens. */
-export function liftForgeFog(scene: Scene, fog: FogSettings, lighting: Lighting, lens: readonly number[] | null,
-  clear: ((rgb: [number, number, number]) => void) | null | undefined, time: number | null, keepColour = false): void {
-  liftFog(scene, lightingFog(fog, time, keepColour), lighting, lens, rgb => {
-    if (time !== null && !fog.enabled && !keepColour) {
-      const gain = brightenOf(lighting);
-      rgb = atmosphereTarget(time).map((v, i) => Math.min(255, v * 255 * gain * (lens?.[i] ?? 1))) as [number, number, number];
-    }
-    clear?.(rgb);
-  });
+/**
+ * Existing fog lifecycle. No lens (MP62-LENS-FOG fold 3): a match page's goggles tint is in the camera fog store's colour
+ * (`../matchCore` `CameraFog`). `based` (a match page): `fog.color` is already that store's, whose base took the time's
+ * colour through `CameraFog.setBase` (this product adaptation's one entry), so the time does not replace it here. The
+ * clear colour with the fog off (product track, an adaptation; the landed ruling, research 456 s6, R542 (1), LATER 2053:
+ * the Forge keeps grey): where a time of day sets the colour (`time` not null, no `keepColour`) the clear follows the
+ * lifted colour -- on the editor page the time's (`lightingFog`), on a match page the store's -- as the replaced fog-off
+ * override gave the time's colour; otherwise (no time of day on a map base, or a new empty map's kept colour) grey 100,
+ * `ELF_DEFAULT_FOGCOL` lifted, as that override did (`liftFog`'s `followsFog` left false). (A blank base with no time of
+ * day is then cleared to its own fixed colour by the page.)
+ */
+export function liftForgeFog(scene: Scene, fog: FogSettings, lighting: Lighting,
+  clear: ((rgb: [number, number, number]) => void) | null | undefined, time: number | null, keepColour = false, based = false): void {
+  liftFog(scene, based ? fog : lightingFog(fog, time, keepColour), lighting, clear, time !== null && !keepColour);
 }
 
 let nextHelper = 0;

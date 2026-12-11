@@ -1,5 +1,6 @@
 import { SEAL_LOCOMOTION, type MotionClip } from '@s2u/scene';
 import type { MotionEntry, MotionTable } from './motionTable';
+import type { Team } from './net/protocol';
 
 /**
  * How the game plays the SEAL's clips (web sprint 3 motion workstream; socomlegacy/docs/research/80-the-jump.md §3-§5): the
@@ -108,6 +109,9 @@ export const PISTOL_ANIMS: Readonly<Record<string, string>> = Object.freeze({
   seal_prone: 'seal_p_prone', seal_step: 'seal_p_step', seal_crouch_step: 'seal_p_crouch_step',
   seal_stand2crouch: 'seal_p_stand2crouch', seal_stand2prone: 'seal_p_stand2prone',
   seal_runningjump_launch: 'seal_p_runningjump_launch', seal_land_soft: 'seal_p_land_soft', seal_land_hard: 'seal_p_land_hard',
+  // GUARD-ANIM-SET (LATER 1024): the Guard set's Walk and Jog map to its `Pistol walk` and `Pistol jog`, the same rows
+  // as the Seal set's (`animset.rdr`): the action maps, not the clip
+  seal_walk: 'seal_p_walk', seal_jog: 'seal_p_jog',
 });
 
 /**
@@ -240,24 +244,72 @@ export interface AnimSet {
   crouchStep: string | null;
   proneTurn: string | null;
   sets: Readonly<Record<SetName, readonly string[]>>;
+  /**
+   * GUARD-ANIM-SET (LATER 1024): the `dive_to_prone` action's clip, the one a dive draws (`./traversal`
+   * `Traversal.setAnimSet`); null for a set a body never dives on.
+   */
+  dive: string | null;
 }
 
-/** The player's (`Seal anim set`): `SEAL_ANIMS`, `CROUCH_IDLES`, `SEAL_SETS`. */
+/** The player's (`Seal anim set`): `SEAL_ANIMS`, `CROUCH_IDLES`, `SEAL_SETS`; its `dive_to_prone` `seal_dive2prone`. */
 export const SEAL_ANIM_SET: AnimSet = {
   name: 'Seal anim set', stand: SEAL_ANIMS.stand, crouch: CROUCH_IDLES, prone: SEAL_ANIMS.prone, standToCrouch: SEAL_ANIMS.standToCrouch,
-  step: SEAL_ANIMS.step, crouchStep: SEAL_ANIMS.crouchStep, proneTurn: SEAL_ANIMS.proneTurn, sets: SEAL_SETS,
+  step: SEAL_ANIMS.step, crouchStep: SEAL_ANIMS.crouchStep, proneTurn: SEAL_ANIMS.proneTurn, sets: SEAL_SETS, dive: 'seal_dive2prone',
 };
 
-/** The hostage's (`No_weapon anim set`): `CIV_ANIMS`, `CIV_SETS`; no prone, no crouched step. */
+/** The hostage's (`No_weapon anim set`): `CIV_ANIMS`, `CIV_SETS`; no prone, no crouched step, no dive. */
 export const CIV_ANIM_SET: AnimSet = {
   name: 'No_weapon anim set', stand: CIV_ANIMS.stand, crouch: [{ clip: CIV_ANIMS.crouch, chance: 1 }], prone: null,
-  standToCrouch: CIV_ANIMS.standToCrouch, step: CIV_ANIMS.step, crouchStep: null, proneTurn: null, sets: CIV_SETS,
+  standToCrouch: CIV_ANIMS.standToCrouch, step: CIV_ANIMS.step, crouchStep: null, proneTurn: null, sets: CIV_SETS, dive: null,
 };
 
-/** Every clip the plays above can ask for (the Seal set's and, HX-2, the No_weapon set's). */
+/**
+ * GUARD-ANIM-SET (LATER 1024; simulation track, reading, pending review): a multiplayer Terrorist's anim set,
+ * `animset.rdr`'s `Guard anim set`. The original binds a body's set from its character type -- the type's first
+ * `anim_set`, found by name and kept as the body's default (`InitBodyAnimSet`, r0001 0x58C600; the matched source's
+ * `gamez/zseal/seal_cfg.cpp`) -- and plays each action's clip out of it (`AnimSet::GetScript`, `FUN_005e3c20`).
+ * `character.rdr` gives `mp_terror` this set and `mp_seal` the Seal set, and every `mp*_terror*` / `mp*_seal*` type
+ * inherits its side's through its bases (`guardAnimSet.test.ts`, on the fixture). It includes `GLOBAL` and `SOLDIER` as
+ * the Seal set does, and its default-mode rows are the Seal set's but four the port draws: Walk `seal_walk` (the Seal
+ * set's `seal_walk_alert`), Jog `seal_jog` (`seal_jog_alert`), the Crouch idle `seal_crouch` alone (three idles) and
+ * `dive_to_prone` `guard_dive2prone` (`seal_dive2prone`); it has no signal rows, and the port draws signals for nobody.
+ * A human's body plays the default mode throughout (L1024-133A-PC2; named `GUARD_SET_DEFAULT_MODE_READING`, below).
+ * Captured on the original (L1024-PC2, a PINE memory
+ * trace of 7 games on MP2, not harness-scored): a human Terrorist plays exactly these rows -- and, the walk's and the
+ * jog's `motion.rdr` bands being their own (`seal_walk` 0-26, `seal_jog` 19-50 against 0-40 and 20-61.5), jogs at a
+ * stick of 0.376 where a SEAL walks.
+ */
+export const GUARD_SETS: Readonly<Record<SetName, readonly string[]>> = { ...SEAL_SETS, forward: ['seal_walk', 'seal_jog', SEAL_ANIMS.run] };
+/**
+ * GUARD_SET_DEFAULT_MODE_READING (research 460 s5): the assumption above -- "a human's body plays the default mode
+ * throughout" -- named. The original plays each action out of the body's set by its mode (`FUN_005e3c20`,
+ * D:L495814-495837), the caller retrying mode 0 when a mode has no row (`FUN_0057d710`, D:L440411-440423); the port takes
+ * a human Terrorist's body to stay in mode 0 (the default) always, on the L1024-PC2 PINE trace of 7 games on MP2 (not
+ * harness-scored). What gates the switch to another mode (an alert state) is not read. Settled by a capture of a
+ * Terrorist in an alert state on the original, or by tracing the mode switch's gating condition.
+ */
+export const GUARD_SET_DEFAULT_MODE_READING = 'a human Terrorist\'s body plays the Guard set\'s default mode (mode 0) throughout' as const;
+/** GUARD-ANIM-SET: the Guard set's `Crouch` default mode, `seal_crouch` alone. */
+export const GUARD_CROUCH_IDLES: readonly { clip: string; chance: number }[] = [{ clip: 'seal_crouch', chance: 1 }];
+/** GUARD-ANIM-SET: a multiplayer Terrorist's (`Guard anim set`): the Seal set's rows but Walk, Jog, the Crouch idle and the dive. */
+export const GUARD_ANIM_SET: AnimSet = {
+  ...SEAL_ANIM_SET, name: 'Guard anim set', crouch: GUARD_CROUCH_IDLES, sets: GUARD_SETS, dive: 'guard_dive2prone',
+};
+
+/**
+ * GUARD-ANIM-SET: the set a player's body binds on its side -- its character type's `anim_set`, the same on every
+ * multiplayer type of a side (`character.rdr`: `mp_terror` the Guard set, `mp_seal` the Seal set). The page's own body,
+ * the bodies it draws off the wire, and the room's movers and hit posers each take it from the seat's side.
+ */
+export function animSetOf(team: Team): AnimSet {
+  return team === 'terrorist' ? GUARD_ANIM_SET : SEAL_ANIM_SET;
+}
+
+/** Every clip the plays above can ask for (the Seal set's, GUARD-ANIM-SET's Guard set's and, HX-2, the No_weapon set's). */
 export const MOTION_CLIPS: readonly string[] = [...new Set<string>([
   ...Object.values(SEAL_ANIMS), ...CROUCH_IDLES.map((c) => c.clip), ...Object.values(PISTOL_ANIMS), ...Object.values(CIV_ANIMS),
   ...Object.values(LAUNCHER_ANIMS),                                // LATER 504
+  ...GUARD_SETS.forward, ...GUARD_CROUCH_IDLES.map((c) => c.clip), // GUARD-ANIM-SET (LATER 1024)
 ])];
 
 /** A motion's constants as the game holds them once loaded (the header's table). */

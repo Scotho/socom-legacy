@@ -215,6 +215,13 @@ export class HostagePathPlanner {
     const index = aiCellIndex(sub, loc.x, loc.z);
     return index < 0 ? null : sub.cells[index] ?? null;
   }
+  /**
+   * LATER 957 (the 957 review's F1): whether an overlay's object mask covers `loc` (`HostageObstacles.dynamicFootprint`,
+   * CAiOverlay::Contains r4 0x515890) -- what makes a bit-0x20 cell unusable; the actor stamp alone does not.
+   */
+  dynamicFootprint(loc: AiLoc): boolean {
+    return this.runtime.dynamicFootprint(loc);
+  }
   traversable(loc: AiLoc): boolean {
     const w = this.word(loc);
     return w !== null && ![0, 8, 9, 10].includes(w & 31);

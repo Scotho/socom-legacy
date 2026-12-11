@@ -281,21 +281,14 @@ describe.skipIf(!M51)(`M51 guardwall g19733 -- a capture-scored spec of the orig
     }
   });
 
-  /**
-   * The closest approach walking in 4 s at the capture's stick (`CLIMB_ANGLE_STICK`; its `RESULTS.md` column "closest to
-   * the plane while walking", two trials a case, both signs pooled): 5.34-5.40 square, 6.40-6.63 at 30 degrees, 5.98-6.22
-   * at 60 -- the segment body's reach, not the weapon line's; a band is the trials' range widened by 0.1 each way.
-   */
-  const closest = (off: number, back = 0): number => {
-    const { w, dist } = from(G19733.square + off, back);
-    let c = Infinity;
-    for (let i = 0; i < 240; i++) { w.tick(input(CLIMB_ANGLE_STICK)); c = Math.min(c, dist()); }
-    return c;
-  };
+  // The capture's closest approaches walking in 4 s at its stick (`RESULTS.md` column "closest to the plane while walking",
+  // two trials a case): 5.34-5.40 square, 6.40-6.63 at 30 degrees, 5.98-6.22 at 60 -- the segment body's reach; the
+  // square case is now scored frame by frame below, the 30 / 60 cases by the sweep (the `closest` helper and the square
+  // GAP's `CAPTURE` range retired with the GAP, LATER 681: the Fable review's F6).
 
   /**
    * HISTORY (superseded for +-30 and +-60 by the re-derivation below, LATER 1194B, 2026-11-21; kept as the record of the
-   * rulings it carried; the square case below still uses `closest`):
+   * rulings it carried):
    * The sweep of starts (the main controller's ruling (a) on LATER 1164, logged for the owner; RED-CLASSING V14-V15). The
    * port resolves walls every 60 Hz tick, so a walk into a face stops anywhere in one tick's move past the segment's
    * reach: the stand-off is a sawtooth over where the walk starts, one 60 Hz move wide (H404; LATER 681; LATER 784 holds
@@ -313,7 +306,8 @@ describe.skipIf(!M51)(`M51 guardwall g19733 -- a capture-scored spec of the orig
    * - -60: 7 of 13 inside 5.98-6.22, swept 6.0957-6.3417 (head 6 of 13, 6.1010-6.3542): within one, overlapping.
    * - +60: 6 of 13 inside, swept 6.1058-6.3515 (head 8 of 13, 6.0864-6.3362).
    * - square: 0 of 13 inside 5.34-5.40, swept 5.4136-5.9053 (head 0 of 13, 5.4074-5.9303). The swept range does not
-   *   reach the capture's in either setting: LATER 681's gap, held by the it.fails case below.
+   *   reach the capture's in either setting: LATER 681's gap, then held by an it.fails case (retired 2026-11-28 with the
+   *   GAP: the square cases below).
    * The counts agreeing at 60 is WINDOW LUCK, not a measure (the controller's ruling (a) for +-30, logged for the owner):
    * the lead is a PURE PHASE SHIFT of the sawtooth -- at +30, head[s] = trunk[s + 0.30] to 0.001 over 91 overlapping
    * starts (0.01 u apart), the tooth about 0.46 u -- so a window of a non-integer number of teeth moves a partial tooth
@@ -327,9 +321,6 @@ describe.skipIf(!M51)(`M51 guardwall g19733 -- a capture-scored spec of the orig
    * held to +30's (the mirror start; the head's single starts agreed to 0.015, 6.680 / 6.665) -- an assumption the base box
    * leg's labels check, said here, not hidden.
    */
-  /** The climb-angle capture's square range (r0004, `climb-angle/RESULTS.md`, two trials), for the GAP case below. */
-  const CAPTURE: Record<number, readonly [number, number]> = { 0: [5.34, 5.40] };
-
   /**
    * LATER 1194B: (iii) RE-DERIVED from the original swept over the start (the controller's ruling (2a), 2026-11-21; the
    * count rule above, calibrated on the trunk's 60 Hz tooth, retired with it). [proven: a memory trace of the original
@@ -505,27 +496,93 @@ describe.skipIf(!M51)(`M51 guardwall g19733 -- a capture-scored spec of the orig
     expect(r.downAt).toBeLessThanOrEqual(69);
   });
 
-  // LATER 681: walked in square the port's segment body stops a whole step short of the crossing, 5.66 from the plane at
-  // stick 0.5 (5.79 at full stick) -- the original closes to 5.34-5.40 (ca-0-t1, ca-0-t2). The weapon line plays no
-  // part (the same with `weaponLineCast` off); held, not re-pinned.
-  // LATER 1164 (RAMP_LEAD; strafeRamp.test.ts; ruling (a)): at the one start the lead landed the walk on the sawtooth's
-  // low tooth, 5.4074, and the single-start body passed. That was a phase draw, not a fix: the per-tick wall cycle
-  // (LATER 681, the 30 Hz wall build LATER 784) is unchanged. The body is now the sweep's rule against the capture's
-  // 5.34-5.40, scored by the fraction of a fine sweep inside it (below), and it fails as the gap is.
-  // LATER 1194B (the fresh review's finding 6, 2026-11-21): walked now at the capture's stick (`CLIMB_ANGLE_STICK`); its
-  // swept range at this head reaches the capture's (5.345 at the nearest). But with the walls met once a frame the square
-  // tooth is a frame's move (about 0.85 u), so "half of 61 starts inside a 0.06 band" can no longer be met by any port:
-  // this criterion was the 60 Hz tooth's. The original's two trials agree because they share a start, not because the
-  // tooth is narrow. Owed, LATER 681: a square sweep of the original over the start (as shadow2's FINE at +-30/+-60),
-  // and the case re-derived from it. Kept as it is meanwhile, not re-pinned.
-  it.fails('GAP (LATER 681): (iii) the closest approach walking in square: at least half of a fine sweep inside the capture 5.34-5.40', () => {
-    // Scored by the FRACTION of a fine sweep inside the capture's range, not by overlap (the pair review, finding 1: the
-    // 13-start grid missed a narrow tooth; at 0.51 back the head reaches 5.3986, inside, so overlap would hang on a
-    // 0.01 u phase). The original's two trials both close inside; the port reproduces it when at least half of 61
-    // starts, 0.01 u apart over one cycle and more, land inside. Today 1 of 61 does: the gap, LATER 681 / 784.
-    const got = Array.from({ length: 61 }, (_, k) => closest(0, k * 0.01));
-    const [lo, hi] = CAPTURE[0]!;
-    expect(got.filter((c) => c >= lo && c <= hi).length).toBeGreaterThanOrEqual(31);
+  // LATER 681 (HISTORY): the square walk-in was held as a GAP -- "at least half of a fine sweep inside the capture's
+  // 5.34-5.40" (it.fails), from slot 18's nominal start, on the exact plane, frames numbered from the placing. RETIRED
+  // 2026-11-28 (the main controller's ruling, after atlas-parity's walls read w-walls681/reading.md, sha256
+  // 1d3c377df6435782281cfae6ff1c3eff2419a1425cc773d06cd74ea0a14e3b44; reading, pending review): the gap was the
+  // INSTRUMENT. The original's rule is the port's once-a-frame one (`GROUND_WALLS_PER_TICK_READING` 'per-frame', LATER
+  // 1194): each record ends at start + 1.1 x 1.4 r along the move + the frame's move, any hit takes the move's whole
+  // into-face part, a depth over 1 puts the body out by depth - 1 (FUN_005483d0) -- and it gives 1-6 of 61, so no rule
+  // could meet 31 of 61. Its four parts: slot 18's nominal start (14.894 on the capture's plane) against each trial's own
+  // (14.981 / 14.929); the capture's rounded plane against the disc's (measured on M51.ZDB: the rounded plane lies 0.0525 u
+  // in front of g19733's exact south face at the walk-in z 3175.3, normal (0.983007, -0.183566), d 3163.6519); frames
+  // from the placing; the criterion. The 5.66 / 5.79 of LATER 681's row predate 1194 and the 0.4 stick. Its sweep's
+  // nearest, 5.345 (LATER 1194B's review, finding 6), is the port's own, 0.044 under the rule's floor 5.389: untraced.
+
+  /**
+   * The climb-angle capture's square trials, ca-0-t1 / ca-0-t2 (r0004, ac, 2026-11-04; the raw CSVs
+   * `eph-hunt-2026-11-01/segment-body/climb-angle/ca-0-t1.csv` / `ca-0-t2.csv`, columns t, x, y, z, ..., a+0x54 / a+0x5c the
+   * facing quaternion's y / w): each trial's first row (the body placed, still), and EVERY frame end on the capture's own
+   * plane (`captureDist`) from the first moving row (frame 1) to frame 13 (the Fable review's F1 and the Codex second
+   * read cx-681: the earlier six a trial left frames out unsaid), but a row that is no frame end of its own: t1's frame
+   * 9 is TORN (frame 8's x with frame 9's z: 8.850 after 8.883), t2's frames 2 and 10 REPEAT the row before (14.572,
+   * 7.967 again) -- read off the CSVs, 2026-11-29, the re-check's N1. (Was: "t1's 10, t2's 2, 3 and 11": t2's 2 was
+   * right; t1's 10, t2's 3 and 11 are true frame ends, the rows after the torn or repeated ones -- the Codex re-read
+   * cx-681-fix.) Both trials take a full last step on frame 12 and are held from frame
+   * 13 (t1 5.412 -> 5.402, t2 5.364 -> 5.342 by frame 120: a tangent creep). The band is this file's 0.1 rule (looser than
+   * the retired GAP's 0.06; the port's worst frame here is 0.017 off).
+   * THESE TRIALS HOLD THE CAPTURE'S FRAMES BUT DO NOT TELL THE TWO WALL RULES APART: with `GROUND_WALLS_PER_TICK_READING`
+   * 'per-tick' the worst frame is the same (t1 frame 11 0.018, t2 frame 12 0.017; the hub, 2026-11-29). The square claim
+   * for the once-a-frame rule rests on atlas-parity's walls read (w-walls681) and on LATER 1194's +-30 / +-60 sweeps of
+   * the original (above), with the square sweep below scored against the rule's own tooth. An instrument variant bites:
+   * the frame ends sampled one tick off ((i - moved) % 2 === 0) miss by 0.451 / 0.450 (the re-check's N3).
+   */
+  const CA0 = {
+    t1: { x: 3826.645, z: 3175.601, qy: 0.7763, qw: 0.6304, ends: { 1: 14.624, 2: 13.909, 3: 13.076, 4: 12.245, 5: 11.415, 6: 10.583, 7: 9.751, 8: 8.883, 10: 7.146, 11: 6.278, 12: 5.412, 13: 5.412 } as Record<number, number> },
+    t2: { x: 3826.562, z: 3175.443, qy: 0.7809, qw: 0.6247, ends: { 1: 14.572, 3: 13.025, 4: 12.193, 5: 11.361, 6: 10.530, 7: 9.700, 8: 8.835, 9: 7.967, 11: 6.232, 12: 5.364, 13: 5.364 } as Record<number, number> },
+  } as const;
+  /** A walk-in from a trial's own first row (its feet and the yaw of its facing quaternion, 2 atan2(y, w)), frames from 2. */
+  const walkInTrial = (trial: { x: number; z: number; qy: number; qw: number }, each: (w: Walker, i: number) => void): Walker => {
+    const { grid, polys } = guardwall();
+    const w = new Walker(grid), t = new Traversal(grid, polys);
+    w.driver = t;
+    expect(w.place(trial.x, G19733.start[1] + 8, trial.z)).toBe(true);
+    w.state.yaw = (2 * Math.atan2(trial.qy, trial.qw) * 180) / Math.PI;
+    let seq = 2;
+    const tick = w.tick.bind(w);
+    w.tick = (inp, dt) => { w.commandSeq = seq++; tick(inp, dt); };
+    for (let i = 0; i < 240; i++) { w.tick(input(CLIMB_ANGLE_STICK)); each(w, i); }
+    return w;
+  };
+
+  it("(iii) square, each trial from its own first row, frame by frame: its frame ends within 0.1 of the capture's, the last step to 5.412 / 5.364 and held from frame 13 (ca-0-t1, ca-0-t2)", () => {
+    for (const [name, trial] of Object.entries(CA0)) {
+      const ends: number[] = [];
+      let moved = -1;
+      walkInTrial(trial, (w, i) => {
+        if (moved < 0 && (Math.abs(w.state.x - trial.x) > 1e-3 || Math.abs(w.state.z - trial.z) > 1e-3)) moved = i;
+        if (moved >= 0 && (i - moved) % 2 === 1) ends.push(captureDist(w));
+      });
+      expect(moved, `${name}: the walk starts on the first tick (the capture's first moving row is frame 1)`).toBe(0);
+      const wrong = Object.entries(trial.ends).flatMap(([f, o]) => {
+        const got = ends[Number(f) - 1]!;
+        return Math.abs(got - o) <= 0.1 ? [] : [`frame ${f}: ${got.toFixed(3)} against ${o}`];
+      });
+      expect(wrong, `${name}: the frame ends off the capture's`).toEqual([]);
+      const hold = ends.slice(12, 40);
+      expect(Math.max(...hold) - Math.min(...hold), `${name}: held from frame 13`).toBeLessThan(0.03);
+    }
+  });
+
+  // The square sweep is scored against the RULE's tooth (the original's once-a-frame walls computed on the exact plane,
+  // w-walls681), not against a capture: the original's square sweep, owed in the retired GAP's comment, was not run (the
+  // Fable review's F2). The two trials above are the capture's square evidence, but they pass under either wall rule;
+  // this sweep is what fails per-tick (the farthest 5.807 against 6.255), so the rule's square case rests on it, on the
+  // read and on LATER 1194's +-30 / +-60 sweeps (the re-check's N2).
+  it('(iii) square, swept over the start (b 0 to 0.9 back): the stand-off spans the rule\'s tooth [5.389, 6.255) on the exact plane, within 0.1 at each end', () => {
+    const got: number[] = [];
+    for (let k = 0; k <= 30; k++) {
+      const { w, dist } = from(G19733.square, k * 0.03);
+      let seq = 2;
+      const tick = w.tick.bind(w);
+      w.tick = (inp, dt) => { w.commandSeq = seq++; tick(inp, dt); };
+      let c = Infinity;
+      for (let i = 0; i < 240; i++) { w.tick(input(CLIMB_ANGLE_STICK)); c = Math.min(c, dist()); }
+      got.push(c);
+    }
+    const lo = Math.min(...got), hi = Math.max(...got);
+    expect(Math.abs(lo - 5.389), `the nearest ${lo.toFixed(3)}`).toBeLessThanOrEqual(0.1);
+    expect(Math.abs(hi - 6.255), `the farthest ${hi.toFixed(3)}`).toBeLessThanOrEqual(0.1);
   });
 });
 

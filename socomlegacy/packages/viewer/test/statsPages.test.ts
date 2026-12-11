@@ -6,6 +6,9 @@
  * shell of `projectSite/components.ts`: the ds emblem, the project nav with Leaderboard, Play, the skip link, the main
  * landmark, the footer), their own documents importing no launcher module, DOM built by `textContent`, one identity
  * block, every state designed. Product track (OT.R53): a browser adaptation, nothing of the game. Names and data invented.
+ * LATER 1798 stage 2c (the owner, 2026-11-29: "make sure the subpages match the theme, and we lean towards less wordyness
+ * and a clean visual display"): the match and player pages left the shell for the board's console look -- one stylesheet
+ * for the three (`src/site/statsPage.css`, the `.sp` root: the launcher's tokens, the sky, the header, the sheets).
  */
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -17,6 +20,8 @@ import { leaderboardPage, type LeaderboardFetch } from '../src/leaderboard/leade
 import { playerIdent } from '../src/site/playerLink';
 
 const here = dirname(fileURLToPath(import.meta.url));
+/** LATER 1798 stage 2b: the leaderboard's page modules, each held to the same imports and the same no-markup rule. */
+const LEADERBOARD_MODULES = ['leaderboardPage', 'model', 'dom', 'rail', 'podium', 'list', 'detail', 'prompt', 'states', 'input', 'statsNav'];
 const viewer = resolve(here, '..');
 const read = (p: string): string => readFileSync(resolve(viewer, p), 'utf8');
 const STARTED = Date.UTC(2026, 10, 9, 1, 41);
@@ -67,12 +72,12 @@ const lbFetch: LeaderboardFetch = async (url) => {
 async function matchShell(): Promise<HTMLElement> {
   mountMatchPage(document, window, '41-3-5', { fetch: async () => ok(MATCH), setTimer: () => {}, now: () => STARTED });
   await vi.waitFor(() => expect(document.querySelector('[data-state="ready"]')).not.toBeNull());
-  return document.querySelector<HTMLElement>('.project-shell')!;
+  return document.querySelector<HTMLElement>('.sp')!;
 }
 async function playerShell(career: unknown = CAREER, name = 'Ghostline'): Promise<HTMLElement> {
   mountPlayerPage(document, window, name, { fetch: playerFetch(career), now: () => STARTED });
   await vi.waitFor(() => expect(document.querySelector('[data-state="ready"]')).not.toBeNull());
-  return document.querySelector<HTMLElement>('.project-shell')!;
+  return document.querySelector<HTMLElement>('.sp')!;
 }
 async function boardShell(): Promise<HTMLElement> {
   const root = leaderboardPage({ fetchJson: lbFetch, base: '/' });
@@ -81,53 +86,41 @@ async function boardShell(): Promise<HTMLElement> {
   return root;
 }
 
-describe('LCM-16: one chrome -- every page in the project site\'s shell', () => {
-  const pages: [string, () => Promise<HTMLElement>, 'page' | 'location'][] = [['match', matchShell, 'location'], ['player', () => playerShell(), 'location'], ['leaderboard', boardShell, 'page']];
-  it.each(pages)('%s: the skip link, the header with the emblem, the project nav with Leaderboard lit, Play, main, footer', async (_name, make, current) => {
-    const shell = await make();
-    expect(shell.classList.contains('project-shell')).toBe(true);
-    expect(shell.querySelector('a.s2u-skip')?.getAttribute('href')).toBe('#project-main');
-    expect(shell.querySelector('.project-header svg.project-brand-mark')).not.toBeNull();
-    const nav = shell.querySelector('nav.project-nav.s2u-navlinks')!;
-    const links = [...nav.querySelectorAll<HTMLAnchorElement>('a.s2u-navlinks__link')];
-    expect(links.map((a) => a.textContent)).toContain('Leaderboard');
-    const lb = links.find((a) => a.textContent === 'Leaderboard')!;
-    expect(lb.getAttribute('href')).toBe('/leaderboard');
-    expect(lb.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
-    expect(lb.getAttribute('aria-current')).toBe(current);
-    expect(nav.querySelectorAll('[aria-current]')).toHaveLength(1);
-    expect(shell.querySelector('.project-header a.project-launcher')?.textContent).toBe('Play');
-    const main = shell.querySelector('main#project-main')!;
-    expect(main).not.toBeNull();
-    expect(shell.querySelectorAll('h1')).toHaveLength(1);
-    expect(main.querySelector('h1')).not.toBeNull();
-    expect(shell.querySelector('footer.project-footer')?.textContent).toContain('Independent fan project');
-    // the breadcrumb: a nav of a list, the last item the page
-    const crumbs = main.querySelector('nav.project-crumbs[aria-label="Breadcrumb"] ol')!;
-    expect(crumbs).not.toBeNull();
-    const items = [...crumbs.querySelectorAll('li')];
-    expect(items[0]!.querySelector('a')?.getAttribute('href')).toBe('/');
-    expect(items[items.length - 1]!.querySelector('[aria-current="page"]')).not.toBeNull();
-    // no private header, no private footer
-    expect(shell.querySelector('.lb-hdr, .mp-hdr, .pp-hdr, .lb-footer, .mp-foot, .pp-foot')).toBeNull();
+describe('LATER 1798 2c: one look -- the board, the match page and the player page in the console look', () => {
+  const pages: [string, () => Promise<HTMLElement>][] = [['match', matchShell], ['player', () => playerShell()], ['leaderboard', boardShell]];
+  it.each(pages)('%s: the .sp root, the sky, the skip link to main, one h1 on its gold trim, the way back to Play', async (_name, make) => {
+    const root = await make();
+    expect(root.classList.contains('sp')).toBe(true);
+    expect(root.classList.contains('project-shell')).toBe(false);
+    expect(root.querySelector('.sp-sky')?.getAttribute('aria-hidden')).toBe('true');
+    const skip = root.querySelector<HTMLAnchorElement>('a.s2u-skip')!;
+    expect(root.querySelector(`main${skip.getAttribute('href')}`)).not.toBeNull();
+    expect(root.querySelectorAll('h1')).toHaveLength(1);
+    expect(root.querySelector('.sp-trim')?.getAttribute('aria-hidden')).toBe('true');
+    const play = root.querySelector<HTMLAnchorElement>('a.sp-home')!;
+    expect(play.getAttribute('href')).toBe('/');
+    expect(text(play)).toBe('Play');
+    expect(play.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    // no project shell: no site header, nav or footer
+    expect(root.querySelector('.project-header, .project-nav, .project-footer, .lb-hdr, .mp-hdr, .pp-hdr')).toBeNull();
   });
 
-  it('the match page\'s last crumb is the map\'s name, never the id; the player page\'s the player\'s name', async () => {
+  it('the subpages\' way back: a breadcrumb nav -- Play, Leaderboard, the page (the map\'s name, never the id; the player\'s)', async () => {
     const m = await matchShell();
-    expect(text(m.querySelector('.project-crumbs li:last-child'))).toBe('Frostfire');
+    const crumbs = m.querySelector('nav.sp-crumbs[aria-label="Breadcrumb"] ol')!;
+    expect([...crumbs.querySelectorAll('li')].map((li) => text(li))).toEqual(['Play', 'Leaderboard', 'Frostfire']);
+    expect(crumbs.querySelector('a[href="/leaderboard"]')).not.toBeNull();
+    expect(crumbs.querySelector('li:last-child [aria-current="page"]')).not.toBeNull();
     document.body.replaceChildren();
     const p = await playerShell();
-    expect(text(p.querySelector('.project-crumbs li:last-child'))).toBe('Ghostline');
+    expect(text(p.querySelector('.sp-crumbs li:last-child'))).toBe('Ghostline');
   });
 
-  it('every control is a ds action, a filter button, the skip link, a nav link or a tap-sized link (44 px)', async () => {
-    for (const make of [matchShell, () => playerShell(), boardShell]) {
+  it('every control is the look\'s own: a button, a tab, a chip, the way back, the skip link, a name or a match row', async () => {
+    for (const make of [matchShell, () => playerShell()]) {
       const shell = await make();
       for (const el of shell.querySelectorAll<HTMLElement>('a[href], button, select, input')) {
-        // a name link (`project-ident-name`, `project-name`) reaches 44 px by its hit box (site.css), not by its line
-        const okay = el.classList.contains('s2u-action') || el.classList.contains('s2u-skip') || el.classList.contains('project-tap') || el.classList.contains('s2u-navlinks__link')
-          || el.classList.contains('project-ident-name') || el.classList.contains('project-name') || el.classList.contains('project-match-row')
-          || el.closest('.s2u-field') !== null;
+        const okay = ['sp-btn', 'sp-tab', 'sp-chipbtn', 'sp-home', 's2u-skip', 'project-ident-name', 'project-name', 'sp-mrow'].some((c) => el.classList.contains(c));
         expect(okay, `<${el.tagName.toLowerCase()} class="${el.className}">${el.textContent}`).toBe(true);
       }
       document.body.replaceChildren();
@@ -149,19 +142,23 @@ describe('LCM-16: own documents, no launcher module', () => {
     }
   });
 
-  it('the three entries import their page module, the site css and nothing else', () => {
+  it('the three entries import their page module and the stats pages\' stylesheet, and nothing else', () => {
     const imports = (src: string): string[] => [...src.matchAll(/^\s*import\s+(?:[^'"]*from\s+)?['"]([^'"]+)['"]/gm)].map((m) => m[1]!);
-    expect(imports(read('src/match/main.ts')).sort()).toEqual(['../matchPage', '../projectSite/site.css'].sort());
-    expect(imports(read('src/player/main.ts')).sort()).toEqual(['../playerPage', '../projectSite/site.css'].sort());
-    expect(imports(read('src/leaderboard/main.ts')).sort()).toEqual(['../projectSite/site.css', './leaderboard.css', './leaderboardPage'].sort());
+    // LATER 1798 stage 2c: the subpages take the board's look (statsPage.css), not the project site's stylesheet
+    expect(imports(read('src/match/main.ts')).sort()).toEqual(['../matchPage', '../site/statsPage.css'].sort());
+    expect(imports(read('src/player/main.ts')).sort()).toEqual(['../playerPage', '../site/statsPage.css'].sort());
+    expect(imports(read('src/leaderboard/main.ts')).sort()).toEqual(['../site/statsPage.css', './leaderboard.css', './leaderboardPage'].sort());
   });
 
   it('the page modules import only the shell and the name helper: no console, net, renderer, @s2u/ui index or match module', () => {
     const imports = (src: string): string[] => [...src.matchAll(/^\s*import\s+(?:type\s+)?(?:[^'"]*from\s+)?['"]([^'"]+)['"]/gm)].map((m) => m[1]!);
     // WM-DATA-EV: the EVENTS tab's logic, a leaf -- held to importing nothing but the page's own types below, so the
     // page still reaches no game module through it
-    const allowed = new Set(['./site/playerLink', './projectSite/components', '../site/playerLink', '../projectSite/components', './matchPage', './matchEvents']);
-    for (const file of ['src/matchPage.ts', 'src/playerPage.ts', 'src/leaderboard/leaderboardPage.ts']) {
+    // LATER 1798 2c: + the stats pages' formatters, glyphs, the board's DOM helpers and its key and pad grammar
+    const allowed = new Set(['./site/playerLink', './projectSite/components', '../site/playerLink', '../projectSite/components', './matchPage', './matchEvents', '../site/statFormat', './api', '../site/glyphs', './focus',
+      './site/statFormat', './site/glyphs', './leaderboard/dom', './leaderboard/statsNav',
+      ...LEADERBOARD_MODULES.map((m) => `./${m}`)]);
+    for (const file of ['src/matchPage.ts', 'src/playerPage.ts', ...LEADERBOARD_MODULES.map((m) => `src/leaderboard/${m}.ts`)]) {
       for (const spec of imports(read(file))) expect(allowed.has(spec), `${file} imports ${spec}`).toBe(true);
     }
     expect(imports(read('src/matchEvents.ts'))).toEqual(['./matchPage']);
@@ -175,7 +172,7 @@ describe('LCM-16: own documents, no launcher module', () => {
   });
 
   it('no page module draws markup from strings or carries its own stylesheet', () => {
-    for (const file of ['src/matchPage.ts', 'src/playerPage.ts', 'src/leaderboard/leaderboardPage.ts']) {
+    for (const file of ['src/matchPage.ts', 'src/playerPage.ts', ...LEADERBOARD_MODULES.map((m) => `src/leaderboard/${m}.ts`)]) {
       const src = read(file);
       expect(src, file).not.toMatch(/\.innerHTML\s*=|insertAdjacentHTML|createElement\('style'\)/);
       expect(src, file).not.toMatch(/#[0-9a-f]{6}\b/i);
@@ -233,10 +230,9 @@ describe('LCM-16: the identity block', () => {
     expect(playerIdent(document, { name: 'Cinder', medal: 0 }, 'sm').querySelector('.project-ident-medal')).not.toBeNull();
   });
 
-  it('LCM-20: site.css lays a medal-less identity in one column, the tag and the name on the card\'s left edge', () => {
-    const css = read('src/projectSite/site.css');
-    expect(css).toMatch(/\.project-ident--no-medal \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
-    expect(css).toMatch(/\.project-ident--no-medal :is\(\.project-ident-tag, \.project-ident-name\) \{[^}]*grid-column: 1/);
+  it('LCM-20: the stats stylesheet lays a medal-less identity in one column, the tag and the name on the card\'s left edge', () => {
+    const css = read('src/site/statsPage.css');
+    expect(css).toMatch(/\.sp \.project-ident--no-medal \{[^}]*padding-left: 0/);
   });
 
   it.each([
@@ -250,24 +246,21 @@ describe('LCM-16: the identity block', () => {
     expect(text(id.querySelector('.project-ident-tag'))).toBe('[<b>&]');
   });
 
-  it('site.css cuts a long name inside its row (one line, an ellipsis) and draws the medal pixelated at 16, 32 and 48 px', () => {
-    const css = read('src/projectSite/site.css');
-    expect(css).toMatch(/\.project-ident-name \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap/);
-    expect(css).toMatch(/\.project-ident-medal \{[^}]*image-rendering: pixelated|\.project-ident-medal img \{[^}]*image-rendering: pixelated/);
-    expect(css).toMatch(/\.project-ident--sm \.project-ident-medal \{[^}]*width: var\(--s2u-icon-16\)/);
-    expect(css).toMatch(/\.project-ident--md \.project-ident-medal \{[^}]*width: var\(--s2u-space-8\)/);
-    expect(css).toMatch(/\.project-ident--lg \.project-ident-medal \{[^}]*width: var\(--s2u-space-12\)/);
+  it('the stats stylesheet cuts a long name inside its row (one line, an ellipsis) and draws the medal pixelated', () => {
+    const css = read('src/site/statsPage.css');
+    expect(css).toMatch(/\.sp \.project-ident-name \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap/);
+    expect(css).toMatch(/\.sp \.project-ident-medal img \{[^}]*image-rendering: pixelated/);
   });
 });
 
 describe('LCM-16: images that fail', () => {
   it('the match head\'s map still that fails vanishes (the head draws on ink)', async () => {
     const shell = await matchShell();
-    const still = shell.querySelector<HTMLImageElement>('img.project-hero-still')!;
+    const still = shell.querySelector<HTMLImageElement>('img.sp-hero-still')!;
     expect(still.getAttribute('src')).toBe('/api/maps/MP2/still.png');
     expect(still.getAttribute('alt')).toBe('');
     still.dispatchEvent(new Event('error'));
-    expect(shell.querySelector('img.project-hero-still')).toBeNull();
+    expect(shell.querySelector('img.sp-hero-still')).toBeNull();
   });
 
   it('a leaderboard medal that fails vanishes, in a card and in a row', async () => {
@@ -291,24 +284,19 @@ describe('LCM-16: one title form, "<name> · SOCOM II Legacy"', () => {
 
 describe('LCM-16: the site css on ds tokens, the phone width and motion', () => {
   const css = read('src/projectSite/site.css');
-  it('the stats pages\' rules hold no literal colour and no --s2u- declaration (projectSiteLook\'s rule, kept)', () => {
+  it('the site\'s rules hold no literal colour and no --s2u- declaration (projectSiteLook\'s rule, kept)', () => {
     expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
     expect(css).not.toMatch(/--s2u-[a-z0-9-]+\s*:/);
   });
-  it('a stats table: 52 px rows, numbers right-aligned in tabular figures, the player column sticky', () => {
-    expect(css).toMatch(/--project-row-h: 52px/);
-    expect(css).toMatch(/\.project-stat-table td \{[^}]*text-align: right;[^}]*font-variant-numeric: tabular-nums/);
-    expect(css).toMatch(/\.project-stat-table \.project-stat-player \{[^}]*position: sticky;[^}]*left: 0/);
+  it('LATER 1798 2c: the stats pages\' rules left site.css with them (statsPage.css holds them)', () => {
+    expect(css).not.toMatch(/project-match-|project-player-|project-stat-table|project-ident|project-award|project-crumbs/);
   });
-  it('the leaderboard has no second focus ring; the stylesheets fold at the house\'s 900 and 640 px', () => {
+  it('the leaderboard has no second focus ring (the ds ring, its colour set); it folds at the console look\'s 1199 and 767 px', () => {
     const lb = read('src/leaderboard/leaderboard.css');
     expect(lb).not.toMatch(/outline:/);
-    expect(lb).toMatch(/@media \(max-width: 640px\)/);
-    expect(css).toMatch(/@media \(max-width: 1024px\)/);
-  });
-  it('a name link\'s hit box reaches the ds tap size by its padding (a clipped name cannot lend it to a pseudo-element), the row keeping its height', () => {
-    expect(css).toMatch(/a:is\(\.project-ident-name, \.project-name\) \{[^}]*padding-block: var\(--s2u-space-3\)/);
-    expect(css).toMatch(/a\.project-ident-name \{[^}]*margin-block: calc\(-1 \* var\(--s2u-space-3\)\)/);
+    expect(read('src/site/statsPage.css')).toMatch(/--s2u-focus: var\(--s2u-lx-accent-hi\)/);
+    expect(lb).toMatch(/@media \(max-width: 1199px\)/);
+    expect(lb).toMatch(/@media \(max-width: 767px\)/);
   });
   it('the phone nav wraps (seven links) and never scrolls sideways', () => {
     const phone = css.slice(css.indexOf('@media (max-width: 640px)'));
@@ -322,50 +310,84 @@ describe('LCM-16: the site css on ds tokens, the phone width and motion', () => 
     expect(base).toMatch(/\.project-nav \{[^}]*flex: 1 0 100%;[^}]*order: 3/);
     expect(base).toMatch(/\.project-launcher \{[^}]*margin-left: auto/);
   });
-  it('LCM-20: the side name keeps its own case ("SEALs") under every uppercase parent, and no rule uppercases it', () => {
-    expect(css).toMatch(/\.project-side-name \{[^}]*text-transform: none/);
-    const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  it('LCM-20 (now statsPage.css): the side name keeps its own case ("SEALs") under every uppercase parent, and no rule uppercases it', () => {
+    const sp = read('src/site/statsPage.css');
+    expect(sp).toMatch(/\.sp-side-name \{[^}]*text-transform: none/);
+    const clean = sp.replace(/\/\*[\s\S]*?\*\//g, '');
     for (const m of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-      if (m[1]!.includes('project-side-name')) expect(m[2], m[1]).not.toMatch(/text-transform: uppercase/);
+      if (m[1]!.includes('sp-side-name')) expect(m[2], m[1]).not.toMatch(/text-transform: uppercase/);
     }
   });
-  it('LCM-20: every stats-table header label sits on one line through the middle of the head row (no bottom-aligned plain header beside a sort button)', () => {
-    expect(css).toMatch(/\.project-stat-table thead th \{[^}]*vertical-align: middle/);
-    expect(css).not.toMatch(/thead th \{[^}]*vertical-align: bottom/);
-    const lb = read('src/leaderboard/leaderboard.css');
-    expect(lb).not.toMatch(/vertical-align: (bottom|top)/);
-    // the sort button centres its label (and an Assists' "since" line under it, LCM-LB) in its tap height; LCM-LB (the
-    // polish review's item 2): the mark rides the middle of the cell's right padding and takes no width of its own
-    expect(lb).toMatch(/\.lb-table \.lb-sort \{[^}]*flex-direction: column;[^}]*justify-content: center/);
-    expect(lb).toMatch(/\.lb-sort-mark \{[^}]*position: absolute;[^}]*top: 50%;[^}]*transform: translateY\(-50%\)/);
+  it('LCM-20: no header label sits at the bottom or top of its row (the scoreboard\'s and the board\'s)', () => {
+    expect(read('src/site/statsPage.css')).not.toMatch(/vertical-align: (bottom|top)/);
+    expect(read('src/leaderboard/leaderboard.css')).not.toMatch(/vertical-align: (bottom|top)/);
   });
-  it('LCM batch 1 (the shoot): at phone width a recent match keeps its result, K/D and score side by side on one row, as at 1440', () => {
-    const phone = css.slice(css.lastIndexOf('@media (max-width: 640px)'));
-    // the text, then the three figures: four columns, so the score never drops under the K/D
-    expect(phone).toMatch(/\.project-match-row \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto auto auto;/);
+  it('LCM batch 1 (the shoot, now statsPage.css): at phone width a recent match keeps its result, K/D and score side by side', () => {
+    const sp = read('src/site/statsPage.css');
+    const phone = sp.slice(sp.lastIndexOf('@media (max-width: 767px)'));
+    expect(phone).toMatch(/\.sp-mrow \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto auto auto;/);
     const clean = phone.replace(/\/\*[\s\S]*?\*\//g, '');
     for (const m of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-      if (/display: none/.test(m[2]!)) expect(m[1], 'a phone rule hides the score').not.toMatch(/project-match-row-score/);
+      if (/display: none/.test(m[2]!)) expect(m[1], 'a phone rule hides the score').not.toMatch(/sp-mrow-score/);
     }
-    expect(phone).toMatch(/\.project-match-row-thumb, \.project-match-row-chev \{ display: none; \}/);
+    expect(phone).toMatch(/\.sp-mrow-still, \.sp-mrow-chev \{ display: none; \}/);
   });
-  it('LCM-20: at phone width the award cards go two to a row, an odd last card across both', () => {
-    const phone = css.slice(css.lastIndexOf('@media (max-width: 640px)'));
-    expect(phone).toMatch(/\.project-awards \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
-    expect(phone).toMatch(/\.project-award:last-child:nth-child\(odd\) \{[^}]*grid-column: 1 \/ -1/);
+  it('LCM-20 (now statsPage.css): the award cards never leave an orphan -- all on one row when wide, three below 1100 px, two on a phone', () => {
+    const sp = read('src/site/statsPage.css');
+    expect(sp).toMatch(/\.sp-awards \{[^}]*grid-template-columns: repeat\(var\(--sp-awards-n, 5\), minmax\(0, 1fr\)\)/);
+    expect(sp.slice(sp.indexOf('@media (max-width: 1099px)'))).toMatch(/\.sp-awards \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
+    const phone = sp.slice(sp.lastIndexOf('@media (max-width: 767px)'));
+    expect(phone).toMatch(/\.sp-awards \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+    expect(phone).toMatch(/\.sp-award:last-child:nth-child\(odd\) \{[^}]*grid-column: 1 \/ -1/);
   });
-  it('LCM-20 (the controller, the shoot): the award cards never leave an orphan -- one row of them all when wide, three to a row below 1024 px; the hero panel apart from the first section', () => {
-    expect(css).toMatch(/\.project-awards \{[^}]*grid-template-columns: repeat\(var\(--project-awards-n, 5\), minmax\(0, 1fr\)\)/);
-    const mid = css.slice(css.indexOf('@media (max-width: 1024px)'));
-    expect(mid).toMatch(/\.project-awards \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
-    expect(css).toMatch(/\.project-hero--still \{[^}]*margin-bottom: var\(--s2u-space-8\)/);
-  });
-  it('the leaderboard: a board cell never narrower than its longest label; the position column wide enough for its number', () => {
+  // LATER 1798 stage 2b (the owner's chosen ORIGINAL B): the console look on the launcher's own tokens and fonts
+  describe('the leaderboard\'s console look', () => {
     const lb = read('src/leaderboard/leaderboard.css');
-    expect(lb).toMatch(/\.lb-boards \{[^}]*grid-template-columns: repeat\(auto-fit, minmax\(var\(--lb-board-min\), 1fr\)\)/);
-    expect(lb).toMatch(/--lb-board-min: calc\(2 \* var\(--s2u-space-12\) \+ 2 \* var\(--s2u-space-4\)\)/);
-    expect(lb).toMatch(/--lb-pos-w: calc\(var\(--s2u-space-12\) \+ var\(--s2u-space-6\)\)/);
-    expect(lb).toMatch(/\.lb-table \.lb-pos \{[^}]*box-sizing: border-box;[^}]*max-width: var\(--lb-pos-w\)/);
-    expect(lb).not.toMatch(/--lb-pos-w: var\(--s2u-space-8\)/);
+    const clean = lb.replace(/\/\*[\s\S]*?\*\//g, '');
+    // LATER 1798 stage 2c: the look's tokens, ground and header are the stats pages' one stylesheet, shared with the board
+    const sp = read('src/site/statsPage.css').replace(/\/\*[\s\S]*?\*\//g, '');
+    it('no literal colour: every colour a --s2u-lx- token or a derived token on .sp', () => {
+      for (const sheet of [clean, sp]) {
+        expect(sheet).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
+        expect(sheet).not.toMatch(/:\s*(black|white)\b/i);
+      }
+      for (const t of ['sky-top', 'sky-bottom', 'sheet', 'glow', 'trim', 'accent', 'accent-hi', 'on-accent', 'ink', 'good', 'bad', 'section', 'panel', 'panel-from', 'edge']) {
+        expect(clean + sp, t).toMatch(new RegExp(`var\\(--s2u-lx-${t}\\)`));
+      }
+      expect(sp).toMatch(/\.sp \{[^}]*--sp-row: color-mix\(/);
+    });
+    it('one token block: the board declares none of the shared tokens again', () => {
+      expect(clean).not.toMatch(/--sp-[a-z0-9-]+\s*:/);
+      expect(clean).not.toMatch(/--lb-(ink|edge|glow|sheet|streak|row|me|hl|gold|accent|good|bad|shade|r)-?[a-z0-9-]*\s*:/);
+      expect(clean).not.toMatch(/var\(--lb-(ink|edge|glow|sheet|streak|row|me|hl|gold|accent|good|bad|shade|r)-/);
+    });
+    it('the launcher\'s type: Saira Condensed italic 800 titles, Oswald labels, JetBrains Mono figures', () => {
+      expect(sp).toMatch(/\.sp-top h1 \{[^}]*font-family: var\(--s2u-font-display\);[^}]*font-style: italic;[^}]*font-weight: 800/);
+      expect(sp).toMatch(/\.sp \{[^}]*font-family: var\(--s2u-font-label\)/);
+      expect(sp).toMatch(/\.sp-num \{[^}]*font-family: var\(--s2u-font-mono\);[^}]*font-variant-numeric: tabular-nums/);
+      expect(clean).toMatch(/\.lb-cell \{[^}]*font-family: var\(--s2u-font-mono\);[^}]*font-variant-numeric: tabular-nums/);
+    });
+    it('the stage: rail, sheet and the sticky detail card from 1200 px; the sheet folds its columns by container query', () => {
+      expect(clean).toMatch(/\.lb-stage \{[^}]*grid-template-columns: 228px minmax\(0, 1fr\) 300px/);
+      expect(clean).toMatch(/\.lb-detail \{[^}]*position: sticky/);
+      expect(clean).toMatch(/@media \(max-width: 1199px\) \{[^@]*\.lb-detail \{ display: none; \}/);
+      expect(clean).toMatch(/\.lb-sheet \{[^}]*container: lb-sheet \/ inline-size/);
+      expect(clean).toMatch(/@container lb-sheet \(max-width: 700px\)/);
+      expect(clean).toMatch(/@container lb-sheet \(max-width: 540px\)/);
+    });
+    it('the focused row expands; the prompt bar is fixed at the foot and becomes touch buttons on a phone; reduced motion stills it', () => {
+      expect(clean).toMatch(/\.lb-row\.is-focus \.lb-more \{ grid-template-rows: 1fr; \}/);
+      expect(clean).toMatch(/\.lb-prompt \{[^}]*position: fixed;[^}]*bottom: 0/);
+      const phone = clean.slice(clean.indexOf('@media (max-width: 767px)'));
+      expect(phone).toMatch(/\.lb-pr \{[^}]*display: grid;[^}]*grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)/);
+    });
+    it('the identity block styled in the shared sheet (no page loads site.css): one line, the medal pixelated', () => {
+      expect(sp).toMatch(/\.sp \.project-ident-name \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap/);
+      expect(sp).toMatch(/\.sp \.project-ident-medal img \{[^}]*image-rendering: pixelated/);
+      expect(read('src/projectSite/site.css')).not.toMatch(/\.lb-meta/);
+    });
+    it('reduced motion stills the whole look', () => {
+      expect(sp).toMatch(/@media \(prefers-reduced-motion: reduce\) \{[^@]*\.sp \*[^@]*animation: none !important;[^@]*transition: none !important/);
+    });
   });
 });

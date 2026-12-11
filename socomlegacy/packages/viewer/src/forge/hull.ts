@@ -37,6 +37,8 @@ export const HULL_LEGEND: readonly { kind: HullKind; label: string; note: string
 export interface HullViewPoly {
   points: ArrayLike<number>; ditype: number; cameratype: number; appflags?: number;
   material?: number; inside?: number; reverbZone?: number; region?: number;
+  /** The slide kind (`@s2u/scene` `WorldPoly.slideKind`; absent the disc's 4). */
+  slideKind?: number;
 }
 
 /**
@@ -46,7 +48,7 @@ export interface HullViewPoly {
  * on (`readByCamera` in `./geometry/hullGeometry`): every other polygon is drawn grey and faint, as one whose value is
  * never read; a pass-through is never read by the shots either, so it is grey in Material too.
  */
-export type HullColourBy = 'type' | 'indoors' | 'reverb' | 'material' | 'camera';
+export type HullColourBy = 'type' | 'indoors' | 'reverb' | 'material' | 'camera' | 'slide';
 /**
  * The properties, in the Collision section's Property list and the legend's (the Forge's owner (crispy, OT.R112), 2026-11-20: "paint every property
  * type when we switch the mode"): choosing one colours the view by it and makes it what Paint, Sample and Apply set.
@@ -57,6 +59,9 @@ export const HULL_COLOUR_BY: readonly { by: HullColourBy; label: string; note: s
   { by: 'reverb', label: 'Reverb zone', note: 'Zone 0 or 1: which entry of the indoor or outdoor reverb list a floor plays' },
   { by: 'material', label: 'Material', note: 'What it is made of: footsteps, bullet marks and how far shots go through' },
   { by: 'camera', label: 'Camera', note: 'Whether the third-person camera stops at it or passes through' },
+  // The slide kind (the Forge's owner (OT.R112), 2026-12-01: "tweak whether they want a face to slide or not";
+  // research 201 s3, `FUN_0054f330`): what the steep-ground slide reads off the floor under the feet.
+  { by: 'slide', label: 'Slide', note: 'Whether players slide down it: Default past 50 degrees, Slippery on any slope, No slide never' },
 ];
 
 /** The grey of a polygon whose shown value nothing reads (drawn faint). */
@@ -79,7 +84,23 @@ export const HULL_PROPERTY_VALUES = {
     { value: false, key: 'cam-block', label: 'Blocks camera', colour: 0x9b5cff, note: 'the camera stops at it and pulls in in front of it' },
     { value: true, key: 'cam-through', label: 'Camera passes', colour: 0x35d07f, note: 'the camera passes through it (foliage, nets, thin rails)' },
   ],
+  /**
+   * The slide kinds the steep-ground slide tells apart (`FUN_0054f330` D:L417206-417245, research 201 s3): 4 the disc's
+   * (every polygon of every map), 0 and 1 the two the code branches on besides; 2, 3 and 5-7 slide as 4 does, so they are
+   * not offered. Reading: no capture of a kind 0 or 1 floor exists (the disc has none).
+   */
+  slide: [
+    { value: 4, key: 'slide-default', label: 'Default', colour: 0x5c7cff, note: 'slides only steeper than 50 degrees and 4 or more units tall: every face on the disc' },
+    { value: 0, key: 'slide-slip', label: 'Slippery', colour: 0xe85c5c, note: 'slides on any slope, walkable ones too (flat ground stays put)' },
+    { value: 1, key: 'slide-none', label: 'No slide', colour: 0x35d07f, note: 'never slides, however steep: stood on' },
+  ],
 } as const;
+
+/** A slide kind's entry in `HULL_PROPERTY_VALUES.slide`: 0 and 1 their own, any other the disc's Default (it slides as 4). */
+export function slideValueOf(kind: number | undefined): (typeof HULL_PROPERTY_VALUES.slide)[number] {
+  const k = (kind ?? 4) & 7;
+  return HULL_PROPERTY_VALUES.slide[k === 0 ? 1 : k === 1 ? 2 : 0];
+}
 
 /** One colour the view draws a polygon in, under a Colour by: its legend key, and whether it is drawn faint. */
 export interface HullKey { key: string; colour: number; faint: boolean }
@@ -110,6 +131,8 @@ export function hullKeyOf(p: Omit<HullViewPoly, 'points'>, by: HullColourBy = 't
     return { key: v.key, colour: v.colour, faint: false };
   }
   if (skipped || (p.ditype & 1) !== 1) return { key: 'unread', colour: HULL_UNREAD_COLOUR, faint: true };
+  // The slide reads the ground hit under the feet: a floor the walk stands on, as the camera's properties are.
+  if (by === 'slide') { const v = slideValueOf(p.slideKind); return { key: v.key, colour: v.colour, faint: false }; }
   const v = by === 'indoors' ? HULL_PROPERTY_VALUES.indoors[(p.inside ?? 0) & 1]! : HULL_PROPERTY_VALUES.reverb[(p.reverbZone ?? 0) & 1]!;
   return { key: v.key, colour: v.colour, faint: false };
 }
@@ -262,10 +285,11 @@ function legendRows(counts: ReadonlyMap<string, number>, o: HullLegendOptions): 
   const unread = {
     key: 'unread', colour: HULL_UNREAD_COLOUR, label: 'Not read',
     note: by === 'material' ? 'pass-through: the walk and the shots skip it'
-      : by === 'camera' ? 'a floor only: the camera never meets it' : 'not a floor the camera stands over: its value is never read',
+      : by === 'camera' ? 'a floor only: the camera never meets it'
+      : by === 'slide' ? 'not ground: never stood on, so never slid on' : 'not a floor the camera stands over: its value is never read',
   };
   if (by === 'type') return HULL_LEGEND.map((k) => ({ key: k.kind, colour: HULL_COLOURS[k.kind], label: k.label, note: k.note }));
-  if (by === 'indoors' || by === 'camera') return [...HULL_PROPERTY_VALUES[by].map((v) => ({ key: v.key, colour: v.colour, label: v.label, note: v.note })), unread];
+  if (by === 'indoors' || by === 'camera' || by === 'slide') return [...HULL_PROPERTY_VALUES[by].map((v) => ({ key: v.key, colour: v.colour, label: v.label, note: v.note })), unread];
   if (by === 'reverb') return [
     ...HULL_PROPERTY_VALUES.reverb.map((v) => ({
       key: v.key, colour: v.colour, label: v.label,
@@ -314,11 +338,10 @@ export function drawHullLegend(host: HTMLElement, counts: ReadonlyMap<string, nu
     count.className = 'fx-ai-legend__count';
     count.textContent = (counts.get(k.key) ?? 0).toLocaleString();
     row.append(swatch, label, count);
-    if (!k.note) return [row];
-    const hint = doc.createElement('div');
-    hint.className = `fx-ai-legend__hint${empty ? ' is-empty' : ''}`;
-    hint.textContent = k.note;
-    return [row, hint];
+    // Its name and count alone (the Forge's owner (OT.R112), 2026-12-03: "remove the descriptions: just keep the main title and count");
+    // its words in its tooltip.
+    if (k.note) row.title = `${k.label}: ${k.note}`;
+    return [row];
   });
   const foot = doc.createElement('div');
   foot.className = 'fx-ai-legend__foot';

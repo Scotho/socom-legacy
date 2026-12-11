@@ -9,7 +9,8 @@ import { DoorSet, DOOR_CLIPS, openDoorClip, type DoorSpec } from '../src/doors';
  * answers 1, and `FUN_002b44e0` runs the record's second animation (D:L452017-452018). The kick's program pushes anim
  * type 284 (`Kick open door` -> `seal_kickopendoor`; `KICK_DOOR_TYPE_READING`). The pressure is chased each frame at
  * 3 a second rising, 1.5 falling (`FUN_00594cf0` D:L453194-453203: `DAT_006505e0`, `DAT_006505d8`), compared with
- * `DAT_00650ae8` 0.5 (D:L500537). Synthetic doors: no disc needed.
+ * `DAT_00650ae8` 0.5 (D:L500537), and -- H345 -- only from its bound marker's side, shut (`doorKickSide.test.ts`). Synthetic
+ * doors: no disc needed.
  */
 
 const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -23,9 +24,13 @@ const program = (name: string, type: number): EffectProgram => ({
     ],
   }],
 });
+// H345: a door bound to a type-1 marker on cell (2, 0) of a 10-unit grid, facing +x (direction 2), so the kick is from the
+// west (`doorKickSide.test.ts` holds the side rule itself).
+const MARKER = { loc: { map: 0, x: 2, z: 0 }, word: 0x00800002, flags: 0, action: 0, grid: { index: 0, min: [0, 0, 0] as [number, number, number], cellsX: 10, cellsZ: 10, cellSize: [10, 10] as [number, number] } };
+const WEST = { map: 0, x: 0, z: 0 };   // the presser's accepted AI cell (+0xe8): two cells west of the marker
 const spec = (programs: EffectProgram[]): DoorSpec => ({
   index: 0, node: 'leaf', path: 'leaf', valve: 'v', range: 10, elevation: -1, local: I, parent: I, owners: [],
-  sweep: { minX: -1, maxX: 1, minZ: -1, maxZ: 1 }, programs,
+  sweep: { minX: -1, maxX: 1, minZ: -1, maxZ: 1 }, programs, marker: MARKER,
 });
 const TWO = spec([program('singleDoor_left', 63), program('kick_door', 284)]);
 const ONE = spec([program('singleDoor_left', 63)]);
@@ -41,10 +46,9 @@ function pushed(s: DoorSpec, pick: number, actor: 'self' | 'wire' = 'self'): { t
 }
 
 type KickApi = {
-  doorPick(spec: DoorSpec, press: number): 0 | 1;
+  doorPick(spec: DoorSpec, press: number, cell: { x: number; z: number } | null, valve: number): 0 | 1;
   chaseActionPress(v: number, held: boolean, dt: number): number;
   KICK_PRESS: number;
-  KICK_SIDE_PLACEHOLDER: string;
   KICK_DOOR_TYPE_READING: number;
 };
 const api = doors as unknown as KickApi;
@@ -64,12 +68,11 @@ describe('LATER 362: the kick (FUN_005ec4e0 -> FUN_002b44e0, the record\'s secon
     expect(DOOR_CLIPS).toEqual(expect.arrayContaining(['seal_open_door', 'seal_kickopendoor', 'seal_p_kickopendoor']));
   });
 
-  it('RED: the pick -- two animations and a chased press of at least 0.5 (DAT_00650ae8); the side allowed meanwhile', () => {
+  it("RED: the pick -- two animations and a chased press of at least 0.5 (DAT_00650ae8), from the bound marker's side (H345)", () => {
     expect(api.KICK_PRESS).toBe(0.5);
-    expect(api.KICK_SIDE_PLACEHOLDER).toBe('allow');
-    expect(api.doorPick(TWO, 0.5)).toBe(1);
-    expect(api.doorPick(TWO, 0.49)).toBe(0);
-    expect(api.doorPick(ONE, 1)).toBe(0);
+    expect(api.doorPick(TWO, 0.5, WEST, 0)).toBe(1);
+    expect(api.doorPick(TWO, 0.49, WEST, 0)).toBe(0);
+    expect(api.doorPick(ONE, 1, WEST, 0)).toBe(0);
   });
 
   it("the press chased at 3/s rising and 1.5/s falling (the grenade power's rates), one game frame a step (review F2): 8 frames held then the release's frame kick, 7 do not", () => {

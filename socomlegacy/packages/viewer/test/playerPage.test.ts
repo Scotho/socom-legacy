@@ -15,6 +15,9 @@ import type { PageResponse } from '../src/matchPage';
  * original): the player page `/player/<name>` over central's `/api/stats/player/<name>`, `/matches`, `/weapons` and
  * `/maps` -- the identity block, score, ladder position and medal, the career, recent matches paged (each opening
  * `/match/<id>`), kills by weapon and maps played; an unknown name, loading and error states. Names and data invented.
+ * LATER 1798 stage 2c (the owner, 2026-11-29: "make sure the subpages match the theme, and we lean towards less wordyness
+ * and a clean visual display"): the page left the project site's shell for the board's console look (`.sp`,
+ * `src/site/statsPage.css`): the sky, the board's header, sheets, a stat grid, bars and list rows, one short line a state.
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -76,14 +79,16 @@ function central(o: { career?: unknown; status?: number; fail?: boolean; pages?:
 
 async function mount(name: string, c: ReturnType<typeof central>): Promise<HTMLElement> {
   mountPlayerPage(document, window, name, { fetch: c.fetch, now: () => STARTED });
-  const root = document.querySelector<HTMLElement>('.project-shell')!;
+  const root = document.querySelector<HTMLElement>('.sp')!;
   await vi.waitFor(() => expect(root.matches('[data-state="ready"], [data-state="missing"], [data-state="error"]')).toBe(true));
   await vi.waitFor(() => expect(root.querySelector('[data-loading]')).toBeNull());
   return root;
 }
 
 const text = (el: Element | null | undefined): string => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
-const headings = (el: HTMLElement): string[] => [...el.querySelectorAll('main h2')].map((h) => text(h));
+const headings = (el: HTMLElement): string[] => [...el.querySelectorAll('main h2.sp-sec')].map((h) => text(h));
+/** The career grid as [label, value] pairs. */
+const stats = (el: HTMLElement): [string, string][] => [...el.querySelectorAll('.sp-career .sp-stat')].map((s) => [text(s.querySelector('dt')), text(s.querySelector('dd'))]);
 
 afterEach(() => { document.body.replaceChildren(); document.title = ''; });
 
@@ -107,7 +112,7 @@ describe('LCM-12: the address and the URLs', () => {
   });
 });
 
-describe('LCM-12 / LCM-16: the page renders each section from the stats routes, in the project site\'s shell', () => {
+describe('LCM-12 / LATER 1798 2c: the page renders each section from the stats routes, in the board\'s console look', () => {
   it('asks the four routes for the name, encoded', async () => {
     const c = central();
     await mount('Ghost Line', c);
@@ -116,81 +121,103 @@ describe('LCM-12 / LCM-16: the page renders each section from the stats routes, 
     }
   });
 
-  it('the breadcrumb, the identity block (medal left, the tag a small line above the name), score, position and medal', async () => {
+  it('the head: the way back (Play, Leaderboard), the identity (medal, tag, the name the h1), the rank and the score', async () => {
     const root = await mount('Ghostline', central());
-    expect(root.querySelector('.project-nav a[aria-current="location"]')?.textContent).toBe('Leaderboard');
-    expect(root.querySelector('.project-nav a[aria-current="page"]')).toBeNull();
-    expect([...root.querySelectorAll('.project-crumbs li')].map((li) => text(li))).toEqual(['Home', 'Leaderboard', 'Ghostline']);
-    const ident = root.querySelector('.project-hero .project-ident')!;
+    expect([...root.querySelectorAll('nav.sp-crumbs li')].map((li) => text(li))).toEqual(['Play', 'Leaderboard', 'Ghostline']);
+    expect(root.querySelector('nav.sp-crumbs a[href="/leaderboard"]')).not.toBeNull();
+    expect(root.querySelector('nav.sp-crumbs a.sp-home[href="/"]')).not.toBeNull();
+    const ident = root.querySelector('.sp-hero .project-ident')!;
     expect(ident.classList.contains('project-ident--lg')).toBe(true);
     expect(ident.firstElementChild?.classList.contains('project-ident-medal')).toBe(true);
     expect(ident.querySelector('.project-ident-medal img')?.getAttribute('src')).toBe('/api/medals/5.png');
     expect(text(ident.querySelector('.project-ident-tag'))).toBe('[NSW]');
     expect(text(ident.querySelector('h1.project-ident-name'))).toBe('Ghostline');
-    expect(ident.querySelector('.project-ident-tag')!.compareDocumentPosition(ident.querySelector('h1')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(text(root.querySelector('.project-player-rank'))).toBe('No. 1 of 312');
-    const meta = [...root.querySelectorAll('.project-player-figures .project-figure')].map((d) => text(d));
-    expect(meta).toEqual(['1,667 Score', '1.92 K/D', '310 Games', '212 : 40 Time played']);
+    expect(root.querySelectorAll('h1')).toHaveLength(1);
+    expect(root.querySelector('.sp-hero .sp-trim')?.getAttribute('aria-hidden')).toBe('true');
+    expect(text(root.querySelector('.sp-rank'))).toBe('No. 1 of 312');
+    expect(text(root.querySelector('.sp-hero-score'))).toBe('1,667 Score');
     expect(document.title).toBe('Ghostline · SOCOM II Legacy');
   });
 
-  it('the head is the most-played map\'s still', async () => {
+  it('the head is the most-played map\'s still; one that fails vanishes', async () => {
     const root = await mount('Ghostline', central());
-    expect(root.querySelector('img.project-hero-still')?.getAttribute('src')).toBe('/api/maps/MP72/still.png');
+    const still = root.querySelector<HTMLImageElement>('img.sp-hero-still')!;
+    expect(still.getAttribute('src')).toBe('/api/maps/MP72/still.png');
+    expect(root.querySelector('.sp-hero')!.classList.contains('is-still')).toBe(true);
+    still.dispatchEvent(new Event('error'));
+    expect(root.querySelector('img.sp-hero-still')).toBeNull();
+    expect(root.querySelector('.sp-hero')!.classList.contains('is-still')).toBe(false);
   });
 
   it('off the ladder: no medal and no empty slot (LCM-20: the head fits its medal), no tag, "Not on the ladder"', async () => {
     const root = await mount('Ghostline', central({ career: { ...CAREER, clanTag: '', ladder: null } }));
-    expect(root.querySelector('.project-hero .project-ident-medal')).toBeNull();
-    expect(root.querySelector('.project-hero .project-ident')?.classList.contains('project-ident--no-medal')).toBe(true);
-    expect(root.querySelector('.project-hero .project-ident img')).toBeNull();
-    expect(root.querySelector('.project-hero .project-ident-tag')).toBeNull();
-    expect(text(root.querySelector('.project-player-rank'))).toBe('Not on the ladder');
+    expect(root.querySelector('.sp-hero .project-ident-medal')).toBeNull();
+    expect(root.querySelector('.sp-hero .project-ident')?.classList.contains('project-ident--no-medal')).toBe(true);
+    expect(root.querySelector('.sp-hero .project-ident img')).toBeNull();
+    expect(root.querySelector('.sp-hero .project-ident-tag')).toBeNull();
+    expect(text(root.querySelector('.sp-rank'))).toBe('Not on the ladder');
   });
 
-  it('the career: the nine stats and games, the respawn kills labelled ours (in a readable colour, not gold-source)', async () => {
+  it('a failed medal vanishes from the head and takes its slot with it', async () => {
+    const root = await mount('Ghostline', central());
+    root.querySelector('.sp-hero .project-ident-medal img')!.dispatchEvent(new Event('error'));
+    expect(root.querySelector('.sp-hero .project-ident-medal')).toBeNull();
+  });
+
+  it('the career: one stat grid of labels and numbers -- the kills, the deaths, the ratios, the objectives, games and time; respawn kills chipped ours', async () => {
     const root = await mount('Ghostline', central());
     expect(headings(root)).toEqual(['Career', 'Recent matches', 'Kills by weapon', 'Maps played']);
-    const stats = [...root.querySelectorAll('.project-player-career .project-figure')].map((s) => [text(s.querySelector('.project-figure-label')), text(s.querySelector('.project-figure-value'))]);
-    expect(stats).toEqual([
-      ['Kills', '2,140'], ['Kills (respawn)', '3,402'], ['Plants', '84'], ['Defuses', '41'], ['Rescues', '17'], ['Time played', '212 : 40'],
-      ['Accuracy', '31%'], ['K/D', '1.92'], ['Headshot %', '48.1%'], ['Games', '310'],
+    expect(stats(root)).toEqual([
+      ['Kills', '2,140'], ['Deaths', '1,115'], ['K/D', '1.92'], ['Headshot %', '48.1%'], ['Accuracy', '31%'], ['Games', '310'], ['Time played', '212 : 40'],
+      ['Plants', '84'], ['Defuses', '41'], ['Rescues', '17'], ['Kills (respawn) Ours', '3,402'],
     ]);
-    expect(text(root.querySelectorAll('.project-player-career .project-figure')[1]!.querySelector('.project-figure-note'))).toBe('Our tally, not the record');
+    const respawn = [...root.querySelectorAll('.sp-career .sp-stat')].at(-1)!;
+    expect(text(respawn.querySelector('.sp-chip'))).toBe('Ours');
+    // less text: no explanatory sentence under a section's label
+    expect(root.querySelector('.sp-career p')).toBeNull();
+  });
+
+  it('W, L and W/L lead the grid where central serves them, with the win share drawn', async () => {
+    const root = await mount('Ghostline', central({ career: { ...CAREER, wins: 180, losses: 120, wl: 1.5 } }));
+    expect(stats(root).slice(0, 3)).toEqual([['W', '180'], ['L', '120'], ['W/L', '1.50']]);
+    expect(root.querySelector<HTMLElement>('.sp-career .sp-wlbar i')?.style.width).toBe('60%');
+    expect(root.querySelector('.sp-career .sp-wlbar')?.getAttribute('aria-hidden')).toBe('true');
   });
 
   it('recent matches: each row opens /match/<id>, with map, mode, date, length, result and K / D, score; its name a sentence', async () => {
     const root = await mount('Ghostline', central());
-    const rows = [...root.querySelectorAll<HTMLAnchorElement>('a.project-match-row')];
+    const rows = [...root.querySelectorAll<HTMLAnchorElement>('a.sp-mrow')];
     expect(rows).toHaveLength(10);
     const first = matchRow(1).match;
     expect(rows[0]!.getAttribute('href')).toBe(`/match/${encodeURIComponent(first.id)}`);
-    expect(text(rows[0]!.querySelector('.project-match-row-map'))).toBe('Frostfire');
+    expect(text(rows[0]!.querySelector('.sp-mrow-map'))).toBe('Frostfire');
     expect(text(rows[0]!)).toContain('DEMOLITION');
     expect(text(rows[0]!)).toContain('31 min');
     expect(text(rows[0]!)).toContain('ET');
-    expect(text(rows[0]!.querySelector('.project-match-row-result'))).toBe('Win 4–2');
-    expect(text(rows[2]!.querySelector('.project-match-row-result'))).toBe('Loss 2–4');
-    expect(text(rows[0]!.querySelector('.project-match-row-kd'))).toBe('14 / 5 K / D');
-    expect(text(rows[0]!.querySelector('.project-match-row-score'))).toBe('42 Score');
+    expect(text(rows[0]!.querySelector('.sp-mrow-res'))).toBe('Win 4–2');
+    expect(rows[0]!.querySelector('.sp-mrow-res')?.getAttribute('data-result')).toBe('win');
+    expect(text(rows[2]!.querySelector('.sp-mrow-res'))).toBe('Loss 2–4');
+    expect(text(rows[0]!.querySelector('.sp-mrow-kd'))).toBe('14 / 5 K / D');
+    expect(text(rows[0]!.querySelector('.sp-mrow-score'))).toBe('42 Score');
     expect(rows[0]!.getAttribute('aria-label')).toMatch(/^Frostfire, DEMOLITION, .* ET: win 4–2, 14 kills 5 deaths, score 42$/);
-    expect(rows[0]!.querySelector('.project-match-row-chev')?.getAttribute('aria-hidden')).toBe('true');
-    // the map's still through site.css's custom property, no inline background (chrome_classes.test.ts)
-    expect(rows[0]!.querySelector<HTMLElement>('.project-match-row-thumb')!.style.getPropertyValue('--project-match-row-still')).toBe(`url("/api/maps/${first.map}/still.png")`);
+    expect(rows[0]!.querySelector('.sp-mrow-chev')?.getAttribute('aria-hidden')).toBe('true');
+    // the map's still through the stylesheet's custom property, no inline background (chrome_classes.test.ts)
+    expect(rows[0]!.querySelector<HTMLElement>('.sp-mrow-still')!.style.getPropertyValue('--sp-still')).toBe(`url("/api/maps/${first.map}/still.png")`);
+    expect(rows.every((r) => r.hasAttribute('data-sp-item'))).toBe(true);
   });
 
   // Assists everywhere, gap D (product track; LCM-6b's STATS_ASSISTS_TRACKED_ADAPTATION): a match whose assists are counts
   // shows K / D / A; one whose are not (an older host's, or a header without the flag) keeps K / D -- never a 0 that is no count
   it('assists everywhere D: the row of a tracked match reads K / D / A and says the assists; an untracked one K / D, no 0', async () => {
     const tracked = await mount('Ghostline', central({ tracked: true }));
-    const row = tracked.querySelector<HTMLAnchorElement>('a.project-match-row')!;
-    expect(text(row.querySelector('.project-match-row-kd'))).toBe('14 / 5 / 2 K / D / A');
+    const row = tracked.querySelector<HTMLAnchorElement>('a.sp-mrow')!;
+    expect(text(row.querySelector('.sp-mrow-kd'))).toBe('14 / 5 / 2 K / D / A');
     expect(row.getAttribute('aria-label')).toMatch(/14 kills 5 deaths 2 assists, score 42$/);
     for (const c of [central({ tracked: false }), central()]) {
       document.body.replaceChildren();
       const root = await mount('Ghostline', c);
-      const r = root.querySelector<HTMLAnchorElement>('a.project-match-row')!;
-      expect(text(r.querySelector('.project-match-row-kd'))).toBe('14 / 5 K / D');
+      const r = root.querySelector<HTMLAnchorElement>('a.sp-mrow')!;
+      expect(text(r.querySelector('.sp-mrow-kd'))).toBe('14 / 5 K / D');
       expect(r.getAttribute('aria-label')).not.toMatch(/assist/);
     }
   });
@@ -198,86 +225,124 @@ describe('LCM-12 / LCM-16: the page renders each section from the stats routes, 
   it('paging: "Older matches" asks before=<next>, appends, focuses the first new row and says how many came', async () => {
     const c = central({ pages: 2 });
     const root = await mount('Ghostline', c);
-    const more = root.querySelector<HTMLButtonElement>('button.project-player-more')!;
-    expect(more.classList.contains('s2u-action')).toBe(true);
+    const more = root.querySelector<HTMLButtonElement>('button.sp-more')!;
+    expect(more.classList.contains('sp-btn')).toBe(true);
     more.click();
-    await vi.waitFor(() => expect(root.querySelectorAll('a.project-match-row')).toHaveLength(20));
+    await vi.waitFor(() => expect(root.querySelectorAll('a.sp-mrow')).toHaveLength(20));
     expect(c.asked).toContain('/api/stats/player/Ghostline/matches?limit=10&before=C1');
-    expect(root.querySelector('button.project-player-more')).toBeNull();
-    expect(document.activeElement).toBe(root.querySelectorAll('a.project-match-row')[10]);
-    expect(text(root.querySelector('.project-player-more-status'))).toBe('10 more matches');
+    expect(root.querySelector('button.sp-more')).toBeNull();
+    expect(document.activeElement).toBe(root.querySelectorAll('a.sp-mrow')[10]);
+    expect(text(root.querySelector('.sp-more-status'))).toBe('10 more matches');
   });
 
-  it('no matches: a plain line', async () => {
+  it('no matches: one short line', async () => {
     const c = central();
     const fetch = async (url: string): Promise<PageResponse> => (url.includes('/matches') ? res(200, { name: 'Ghostline', matches: [] }) : c.fetch(url));
     mountPlayerPage(document, window, 'Ghostline', { fetch, now: () => STARTED });
-    await vi.waitFor(() => expect(text(document.querySelector('.project-player-matches .project-none'))).toBe('No matches recorded yet.'));
+    await vi.waitFor(() => expect(text(document.querySelector('.sp-matches .sp-none'))).toBe('No matches yet.'));
   });
 
-  it('kills by weapon: counted and uncounted summed, most first; maps played: a count per map -- each a ds panel', async () => {
+  it('kills by weapon: counted and uncounted summed, most first; maps played: a count per map -- each a sheet of bars', async () => {
     const root = await mount('Ghostline', central());
-    expect([...root.querySelectorAll('.project-player-weapons .project-bar')].map((w) => text(w))).toEqual(['M4A1 1,102', 'SR-25 210']);
-    expect([...root.querySelectorAll('.project-player-maps .project-bar')].map((w) => text(w))).toEqual(['Crossroads 64', 'Frostfire 51']);
-    expect(root.querySelector('.project-player-weapons')?.classList.contains('s2u-panel')).toBe(true);
+    expect([...root.querySelectorAll('.sp-weapons .sp-bar')].map((w) => text(w))).toEqual(['M4A1 1,102', 'SR-25 210']);
+    expect([...root.querySelectorAll('.sp-maps .sp-bar')].map((w) => text(w))).toEqual(['Crossroads 64', 'Frostfire 51']);
+    expect(root.querySelector('.sp-weapons')?.classList.contains('sp-sheet')).toBe(true);
+    const meter = root.querySelector<HTMLElement>('.sp-weapons .sp-bar-m')!;
+    expect(meter.getAttribute('aria-hidden')).toBe('true');
+    expect(meter.style.getPropertyValue('--sp-bar-w')).toBe('100%');
   });
 
   it('a hostile name and clan tag are text, never markup', async () => {
     const root = await mount('Harrow<b>&"', central({ career: { ...CAREER, name: 'Harrow<b>&"', clanTag: '<i>&' } }));
     expect(root.querySelector('h1 b, .project-ident-tag i')).toBeNull();
     expect(text(root.querySelector('h1'))).toBe('Harrow<b>&"');
-    expect(text(root.querySelector('.project-hero .project-ident-tag'))).toBe('[<i>&]');
+    expect(text(root.querySelector('.sp-hero .project-ident-tag'))).toBe('[<i>&]');
     expect(document.title).toBe('Harrow<b>&" · SOCOM II Legacy');
   });
 });
 
-describe('LCM-12 / LCM-16: the unknown name, loading and error states', () => {
+describe('LCM-12 / LATER 1798 2c: the unknown name, loading and error states -- one short line each', () => {
   it('an unknown name: "No player by that name", the way to the leaderboard, no section', async () => {
     const root = await mount('Nobody', central({ status: 404 }));
     expect(root.getAttribute('data-state')).toBe('missing');
     expect(text(root.querySelector('h1'))).toBe('No player by that name');
-    expect(root.querySelector('main .project-hero a[href="/leaderboard"]')).not.toBeNull();
+    expect(root.querySelector('main a.sp-btn[href="/leaderboard"]')).not.toBeNull();
     expect(headings(root)).toEqual([]);
     expect(document.title).toBe('Player not found · SOCOM II Legacy');
   });
 
-  it('loading: the name as the title already, and a status line in plain words', () => {
+  it('loading: the name as the title already, and a status line', () => {
     mountPlayerPage(document, window, 'Ghostline', { fetch: () => new Promise(() => {}), now: () => STARTED });
-    const root = document.querySelector('.project-shell')!;
+    const root = document.querySelector('.sp')!;
     expect(root.getAttribute('data-state')).toBe('loading');
     expect(text(root.querySelector('h1'))).toBe('Ghostline');
-    expect(text(root.querySelector('.project-state[role="status"]'))).toBe('Loading the player…');
+    expect(text(root.querySelector('.sp-load[role="status"]'))).toBe('Loading…');
     expect(document.title).toBe('Ghostline · SOCOM II Legacy');
   });
 
-  it('a failed load says so, and Try again (a ds action) reads again', async () => {
+  it('a failed load says so in one line, and Try again reads again', async () => {
     const c = central({ fail: true });
     const root = await mount('Ghostline', c);
     expect(root.getAttribute('data-state')).toBe('error');
-    expect(text(root.querySelector('.project-failure p'))).toBe('The player\'s stats did not load. Try again in a minute.');
-    const retry = root.querySelector<HTMLButtonElement>('.project-failure button.s2u-action')!;
+    expect(text(root.querySelector('.sp-state--error h2'))).toBe('Stats did not load');
+    const retry = root.querySelector<HTMLButtonElement>('.sp-state--error button.sp-btn')!;
+    expect(text(retry)).toBe('Try again');
     const before = c.asked.length;
     retry.click();
     await vi.waitFor(() => expect(c.asked.length).toBeGreaterThan(before));
   });
 
-  it('a section that fails alone says which, with its own Try again; the rest stand', async () => {
+  it('a section that fails alone says so, with its own Try again; the rest stand', async () => {
     const c = central();
     let weaponsDown = true;
     const fetch = async (url: string): Promise<PageResponse> => (url.endsWith('/weapons') && weaponsDown ? res(500, null) : c.fetch(url));
     mountPlayerPage(document, window, 'Ghostline', { fetch, now: () => STARTED });
-    await vi.waitFor(() => expect(text(document.querySelector('.project-player-weapons .project-failure p'))).toBe('Kills by weapon did not load.'));
-    expect(document.querySelectorAll('a.project-match-row').length).toBe(10);
+    await vi.waitFor(() => expect(text(document.querySelector('.sp-weapons .sp-fail p'))).toBe('Did not load.'));
+    expect(document.querySelectorAll('a.sp-mrow').length).toBe(10);
     weaponsDown = false;
-    document.querySelector<HTMLButtonElement>('.project-player-weapons .project-failure button')!.click();
-    await vi.waitFor(() => expect(document.querySelectorAll('.project-player-weapons .project-bar').length).toBe(2));
+    document.querySelector<HTMLButtonElement>('.sp-weapons .sp-fail button')!.click();
+    await vi.waitFor(() => expect(document.querySelectorAll('.sp-weapons .sp-bar').length).toBe(2));
   });
 });
 
-describe('LCM-16: the styles live in the site css, on ds tokens', () => {
-  it('the recent matches and the side panels fold to one column at 1024 px and below', () => {
-    const css = readFileSync(resolve(here, '../src/projectSite/site.css'), 'utf8');
-    expect(css).toMatch(/@media \(max-width: 1024px\) \{[^@]*\.project-player-cols \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+describe('LATER 1798 2c: keyboard and pad -- the board\'s grammar on the recent matches', () => {
+  const key = (k: string): KeyboardEvent => {
+    const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+    (document.activeElement ?? document.body).dispatchEvent(e);
+    return e;
+  };
+
+  it('Down moves onto the first match row and on down the list; Up back; Circle (Escape) goes back to the leaderboard', async () => {
+    const opened: string[] = [];
+    mountPlayerPage(document, window, 'Ghostline', { fetch: central().fetch, now: () => STARTED, open: (href) => { opened.push(href); } });
+    const root = document.querySelector<HTMLElement>('.sp')!;
+    await vi.waitFor(() => expect(root.querySelectorAll('a.sp-mrow')).toHaveLength(10));
+    const rows = [...root.querySelectorAll<HTMLElement>('a.sp-mrow')];
+    expect(key('ArrowDown').defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(rows[0]);
+    key('ArrowDown');
+    expect(document.activeElement).toBe(rows[1]);
+    key('ArrowUp');
+    expect(document.activeElement).toBe(rows[0]);
+    key('Escape');
+    expect(opened).toEqual(['/leaderboard']);
+  });
+
+  it('a stopped page hears no key', async () => {
+    const opened: string[] = [];
+    const page = mountPlayerPage(document, window, 'Ghostline', { fetch: central().fetch, now: () => STARTED, open: (href) => { opened.push(href); } });
+    await vi.waitFor(() => expect(document.querySelectorAll('a.sp-mrow')).toHaveLength(10));
+    page.stop();
+    expect(key('Escape').defaultPrevented).toBe(false);
+    expect(opened).toEqual([]);
+  });
+});
+
+describe('LATER 1798 2c: the styles live in the stats pages\' stylesheet, on the launcher\'s tokens', () => {
+  it('the recent matches and the side sheets fold to one column below 1100 px; site.css keeps no player rule', () => {
+    const css = readFileSync(resolve(here, '../src/site/statsPage.css'), 'utf8');
+    expect(css).toMatch(/@media \(max-width: 1099px\) \{[^@]*\.sp-cols \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+    expect(readFileSync(resolve(here, '../src/projectSite/site.css'), 'utf8')).not.toMatch(/project-player-/);
   });
 });
 
@@ -291,14 +356,14 @@ describe('LCM-16 review fold: the error title and the empty older page', () => {
     const c = central({ pages: 2 });
     const fetch = async (url: string): Promise<PageResponse> => (url.includes('before=') ? res(200, { name: 'Ghostline', matches: [] }) : c.fetch(url));
     mountPlayerPage(document, window, 'Ghostline', { fetch, now: () => STARTED });
-    const root = document.querySelector<HTMLElement>('.project-shell')!;
-    await vi.waitFor(() => expect(root.querySelector('button.project-player-more')).not.toBeNull());
-    const more = root.querySelector<HTMLButtonElement>('button.project-player-more')!;
+    const root = document.querySelector<HTMLElement>('.sp')!;
+    await vi.waitFor(() => expect(root.querySelector('button.sp-more')).not.toBeNull());
+    const more = root.querySelector<HTMLButtonElement>('button.sp-more')!;
     more.focus();
     more.click();
-    await vi.waitFor(() => expect(root.querySelector('button.project-player-more')).toBeNull());
-    expect(text(root.querySelector('.project-player-more-status'))).toBe('No older matches');
-    const rows = root.querySelectorAll('a.project-match-row');
+    await vi.waitFor(() => expect(root.querySelector('button.sp-more')).toBeNull());
+    expect(text(root.querySelector('.sp-more-status'))).toBe('No older matches');
+    const rows = root.querySelectorAll('a.sp-mrow');
     expect(document.activeElement).toBe(rows[rows.length - 1]);
   });
 });
@@ -319,8 +384,8 @@ describe("DAY-STILLS-2: the player page asks a Day entry's and a Day row's still
       return res(200, body);
     };
     const root = await mount('Ghostline', { asked: c.asked, fetch });
-    expect(root.querySelector('img.project-hero-still')?.getAttribute('src')).toBe('/api/maps/MP5/day/still.png');
-    const thumbs = [...root.querySelectorAll<HTMLElement>('.project-match-row-thumb')].map((t) => t.style.getPropertyValue('--project-match-row-still'));
+    expect(root.querySelector('img.sp-hero-still')?.getAttribute('src')).toBe('/api/maps/MP5/day/still.png');
+    const thumbs = [...root.querySelectorAll<HTMLElement>('.sp-mrow-still')].map((t) => t.style.getPropertyValue('--sp-still'));
     expect(thumbs[0]).toBe('url("/api/maps/MP5/day/still.png")');
     expect(thumbs[1]).toBe(`url("/api/maps/${matchRow(2).match.map}/still.png")`);
   });

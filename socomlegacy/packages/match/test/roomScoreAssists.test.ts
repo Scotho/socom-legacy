@@ -7,6 +7,7 @@ import {
 import type { ScoreRow } from '../../viewer/src/net/protocol';
 import { Room, type Conn, type RoomOptions } from '../src/room';
 import { matchRecording, type RoomStreamSource } from '../src/stats/matchRecord';
+import { originalSeating } from './helpers/originalSeating';
 
 /**
  * WM-DATA task 2 (a) (protocol 17; product track -- assists have no original, LCM-6a's adaptation, research 155 §3): the
@@ -49,7 +50,7 @@ class Client implements Conn {
 }
 
 const tok = (tab: number): string => `tab${tab}`.padEnd(22, '_');
-/** Players 1 (T), 2 (S), 3 (S), 4 (T) -- the join rule -- at fixed spots. */
+/** Players 1 (T), 2 (S), 3 (S), 4 (T) -- the original's join rule, forced (`originalSeating`; JOIN_TIE_SIDE_ADAPTATION) -- at fixed spots. */
 const AT: readonly V3[] = [[0, 0, 0], [0, 0, -200], [0, 0, 600], [100, 0, 0]];
 
 /** A recorder as `game.ts` makes one (`MatchGame.recorded`): every seat an account (`acct<id>`). */
@@ -72,9 +73,10 @@ function script(opts: Partial<RoomOptions>) {
   let seed = 1;
   const random = (): number => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const room = new Room(map(), null, { now: () => 0, random, ...opts }, null, kits());
+  const sides = originalSeating(AT.length);                     // the original's join rule, forced (JOIN_TIE_SIDE_ADAPTATION)
   const cs = AT.map((_, i) => {
     const c = new Client();
-    room.hello(i + 1, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${i + 1}`, map: 'MP99', session: tok(i + 1) }, `10.0.0.${i + 1}`);
+    room.hello(i + 1, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${i + 1}`, map: 'MP99', session: tok(i + 1) }, `10.0.0.${i + 1}`, { side: sides[i] });
     return c;
   });
   room.step();

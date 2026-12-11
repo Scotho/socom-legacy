@@ -590,7 +590,8 @@ export function viewOffset(offsetX: number, offsetY: number): [number, number] {
 /**
  * Page pixels (of a frame 448 high) per PS2 pixel of screen offset across: (tan(hfov) / 320) / (tan(vfov) / 224), the
  * original's projection's tangent per pixel across over the page camera's per page pixel. `fov` is the map camera's,
- * `accuracy.ts` `MAP_FOV` (every map's `cameras/camera fov (0.6109 0.4276)`, research 72), the one the round's
+ * `accuracy.ts` `MAP_FOV` (the loader's 35 deg exact hfov by every map's record vfov 0.4276, LATER 1765; the record's own
+ * hfov 0.6109 is overwritten at load), the one the round's
  * `tangentPerPixel` and the page's `baseFov` read.
  */
 export function viewOffsetPerPixelX(fov: Fov = MAP_FOV): number {

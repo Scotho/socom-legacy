@@ -2,6 +2,7 @@ import { PAD_BUTTON, PAD_PRESS, PadWatch, type PadButton, type PadSource } from 
 import { keyboardSite } from '../keyboardTesting';
 import { createModulator, VOICE_MODULATION_PLACEHOLDER } from './modulation';
 import { VOICE_THROTTLE_NOTICE_PLACEHOLDER } from './voiceThrottle';
+import { VOICE_HEAR_WITHOUT_HEADSET_OWNER } from './voiceHearHold';
 import { devKeysHeld } from '../devKeyHolds';
 import { roundLineTakes } from '../roundLineKeys';
 
@@ -57,6 +58,10 @@ export const VOICE_MIC_NOTICE_PLACEHOLDER = {
   ask: 'VOICE: YOUR MICROPHONE IS SENT ONLY WHILE YOU HOLD TALK, ONLY TO YOUR CHANNEL, NEVER STORED',
   noHeadset: 'VOICE: NO HEADSET -- THE MICROPHONE IS OFF OR REFUSED, NO VOICE THIS GAME',
   noCodec: 'VOICE: THIS BROWSER CANNOT SEND OR PLAY VOICE (NO OPUS CODEC) -- NO VOICE THIS GAME',
+  /** VOICE-REFUSAL-LATCH (R448; LATER 1979): a REOPEN after an earlier grant that failed -- the page still hears, the next press asks again. Said at each such press. */
+  micRetry: 'VOICE: THE MICROPHONE DID NOT OPEN -- PRESS TALK TO TRY AGAIN',
+  /** OT.R187 (`./voiceHearHold` `VOICE_HEAR_WITHOUT_HEADSET_OWNER`): a refused microphone's page still hears the room -- said once a page. */
+  noMicHear: 'VOICE: NO MICROPHONE -- YOU CAN HEAR THE OTHERS BUT CANNOT TALK THIS GAME',
 } as const;
 
 /**
@@ -93,12 +98,20 @@ export interface HeadsetDeps {
 }
 
 export interface Headset {
-  /** The microphone, asked through `ask` (`getGameMicrophone`): the notice once first; a null answer said once. */
-  microphone(ask: () => Promise<MediaStream | null>): Promise<MediaStream | null>;
+  /**
+   * The microphone, asked through `ask` (`getGameMicrophone`): the notice once first; a null answer at the session's
+   * first open said once (no headset); a null answer on a `reopen` (an earlier open granted) says `micRetry` instead,
+   * at each such press (VOICE-REFUSAL-LATCH, R448).
+   */
+  microphone(ask: () => Promise<MediaStream | null>, reopen?: boolean): Promise<MediaStream | null>;
   /** A talk press with no headset (the switch off, already refused): said once a page. */
   noHeadset(): void;
   /** LATER 23: a talk press in a browser without WebCodecs Opus (H140): its own line, once a page; absent, `noHeadset`'s. */
   noCodec?(): void;
+  /** VOICE-REFUSAL-LATCH (R448): a reopen that failed (the capture would not open): `micRetry`'s line, at each such press. */
+  micRetry?(): void;
+  /** OT.R187: a refused microphone while the page still hears (`noMicHear`'s line), once a page; absent, `noHeadset`'s. */
+  noMicHear?(): void;
   /** VOICE-LATE-4 row 3: the voice client's room frames read throttled (`./voiceThrottle`): the warning's lines, once a page. */
   throttled(): void;
   /** Each talk-input frame: the phase, for the modulation; back, the two releases' inputs. */
@@ -182,13 +195,15 @@ export function mountHeadset(d: HeadsetDeps): Headset {
   if (doc) listen(doc, 'visibilitychange', () => { hidden = doc.hidden; if (hidden) { focusLost = true; down.clear(); } });
 
   return {
-    microphone: async (ask) => {
+    microphone: async (ask, reopen = false) => {
       once('ask');
       const s = await ask().catch(() => null);
-      if (!s) once('noHeadset');
+      if (!s) { if (reopen) d.line(VOICE_MIC_NOTICE_PLACEHOLDER.micRetry); else once(VOICE_HEAR_WITHOUT_HEADSET_OWNER ? 'noMicHear' : 'noHeadset'); }   // OT.R187
       return s;
     },
+    micRetry: () => { d.line(VOICE_MIC_NOTICE_PLACEHOLDER.micRetry); },
     noHeadset: () => { once('noHeadset'); },
+    noMicHear: () => { once('noMicHear'); },
     noCodec: () => { once('noCodec'); },
     throttled: () => {
       if (page.said.has('throttled')) return;

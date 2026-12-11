@@ -22,6 +22,7 @@ import { dialogLookup } from '../../src/screens/dialogArchive';
 import { DialogPartsHost } from '../../src/screens/dialogParts';
 import { DnasCommands } from '../../src/screens/dnasCommands';
 import { FrontEndMachine } from '../../src/screens/frontEndMachine';
+import type { Launch } from '../../src/screens/launch';
 import { MenuCommands, type MenuCardIo } from '../../src/screens/menuCommands';
 import { AcctDb, PersonaCommands, type AcctRecord, type PersonaLobby } from '../../src/screens/personaCommands';
 import { PopupSlot } from '../../src/screens/popupSlot';
@@ -127,12 +128,15 @@ export function personaRig(o: PersonaRigOptions = {}) {
   let frames = 0;
   const outcomes: { tick: number; dialog: string; o: UiCommandOutcome }[] = [];
   const builds: string[] = [];
+  /** LATER 1768: every relaunch the machine made (`onLaunch`), as the page's shell receives them. */
+  const launches: Launch[] = [];
   const fixture = textFace();
   const face = o.face ?? (() => fixture);
   const uiVars = new UiVarManager();
   /** The captions: the test's (the drawn frames hand in every table), else the UIMn table alone. */
   const captions: CaptionSource = o.captions ?? new LocService([readLocArchive(LOC!, 'UIMn')]);
-  const parts = new DialogPartsHost({ popupObject: () => m.queue.popupObject, face, captions, uiVars, hasTexture: o.hasTexture });
+  // LATER 1768: the popup's reboot wired as the page wires it (`../../viewer/src/frontEnd` -> `rebootAfterError`).
+  const parts = new DialogPartsHost({ popupObject: () => m.queue.popupObject, face, captions, uiVars, hasTexture: o.hasTexture, reboot: () => { m.rebootAfterError(); } });
   const sound: UiSoundOutput & { log: string[] } = { log: [], play(name) { this.log.push(`play ${String(name)}`); }, stopAll() { this.log.push('stopAll'); }, fadeAll() { this.log.push('fadeAll'); }, streaming(on) { this.log.push(`streaming ${on}`); } };
   const cues = new UiSoundCues(frontEndSoundTable(SOUND_SCRIPT as never, new Map([['HUDUI', { names: new Map<string, number>() }]])), { teletype: '.TYPE', back: '.BACK', selection: '.METAL' }, [], sound);
   const host = new UiCommandHost({ node: parts.nodeCommand, sound: (cmd) => { cues.sound(cmd); } });
@@ -196,6 +200,7 @@ export function personaRig(o: PersonaRigOptions = {}) {
     build: { face, captions },
     built: (b) => { parts.built(b); builtName = opened; builds.push(opened); }, draw: skb.drawOver(parts.draw), widgetsTick: parts.widgetsTick, setEnabled: parts.setEnabled,
     focusTick: skb.tick, input: input.dispatch, pad: input.read, activate: input.activate, movie,
+    onLaunch: (l) => { launches.push(l); },
   });
   m.boot();
   if (start === PERSONA && o.entered !== false && o.commands !== false) {
@@ -242,6 +247,6 @@ export function personaRig(o: PersonaRigOptions = {}) {
   const popupText = (): string => (shown() ? (parts.current?.popup()?.popup.text.lines ?? []).map((l) => new TextDecoder().decode(Uint8Array.from(l.bytes)).trim()).join(' ') : '');
   return {
     m, parts, input, skb, uiVars, db, persona, list, loc, menu, run, frame, press, type, usb, outcomes, notImplemented, dispatched, focused, node, text, listbox,
-    valve, str, shown, builds, sound, events, last: () => last, current: () => m.shell()?.currentName ?? '', runReplies, client, connectRows, lobbyEvents, host, popupText,
+    valve, str, shown, builds, launches, sound, events, last: () => last, current: () => m.shell()?.currentName ?? '', runReplies, client, connectRows, lobbyEvents, host, popupText,
   };
 }

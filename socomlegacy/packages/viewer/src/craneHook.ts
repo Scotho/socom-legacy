@@ -2,7 +2,7 @@ import { InstancedMesh, Matrix4, Mesh, type Object3D } from 'three';
 
 /**
  * Chain Reaction as the disc check reads it (`window.__crane`). A browser adaptation: it reports the drawn hook,
- * the panels and the lever meshes, and whether the translation is paused. It changes nothing the game does.
+ * its swing and the lever meshes, and whether the translation is paused. It changes nothing the game does.
  */
 
 export interface CraneHookState {
@@ -12,7 +12,6 @@ export interface CraneHookState {
   mesh: string;
   offset: readonly [number, number, number];
   hook: string;
-  panels: readonly string[];
   onMesh: string;
   offMesh: string;
   swingPath: string;
@@ -78,7 +77,7 @@ function drawnByPath(group: Object3D): Map<string, Found> {
 export function craneScene(group: Object3D | null, state: readonly CraneHookState[]): CraneHookView[] {
   const found = group ? drawnByPath(group) : new Map<string, Found>();
   return state.map((s) => {
-    const roots = [s.hook, ...s.panels, s.onMesh, s.offMesh, s.swingPath];
+    const roots = [s.hook, s.onMesh, s.offMesh, s.swingPath];
     const pieces: CraneDraw[] = [];
     const listed = new Set<string>();
     for (const root of roots) {
@@ -94,6 +93,6 @@ export function craneScene(group: Object3D | null, state: readonly CraneHookStat
         listed.add(path);
       }
     }
-    return { ...s, panels: [...s.panels], offset: [s.offset[0], s.offset[1], s.offset[2]], pieces };
+    return { ...s, offset: [s.offset[0], s.offset[1], s.offset[2]], pieces };
   });
 }

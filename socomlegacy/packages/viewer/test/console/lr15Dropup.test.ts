@@ -27,7 +27,10 @@ describe('LR-15: the theme drop-up\'s placement', () => {
     expect(dropupPlacement(9, 7)).toBe('is-above');
   });
 
-  it('Settings\' Theme item (two rows above, seven themes) draws is-below', () => {
+  // LUI-2 (the Settings rail): the Settings column lists the seven tabs, then Theme, so seven rows sit above it. With no
+  // layout to measure (jsdom draws nothing) the count decides: above. Where the room is measured, `fitDropup` takes the
+  // side with room (the LUI-2 describe below).
+  it("Settings Theme item (seven tab rows above, seven themes, nothing measured) draws is-above", () => {
     page = bootConsole(document, window, sampleAdapters() as Adapters, { keymap: true });
     const { ctl } = page;
     const S = CATS.findIndex((c) => c.id === 'options');
@@ -37,8 +40,8 @@ describe('LR-15: the theme drop-up\'s placement', () => {
     page.render();
     ctl.press('cross');
     const up = document.querySelector('#stage .cx-dropup')!;
-    expect(up.classList.contains('is-below')).toBe(true);
-    expect(up.classList.contains('is-above')).toBe(false);
+    expect(up.classList.contains('is-above')).toBe(true);
+    expect(up.classList.contains('is-below')).toBe(false);
   });
 
   it('the CSS gives both placements and an opaque surface (no bare translucent panel token)', () => {
@@ -220,5 +223,136 @@ describe('LR-20 fold: the theme list ends at least 8px above the legend', () => 
     // A redraw keeps the correction while the list stays open (the same drift).
     page!.render();
     expect(document.querySelector('#stage .cx-dropup')!.getBoundingClientRect().bottom).toBeLessThanOrEqual(600);
+  });
+});
+
+/**
+ * LUI-2 (the Settings rail; the box at 63f38fe5fa): the Theme item now sits under the seven rail tabs, low in the column,
+ * so the count of rows above (LR-15's rule) no longer says where the list has room. Where the layout is measured,
+ * `fitDropup` (`src/console/render/home.ts`) opens the list on the side its natural height fits -- below first, as LR-15
+ * wanted, else above, else the larger room -- and caps it to that room, so it never runs over the legend (nor under the
+ * header) wherever the Theme row sits. The geometry: the legend's top at 608, the header's bottom at 96, the list's
+ * natural height 245px, the Theme row 54px tall. A browser adaptation: the launcher's look.
+ */
+describe('LUI-2: the theme list opens on the side with room, measured', () => {
+  const size = { w: window.innerWidth, h: window.innerHeight };
+  const LEGEND = 608, HEADER = 96, CROSSBAR = 176, NATURAL = 245, ROW_H = 54, PX = 12.8;   // CROSSBAR: the category row's bottom
+  const GAP = 0.375 * PX;
+  let rowTop = 0;
+  const maxOf = (): number => parseFloat(document.documentElement.style.getPropertyValue('--cx-dropup-max'));
+  const height = (): number => { const m = maxOf(); return Number.isFinite(m) ? Math.min(m, NATURAL) : NATURAL; };
+  const listBox = (el: Element): { top: number; bottom: number } => {
+    const h = height();
+    const top = el.classList.contains('is-above') ? rowTop - GAP - h : rowTop + ROW_H + GAP;
+    return { top, bottom: top + h };
+  };
+  beforeEach(() => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 720 });
+    const rect = (top: number, h: number): DOMRect => ({ top, bottom: top + h, left: 133, right: 699, width: 566, height: h, x: 133, y: top, toJSON: () => ({}) }) as DOMRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.id === 'legend') return rect(LEGEND, 112);
+      if (this.id === 'header') return rect(0, HEADER);
+      if (this.matches('.cx-crossbar')) return rect(HEADER, CROSSBAR - HEADER);
+      if (this.matches('.cx-dropup-row')) return rect(rowTop, ROW_H);
+      if (this.matches('.cx-dropup')) { const b = listBox(this); return rect(b.top, b.bottom - b.top); }
+      return rect(0, 0);
+    });
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.matches('.cx-dropup') ? NATURAL : 0;
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: size.w });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: size.h });
+    document.documentElement.style.removeProperty('--cx-dropup-max');
+  });
+  const openThemes = (): HTMLElement => {
+    page = bootConsole(document, window, sampleAdapters() as Adapters, { keymap: true });
+    const { ctl } = page;
+    const S = CATS.findIndex((c) => c.id === 'options');
+    ctl.S.input = 'pad';
+    ctl.S.cat = S;
+    ctl.S.item[S] = homeItems('options', ctl.S, ctl.A).findIndex((x) => x.act === 'themes');
+    page.render();
+    ctl.press('cross');
+    return document.querySelector<HTMLElement>('#stage .cx-dropup')!;
+  };
+
+  it('the Theme row low in the column (its bottom at 594): the list opens above, whole, clear of the header and of the legend', () => {
+    rowTop = 540;
+    const up = openThemes();
+    expect(up.classList.contains('is-above')).toBe(true);
+    expect(up.classList.contains('is-below')).toBe(false);
+    const b = listBox(up);
+    expect(b.bottom).toBeLessThanOrEqual(LEGEND - 8);
+    // LR-15: an open list never climbs over the header or the category row (the real render at 0b9de8241b: it covered
+    // the category icons at 1280x720); the line above is the category row, 8px clear.
+    expect(b.top).toBeGreaterThanOrEqual(CROSSBAR + 8);
+    expect(height()).toBe(NATURAL);                                     // the room above holds all seven themes
+  });
+
+  it('the Theme row high in the column (its bottom at 174): the list opens below, as LR-15 wanted, a gap above the legend', () => {
+    rowTop = 120;
+    const up = openThemes();
+    expect(up.classList.contains('is-below')).toBe(true);
+    expect(up.classList.contains('is-above')).toBe(false);
+    expect(listBox(up).bottom).toBeLessThanOrEqual(LEGEND - 8);
+  });
+
+  it('room on neither side for the whole list: the larger side, capped to it, still clear of the legend', () => {
+    rowTop = 300;                                                       // above: 300 - 4.8 - 184 = 111.2; below: 600 - 354 - 4.8 = 241.2
+    const up = openThemes();
+    expect(up.classList.contains('is-below')).toBe(true);
+    const b = listBox(up);
+    expect(height()).toBeLessThan(NATURAL);
+    expect(b.bottom).toBeLessThanOrEqual(LEGEND - 8);
+    expect(b.bottom).toBeGreaterThan(LEGEND - 9);
+  });
+});
+
+describe('LUI-2: an upward list stops under the category row, capped there', () => {
+  const size = { w: window.innerWidth, h: window.innerHeight };
+  const LEGEND = 608, HEADER = 96, CROSSBAR = 176, NATURAL = 245, ROW_H = 54, PX = 12.8;
+  const GAP = 0.375 * PX;
+  const ROW = 420;                                                      // above: 420 - 4.8 - 184 = 231.2; below: 600 - 474 - 4.8 = 121.2
+  const maxOf = (): number => parseFloat(document.documentElement.style.getPropertyValue('--cx-dropup-max'));
+  beforeEach(() => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 720 });
+    const rect = (top: number, h: number): DOMRect => ({ top, bottom: top + h, left: 133, right: 699, width: 566, height: h, x: 133, y: top, toJSON: () => ({}) }) as DOMRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.id === 'legend') return rect(LEGEND, 112);
+      if (this.id === 'header') return rect(0, HEADER);
+      if (this.matches('.cx-crossbar')) return rect(HEADER, CROSSBAR - HEADER);
+      if (this.matches('.cx-dropup-row')) return rect(ROW, ROW_H);
+      return rect(0, 0);
+    });
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.matches('.cx-dropup') ? NATURAL : 0;
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: size.w });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: size.h });
+    document.documentElement.style.removeProperty('--cx-dropup-max');
+  });
+
+  it('the list opens above, the larger room, and its cap ends 8px under the category row', () => {
+    page = bootConsole(document, window, sampleAdapters() as Adapters, { keymap: true });
+    const { ctl } = page;
+    const S = CATS.findIndex((c) => c.id === 'options');
+    ctl.S.input = 'pad';
+    ctl.S.cat = S;
+    ctl.S.item[S] = homeItems('options', ctl.S, ctl.A).findIndex((x) => x.act === 'themes');
+    page.render();
+    ctl.press('cross');
+    const up = document.querySelector<HTMLElement>('#stage .cx-dropup')!;
+    expect(up.classList.contains('is-above')).toBe(true);
+    const top = ROW - GAP - Math.min(maxOf(), NATURAL);
+    expect(top).toBeGreaterThanOrEqual(CROSSBAR + 8);
+    expect(top).toBeLessThan(CROSSBAR + 9);                             // capped to the room, not to nothing
   });
 });

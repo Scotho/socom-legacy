@@ -72,6 +72,30 @@
 :root[data-console] .cx-replay-controls__divider { flex: none; width: 1px; height: 22px; margin: 0 0.5rem; background: color-mix(in srgb, var(--s2u-lx-ink) 12%, transparent); }
 :root[data-console] .cx-replay-speed__value { min-width: 3.5rem; text-align: center; font: 400 calc(0.9375rem * var(--cx-text-scale))/1 var(--s2u-font-mono); font-variant-numeric: tabular-nums; color: var(--s2u-lx-ink-hi); }
 
+/* A caller's segmented control at the readout's end (a browser adaptation; `transport.ts` `tools`, `view.ts`
+   `extraTools`; what it says and does is the caller's): a radio group -- its icon, then its segments in the mono face in
+   capitals, each a target at least --s2u-hit-min high, the unchecked in the ink at 62 % -- the checked segment lit in its
+   tone (data-tone: the ink, the accent, the section, the bad -- the console's own tokens) with a 14 % fill and a 2 px
+   underline; and one cycling button, its icon in the state's tone and a one-letter badge, drawn in the group's place at
+   the phone rule (the end of this sheet) and nowhere else. */
+:root[data-console] .cx-replay-seg { flex: none; display: inline-flex; align-items: stretch; margin-left: 0.5rem; border-radius: var(--s2u-radius-lx-row); box-shadow: inset 0 0 0 1px var(--s2u-lx-edge); }
+:root[data-console] .cx-replay-seg__icon { align-self: center; width: 1.125rem; height: 1.125rem; margin: 0 0.25rem 0 0.625rem; color: color-mix(in srgb, var(--s2u-lx-ink) 62%, transparent); }
+:root[data-console] .cx-replay-seg__opt { min-height: var(--s2u-hit-min); padding: 0 0.625rem; border: 0; border-radius: 0; appearance: none; background: none; cursor: pointer; font: 400 calc(0.75rem * var(--cx-text-scale))/1 var(--s2u-font-mono); letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; color: color-mix(in srgb, var(--s2u-lx-ink) 62%, transparent); transition: background var(--s2u-dur-fast) var(--s2u-ease), color var(--s2u-dur-fast) var(--s2u-ease); }
+:root[data-console] .cx-replay-seg__opt:last-child { border-radius: 0 var(--s2u-radius-lx-row) var(--s2u-radius-lx-row) 0; }
+:root[data-console] .cx-replay-seg__opt:hover { background: color-mix(in srgb, var(--s2u-lx-ink) 10%, transparent); }
+:root[data-console] .cx-replay-seg__opt:is(:focus-visible, .is-focused) { outline: var(--s2u-focus-w) solid var(--s2u-focus); outline-offset: -2px; }
+:root[data-console] .cx-replay-seg__opt[aria-checked="true"][data-tone="ink"] { color: var(--s2u-lx-ink-hi); background: color-mix(in srgb, var(--s2u-lx-ink) 14%, transparent); box-shadow: inset 0 -2px 0 var(--s2u-lx-ink); }
+:root[data-console] .cx-replay-seg__opt[aria-checked="true"][data-tone="accent"] { color: var(--s2u-lx-accent); background: color-mix(in srgb, var(--s2u-lx-accent) 14%, transparent); box-shadow: inset 0 -2px 0 var(--s2u-lx-accent); }
+:root[data-console] .cx-replay-seg__opt[aria-checked="true"][data-tone="section"] { color: var(--s2u-lx-section); background: color-mix(in srgb, var(--s2u-lx-section) 14%, transparent); box-shadow: inset 0 -2px 0 var(--s2u-lx-section); }
+:root[data-console] .cx-replay-seg__opt[aria-checked="true"][data-tone="bad"] { color: var(--s2u-lx-bad); background: color-mix(in srgb, var(--s2u-lx-bad) 14%, transparent); box-shadow: inset 0 -2px 0 var(--s2u-lx-bad); }
+:root[data-console] .cx-replay-seg__cycle { display: none; position: relative; }
+:root[data-console] .cx-replay-seg__cycle[data-tone="ink"] { color: var(--s2u-lx-ink-hi); }
+:root[data-console] .cx-replay-seg__cycle[data-tone="accent"] { color: var(--s2u-lx-accent); }
+:root[data-console] .cx-replay-seg__cycle[data-tone="section"] { color: var(--s2u-lx-section); }
+:root[data-console] .cx-replay-seg__cycle[data-tone="bad"] { color: var(--s2u-lx-bad); }
+:root[data-console] .cx-replay-seg__cycle-icon { width: 1.375rem; height: 1.375rem; }
+:root[data-console] .cx-replay-seg__badge { position: absolute; right: 0.25rem; bottom: 0.25rem; font: 500 calc(0.625rem * var(--cx-text-scale))/1 var(--s2u-font-mono); letter-spacing: 0.04em; color: inherit; pointer-events: none; }
+
 /* RV2-08 (the RV2 plan §2 "Phone"): at the console's phone rule and its short landscape the bar stacks to its three
    lines -- the band; the controls (to the start, back 10 s, Previous round, play, Next round, on 10 s, to the end, in
    RB-33's order: view.ts takes the snapshot steps and their divider out, Transport.layout; wrapping where the line is
@@ -85,6 +109,8 @@
   :root[data-console] .cx-replay-btn--play { margin: 0 0.125rem; }
   :root[data-console] :is(.cx-replay-time, .cx-replay-chip) { margin-left: 0; }
   :root[data-console] .cx-replay-speed__value { min-width: 2.75rem; }
+  :root[data-console] .cx-replay-seg { display: none; }
+  :root[data-console] .cx-replay-seg__cycle { display: grid; place-items: center; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -241,6 +241,27 @@ describe('RE-6 (research 249 §2): Home lands on the round\'s first tick, where 
     expect(marks()).toEqual([]);
   });
 
+  it('FUSE-MONOTONE: a seek back under the same plant shows the earlier higher fuse, not the clamp of the later one', async () => {
+    // a browser adaptation (`BombPage.defuseTimer`): the figure never rises under one plant live, but a replay seek is a
+    // new welcome (`ReplayClient.seekTo`), so scrubbing back shows the fuse as it stood at the target
+    const planted = { ...reset, state: BOMB_STATE.planted, pos: [1300, 47, 1450], planter: 1, plantingTeam: 'seal', detonateTick: 1900, pickupAfterTick: 0 } as unknown as BombWire;
+    const p = await replayPage(segment([[1, { type: 'bomb', ...reset }], [1, roundStart(1)], [100, { type: 'bomb', ...planted }]]));
+    const hud = { setExtraMarks: vi.fn(), setDefuseTimer: vi.fn(), setHoldBar: vi.fn(), postMessage: vi.fn() };
+    const bomb = new BombPage(p.replay, {
+      id: () => null, team: () => null, alive: () => false, feet: () => null, actions: () => [], look: () => null,
+      serverTick: () => p.replay.serverTick(),
+    }, { hud });
+    const fuse = (): unknown => { bomb.hudFrame(); return hud.setDefuseTimer.mock.calls.at(-1)?.[0]; };
+    p.replay.seek(500);
+    expect(bomb.state()?.state).toBe(BOMB_STATE.planted);
+    expect(fuse()).toBeCloseTo((1900 - 500) / HZ, 9);
+    p.replay.seek(300);
+    expect(fuse()).toBeCloseTo((1900 - 300) / HZ, 9);
+    expect(p.replay.step(-1)).toBeLessThan(300);           // a step back is a seek too
+    expect(fuse()).toBeCloseTo((1900 - p.replay.serverTick()) / HZ, 9);
+    expect(fuse() as number).toBeGreaterThan((1900 - 300) / HZ);
+  });
+
   it('a round that starts later (the launch hold, its countdown before it): Home lands on that round\'s start', async () => {
     const p = await replayPage(segment([[20, { type: 'countdown', seconds: 3 }], [200, { type: 'bomb', ...reset }], [200, roundStart(200)]]));
     p.replay.seek(500);

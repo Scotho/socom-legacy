@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PerspectiveCamera, Scene } from 'three';
 import { GAME_FRAME_DT } from '@s2u/scene';
 import {
-  ACTION_PLANT_RAISE_READING, ease, HELD_TRIGGER_ITEM_RAISE_READING, RAISE_CAPABILITY_GATE_READING, RAISE_TIMES, ZERO_RAISE_TIMES,
+  ACTION_PLANT_RAISE_READING, ease, Envelope, HELD_TRIGGER_ITEM_RAISE_READING, RAISE_CAPABILITY_GATE_READING, RAISE_TIMES, ZERO_RAISE_TIMES,
   RaiseFeed, REMOTE_HAND_RAISE_READING, THROW_LAST_GRENADE_RAISE_READING, THROW_RIFLE_RAISE_READING, throwReleaseOf, WeaponRaise,
 } from '../src/weaponRaise';
 import { Play } from '../src/play';
@@ -43,10 +43,11 @@ const DT = GAME_FRAME_DT;
 /**
  * LATER 185: a cold rifle's linear weight one and two updates into the rise, in float32 toward zero (research 215 s8.4):
  * at the envelope's size (100000.59375 from the start) a tick takes 5/128 s, so 5/128 and 10/128 s over the 0.1 s float.
+ * LATER 1806: a tick takes 4/128 s (the tick cut to the time left's grid, r0004's words), so 4/128 and 8/128 s.
  */
-const RISE = [0.3906249701976776, 0.7812499403953552] as const;
+const RISE = [0.3125, 0.625] as const;
 /** LATER 185: the linear weight one update after a lower asked from `RISE[k]`: `(RISE[k] x 0.5 - dt) / 0.5`, in float32. */
-const FALL_FROM = [0.3238905072212219, 0.7145154476165771] as const;
+const FALL_FROM = [0.2457655370235443, 0.5582655668258667] as const;   // LATER 1806: from the 4-ulp RISE
 const IDLE = { trigger: false, aiming: false };
 const FIRING = { trigger: true, aiming: false };
 /** A hand grenade up, one left, the trigger idle: the hand's class 'y'. */
@@ -113,7 +114,8 @@ describe('NU-8a B1: the rifle through a throw and a placing (research 326 §6 B1
     expect(w[87]).toBe(0);                                               // R+90: the uncut end's
   });
 
-  it("the pistol hand's throw rides outside both gates (326 §1.6, its review's F2): lowered on the next update by the bit-7 branch", () => {
+  // B2-19 = LATER 1484: no hold feeds 'ungated' in r0004's form (`throwReleaseOf`); the branch is r0001's, pinned here.
+  it("an ungated release (r0001's pistol peek tosses; 326 §1.6, its review's F2): lowered on the next update by the bit-7 branch", () => {
     const cold = new WeaponRaise();
     cold.frame(DT, { ...Y, release: 'ungated' });
     expect(cold.envelope.linear()).toBeCloseTo(RISE[0], 5);                // LATER 185: a game frame's rise (was 1/6)
@@ -298,12 +300,15 @@ describe("NU-8a B1 on the page's body: Play hears the hold's start and the hand 
     [ease(RISE[0]), ease(RISE[1]), ease(FALL_FROM[1])].forEach((x, i) => expect(t[i]).toBeCloseTo(x, 5));
   });
 
-  // The review's F1: `Pistol peek right toss` (DAT_003deb28) and `Pistol peek left toss` (DAT_003deb38), paired with
-  // the rifle's peek tosses at D:L494720-494721, are in neither `FUN_0059d830`'s list (D:L457352-457355) nor
-  // `FUN_005a7d10`'s (D:L462579-462582): outside the gates, as the pistol's standing throw. Was: filed as inside.
-  it("the pistol hand's peek tosses (the rifle's lean codes with the pistol in hand) ride outside the gates: lowered on the next update; the rifle's peek tosses inside", () => {
-    expect(throwReleaseOf('seal_toss_rlean', true)).toBe('ungated');
-    expect(throwReleaseOf('seal_toss_llean', true)).toBe('ungated');
+  // B2-19 = LATER 1484 (R4P-211's IsThrowing task; reading, pending review): `Pistol peek right toss` (DAT_003deb28) and
+  // `Pistol peek left toss` (DAT_003deb38) are in neither r0001 list -- `FUN_0059d830`'s inline one (D:L457352-457355)
+  // nor `FUN_005a7d10`'s (D:L462579-462582), the same words -- but r0004's CanStartThrow (0x005a3350, D4:L498360-498393)
+  // asks IsThrowing(actor, 0) (0x005ad9f0) in place of its list, and that one holds them (D4:L503634-503657; the triage's
+  // r0004 side, not re-read here): inside the gates, as every other throw. The bit-7 branch waits for the pop; a hand
+  // grenade left lowers it two updates on, as the rifle's `Throw grenade`. Was (r0001): outside, lowered on the next update.
+  it("the pistol hand's peek tosses (the rifle's lean codes with the pistol in hand) ride inside the gates in r0004 (IsThrowing(actor, 0)): not lowered on the next update", () => {
+    expect(throwReleaseOf('seal_toss_rlean', true)).toBe('gated');
+    expect(throwReleaseOf('seal_toss_llean', true)).toBe('gated');
     expect(throwReleaseOf('seal_toss_rlean', false)).toBe('gated');
     expect(throwReleaseOf('seal_toss_llean', false)).toBe('gated');
     expect(throwReleaseOf('seal_p_tossgrenade', true)).toBe('gated');
@@ -312,9 +317,9 @@ describe("NU-8a B1 on the page's body: Play hears the hold's start and the hand 
       lean.play.setItem('pistol');
       lean.run(30);
       lean.hold(clip);
-      const p = lean.run(2);
-      expect(p[0], clip).toBeCloseTo(ease(RISE[0]), 5);                    // LATER 185: was ease(1/6), ease(2/15) at 1/60 s
-      expect(p[1], clip).toBeCloseTo(ease(FALL_FROM[0]), 5);           // R+1: down from RISE[0] x 0.5 s
+      const p = lean.run(3);
+      // the rifle's standing throw's three (above): up at the release, still rising at R+1, down from R+2
+      [ease(RISE[0]), ease(RISE[1]), ease(FALL_FROM[1])].forEach((x, i) => expect(p[i], `${clip} R+${i}`).toBeCloseTo(x, 5));
     }
   });
 
@@ -376,7 +381,7 @@ function pageRig() {
   const walk = {
     grid: () => null, gridOfGround: () => null, snapshot: () => s, view: () => 'third', fireAim: () => null, feet: () => s.feet,
     drawnFeet: () => s.feet, hold: (clip: HoldClip) => { s.hold = clip; s.holdSerial = ++serial; return true; },
-    mode: () => 'walk', isDead: () => false, fireAllowed: () => true, swapGate: () => true, onActionEnd: () => () => {},
+    mode: () => 'walk', isDead: () => false, fireAllowed: () => true, placeRefused: () => null, swapGate: () => true, onActionEnd: () => () => {},
     launcherRaised: () => {}, launcherLowered: () => {}, launcherCleared: () => {}, onLauncherStickLower: () => () => {},
   };
   const firearm = {
@@ -903,5 +908,41 @@ describe("ER-2: a copy replays its owner's raise state (BodyFlag.Raised -> Raise
     r.input.trigger = true; r.run(12); r.input.trigger = false; r.run(1);
     expect(r.play.weaponStats().raise.weight).toBe(1);
     expect(r.run(Math.round(4 / DT)).every((x) => x === 1)).toBe(true);  // the copy's own countdown holds it
+  });
+});
+
+/**
+ * LATER 1806 RAISE-ENVELOPE-TICK (atlas-parity's read later1485-fire-blend-raise.md, sha256 49e6d909...; reading,
+ * D4:L479363-479393; the capture RIFLE-RANGE-F-RAISE-POSE-r0004 v2, measured memory, six trials): r0004's envelope word
+ * from a raise's start (in 0.1, hold 100000, out 0.5: 100000.59375, 0x47c3504c) goes 0x47c35048 / 0x47c35044 /
+ * 0x47c35040 over three 1/30 s ticks -- exactly 4 ulps a tick (dt cut to the remaining time's 1/128 grid, then taken
+ * off), a double tick 8 -- so the eased weight is 0.1953, 0.7188, then 1 (the capture's bones 0.195, then 0.717-0.720).
+ */
+describe("LATER 1806: the raise envelope steps 4 ulps a 1/30 s tick (r0004's words)", () => {
+  const word = (x: number): number => new Uint32Array(Float32Array.of(x).buffer)[0]!;
+  it("RED: three ticks from a raise's start leave 0x47c35048, 0x47c35044, 0x47c35040; the weight 0.1953, 0.7188, 1", () => {
+    const e = new Envelope();
+    e.start(0.1, 100000, 0.5);
+    expect(word(e.remaining).toString(16)).toBe('47c3504c');
+    const words: string[] = [], weights: number[] = [];
+    for (let i = 0; i < 3; i++) { e.run(GAME_FRAME_DT); words.push(word(e.remaining).toString(16)); weights.push(e.weight()); }
+    expect(words).toEqual(['47c35048', '47c35044', '47c35040']);
+    expect(weights[0]).toBeCloseTo(0.1953125, 7);
+    expect(weights[1]).toBeCloseTo(0.71875, 6);              // the ease toward zero leaves it an ulp under
+    expect(weights[2]).toBe(1);
+  });
+
+  it('RED: a double tick (2/30 s) takes 8 ulps: 0x47c3504c to 0x47c35044', () => {
+    const e = new Envelope();
+    e.start(0.1, 100000, 0.5);
+    e.run(2 * GAME_FRAME_DT);
+    expect(word(e.remaining).toString(16)).toBe('47c35044');
+  });
+
+  it('the run never goes under 0, and a dt over what is left spends it', () => {
+    const e = new Envelope();
+    e.start(0.1, 0, 0.5);
+    expect(e.run(10)).toBe(0);
+    expect(e.run(GAME_FRAME_DT)).toBe(0);
   });
 });

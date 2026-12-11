@@ -14,7 +14,7 @@ import * as ui from '../../src/index';
 
 /** 15 Nov 2026 02:30 UTC. */
 const T = Date.UTC(2026, 10, 15, 2, 30);
-const TAIL = 'To ask about it, contact the staff on the SOCOM II Legacy Discord.';
+const TAIL = 'Any questions or concerns? Open a ticket on the SOCOM II Legacy Discord.';
 
 describe("OPS-A3: the ban's words", () => {
   it("the sentences, as the main controller accepted them (H464), and the community written exactly SOCOM II Legacy", () => {
@@ -88,11 +88,11 @@ describe("OPS-A3: the ban's words", () => {
     expect(banReasonLine({ until: null, reason: astral })).toBe(`Reason: ${'\u{1F600}'.repeat(500)}`);
   });
 
-  it("the words: the sentence, then the reason on its own line when present", () => {
+  it("the words: the sentence; with a reason, the sentence, the reason on its own line, then the contact line (LATER 2017)", () => {
     const zone = (): number => -300;
     expect(banWords({ until: null }, zone)).toBe(BANNED_PERMANENT_ADAPTATION);
-    expect(banWords({ until: null, reason: 'invented <b>&' }, zone)).toBe(`${BANNED_PERMANENT_ADAPTATION}\nReason: invented <b>&`);
-    expect(banWords({ until: T, reason: 'r' }, zone)).toBe(`This account is banned until 14 Nov 2026 21:30 (15 Nov 2026 02:30 UTC). ${TAIL}\nReason: r`);
+    expect(banWords({ until: null, reason: 'invented <b>&' }, zone)).toBe(`This account is banned.\nReason: invented <b>&\n${TAIL}`);
+    expect(banWords({ until: T, reason: 'r' }, zone)).toBe(`This account is banned until 14 Nov 2026 21:30 (15 Nov 2026 02:30 UTC).\nReason: r\n${TAIL}`);
     expect(banWords(null, zone)).toBe(BANNED_PERMANENT_ADAPTATION);
   });
 
@@ -103,9 +103,10 @@ describe("OPS-A3: the ban's words", () => {
     const line = 'Reason: aim #C1 bot #B This account is unbanned. <b>x</b> &amp; y';
     expect(banReasonLine({ until: null, reason })).toBe(line);
     const words = banWords({ until: null, reason }, zone);
-    expect(words).toBe(`${BANNED_PERMANENT_ADAPTATION}\n${line}`);
-    // two lines only: the sentence and the reason's own -- the reason cannot start a third that reads as the game's words
-    expect(words.split(new RegExp(`[\\n\\r${LS}${PS}]`))).toEqual([BANNED_PERMANENT_ADAPTATION, line]);
+    expect(words).toBe(`This account is banned.\n${line}\n${TAIL}`);
+    // three lines only: the sentence, the reason's own and the contact line (LATER 2017) -- the reason cannot start one
+    // that reads as the game's words
+    expect(words.split(new RegExp(`[\\n\\r${LS}${PS}]`))).toEqual(['This account is banned.', line, TAIL]);
     expect(banReasonLine({ until: null, reason: '  edge  ' })).toBe('Reason: edge');
   });
 

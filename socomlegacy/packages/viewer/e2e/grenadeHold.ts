@@ -27,7 +27,9 @@ import { stepThrowPower, THROW_PARAMS, THROW_POWER_RISE } from '@s2u/scene';
  * only slack, float rounding. A substep is also no longer than its frame (`real / n` with `n >= 1`), and frame `i`
  * lasted at most `t_i - t_(i-2)`: the upper curve steps at `stepCapS`, the least of 0.1 s and the longest raising frame
  * the trace allows, which keeps a fast host's short hold tight. Without a sample `i-2` the high bound is unbounded and
- * the upper power 1 (the spec waits two probe frames before a press, so its traces always have one).
+ * the upper power 1 (the spec waits two probe frames before a press, so its traces always have one). LATER 1302: the
+ * hold's first two game frames add nothing, so the first run's first raising frame is left out of the low bound (it may be
+ * mostly dead time); the high bound keeps it (an over-count, on the safe side).
  */
 export const THROW_POWER_STEP_MAX_S = 0.1;   // ../src/grenade.ts THROW_POWER_STEP_MAX_S (pinned by test/e2eGrenadeHold.test.ts)
 export const POWER_EPSILON = 1e-6;
@@ -88,7 +90,9 @@ export function measureHold(frames: readonly HoldFrame[], thrownPower: number): 
       longest = Math.max(longest, k >= 2 ? frames[k]!.t - frames[k - 2]!.t : Infinity);
       longestFrameMs = Math.max(longestFrameMs, frames[k]!.t - frames[k - 1]!.t);
     }
-    low += (frames[j - 1]!.t - before.t) / 1000;
+    // LATER 1302: the first run's first raising frame may be mostly the hold's dead time from the press (two game frames,
+    // `THROW_POWER_DEAD_FRAMES_READING`), its chase only the part past them: the low bound leaves that frame out.
+    low += Math.max(0, frames[j - 1]!.t - (i === first ? frames[i]!.t : before.t)) / 1000;   // a one-frame first run: 0
     high += i >= 2 ? (end.t - frames[i - 2]!.t) / 1000 : Infinity;
     i = j;
   }

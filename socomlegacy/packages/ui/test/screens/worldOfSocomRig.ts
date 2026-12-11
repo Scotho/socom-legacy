@@ -112,6 +112,8 @@ export interface WorldRigOptions {
   face?: (name: string) => TextFace | null;
   captions?: CaptionSource | null;
   hasTexture?: (name: string) => boolean;
+  /** LATER 1777: the voice object's talk flag (`CZNetVoice` +0x4a) for the popup's lobby step (`DialogPartsOptions.talkFlag`); absent, none. */
+  talkFlag?: () => boolean;
   /** One valve store for every launch, as the page's opener holds it (ONL-10's relaunch); absent, each boot makes its own. */
   valves?: ValveStore;
   /**
@@ -143,7 +145,7 @@ export function worldRig(o: WorldRigOptions = {}) {
   const face = o.face ?? (() => fixture);
   const uiVars = new UiVarManager();
   const captions: CaptionSource = o.captions ?? new LocService([readLocArchive(LOC!, 'UIMn')]);
-  const parts = new DialogPartsHost({ popupObject: () => m.queue.popupObject, face, captions, uiVars, hasTexture: o.hasTexture });
+  const parts = new DialogPartsHost({ popupObject: () => m.queue.popupObject, face, captions, uiVars, hasTexture: o.hasTexture, ...(o.talkFlag ? { talkFlag: o.talkFlag } : {}) });
   const sound: UiSoundOutput & { log: string[] } = { log: [], play(name) { this.log.push(`play ${String(name)}`); }, stopAll() { this.log.push('stopAll'); }, fadeAll() { this.log.push('fadeAll'); }, streaming(on) { this.log.push(`streaming ${on}`); } };
   const cues = new UiSoundCues(frontEndSoundTable(SOUND_SCRIPT as never, new Map([['HUDUI', { names: new Map<string, number>() }]])), { teletype: '.TYPE', back: '.BACK', selection: '.METAL' }, [], sound);
   const selections: number[] = [];
@@ -151,10 +153,10 @@ export function worldRig(o: WorldRigOptions = {}) {
   let opened = '', builtName = '';
   const dispatch = host.dispatch.bind(host);
   host.dispatch = (cmd: ZAnimUiCommand, time) => { const r = dispatch(cmd, time); outcomes.push({ tick: frames, dialog: builtName, fn: cmd.fn ?? '', arg: cmd.arg, node: cmd.node, op: (cmd.opcodeByte - 0xe8) & 0xff, loc: cmd.loc, o: r }); return r; };
-  let held: PadSlotName | null = null;
+  let held: PadSlotName[] = [];
   const input = new MenuInput({ machine: () => m, parts, selection: () => { selections.push(frames); } });
   input.register(host);
-  input.source = { read: () => ({ down: new Set<PadSlotName>(held ? [held] : []), stickX: 0, stickY: 0 }) };
+  input.source = { read: () => ({ down: new Set<PadSlotName>(held), stickX: 0, stickY: 0 }) };
   const usb: UsbKey[] = [];
   let skb: SoftKeyboardFrontEnd | null = null;
   if (o.keyboard) {
@@ -246,14 +248,17 @@ export function worldRig(o: WorldRigOptions = {}) {
   const run = (n = 1): void => { for (let i = 0; i < n; i++) frame(); };
   const settle = async (n = 1): Promise<void> => { for (let i = 0; i < n; i++) { frame(); await Promise.resolve(); await Promise.resolve(); } };
   /** One button down for one frame (FALLING), up the next (RISING), then `after` idle frames. */
-  const press = (name: PadSlotName, after = 2): void => { held = name; frame(); held = null; for (let i = 0; i < after; i++) frame(); };
+  const press = (name: PadSlotName, after = 2): void => { held = [name]; frame(); held = []; for (let i = 0; i < after; i++) frame(); };
   /** Typed on the USB keyboard a key a frame, then `end` (ENTER by default) and 12 frames (the `keyboard` option's). */
   const type = (text: string, end: UsbKey | null = USB_ENTER): void => {
     for (const k of usbKeys(text)) { usb.push(k); frame(); }
     if (end) { usb.push(end); frame(); run(12); }
   };
-  /** A button held down from the next frame (FALLING, then DOWN each frame) until `hold(null)` lets it go (RISING). */
-  const hold = (name: PadSlotName | null): void => { held = name; };
+  /**
+   * A button held down from the next frame (FALLING, then DOWN each frame) until `hold(null)` lets it go (RISING); LATER
+   * 1777: several at once as a list (a button in both lists stays DOWN).
+   */
+  const hold = (name: PadSlotName | readonly PadSlotName[] | null): void => { held = name === null ? [] : typeof name === 'string' ? [name] : [...name]; };
   /** A switch to `dialog` asked of the table's SwitchMenu, as a page's return to this menu asks it, and run to the build. */
   const switchTo = async (dialog: string): Promise<void> => {
     const built = builds.length;

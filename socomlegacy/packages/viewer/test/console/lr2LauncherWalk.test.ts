@@ -46,18 +46,19 @@ afterEach(() => { vi.useRealTimers(); });
 describe('launcherPolish pad walk: R1 from Settings > Launcher', () => {
   it('the sample adapters (the spec\'s page): one strip, so R1 from Controller is Network, Account, then App', () => {
     const s = setup(false);
-    expect(optCategories(s.S, s.A).map((c) => c.label)).toEqual(['Display', 'Audio', 'Controller', 'Network', 'Account', 'App', 'Appearance']);
+    expect(optCategories(s.S, s.A).map((c) => c.label)).toEqual(['Display', 'Audio', 'Controller', 'Network', 'Account', 'System', 'Appearance']);
     expect(optCategories(s.S, s.A).some((c) => c.family)).toBe(false);
     toLauncher(s);
     s.c.press('r1'); expect(s.tab()).toBe('Network');
     s.c.press('r1'); expect(s.tab()).toBe('Account');
-    s.c.press('r1'); expect(s.tab()).toBe('App');
+    s.c.press('r1'); expect(s.tab()).toBe('System');
   });
 
-  it('the live adapter: layout A -- R1 from Controller reaches Appearance, then App', () => {
+  it('the live adapter: the LUI-2 rail -- Settings first item opens Controller, and R1 walks every tab, wrapping', () => {
     const s = setup(true);
-    toLauncher(s);
-    s.c.press('r1'); expect(s.tab()).toBe('Appearance');
-    s.c.press('r1'); expect(s.tab()).toBe('App');
+    s.S.cat = CATS.findIndex((x) => x.id === 'options');
+    s.S.item[s.S.cat] = 0;
+    s.c.press('cross'); expect(s.tab()).toBe('Controller');
+    for (const t of ['Video', 'HUD', 'Audio', 'Voice & chat', 'Launcher', 'System', 'Controller']) { s.c.press('r1'); expect(s.tab()).toBe(t); }
   });
 });

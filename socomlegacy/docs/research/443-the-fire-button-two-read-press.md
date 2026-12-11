@@ -88,6 +88,25 @@
   - The 30-site table (corrected from "32", review F1) is owed as a reading. The build changes the fire button only.
     (D) reading, reviewed (review N5).
 
+## 1a. Measured on r0004 (RIFLE-RANGE-A-r0004, W5 B4 #22 check)
+
+**PROVEN** (the main controller's ruling, 2026-11-28; atlas-parity): a MEMORY TRACE of the original compared value for value, 32 PCSX2 trials -- a PC run, NOT the box configuration. **Held by:** fact 6 ONLY -- `viewer/test/rifleRangeA.capture.test.ts` (SEAT-CAPTESTS, 2026-11-29; its "spacing" test, `S2U_RIFLE_RANGE_A_RECORD`): the within-pull gap is the port's `fireFrames(FireWait, 3)` on 43 of the M4A1's 48 gaps and within one update on all (and so for the AK-47, the M4A1 SD and the 552SD at 4 updates, one AK-47 gap of 6 named); `FIRE_WAIT_RUN_SCALE` 0.85 reds it. **Facts 1-5 are still OWED a capture-scored spec** (that file reads neither the weapon-state word nor the trigger's raise, nor the pull count and timer before a pull).
+
+1. After a state load the rifle is lowered: A+0xf74 = 2 on every row before the trigger leaves 0 (32 / 32).
+2. The raise is asked on the update the trigger leaves 0: A+0xf74 goes 2 -> 17 on the press row (26 / 26 with a sampled C+0x118 = 2 row; 32 / 32 at 17 on the first non-zero trigger row).
+3. The first round comes 2 updates after the ask (31 / 32), or 3 when the gap holds a short 0.0167 s update (1 / 32: A-M4-A1-2, the only such trial) -- so the raise wait runs on TIME, not on an update count.
+4. A second pull with the rifle up fires in its own C+0x118 = 2 update (27 / 27; weapon state 1 between bursts).
+5. The pull count and the fire timer are 0 before both pulls (32 / 32, 27 / 27).
+6. The M4A1 automatic's steady spacing is 3 updates = 3 x 0.0333672 = 0.100102 s (44 / 48 gaps; the 4 four-update gaps each hold or start on a 0.0167 s update). The 0.096 s is the timer's set value; the first read after a round is 0.06263276.
+
+**Tolerance:** exact update counts; the steady spacing 0.100102 s within one update.
+
+**Exceptions (listed, not hidden):** in 6 trials the press update falls between samples or the row is torn, so the first non-zero row reads trigger 1 with the weapon state already 17 -- A-SD-A6w-1, A-SD-A6r-2, A-552-A6w-1, A-552-A6w-2, CS-AK-A1-1, CS-AK-A1-2; all six still fire 2 updates after the ask. The crouched AK trials A2-1 / 2 / 3 show no raise-curve change, so their count rests on the clock and the row sequence only.
+
+**Evidence:** the record captures/rifle-range-a-r0004/RECORD.md (sha256 9cb00957...; the post-load table at :1513-1546); the scoring scripts filed WITH the record at captures/rifle-range-a-r0004/scoring/w5-b4-443/ (9 scripts, SHA256.txt, a README; atlas-maps, 2026-11-28 21:01Z), the record's SHA256.txt covering 260 files (all but video/) sha256 63dd143b7d353f18d877484ef30cfaf140a11e51c0add5f63960ed7d8a4a2d4a; RECORD.md unchanged at 9cb00957...941d; the hub zip 216ed5b1...d222 predates scoring/ (a v2 zip to be cited once it exists); the write-up 443-raise-one-read.ADDENDUM.md (sha256 8e277e4f...).
+
+**Stays READING:** which code line asks the raise (D4:L494556 / D4:L494577); what holds the round (the kit gate's readiness term); the raise wait's length in seconds (0.0501-0.0667 s, inferred from one trial); the state-0 ask terms and the 'y'-item exception (not exercised in these trials).
+
 ## 2. The build (the port)
 - **The page:** the human page's `Fire` samples its trigger once a kit step on a continuous `GAME_FRAME_DT` clock (no
   restart at the press). A transcribed pad step (`viewer src/padButton.ts`, new) feeds the kit gate, and no round leaves
@@ -131,7 +150,7 @@
   - With 0x80 set it also asks `FUN_005a7d10(body, 0)` and clears 0x40 when that answers 0. A forced release is at
     D:L453494-453506.
 - **Not known:**
-  - what sets bits 0x40 / 0x80 (no writer found beside the controller's own clears; not traced);
+  - what sets bits 0x40 / 0x80 (no writer found beside the controller's own clears; not traced) -- **corrected W5 B4 2026-11-28 (reviewed at r0004):** the 'y'-item path sets ctrl+0x170 bit 0x40, the writer this note did not find (s3.1, `RAISE_ONE_READ_A_FRAME_READING`);
   - what `FUN_0059d830` and `FUN_005a7d10` test;
   - whether the branch is ever live for the fire button (R1) on a DualShock 2 in a match.
   - A use other than ordinary fire (e.g. a throw's strength) is possible, and only a guess.
@@ -172,5 +191,5 @@
 | Name | Where | What | Status |
 |---|---|---|---|
 | `PULL_COUNT_CLEAR_AIM_GATE_READING` | viewer `src/fire.ts` `update` (the count clear at an untimed step) | The port clears the pull's count (`kit+0x818`) on a read not held at every untimed kit step, unconditionally. The original clears it only inside `FUN_005c0ae0` (D:L476380-476382, D:L476399-476400), which the kit frame reaches only when `FUN_005c1970` answers (D:L476564-476567). `FUN_005c1970` is not read whole (its read is held with LATER 1143), so a gate moved onto it would be a guess (the main controller 581a5036's ruling, 2026-11-17). Where it refuses, the two may differ. Settled by: the whole read of `FUN_005c1970`. No test of tonight's depends on it (its aim always answers). | reading (the divergence named; not settled); LATER 1149 (travels with LATER 1143) |
-| `RAISE_ONE_READ_A_FRAME_READING` | viewer `src/fire.ts` `padHeldRead`, read by `src/matchFirearm.ts`'s raise input | The rifle's raise now reads the kit step's held answer (the main controller 581a5036's ruling, 2026-11-17: the original asks the raise only at ctrl+0x118 2 or 1, `FUN_005dfe30(.., 1)` D:L453633-453634 / D:L453612-453613, and in a frame the controller D:L418526, the raise tick `FUN_005dfc80` D:L418611, then the kit D:L417907). The port's raise takes ONE trigger input a page frame (`WeaponRaise.frame`), so two limits remain. (1) On a page frame that ends two or more game frames (below about 30 fps; the 0.1 s clamp is three), a press from up is heard at its first step, a game frame early, where the original's first read is state 1 (not held). (2) A press read once and let go before the second read, on a page frame that ends no step, still asks the rifle up, where the original's pad reads 3 and asks nothing. Neither changes a round at 30 or 60 Hz with the press held two reads (raiseRefusal at 30 and 60 Hz, leads 0-3). Settled by: the raise stepped once per game frame inside the kit's loop, if a slow-page or tap capture shows the difference. | reading, pending review (the port's own limit, named) |
+| `RAISE_ONE_READ_A_FRAME_READING` | viewer `src/fire.ts` `padHeldRead`, read by `src/matchFirearm.ts`'s raise input | The rifle's raise now reads the kit step's held answer (the main controller 581a5036's ruling, 2026-11-17: the original asks the raise only at ctrl+0x118 2 or 1, `FUN_005dfe30(.., 1)` D:L453633-453634 / D:L453612-453613, and in a frame the controller D:L418526, the raise tick `FUN_005dfc80` D:L418611, then the kit D:L417907). The port's raise takes ONE trigger input a page frame (`WeaponRaise.frame`), so two limits remain. (1) On a page frame that ends two or more game frames (below about 30 fps; the 0.1 s clamp is three), a press from up is heard at its first step, a game frame early, where the original's first read is state 1 (not held). (2) A press read once and let go before the second read, on a page frame that ends no step, still asks the rifle up, where the original's pad reads 3 and asks nothing. Neither changes a round at 30 or 60 Hz with the press held two reads (raiseRefusal at 30 and 60 Hz, leads 0-3). Settled by: the raise stepped once per game frame inside the kit's loop, if a slow-page or tap capture shows the difference. **Corrected W5 B4 2026-11-28 (reading (reviewed at r0004, W5 B4 2026-11-28)):** the raise ask holds (`SetWeaponState(1)` at ctrl+0x118 2 and 1, D4:L494556 / D4:L494577), but "only at ctrl+0x118 2 or 1" is WRONG: at ctrl+0x118 0 the controller also calls `SetWeaponState(1)` under scope, ctrl+0xc0 enemies, or while the lower delay still runs; and at 2 a 'y'-type item does not ask the raise. This explains RIFLE-RANGE A's late first pull: weapon_state 2 -> 17 on the first ctrl+0x118 = 2 row, the round 2 updates later (3 with a short update) = `RAISE_REFUSAL_FRAMES` 2. | reading, pending review (the port's own limit, named); the raise-ask correction above reviewed at r0004 |
 

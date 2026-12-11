@@ -36,6 +36,8 @@ export interface AiPaintDeps {
   paint(loc: AiLoc, soil: number): boolean;
   /** A stroke or an Apply over: its cells one edit (one undo step). */
   commit(cells: number, label: string): void;
+  /** The Tool panel's body (`./toolSettingsDock`), where the brush's settings go; absent, none drawn. */
+  settingsHost?(): HTMLElement;
 }
 
 type Cell = { loc: AiLoc; at: [number, number, number]; size: [number, number] };
@@ -68,6 +70,8 @@ export class AiPaintTool {
   private readonly hoverMaterial = new MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, depthTest: false, depthWrite: false, side: DoubleSide });
   private readonly selectedMaterial = new MeshBasicMaterial({ color: SELECTED, transparent: true, opacity: 0.55, depthTest: false, depthWrite: false, side: DoubleSide });
   private lastPointer: { x: number; y: number; ndc: Vector2 } | null = null;
+  /** The brush's settings in the Tool panel (its Brush Size), shown while Select or Paint is on in the mode. */
+  private panel: HTMLElement | null = null;
   /** The soil tabs (`Soil`), the brush's size (`Size`) and the modes with Apply (`Tool`), for the mode's toolbar. */
   readonly soilRow: HTMLElement;
   readonly sizeRow: HTMLElement;
@@ -125,6 +129,9 @@ export class AiPaintTool {
   }
 
   /** The mode left: Select again, the selection let go, the tip and the hover gone. */
+  /** The mode taken up: the tools and the brush's settings drawn as they stand. */
+  enter(): void { this.ui(); }
+
   leave(): void {
     this.endStroke();
     this.picking = null;
@@ -252,11 +259,43 @@ export class AiPaintTool {
   private colourNow(): number { return AI_PAINT_KINDS.find((k) => k.kind === this.kind)!.colour; }
 
   /** The tabs, the modes and the cursor as they stand: the active kind's tab lit, each menu kind's soil on it, the size's. */
+  /**
+   * The brush's settings in Tool Properties (the Forge's owner (OT.R112), 2026-12-04: "fix the inconsistencies" -- a brush's settings are its tool's, as the Vertex brush's Radius is): its Brush Size, which Select and Paint both cover; with Sample, or the
+   * mode off, none. Built once, on the Tool panel's body.
+   */
+  private drawPanel(): void {
+    const host = this.deps.settingsHost?.();
+    if (!host) return;
+    const shown = this.deps.active() && this.tool !== 'sample';
+    if (!this.panel) {
+      if (!shown) return;
+      const doc = this.deps.doc;
+      const panel = doc.createElement('div');
+      panel.className = 'fx-ai-legend fx-create-panel fx-tool-panel fx-brush-panel';
+      panel.dataset['toolName'] = 'AI Brush';
+      panel.setAttribute('role', 'group');
+      panel.setAttribute('aria-label', 'AI brush settings');
+      const row = doc.createElement('div');
+      row.className = 'fx-tool-popup-row fx-shape-setting';
+      row.title = 'How many cells across the brush covers: a click selects or paints that square of cells';
+      const word = doc.createElement('span');
+      word.textContent = 'Brush Size';
+      row.append(word, this.sizeRow);
+      panel.append(row);                                      // no title of its own: the section's heading names it
+      host.append(panel);
+      this.panel = panel;
+    }
+    if (this.panel.hidden !== !shown) this.panel.hidden = !shown;
+  }
+
   private ui(): void {
+    this.drawPanel();
     for (const [kind, b] of this.tabs) { const on = this.kind === kind; b.classList.toggle('is-on', on); b.setAttribute('aria-selected', String(on)); }
     for (const [kind, l] of this.soilLabels) l.textContent = aiSoilName(this.soilOf.get(kind)!);
     for (const [n, b] of this.sizeTabs) { const on = this.size === n; b.classList.toggle('is-on', on); b.setAttribute('aria-selected', String(on)); }
     this.toolBar.show(this.tool);
+    // What Apply lays, on it (2026-12-04): the soil type and its soil.
+    this.toolBar.setApplyWhat(`${AI_PAINT_KINDS.find((x) => x.kind === this.kind)!.label} · ${aiSoilName(this.soilNow())}`, this.colourNow());
     if (!this.deps.active()) { this.deps.input.style.cursor = ''; return; }
     this.deps.input.style.cursor = this.sampleNow() ? sampleCursor() : this.tool === 'paint' ? brushCursor(this.colourNow()) : '';
   }

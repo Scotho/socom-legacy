@@ -343,3 +343,97 @@ describe('the review of e5bd22729: the voice object\'s wait, the talk gate, the 
     expect(l.hold(['Circle'], 1).some((f) => f.talk)).toBe(false);
   });
 });
+
+describe("R4P-318 (2): r0004's menu close ends route A's talk (FUN_002d1d20 D4:L181759-181763; the death edge D4:L61775)", () => {
+  it('route A talking (TeamCommand held 0.5 s), then the close: talk false that frame; still held 2 s more, no talk and no menu at the release', () => {
+    const r = rig();
+    const before = r.hold(['Circle'], .5);
+    expect(before.at(-1)!.talk).toBe(true);
+    r.input.closeMenu(r.now());                                    // the close, before this frame's input (the death edge's)
+    const edge = r.hold(['Circle'], STEP);
+    expect(edge[0]!.talk).toBe(false);
+    expect(r.hold(['Circle'], 2).some((f) => f.talk)).toBe(false);   // ignored until let go
+    r.hold([], STEP);
+    expect(r.menu.isOpen()).toBe(false);                           // +0xdcc cleared: the release opens no menu
+    r.hold([], .5);
+    expect(r.menu.isOpen()).toBe(false);
+    // A new press after the let-go: route A talks again (the dead talk too, VOICE_DEAD_TALK_READING; the caller's gate).
+    expect(r.hold(['Circle'], .5).at(-1)!.talk).toBe(true);
+  });
+
+  it("Codex cx-318-voice FAIL (RED): a TeamCommand held 0.2 s -- short of route A's 0.3 s -- through an idle close still talks once the close's timer is out, without a new press", () => {
+    // r0004's CTCM::Close (FUN_002d1d20) clears the hold counter +0xdc8 and the arm latch +0xdcc ONLY in state 5
+    // (D4:L181759-181763); a closed menu's armed, pre-talk hold keeps counting (CTCM::Update, D4:L90882) and talks once
+    // the close is over and its timer out (HandleClosedPad D4:L90544-90546, D4:L90610-90613). The death edge's close.
+    const r = rig();
+    r.hold(['Circle'], .2);
+    const closed = r.now();
+    r.input.closeMenu(closed);                                     // the death edge, before the talk threshold
+    const after = r.hold(['Circle'], 1);
+    expect(after.filter((f) => f.t < closed + .3).some((f) => f.talk)).toBe(false);   // inside the close's 0.3 s: none
+    expect(after.some((f) => f.talk)).toBe(true);                  // the held press, not lost
+  });
+
+  it("Fable delta F1 (RED): a TeamCommand tap straddling an idle close is spent -- its release inside the close's 0.3 s opens no menu; a later tap does", () => {
+    // r0004's HandleClosedPad runs only with the timer +0xdb4 out (D4:L90554); its release-opens branch (D4:L90616) is
+    // inside that gate, and CTCM::Close has just set the timer to 0.3 (D4:L181756-181758): the release is lost, and the
+    // next up frame re-arms (D4:L90545-90546). The press kept through the close (Codex cx-318-voice) must not open it.
+    const r = rig();
+    r.hold(['Circle'], .1);
+    const closed = r.now();
+    r.input.closeMenu(closed);                                     // the death edge (or the solo round reset)
+    r.hold(['Circle'], .1); r.hold([], STEP);                      // released inside the 0.3 s
+    expect(r.menu.isOpen()).toBe(false);
+    r.idleUntil(closed + .5);
+    r.hold(['Circle'], .1); r.hold([], STEP);
+    expect(r.menu.isOpen()).toBe(true);                            // a tap past the timer opens it
+  });
+
+  it("the close with route A idle sets the close's 0.3 s timer all the same: a tap inside it opens nothing, one past it opens the menu", () => {
+    // R4P-318 fold (b) (atlas-parity's L138 read; reading, pending review): r0004's CTCM::Close (FUN_002d1d20) runs
+    // CTCM::Hold(0.3) in every state but 6, a closed idle menu included, before its state-5 talk end.
+    const r = rig();
+    r.hold([], .1);
+    const closed = r.now();
+    r.input.closeMenu(closed);
+    r.hold(['Circle'], .1); r.hold([], STEP);
+    expect(r.menu.isOpen()).toBe(false);                            // inside the 0.3 s
+    r.idleUntil(closed + .5);
+    r.hold(['Circle'], .1); r.hold([], STEP);
+    expect(r.menu.isOpen()).toBe(true);                             // past it
+  });
+
+  it('route B (RUN AND TALK) is not the menu\'s state 5: the close leaves it talking', () => {
+    const r = rig({ runAndTalk: true });
+    expect(r.hold(['L2'], .2).at(-1)!.talk).toBe(true);
+    r.input.closeMenu(r.now());
+    expect(r.hold(['L2'], STEP)[0]!.talk).toBe(true);
+  });
+});
+
+/**
+ * R182 (the controller; mapTransitionRecovery.spec:344 at :276): the recovery's forced closes -- an abandon, then the
+ * new round's reset -- each hold TeamCommand 0.3 s and STACK, as the original: r0004's close `FUN_002d1d20` (D4:L181738-)
+ * calls `FUN_00236a50(0.3, menu, 0)` in every state but 6, a closed menu included, and with its third argument 0 that
+ * function ADDS 0.3 to a timer still running (D4:L91006-91022; r0001 D:L84675-). The menu is a global built once at boot
+ * (`FUN_00237390(0x43fae0)` from the static initializer `FUN_0042bca0`, D4:L362657-362679; its timer -1, D4:L91371), so a
+ * level change resets nothing; the timer counts down in the menu's frame (`FUN_002d1e90` D4:L181790-). A tap inside the
+ * hold opens no menu (as in the original); a tap once it is out opens it. The hold is now READ (`holdLeft`, a browser
+ * instrument, product track: it changes nothing) so a spec waits it out instead of tapping blind.
+ */
+describe('R182: the recovery\'s forced closes stack the TeamCommand hold, read by holdLeft', () => {
+  it('two closes 0.05 s apart hold 0.55 s more; a tap inside opens nothing, a tap after holdLeft reads 0 opens the menu', () => {
+    const r = rig();
+    r.idleUntil(1);
+    r.input.closeMenu(r.now());                                    // the abandon's reset
+    r.idleUntil(1.05);
+    r.input.closeMenu(r.now());                                    // the new round's reset: ADDED, not set
+    expect(r.input.holdLeft(r.now())).toBeCloseTo(0.55, 5);
+    r.hold(['Circle'], .1); r.hold([], STEP);                      // a tap inside the hold
+    expect(r.menu.isOpen(), 'inside the stacked hold: no menu (the original)').toBe(false);
+    while (r.input.holdLeft(r.now()) > 0) r.hold([], STEP);        // what the spec does: wait until it reads 0
+    expect(r.now()).toBeLessThan(1.05 + 0.55 + 2 * STEP);
+    r.hold(['Circle'], .1); r.hold([], STEP);                      // the tap once the hold is out
+    expect(r.menu.isOpen()).toBe(true);
+  });
+});

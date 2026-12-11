@@ -21,7 +21,7 @@ import type { PageHands } from './matchThrow';
 import { Button, TICK_HZ, type Command } from './net/protocol';
 import type { NetPage } from './netPage';
 import type { Play, PlayClips } from './play';
-import { mountShape, onTurretSet, turretReloadCountdown } from './net/emplacement';
+import { dismountFirearm, mountShape, onTurretSet, turretReloadCountdown } from './net/emplacement';
 import type { RemotePlayers } from './remotePlayers';
 import { TurretPage, turretWeapon, type TurretPageDeps } from './turretPage';
 import type { TraversalPage } from './traversalPage';
@@ -45,7 +45,7 @@ import type { WorldState } from './worldState';
 export interface MatchActionsDeps {
   walk: Pick<WalkMode, 'mode' | 'isDead' | 'isLocked' | 'feet' | 'fireAim' | 'lookAim' | 'setCamera' | 'setLocked' | 'setActionFilter' | 'setNetTap'
     | 'syncVictoryMotion' | 'stopVictoryMotionAfter' | 'victoryMotionActive'>
-    & Partial<Pick<WalkMode, 'binoculars' | 'setTurretHold' | 'setTurretAim' | 'pickupClaimed' | 'mountTake' | 'mountUntake' | 'mountRekey' | 'mountRefused' | 'launcherSetOn' | 'turretSet' | 'traversal' | 'actionGateShut' | 'triggerHeld' | 'airAfter' | 'posture'>>;
+    & Partial<Pick<WalkMode, 'binoculars' | 'setTurretHold' | 'setTurretAim' | 'pickupClaimed' | 'mountTake' | 'mountUntake' | 'mountRekey' | 'mountRefused' | 'launcherSetOn' | 'holdingClip' | 'turretSet' | 'traversal' | 'actionGateShut' | 'triggerHeld' | 'airAfter' | 'posture'>>;
   fly: Pick<FlyCamera, 'pose'>;
   /**
    * The doors (`./doorPage`): their target under the reticle, their action; G1, the target's node and valve for its
@@ -85,7 +85,11 @@ export interface MatchActionsDeps {
    * heard: an accepted reload clears the dance (`FUN_005a86b4` -> `FUN_0058a4d0`), as the room's does. RAISE-1577 fix
    * forward: `rearm` (`MatchFirearm.rearm`), where given, lets it go keeping a held R1's level for the next press.
    */
-  firearm: { held(): void; rearm?(): void; fire: Pick<Fire, 'subscribe'> & Partial<Pick<Fire, 'state' | 'mountTake' | 'mountUntake' | 'reloadLocked'>> };
+  firearm: {
+    held(): void; rearm?(): void; fire: Pick<Fire, 'subscribe'> & Partial<Pick<Fire, 'state' | 'mountTake' | 'mountUntake' | 'reloadLocked'>>;
+    /** LATER 1678: the firearm in the hand and one laid there at once (`MatchFirearm.item` / `place`); absent, the hand kept. */
+    item?(): 'rifle' | 'pistol'; place?(to: 'rifle' | 'pistol'): void;
+  };
   net(): NetPage | null;
   /**
    * Chain Reaction's lever when there is no player match (`ActionPage` `offline`). The page pauses its own hooks.
@@ -320,8 +324,8 @@ export function mountActions(d: MatchActionsDeps): MatchActions {
    * A1 (LATER 218; research 215 s8.6 "A1"): the command the kit's timer carried at the take ends on, in this page's numbering,
    * as the room's `mountKit` counts it (branch A). A reload's delay: from the press's command -- its window's end less the
    * delay's commands, as `./netPage` set the window (`seq + round(seconds x TICK_HZ)`) -- plus the kit-timer model's run of
-   * the record's `ReloadDelay` (`./net/emplacement` `turretReloadCountdown`, `FUN_005c0fd0` D:L476549-476563: 61 commands
-   * for 1 s). A bolt's or a pump's after-shot: its seconds left from M (MOUNT_CARRIED_AFTERSHOT_PLACEHOLDER's carry; the room
+   * the record's `ReloadDelay` (`./net/emplacement` `turretReloadCountdown`, `FUN_005c0fd0` D:L476549-476563: 60 commands
+   * for 1 s on the game frame, LATER 1858; was 61 at 1/60). A bolt's or a pump's after-shot: its seconds left from M (MOUNT_CARRIED_AFTERSHOT_PLACEHOLDER's carry; the room
    * counts it on its own lock, `Player.lockTimer`). Either holds the turret's trigger only until the room's first tell of
    * the hold's magazines (`TurretPage.reloading`), which is the word.
    */
@@ -361,6 +365,8 @@ export function mountActions(d: MatchActionsDeps): MatchActions {
     kitLocked: (cmd) => d.firearm.fire.reloadLocked?.(cmd) ?? false,
     // LATER 205 (research 215 §8.7): no mount offered under the launcher's set (`FUN_005b4340(actor, 10)` D:L469528-469531).
     launcherSet: () => walk.launcherSetOn?.() === true,
+    // The CanStartAction fix (c) (r0004's action 10, r4 0x5baed4-0x5baef0): no mount offered while Place claymore plays.
+    placing: () => walk.holdingClip?.() === 'seal_place_claymore',
     // P37: no mount offered while a traversal move holds the mover -- the room's `p.sim.moves?.busy()` ('mount: busy').
     moveBusy: () => walk.traversal?.()?.busy() === true,
     // A1 (LATER 239, 217, 218, 243; research 215 s8.6 "A1"): this page's own take of its reserved turret, before the command
@@ -370,9 +376,15 @@ export function mountActions(d: MatchActionsDeps): MatchActions {
     takeRefused: () => walk.mountRefused?.() ?? walk.isDead(),
     // R4P-R2 (L67; reading, pending review): the release draws a firearm, not the item kept at the mount -- r0004's 0x54a900
     // (D4:L452157-452169; `./net/emplacement` `dismountSlot`): an item in the hand is put away (the room's ROOM-HAND word
-    // follows it; the room clears its own at the release too). The firearm under it stays the page's
-    // (DISMOUNT_FIREARM_UNDER_ITEM_READING).
-    drawn: () => { if (d.grenade.equipped?.()) d.grenade.select?.('rifle'); },
+    // follows it; the room clears its own at the release too). LATER 1678 (DISMOUNT_FIREARM_UNDER_ITEM_READING 'primary';
+    // reading, pending review): then the chosen slot laid in the hand with no swap clip (`dismountFirearm`, the room's
+    // `releaseTurret` the same) -- an item over the pistol comes up on the primary.
+    drawn: (slot) => {
+      if (d.grenade.equipped?.()) d.grenade.select?.('rifle');
+      const item = d.firearm.item?.();
+      const to = slot !== undefined && item !== undefined ? dismountFirearm(slot, item === 'pistol' ? 1 : 0) : null;
+      if (to !== null) d.firearm.place?.(to === 1 ? 'pistol' : 'rifle');
+    },
     took: (m) => {
       const level = d.grenade.mountTake?.();
       windUp = typeof level === 'boolean' ? { m, levels: [{ at: m - 1, held: level }] } : null;   // LATER 532: the level at M - 1

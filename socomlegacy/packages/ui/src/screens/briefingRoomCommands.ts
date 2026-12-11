@@ -400,8 +400,13 @@ function roomPlayerRow(p: RoomPlayerRecord): UiVarValue {
 
 /** The type words GAME DETAILS draws (`FUN_002e1f20` D:L184050-184068: S:0x3f3b78, 0x3f3b48, 0x3f3b80, 0x3f3b58, 0x3f3b68); any other type "UNKNOWN" (S:0x3f3b88). */
 export const GAME_DETAILS_TYPE_WORDS: Readonly<Record<number, string>> = { 1: 'BREACH', 2: 'DEMOLITION', 3: 'ESCORT', 4: 'EXTRACTION', 5: 'SUPPRESSION' };
-/** The EQlimit line's words ('D'[5], `FUN_002e1f20` D:L184087-184099: S:0x3f3bd0, 0x3f3be0, 0x3f3bf0); 0 draws no line, any other value an empty one. */
-export const GAME_DETAILS_EQUIPMENT_WORDS: Readonly<Record<number, string>> = { 1: 'PISTOLS ONLY', 2: 'SHOTGUNS ONLY', 3: 'SNIPERS ONLY' };
+/**
+ * The EQlimit line's words ('D'[5]; 0 draws no line, any value without a word an empty one). 1-3 are r0001's
+ * (`FUN_002e1f20` D:L184087-184099: S:0x3f3bd0, 0x3f3be0, 0x3f3bf0); 4, No Bombs, is r0004's (OT.R97): both details
+ * builders' twins, `r0004:0x002fed80` (D4:L204688-204690) and `r0004:0x002ff360` (D4:L204827-204829), append
+ * "NO BOMBS" (r4 0x0041f750) where r0001 drew the line's ending alone (lead L381, R4-LOB-NOBOMBS; reading, pending review).
+ */
+export const GAME_DETAILS_EQUIPMENT_WORDS: Readonly<Record<number, string>> = { 1: 'PISTOLS ONLY', 2: 'SHOTGUNS ONLY', 3: 'SNIPERS ONLY', 4: 'NO BOMBS' };
 /** The play list's bound (`FUN_002e1f20` D:L184010-184013: 0x20 bytes from the record's +0x1a2, ending at a 0). */
 const PLAY_LIST_BYTES = 0x20;
 
@@ -442,12 +447,29 @@ const mpMission = (missions: readonly MissionRecord[], number: number): MissionR
   missions.find((m) => m.multiplayer && m.number === number);
 
 /**
+ * DGR A2 (MISSION OT.R137, DESERT_GLORY_RESPAWN_ADAPTATION; the owner's intentional divergence, an adaptation): the page's
+ * hook naming a map of the owner's respawn rotation by its number and read type (viewer `ownerRespawnMap`; this package may
+ * not import the viewer). Absent, every reader here is the original's.
+ */
+export type RespawnAlso = (n: number, type: number) => boolean;
+
+/**
+ * DGR A2 (OT.R137): the mission table as a game with RESPAWN on plays it -- a map the hook admits read as SUPPRESSION (5),
+ * the type its room plays (`playedGameType`), so GAME DETAILS and the TYPE filter say what the room does. RESPAWN off or
+ * no hook: the table itself, the original's.
+ */
+export function playedMissions(missions: readonly MissionRecord[], respawn: boolean, also?: RespawnAlso): readonly MissionRecord[] {
+  if (!respawn || also === undefined) return missions;
+  return missions.map((m) => (m.type !== 5 && also(m.number, m.type) ? { ...m, type: 5 } : m));
+}
+
+/**
  * GAME DETAILS of a listed game, as `FUN_002e1f20` (D:L183973-184130) draws the record's 'D' GameStats (research 154
  * R154.5, §7.1): with the mission table, the availability check, the map's name, the type word or MEDLEY and the
  * caption line by line; without one (`missions` null) the settings only. The record is `keep`'s (GameLevel from 'D'[8]
  * when 0). The list path of `GetGameInfo` (ONL-12) and the modern lobby's reader (MU-13d).
  */
-export function gameDetails(e: GameListEntry, missions: readonly MissionRecord[] | null): GameDetails {
+export function gameDetails(e: GameListEntry, table: readonly MissionRecord[] | null, respawnAlso?: RespawnAlso): GameDetails {
   const r = keep(e), d = r.d;
   const playList: number[] = [];
   for (let i = 0; i < PLAY_LIST_BYTES && d[8 + i] !== 0; i++) playList.push(d[8 + i]!);
@@ -455,7 +477,8 @@ export function gameDetails(e: GameListEntry, missions: readonly MissionRecord[]
     rounds: d[1]!, roundMinutes: d[2]!, friendlyFire: (e.rulesSet & 1) !== 0, respawn: (e.rulesSet & 2) !== 0,
     equipment: d[5]!, equipmentWord: GAME_DETAILS_EQUIPMENT_WORDS[d[5]!] ?? null, rankRestrictions: d[7]!, playList, mission: null,
   };
-  if (missions === null) return out;
+  if (table === null) return out;
+  const missions = playedMissions(table, out.respawn, respawnAlso);                         // DGR A2 (OT.R137)
   if (!playList.every((n) => mpMission(missions, n) !== undefined)) {                       // D:L184010-184021
     out.mission = { available: false, mapName: null, typeWord: null, text: 'UNAVAILABLE' };  // D:L184114-184121
     return out;
@@ -469,7 +492,7 @@ export function gameDetails(e: GameListEntry, missions: readonly MissionRecord[]
   let text = `${mapName}\n${typeWord}\nROUND COUNT:${d[1]!}\nROUND TIME:${d[2]!}\n`;        // D:L184031-184078
   if (out.friendlyFire) text += 'FRIENDLY FIRE\n';                                          // D:L184079-184082
   if (out.respawn) text += 'RESPAWN\n';                                                     // D:L184083-184086
-  if (d[5] !== 0) text += `${out.equipmentWord ?? ''}\n`;                                   // D:L184087-184099
+  if (d[5] !== 0) text += `${out.equipmentWord ?? ''}\n`;                                   // D:L184087-184099; 4, r0004 D4:L204688-204690
   out.mission = { available: true, mapName, typeWord, text };
   return out;
 }
@@ -524,13 +547,15 @@ function missionTypeByName(missions: readonly MissionRecord[], name: string): nu
  *   D:L184196-184200;
  * - FRIENDLY FIRE (S:0x3f3bb8) when `mp_friendly_fire` (S:0x3f3c60) is not 0, D:L184201-184205;
  * - RESPAWN (S:0x3f3bc8) when `mp_allow_respawn` (S:0x3f3c80) is not 0, D:L184206-184210;
- * - for an `EQlimit` (S:0x3f3c98) other than 0, PISTOLS ONLY, SHOTGUNS ONLY or SNIPERS ONLY for 1, 2, 3 -- any other
- *   value the line's ending alone (D:L184211-184225).
+ * - for an `EQlimit` (S:0x3f3c98) other than 0, PISTOLS ONLY, SHOTGUNS ONLY or SNIPERS ONLY for 1, 2, 3
+ *   (D:L184211-184225) and NO BOMBS for 4 (r0004's twin `0x002ff360`, D4:L204827-204829; OT.R97) -- any other
+ *   value the line's ending alone.
  * The valves are acquired PERM (`FUN_00351ff0(.., 1)`). `held` null: the lobby's play list as its constructor leaves
  * it, zeros (`FUN_002e0710` D:L182874-182885), and no mission.
  */
-export function currentGameDetails(valves: ValveStore, held: CurrentGameHeld | null, missions: readonly MissionRecord[]): string {
+export function currentGameDetails(valves: ValveStore, held: CurrentGameHeld | null, table: readonly MissionRecord[], respawnAlso?: RespawnAlso): string {
   const v = (name: string): number => valves.acquire(name, VALVE_TYPE.PERM).value;
+  const missions = playedMissions(table, v('mp_allow_respawn') !== 0, respawnAlso);   // DGR A2 (OT.R137)
   const list = held?.playList ?? [];
   const at = (i: number): number => list[i] ?? 0;
   const typeOf = (n: number): number => mpMission(missions, n)?.type ?? 0;      // FUN_002c8b80
@@ -554,7 +579,7 @@ interface GameListFilters { type: number; players: number; speed: number; passwo
  * `FUN_002e3080` (D:L184509-184546): the client's filters over one record -- the game type by its play list
  * (`FUN_002e31e0`, `gameTypePasses`, ONL-15: research 265 §2).
  */
-function passes(r: GameRecord, f: GameListFilters, missions: readonly MissionRecord[]): boolean {
+function passes(r: GameRecord, f: GameListFilters, table: readonly MissionRecord[], respawnAlso?: RespawnAlso): boolean {
   const e = r.e;
   const sec = e.securityLevel >>> 0;
   if (sec !== 0xffffffff && f.password !== 2) {
@@ -562,6 +587,7 @@ function passes(r: GameRecord, f: GameListFilters, missions: readonly MissionRec
     if (locked !== 0 && f.password === 0) return false;
     if (locked === 0 && f.password === 1) return false;
   }
+  const missions = playedMissions(table, (e.rulesSet & 2) !== 0, respawnAlso);         // DGR A2 (OT.R137): RulesSet bit 1, RESPAWN
   if (!gameTypePasses(f.type, playListOf(r.d), missions)) return false;              // FUN_002e31e0 (D:L184527-184530)
   if (f.players > (e.playerCount & 0xffff)) return false;
   if (e.genericField2 > f.speed) return false;
@@ -587,6 +613,11 @@ export interface BriefingRoomCommandsOptions {
   service?: BriefingRoomService;
   /** The client's rooms (0x44f568), ONL-11's records (`WorldOfSocomCommands.rooms()`). */
   rooms: () => readonly ChannelListEntry[];
+  /**
+   * DGR A2 (OT.R137, an adaptation): the page's hook (`ownerRespawnMap`) -- a respawn game on a map it names reads as
+   * SUPPRESSION in GAME DETAILS and the TYPE filter (`playedMissions`). Absent, the original's readers.
+   */
+  respawnAlso?: RespawnAlso;
   /** The running animation's input string (`FUN_00272480`): a row's INPUT_STRING. */
   inputString?: (cmd: ZAnimUiCommand) => string | null;
   /** `DAT_0044f3c8(name, argument)`: a named event into the built dialog with its text. */
@@ -759,7 +790,7 @@ export class BriefingRoomCommands {
   }
 
   /** `FUN_002e3080` over the record `FUN_002e1d50` makes of the entry, at the filters held. */
-  admits(e: GameListEntry): boolean { return passes(keep(e), this.filters, this.o.missions?.() ?? []); }
+  admits(e: GameListEntry): boolean { return passes(keep(e), this.filters, this.o.missions?.() ?? [], this.o.respawnAlso); }
 
   /** GamePlayerFilter as the globals hold it (`DAT_0044f530`). */
   playerFilter(): number { return this.filters.players; }
@@ -848,7 +879,7 @@ export class BriefingRoomCommands {
     const list = this.games.get(room) ?? [];
     list.sort((a, b) => (a.d[6]! - b.d[6]!) || caseless(a.e.gameName, b.e.gameName));
     const missions = this.o.missions?.() ?? [];
-    const rows: UiVarValue[] = list.filter((g) => (g.e.securityLevel >>> 0) !== 0xffffffff && passes(g, this.filters, missions))
+    const rows: UiVarValue[] = list.filter((g) => (g.e.securityLevel >>> 0) !== 0xffffffff && passes(g, this.filters, missions, this.o.respawnAlso))
       .map((g) => ({ type: 'array', value: this.drawnCells(room, g).map((c): UiVarValue => (typeof c === 'string' ? { type: 'string', value: c } : { type: 'int', value: c })) }));
     vars.set(v, { type: 'array', value: rows });
     this.drawnRows = rows.length;
@@ -1001,7 +1032,7 @@ export class BriefingRoomCommands {
   /** `FUN_002e24d0` (D:L184131-184228): `currentGameDetails` over the valves and the held game, into GAME_INFO_DETAILS (`FUN_00386460`, D:L184227). */
   private currentGameInfo(): void {
     const v = this.detailsVar();
-    this.o.uiVars.set(v, { type: 'string', value: currentGameDetails(this.o.valves(), this.o.currentGame?.() ?? null, this.o.missions?.() ?? []) });
+    this.o.uiVars.set(v, { type: 'string', value: currentGameDetails(this.o.valves(), this.o.currentGame?.() ?? null, this.o.missions?.() ?? [], this.o.respawnAlso) });
   }
 
   /**
@@ -1019,7 +1050,7 @@ export class BriefingRoomCommands {
     const room = this.record(this.lobbyName());
     const g = room ? (this.games.get(room) ?? []).find((x) => drawnGameName(x.e.gameName) === name) : undefined;
     if (!g) return;
-    const details = gameDetails(g.e, this.o.missions?.() ?? []);
+    const details = gameDetails(g.e, this.o.missions?.() ?? [], this.o.respawnAlso);
     const m = details.mission!;
     valves.set(MISSION_AVAILABLE_VALVE, m.available ? 1 : 0, VALVE_TYPE.TEMP);
     if (m.available) {

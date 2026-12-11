@@ -60,25 +60,22 @@
  * hand inferred.
  */
 
-import { GAME_FRAME_DT, GameFrameAccumulator, itemClass } from '@s2u/scene';
+import {
+  eeAdd as fadd, eeSub as fsub, f32, fdiv, fmul, GAME_FRAME_DT, GameFrameAccumulator, itemClass,
+} from '@s2u/scene';
 import { holdFamily, type HoldClip, type PlaySnapshot } from './mover';
 
-/**
- * LATER 185: `x` to single precision rounded toward zero, as the EE's FPU (`EE_FPU_ROUNDING_READING`; `packages/ui/src/
- * text/f32.ts` `f32`, transcribed -- the game page's modules import no `@s2u/ui`, as `./roundScreens`' copy).
+/*
+ * LATER 185, LATER 1857 phase 1: the EE's float32 steps are `@s2u/scene`'s `eeFloat.ts` (`f32` toward zero,
+ * `EE_FPU_ROUNDING_READING`; `fadd` / `fsub` its no-guard `eeAdd` / `eeSub`, `EE_ADD_SUB_NO_GUARD_READING`) -- the game
+ * page's modules import no `@s2u/ui`. LATER 1806's `fsubOnGrid` (the envelope's tick: measured, 4 ulps a 1/30 s tick at
+ * 100000.59375, 8 a double tick) is `eeSub` with its `b >= a -> 0` clamp kept at its call site, `run`; the lowering's
+ * (under 0.5 s) runs through it unmeasured, an extrapolation. The alias makes every add / sub here no-guard, not only
+ * `run`'s (LATER 1857 review F2): `easeF32`'s two `fsub`s, `Envelope.total` (two `fadd`s), `Envelope.linear`'s `fadd`
+ * and `fsub`, and the raise tick's (`WeaponRaise.run`, `FUN_005dfc80`) `fsub` and two `fadd`s -- a reading carried past
+ * 1806's one binade, unmeasured; `easeF32` now differs by one ulp from the former exact-then-chop result for most `s`
+ * in (0.5, 1).
  */
-const BOX = new Float32Array(1), BITS = new Uint32Array(BOX.buffer);
-function f32(x: number): number {
-  const r = Math.fround(x);
-  if (!Number.isFinite(x) || r === x || Math.abs(r) <= Math.abs(x)) return r;
-  BOX[0] = r;
-  BITS[0] = BITS[0]! - 1;                                // one step toward zero: the magnitude's bits less one
-  return BOX[0]!;
-}
-const fadd = (a: number, b: number): number => f32(a + b);
-const fsub = (a: number, b: number): number => f32(a - b);
-const fmul = (a: number, b: number): number => f32(a * b);
-const fdiv = (a: number, b: number): number => f32(a / b);
 
 /** `FUN_005dffc0` 0x5dffc0: the rifle's raise envelope, seconds (in, hold -- "until lowered" -- and out). */
 export const RAISE_TIMES = { in: 0.1, hold: 100000, out: 0.5 } as const;
@@ -120,9 +117,13 @@ export const LOWER_DELAY = { base: 5, random: 0 } as const;
  * page frame, the first game frame not yet ended, the fresh spawn's first pull the capture below measures); the frame's
  * dt is `GAME_FRAME_DT` to single precision (its last bit, the timer's product's rounding, unread -- the counts here do
  * not turn on it). Settles: a capture of the press and the round's frame (a fresh spawn's first pull), which also
- * settles the rounding.
+ * settles the rounding. LATER 1806 (MEASURED on PCSX2, r0004: RIFLE-RANGE-F-RAISE-POSE-r0004 v2, six trials; with
+ * atlas-parity's read later1485-fire-blend-raise.md, D4:L479363-479393): the envelope's word from a raise's start goes
+ * 0x47c3504c, 0x47c35048, 0x47c35044, 0x47c35040 -- exactly 4 ulps a 1/30 s tick, 8 a double tick: the tick is cut to
+ * the time left's grid and then taken off (`eeSub`, 1806's `fsubOnGrid`), not taken off exactly and rounded (5 ulps). The weight is
+ * 0.1953, 0.7188, 1 (the capture's bones 0.195, then 0.717-0.720), where the exact subtraction gave 0.3052, 0.9043.
  */
-export const RAISE_ENVELOPE_STEP_READING = 'once a game frame, in float32 toward zero' as const;
+export const RAISE_ENVELOPE_STEP_READING = 'once a game frame, in float32; the tick cut to the time left\'s grid (measured)' as const;
 /** LATER 180: the original's game frames from the press's to the first round from a cleared envelope (chop; 3 to nearest). */
 export const RAISE_REFUSAL_FRAMES = 2;
 /** LATER 185: the raise tick's dt, `GAME_FRAME_DT` in single precision (`RAISE_ENVELOPE_STEP_READING`). */
@@ -187,11 +188,12 @@ export const RAISE_TAIL_EXITS_READING = {
  * branch's edge goes 2 -> 3 -> 0 (D:L453546-453556) and its state 0 lowers for the class 'y' (D:L453598-453600); the
  * after-pop call (D:L453488) is then a no-op (D:L494244) for a rifle already down -- POP-EDGE-REMAP (2026-11-13; the
  * review's F1): not for one up at the pop (the slot's last grenade, or the edge 1 held under the clip with one left),
- * which it lowers, the re-armed press then asking nothing (D:L453637). The pistol hand's throw (`Pistol throw
- * grenade`) and its peek tosses (`Pistol peek right toss`, `Pistol peek left toss`; the review's F1, was: the throw
- * alone) are in neither gate's list (D:L457352-457355, D:L462579-462582): the bit-7 branch lowers it on the next
- * update (D:L453484-453489). A placing's press raises it as the firearm's trigger does (D:L453633-453634). Settles:
- * research 326's capture NU8-1.
+ * which it lowers, the re-armed press then asking nothing (D:L453637). The pistol hand: its standing throw plays the
+ * rifle's `Throw grenade` (LATER 1442), and its peek tosses (`Pistol peek right toss`, `Pistol peek left toss`), in
+ * neither r0001 list (D:L457352-457355, D:L462579-462582), are in r0004's gate -- CanStartThrow 0x005a3350 asks
+ * IsThrowing(actor, 0) (0x005ad9f0), which holds them (B2-19 = LATER 1484, `throwReleaseOf`): every throw rides the
+ * chain above. *Was (r0001): the pistol peek tosses lowered by the bit-7 branch on the next update (D:L453484-453489).*
+ * A placing's press raises it as the firearm's trigger does (D:L453633-453634). Settles: research 326's capture NU8-1.
  */
 export const THROW_RIFLE_RAISE_READING = 'down at a take-up; up at a release, down two updates on with one left' as const;
 
@@ -374,9 +376,12 @@ export class Envelope {
     this.in = this.hold = this.out = this.remaining = 0;
   }
 
-  /** `FUN_00286d40`: `dt` seconds off what is left, not under 0 (D:L130853). */
+  /**
+   * `FUN_00286d40`: `dt` seconds off what is left, not under 0 (D:L130853). LATER 1806: the tick cut to the time left's
+   * grid first (`fsub`: `eeSub`, 1806's `fsubOnGrid`), as r0004's words go (0x47c3504c, 48, 44, 40 a 1/30 s tick).
+   */
   run(dt: number): number {
-    this.remaining = Math.max(0, fsub(this.remaining, dt));
+    this.remaining = this.remaining > 0 && dt < this.remaining ? Math.max(0, fsub(this.remaining, dt)) : 0;
     return this.remaining;
   }
 
@@ -417,8 +422,10 @@ export interface RaiseStats { weight: number; state: 'up' | 'down'; moving: bool
 
 /**
  * NU-8a B1: a throw's release, inside the throw gates (`FUN_0059d830` D:L457352-457355 lists its type: the plain branch
- * runs under it, 'gated') or outside them (the pistol hand's peek tosses: the bit-7 branch on the next update,
- * 'ungated'; LATER 1442).
+ * runs under it, 'gated') or outside them (the bit-7 branch on the next update, 'ungated'). Since B2-19 = LATER 1484
+ * (r0004's CanStartThrow asks IsThrowing(actor, 0), which holds the pistol peek tosses; `throwReleaseOf`) no throw hold
+ * is outside: 'ungated' is r0001's form for the pistol hand's peek tosses, kept for `WeaponRaise.frame`'s branch and
+ * its unit tests, and fed by no hold.
  */
 export type ThrowRelease = 'gated' | 'ungated';
 
@@ -496,20 +503,24 @@ export function handGrenade(id: number | null | undefined): boolean {
 }
 
 /**
- * NU-8a B1: a throw's hold code as the release it is (`THROW_RIFLE_RAISE_READING`). The pistol hand's peek tosses (the
- * review's F1) push `Pistol peek right toss` (`DAT_003deb28`) and `Pistol peek left toss` (`DAT_003deb38`), paired with the
- * rifle's at D:L494720-494721 and pushed for the pistol hand (`@s2u/scene` `PISTOL_HAND_ANIMS`) under the rifle's lean
- * codes, are in neither list (D:L457352-457355, D:L462579-462582). Outside, the lower on the next update further needs
- * `FUN_0059d830`'s other conditions to pass with the lean beneath -- `FUN_005a7de0(actor, 1, 1)` (D:L457365;
- * D:L462636-462707) and the floor tests (D:L457369-457371) -- named, not read here. The pistol's standing, crouched and
- * prone throws and its toss push the rifle's types (`handAnim`: only the peek tosses swap, LATER 1442; research 85 §8.1
- * item 3), in both lists: inside. A hold of another family (a placing, a reload) is no release (null). *Was: the
- * pistol's peek tosses filed as inside; then the pistol's standing throw filed as outside, `Pistol throw grenade`
+ * NU-8a B1: a throw's hold code as the release it is (`THROW_RIFLE_RAISE_READING`). B2-19 = LATER 1484 (R4P-211's
+ * IsThrowing task; reading, pending review): every throw hold is inside the gates, either hand. The pistol hand's peek
+ * tosses push `Pistol peek right toss` (`DAT_003deb28`) and `Pistol peek left toss` (`DAT_003deb38`; paired with the
+ * rifle's at D:L494720-494721, pushed for the pistol hand under the rifle's lean codes, `@s2u/scene` `PISTOL_HAND_ANIMS`).
+ * r0001 lists them in neither gate -- `FUN_0059d830`'s inline list (D:L457352-457355) and `FUN_005a7d10`'s
+ * (D:L462579-462582) hold the same words, the rifle's peek tosses under argument 0 -- but r0004's CanStartThrow
+ * (0x005a3350, D4:L498360-498393) asks `IsThrowing(actor, 0)` (0x005ad9f0) in place of its list, and r0004's IsThrowing
+ * adds the two pistol peek tosses under argument 0 (D4:L503634-503657; the atlas r0004 labels and the W1 triage B2-19,
+ * not re-read here): the gate answers 0 under them, so the bit-7 branch waits for the pop as under every other throw. The
+ * pistol's standing, crouched and prone throws and its toss push the rifle's types (`handAnim`: only the peek tosses swap,
+ * LATER 1442; research 85 §8.1 item 3), in both lists already. A hold of another family (a placing, a reload) is no release
+ * (null). `pistol`, the hand, decides nothing in r0004's form and is kept for the feed's call. *Was (r0001): the pistol's
+ * peek tosses 'ungated', lowered on the next update; before that, the pistol's standing throw filed as outside too
  * (LATER 1442's review F3).*
  */
 export function throwReleaseOf(clip: HoldClip, pistol: boolean): ThrowRelease | null {
-  if (holdFamily(clip) !== 'throw') return null;
-  return pistol && (clip === 'seal_toss_rlean' || clip === 'seal_toss_llean') ? 'ungated' : 'gated';
+  void pistol;
+  return holdFamily(clip) === 'throw' ? 'gated' : null;
 }
 
 /**
@@ -589,7 +600,8 @@ export class WeaponRaise {
   /**
    * NU-8a B1, LATER 792 item 1: the controller's bit 0x80 (`ctrl+0x170`), set at a throw's release (D:L453520-453537)
    * and cleared by the branch it guards (D:L453485-453501). `lowerNext`: the release was outside `FUN_0059d830`'s list
-   * (`'ungated'`), so the branch is due on the next update; else it waits for the throw's pop (`RaiseInput.pop`).
+   * (`'ungated'`, r0001's pistol peek tosses; no hold since B2-19, `throwReleaseOf`), so the branch is due on the next
+   * update; else it waits for the throw's pop (`RaiseInput.pop`).
    */
   private bit7 = false;
   private lowerNext = false;
@@ -712,10 +724,10 @@ export class WeaponRaise {
     } else if (this.bit7 && (this.lowerNext || input.pop)) {
       // NU-8a B1: the bit-7 branch with no throw on top (D:L453484-453501): down, the edge moved as a let-go (3 -> 0,
       // 2 -> 3, 1 -> 3, 0 -> 0); no countdown. LATER 792 item 1 (reading, pending review; the chain measured,
-      // research 326 §7.2): an ungated release's on the next update; a gated one's -- every rifle-hand throw, the
-      // pistol's crouched and prone -- at its pop, when `FUN_0059d830` passes and `FUN_005a7d10(actor, 0)` finds no
-      // throw (the same list, D:L457352-457355, D:L462579-462582). Was: the ungated alone, so a held edge stayed 1
-      // through a gated pop.
+      // research 326 §7.2): an ungated release's on the next update; a gated one's -- every throw of either hand since
+      // B2-19 (r0004's CanStartThrow 0x005a3350 asks IsThrowing(actor, 0), which holds the pistol peek tosses) -- at its
+      // pop, when `FUN_0059d830` passes and `FUN_005a7d10(actor, 0)` finds no throw (the same list, D:L457352-457355,
+      // D:L462579-462582). Was: the ungated alone, so a held edge stayed 1 through a gated pop.
       this.bit7 = false;
       this.lowerNext = false;
       this.request(DOWN);
@@ -759,7 +771,8 @@ export class WeaponRaise {
       // on the select frame and every update after (GRENADE-LOWER-r0004; `FUN_005e7600`), whatever the edge asked above;
       // a throw's release and its chain to the pop (bit 7) keep their own (NU-8a), and so does a fall already under way:
       // only a rifle left or asked UP is cut down (the controller's ruling on glowv2's red: the pistol hand's peek toss's
-      // fall after its ungated release, `seal_toss_rlean`, eases down as before rather than snapping to 0)
+      // fall, `seal_toss_rlean`, eases down rather than snapping to 0 -- then after its ungated release; since B2-19 its
+      // release is gated, bit 7 held to the pop, and the fall is the plain branch's two updates on, as the rifle's)
       this.envelope.clear();
       this.state = DOWN;
     }

@@ -4,6 +4,7 @@ import { Hud, MESSAGE_SCALE, type BannerLine } from '../src/hud';
 import { NetPage, type NetPageDeps } from '../src/netPage';
 import type { WebSocketLike } from '../src/net/client';
 import { SPECTATORS_EJECTED_TEXT, type ServerEvent } from '../src/net/protocol';
+import { SPECTATOR_VOTE_ANY_VIEW_OWNER } from '../src/spectatorVote';
 import type { RemotePlayers } from '../src/remotePlayers';
 import type { WalkMode } from '../src/walk';
 
@@ -96,17 +97,21 @@ describe('teammate votes through the shared NetPage action (research 263 section
     r.net.close();
   });
 
-  it('R4B-08 (r0004, VOTE_ROWS_CAMERA_GATE_READING): a dead player following a teammate is refused the vote; back on his own body he votes', () => {
-    // The developer K list and the Chat menu share `toggleVote`, so the gate (r4 0x2d1710's prologue) holds both.
+  it('SPECTATOR_VOTE_ANY_VIEW_OWNER (OT.R168): a dead player following a teammate votes (the original, R4B-08, refused him); a non-teammate still refused', () => {
+    // The developer K list and the Chat menu share `toggleVote`. The original's gate (r4 0x2d1710's prologue,
+    // VOTE_ROWS_CAMERA_GATE_READING) refuses here; the owner's departure (2026-11-27, "allow that while spectating in any
+    // view with the normal permissions") opens it, the permissions unchanged.
+    expect(SPECTATOR_VOTE_ANY_VIEW_OWNER).toBe(true);
     const r = page();
     r.server(welcome()); r.server(score(1, 2, 3));
     r.server({ type: 'kill', victim: 1, killer: null, how: 'fall' } as ServerEvent);
     (r.net.spectator as unknown as { watchingNow: number | null }).watchingNow = 2;   // the cycle onto teammate 2
     expect(r.net.gate().cameraOnSelf).toBe(false);
-    expect([r.net.toggleVote(2), r.net.votingToRemove(2)]).toEqual([false, false]);
-    (r.net.spectator as unknown as { watchingNow: number | null }).watchingNow = null; // back on his own body
     expect([r.net.toggleVote(2), r.net.votingToRemove(2)]).toEqual([true, true]);
-    expect(r.sent.filter((e) => e.type === 'vote')).toEqual([{ type: 'vote', target: 2, remove: true }]);
+    expect([r.net.toggleVote(1), r.net.votingToRemove(1)]).toEqual([false, false]);   // himself: not a teammate
+    (r.net.spectator as unknown as { watchingNow: number | null }).watchingNow = null; // back on his own body
+    expect([r.net.toggleVote(2), r.net.votingToRemove(2)]).toEqual([true, false]);
+    expect(r.sent.filter((e) => e.type === 'vote')).toEqual([{ type: 'vote', target: 2, remove: true }, { type: 'vote', target: 2, remove: false }]);
     r.net.close();
   });
 

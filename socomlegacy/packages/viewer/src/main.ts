@@ -15,6 +15,7 @@ import { createPageShot, type PageShot } from './forge/camera/pageShot';
 import type { ViewerHook } from './hook';
 import { createSoloTestroomTarget, soloJson, type SoloTestroomTarget } from './testroom/agent/target';
 import { testroomAntialias, testroomCoplanarOffset } from './testroomAntialias';
+import { testroomMapSide, testroomOfflineSide, testroomSide, testroomSoloSide } from './testroomSide';
 import { publishSoloAgentApi } from './testroom/agent/host';
 import { createLiveLocalPackDrivers } from './testroom/agent/packs';
 import { attestSoloAddress, modelPreviewAddress } from './testroom/agent/address';
@@ -72,8 +73,8 @@ import { Hud, MESSAGE_SCALE, ownHudName, spectatorHudView, validClientCount } fr
 import { bindHudPointer } from './hudPointer';
 import { keepClearWatch } from './hudMessagePanel';
 import { servedRoomDetails } from './scoreboard';
-import { HudVoiceElement, shownVoice, voiceHudFrame } from './hudVoice';
-import { teamTagInput, teamTags } from './hudTags';
+import { HudVoiceElement, REPLAY_VOICE_CHANNEL_ADAPTATION, shownVoice, voiceHudFrame } from './hudVoice';
+import { teamTagInput, teamTags, type TeamTagsView } from './hudTags';
 import { readNameTags } from './nameTags';
 import { readRangeReadout } from './rangeReadout';
 import { readJoinLeaveLine } from './joinLeaveLine';
@@ -96,8 +97,9 @@ import { mountCharShadow } from './charShadow';
 import { AdaptiveRatio, deferredRatio, pixelRatioCap, watchViewport } from './matchViewport';
 import { renderCapFor, videoSettingsKeeper } from './videoSettings';
 import { lensColours, nightVisionRow } from './nightVision';
-import { shownScopeNode } from './sights';
+import { dropCopy, shownScopeNode } from './sights';
 import { bodyForTeam, hitBodiesOfPage, OwnBody } from './teamBody';
+import { animSetOf } from './locomotion';
 import { hotkey } from './kit';
 import { ownBodyRead, Play, playActions, StanceButton } from './play';
 import { FrameTime } from './frameTime';
@@ -113,7 +115,9 @@ import { devBadgeLabel, devMode, devSwitches, startSource, tracerHold } from './
 import { ephFrameOf } from './ephFrame';
 import { EphPause } from './ephPause';
 import { enterReplayWorld, replayWorldDeps, replayWorldHost } from './modern/replays/worldHost';
-import { readReplaySteer } from './modern/replays/worldSteer';
+import { recordingTagsView, REPLAY_EXTRA } from './modern/replays/extra';
+import { REPLAY_EXTRA_TAGS } from './modern/replays/extraTags';
+import { readReplaySteer, replayPadGate } from './modern/replays/worldSteer';
 import { firearmSlotPresent, itemIcon, kitParam, PlayerLoadout } from './loadout';
 import { padButtonsDown } from './weaponExchange';
 import { mountExchange } from './matchExchange';
@@ -147,10 +151,12 @@ import { orderCellOf, pickSurfaces } from './net/hostageOrder';
 import { setActionPickLog } from './actionPage';
 import { EQUIPMENT_SLOTS } from './equipment';
 import { INVENTORY_MENU_KEYS_READING } from './inventoryMenu';
+import { offeredQuickSlots, pageQuickStore, readQuickSlots } from './quickSlotsStore';
 import { WheelNotches, wheelInventory } from './inventoryWheel';
 import { THROW_CLIPS } from './throwPose';
 import { grenadePlace, mountThrowables } from './matchThrow';
 import { postScriptMessage, refusalLine, roundChatPost, setRoundChatIcons } from './matchMessages';
+import { censorIfOn } from './profanityFilter';
 import { roundChatIconsFrom } from './roundChatIcons';
 import { externalWhispers } from './roundChat';
 import { abortLines, MatchAbort } from './matchAbort';
@@ -181,7 +187,7 @@ import type { ModDiscReply, SourceRequest, ViewerRequest, ViewerResponse } from 
 import { assetSourceFor, discOpener, isDiscRequest } from './discSource';
 import { bootSource, indexVerdict, discOpened } from './discIndex';
 import { GamePad } from './setupPad';
-import { controllerStanceMode } from './startupSettings';
+import { controllerAutoStepUp, controllerStanceMode } from './startupSettings';
 import { detailDistanceFor, readDetailDistance } from './detailDistance';
 import { flushedPad } from './padFlush';
 import { fireModeInputFor } from './fireModeInput';
@@ -206,12 +212,16 @@ import { bombSound, ownBombBody, worldPulse } from './bombPage';
 import { withVictoryClips } from './victoryData';
 import { testroomVariant, variantBlocksOnline, variantOf, variantProfileWait } from './variants/testroomSwitch';   // DAY-3: `?variant=`, VARIANT_TESTROOM_ADAPTATION
 import { loadVariantSearch, pickedVariant, shownPickValue, type VariantPick } from './variants/pickerOptions';   // DAY-PICK: the picker's variant options
+import { createDayPictures } from './variants/dayPictures';   // LATER 1612: the test room's Day loading picture
+import { dressTestroomLoading } from './variants/testroomLoading';   // LATER 1612: the test room's loading screen dressed for a Day load
+import { mapArchiveId } from '@s2u/archive';
 import { variantGameName } from './variants/gameName';   // DAY-PICK: the game line's variant name (display only)
+import { roomModeName } from './hudLayout';   // DGR A2 (OT.R137): the game line's mode by the room's played type
 import { drawnTurretParts, placementView } from './turretHook';
 import { wrapYaw } from './yaw';
 import { pageVideoReadout } from './perfLine';   // `window.__viewer.video`, a test instrument
 import { brightnessOfVars, frameCanvas, setBrightness } from './brightness';
-import { feedCamera, freeWalkSpawn, liftFog, mapFog, matchSide as sideOfMatch, setRemoteMap, standOf, TESTROOM_CAPABILITIES } from './matchCore';
+import { CameraFog, feedCamera, freeWalkSpawn, liftFog, mp62FogZero, mp62IndoorsFog, mp62LensFog, setRemoteMap, standOf, TESTROOM_CAPABILITIES } from './matchCore';
 
 /**
  * The load budget's phase marks (PLAT-29a, research 100): the first byte and the page start now, the disc chosen
@@ -286,6 +296,23 @@ if (devBadge && devLabel) {
  * `replayview` and its host on the frame element (same origin only); null otherwise, and then nothing below changes.
  */
 const REPLAY_WORLD = TESTROOM_CAPABILITIES.replay ? replayWorldHost(globalThis.window, SEARCH) : null;
+/**
+ * The private build's replay extra (`./modern/replays/extra`; a browser adaptation): the extra's state a recording's watcher
+ * chose -- the replay viewer's (`ReplayWorldHost.extra`), else, on the development replay page (`?devmode&replay=`), the
+ * state this browser keeps, read once -- and what the recording's tags are (`recordingTagsView`): undefined off a
+ * recording or in a tree without the extra (the public edition), where the tags are the teammates' as before; on a
+ * recording with the extra, the state's sides' tags on their own switch, null (none) for OFF.
+ * NO REPLAY SETTING BLEEDS OUTSIDE REPLAYS (the owner, 2026-12-08: "no replay setting should bleed outside replays"): the
+ * extra never sets, switches or restores the card's TEAMMATE NAMES (`hud.setTeammateNames` is the card's alone, in the
+ * frame below); the recording's tags read the extra's state, the reticle and live play the card's option.
+ */
+const DEV_REPLAY_EXTRA = REPLAY_WORLD ? null : (REPLAY_EXTRA?.read() ?? null);
+const replayExtraView = (page: NetPage): TeamTagsView | null | undefined =>
+  recordingTagsView(REPLAY_EXTRA, REPLAY_EXTRA_TAGS, REPLAY_WORLD ? REPLAY_WORLD.extra?.() : DEV_REPLAY_EXTRA, netUrl, () => ({
+    // the body the player's view looks out of left out; no zone gate (the extra names a body the region gate leaves undrawn)
+    bodies: teamTagInput(page, remote, fly.camera, shownVoice(voice.state())).bodies, camera: fly.camera,
+    hide: page.spectator.povShown ? page.spectator.target : null,
+  }));
 /**
  * The shareable settings the address carries (owner, 2026-09-29; `./shareUrl`): `mode`, `map`, `view`, `online`. On load
  * they beat the remembered choices; each is written back into the address as it changes, so the address is a link to
@@ -442,6 +469,8 @@ const cranes = new CranePage({
   net: () => (net && net.client.state === 'open' ? net.client : null),
   // The presentation run tests crane_vN and writes nothing (PF.R26). The snapshot's valve is what it should see.
   valve: (name, v) => { pageWorld?.setValve(name, v); },
+  // LATER 2025 (2) / 895: the hook's move, told to the world so a held sound follows it (`WorldState.nodeMoved`).
+  nodeMoved: (path, delta) => { pageWorld?.nodeMoved(path, delta); },
   // The offline room forks the walk hull when the armory closes. Until its snapshot arrives the hull stays at the
   // disc rest, including while `net` is still null (`./cranePage`).
   followsMatch: () => playOn && SOLO_MATCH,
@@ -488,8 +517,14 @@ hud.setOverlay((frame, sizes) => {
  */
 const loadouts = new PlayerLoadout();
 loadouts.setDevKit(DEV.tools ? kitParam(SEARCH) : null);
-/** The page's side in the match (`NetClient.team`), a SEAL offline and before the welcome. */
-const matchSide = (): Side => sideOfMatch(net);
+/**
+ * TESTROOM-SIDE (`./testroomSide` TESTROOM_SIDE_ADAPTATION: a dev affordance, a browser adaptation with no original): the
+ * address's `?side=terrorist` starts the offline test room's player a Terrorist; absent or anything else, a SEAL as ever.
+ * The page's own room seats it there (`testroomSoloSide`, `soloSide`); a server room seats by its own rule and never reads it.
+ */
+const TESTROOM_SIDE: Side = testroomSide(SEARCH);
+/** The page's side in the match (`NetClient.team`), before the welcome a SEAL; with no room page, offline `?side=`'s, online a SEAL. */
+const matchSide = (): Side => testroomOfflineSide(net, TESTROOM_SIDE, !!NET.url);
 /**
  * The match's sound (`./matchSound`, MATCH-SOUND: research 222 §7), the one both pages mount, on the page's `gameAudio`:
  * the fall table, the walk's sounds, the others' footfalls, the firearm's, the ringing ears, the round's cues (INT.R7)
@@ -515,6 +550,7 @@ const { roundAudio, ears } = sound;
 const exchangePart = mountExchange({
   net: () => net, map: () => loaded, side: matchSide, loadouts, win: globalThis,
   walking: () => playOn && walk.mode() === 'walk', device: () => promptDevice(),
+  quick: () => offeredQuickSlots(inventory, () => armoryPart.world()),   // QSP-3 (R832: offered before the first spawn): the player's own quick slots (a getter: `inventory` is made further down)
 });
 const { menu: exchange, input: exchangeInput, refresh: refreshExchange, gate: exchangeGate, prompt: promptInfo } = exchangePart;
 /**
@@ -552,6 +588,7 @@ const armoryPart = mountArmory({
   // the typed description's tick as one voice, started again at each glyph (`GameAudio.restart`).
   audio: { play: (name, at) => audio.play(name, at), restart: (name) => audio.restart(name) },
   store: storeOf(() => localStorage),
+  quick: () => offeredQuickSlots(inventory, () => armoryPart.world()),   // R832 (QSP-2 F1): the ARMORY's L1 / L2 live (a getter: `inventory` is made further down)
   device: () => promptDevice(),
   opened: () => {
     fly.setInputSuspended(true);                    // the game's input is the screen's from this frame (the S3 review)
@@ -621,12 +658,13 @@ const throws = mountThrowables({
   world: () => pageWorld,                             // SUP-03: C4's targets are the page's world's destructibles
   warning: (r) => { sound.grenadeWarning(r); },       // research 304: a teammate's spoken warning
   remoteKit: (owner) => remote.playerKit(owner),       // M203-FIRE-SOUND: another's launch report from its kit (research 94 §C4.5)
+  grenadeBodies: () => remote.grenadeBodies(),         // FIX A (LATER 1619): the bodies a hand grenade bounces off
   simTick: () => solo?.room.tick,                     // research 209 §18: the in-page room's tick, the C4 fallback's clock
 });
 const { grenade, rocket, throwPose, whiteOut, inventory } = throws;
 const { takeSlot, selectEquipment, inventoryCurrent, equipmentIcon, equipmentMagazine, equipmentName } = throws;
 /** PF-34 (`./drops`, research 234 s5, s6): the room's dropped weapons and bundles on the page (the world drops' part). */
-const drops = new WorldDrops(dropModels(scene, () => loadouts.tables(), (m) => view?.held(m)?.clone() ?? null, () => pickupKitOf(loadouts.loadout(), loadouts.tables(), (s) => firearm.heldRounds()[s]?.rounds ?? 0, grenade.stats().leftByItem, grenade.stats().equipmentSlots), (item) => { const h = heldOfItem(item); if (h) play.dropHeld(h); }));   // NU-5 L1: the kit for the launcher's offer; OBF-15: the own death's drop off the own body
+const drops = new WorldDrops(dropModels(scene, () => loadouts.tables(), (m) => dropCopy(view?.held(m) ?? null), () => pickupKitOf(loadouts.loadout(), loadouts.tables(), (s) => firearm.heldRounds()[s]?.rounds ?? 0, grenade.stats().leftByItem, grenade.stats().equipmentSlots), (item) => { const h = heldOfItem(item); if (h) play.dropHeld(h); }));   // NU-5 L1: the kit for the launcher's offer; OBF-15: the own death's drop off the own body; LATER 2271: the copy off the own shadow (`dropCopy`)
 /**
  * The firearm (`./matchFirearm`, ONE-WIRE: research 222): the one both pages mount -- the fire (W2.5, `./fire`: the
  * trigger a left click while the mouse is captured or the touch fire button, `R` the reload), the gunplay (research 84:
@@ -643,7 +681,8 @@ const firearm = mountFirearm({
   // The loading hold and the ARMORY hold the input (web sprint 5 S3); WEAPON EXCHANGE open holds the trigger too (Chris's
   // fa657438, research 300 §3: no consumed press becomes a shot; its held buttons after the close are `ExchangeInput`'s).
   blocked: () => loadingJoin.blocked || armory.isOpen() || exchange.isOpen() || taunts.isOpen(),
-  refreshFog: (lens) => { fogLens = lens; refreshFog(); },
+  refreshFog: (lens) => { if (cameraFog.lens(mp62LensFog(lens, loaded?.archive ?? '', walk.feet(), regionCull.floor, undefined, !!loaded?.camera))) refreshFog(); },   // LATER 1669: the lens write to the one store, skipped on mp62 under the test (`./matchCore` `mp62LensFog`)
+  fogRoundEnd: () => { if (cameraFog.roundEnd()) refreshFog(); },   // R4P-234 / MP62-LENS-FOG W9: the base, ungated (D4:L159790-159797)
   // In a match the room's spawn names the kit (protocol 7: its pick, R94.3); only no match takes the page's pick.
   network: () => !!NET.url,
   hands: throws.hands(actionHands(() => acts)),   // PAR-55: the action part's, asked at each call (made after the firearm)
@@ -743,7 +782,7 @@ let tauntDevState = (): DevEditorState => DEV_EDITOR_CLOSED;
 if (import.meta.env.DEV && DEV.tools) void import('./tauntDevEditor').then((m) => {
   tauntDev = m.mountTauntDevEditor({
     panel: document.getElementById('panel-body'), source: () => mapSource, defaults: () => taunts.state().defaults.length ? taunts.state().defaults : null,
-    blocked: () => loadingJoin.blocked || exchange.isOpen() || startMenu.isOpen() || nativeSettings.isOpen(), opening: () => { taunts.reset(); inventory.close(); fire.release(); },
+    blocked: () => loadingJoin.blocked || exchange.isOpen() || startMenu.isOpen() || nativeSettings.isOpen(), opening: () => { taunts.reset({ hold: false }); inventory.close(); fire.release(); },   // a browser tool: no close hold (R4P-318's review)
     saved: () => {
       cardTaunts = pageCardTaunts();
       // A later Options save must keep the other editor's newly saved five, alongside its live tuner values.
@@ -757,7 +796,7 @@ if (import.meta.env.DEV && DEV.tools) void import('./tauntDevEditor').then((m) =
  * A pick (the weapon select's confirm, M8; the hook's `setLoadout`): written to the side's type, carried from its next
  * spawn -- in classic, the next round (R94.3).
  */
-function setLoadout(loadout: Loadout, side: Side = net?.client.team ?? 'seal'): Loadout | null {
+function setLoadout(loadout: Loadout, side: Side = matchSide()): Loadout | null {
   // The developer's kit too, so the page's own room (which replays and spawns from it, `RoomOptions.soloKit`) takes it.
   loadouts.setDevKit(loadout);
   loadouts.setLoadout(loadout, side);
@@ -921,6 +960,16 @@ const ownBody = new OwnBody<BodyView>({
  */
 function followTeam(team: Team | null = matchSide()): void {
   if (loaded) ownBody.follow(bodyForTeam(loaded, team, loadouts.bodyType(team ?? 'seal')));
+  ownAnimSet(team);
+}
+/**
+ * GUARD-ANIM-SET (LATER 1024): the own body's anim set follows its side as the body does -- a Terrorist's walk, jog, crouch
+ * idle and dive on the Guard set, and the walker's dive with it (`TraversalPage.setAnimSet`).
+ */
+function ownAnimSet(team: Team | null): void {
+  const set = animSetOf(team ?? 'seal');
+  play.setAnimSet(set);
+  traversal.setAnimSet(set);
 }
 /** The characters' shadow (`./charShadow`): the SEAL's render map, projected on the world -- the part both pages mount (PAR-6). */
 const charShadow = mountCharShadow();
@@ -992,16 +1041,20 @@ let rehearsal: BodyView | null = null;
  * step-snapped value in the range input from being read back over the decoded one on every map load.
  */
 let fogIsMine = false;
-/** The goggles' lens over the fog while they are on (the firearm's `refreshFog`), else null. */
-let fogLens: readonly number[] | null = null;
+/**
+ * The camera's fog colour, one store (`./matchCore` `CameraFog`; MP62-LENS-FOG fold 3): the load (`show`), the goggles'
+ * lens write (the firearm's `refreshFog`), command 66 on mp62, the round end, and the slider's product adaptation
+ * (`setBase`) each overwrite it or leave it; the fog is lifted from it.
+ */
+const cameraFog = new CameraFog(fog.color);
 
 /**
  * Puts the current fog on the scene and behind it. The brighten pass multiplies the whole frame, the
  * fog colour and the cleared background with it, so both are lifted by the same factor here.
  */
 function refreshFog(): void {
-  // With the goggles on the camera's colour is the lens's times the fog's (`FUN_005c1800`, `cam+0xd0`).
-  liftFog(scene, fog, lighting, fogLens, setClearColor);
+  // The camera's stored colour (`cam+0xd0`), any goggles tint already in it (`FUN_005c8660`, D4:L518606-518617).
+  liftFog(scene, cameraFog.on(fog), lighting, setClearColor);
 }
 
 /**
@@ -1242,6 +1295,7 @@ remote.setEffects(effects);
 remote.setPrepare((objects, stale) => { void prepareObjects?.(objects, stale).catch(() => {}); });
 /** LATER 415: the camera's region masks and the bodies' zones, for the teammates' tags (`./regionCull`). */
 const regionCull = new RegionCull();
+effects.setCameraIndoors(() => !!loaded && mp62FogZero(loaded.archive, walk.feet(), regionCull.floor, undefined, !!loaded.camera), (indoors) => { if (cameraFog.indoors(mp62IndoorsFog(loaded?.archive ?? '', indoors, !!loaded?.camera))) refreshFog(); });   // LATER 1669: r0004's CAMERA_INDOORS on mp62 (0x00294b10) and its colour write (`./matchCore` `mp62IndoorsFog`)
 /**
  * HX-4a (`./hostagePage`, research 239 s1, s3, s7; ruling HX.R8): the hostages' part -- FOLLOW! / HOLD POSITION on the
  * hostage under the crosshair, the room's own test on the page's ray (the others' capsules, the hull's surfaces, sub-map
@@ -1319,7 +1373,8 @@ function sessionFor(url: string): PageSession {
   return s;
 }
 let net: NetPage | null = null;
-walk.bodiesSource = () => bodiesOfStates(net?.client.bodies());   // LATER 711: the page's own body slid against the others (research 426)
+// LATER 711: the page's own body slid against the others (research 426); HOSTAGE-SOLID: the living hostages too (the escort pair: `HOSTAGE_ESCORT_PAIR_SKIP_PLACEHOLDER`).
+walk.bodiesSource = () => { const n = net; return bodiesOfStates(n?.client.bodies(), undefined, n ? { self: n.client.id, leaderOf: (id) => n.hostages().get(id)?.leader } : undefined); };
 /** RB-8: the URL `net` was made with (`'loopback:'`, `'replay:'`, a server's), read only while `net` is not null. */
 let netUrl: string | null = null;
 /**
@@ -1422,7 +1477,7 @@ play.onEvent(sound.playEvent);   // the body's footfalls, clip callbacks and lan
 // The message window's lines a lone SEAL can cause (research 87 §14): a landing of the death class is the game's fall
 // to death, "%s falls to their death" (0x65c440, `FUN_00547860`) -- the viewer's SEAL walks on. PAR-9 (research 257 s2):
 // only with no room live (the match client not open); in a match the room's kill line is the one (`NetPage`, both pages').
-play.onEvent(fallDeathLine({ hud, net: () => net }));
+play.onEvent(fallDeathLine({ hud, net: () => net, offlineSide: matchSide }));   // TESTROOM-SIDE: the free walk's `?side=`
 play.onEvent(matchEffects.playEvent);   // EFFECTS: the footprint on sand and snow (`FUN_005a3280`; `./matchEffects`, PAR-8)
 let wantedPlay = -1;
 /** EFFECTS: the map's effect data, asked of the source the map came from once it is shown (`./effectData`). */
@@ -1471,6 +1526,7 @@ const lanes: LaneParts = {
   walk, firearm, stanceButton, fireModeSetting: playOptions.fireModeSetting,
   shoulder: (which) => { takeSlot(inventory.binds()[which]); },
   action: (before, after, dt) => { acts.lanes(before, after, dt); },   // XR-06's lifecycle, then research 86's lanes
+  useOffered: () => acts.pick() !== null,   // COD Modern's reload/use: the use alone while one is offered
 };
 
 
@@ -1511,7 +1567,10 @@ wireWorkerFailure(worker, ui, () => { REPLAY_WORLD?.failed('the page\'s decoder 
 // MU-11: framed as the replay viewer's world -- the chrome away, the viewer's opened disc image read as a dropped one.
 if (REPLAY_WORLD) enterReplayWorld(document, REPLAY_WORLD, openDisc, SERVED !== null);
 // INT-LOADING: original presentation, held through browser preparation and the room's welcome.
-const loadingScreen = attachLoadingScreen(worker, () => wantedMap, document);
+// LATER 1612 (a browser adaptation, display only): a Day load's own picture and "(DAY)" title, by its `?variant=` (offline).
+const testroomDayPictures = createDayPictures();
+const loadingScreen = attachLoadingScreen(worker, () => wantedMap, document, (s) =>
+  dressTestroomLoading(s, loadVariantSearch(SEARCH, variantPick, wantedMap, mapArchiveId(s.map) ?? ''), testroomDayPictures, { online: !!NET.url }));
 worker.addEventListener('error', () => loadingJoin.failed(wantedMap));
 worker.addEventListener('messageerror', () => loadingJoin.failed(wantedMap));
 worker.addEventListener('message', (event: MessageEvent<ViewerResponse | ModDiscReply>) => {
@@ -1720,6 +1779,8 @@ pads.attach(globalThis);
  * 116 R116.13, `FUN_002d9e00`; `./padFlush` in `padFrame`), and a pad connected mid-match is a press, as there.
  */
 const gamePad = new GamePad({ waitForRest: false, pressClock: () => performance.now() });   // MOVE-S6: the stance press on the game frame
+/** LUI-15 (RB-21; a browser adaptation): framed as the replay viewer's world, the pad at rest while the viewer's page holds it. */
+const gamePadSource = REPLAY_WORLD ? replayPadGate(REPLAY_WORLD, navigator) : navigator;
 /** Whether the touch layer is hidden under the open ARMORY (`syncArmoryTouch`). */
 let armoryTouch = false;
 /** The touch layer let go: its sticks, and every button lane held (released on the next frame, as a lift is). */
@@ -1748,7 +1809,7 @@ function padFrame(dt: number): void {
   if (loadingJoin.blocked) {
     claimR1 = false;                                   // SEAT_CLAIM: nothing claimed under the hold
     pads.poll(navigator);
-    const held = gamePad.poll(navigator);
+    const held = gamePad.poll(gamePadSource);
     touch.padConnected(readsPad(gamePad));            // MP-1 (FI.R4): the touch layer hidden while the pad read is a connected one
     exchangePart.hold(new Set([...padButtonsDown(held), ...padButtonsDown(touch.pad)]));   // WEAPON EXCHANGE's edges taken against the pad as it is; MP-1 F2: the touch pad's too
     armoryPart.stick(held, new Set(), false);       // AM-2's review F1: the stick armed through the hold, as the buttons' edges are -- no flick at the release
@@ -1775,12 +1836,13 @@ function padFrame(dt: number): void {
     return;
   }
   pads.poll(navigator);                                // the toasts: a pad come or gone
-  const polled = gamePad.poll(navigator);
+  const polled = gamePad.poll(gamePadSource);
   touch.padConnected(readsPad(gamePad));              // MP-1 (FI.R4): hidden while the chosen (else the automatic) pad is connected
   const pad = padInput(polled);
   if (gamePad.crouch) pad.crouch = true;              // the setup page's crouch shortcut (no pad row holds crouch)
   if (gamePad.prone) pad.prone = true;                // PP-5 (OT.R67): the pad profile's Prone bind (no pad row holds it)
   walk.setStanceMode(controllerStanceMode());         // OT.R67: the browser's stance mode (the prone-pop by default)
+  walk.setAutomaticStepUp(controllerAutoStepUp());    // AUTO-STEP-UP-SETTING: the owner's setting (on, the original's, by default)
   playOptions.apply(fly, pad);                        // OPTIONS (research 302 §4): the stored pitch, bob and fire-rate swap
   let input = mergeInput(touchInput, pad);
   if (soloAgent) input = mergeInput(input, soloAgent.input());
@@ -1788,7 +1850,7 @@ function padFrame(dt: number): void {
   // Start and R2 step it, and the game's own lanes below take nothing (HUD mode 1).
   const down = new Set([...padButtonsDown(polled), ...padButtonsDown(touch.pad)]);   // MP-1 (FI.R3): the touch pad's buttons are a pad's
   claimR1 = down.has('R1');                            // SEAT_CLAIM_BUTTONS_ADAPTATION: R1 itself, whatever the layout's lanes
-  input = damagePanelFrame(hud, net, down, input, scoreboardKeys.held(), promptDevice());   // WM-13 (a browser adaptation): SELECT + the inventory binding in the window is the panel's
+  input = damagePanelFrame(hud, net, down, input, scoreboardKeys.hold(), promptDevice());   // WM-13 (a browser adaptation): SELECT + the inventory binding in the window is the panel's; LATER 2020: Tab + D (`hold()`)
   const edges = exchangePart.edges(down);              // the buttons pressed this frame; the menu's context kept current
   exchangePart.stick(polled);                          // EXCHANGE-STICK (the owner's ruling 2026-11-12, an adaptation): open, the left stick a d-pad press
   // TAUNTS (`./matchTaunts`): `?devmode`'s SETUP TAUNTS, then the Chat menu -- open, the pad is its (research 301 §7).
@@ -2081,8 +2143,7 @@ function applyToggle(name: ToggleName, on: boolean): void {
   else if (name === 'blendgraded') view?.setBlendGraded(on);
   else if (name === 'engineorder') view?.setEngineOrder(on);
   else if (name === 'shadows') {                // RB-16 (PS-7): the Shadows key's, as the front end's match draws it
-    shadowsOn = on;
-    view?.setShadows(on);
+    shadowsOn = on;                             // LATER 1956 (R375): the own shadow only; the drop shadows always drawn
     if (!on) charShadow.shadow.clear();
     pageVideo.set({ shadows: on });
   }
@@ -2133,7 +2194,7 @@ async function boot(): Promise<void> {
   // frames. The Experimental panel's chooser and HD switch are removed (ML-6).
   const packFrames = new ApplyFrames();
   packFrames.setUploader(rendererUploader(created.renderer));   // after ML-9 (ML.R10): each upload timed in its frame
-  // ML-9's F1: the strip in live play (Play on, walking, alive), as the match's overlay (`./matchMount`'s `packLive`).
+  // WM-PACKS-CHIP: the corner chip; in live play (Play on, walking, alive: `pagePlayLive`) the HUD draws it (`hudDraws`).
   const packOverlay = document.body.classList.contains('test-room') ? new PackApplyOverlay(document, () => pagePlayLive(playOn, walk.mode() === 'walk', walk.isDead()), undefined, undefined, undefined, true) : null;
   feedPackApplyChip(() => packOverlay?.hudChip() ?? null);   // WM-PACKS-CHIP (an adaptation): in live play the HUD draws the chip (`./packApplyChip`)
   // B206 ML-6: the panel's HD switch, its status line and its texture-pack group are removed; the HD pack's words reach
@@ -2190,7 +2251,7 @@ async function boot(): Promise<void> {
     ]);
     if (!stale()) rehearsal = b;                     // #21: compiled; now drawn once, off the walk's first frame
   };
-  ui.onFogColour((rgb) => { fog.color = rgb; refreshFog(); });
+  ui.onFogColour((rgb) => { cameraFog.setBase(fog, rgb); refreshFog(); });   // a product adaptation: the slider's colour is the base (`CameraFog.setBase`)
   refreshFog();
   backend = chosen;
 
@@ -2345,12 +2406,18 @@ async function boot(): Promise<void> {
         // absent, 1 and the default look.
         const teamNames = teammateNamesValue(pageOptions?.valves ?? cardReads.valves());
         hud.setTeammateNames(teamNames !== 0, readNameTags() === 'original');
+        // The private build's replay extra (`replayExtraView`; a browser adaptation): on a recording, the chosen state's tags in
+        // the teammates' place on their own switch (`TeamTagsView.ownSwitch`), none for OFF; undefined, the teammates' as
+        // before. TEAMMATE NAMES above stays the card's: the owner, 2026-12-08, "no replay setting should bleed outside replays".
+        const extraView = net ? replayExtraView(net) : undefined;
         hud.setRangeReadout(readRangeReadout() === 'on');   // HUD-ALIVE C (OT.R117, a browser adaptation): this browser's, read each frame as the look is
         const page = net;
         const vf = page ? voiceHudFrame(voiceEl, performance.now() / 1000, {
           voice: shownVoice(voice.state()), self: { id: page.client.id, team: page.client.role === 'player' ? page.client.team : null },
           rows: page.rows, spectators: hud.spectatorCount(), nameOf: (id) => page.displayNameOf(id), clanOf: (id) => page.client.clans.of(id),   // AD-13
           at: (id) => remote.feet(id), own: walk.feet(),
+          // REPLAY-VOICE-ICON (`REPLAY_VOICE_CHANNEL_ADAPTATION`, a browser adaptation): the recording's page alone (RB-8's URL) draws the channel icon
+          ...(netUrl === 'replay:' ? { replayChannel: REPLAY_VOICE_CHANNEL_ADAPTATION } : {}),
         }) : null;
         hud.setVoice(vf?.view ?? null);
         hud.setTalkMarks(vf?.marks ?? []);
@@ -2358,7 +2425,7 @@ async function boot(): Promise<void> {
         hud.setCommandMenu(taunts.isOpen());             // NU-9 T3: the Chat menu open hides the tags' texts (D:L56617-56623)
         // LATER 415: the tags read the region gate framed before the render (`./regionCull`).
         const tagGrid = walk.grid();
-        hud.setTeamTags(page ? teamTags({ ...teamTagInput(page, remote, fly.camera, shownVoice(voice.state()), tagGrid ? (id) => regionCull.tagDrawn(id) : undefined), original: hud.teammateNamesOriginal() }) : null);   // NU-9 T4 (research 329); LATER 671
+        hud.setTeamTags(page ? extraView !== undefined ? extraView : teamTags({ ...teamTagInput(page, remote, fly.camera, shownVoice(voice.state()), tagGrid ? (id) => regionCull.tagDrawn(id) : undefined), original: hud.teammateNamesOriginal() }) : null);   // NU-9 T4 (research 329); LATER 671; the replay extra's in their place
       }
       hud.setHostageMarks(net?.hostageMarks(loaded?.ai) ?? []);   // HX-5: the hostages' and the zones' compass marks (research 239 s7.2)
       hud.render(created.renderer);
@@ -2388,8 +2455,10 @@ async function boot(): Promise<void> {
         url: !!NET.url, netLoad, status: net?.status() ?? roomAsk,
       }), performance.now() / 1000, soloLoadHold(loadKindNow()));   // MCW.R8: the kind re-read; promote-only
       if (step === 'released' || step === 'failed') { loadingScreen.watch.ready(wantedMap); loadingScreen.panel.hide(); showOnline(); REPLAY_WORLD?.ready?.(); }
+      // DGR A2 (OT.R137): the room's welcome is in at the release -- a respawn Desert Glory room's line says SUPPRESSION.
+      if (step === 'released' && net && loaded && net.gameType() === 5) hud.setGame(variantGameName(loaded.name, loaded.archive, variantOf(loaded)?.split(' ')[1]), roomModeName(rankOf(loaded.name)?.mode ?? '', net.gameType()));
     }
-    packOverlay?.refresh();          // ML-9's F1 / F2: the strip as live play or the loading screen starts and ends
+    packOverlay?.refresh();          // WM-PACKS-CHIP: the page's chip or the HUD's as live play or the loading screen starts and ends
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
@@ -2501,11 +2570,12 @@ function connectNet(map: LoadedMap): void {
     ...exchangePart.netHooks(),                     // answered: the menu shows the kit the room will spawn the player with
     // The pouch too at a spawn -- the page's spent rings do not outlive a death or a round. No menu closes here (LATER
     // 1542): the round's reset (`clearAir`) closes WEAPON EXCHANGE over the kit (S8), START and TAUNTS; a respawn none.
-    respawned: () => { ownSpawned = true; grenade.refill(); },   // PAR-94 B2/B3: the room spawned the page
+    respawned: () => { ownSpawned = true; grenade.refill(); inventory.firstSpawn(readQuickSlots(pageQuickStore, armoryPart.world())); },   // PAR-94 B2/B3: the room spawned the page; QSP.R3: the first spawn takes the stored quick slots
     // XR-06 (research 214 s4): a death cancels the action button's hold -- nothing fires, the release after it neither.
     died: () => { cancelAction('death'); },
   }, {
     ownCorpseExpired: () => play.ownCorpseExpired(), // RSP-6: the actual own-body hide state, read after this frame's play
+    loadingHeld: () => loadingJoin.blocked,          // ESCORT-TIMER-BAR fold 2: the hold alone of `menuOpen` -- the timer bar's menu pause leaves it out
     joinLeaveLines: readJoinLeaveLine() === 'on',   // PRS-888 (a browser adaptation): this browser's Join/leave lines, read at the mount
     respawnInputBlocked: () => inventory.isOpen(), // RSP-8: the existing R2 input owner blocks only this new dead-press gate
     ...throws.netDeps(),                            // the throwables' (`./matchThrow`, `PART_DEPS`): the room's projectiles, a stale throw, PF-36's pids
@@ -2514,7 +2584,7 @@ function connectNet(map: LoadedMap): void {
     ...taunts.netDeps(),                            // TAUNTS' (`./matchTaunts`): the room's taunts heard
     ...chat.netDeps(),                              // TACTICAL ORDERS and MESSAGES (`./matchChat`): the room's communications heard
     // RC-3 ROUND-CHAT (V21.R15a, a browser adaptation): a round line (`chat` with `round`) on the HUD; OFF hides it
-    roundChat: roundChatPost({ hud, external: () => externalWhispers(startMenuOptions.value('EnableExternalWhispers')) }),
+    roundChat: roundChatPost({ hud, external: () => externalWhispers(startMenuOptions.value('EnableExternalWhispers')), censor: censorIfOn, self: () => net?.client.id ?? null }),   // PSR-6: the profanity filter
     ...voice.netDeps(),                             // SVC-20b-page (`./voice/voiceClient`): the floor entry and the room's voice frames
     // The world drops' (`PART_DEPS`, PF-34, research 234 s6): the room's drops, a welcome's set too; the live kit after a
     // pickup, no fill (the one firearm's `takeKit`).
@@ -2529,6 +2599,7 @@ function connectNet(map: LoadedMap): void {
     ...armoryPart.netDeps(),
     client: null,                                   // PT-18: the replay part's (`PART_DEPS.replay`); the page's own NetClient, the replay branch's below
     shotLedger: DEV.tools,                          // SHOT-LEDGER, an adaptation (B-16; it never changes the game): the page's own round expectations, `?devmode` only
+    pageKind: () => 'standard',                     // LATER 2031 (an instrument): the test room never runs the Lite engine
   });
   const stem = map.path.replace(/^.*\//, '').replace(/\.ZDB$/i, '').toUpperCase();
   // EPH campaign stand: a campaign mission is played offline, whatever Online says -- no server plays one.
@@ -2658,8 +2729,9 @@ function connectNet(map: LoadedMap): void {
       if (stand && 'refused' in stand) { ui.setStatus(stand.refused, 'error'); return; }
       if (stand) soloMap.slots = stand.slots;
       solo = new LoopbackMatch(soloMap, simClipsOfPlay(playClips), {
-        // The page's player is the host's SEAL; its type's record is the developer's kit when one was asked for.
+        // The page's player is the host's SEAL (`?side=terrorist`: a Terrorist, TESTROOM-SIDE); its type's record is the developer's kit when one was asked for.
         rules: RULES, kits: map.arsenal ?? null, soloKit: () => loadouts.devKit(),
+        ...(TESTROOM_SIDE === 'seal' ? {} : { soloSide: testroomSoloSide(TESTROOM_SIDE) }),   // TESTROOM-SIDE (an adaptation): `?side=terrorist` seats it a Terrorist
         bodies: hitBodiesOfPage(map, playClips),        // each side's own capsules, as the server's (`./teamBody`)
         // RB-47 (RB.R4, RB.R6; OT.R114, a browser adaptation): the mouse's turn cap off -- the player's mover on the open look
         // gate (`./net/lookGate` 'free'; a CPU seat keeps the law, match `room.ts` `newSim`) where the page reads the mouse.
@@ -2745,7 +2817,7 @@ function show(map: LoadedMap): void {
   // The map's own fog, before the world is built: `cameras/camera` in its `MP*.ZED` carries the
   // colour, the range and the enable bit the level was authored with. Two of the twenty-two ship
   // with it off, so the bit is honoured rather than the range being used as a proxy for it.
-  if (mapFog(fog, map)) {                         // the altitude band too, on the six maps that enable it (`./matchCore`)
+  if (cameraFog.load(fog, map)) {                 // the altitude band too, on the six maps that enable it; the load writes the store (D4:L238271-238277)
     fogIsMine = false;                          // the new map's own fog, until a slider says otherwise
     ui.setFog(fog.near, fog.far, fog.color);
     ui.setFogEnabled(fog.enabled);
@@ -2801,14 +2873,17 @@ function show(map: LoadedMap): void {
   if (import.meta.env.DEV) clearDevTraces();   // the previous map's rounds are not this map's
   // W2.1: the player's body, in its bind pose at slot A (`./body`, `./bodyView`); the switch below shows it.
   // A SEAL until the match says (`followTeam`): the side's body, `Play.setBody` its play mode's body and skeleton (W2.2b).
-  ownBody.reset(bodyForTeam(map, 'seal'));
+  // TESTROOM-SIDE (an adaptation): offline, `?side=`'s side instead; a SEAL while a server room is the target.
+  const loadSide = testroomMapSide(!!NET.url, TESTROOM_SIDE);
+  ownBody.reset(bodyForTeam(map, loadSide));
+  ownAnimSet(loadSide);                                // GUARD-ANIM-SET: the side's anim set with its body
   charShadow.setMap(map);                              // PAR-6: the map's ShadowVector (`mountCharShadow`)
   // WEAPON (web sprint 4): the map's kits, and the page's player spawned with its side's -- a SEAL until the match says
   // (`respawned`): the primary in the right hand at its grip, the secondary on the hips until drawn (`./kit`).
   loadouts.setMap(map.arsenal?.table ?? null, map.arsenal?.map ?? null);
-  loadouts.spawn('seal', { network: !!NET.url });
+  loadouts.spawn(loadSide, { network: !!NET.url });
   hangKit(true);                                       // a new body: the kit is hung on it afresh
-  spawnKit('seal');
+  spawnKit(loadSide);
   inventory.spawned();                                 // a new body's controller: L1 slot 0, L2 slot 1 (FUN_00599690 -> FUN_00598280)
   // LATER 441: the completion is owned by this load and its record; a superseded warm-up marks nothing and enters nothing.
   const walkLoad = shownLoad, walkWarmedAt: Record<string, number> = {};
@@ -2834,7 +2909,7 @@ function show(map: LoadedMap): void {
   // W1.4b: the stand the worker worked out (`LoadedMap.stand`, `./stand`): A's (x, z), `EYE` over the ground
   // probe's floor there, not over A's recorded y -- the orbit camera's on 20 maps, 25 over that floor. No measured
   // spawns for this map yet: off its own extent, looking at the middle of it (`./matchCore` `standOf`).
-  const stand = standOf(map, view);
+  const stand = standOf(map, view, loadSide);   // TESTROOM-SIDE: the asked side's opening stand offline; a SEAL's online
   fly.lookFrom(stand.from, stand.to);
   // The walk's ground: the probe's polygons and grid. A walking mover is stood on the new map under the camera
   // just placed, or at spawn A's (x, z) on the stand's floor (A's recorded y where the probe found none).
@@ -2852,6 +2927,8 @@ function show(map: LoadedMap): void {
     scroll: (path, u, v) => { view?.setNodeUvOffset(path, u, v); },   // LATER 782: a program's SCROLL_MOTION, the shore's wash
     translate: (path, delta) => { view?.moveNode(path, delta); },   // LATER 951: a sky a program holds at the camera
     sound: (name, _path, volume, at) => { sound.sceneSound(name, at, volume); },   // OBF-31: none under the round screens
+    // LATER 2025 (2): a program's held voice (FUN_0026e7c0 / FUN_002659c0) on the match's audio -- gated as `sceneSound` is.
+    soundSlot: (key, verb, name, at, volume) => { sound.sceneSlot(key, verb, name, at, volume); },
     // XR-04 (research 213 s4): a program's common-set effect (COMMON_EFFECT_CALL_READING) -- the call strike's fire and
     // dust -- played at the calling program's root (an arch's `worldmodel/seal_demo_1`), on a presentation run.
     call: (name, path) => {
@@ -2873,10 +2950,10 @@ function show(map: LoadedMap): void {
   // A BROWSER ADAPTATION (FP.R13 item 5, the free walk on a custom map): an authored content map has no measured stand,
   // so the walk's spawn is its first side-0 on-floor slot (`./matchCore` `freeWalkSpawn`). A disc map passes
   // `stand.feet` as before; the offline room's own spawn selection (`WalkMode.respawn`) is untouched.
-  walk.setGround(map.ground, freeWalkSpawn(stand.feet, map.slots, 'content' in map), hullGrid);
+  walk.setGround(map.ground, freeWalkSpawn(stand.feet, map.slots, 'content' in map, loadSide), hullGrid);
   regionCull.reset();                               // LATER 415's review, F2: a new map, new nodes
   if (import.meta.env.DEV) consumeDevSpot();   // the opening address's spot, once; a later map keeps where the player is
-  doors.setMap(map.doors, map.ground);             // DOORS: on the hull the walk stands on, shut as the disc has them
+  doors.setMap(map.doors, map.ground, map.ai, map.meta?.actions); // DOORS: on the hull the walk stands on, shut as the disc has them
   gates.setMap(map.gates, map.ground, map.doors?.length ?? 0);   // MAP-07: the same hull; the snapshot's tail, after the doors
   cranes.setMap(map.cranes, map.ground);           // Chain Reaction: on that same hull, at rest and moving
 
@@ -2951,6 +3028,7 @@ function show(map: LoadedMap): void {
         void propsReveal.done.then(async () => {
           if (stale()) return;
           marks.clipper.worldWhole = true;          // MARK_LATE_REVEAL_ADAPTATION: the world whole, a mark over nothing is dropped
+          marks.clipper.prepare();                  // LATER 2062: the revealed props' clip indices, built now, not in a round's frame
           warmedAt['props'] = performance.now();
           const g = effects.stats().loaded ? effects.warmUp() : null;
           const warming = warmScene?.(built0.warmExtras());
@@ -2983,11 +3061,10 @@ function teleport(x: number, y: number, z: number, yaw?: number): boolean {
   const roomBody = solo && id !== null ? solo.room.player(id) : undefined;
   if (solo && !roomBody) return false;
   if (!walk.respawn([x, y, z], facing)) return false;
-  if (roomBody) {
-    roomBody.sim.walker.seed(x, y, z);                           // L208: seeded as the page's respawn,
-    roomBody.sim.walker.state.yaw = facing;                      // facing as told BEFORE the frame (option (ii) review F4)
-    roomBody.sim.walker.runSeedFrame();
-  }
+  // L208: seeded as the page's respawn, facing as told BEFORE the frame (option (ii) review F4); LATER 1934: the seat's
+  // commands queued before it dropped unrun, as this page's old mover went with them (`Room.devTeleport`).
+  if (solo && roomBody && id !== null) solo.room.devTeleport(id, x, y, z, facing);
+  net?.client.placedAfter();                                     // LATER 1630: the predictions before it forgotten
   return true;
 }
 
@@ -3069,7 +3146,13 @@ if (/(?:^|\/)testroom(?:\/|$)/i.test(globalThis.location.pathname)) {
 window.__crane = () => craneScene(view?.group ?? null, cranes.hookState());
 // The room's last crane miss (`__room.lastActionMiss`). A development build's only: a vite build folds this away.
 if (import.meta.env.DEV) {
-  window.__room = { get lastActionMiss() { return solo?.room.lastActionMiss ?? null; } };
+  window.__room = {
+    get lastActionMiss() { return solo?.room.lastActionMiss ?? null; },
+    get ownFeet() {                                              // LATER 1630: the room body's feet (throwWallB06's placement)
+      const id = net?.client.id ?? null, w = id !== null ? solo?.room.player(id)?.sim.walker.state : undefined;
+      return w ? [w.x, w.y, w.z] : null;
+    },
+  };
 }
 
 window.__viewer = {
@@ -3204,7 +3287,7 @@ window.__viewer = {
   kit: () => kit.state(),
   loadout: () => ({
     loadout: [...loadouts.loadout()], records: firearm.records().map((r) => r.name), models: [loadouts.model(0), loadouts.model(1)],
-    pending: loadouts.pending(net?.client.team ?? 'seal'),
+    pending: loadouts.pending(matchSide()),
     type: loadouts.type(matchSide()), bodyType: loadouts.bodyType(matchSide()), model: ownBody.loaded()?.model ?? null,
   }),
   setLoadout: (ids) => { const l = kitParam(`kit=${ids.join(',')}`); return l ? setLoadout(l) : null; },

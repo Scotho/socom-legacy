@@ -124,6 +124,18 @@ describe("Rat's Nest (Day)'s profile (DAY-RN1 B3)", () => {
     expect(p.night.mission).toBe(false);
     expect(p.camera.fogColor).toEqual([17, 18, 23]);
   });
+
+  // RN-DAY-FOG (a labelled browser adaptation: SOCOM II has no Rat's Nest Day; the owner's choice, option B, 2026-11-28T22:26:31Z,
+  // refining OT.R158): the fog ends at SOCOM II's own draw distance, the camera's far plane (MP8's `farPlane`, 720; the disc
+  // case below pins it against a fresh load), so S1's near-black 599..720 band is gone. Near and colour stay S1's.
+  const SOCOM_II_MP8_FAR_PLANE = 720;
+  it.skipIf(!HAVE)(`the variant's fogFar is the camera's far plane, near and colour unchanged (adaptation; the owner's choice 2026-11-28${HAVE ? '' : ' -- skipped: src/variants/data/MP8-day absent'})`, async () => {
+    const read: VariantDataReader = async (name) => (existsSync(join(DATA, name)) ? new Uint8Array(readFileSync(join(DATA, name))) : undefined);
+    const p = (await ratsNestDayProfile(read))!;
+    expect([p.camera.fogColor, p.camera.fogNear, p.camera.fogFar]).toEqual([[17, 18, 23], 500, SOCOM_II_MP8_FAR_PLANE]);
+    const settings = JSON.parse(readFileSync(join(DATA, 'MP8-day', 'settings.json'), 'utf8'));
+    for (const word of ["owner's choice", '2026-11-28T22:26:31Z', 'OT.R158', 'adaptation']) expect(settings.fogFar.source).toContain(word);
+  });
 });
 
 /**
@@ -187,6 +199,7 @@ describe.skipIf(!HAVE_MP8 || !HAVE_MP8_DATA)(`Rat's Nest (Day) on a fresh MP8 lo
     expect(out.diagnostic).toBeUndefined();
     expect(out.map.night).toEqual({ mission: false, lens: null });
     expect(out.map.camera?.fogColor).toEqual([17, 18, 23]);
+    expect(out.map.camera?.fogFar).toBe(map.camera?.farPlane); // RN-DAY-FOG: the fog ends at the camera's far plane
     const stars = map.world.filter((q) => q.textureName === 'star.tif');
     expect(stars.reduce((n, q) => n + q.positions.length / 3, 0)).toBe(172);
     expect(out.map.world.some((q) => q.textureName === 'star.tif')).toBe(false);

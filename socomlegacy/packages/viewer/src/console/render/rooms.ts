@@ -1,5 +1,5 @@
 import { mapLabel } from '@s2u/archive/mapNames';
-import { btn, esc, ico, shoulders } from '../icons';
+import { btn, esc, ico } from '../icons';
 import { screenHead } from './head';
 import { BROWSE_CUSTOM, BROWSE_KINDS, CUSTOM_UNAVAILABLE_LINE, OVERLAY_LOCK_WORDS, browseCustom, browseRows, countOf, pingBand, roomFull, visibleRooms, type Adapters, type BrowseCustomRow, type ConsoleState, type Room } from '../state';
 import { CUSTOM_WAITING_WORDS } from './lobbies';
@@ -8,8 +8,8 @@ import { packWords } from '../../packs/readiness';                      // CMV-6
 
 /**
  * The Browse rooms screen (the S2U Briefing design system's prototype, `renderRooms` / `renderDrawer`; its ScreenHead,
- * RoomTable and RoomDrawer READMEs): the filters L2 / R2 step, the room table, the focused room's drawer. Names, maps,
- * modes and counts come from the rooms adapter only. Slice 2 (the live lobby): a count with no cap reported, a lock word
+ * RoomTable and RoomDrawer READMEs): the filters (LUI-9: under Triangle, Search and filter), the room table, the focused
+ * room's drawer. Names, maps, modes and counts come from the rooms adapter only. Slice 2 (the live lobby): a count with no cap reported, a lock word
  * beside a password or private room's name, the drawer's facts and tiles as the adapter gives them (GAME DETAILS;
  * players and spectators in place of the prototype's sides), the list's reading and failure states, the Search query's
  * chip. The rows sit in their own scroll container (`data-scroll`, CX-11), the head and the foot outside it. A browser
@@ -187,7 +187,7 @@ function emptyHtml(s: ConsoleState, a: Adapters, any: boolean): string {
   const st = a.rooms.status?.();
   const [title, sub] = st?.kind === 'failed' ? [st.words, 'Press Square to try again.']
     : st?.kind === 'waiting' ? [st.words, 'One moment.']
-    : any || s.rooms.query ? ['No rooms match', s.rooms.query ? 'Press Triangle to change the search, or L2 or R2 to change the filter.' : 'Press L2 or R2 to change the filter.']
+    : any || s.rooms.query ? ['No rooms match', 'Press Triangle to change the search or the filter.']
     : ['No rooms open', 'Press Square to refresh.'];
   return `<div class="cx-empty"><span class="cx-item__title">${esc(title)}</span><span class="cx-item__sub">${esc(sub)}</span></div>`;
 }
@@ -205,10 +205,11 @@ export function roomsHtml(s: ConsoleState, a: Adapters): string {
   // CX-LOBBIES: signed in, the live lobby's rows are the briefing rooms (their own head: games and ranks, no map or mode).
   const lobby = a.rooms.list().some((r) => r.kind !== undefined);
   const foot = t ? `${countOf(t.rooms, 'room')} · ${countOf(t.players, 'player')} · updated ${esc(a.rooms.updated())}` : 'No answer from the server yet';
+  // LUI-9: the filter is under Triangle, as Search and filter (the dialog steps it on L1 / R1); its chips stay here, the
+  // one shown pressed, a click picks one; L2 / R2 are freed for the briefing room's card views (LUI-12).
   const filterBar = `<div class="cx-filters" role="group" aria-label="Filter rooms">
-        ${shoulders('L2')}
+        <button type="button" class="cx-filters__go" data-act="search">${btn('triangle')}<span class="cx-label">Search and filter</span></button>
         ${filters.map((f, i) => `<button type="button" class="cx-filter" aria-pressed="${i === s.rooms.filter}" data-act="filter" data-i="${i}"><span class="cx-label">${esc(f.label)}</span></button>`).join('')}
-        ${shoulders('R2')}
         ${s.rooms.query ? `<button type="button" class="cx-filter" aria-pressed="true" data-act="search" aria-label="Search: ${esc(s.rooms.query)}"><span class="cx-label">“${esc(s.rooms.query)}”</span></button>` : ''}
       </div>`;
   return `<section class="cx-screen" aria-label="Browse rooms" data-key="rooms">

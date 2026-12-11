@@ -45,6 +45,13 @@ export interface WorldPoly {
    */
   inside?: number;
   reverbZone?: number;
+  /**
+   * R994 (2026-12-06; LATER 2191): a TYPE survivor of public PR #6's refused slide-kind chain, kept only because the
+   * Forge's own code writes it on the polygons it hands to `packGround` (viewer `src/forge/geometry/collision.ts` ~:65).
+   * No game-side code sets or reads it: the reader does not decode the surface word's bits 28-30, `packGround` does not
+   * pack it, and the walker passes `SLIDE_DISC_SURFACE_KIND`.
+   */
+  slideKind?: number;
   /** xyz per point, world space, `ptcount` of them. */
   points: Float32Array;
   /**

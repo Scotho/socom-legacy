@@ -275,16 +275,19 @@ describe.skipIf(noDisc)(`the anim set and the clips on the disc${noDisc ? ' (REA
     }
   });
 
-  it("PISTOL_ANIMS: each action's `Pistol <action>` in the Seal anim set (FUN_005e1a50's table), where there is one", () => {
-    const seal = animSet('Seal anim set');
-    const rifleOf = new Map<string, string>();                     // the rifle clip -> its action's name
-    for (const [type, clips] of seal) if (!type.startsWith('Pistol ') && !type.startsWith('Fire ')) rifleOf.set(clips[0]!, type);
+  it("PISTOL_ANIMS: each action's `Pistol <action>` in a player's set -- the Seal anim set, and GUARD-ANIM-SET's Guard anim set (FUN_005e1a50's table), where there is one", () => {
     const want: Record<string, string> = {};
-    for (const clip of MOTION_CLIPS) {
-      const type = rifleOf.get(clip);
-      if (!type) continue;
-      const pistol = seal.get(`Pistol ${type[0]!.toLowerCase()}${type.slice(1)}`);
-      if (pistol) want[clip] = pistol[0]!;
+    // GUARD-ANIM-SET (LATER 1024): a Terrorist's body plays the Guard set; its Walk and Jog clips (`seal_walk`, `seal_jog`)
+    // are its own, and map through its own table to the same `Pistol walk` / `Pistol jog` rows
+    for (const set of [animSet('Seal anim set'), animSet('Guard anim set')]) {
+      const rifleOf = new Map<string, string>();                   // the rifle clip -> its action's name
+      for (const [type, clips] of set) if (!type.startsWith('Pistol ') && !type.startsWith('Fire ')) rifleOf.set(clips[0]!, type);
+      for (const clip of MOTION_CLIPS) {
+        const type = rifleOf.get(clip);
+        if (!type || clip in want) continue;
+        const pistol = set.get(`Pistol ${type[0]!.toLowerCase()}${type.slice(1)}`);
+        if (pistol) want[clip] = pistol[0]!;
+      }
     }
     expect({ ...PISTOL_ANIMS }).toEqual(want);
   });

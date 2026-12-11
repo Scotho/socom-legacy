@@ -26,7 +26,9 @@ export function applyCommittedTuner(vars: Pick<UiVarManager, 'add' | 'set'>, nam
 const same = (a: string, b: string) => a.toUpperCase() === b.toUpperCase();
 
 export function liveOptionValue(slots: CardSlots, field: NativeOptionField, name: string): number | undefined {
-  const state = [...(contexts.get(slots) ?? [])].at(-1);
+  // The last context, by index: `Array.prototype.at` is missing on older browsers (a browser adaptation, field fault).
+  const live = [...(contexts.get(slots) ?? [])];
+  const state = live[live.length - 1];
   if (!state) return undefined;
   if (field === 'valve') {
     const canonical = OPTION_VALVES.find(n => same(n, name));

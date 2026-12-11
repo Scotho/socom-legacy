@@ -35,14 +35,14 @@ function body(name: string): string {
 }
 
 describe('FC2.R8 on the Forge page: the lobby sends and plays none of the held Map Settings', () => {
-  it('RED: a layout with all eight once-held settings set names exactly the four still held (FN-1a lifted arsenal, eqLimit, respawn; FN-1b characters)', () => {
+  it('RED: a layout with all nine once-held settings set names exactly the five still held (FN-1a lifted arsenal, eqLimit, respawn; FN-1b characters; PR #6 adds ambience)', () => {
     const settings: Partial<LayoutSettings> = {
       arsenal: { valves: { Enable_c4: 9 }, kits: { seal: [], terrorist: [] } }, characters: { seal: [{ map: 'MP2', index: 0 }], terrorist: [] },
       defaultMaterial: 'DIRT', reverb: { indoor: [[0.5, 1]], outdoor: [] }, fov: { h: 0.6109, v: 0.4276 },
-      loading: { from: 'MP2', title: 'Night', description: null }, eqLimit: 2, respawn: true,
+      loading: { from: 'MP2', title: 'Night', description: null }, eqLimit: 2, respawn: true, ambience: 'MP3',
     };
     const l = { forge: 1, base: { kind: 'map', archive: 'MP2' }, pieces: [], spawns: [], settings } as Layout;
-    expect(heldSettingsOf(l)).toEqual(['defaultMaterial', 'reverb', 'fov', 'loading']);
+    expect(heldSettingsOf(l)).toEqual(['defaultMaterial', 'reverb', 'fov', 'loading', 'ambience']);   // PR #6 holds ambience too
   });
 
   it('CONTROL: every layout the page sends central goes stripped: each withoutTree( call wrapped in withoutHeldSettings(', () => {
@@ -57,8 +57,25 @@ describe('FC2.R8 on the Forge page: the lobby sends and plays none of the held M
     expect(compose.match(/settingsOf\(/g)).toEqual(['settingsOf(']);
     expect(compose).toMatch(/const own = settingsOf\(npcs \? layout : withoutHeldSettings\(layout\)\);/);
     // `npcs` is Play's true and the lobby's false (FG-26): Play composes from the whole layout, the lobby from the stripped.
-    expect(page).toMatch(/const m = await composeForMatch\(true\);/);
+    // PR #6 (crispy): Play's compose carries the simulated lobby's side for that compose only
+    // (`composeForMatch(true).finally(() => { playSide = sideKept; })`), so the call is matched without its semicolon.
+    expect(page).toMatch(/const m = await composeForMatch\(true\)[.;]/);
     expect(page).toMatch(/const m = await composeForMatch\(false\);/);
+  });
+
+  // PR #6 adds `ambience` to the held list (the Forge's owner, 2026-11-25: "add the ambient sound"); the match's sound data
+  // takes another map's ambience through `ambienceDonor`. The lobby's match must take it from the stripped settings it
+  // composes (`m.own`), never from the editor's own `settings`, or a held ambience plays in the lobby. RED at PR #6's head:
+  // both launches call `ambienceDonor()`, which reads the editor's `settings.ambience`.
+  it("RED: the match's ambience is the composed settings' -- the lobby's stripped (none held), Play's whole -- never the editor's", () => {
+    const donor = body('ambienceDonor');
+    expect(donor).not.toMatch(/settings\.ambience/);
+    const calls = code.filter((l) => /ambienceDonor\(/.test(l) && !/const ambienceDonor = /.test(l));
+    expect(calls.length).toBe(2);
+    expect(calls.filter((l) => /ambienceDonor\(m\.own\.ambience\)/.test(l))).toHaveLength(1);   // the lobby's launch
+    expect(calls.filter((l) => /ambienceDonor\(own\.ambience\)/.test(l))).toHaveLength(1);       // Play's start
+    const launch = page.slice(page.indexOf("if (!m) throw new Error('this base has no hull to play on');"));
+    expect(launch.slice(0, launch.indexOf('withExtrasSettings('))).toMatch(/ambienceDonor\(m\.own\.ambience\)/);
   });
 
   // FN-1b (research 425 section 4): the expectation changed -- the window's map is the roster's, then the arsenal's, as the

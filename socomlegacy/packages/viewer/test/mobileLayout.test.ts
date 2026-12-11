@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Settings } from '@s2u/card';
-import { applyMobileLayout, decodeLayout, layoutOrientation, MOBILE_LAYOUT_KEY, MOBILE_LAYOUT_ROW, mountMobileLayout, readMobileLayout, saveMobileLayout, toPosition } from '../src/mobileLayout';
+import { applyMobileLayout, decodeLayout, layoutOrientation, MOBILE_LAYOUT_KEY, MOBILE_LAYOUT_ROW, MOBILE_TARGETS, MOBILE_TARGETS_HIDDEN_AT_SPAWN, mountMobileLayout, readMobileLayout, saveMobileLayout, toPosition } from '../src/mobileLayout';
+import { TOUCH_LAYER_MARKUP, TOUCH_MENU_MARKUP } from '../src/touchMarkup';
+import { FULLSCREEN_BUTTON_MARKUP } from '../src/mobileFullscreen';
 import { openMobileLayoutEditor } from '../src/mobileLayoutEditor';
 import { bootConsole } from '../src/console/app';
 import { liveOptions } from '../src/console/adapters/options';
@@ -49,6 +51,19 @@ describe('mobile layout, a browser adaptation', () => {
     const failed = new Settings(() => { throw new Error('storage denied'); }, () => {});
     expect(saveMobileLayout(readMobileLayout(), failed)).toBe(false);
     expect(localStorage.getItem(MOBILE_LAYOUT_KEY)).toBeNull();
+  });
+  it('names every movable target its markup builds hidden (PR #999 review F1: the match overlay spec expects the rest at spawn)', () => {
+    // `e2e/mobileMatchOverlay.spec.ts` expects each MOBILE_TARGETS entry visible in a walking match but these; a target
+    // added to the list hidden (as INV is, `./touchMarkup`) must be named here too, or that spec fails at spawn.
+    // It reads each target's own `hidden` attribute only: a target hidden by an ancestor or by CSS is not seen here.
+    document.body.innerHTML = TOUCH_LAYER_MARKUP + TOUCH_MENU_MARKUP + FULLSCREEN_BUTTON_MARKUP;
+    const builtHidden = MOBILE_TARGETS.filter((id) => {
+      const el = document.getElementById(id);
+      expect(el, id).not.toBeNull();
+      return el!.hidden;
+    });
+    expect(builtHidden).toEqual([...MOBILE_TARGETS_HIDDEN_AT_SPAWN]);
+    expect(MOBILE_TARGETS_HIDDEN_AT_SPAWN).toEqual(['tw-weapons']);
   });
 });
 

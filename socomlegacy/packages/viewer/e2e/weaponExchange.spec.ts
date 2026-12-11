@@ -40,8 +40,8 @@ test('offline: dead, the prompt, I opens WEAPON EXCHANGE; the primary and an equ
 
   // Dead by a grenade at the feet (the room's blast reaches the thrower); again if the first only hurt.
   for (let i = 0; i < 4 && (await page.evaluate(() => window.__viewer.hud().model.health)) > 0; i++) {
-    // Four 60 Hz ticks' hold (power .185): the weakest lob the release request takes (PAR-20 D10, research 256 s1).
-    await page.evaluate(() => window.__viewer.throwGrenade(4 / 60, true));
+    // Four game frames' hold, 0.134 s (power .19; LATER 1302: was four 60 Hz ticks, .185, before the two dead frames): the weakest lob the release request takes (PAR-20 D10, research 256 s1).
+    await page.evaluate(() => window.__viewer.throwGrenade(0.134, true));   // LATER 1302: four game frames (0.19), was 4/60 (now under the dead frames)
     await expect.poll(async () => (await menu(page)).gate.alive, { timeout: 8_000 }).toBe(false).catch(() => undefined);
   }
   await expect.poll(async () => (await menu(page)).gate, { timeout: 10_000 }).toMatchObject({ inMatch: true, alive: false, cameraOnSelf: true });

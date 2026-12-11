@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { type CollisionOwner, type GridParams, type SpawnSlot, type WorldPoly } from '@s2u/scene';
 import { groundGrid, packGround, PROTOCOL_VERSION, TICK_HZ, type ServerEvent, type SimMap } from '../../viewer/src/sim';
+import type { Team } from '../../viewer/src/net/protocol';
 import { Room, type Conn } from '../src/room';
+import { originalSeating } from './helpers/originalSeating';
 
 /**
  * SVC-07a's match room for a game (research 159 §2, §5): the room a game created through the room service plays in.
@@ -41,10 +43,11 @@ function gameRoom(opts: ConstructorParameters<typeof Room>[2] = {}) {
     now: () => now, random: () => 0.5, rules: 'classic', heldLaunch: true, fixedNames: true, onRoundStart: (r) => rounds.push(r), ...opts,
   });
   const clients = new Map<number, Client>();
-  const join = (id: number, name: string, host = false, watch = false): Client => {
+  // `side`: a forced side, only where given (the original's seating under JOIN_TIE_SIDE_ADAPTATION).
+  const join = (id: number, name: string, host = false, watch = false, side?: Team): Client => {
     const c = new Client();
     clients.set(id, c);
-    expect(room.hello(id, c, { type: 'hello', version: PROTOCOL_VERSION, name, map: 'MP99', ...(watch ? { watch: true } : {}) }, `192.0.2.${id}`, { host })).toBe(true);
+    expect(room.hello(id, c, { type: 'hello', version: PROTOCOL_VERSION, name, map: 'MP99', ...(watch ? { watch: true } : {}) }, `192.0.2.${id}`, { host, ...(side ? { side } : {}) })).toBe(true);
     return c;
   };
   const steps = (n: number): void => { for (let i = 0; i < n; i++) { now += 1000 / TICK_HZ; room.step(); } };
@@ -164,7 +167,10 @@ describe('the seats: the account\'s name, the host on the SEALs, the game\'s lim
   });
   it('the host takes the SEALs (FUN_002c5450) where the team rule (FUN_002bc620) would put it on the Terrorists', () => {
     const g = gameRoom();
-    g.join(2, 'Lima'); g.join(3, 'Mike'); g.join(4, 'Nove');    // the rule: Terrorist, SEAL, SEAL -- the next a Terrorist
+    // The original's rule: Terrorist, SEAL, SEAL -- the next a Terrorist. Forced (`originalSeating`): the port's own ties to
+    // the Terrorists (JOIN_TIE_SIDE_ADAPTATION) would seat T, S, T, and its next joiner a SEAL, so the host's side would show nothing.
+    const [l, m, n] = originalSeating(3);
+    g.join(2, 'Lima', false, false, l); g.join(3, 'Mike', false, false, m); g.join(4, 'Nove', false, false, n);
     g.join(1, 'Kilo', true);
     expect(g.room.lobby.member(1)!.team).toBe('seal');
     expect(g.room.lobby.teamCounts()).toEqual({ seal: 3, terrorist: 1 });
@@ -181,7 +187,9 @@ describe('the seats: the account\'s name, the host on the SEALs, the game\'s lim
 describe('SWITCH TEAMS: a waiting player to the other side when it has room (FUN_002c4290 D:L165538-165568)', () => {
   it('moves the player, tells the others, and refuses once launched or when the other side is full', () => {
     const g = gameRoom();
-    const a = g.join(1, 'Kilo', true); g.join(2, 'Lima'); g.join(3, 'Mike');
+    // 3 forced a SEAL, as the original's rule seats a SEAL host's second joiner (the port's tie goes to the Terrorists,
+    // JOIN_TIE_SIDE_ADAPTATION), so the switch below moves him to the Terrorists.
+    const a = g.join(1, 'Kilo', true); g.join(2, 'Lima'); g.join(3, 'Mike', false, false, 'seal');
     expect(g.room.lobby.member(3)!.team).toBe('seal');
     expect(g.room.switchTeam(3)).toBe('terrorist');
     expect(g.room.player(3)!.team).toBe('terrorist');

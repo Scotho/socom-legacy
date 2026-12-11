@@ -9,7 +9,7 @@ import { PlayerLoadout } from '../src/loadout';
 import { mountFirearm } from '../src/matchFirearm';
 import { Play } from '../src/play';
 import { RemotePlayers } from '../src/remotePlayers';
-import type { Reticle } from '../src/reticle';
+import { PIP_RENDER_ORDER, type Reticle } from '../src/reticle';
 import { packGround, WalkMode, type Stance } from '../src/walk';
 
 /**
@@ -79,7 +79,7 @@ function drawn(reticle: Reticle, frame: Frame): { ring: [number, number]; pip: [
   reticle.render({ autoClear: true, getDrawingBufferSize: (v: Vector2) => v.set(frame.width, frame.height), render: (sc: Scene) => { scene = sc; } } as never);
   const meshes: Mesh[] = [];
   (scene as Scene | null)?.traverse((o) => { if (o instanceof Mesh && o.visible) meshes.push(o); });
-  const ring = meshes.find((m) => m.renderOrder === 0)!, pip = meshes.find((m) => m.renderOrder === 3)!;
+  const ring = meshes.find((m) => m.renderOrder === 0)!, pip = meshes.find((m) => m.renderOrder === PIP_RENDER_ORDER)!;
   return { ring: [ring.position.x, ring.position.y], pip: [pip.position.x, pip.position.y] };
 }
 

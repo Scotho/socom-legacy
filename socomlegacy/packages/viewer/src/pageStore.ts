@@ -32,6 +32,7 @@ export const FORGE_DOCK_LAYOUT_KEY = 's2u-forge-dock';
  */
 export const PAGE_SETTING_KEYS: readonly string[] = [
   's2u.viewer.mobileLayout.v1',      // mobileLayout.ts: touch positions, separately for portrait and landscape
+  's2u.viewer.touchControls',        // touchControlsSetting.ts: Options > Mobile > Touch controls (auto / off)
   's2u.viewer.recom',                // features.ts PLAY_KEY: the Mode (Play / Explore)
   's2u.viewer.online',               // online.ts ONLINE_KEY: Online's choice
   's2u.viewer.rules',                // rules.ts RULES_KEY: the test room's Rules setting (OT.R71)
@@ -58,6 +59,11 @@ export const PAGE_SETTING_KEYS: readonly string[] = [
   's2u.viewer.nameTags',             // nameTags.ts NAME_TAGS_KEY: the teammates' name tags' look, original / modern (SS-2, H422 (a), a browser adaptation)
   's2u.viewer.rangeReadout',         // rangeReadout.ts RANGE_READOUT_KEY: the info box's range readout, off / on (HUD-ALIVE C, OT.R117, a browser adaptation)
   's2u.viewer.joinLeaveLine',        // joinLeaveLine.ts JOIN_LEAVE_LINE_KEY: the join and leave lines on the message window, off / on (PRS-888, a browser adaptation)
+  's2u.viewer.crosshairColour',      // crosshairColour.ts CROSSHAIR_COLOUR_KEY: the reticle's resting colour, original / white / ... / custom (CROSSHAIR-COLOUR, a browser adaptation)
+  's2u.viewer.crosshairCustom',      // crosshairColour.ts CROSSHAIR_CUSTOM_KEY: the player's own resting colour under Custom, a hex code '#rrggbb' (CROSSHAIR-COLOUR, a browser adaptation)
+  's2u.viewer.mapBrightness',        // mapBrightness.ts MAP_BRIGHTNESS_KEY: the per-map brightness over BRIGHTNESS, `{ archive: percent }` JSON (LATER 1666, a browser adaptation)
+  's2u.viewer.quickSlots',           // quickSlotsStore.ts QUICK_SLOTS_KEY: the stored quick slots per map and side, `{ "MAP.side": { l1, l2 } }` JSON (QSP.R7, a browser adaptation)
+  's2u.viewer.saturation',           // pictureSaturation.ts PICTURE_SATURATION_KEY: the picture's Saturation, '0.00'..'1.60' in 0.02, '1.00' the game's own (LATER 1899, a browser adaptation)
   's2u.viewer.ambienceVolume',       // ambienceVolume.ts AMBIENCE_VOLUME_KEY: the ambience's own volume, '50'..'100' by tens (v0.4.26's '0'..'40' read as '50'), '100' unset (LATER 1177(b), a browser adaptation)
   's2u.graphicsAutoReloadAt',        // graphicsLost.ts GRAPHICS_AUTO_RELOAD_STAMP_KEY: the last automatic graphics reload's time, this tab only (sessionStorage; N-03, a browser adaptation)
   's2u.graphicsAutoReloadCount',     // graphicsLost.ts GRAPHICS_AUTO_RELOAD_COUNT_KEY: the tab's automatic graphics reloads, capped (sessionStorage; N-03, a browser adaptation)
@@ -67,14 +73,19 @@ export const PAGE_SETTING_KEYS: readonly string[] = [
   's2u.viewer.streamer.chatIn',      // streamerMode.ts STREAMER_KEYS.chatIn: Chat from others
   's2u.viewer.streamer.details',     // streamerMode.ts STREAMER_KEYS.details: Room and account details, shown / hidden
   's2u.viewer.streamer.saved',       // streamerMode.ts STREAMER_KEYS.saved: the sub-rows kept while the mode is On (JSON), restored at Off
+  's2u.viewer.pressureOrder',        // pressurePad.ts PRESSURE_ORDER_KEY: the DualShock 3 reader's settled button order per device, one JSON value (LATER 2018, a browser adaptation)
   's2u.viewer.glowScale',            // glowScale.ts GLOW_SCALE_KEY: the flashbang glow target's scale, auto / full / half (GLOW-STEPDOWN, a browser adaptation)
   's2u.startup.v1',                  // startupSettings.ts SETUP_KEY: the setup page's prefix
   's2u.startup.v1.pad.selection',    // setupPad.ts PAD_SELECTION_KEY (a pad's own profile is `s2u.startup.v1.pad.<id JSON>`, controllerInput.ts)
   's2u.startup.v1.stanceMode',       // startupSettings.ts STANCE_MODE_KEY: the Stance mode, the prone-pop or Separate (PP-5)
+  's2u.startup.v1.autoStepUp',       // startupSettings.ts AUTO_STEP_UP_KEY: the Automatic step-up, 'off' / 'on', absent read as on (the owner's setting, a browser row)
   's2u.startup.v1.pad.overlay',      // modern/overlay/binding.ts OVERLAY_BUTTON_KEY: the overlay's opening button (MU2-16, a browser adaptation)
   's2u.startup.v1.pad.extras',       // padExtras.ts PAD_EXTRAS_PREFIX: a pad profile's extra binds, `.pad.extras.<id JSON>` (h59U9CLb, a browser adaptation)
+  's2u.startup.v1.padTeachDeclined', // padBinding.ts TEACH_DECLINED_PREFIX: an unrecognised pad's teach pass skipped, `.padTeachDeclined.<id JSON>` (LATER 2019, a browser adaptation)
+  's2u.startup.v1.padTeachDraft',    // padBinding.ts TEACH_DRAFT_PREFIX: a declined pad's rows bound so far, a layout as JSON, `.padTeachDraft.<id JSON>` (LATER 2019 half 2, a browser adaptation)
   's2u.startup.v1.mic',              // gameMicrophone.ts MIC_DEVICE_KEY: the chosen input device
   's2u.startup.v1.mic.enabled',      // gameMicrophone.ts MIC_ENABLED_KEY: use in game
+  's2u.viewer.profanityFilter',      // profanityFilter.ts PROFANITY_FILTER_KEY: other players' chat masked: off / slurs / on = all listed words (PSR-6, R4P.R11, a browser adaptation)
   's2u.uiGpu',                       // uiGpuSwitch.ts UI_GPU_KILL_STORAGE_KEY: the GPU menus' support-only kill, 'off' (GM-10, GM.R13)
   's2u.launch.v1.testroom',          // launchSettings/presets.ts presetKey: /testroom's launch presets (PTT-9, a development build's)
   's2u.launch.v1.playtest',          // launchSettings/presets.ts presetKey: /playtest's launch presets (PTT-9, a development build's)
@@ -119,6 +130,9 @@ export const PAGE_SETTING_KEYS: readonly string[] = [
   's2u.xboxDiagnostics.current.v1', // xboxDiagnostics: bounded opt-in local trace
   's2u.xboxDiagnostics.failure.v1', // last failed trace, preserved across reload
   's2u.replay.camera.v1',            // modern/replays/cameraChoice.ts REPLAY_CAMERA_KEY: the replay viewer's camera choice (RV2-06, RV2.R1)
+  's2u.replay.roundPause.v1',        // modern/replays/roundCard.ts REPLAY_ROUND_PAUSE_KEY: pause at a round end, replays only (LUI-18, OT.R221)
+  's2u.xbtest.noHostages',          // xboxPrototype/matchLoader.ts NO_HOSTAGES_TEST_KEY: a development build's test switch, '1' draws no hostages on the Xbox Lite page
+  's2u.cfb.bodymerge',              // bodyMerge.ts BODY_MERGE_SWITCH: a development build's switch (CFB H8), '1' merges a body's skinned draws
 ];
 
 /** A report that warns at a page's first storage failure (one line, not one per write) and counts them all. */
@@ -135,6 +149,21 @@ export const pageReport = reportOnce();
 
 /** The page's own settings, on localStorage (asked for at each call: in some browsers reaching it throws). */
 export const pageSettings = new Settings(() => globalThis.localStorage, pageReport);
+
+/**
+ * LATER 1795 (a browser adaptation): every key this browser's localStorage holds, for the settings export
+ * (`./settingsTransfer`), which finds each pad profile (`s2u.startup.v1.pad.<id JSON>`, one per pad ever bound) only so.
+ * The storage is asked for at the call; absent, or reaching or reading it throwing, lists nothing.
+ */
+export function pageSettingKeys(storage: () => Pick<Storage, 'length' | 'key'> | null | undefined = () => globalThis.localStorage): string[] {
+  try {
+    const s = storage();
+    if (!s) return [];
+    const out: string[] = [];
+    for (let i = 0; i < s.length; i++) { const k = s.key(i); if (k !== null) out.push(k); }
+    return out;
+  } catch { return []; }
+}
 
 /** The same guarded storage boundary for an instrument mounted in a supplied window. */
 export function pageSettingsFor(win: Pick<Window, 'localStorage'>): Settings {

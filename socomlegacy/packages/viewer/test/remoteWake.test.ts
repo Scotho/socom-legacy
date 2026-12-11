@@ -25,7 +25,7 @@ import { FALL_IN_WATER } from '../src/traversalPage';
 vi.mock('../src/bodyView', () => ({ buildBody: () => ({ group: new Group(), dispose: () => {} }) }));
 vi.mock('../src/play', () => ({ Play: class {
   stopVictory() {}
-  setBody() {} setFlyToggle() {} setClips() {} setWeaponInput() {} setItem() {} setMounts() {}
+  setBody() {} setFlyToggle() {} setAnimSet() {} setClips() {} setWeaponInput() {} setItem() {} setMounts() {}
   setWeapon() {} setSidearm() {} addPoseLayer() {} motionSource() { return null; } frame() {}
   onEvent() { return () => undefined; }
 } }));

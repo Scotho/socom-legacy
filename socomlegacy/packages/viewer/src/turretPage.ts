@@ -6,9 +6,9 @@ import { oneShotSeconds } from './locomotion';
 import type { MotionEntry } from './motionTable';
 import {
   canMount, clampAim, firepointFrame, gunDelta, gunLine, holdStep, mountClipOf, mountSteerTicks, muzzleAt, oneShotPhase, ReleaseTravel, SeatSteer, seatTurn, TURRET_HOLD_CLIP, turretStow,
-  TURRET_RELEASE_WAIT_READING, TURRET_RELEASE_WAIT_TICKS,
+  takeVetoed, TURRET_RELEASE_WAIT_READING, TURRET_RELEASE_WAIT_TICKS,
   type MountShape,
-  type HoldMover, type TurretWire, releaseHandOf,
+  type HoldMover, type TurretWire, dismountSlot, releaseHandOf,
 } from './net/emplacement';
 import { fireAllowed } from './net/fireCapability';
 import { TICK_HZ, type ClientEvent, type ServerEvent, type TurretMags, type TurretWireYaw } from './net/protocol';
@@ -212,9 +212,12 @@ export interface TurretPageDeps {
    * R4P-R2 (L67; reading, pending review): this page's own hold released by the room (or its predicted release
    * confirmed): r0004's release selects a firearm, not the slot kept at the mount (0x54a900, D4:L452157-452169;
    * `./net/emplacement` `dismountSlot`) -- the caller puts an item in the hand away. Not for a take the room refused (no
-   * release ran: `untook`). Absent: nothing.
+   * release ran: `untook`). Absent: nothing. LATER 1678 (DISMOUNT_FIREARM_UNDER_ITEM_READING 'primary'): `slot`, the slot
+   * the release chose over the kit this page's take kept (`MountMark.kit`, as the room's `dismountChoice` reads
+   * `mountKept`), for the caller to lay that firearm in the hand (`./net/emplacement` `dismountFirearm`); absent when no
+   * kit was kept.
    */
-  drawn?(): void;
+  drawn?(slot?: 'primary' | 'secondary' | 'saved'): void;
   /**
    * R4P-R2 review 2 F1: this page's own kit -- what a take keeps (the primary, the secondary, or an item over either: the
    * room's `mountKept`) and the firearm slots present (`../loadout` `firearmSlotPresent`). Read at this page's own take and
@@ -260,6 +263,12 @@ export interface TurretPageDeps {
    */
   launcherSet?(): boolean;
   /**
+   * The CanStartAction fix (c) (r0004's action 10, r4 0x5baed4-0x5baef0; `MOUNT_DURING_PLACEMENT_READING`): whether
+   * `Place claymore` is the body's current hold (`./walk` `holdClip`): the offer refuses the mount then, as the room's
+   * grant ('mount: placing'). Absent: never.
+   */
+  placing?(): boolean;
+  /**
    * P37 (the online-parity sweep's WK-7): whether a traversal move holds this page's mover (`./walk` `traversal()`'s
    * `busy`, `./traversal` `Traversal.busy`: a climb, a ladder, a hang): the room refuses a mount then ('mount: busy',
    * `room.ts` `resolveMounts`, `p.sim.moves?.busy()` -- one of MOUNT_GRANT_CHECKS_ADAPTATION's grant checks, research 215
@@ -288,7 +297,7 @@ export interface TurretPageDeps {
    */
   /**
    * LATER 525 (a) (research 215 section 8.6, "A1"): the room took this page's worded take on a later command than its M --
-   * `m`, the take broadcast's `steer.after` + 1 (a late word, the bound: `room.ts` `mountWord`, `resolveMounts`): the walk's
+   * `m`, the take broadcast's `steer.after` + 1 (a lost M or a dropped stretch, `room.ts` `run`; a late word and the bound release, R165): the walk's
    * M re-keyed there and the flinch events heard since judged again (`WalkMode.mountRekey`). Absent: nothing.
    */
   retook?(m: number): void;
@@ -564,13 +573,19 @@ export class TurretPage {
     }
     if (untake) this.deps.untook?.();                                // the mount itself goes below, undrawn
     const predicted = this.predicted !== null && this.predicted.turret === t.id && was !== null && was === this.self() ? this.predicted : null;
-    if (predicted && t.occupant === null) { this.predicted = null; this.deps.drawn?.(); }   // R4P-R2: the release confirmed
+    if (predicted && t.occupant === null) { this.predicted = null; this.deps.drawn?.(this.chosenOf(predicted.mount ?? undefined)); }   // R4P-R2: the release confirmed
     else if (predicted && was !== null && t.occupant === was && (t.refused === 'mounting' || t.refused === 'reload')) {   // LATER 219: 'reload' too
       this.predicted = null;
       this.ownRelease = null;                                        // LATER 109: the room never released; the hold again
       this.releases.delete(was);
       if (predicted.mount) this.mounts.set(was, predicted.mount);
     }
+    // The Fable review's H1 (LATER 1678): the slot this page's own release chose, taken from its mount's mark before the mark
+    // goes below -- so a release it did not predict (the room's knock, a death, the round's start: `room.ts` `resetTurrets`
+    // releases each occupant by `releaseTurret(t, false)` before the spawns, then broadcasts the freed turret plainly) lays
+    // the same firearm as the room's `releaseTurret` (`drawn` at the end; was: no slot, the pistol kept under an item where
+    // the room drew the primary).
+    const ownChosen = drawnWas !== null && drawnWas === self0 ? this.chosenOf(this.mounts.get(drawnWas)) : undefined;
     if (drawnWas !== drawnNow) {
       const now = this.now();
       if (drawnWas !== null) {
@@ -608,13 +623,14 @@ export class TurretPage {
         if (!late) this.deps.sound?.(TURRET_SOUNDS.mount, this.feetOf(drawnNow));
       }
     } else if (drawnNow !== null && drawnNow === this.self() && !late) {
-      // A1: this page's own worded mount, which the room took on another command than the one this page named (a word late
-      // or 'ahead', a command lost, the bound), is re-keyed on the room's `steer.after`. What runs then (`keyedStep`): the
+      // A1: this page's own worded mount, which the room took on another command than the one this page named (a command
+      // lost or dropped; LATER 1886: never a late word or the bound, which release, R165), is re-keyed on the room's `steer.after`. What runs then (`keyedStep`): the
       // own steer keeps the steps it took from M, and for a later `after` it pauses -- placing nothing -- until the room's
       // count passes them, then goes on from the place its last step laid; no restart from the room's body (`trail`) and
       // no catch-up (a worded mount takes neither). The two bodies stood on foot alike before their steps and meet at the
-      // room's hold; through the clip the page leads by the steps it took before the re-key landed -- measured up to 6.9
-      // units at 150 ms one way (`turretHold.test.ts`'s late-press cases; research 215 s8.6, the review's fold 1).
+      // room's hold; through the clip the page leads by the steps it took before the re-key landed -- after a lost M one
+      // steer step, 1.064 at most at 50-150 ms one way (`turretHold.test.ts`'s lost-M case; LATER 311). Was measured up
+      // to 6.9 at 150 ms on a late word (research 215 s8.6, the review's fold 1), a route R165 now refuses.
       const m = this.mounts.get(drawnNow), after = t.steer?.after;
       if (m?.word && typeof after === 'number' && Number.isInteger(after) && after >= 0 && after !== m.after) this.mounts.set(drawnNow, { ...m, after });
       // LATER 525 (a): the room's take later than M also moves the walk's M, where the room cut the flinch (`retook`).
@@ -625,7 +641,8 @@ export class TurretPage {
     if (self !== null && drawnNow === self && this.predicted?.turret !== t.id) this.setHeld(t.id);   // LATER 104: not while predicted; A1: nor reserved
     else if (this.held === t.id) {
       this.setHeld(null);
-      if (!untake) this.deps.drawn?.();                              // R4P-R2 (L67): the weapon drawn after a release of its own
+      // R4P-R2 (L67): the weapon drawn after a release of its own -- the knock, a death, the round's start (`resetTurrets`) too.
+      if (!untake) this.deps.drawn?.(ownChosen);
     }
     const mags = t.mags;
     if (mags && this.held === t.id && t.occupant === self) this.tookMags(mags);
@@ -667,16 +684,26 @@ export class TurretPage {
    * command it sends, M (`lastSeq() + 1`), and named to the room (`mountTake`). The room runs this page's commands up to
    * M - 1 on foot and takes the body before M (`room.ts` `takeMount`), so the two agree with no catch-up (LATER 96's zero).
    * Here, as in the room's take: first its own refusals (`takeRefused`: dead or dying, `FUN_005463c0` D:L412134-412139; a
-   * knock-down fall, `FUN_00588030` D:L445700-445713). Otherwise the body and the kit are taken (`took`), then
-   * `.GRAB_TURRET`, the hold, and the mount keyed on `after` = M - 1. When this page refuses, the word is still sent: the
-   * room refuses alike, and its release tells this page.
+   * knock-down fall, `FUN_00588030` D:L445700-445713); then (LATER 1673 / 1886, `./net/emplacement`
+   * TURRET_MOUNT_VETO_READING; reading, pending review) the turret's re-ask of its mount test for this page's own body, the
+   * taker's (r0004 `FUN_0054ae60` D4:L452298-452319: `takeVetoed` on its feet and look; with no feet or look there is no
+   * body to ask, and the room's take answers). This page is the taker's console: the original decides here, after the
+   * grant, and a refusal releases the ownership at once (D4:L452353-452372). Refused, the word says so (`refused`, the
+   * room releasing at it), nothing is taken -- no clip, no sound, no kit change -- and the turret stays drawn occupied
+   * (REFUSED) until the room's release tell. Otherwise the body and the kit are taken (`took`), then `.GRAB_TURRET`, the
+   * hold, and the mount keyed on `after` = M - 1 (TAKEN-PENDING until the room's take broadcast, or its release: LATER
+   * 525's undo, `untook`). Another seat's take is a remote body's, drawn from the room's broadcast, not asked.
    */
   private takeOwn(id: number): void {
     const net = this.deps.net(), self = this.self();
     if (!net || net.role !== 'player' || self === null) return;
     const m = net.lastSeq() + 1;
+    if (this.deps.takeRefused?.() || this.takeVetoedHere(id)) {
+      net.send({ type: 'mountTake', seq: m, turret: id, refused: true });
+      this.reserved.add(id);
+      return;
+    }
     net.send({ type: 'mountTake', seq: m, turret: id });
-    if (this.deps.takeRefused?.()) { this.reserved.add(id); return; }
     const carried = this.deps.took?.(m) ?? null;
     this.ownRelease = null;                                          // LATER 109: a mount during the reversed clip (FUN_005a6fc0)
     this.releases.delete(self);
@@ -686,6 +713,13 @@ export class TurretPage {
     this.setHeld(id);
     this.carried = carried !== null ? { turret: id, until: carried } : null;
     this.takePending = id;                                           // LATER 525: until the room's word on it (`take`)
+  }
+
+  /** LATER 1673 / 1886: the turret's re-ask at this page's own take (`takeOwn`), on its feet and look; none without either. */
+  private takeVetoedHere(id: number): boolean {
+    const t = this.placement(id), feet = this.deps.feet(), look = this.deps.look();
+    if (!t || !feet || !look) return false;
+    return takeVetoed(t, feet, look.yaw, false, true);
   }
 
   /**
@@ -787,6 +821,11 @@ export class TurretPage {
     return kit ? { kit } : {};
   }
 
+  /** LATER 1678: the slot the release chose from what the mount's take kept (`dismountSlot`), or none known. */
+  private chosenOf(m: MountMark | undefined): 'primary' | 'secondary' | 'saved' | undefined {
+    return m?.kit ? dismountSlot(m.kit.kept, m.kit.hasPrimary, m.kit.hasSecondary) : undefined;
+  }
+
   /** R4P-R2 review 2 F1: the release's reversed clip from what the mount's take kept (`releaseHandOf`), or none known. */
   private releaseOf(m: MountMark | undefined): 0 | 1 | undefined {
     return m?.kit ? releaseHandOf(m.kit.kept, m.kit.hasPrimary, m.kit.hasSecondary) : undefined;
@@ -876,7 +915,7 @@ export class TurretPage {
    */
   target(): number | null {
     // LATER 221: the kit's lock at the command the ask names (`lastSeq()`, as `action` sends it), the room's count.
-    if (this.held !== null || this.deps.kitLocked?.(this.deps.net()?.lastSeq()) || this.deps.launcherSet?.()) return null;
+    if (this.held !== null || this.deps.kitLocked?.(this.deps.net()?.lastSeq()) || this.deps.launcherSet?.() || this.deps.placing?.()) return null;
     // P37 (MOUNT_GRANT_CHECKS_ADAPTATION): the room's own test, `p.sim.moves?.busy()` (`room.ts` `resolveMounts`).
     if (this.deps.moveBusy?.()) return null;
     const feet = this.deps.feet(), look = this.deps.look();

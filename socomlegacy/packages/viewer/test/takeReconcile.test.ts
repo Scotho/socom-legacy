@@ -134,10 +134,11 @@ describe('LATER 530: the client\'s reconcile through a take the room refuses (a 
 });
 
 /**
- * LATER 528 (LATER 526's review F2): the room decides the refusal after M -- a late word (`room.ts` `mountWord`,
- * `r.m = Math.max(m, p.sim.seq + 1)`: the take is run before the room's next command, past the page's M), or the bound
- * (`resolveMounts`, a reservation whose word never came taken at `p.sim.seq + 1`, MOUNT_WORD_BOUND_ADAPTATION) -- and
- * refuses it on its own terms (`takeMount`; `FUN_005463c0` refuses before any of its take's steps, D:L412131-412166), so
+ * LATER 528 (LATER 526's review F2): the room decides the refusal after M -- since the controller's R165 (LATER 1886) a
+ * lost or dropped M (`room.ts` `run`'s take, re-asked before the first command it runs above M; a late word was the other
+ * way, by `mountWord`'s removed `r.m = Math.max(m, p.sim.seq + 1)`, and is released since, 'mountTake: late'), or the bound
+ * (`resolveMounts`, a reservation whose word never came, MOUNT_WORD_BOUND_ADAPTATION: taken at `p.sim.seq + 1` before
+ * LATER 1886, released there since -- the page's side is the same late release) -- and refuses it on its own terms (`takeMount`; `FUN_005463c0` refuses before any of its take's steps, D:L412131-412166), so
  * its body ran every command on foot. Its snapshots acking M and on reach the page before the refusal and show that body,
  * while the page predicted the hold: the reconcile corrects the hold's place there (the walk placed by the hold again on
  * its next tick). At the refusal the re-run (`rerunFrom` from M - 1) must start from the body as the room has it after

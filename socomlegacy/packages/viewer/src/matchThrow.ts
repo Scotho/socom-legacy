@@ -1,3 +1,4 @@
+import type { HitBody } from './net/hitVolumes';
 import { Matrix4, type Object3D, type Scene } from 'three';
 import { CLAYMORE_RULES, EMPTY_ITEM, itemClass, launchReportItem, type KitTable, type ThrowableRecord } from '@s2u/scene';
 import { itemReticleOf } from './accuracy';
@@ -122,6 +123,11 @@ export interface MatchThrowDeps {
    * where a launch's report is found (`FUN_005c67d0`); absent or null, `LAUNCH_REPORT_KIT_READING`'s.
    */
   remoteKit?(owner: number): readonly number[] | null;
+  /**
+   * FIX A (LATER 1619): the match's other living bodies by id as the page draws them (`RemotePlayers.grenadeBodies`), which
+   * a hand grenade's flight bounces off (`GrenadeSource.bodies`); absent, the page's own body alone.
+   */
+  grenadeBodies?(): readonly { id: number; body: HitBody }[];
   /** Research 209 §18: the in-page room's tick, so a C4's fallback counts it. Absent off that room. */
   simTick?(): number | undefined;
   /**
@@ -177,7 +183,7 @@ export interface PageHands {
  * PMN removed with no blast, `GrenadeThrower.removeRemote`) is handed with them too, optional in `NetPageDeps` and not in
  * `PART_DEPS.throwables`: a page that does not hand it ignores the event.
  */
-export type MatchThrowNetDeps = Required<Pick<NetPageDeps, (typeof PART_DEPS)['throwables'][number] | 'roundEndEffects' | 'roundEndZoom' | 'handItem' | 'removeProjectile'>>;
+export type MatchThrowNetDeps = Required<Pick<NetPageDeps, (typeof PART_DEPS)['throwables'][number] | 'roundEndEffects' | 'roundEndZoom' | 'handItem' | 'removeProjectile' | 'correctProjectile'>>;
 
 export interface MatchThrowables {
   readonly grenade: GrenadeThrower;
@@ -331,8 +337,11 @@ export function mountThrowables(d: MatchThrowDeps): MatchThrowables {
     attachToNode: (path, mark) => d.view()?.attachToNode(path, mark) ?? null,   // EFFECTS: a scorch rides a door's leaf too
     holdOnNode: (path, gone) => d.view()?.holdOnNode(path, gone) ?? null,        // LATER 277: and goes with a node switched off
     aim: () => walk.fireAim(),                          // SUP-03: C4's target is the destructible under the reticle
-    startBody: () => walk.startBody(),                  // C4-GLASS cure B: the head the room judges a plant from
+    startBody: () => walk.startBody?.() ?? null,        // C4-GLASS cure B: the head the room judges a plant from; DG-JAIL-DOORWAY: and a throw's start (a walk with none gives none, as `./matchFirearm`'s)
     online: () => d.net() !== null,                     // NET-CAP: the page predicts the room's cap only where a room judges its throws
+    roomOwnsGrenades: () => d.net() !== null,           // LATER 1965: the room's `projectile` updates reach this page (netPage)
+    placeRefused: () => walk.placeRefused(),            // the CanStartAction fix (research 392 s3): r0004's action gate 0 before the push
+    placeCanFireRefused: () => walk.placeCanFireRefused(),   // LATER 1862 fold 1: r0004's CanFire, silent, before the cap and the count
     simTick: () => d.simTick?.(),                       // research 209 §18: the in-page room's tick, the C4 fallback's clock
     firePressure: () => d.firePressure?.() ?? null,     // PAD-DS3 part 5: R1's or X's pressure on a pressure pad, else null (feeds 1)
     dead: () => walk.isDead(),                          // THROW-INTERRUPT (research 326 §2.4): the room's death cuts a throw not yet let go
@@ -344,6 +353,14 @@ export function mountThrowables(d: MatchThrowDeps): MatchThrowables {
       const own = walk.feet();
       const others = (d.net()?.client.bodies() ?? []).filter((b) => (b.flags & 64) !== 0).map((b) => [b.feet[0], b.feet[1], b.feet[2]] as [number, number, number]);
       return own ? [[own[0], own[1], own[2]] as [number, number, number], ...others] : others;
+    },
+    // FIX A (LATER 1619): the bodies a hand grenade's flight bounces off -- the page's own SEAL as drawn (`own`: its own
+    // throw passes over it; its room id, so a death drop the room tells of it as another's passes over it too) and the
+    // others' (`MatchThrowDeps.grenadeBodies`). A dead SEAL is none.
+    bodies: () => {
+      const own = walk.isDead() ? null : play.drawnBody?.() ?? null;   // a Play stand-in without a skeleton draws no body
+      const others = d.grenadeBodies?.() ?? [];
+      return own ? [{ id: d.net()?.client.id ?? null, own: true, body: own }, ...others] : others;
     },
   });
   scene.add(grenade.object);
@@ -1003,6 +1020,7 @@ export function mountThrowables(d: MatchThrowDeps): MatchThrowables {
       tagOwnProjectile: (kind, from, pid) => grenade.tagOwn(kind, from, pid),   // PF-36: the room's pid for the page's own
       detonateProjectile: (pid) => grenade.detonateRemote(pid),                 // PF-36: a charge shot or blasted in the room
       removeProjectile: (pid) => grenade.removeRemote(pid),                     // R4P-224: a dead owner's mine removed, no blast
+      correctProjectile: (u) => grenade.correct(u),                             // LATER 1965: a hand grenade's copy follows the room
       sceneRound: (kind: string, at: [number, number, number]) => grenade.fireScene(kind, at),                    // research 386 §3.2: a scene FIRE_WEAPON's round
       // P2 (TB-1; research 85 s9.5): the room's gated blast's level on the page's own SEAL -- with a room the page reckons
       // none of its own (`GrenadeThrower.explode`'s `online()`), so the white-out is the room's alone.

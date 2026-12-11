@@ -84,7 +84,7 @@ test('icon navigation, account disclosure and the single Loadouts entry share th
   await expect(current(page)).toHaveAttribute('aria-label', 'Profile');
   await expect(page.locator('#stage .cx-item__title')).toHaveText(profileOrder);
   await action(page, 'Replays').click();
-  await expect(page.locator('#stage h1')).toHaveText('Your matches');
+  await expect(page.locator('#stage h1')).toHaveText('Replays');   // LUI-7: the screen is called Replays
   await page.locator('#stage .cx-back').click();
   await expect(current(page)).toHaveAttribute('aria-label', 'Profile');
 });
@@ -106,7 +106,7 @@ test('the account menu survives a redraw and dismisses on Escape, outside click 
   await toggle.click();
   await menu.getByRole('button', { name: 'Replays', exact: true }).click();
   await expect(menu).toBeHidden();
-  await expect(page.locator('#stage h1')).toHaveText('Your matches');
+  await expect(page.locator('#stage h1')).toHaveText('Replays');   // LUI-7: the screen is called Replays
 });
 
 test('the current category sits at the window\'s centre (LR-34, was the mockup\'s 36%), the list\'s icons under it; navigation stops at either end', async ({ page }) => {
@@ -117,16 +117,21 @@ test('the current category sits at the window\'s centre (LR-34, was the mockup\'
   // the right panel centred as a group.
   await page.setViewportSize({ width: 1280, height: 720 });
   await open(page);
-  const centered = async (): Promise<void> => {
+  // LUI-1 (the hint bar names what a pad press does): each category lands on its first row. Experiments lands on Forge,
+  // which opens in a new tab -- a pad's Cross cannot open one (RB-5), so its Cross hint says the pointer
+  // (`../src/console/grammar` POINTER_PROMPT_WORDS); every other landing row is Select, or Play on Home.
+  const POINTER_ONLY = 'Open with the pointer';
+  const centered = async (name: string): Promise<void> => {
     await expect.poll(async () => {
       const icon = await current(page).locator('.cx-ico').boundingBox();
       return Math.abs(icon!.x + icon!.width / 2 - 0.5 * 1280);
     }).toBeLessThan(2);
     await expect(current(page).locator('.cx-cat__label')).toHaveCSS('opacity', '1');
     const select = page.locator('#legend .cx-prompts [data-b="cross"] .cx-label');
-    if (await select.count()) await expect(select).toHaveText(/^(Select|Play SOCOM II)$/); // Play's Cross launches (LR-23); inert experiment rows have none.
+    if (name === 'Experiments') await expect(select).toHaveText(POINTER_ONLY);           // Forge: the pointer only
+    else if (await select.count()) await expect(select).toHaveText(/^(Select|Play SOCOM II)$/);   // Play launches (LR-23); a coming row has none
   };
-  await centered();
+  await centered('Home');
   await expect(page.locator('.cx-home__body .cx-readout')).toHaveCount(0);
   const icon = await page.locator('.cx-home__body .cx-list .cx-item__icon').first().boundingBox();
   expect(Math.abs(icon!.x + icon!.width / 2 - 0.5 * 1280)).toBeLessThan(2);
@@ -135,14 +140,14 @@ test('the current category sits at the window\'s centre (LR-34, was the mockup\'
   for (const name of RAIL_ORDER.slice(0, home).reverse()) {
     await page.keyboard.press('q');
     await expect(current(page)).toHaveAttribute('aria-label', name);
-    await centered();
+    await centered(name);
   }
   await expectRailStops(page, 'left');
   await expectRailStops(page, 'left', () => page.keyboard.press('ArrowLeft'));
   for (const name of RAIL_ORDER.slice(1)) {
     await page.keyboard.press('e');
     await expect(current(page)).toHaveAttribute('aria-label', name);
-    await centered();
+    await centered(name);
   }
   await expectRailStops(page, 'right');
   await expectRailStops(page, 'right', () => page.keyboard.press('ArrowRight'));
@@ -216,12 +221,13 @@ test('native Tab visits the selected category without scrolling the clipped rail
 test('Settings owns app installation and storage; nested backs have no duplicate eyebrow', async ({ page }) => {
   await open(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await expect(page.locator('#stage .cx-item__title')).toHaveText(['Game', 'Launcher', 'Theme']);
-  await action(page, 'Launcher').click();
+  // LUI-2 (LUI.R7): the Settings list names each tab of the adapter (the sample keeps its one strip), then Theme.
+  await expect(page.locator('#stage .cx-item__title')).toHaveText(['Display', 'Audio', 'Controller', 'Network', 'Account', 'System', 'Appearance', 'Theme']);
+  await action(page, 'System').click();
   await expect(page.locator('#stage .cx-tabs')).toBeVisible();
   await expect(page.locator('#stage .cx-screenhead .cx-eyebrow')).toHaveCount(0);
   await expect(page.locator('#stage .cx-back__pad')).toHaveCount(0);
-  await page.locator('#stage .cx-tabs').getByRole('button', { name: 'App', exact: true }).click();
+  await page.locator('#stage .cx-tabs').getByRole('button', { name: 'System', exact: true }).click();
   await expect(page.locator('#stage [data-act="optrow"]').filter({ hasText: 'Remove downloaded content' })).toBeVisible();   // LR-5: LR-1's rows
   await page.locator('#stage [data-act="optrow"]').filter({ hasText: 'Install app' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
@@ -383,8 +389,8 @@ for (const [width, height] of [[1280, 720], [390, 844]] as const) {
     const before = await value.textContent();
     await press(15, 'right'); await expect(value).not.toHaveText(before!);
     await next(); await expect(page.locator('#stage h1')).toHaveText('Audio');
-    // Layout A (#595; the owner's H363, "Confirm layout A" / "Layout A as is"; LR.R31): Settings is Game, Launcher, Theme,
-    // and Launcher opens on Controller (was: Down from System Settings to App). This page is the sample adapters, whose
+    // LUI-2 (LUI.R7): the Settings list names each tab, so Down from Audio is Controller (layout A's Game and Launcher
+    // doors are gone; the walk is the same depth). This page is the sample adapters, whose
     // categories carry no family, so their tabs stay the adapter's one strip (`optTabs`, src/console/state.ts: Display,
     // Audio, Controller, Network, Account, App, Appearance) -- R1 three times to App; the live adapter's Launcher tabs
     // (Controller, Appearance, App, ...) are test/console/lr2LauncherWalk.test.ts's. App is at the same depth as before,
@@ -393,12 +399,12 @@ for (const [width, height] of [[1280, 720], [390, 844]] as const) {
     await expect(page.locator('#stage h1')).toHaveText('Controller');
     await next(); await expect(page.locator('#stage h1')).toHaveText('Network');
     await next(); await expect(page.locator('#stage h1')).toHaveText('Account');
-    await next(); await expect(page.locator('#stage h1')).toHaveText('App');
+    await next(); await expect(page.locator('#stage h1')).toHaveText('System');
     await cross(); await expect(page.getByRole('dialog')).toContainText('Install app');
     await circle(); await circle(); await circle(); // Close install, leave rows, leave Settings.
     await walkRailTo(page, 'Profile', shoulder);
     await down(); await cross();
-    await expect(page.locator('#stage h1')).toHaveText('Your matches');
+    await expect(page.locator('#stage h1')).toHaveText('Replays');   // LUI-7: the screen is called Replays
     await press(2, 'square'); await circle(); await down(); await cross();
     await expect(page.locator('#stage .cx-rlist .cx-r__label')).toHaveText(['SEAL', 'Terrorist']);
     await down(); await cross();
@@ -410,8 +416,9 @@ for (const [width, height] of [[1280, 720], [390, 844]] as const) {
     await walkRailTo(page, 'Online', shoulder);
     await cross(); await expect(page.locator('#stage h1')).toHaveText('Browse rooms');
     // LR-37 (6, 7, 9): Online is Browse rooms (the custom matches inside it), Server Information, Sign In; no Server news
-    // row (its news is the Server screen's), no Custom matches row.
-    await down(); await circle(); await down(); await cross(); await expect(page.locator('#stage h1')).toHaveText('Server Information');
+    // row (its news is the Server screen's), no Custom matches row. LATER 2047: Leaderboard second (it leaves the page), so
+    // two Downs to Server Information.
+    await down(); await circle(); await down(); await down(); await cross(); await expect(page.locator('#stage h1')).toHaveText('Server status');   // LUI-6: was Server Information
     await circle(); await walkRailTo(page, 'Experiments', shoulder);
     await down(); await expect(action(page, 'Test room')).toHaveClass(/is-focused/);
     await walkRailTo(page, 'Home', shoulder);

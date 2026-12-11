@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MissionRecord } from '@s2u/ui';
-import { LOBBY_WORDS, liveCustomMatches, type CustomDeps } from '../../../src/console/adapters/lobbies';
+import { LOBBY_WORDS, liveCustomMatches, playersOf, type CustomDeps } from '../../../src/console/adapters/lobbies';
 import { liveRooms, type RoomsDeps } from '../../../src/console/adapters/rooms';
 import { clearServerDetails, noteServerDetail, serverDetailLine } from '../../../src/modern/report/serverDetail';
 import { roomFull, type LobbyGameView, type LobbyRoomView } from '../../../src/console/state';
@@ -116,6 +116,11 @@ describe('the rooms adapter: signed in (the briefing rooms, their games, the nam
     r.dispose();
   });
 
+  it('a private game whose names central sends (LATER 1809) lists them; a private one without names keeps its lock line', () => {
+    expect(playersOf(['Alpha', 'Bravo'], true, 'game')).toEqual({ kind: 'names', names: ['Alpha', 'Bravo'] });
+    expect(playersOf([], true, 'game')).toEqual({ kind: 'note', line: LOBBY_WORDS.privateGame, private: true });
+  });
+
   it('a game\'s detail: its facts, GAME DETAILS through the original\'s reader, its players; its room named', async () => {
     const { r } = rooms(signedInRoutes(), { signedIn: true });
     await flush();
@@ -127,6 +132,22 @@ describe('the rooms adapter: signed in (the briefing rooms, their games, the nam
       ['note', LOBBY_WORDS.needsDisc, ''],
     ]);
     expect(g.players).toEqual({ kind: 'names', names: ['Alpha', XSS_NAME] });
+    // LUI-9: the map stem for the card still; the name drawn to its room separator, so no raw room name reaches the card
+    expect([g.stem, g.variant]).toEqual(['MP2', undefined]);
+    expect(g.name).not.toContain('$~');
+    r.dispose();
+  });
+
+  it("LUI-12: a game detail carries its seats with their sides and spectator flags as the wire gives them (LUI-11), none when it gives none", async () => {
+    const f = lobbyFixture();
+    const m = f.members as { games: { mediusWorldId: number; players: Record<string, unknown>[] }[] };
+    m.games[0]!.players = [{ name: 'Alpha', side: 'seal' }, { name: XSS_NAME, side: 'terrorist', spectator: true }];
+    const { r } = rooms(signedInRoutes(f), { signedIn: true });
+    await flush();
+    expect(ok<LobbyGameView>(r.game('game:500')).seats).toEqual([
+      { name: 'Alpha', side: 'seal', spectator: false }, { name: XSS_NAME, side: 'terrorist', spectator: true },
+    ]);
+    expect(ok<LobbyGameView>(r.game('game:501')).seats).toEqual([]);              // a private game: the wire lists none
     r.dispose();
   });
 

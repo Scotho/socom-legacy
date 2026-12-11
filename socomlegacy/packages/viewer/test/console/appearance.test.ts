@@ -33,7 +33,7 @@ function boot() {
   page = bootConsole(document, window, { ...sample, data: 'live', states: undefined, options, session: { ...sample.session, signedIn: () => false } } as Adapters, { keymap: true });
   return { ctl: page.ctl, options };
 }
-const open = (): void => { page!.ctl.doAct('opt:appearance'); page!.render(); };
+const open = (): void => { page!.ctl.doAct('opt:launcher'); page!.render(); };   // LUI-2: the Launcher tab (was Appearance)
 /** LR-13 (LR.R16 (2)): the themes and pictures are the "Theme & background" panel's, pushed from Appearance's first row. */
 const openPanel = (): void => { open(); page!.ctl.press('cross'); page!.render(); };
 const row = (label: string): HTMLElement => optRowEls().find((r) => optRowLabel(r) === label)!;
@@ -41,15 +41,16 @@ const at = (label: string): number => optRowEls().findIndex((r) => optRowLabel(r
 const flush = async (): Promise<void> => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };   // the action's answer
 
 describe('LR-5: Appearance', () => {
-  it('its own tab after App (System Settings\' tabs); Settings\' third item is the Theme drop-up since LR-13 (LR.R16 (2))', () => {
+  it("the Launcher tab of the rail (LUI-2); the Settings column ends with the Theme drop-up (LR-13, LR.R16 (2))", () => {
     const { ctl, options } = boot();
     const items = homeItems('options', ctl.S, ctl.A);
-    expect(items.map((x) => x.title)).toEqual(['Game', 'Launcher', 'Theme']);
-    expect(items[2]).toMatchObject({ icon: 'palette', act: 'themes' });
-    expect(options.categories().map((c) => c.id)).toEqual(['display', 'app', 'appearance', 'audio', 'controller', 'communication', 'account']);
+    // LUI-2 (LUI.R7): the column lists the rail tabs, then the Theme drop-up; Appearance is the Launcher tab.
+    expect(items.map((x) => x.title)).toEqual(['Controller', 'Video', 'HUD', 'Audio', 'Voice & chat', 'Launcher', 'System', 'Theme']);
+    expect(items[7]).toMatchObject({ icon: 'palette', act: 'themes' });
+    expect(options.categories().map((c) => c.id)).toEqual(['controller', 'video', 'hud', 'audio', 'voice', 'launcher', 'system']);
     open();
     expect(ctl.S.screen).toBe('options');
-    expect(document.querySelector('#stage h1.cx-title')!.textContent).toBe('Appearance');
+    expect(document.querySelector('#stage h1.cx-title')!.textContent).toBe('Launcher');
   });
 
   it('the sample adapters have the group too: the Appearance tab, its link, and the panel\'s picks (review-lr-5 F3; LR-13)', async () => {
@@ -71,8 +72,8 @@ describe('LR-5: Appearance', () => {
 
   it('its rows: the link to Theme & background (LR-13), then the moved rows and the clock; the panel\'s headers drawn, never a stop', () => {
     const { options } = boot();
-    const rows = options.categories().find((c) => c.id === 'appearance')!.rows;
-    expect(rows.map((r) => r.label).slice(0, 5)).toEqual(['Theme & background', 'Backdrop motion', 'Clock', 'Launcher sounds', 'Launcher sound volume']);
+    const rows = options.categories().find((c) => c.id === 'launcher')!.rows;
+    expect(rows.map((r) => r.label).slice(0, 5)).toEqual(['Theme & background', 'Backdrop motion', 'Clock', 'Interface size', 'Scanline overlay']);   // LUI-2: the sounds on Audio
     open();
     expect(optRowEls().map(optRowLabel)).toEqual(rows.map((r) => r.label));
     expect(options.panel!('theme')!.rows.map((r) => r.label)).toEqual([...THEMES.map((t) => t.label), 'None', 'Crossroads']);
@@ -80,9 +81,9 @@ describe('LR-5: Appearance', () => {
     const heads = [...document.querySelectorAll<HTMLElement>('#stage [data-key="options"] .cx-r--header')];
     expect(heads.map((h) => h.textContent)).toEqual(['Theme', 'Background picture']);
     for (const h of heads) expect(h.hasAttribute('data-act')).toBe(false);
-    expect(options.categories().find((c) => c.id === 'app')!.rows.map((r) => r.id)).not.toContain('drift');
-    expect(options.categories().find((c) => c.id === 'audio')!.rows.map((r) => r.id)).not.toContain('sounds');
-    expect(options.categories().find((c) => c.id === 'audio')!.rows.map((r) => r.id)).not.toContain('soundVolume');
+    expect(options.categories().find((c) => c.id === 'system')!.rows.map((r) => r.id)).not.toContain('drift');
+    // LUI-2 (the plan row-to-tab map): the launcher sounds are the Audio tab rows, their keys kept.
+    expect(options.categories().find((c) => c.id === 'audio')!.rows.map((r) => r.id).slice(-2)).toEqual(['sounds', 'soundVolume']);
   });
 
   it('a theme is a pick with the artifact\'s note and three swatches (the sky, the sheets, the gold trim or the glow); the default picked', () => {
@@ -146,24 +147,27 @@ describe('LR-5: Appearance', () => {
     const { options } = boot();
     open();
     expect(optRowValue(row('Backdrop motion'))).toBe('On');
+    const rows = options.categories().find((c) => c.id === 'launcher')!.rows;
+    expect(rows.find((r) => r.id === 'drift')!.def).toBe(1);
+    // LUI-2: the launcher sounds on the Audio tab
+    page!.ctl.doAct('opt:audio'); page!.render();
     expect(optRowValue(row('Launcher sounds'))).toBe('On');
     expect(optRowValue(row('Launcher sound volume'))).toBe('70%');
-    const rows = options.categories().find((c) => c.id === 'appearance')!.rows;
-    expect(rows.find((r) => r.id === 'drift')!.def).toBe(1);
-    expect(rows.find((r) => r.id === 'sounds')!.def).toBe(1);
-    expect(rows.find((r) => r.id === 'soundVolume')!.def).toBe(7);
+    const audio = options.categories().find((c) => c.id === 'audio')!.rows;
+    expect(audio.find((r) => r.id === 'sounds')!.def).toBe(1);
+    expect(audio.find((r) => r.id === 'soundVolume')!.def).toBe(7);
     options.step!('drift', -1);
     expect(localStorage.getItem(CONSOLE_KEYS.drift)).toBe('0');
   });
 
-  it('Circle from the Appearance tab returns to Settings on Launcher, the door for that family', () => {
+  it('Circle from the Launcher tab returns to Settings on its own item, Launcher (LUI-2)', () => {
     const { ctl } = boot();
     open();
     ctl.press('circle');                                                // the rows to the tabs
     expect(ctl.S.opt.zone).toBe('cats');
     ctl.press('circle');                                                // the tabs to Settings' list
     expect(ctl.S.screen).toBe('home');
-    expect(ctl.S.item[ctl.S.cat]).toBe(1);
-    expect(homeItems('options', ctl.S, ctl.A)[1]?.title).toBe('Launcher');
+    expect(ctl.S.item[ctl.S.cat]).toBe(5);
+    expect(homeItems('options', ctl.S, ctl.A)[5]?.title).toBe('Launcher');
   });
 });

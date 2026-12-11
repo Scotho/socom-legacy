@@ -3,6 +3,7 @@ import type { GamepadLike } from './gamepad';
 import { mountMobileLayout } from './mobileLayout';
 import { mountMobileFullscreen } from './mobileFullscreen';
 import { attachTouchControls, attachWalkTouch, wantsTouchControls } from './touch';
+import { touchControlsHidden } from './touchControlsSetting';
 import { TOUCH_LAYER_MARKUP } from './touchMarkup';
 
 export function mountMenuTouch(canvas: HTMLCanvasElement, win: Window) {
@@ -62,7 +63,8 @@ export function mountMenuTouch(canvas: HTMLCanvasElement, win: Window) {
   refresh();
   return {
     release,
-    padConnected(on: boolean): void { if (padOn !== on) { padOn = on; refresh(); } },
+    // Options > Mobile > Touch controls at Hidden (`./touchControlsSetting`): the menu's pad hidden as a connected pad hides it.
+    padConnected(read: boolean): void { const on = read || touchControlsHidden(); if (padOn !== on) { padOn = on; refresh(); } },
     read(): GamepadLike {
       if (canvas.hidden || root.hidden || padOn) release();
       const buttons = Array.from({ length: 16 }, (_, i) => {

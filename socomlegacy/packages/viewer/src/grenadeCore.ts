@@ -1,12 +1,14 @@
 import { passingSound } from '@s2u/sound';
+import type { PlaceGateRefusal } from './net/placeGate';
 import {
   actorToWorldDir, actorToWorldPoint, AN_M8, CLAYMORE, CLAYMORE_RULES, claymoreCone, countsTowardClaymoreLimit,
   explosionDamage, GAME_FRAME_DT, GameFrameAccumulator, ITEM, GRENADE_BLAST, gridCast, handAnim,
-  heldPower, HE, surfaceMaterial, launchGrenade, M67, MARK141, THROW_ARC, throwArc, materialAnim, maxThrowDistance,
-  PLACE_CLAYMORE_ANIM, proximityTripped, PUT_ON_WALL_ANIM, releaseSeconds, stepGrenade, stepThrowPower, throwAnim,
+  heldPower, stepHeldThrowPower, THROW_POWER_DEAD_FRAMES_READING, HE, surfaceMaterial, launchGrenade, M67, MARK141, THROW_ARC, throwArc, materialAnim, maxThrowDistance,
+  PLACE_CLAYMORE_ANIM, proximityTripped, PUT_ON_WALL_ANIM, releaseSeconds, SOILS, stepGrenade, throwAnim,
   throwClipSeconds, THROW_ANIMS, throwVelocity, weaponCategory, type Grenade, type GrenadeEvent, type Grid,
   type HullCast, type HullHit, type ThrowAnim, type ThrowLaunch, type ThrowStance, type ThrowableRecord, type V3,
 } from '@s2u/scene';
+import { rayBodyFace, type HitBody } from './net/hitVolumes';
 import { detonationOf, SMOKE_PLACEHOLDER, type Detonation } from './smoke';
 import { ZOOM_GATE_THROW_TYPES, zoomUpPlacingType } from './zoom';
 import type { PlaySnapshot, WalkView } from './walk';
@@ -24,7 +26,7 @@ import { climbHoldsBody } from './traversal';
 import { bodyThrowAim, throwAimOrigin, type ThrowPosture } from './throwAim';                   // LANE-KILL B-06: the body's aim (r0004 0x5e6690)
 import { headEye } from './cameraRig';                          // C4-GLASS cure B: the room's head
 import { headPoint, hipPoint } from './net/shotCone';
-import type { StartBody } from './net/startLine';
+import { throwStartWalled, type StartBody } from './net/startLine';
 import {
   C4_FALLBACK_PLACEHOLDER, C4_KIT_TIMER_SECONDS, C4_PLANT_LEAVE_CANCEL_ADAPTATION, handOpenCast, releasePowerClears,
   releaseStance, throwClear, type HandOpenHit,
@@ -192,6 +194,9 @@ export function equipmentSlots(records: ThrowableRecords = THROWABLES): GrenadeI
 /** A placed item rather than a thrown one: `Muzzle_Velocity` 0 (the claymore; the C4 is no MP SEAL kit's). */
 export const isPlaced = (r: ThrowableRecord): boolean => r.muzzleVelocity === 0;
 
+/** FIX A (LATER 1619): a body as the flight meets it -- SOILS' PERSON (PENETRATION 0.97, ELASTICITY_COEFF 0.3). */
+const PERSON = SOILS.find((m) => m.name === 'PERSON')!;
+
 /**
  * PLACEHOLDER (named): whether the smoke screen is drawn here even when the effects ran `smoke_grenade`. False since the
  * effects' `large_smoke` puffs read as a wall (effects round 3, research 89 §12); this screen is the stand-in only on a
@@ -308,6 +313,28 @@ export interface GrenadeSource {
   /** NET-CAP (research 312 §10): the page is in a match -- a network game (`SOLO_IS_NETWORK_READING`) -- so `FUN_005c0ae0`'s cap holds (`./net/netCap`). Absent or false: offline, no cap. */
   online?(): boolean;
   /**
+   * LATER 1965 (R400): the room tells this page its hand grenades' owner updates (`projectile`, `correct`), so online the
+   * page's copies leave their burst to the room's word (`followsRoom`). Absent or false -- a page the room does not tell
+   * (the frozen Xbox page), offline -- each copy keeps its own fuse, as before.
+   */
+  roomOwnsGrenades?(): boolean;
+  /**
+   * The CanStartAction fix (research 392 s3; reading, pending review): why r0004's action gate 0 refuses the claymore's
+   * or the PMN's placing now (`./net/placeGate` `placeActionRefused` on the page's walker and traversal), or null.
+   * Asked after the wading test, before the push; a refusal starts nothing and says nothing. Absent: open.
+   */
+  placeRefused?(): PlaceGateRefusal | null;
+  /**
+   * LATER 1862 fold 1 (reading, pending review): whether r0004's CanFire (`FUN_005adae0`, inside WillFireWeapon) refuses
+   * the placing now, by its own tests (`./net/placeGate` `placeCanFireRefused` on the same walker and traversal), apart
+   * from `placeRefused`'s first label. Asked before the online cap and the count; silent. Absent: false -- so a source
+   * that wires `placeRefused` must wire this too (the fold 1 review's F2): without it a body CanFire refuses (mid-climb,
+   * the hang) would fall through to the count and tell its message, where r0004 says nothing. Every source that wires
+   * `placeRefused` wires both (`../test/placeActionGate.test.ts` pins the pairing over `walk.ts`, `matchThrow.ts` and
+   * `xboxPrototype/walkingGrenades.ts`).
+   */
+  placeCanFireRefused?(): boolean;
+  /**
    * THROW-INTERRUPT (research 326 §2.4): the page's own SEAL dead, as the room has it (`WalkMode.isDead`, the net
    * client's `kill`). A dead SEAL's wind-up throws nothing and a throw not yet let go is cut (`GrenadeThrower.die`).
    * Absent: never dead.
@@ -341,6 +368,16 @@ export interface GrenadeSource {
    * once a game frame of the wind-up it feeds (`GrenadeCore.update`). Absent or null: the throw feeds 1, as before.
    */
   firePressure?(): number | null;
+  /**
+   * FIX A (LATER 1619; research 458 s1 row 10, s3): the living bodies a thrown grenade's flight meets, as this page draws
+   * them now -- `id` the player's (the `grenade` event's thrower id; the page's own SEAL's too where it has one, else null),
+   * `own` set on the page's own SEAL. The flight of a hand grenade passes over its thrower's (the owner chain against the
+   * projectile's `+0x24`: the page's own throw the `own` body, another's -- a death drop the room tells this page of its
+   * own SEAL's among them -- the body of its thrower's id) and bounces off the rest as
+   * PERSON (r0004 HandleBounce `FUN_003eb0e0`; the DiIntersect ctor D4:L201043, the character bit D4:L195737-195738).
+   * Absent: the hull alone, as before.
+   */
+  bodies?(): readonly { id: number | null; own?: boolean; body: HitBody }[];
 }
 
 /** What the held throw's arc shows (`FUN_005970b0`; `GrenadeStats.arc`). */
@@ -553,6 +590,8 @@ export interface Live {
   facing?: number;
   /** Another player's (`launchRemote`): not the page's to count or set off. */
   remote?: boolean;
+  /** FIX A (LATER 1619): another player's thrown grenade -- its thrower's id, whose body its flight passes over (`bodyCast`). */
+  thrower?: number;
   /** Another player's placed charge: its owner's id (the `grenade` event's `id`), whose Detonator alone sets it off. */
   owner?: number;
   /**
@@ -583,7 +622,39 @@ export interface Live {
   serverFuseWait?: number;
   /** Research 209 §18: the room tick when that wait started (`simTick`). */
   serverFuseTick?: number;
+  /** LATER 1965: the game frames this copy has flown (`stepLive`, `startAged`'s catch-up included): its own frame. */
+  frames?: number;
+  /** LATER 1965: the room told this copy's burst (`correct`, state 'detonated'): its own fuse is no longer held. */
+  roomBurst?: true;
+  /**
+   * LATER 1965: the room has told this copy an owner update (`correct`): only then is its fuse held for the room's word --
+   * a room build that tells none, or a recording made before it, leaves the copy its own fuse (the 2026-12-02 reviews).
+   */
+  roomTold?: true;
+  /**
+   * LATER 1965 (`GRENADE_CORRECT_REFLY_ADAPTATION`): the copy's own state at each of its last game frames, at most
+   * `REMOTE_AGE_MAX_FRAMES_ADAPTATION` + 1, kept while it may follow the room: what a correction re-flies from.
+   */
+  hist?: GrenadeFrame[];
 }
+
+/** LATER 1965: a copy's whole flight state after `frame` game frames (`Live.hist`). */
+interface GrenadeFrame {
+  frame: number; pos: V3; vel: V3; state: Grenade['state']; fuse: number; removal: number; firstBounce: boolean;
+  bounces: number; age: number; tumble: V3; dud: boolean; trigger: boolean | undefined; rest: string | null;
+}
+
+/**
+ * LATER 1965 GRENADE-PAGE-FOLLOWS-ROOM (R400; ours, an adaptation): where the original's non-owner copy overwrites its
+ * position and velocity as each owner update arrives (`FUN_002c16a0` D:L163703-163735; r0004 0x002c32f0
+ * D4:L172458-172492), the page takes the room's state AT the room's frame (the `projectile` event's `frame`) and flies it
+ * forward on its own hull and bodies to the copy's own frame. The thrower's copy runs ahead of the room by his line
+ * latency and another's by the event's trip, so an overwrite would pull each back along its arc at every update (online, at most every 50 ms); flown
+ * forward, a copy that met what the room met is not moved, one that parted (a body, a door, a wall edge) jumps once onto
+ * the room's path. The re-fly's own events are not played (no repeated bounce sounds). At most
+ * `REMOTE_AGE_MAX_FRAMES_ADAPTATION` frames.
+ */
+export const GRENADE_CORRECT_REFLY_ADAPTATION = 'room state at its frame, flown to the copy frame' as const;
 /**
  * A throw on its way: `GetThrowAnim`'s pick (`anim`: the release fraction, the hand point) and the clip played
  * (`played`), the power the release request took. The aim and the stance are not kept: the hand-open reads them as they
@@ -601,13 +672,14 @@ export type ThrowRefusal = 'noSnap' | 'dead' | 'netCap' | 'airborne' | 'climb' |
 /**
  * THROW_DIAG_ADAPTATION (issue #858; a browser instrument with no original, changing nothing): a hand-open that ended
  * with nothing thrown, recorded at `letGo`'s silent returns and read only by `diag` -- `path` which: 'noSnap' (no pending
- * throw or no body), 'handOpen' (`handOpenCast`'s hit, HAND_OPEN_CAST_READING) or 'spend' (none left to spend); `at` the
+ * throw or no body), 'handOpen' (`handOpenCast`'s hit, HAND_OPEN_CAST_READING), 'walled' (DG-JAIL-DOORWAY: the start in or
+ * through one of Desert Glory's jail-doorway walls, `./net/startLine` `throwStartWalled`) or 'spend' (none left to spend); `at` the
  * thrower's update count; the throw's power (null with no pending throw), item and slot; and, where the body was read,
  * its feet, yaw, pitch and stance, the release's stance (`releaseStance`), the posture latched at the select (`latch`,
  * `selectPosture_`), the aim vector read at the hand-open; for 'handOpen' the cast (`from`, `to`, the nearest `hit`).
  */
 export interface ThrowAbort {
-  path: 'noSnap' | 'handOpen' | 'spend';
+  path: 'noSnap' | 'handOpen' | 'walled' | 'spend';
   at: number; power: number | null; item: GrenadeItem; slot: number | null;
   feet?: [number, number, number]; yaw?: number; pitch?: number; stance?: PlaySnapshot['stance']; releaseStance?: ThrowStance;
   latch?: ThrowPosture | null; aim?: [number, number, number];
@@ -795,6 +867,8 @@ export class GrenadeCore {
   protected selectPosture_: ThrowPosture | null = null;
   protected phase_: GrenadePhase = 'holstered';
   private power = 0;
+  /** LATER 1302: the seconds the wind-up has been held since its press (`stepHeldThrowPower`'s dead frames). */
+  private heldFor = 0;
   private left: Partial<Record<GrenadeItem, number>>;
   private thrown = 0;
   protected pending: Pending | null = null;
@@ -1458,6 +1532,13 @@ export class GrenadeCore {
     if (this.source.dead?.() || !this.source.snapshot() || this.selectedLeft() <= 0) return;
     this.phase_ = 'holding';
     this.power = 0;
+    // LATER 1302: the re-armed wind-up is past the dead frames -- its own wait from the pop to the first chase is
+    // THROW_REARM_UPDATES_READING's two game frames, proven by GR-1: the pop's update clearing the bits (D:L453484-453501)
+    // and the next setting 0x40 on edge 2 (D:L453543-453567, D:L453624-453637) -- the bit-set frame being the fresh
+    // press's one read dead frame. Counting `stepHeldThrowPower`'s two on top would put the first chase four frames after
+    // the pop, against GR-1. A fresh press's (`pull`) are counted by `stepHeldThrowPower`. (Lines r0001; r0004's
+    // `FUN_0059a6e0` press arm reads alike, D4:L494485-494580, atlas-waves, reading pending review.)
+    this.heldFor = THROW_POWER_DEAD_FRAMES_READING * GAME_FRAME_DT;
     this.pressure = 1;
     this.pressureFed = false;
     this.feedPressure();
@@ -1487,12 +1568,28 @@ export class GrenadeCore {
       this.heldThrough = true;
       return;
     }
+    // LATER 1789 (atlas-parity's read later1789-placing-in-flight.md, V0435-READS-2; reading, pending review): a claymore
+    // pressed again inside its own placing is not refused. WillFireWeapon (r0004 `FUN_005c77f0`) tests no `+0x87c`, no
+    // placing bit and no `Place claymore` (D4:L518112-518263; its online cap D4:L518244 is `netCapRefused`); the claymore
+    // branch of HandleFireWeapon (`FUN_005c5550` D4:L517003-517037) then asks the count (D4:L517005), the wading return
+    // (D4:L517008-517017) and CanStartAction (D4:L517019) as on a first press -- `placingGates` -- and the action start
+    // (`FUN_00582720` D4:L480868-480873) returns at once when `Place claymore` is already the current blend, so the clip
+    // is not re-pushed; then the kit timer `+0x87c` = 1.3 (0x3fa66666, D4:L517023-517026), so ONE charge lands 1.3 s after
+    // the LAST press. A PMN re-press does nothing (r0004's `+0x87c` <= 0, D4:L517042); a claymore during a PMN placing
+    // (or the reverse) never arrives through CanChangeItem's callers (`FUN_005cc650` D4:L521009-521024; only two callers
+    // read, the other slot-change paths unswept: LATER 1789's 'Unread'). C4's plant is not this branch.
+    if (this.equipped_ && this.placing && this.item_ === 'Claymore' && !this.plantingC4) {
+      const snap = this.source.snapshot();
+      if (snap && this.placingGates(snap)) this.placing.left = CLAYMORE_RULES.placeSeconds;
+      return;
+    }
     if (!this.equipped_ || this.phase_ !== 'ready' || !this.source.snapshot()) return;
     if (this.detonatorUp) { this.detonateCharges(); return; }
     if (this.selectedLeft() <= 0) return;
     if (isPlaced(this.record)) { this.startPlacing(); return; }
     this.phase_ = 'holding';
     this.power = 0;
+    this.heldFor = 0;                                       // LATER 1302: a fresh press counts its dead frames anew
     this.pressure = 1;
     this.pressureFed = false;                            // PAD-DS3 part 5: a fresh wind-up counts its game frames from this press
     this.feedPressure();
@@ -1549,7 +1646,7 @@ export class GrenadeCore {
     this.dropHeldThrough();                              // GRENADE-RETHROW: from the take the trigger is the turret's (`./matchThrow` `trigger`)
     if (this.phase_ !== 'holding' && !(this.phase_ === 'throwing' && this.pending)) return null;
     // LATER 526: what the cancel ends, kept for the room's refusal of the take (`mountUntake`).
-    this.takeKept = { phase: this.phase_, pending: this.pending, bodyHold: this.bodyHold, holdEnd: this.holdEnd, power: this.power, pressure: this.pressure, wait: 0 };
+    this.takeKept = { phase: this.phase_, pending: this.pending, bodyHold: this.bodyHold, holdEnd: this.holdEnd, power: this.power, heldFor: this.heldFor, pressure: this.pressure, wait: 0 };
     const asked = this.pending !== null;
     const level = this.phase_ === 'holding' ? this.pressure > 0 : null;
     this.pending = null; this.bodyHold = null; this.holdEnd = null;
@@ -1589,7 +1686,7 @@ export class GrenadeCore {
     this.takeKept = null;
     if (!k || this.pending || (this.phase_ !== 'ready' && this.phase_ !== 'holstered')) return;
     if (this.source.dead?.()) return;                    // LATER 529 (F4): a death in the wait ended it; nothing comes back to the dead body
-    this.phase_ = k.phase; this.pending = k.pending; this.bodyHold = k.bodyHold; this.holdEnd = k.holdEnd; this.power = k.power;
+    this.phase_ = k.phase; this.pending = k.pending; this.bodyHold = k.bodyHold; this.holdEnd = k.holdEnd; this.power = k.power; this.heldFor = k.heldFor;
     if (k.pending) this.throwType_ = k.pending.played.type;                // R4P-111: the clip kept is the type on top again
     // LATER 532 review F2: with the wait given, `held` is the record's last level, so the pressure is that level's (1 for a
     // held trigger, as `pull`), not the take-time one (a let-go before the take with a re-press riding M came back 0).
@@ -1604,9 +1701,9 @@ export class GrenadeCore {
     }
     if (k.phase !== 'holding' || !wait) return;
     for (const c of wait) {
-      if (c.air) continue;                                  // off the floor after the command before: no chase, no release
-      const step = stepThrowPower(this.power, c.held ? 1 : 0, TICK);
-      this.power = step.power;
+      if (c.air) { this.heldFor += TICK; continue; }        // off the floor after the command before: no chase, no release; the press's clock runs (LATER 1625)
+      const step = stepHeldThrowPower(this.power, c.held ? 1 : 0, TICK, this.heldFor);   // LATER 1302: the dead frames
+      this.power = step.power; this.heldFor = step.held;
       // LATER 532 review F1: not thrown here. `TurretPage` hands the throw back (`untook`) before it unlocks the walk, and
       // `WalkMode.hold` refuses under the lock, so a throw started now would hold no body. The pressure 0 and the phase
       // 'holding' at the stepped power leave it to the next update's chase, whose release (`stepThrowPower` returns the
@@ -1618,7 +1715,7 @@ export class GrenadeCore {
   /** LATER 526: the throw `mountTake` cancelled, until the room's word on the take (`mountUntake`); null: none. */
   private takeKept: {
     phase: GrenadePhase; pending: Pending | null; bodyHold: { clip: string; serial: number | null } | null;
-    holdEnd: ActionEndReason | null; power: number; pressure: number;
+    holdEnd: ActionEndReason | null; power: number; heldFor: number; pressure: number;
     /** LATER 529 (F1): the seconds of `update` run since the take -- the wait the hand's clock is stepped by at the refusal. */
     wait: number;
   } | null = null;
@@ -1726,17 +1823,27 @@ export class GrenadeCore {
       // a level test with no step on its frame (`stepThrowPower`; D:L453509, r0004 0x59b96c-0x59b980).
       for (let n = this.pressureFrames.advance(real); n > 0; n--) {
         const p = this.pressure > 0 ? this.source.firePressure?.() ?? 0 : 0;
-        const step = stepThrowPower(this.power, Number.isFinite(p) ? Math.max(0, Math.min(1, p)) : 0, GAME_FRAME_DT);
-        this.power = step.power;
+        const step = stepHeldThrowPower(this.power, Number.isFinite(p) ? Math.max(0, Math.min(1, p)) : 0, GAME_FRAME_DT, this.heldFor);   // LATER 1302
+        this.power = step.power; this.heldFor = step.held;
         if (step.release) { this.startThrow(); break; }
       }
     } else if (this.phase_ === 'holding' && snap && !this.airborneBefore && !this.climbBefore && !this.noFireBefore) {   // PAR-86, NU-1b B6, P36: no chase off the floor or under a NoFire top
       const n = Math.max(1, Math.ceil(real / THROW_POWER_STEP_MAX_S - 1e-9));
       for (let i = 0; i < n; i++) {
-        const step = stepThrowPower(this.power, this.pressure, real / n);
-        this.power = step.power;
+        const step = stepHeldThrowPower(this.power, this.pressure, real / n, this.heldFor);   // LATER 1302: the dead frames
+        this.power = step.power; this.heldFor = step.held;
         if (step.release) { this.startThrow(); break; }
       }
+    } else if (this.phase_ === 'holding' && snap) {
+      // LATER 1625 (reading, pending review; atlas-waves READ 17d): the chase stands (off the floor, a climb, a NoFire top),
+      // but the hold's clock from the press runs on -- the dead frames are the pad's press edge (r0004 `CPad::UpdateButton`
+      // `FUN_002f7020` D4:L199683-199699, r0001 twin `FUN_002d9ff0` D:L179128-179186: 0 -> 1, then 2 on the next poll; the
+      // controller acts on 2, r0004 `FUN_002c7db0`, r0001 `FUN_002c60c0` D:L166669-166685), which the body's state does not
+      // gate (`FUN_00594cf0` D:L453478-453480 gates the chase alone). A press held through a jump has spent them. The
+      // pressure-fed wind-up counts it in whole game frames, as its chase steps (`pressureFrames`), so its power stays on
+      // the original's per-frame lattice; the digital one in this update's seconds, as its chase does.
+      if (this.pressureFed) this.heldFor += this.pressureFrames.advance(real) * GAME_FRAME_DT;
+      else this.heldFor += real > 0 ? real : 0;
     }
     this.airborneBefore = snap?.airborne === true;
     this.climbBefore = CLIMB_THROW_REFUSED_READING === 'held' && climbHoldsBody(snap?.traversal?.clip);
@@ -1910,15 +2017,23 @@ export class GrenadeCore {
   // ---- the placed charges ---------------------------------------------------------------------------------------
 
   /**
-   * The claymore's fire (`FUN_005be9a0`, type -0x67; `CLAYMORE_RULES`): refused with the game's message once
-   * `maxPlaced` of the SEAL's claymores are down (`claymoresDown`), not started while the SEAL wades deeper than `maxWaterDepth` (PF-13: never for moving; the PMN
-   * the same); else the `Place claymore` action -- its clip (`PLACE_CLAYMORE_ANIM`) on the body through the throw's pose
-   * layer (the `throwStart` event) and its clock to the charge on the ground (`placeSeconds`; C4's `C4_PLANT_SECONDS`).
-   * False when it does not start.
+   * The placing branch's tests before its push, in r0004's order (`FUN_005c5550`, LATER 1789's read; LATER 1862):
+   * WillFireWeapon's CanFire refusals and its online cap, then the branch's count with its message, the wading return,
+   * CanStartAction. Asked by a first press (`startPlacing`) and by a claymore's re-press inside its own placing
+   * (`pull`). False when one refuses.
    */
-  private startPlacing(): boolean {
-    const snap = this.source.snapshot();
-    if (!snap || this.placing) return false;
+  private placingGates(snap: NonNullable<ReturnType<GrenadeSource['snapshot']>>): boolean {
+    // LATER 1862 (reading, pending review): r0004 reaches the branch (`FUN_005c5550`) only once WillFireWeapon
+    // (`FUN_005c77f0`) answers 1 (`FUN_005c7ce0` calls it at D4:L518328 and tests its answer at D4:L518332, then
+    // D4:L518389-518390 or D4:L518405), and WillFireWeapon asks CanFire (`FUN_005adae0`, D4:L518200) before its online
+    // cap (D4:L518244) and long before the branch's count (D4:L517004-517005). Fold 1 (Codex 1 / Fable F1): CanFire's
+    // answer is its own (`placeCanFireRefused`: its posture test D4:L503680 -- the ladder by kind, the hang, the death in
+    // state 8 -- and its six climb actions D4:L503737-503742, Stand -> Ladder included), not the prelude's first label,
+    // which answers 'ladder' or 'dead' first for some of them. A placing CanFire refuses says nothing. Only one the gate
+    // already refuses (`gate != null`) is refused here, so whether a placing is refused does not change; the prelude's
+    // other answers ('fall', 'landing', '180', 'dive', and those CanFire is not read to refuse) stay at CanStartAction.
+    const gate = this.item_ !== 'C4' ? this.source.placeRefused?.() ?? null : null;
+    if (gate != null && this.source.placeCanFireRefused?.() === true) return false;
     // NET-CAP (research 312 §10): refused before the placing's fire (`FUN_005be9a0`), with no message (D:L476470-476491).
     // Never C4 (`plantC4`): the Action button's plant (`FUN_00592d50` D:L452030-452055 -> `FUN_005c0020(..., 0x97)`)
     // goes straight to `FUN_005be9a0` when `FUN_003d1e20` answers 0, as it does for C4 (D:L475985-475994), never
@@ -1935,6 +2050,24 @@ export class GrenadeCore {
     }
     const grid = this.source.grid();
     if (this.item_ !== 'C4' && grid && wadingDepth(grid, snap.feet) > CLAYMORE_RULES.maxWaterDepth) return false;
+    // The CanStartAction fix (research 392 s3): r0004 asks its action gate 0 after the wading test, before the push --
+    // the claymore at r4 0x5c5780-0x5c578c, the PMN at 0x5c58b8-0x5c58c4 -- and returns on a 0 with no message, no bit,
+    // no timer, no count. Its prelude's cases (D:L469320-469335): `./net/placeGate`. Never C4 (not this branch).
+    if (gate != null) return false;
+    return true;
+  }
+
+  /**
+   * The claymore's fire (`FUN_005be9a0`, type -0x67; `CLAYMORE_RULES`): refused with the game's message once
+   * `maxPlaced` of the SEAL's claymores are down (`claymoresDown`), not started while the SEAL wades deeper than `maxWaterDepth` (PF-13: never for moving; the PMN
+   * the same); else the `Place claymore` action -- its clip (`PLACE_CLAYMORE_ANIM`) on the body through the throw's pose
+   * layer (the `throwStart` event) and its clock to the charge on the ground (`placeSeconds`; C4's `C4_PLANT_SECONDS`).
+   * False when it does not start.
+   */
+  private startPlacing(): boolean {
+    const snap = this.source.snapshot();
+    if (!snap || this.placing) return false;
+    if (!this.placingGates(snap)) return false;
     // C4's own action, `Put on wall` (D:L475420); the claymore's and the PMN's `Place claymore` (D:L475322, 475354) -- the
     // rifle's clip with the sidearm in the hand too (`handAnim`: no placing swaps, LATER 1442).
     const base = this.item_ === 'C4' ? PUT_ON_WALL_ANIM : PLACE_CLAYMORE_ANIM;
@@ -2268,6 +2401,15 @@ export class GrenadeCore {
     // THROW-INTERRUPT: a throw knocked off its clip leaves at the kit's timer with the power `KNOCKED_THROW_POWER_READING` reads.
     if (p.popped && KNOCKED_THROW_POWER_READING === 'zeroed') p.power = 0;
     const { launch, from, velocity } = launchOf(snap, p.power, aimSin, stance, p.anim, hand);
+    // DG-JAIL-DOORWAY (`./net/startLine` `throwStartWalled`; an intentional divergence approved by the owner (OT.R170),
+    // not the original's): a start with one of Desert Glory's jail-doorway walls between it and the body -- the hand in
+    // the wall or through it -- is not thrown. The launch is skipped as the hand-open cast's is: nothing spent, the item
+    // still up. The room refuses the same start by the same lines (`room.ts` `throwGrenade`, `hand through wall`).
+    const hull = this.source.grid(), own = this.source.startBody?.() ?? null;
+    if (hull && own && throwStartWalled(hull, own, from)) {
+      this.lastAbort_ = { ...this.abortBody(snap, p.power, aim, stance), path: 'walled' };   // THROW_DIAG_ADAPTATION: recorded only
+      this.phase_ = 'ready'; this.power = 0; return null;
+    }
     const record = this.record;
     if (!this.spendSelected()) {
       this.lastAbort_ = { ...this.abortBody(snap, p.power, aim, stance), path: 'spend' };   // THROW_DIAG_ADAPTATION: recorded only
@@ -2400,7 +2542,7 @@ export class GrenadeCore {
       return;
     }
     const g = launchGrenade(from, velocity, record);
-    const l: Live = { g, trail: [[...from]], rest: null, remote: true, ...(hydrate ? { pid: hydrate.pid } : {}) };
+    const l: Live = { g, trail: [[...from]], rest: null, remote: true, ...(owner !== undefined ? { thrower: owner } : {}), ...(hydrate ? { pid: hydrate.pid } : {}) };
     this.createLive(l, 'selected');
     this.live.push(l);
     this.startAged(l, ageTicks);
@@ -2512,6 +2654,7 @@ export class GrenadeCore {
     const l: Live = {
       g, trail: [[...from]], rest: null, remote: h.own !== true, pid: h.pid,
       ...(yaw !== undefined ? { facing: yaw } : {}), ...(owner !== undefined ? { owner } : {}),
+      ...(owner !== undefined && !placed ? { thrower: owner } : {}),   // FIX A: a joiner's copy passes over its thrower too
     };
     this.createLive(l, this.rounds.has(record.name) ? 'round' : 'item', record.name as GrenadeItem);
     this.live.push(l);
@@ -2613,11 +2756,50 @@ export class GrenadeCore {
   /** One game frame of one copy (`fly`, `startAged`): the online C4's hold, the step on the hull and its events, the trail. */
   private stepLive(l: Live, cast: HullCast): void {
     this.holdOnlineC4(l);
+    this.holdForRoom(l);
+    const keep = this.followsRoom(l);
+    if (keep && !l.hist?.length) this.keepFrame(l);             // LATER 1965: the copy's frame before its first step
+    l.frames = (l.frames ?? 0) + 1;
     l.from = { pos: [...l.g.pos], tumble: [...l.g.tumble] };    // MISSION R8: what the drawing runs from
     const flying = l.g.state === 'flight';
-    for (const e of stepGrenade(l.g, GAME_FRAME_DT, cast)) this.handle(l, e);
+    for (const e of stepGrenade(l.g, GAME_FRAME_DT, flying ? this.bodyCast(l, cast) : cast)) this.handle(l, e);
+    if (keep) this.keepFrame(l);
     if (flying) this.rocketPast(l, l.from.pos);
     if (this.trail && l.g.state === 'flight') l.trail.push([...l.g.pos]);
+  }
+
+  /**
+   * FIX A (LATER 1619; research 458 s1 row 10, s3): the hull and the bodies (`GrenadeSource.bodies`) along a thrown
+   * grenade's segment, nearest first. A hand grenade's flight (class 'y'; not a launched bouncing round, a placed charge
+   * or a round that goes off on impact: the room's own `bodyCast` holds the last) meets every body but its thrower's -- the page's own for its own throw,
+   * the thrower's id for another's -- as PERSON (SOILS: PENETRATION 0.97, kept; ELASTICITY 0.3), at the box face it enters
+   * (`rayBodyFace`): `stepGrenade`'s PERSON branch then bounces it and never lets it rest on the body (HandleBounce
+   * `FUN_003eb0e0` D4:L345466-345479, r0004). No damage is the page's to deal (the room's; OnWeaponHit `FUN_005b2360`
+   * D4:L506112-506115 deals an undetonated hand grenade none). Without a provider, or for any other projectile, the hull.
+   */
+  private bodyCast(l: Live, hull: HullCast): HullCast {
+    const r = l.g.record;
+    // A hand grenade only (class 'y', `weaponCategory` 0x79: the category OnWeaponHit tests; FIX A's room review F1): a
+    // launched bouncing round (the smoke rounds) keeps the hull, its body contact unread -- the room's `handThrown` too.
+    if (!this.source.bodies || weaponCategory(r.id) !== 0x79) return hull;
+    const thrower = l.remote ? (l.thrower ?? NaN) : NaN;   // another's: its thrower's id (NaN: none known, none skipped)
+    return (a, b) => {
+      const hits: HullHit[] = hull(a, b);
+      const bodies = this.source.bodies?.() ?? [];
+      if (!bodies.length) return hits;
+      const d: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], reach = Math.hypot(d[0], d[1], d[2]);
+      if (!(reach > 0)) return hits;
+      const dir: V3 = [d[0] / reach, d[1] / reach, d[2] / reach];
+      let met = false;
+      for (const { id, own, body } of bodies) {
+        if (l.remote ? id === thrower : own === true) continue;
+        const hit = rayBodyFace(a, dir, reach, body);
+        if (!hit) continue;
+        met = true;
+        hits.push({ point: [a[0] + dir[0] * hit.t, a[1] + dir[1] * hit.t, a[2] + dir[2] * hit.t], normal: hit.normal, material: PERSON, t: hit.t / reach });
+      }
+      return met ? hits.sort((x, y) => x.t - y.t) : hits;
+    };
   }
 
   /**
@@ -2647,6 +2829,90 @@ export class GrenadeCore {
    * the room's (`simTick`), so a stalled frame cannot spend the second before those ticks are applied.
    * `nomatch` is not online.
    */
+  /**
+   * LATER 1965 (R400): online, a hand grenade's copy -- another's or the page's own, tagged or not -- is a non-owner copy:
+   * the original's never goes off on its own fuse online (`FUN_003c99a0` D:L319885-319886, gated on the owner's bits;
+   * r0004 0x003ebb30 D4:L345684-345723 unchanged), so its fuse is held until the room's word (`correct`, 'detonated').
+   * Not held: the come-to-rest the original's copy also leaves to its owner (D:L319680-319684) -- the room's exact-zero
+   * velocity puts the copy at rest (`correct`) and the page's own rest stays (a named difference, research 85).
+   */
+  private followsRoom(l: Live): boolean {
+    return this.source.online?.() === true && this.source.roomOwnsGrenades?.() === true && weaponCategory(l.g.record.id) === 0x79;
+  }
+
+  private holdForRoom(l: Live): void {
+    if (!l.roomTold || l.roomBurst || l.g.state === 'detonated' || l.g.state === 'removed' || !this.followsRoom(l)) return;
+    if (l.g.fuse <= GAME_FRAME_DT * 2) l.g.fuse = GAME_FRAME_DT * 2;
+  }
+
+  /** LATER 1965: the copy's whole state at its own frame now, kept for a correction (`Live.hist`). */
+  private keepFrame(l: Live): void {
+    const g = l.g, h = (l.hist ??= []);
+    h.push({
+      frame: l.frames ?? 0, pos: [...g.pos], vel: [...g.vel], state: g.state, fuse: g.fuse, removal: g.removal, firstBounce: g.firstBounce,
+      bounces: g.bounces, age: g.age, tumble: [...g.tumble], dud: g.dud, trigger: g.trigger, rest: l.rest,
+    });
+    if (h.length > REMOTE_AGE_MAX_FRAMES_ADAPTATION + 1) h.shift();
+  }
+
+  /**
+   * LATER 1965 (the room's `projectile` event, `GRENADE_CORRECT_REFLY_ADAPTATION`): the copy named `pid` takes the room's
+   * state at `frame` -- the copy's OWN whole state at that frame (`Live.hist`: its bounces, first bounce, age, fuse,
+   * removal and tumble), the fields the room sent overwriting it as the original's overwrite does (`FUN_002c16a0`: the
+   * position, the velocity -- an exact zero, or a state 'rest' sent alone: at rest, `FUN_003c7060`) -- and is flown on to
+   * its own frame (a frame past the kept ones, or ahead of the copy: the plain overwrite, no re-fly); `state` 'detonated' bursts it at the room's position (`FUN_003c6f60`: state 2), through `explode` (the
+   * effects, the sound, the scorch; no damage: the room's). An unknown pid -- or the page's own copy before the room's
+   * `placed` names it -- changes nothing.
+   */
+  correct(u: { pid: number; frame: number; pos?: readonly number[]; velocity?: readonly number[]; state?: 'flight' | 'rest' | 'detonated' }): void {
+    const l = this.live.find((x) => x.pid === u.pid);
+    if (!l || l.g.state === 'removed' || l.g.state === 'detonated') return;
+    const g = l.g;
+    l.roomTold = true;
+    if (u.state === 'detonated') {
+      if (u.pos) g.pos = [u.pos[0]!, u.pos[1]!, u.pos[2]!];
+      l.roomBurst = true;
+      g.vel = [0, 0, 0];
+      g.state = 'detonated';
+      this.handle(l, { kind: 'explode', point: [...g.pos] });
+      return;
+    }
+    const vel: V3 | undefined = u.velocity ? [u.velocity[0]!, u.velocity[1]!, u.velocity[2]!] : u.state === 'rest' ? [0, 0, 0] : undefined;
+    if (!u.pos && !vel) return;
+    const own = l.frames ?? 0;
+    const base = own >= u.frame ? l.hist?.find((s) => s.frame === u.frame) : undefined;
+    if (base) {
+      Object.assign(g, { pos: [...base.pos], vel: [...base.vel], state: base.state, fuse: base.fuse, removal: base.removal, firstBounce: base.firstBounce, bounces: base.bounces, age: base.age, tumble: [...base.tumble], dud: base.dud, trigger: base.trigger });
+      l.rest = base.rest;
+      l.hist = l.hist!.filter((s) => s.frame < u.frame);
+    }
+    if (u.pos) g.pos = [u.pos[0]!, u.pos[1]!, u.pos[2]!];
+    if (vel) {
+      g.vel = vel;
+      if (vel[0] === 0 && vel[1] === 0 && vel[2] === 0) { if (g.state === 'flight') g.state = 'rest'; }
+      else if (g.state === 'rest') g.state = 'flight';
+    }
+    if (base) {
+      l.frames = u.frame;
+      this.keepFrame(l);
+      const cast = this.hull() ?? ((): [] => []);
+      while ((l.frames ?? 0) < own && g.state !== 'removed' && g.state !== 'detonated') {
+        this.holdForRoom(l);
+        l.frames = (l.frames ?? 0) + 1;
+        for (const e of stepGrenade(g, GAME_FRAME_DT, g.state === 'flight' ? this.bodyCast(l, cast) : cast)) if (e.kind === 'rest') l.rest = e.material;
+        this.keepFrame(l);
+      }
+    } else {
+      // older than the kept frames, or ahead of the copy: the plain overwrite in place; the kept frames, of the old path,
+      // start again from it (the review r2: a later update must not restore the path this one replaced).
+      if (own < u.frame) l.frames = u.frame;
+      l.hist = [];
+      this.keepFrame(l);
+    }
+    l.trail = (l.hist ?? []).filter((s) => s.state === 'flight').map((s) => [...s.pos] as V3);   // the debug trail: the corrected path only (kept with the trail off too)
+    l.from = { pos: [...g.pos], tumble: [...g.tumble] };       // MISSION R8: drawn from here, not eased from the old arc
+  }
+
   private holdOnlineC4(l: Live): void {
     if (!this.source.online?.() || l.pid === undefined || l.g.record.name !== 'C4' || l.g.state !== 'rest' || l.g.trigger) return;
     if (l.g.fuse > GAME_FRAME_DT) return;

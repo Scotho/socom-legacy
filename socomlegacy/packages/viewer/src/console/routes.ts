@@ -1,8 +1,9 @@
 import { GAME_FIRST, isLobbyLinkPath, LAUNCHER_FIRST as SITE_LAUNCHER_FIRST, REPLAY_PAGE_SEGMENT, reservedFirstSegments } from '@s2u/ui';
 import { routeSegmentsOfPath } from '../menuRoutes';
+import { hasReplayStart, parseReplayStart, type ReplayStart } from '../replay/linkTime';
 import { replayQueryPairs } from '../replay/query';
 import {
-  CATS, optCategories, REMAP_ROW,
+  CATS, optCategories, optCatIndex, REMAP_ROW,
   type Adapters, type ConsoleState, type LoadoutSide, type Screen,
 } from './state';
 
@@ -52,8 +53,11 @@ export function classifyLauncherPath(pathname: string, base: string, state: unkn
  * `classifyLauncherPath` skips it) and the launcher's entry boots by its path (`./main`). The id is the route's 16
  * lower-case hex; anything else under `/replay/` is `malformed` (the page goes Home). `match` is the query's, a
  * non-empty one of at most `REPLAY_PAGE_MATCH_MAX` characters (central's own bound), else none. Null: not this page.
+ * REPLAY-LINK-TIME (`../replay/linkTime` `REPLAY_LINK_TIME_ADAPTATION`, a browser adaptation): `start` is the link's
+ * `tick=` or readable `t=` (`parseReplayStart`), present only when one is good -- read here once, so the page carries it
+ * past the disc prompt and the entry's read to the viewer; a bad one is ignored, never `malformed`.
  */
-export type ReplayPageRoute = { kind: 'replay'; id: string; match: string | null } | { kind: 'malformed' };
+export type ReplayPageRoute = { kind: 'replay'; id: string; match: string | null; start?: ReplayStart } | { kind: 'malformed' };
 
 /** LCM-RP: the longest `match` the page passes on (central's `MATCH_ID_MAX`, `packages/central/src/replay/http.ts`). */
 const REPLAY_PAGE_MATCH_MAX = 128;
@@ -67,7 +71,30 @@ export function replayPageOf(pathname: string, search: string, base: string): Re
   if (segs[0] !== REPLAY_PAGE_SEGMENT || segs.length !== 2 || !/^[0-9a-f]{16}$/.test(segs[1]!)) return { kind: 'malformed' };
   let match: string | null = null;
   match = replayQueryPairs(search)?.find(([k]) => k === 'match')?.[1] ?? null;
-  return { kind: 'replay', id: segs[1]!, match: match !== null && match !== '' && match.length <= REPLAY_PAGE_MATCH_MAX ? match : null };
+  const start = parseReplayStart(search);                       // REPLAY-LINK-TIME: tick= or t=, when good
+  return {
+    kind: 'replay', id: segs[1]!, match: match !== null && match !== '' && match.length <= REPLAY_PAGE_MATCH_MAX ? match : null,
+    ...(hasReplayStart(start) ? { start } : {}),
+  };
+}
+
+/**
+ * REPLAY-ADDRESS (a browser adaptation, product track, OT.R53: nothing of the game is read or changed; reported
+ * 2026-12-06: "the home page replay ui does not update the page url, so people aren't able to use the new timestamp
+ * feature"): while the viewer is open over the list (`overlay` 'viewer'), the launcher's entry is addressed as the
+ * replay's own page, `replay/<id>` -- the address the leaderboard's and the match page's Watch replay open, which a reload
+ * or a copy opens as the replay page (`replayPageOf`) and REPLAY-LINK-TIME's `t=` is read on. Was: `/watch`, the list's,
+ * so `/watch?t=23m23s` opened nothing. The entry stays the launcher's (its snapshot; the page's Back, Circle and the
+ * crumb return to the list's `/watch` as before). `watching` is the row's key (`../modern/replays/data` `replayKey`:
+ * `<host>/<id>`, or the id alone); its id is the part after the last `/` (a host id is base64url, no `/`). Null --
+ * the address stays the list's -- for an id the replay page would refuse (`replayPageOf`'s 16 lower-case hex).
+ */
+export const REPLAY_ADDRESS_ADAPTATION = 'the replay viewer opened from the /watch list addresses its entry as /replay/<id>, the replay page a reload or a t= link opens' as const;
+
+export function watchingReplayPath(watching: string | null): string | null {
+  if (!watching) return null;
+  const id = watching.slice(watching.lastIndexOf('/') + 1);
+  return /^[0-9a-f]{16}$/.test(id) ? `${REPLAY_PAGE_SEGMENT}/${id}` : null;
 }
 
 const catAt = (id: string): number => Math.max(0, CATS.findIndex((c) => c.id === id));
@@ -139,6 +166,9 @@ function rawSegmentsOfPath(pathname: string, base: string): string[] {
 
 /** The path under the base, no leading slash. Home is `''`. */
 export function encodeLauncherPath(s: ConsoleState, a: Adapters): string {
+  // REPLAY-ADDRESS: a replay watched from the list is addressed as its page (`watchingReplayPath`)
+  const watching = s.overlay === 'viewer' ? watchingReplayPath(s.rp.watching) : null;
+  if (watching !== null) return watching;
   const cat = CATS[s.cat]?.id ?? 'home';
   switch (s.screen) {
     case 'home':
@@ -155,11 +185,13 @@ export function encodeLauncherPath(s: ConsoleState, a: Adapters): string {
     case 'server': return 'online/server';
     case 'mods': return 'experiments/mods';   // B206 ML-2
     case 'replays': return 'watch';
+    case 'report': return s.rp.match ? `watch/report/${encodeURIComponent(s.rp.match)}` : 'watch';   // LUI-19
     case 'options': {
       const id = optCategories(s, a)[s.opt.cat]?.id ?? optCategories(s, a)[0]?.id ?? 'display';
       return `settings/${id}`;
     }
     case 'remap': return 'settings/controller/mapping';
+    case 'pressureSetup': return 'settings/controller/mapping/pressure';   // DS3-SXS
     case 'persona': return 'profile/personas';
     case 'personaEdit': return `profile/personas/${personaSegment(s.pf.id ?? '')}`;
     case 'personaNew': return 'profile/personas/new';
@@ -186,6 +218,7 @@ export function launcherPageKey(s: ConsoleState, a: Adapters): string {
     case 'home': return 'home';
     case 'options': return 'settings';
     case 'remap': return 'remap';
+    case 'pressureSetup': return 'pressure-setup';
     case 'rooms': return 'rooms';
     case 'room': return `room:${s.lb.room ?? ''}`;
     case 'game': return `game:${s.lb.game ?? ''}`;
@@ -193,6 +226,7 @@ export function launcherPageKey(s: ConsoleState, a: Adapters): string {
     case 'server': return 'server';
     case 'mods': return 'mods';
     case 'replays': return 'replays';
+    case 'report': return `report:${s.rp.match ?? ''}`;              // LUI-19
     case 'loadoutSides': return 'loadout-sides';
     case 'loadouts': return `loadouts:${s.lo.side}`;
     case 'loadout': return `loadout:${s.lo.side}:${missionId(s, a) ?? ''}`;
@@ -214,6 +248,7 @@ export function launcherParentKey(s: ConsoleState, a: Adapters): string | null {
     case 'home': return null;
     case 'options': return 'home';
     case 'remap': return 'settings';
+    case 'pressureSetup': return 'remap';
     case 'rooms': return 'home';
     case 'room': return 'rooms';
     case 'game': return s.lb.from === 'room' ? `room:${s.lb.room ?? ''}` : 'rooms';
@@ -221,6 +256,7 @@ export function launcherParentKey(s: ConsoleState, a: Adapters): string | null {
     case 'server': return 'home';
     case 'mods': return 'home';
     case 'replays': return 'home';
+    case 'report': return 'replays';                                 // LUI-19
     case 'loadoutSides': return 'home';
     case 'loadouts': return 'loadout-sides';
     case 'loadout': return `loadouts:${s.lo.side}`;
@@ -251,7 +287,12 @@ export function decodeLauncherPath(pathname: string, base: string, s: ConsoleSta
     home(s, 'home');
     return;
   }
-  if (first === 'watch') { s.screen = 'replays'; s.cat = catAt('profile'); return; }
+  if (first === 'watch') {
+    s.screen = 'replays'; s.cat = catAt('profile');
+    // LUI-19: `watch/report/<id>`, the stored match's report pushed from the list (its reader asks for it on the draw)
+    if (segs[1] === 'report' && segs[2]) { s.screen = 'report'; s.rp = { ...s.rp, match: segs[2], prow: 0 }; }
+    return;
+  }
   if (first === 'experiments') {
     home(s, 'experiments');
     if (segs[1] === 'mods') s.screen = 'mods';   // B206 ML-2: the MODS screen, pushed from Experiments
@@ -291,7 +332,7 @@ export function decodeLauncherPath(pathname: string, base: string, s: ConsoleSta
   if (first === 'settings') {
     if (!segs[1]) { home(s, 'options'); return; }
     if (segs[1] === 'controller' && segs[2] === 'mapping') {
-      s.screen = 'remap';
+      s.screen = segs[3] === 'pressure' ? 'pressureSetup' : 'remap';   // DS3-SXS: the walkthrough under it
       // Circle on the mapping screen returns to Settings at `opt.cat` (`closeRemap`). A deep link has not visited
       // Controller, so name that tab and its Button mapping row or the return lands on Display.
       const cats = optCategories(s, a);
@@ -302,7 +343,10 @@ export function decodeLauncherPath(pathname: string, base: string, s: ConsoleSta
     }
     s.screen = 'options';
     const cats = optCategories(s, a);
-    const i = cats.findIndex((c) => c.id === segs[1]);
+    // LUI-3 (the launcher submenus plan, "Settings migration" (b); a browser adaptation): an address from before the rail
+    // (`/settings/display`, `communication`, `appearance`, `app`, `account`) opens the tab its rows moved to
+    // (`./state` `optCatIndex`, `OPT_TAB_MOVED`); a tab not offered here (Mobile without touch) or unknown, the first tab.
+    const i = optCatIndex(cats, segs[1] ?? '');
     s.opt = { cat: i >= 0 ? i : 0, row: 0, zone: 'rows' };
     return;
   }
@@ -330,7 +374,7 @@ export function primeLauncherRoute(s: ConsoleState, a: Adapters, pathname = '', 
   }
   if (s.screen === 'persona' || s.screen === 'personaEdit' || s.screen === 'personaNew') a.profile?.open('persona');
   if (s.screen === 'record') a.profile?.open('record');
-  if (s.screen === 'remap') a.remap?.open();
+  if (s.screen === 'remap' || s.screen === 'pressureSetup') a.remap?.open();   // DS3-SXS: Back lands on Button mapping
   if (s.screen === 'server') a.server.loadNews?.();
   if (s.screen === 'mods') a.mods?.open();
 }
@@ -341,13 +385,17 @@ export function launcherBackLabel(s: ConsoleState): string | null {
     case 'home': return null;
     case 'options': return 'Settings';
     case 'remap': return 'Controller';
+    case 'pressureSetup': return 'Button mapping';
     case 'rooms': return 'Play online';
     case 'room': return 'Browse rooms';
     case 'game': return s.lb.from === 'room' ? 'Briefing room' : 'Browse rooms';
     case 'custom': return 'Play online';
-    case 'server': return 'Play online';
+    // LUI-6 (LUI.R5): the category Server status was opened from -- Online under its words as Browse rooms names it
+    // ("Play online"), any other under its rail label (was: always "Play online").
+    case 'server': return !CATS[s.cat] || CATS[s.cat]!.id === 'online' ? 'Play online' : CATS[s.cat]!.label;
     case 'mods': return 'Experiments';
     case 'replays': return 'Profile';
+    case 'report': return 'Replays';                                 // LUI-19
     case 'loadoutSides': return 'Profile';
     case 'loadouts': return 'Loadouts';
     case 'loadout': return s.lo.side === 'seal' ? 'SEAL loadouts' : 'Terrorist loadouts';
@@ -363,10 +411,12 @@ export function launcherBackLabel(s: ConsoleState): string | null {
 export function launcherPathSamples(): readonly string[] {
   return [
     '', 'online', 'online/rooms', 'online/rooms/x', 'online/games/x', 'online/custom', 'online/server', 'online/lobby/x',
-    'watch', 'profile', 'profile/personas', 'profile/personas/x', 'profile/personas/new', 'profile/record',
+    'watch', 'watch/report/x', 'profile', 'profile/personas', 'profile/personas/x', 'profile/personas/new', 'profile/record',
     'profile/armory', 'profile/armory/seal', 'profile/armory/terrorist', 'profile/armory/seal/x', 'profile/armory/terrorist/x',
-    'settings', 'settings/display', 'settings/audio', 'settings/controller', 'settings/mobile', 'settings/communication',
-    'settings/account', 'settings/controller/mapping', 'experiments', 'experiments/mods',
+    // LUI-3: the rail tabs (LUI-2), then the addresses from before it, which the table still reads (`decodeLauncherPath`)
+    'settings', 'settings/controller', 'settings/video', 'settings/hud', 'settings/audio', 'settings/voice', 'settings/launcher',
+    'settings/system', 'settings/mobile', 'settings/display', 'settings/communication', 'settings/appearance', 'settings/app',
+    'settings/account', 'settings/controller/mapping', 'settings/controller/mapping/pressure', 'experiments', 'experiments/mods',
   ];
 }
 

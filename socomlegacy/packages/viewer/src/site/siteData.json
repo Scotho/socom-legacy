@@ -1,5 +1,5 @@
 {
-  "commit": "2369539d72",
+  "commit": "75477eb0e2",
   "sprints": [
     {
       "number": 6,
@@ -1326,6 +1326,11 @@
       "title": "The Forge's next batch (FORGE-NEXT) -- plan (a DRAFT: scoped, nothing built)"
     },
     {
+      "id": "2026-11-14-mobile-widget-layout",
+      "date": "2026-11-14",
+      "title": "Mobile widget placement and iPhone fullscreen -- plan"
+    },
+    {
       "id": "2026-11-14-move-parity",
       "date": "2026-11-14",
       "title": "MOVE-PARITY: a side-by-side harness for movement animation -- plan"
@@ -1384,6 +1389,36 @@
       "id": "2026-11-24-v0432-batch",
       "date": "2026-11-24",
       "title": "v0.4.32 -- the batch -- plan"
+    },
+    {
+      "id": "2026-11-28-r0004-parity-push",
+      "date": "2026-11-28",
+      "title": "The r0004 parity push (v0.4.34) -- plan"
+    },
+    {
+      "id": "2026-11-30-cpu-frame-budget",
+      "date": "2026-11-30",
+      "title": "CPU frame budget: 60 fps on the Xbox Series X with the base renderer -- plan"
+    },
+    {
+      "id": "2026-11-30-xbox-app-frame-rate",
+      "date": "2026-11-30",
+      "title": "Xbox app frame rate: findings handoff -- plan"
+    },
+    {
+      "id": "2026-12-05-quick-slots-preset",
+      "date": "2026-12-05",
+      "title": "Quick slots set before the round and while dead -- plan"
+    },
+    {
+      "id": "2026-12-08-central-off-aws",
+      "date": "2026-12-08",
+      "title": "Central off AWS -- plan"
+    },
+    {
+      "id": "2026-12-09-launcher-submenus",
+      "date": "2026-12-09",
+      "title": "Launcher submenus (lane UI) -- plan"
     }
   ],
   "issues": {
@@ -1471,6 +1506,14 @@
     }
   },
   "news": [
+    {
+      "date": "2026-12-08",
+      "id": "2026-11-21-mega-sprint",
+      "title": "The mega sprint, 2026-11-21 to v0.4.30",
+      "summary": "v0.4.30 -- the owner's three lanes (a tester's list, the walls on the game's frame, the video page), tier 1's rows of PLAN-1-SCOPE, and what the checkpoint (Sunday 12:00Z, may slip to 15:00Z) and the freeze (18:00Z) let in.",
+      "state": "landed",
+      "source": "docs/plans/2026-11-21-mega-sprint.md, ## Log, 2026-12-08"
+    },
     {
       "date": "2026-11-26",
       "id": "2026-11-24-v0432-batch",

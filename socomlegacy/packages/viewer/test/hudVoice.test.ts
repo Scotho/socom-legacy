@@ -15,7 +15,7 @@ import { SCORE_LAYOUT } from '../src/scoreboard';
 import { parseZdb } from '@s2u/archive';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import {
-  aliveCounts, channelIcon, HUD_ALIVE_COUNTS_ADAPTATION, HudVoiceElement, speakerText, tagDrawn, tagTalkSprites, talkMark, voiceBase, voiceCount, voiceCountText, voiceHudFrame,
+  aliveCounts, channelIcon, HUD_ALIVE_COUNTS_ADAPTATION, HudVoiceElement, REPLAY_VOICE_CHANNEL_ADAPTATION, speakerText, tagDrawn, tagTalkSprites, talkMark, voiceBase, voiceCount, voiceCountText, voiceHudFrame,
   VOICE_BUSY_ICON, VOICE_INDICATOR_LOOK_PLACEHOLDER, VOICE_NO_TALK_ICON, VOICE_TAG_ARROW, VOICE_TALK_ICON,
   VOICE_ICON_RAMP, VOICE_TALK_MARK_READING, voiceIconStep, type VoiceElementInput, type VoiceElementView,
 } from '../src/hudVoice';
@@ -689,5 +689,75 @@ describe('STREAMER-P1 (IQ-229 F2): the HUD and the team tags read the display ho
       expect(s).toContain('voice: shownVoice(voice.state()), self:');
       expect(s).toContain('teamTagInput(page, remote, fly.camera, shownVoice(voice.state()),');
     }
+  });
+});
+
+// REPLAY-VOICE-ICON (a browser adaptation, the replay viewer only; the owner's playtest of 2026-12-06, verbatim: "the
+// replay screen is missing the icon that shows bottom right abov ehealth bar with the dead and alive count. make sure
+// that shows."): a recording holds no voice (`./replay/fold` drops the transient `voiceFloor`), so the room's channel
+// word never arrives and the channel icon (`channelIcon(null)`, null) is hidden. The replay hands a stand-in channel for
+// the ICON alone; a live page hands none and draws exactly as before.
+describe('REPLAY-VOICE-ICON (a browser adaptation): the replay viewer\'s stand-in channel draws the icon, nothing else', () => {
+  const row = (id: number, team: 'seal' | 'terrorist', alive: boolean): ScoreRow =>
+    ({ id, name: `p${id}`, team, kills: 0, deaths: 0, score: 0, alive, ping: 0 });
+  const ROWS = [row(2, 'seal', true), row(3, 'seal', false), row(4, 'seal', true), row(5, 'terrorist', true), row(6, 'terrorist', false)];
+  type Voice = { channel: number | null; holder: number | null; talking: boolean; members?: { channel: number; members: number } | null };
+  const frame = (el: HudVoiceElement, voice: Voice, replayChannel?: number) => voiceHudFrame(el, 0, {
+    voice, self: { id: 2, team: 'seal' }, rows: ROWS, spectators: 0, nameOf: (id) => `p${id}`, at: () => null, own: null,
+    ...(replayChannel === undefined ? {} : { replayChannel }),
+  }).view;
+
+  it('a null channel with the replay\'s stand-in: the stand-in channel\'s icon (non-null), the alive counts as before', () => {
+    const view = frame(new HudVoiceElement(), { channel: null, holder: null, talking: false }, REPLAY_VOICE_CHANNEL_ADAPTATION);
+    expect(channelIcon(REPLAY_VOICE_CHANNEL_ADAPTATION)).not.toBeNull();
+    expect(view.icon).toBe(channelIcon(REPLAY_VOICE_CHANNEL_ADAPTATION));
+    expect(view.icon).toBe('action_tune_team.tif');    // 0, the base TEAM channel (research 170 C1)
+    expect([view.count, view.right]).toEqual(['2', '1']);
+  });
+
+  it('a null channel without the stand-in (a live page before the room\'s word): no icon, as before', () => {
+    expect(frame(new HudVoiceElement(), { channel: null, holder: null, talking: false }).icon).toBeNull();
+  });
+
+  it('a real channel wins over the stand-in', () => {
+    expect(frame(new HudVoiceElement(), { channel: 2, holder: null, talking: false }, REPLAY_VOICE_CHANNEL_ADAPTATION).icon)
+      .toBe('action_tune_offense.tif');
+    expect(frame(new HudVoiceElement(), { channel: 11, holder: null, talking: false }, REPLAY_VOICE_CHANNEL_ADAPTATION).icon)
+      .toBe(VOICE_NO_TALK_ICON);
+  });
+
+  it('with the stand-in and a null channel, nothing but the icon differs: no talker line, no prompt, the same counts and members', () => {
+    for (const voice of [
+      { channel: null, holder: null, talking: false },
+      { channel: null, holder: null, talking: true },
+      { channel: null, holder: 3, talking: false, members: { channel: 0, members: 5 } },
+    ] as Voice[]) {
+      const plainEl = new HudVoiceElement(), replayEl = new HudVoiceElement();
+      const { icon: plainIcon, ...plain } = frame(plainEl, voice);
+      const { icon: replayIcon, ...replay } = frame(replayEl, voice, REPLAY_VOICE_CHANNEL_ADAPTATION);
+      expect(plainIcon).toBeNull();
+      expect(replayIcon).toBe(channelIcon(REPLAY_VOICE_CHANNEL_ADAPTATION));
+      expect(replay).toEqual(plain);
+      expect(replayEl.members, 'the original\'s count reads the real channel (voiceCount), never the stand-in').toBe(plainEl.members);
+    }
+    const idle = frame(new HudVoiceElement(), { channel: null, holder: null, talking: true }, REPLAY_VOICE_CHANNEL_ADAPTATION);
+    expect([idle.name, idle.talk]).toEqual([null, null]);
+    // A later real channel finds nothing of the stand-in kept: its own icon and the room's word on it.
+    const el = new HudVoiceElement();
+    frame(el, { channel: null, holder: null, talking: false, members: { channel: 0, members: 4 } }, REPLAY_VOICE_CHANNEL_ADAPTATION);
+    expect(el.members).toBe(0);
+    const later = frame(el, { channel: 2, holder: null, talking: false, members: { channel: 2, members: 3 } }, REPLAY_VOICE_CHANNEL_ADAPTATION);
+    expect([later.icon, el.members]).toEqual(['action_tune_offense.tif', 3]);
+  });
+
+  it('the round (matchMount) hands no stand-in; the test room (main) hands it once, only on the replay (a source pin)', () => {
+    expect(src('matchMount.ts')).not.toContain('replayChannel');
+    const main = src('main.ts');
+    expect(main.match(/replayChannel/g) ?? []).toHaveLength(1);
+    const line = main.split('\n').find((l) => l.includes('replayChannel'))!;
+    expect(line).toMatch(/netUrl === 'replay:' \? \{ replayChannel: REPLAY_VOICE_CHANNEL_ADAPTATION \} : \{\}/);
+    // In the frame loop's voiceHudFrame call, beside the shown state.
+    const call = main.slice(main.indexOf('voice: shownVoice(voice.state()), self:'), main.indexOf('hud.setVoice(vf?.view ?? null);'));
+    expect(call).toContain('replayChannel: REPLAY_VOICE_CHANNEL_ADAPTATION');
   });
 });

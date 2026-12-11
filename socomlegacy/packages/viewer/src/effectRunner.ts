@@ -120,6 +120,12 @@ export interface EffectHost {
   readonly answersIndoors?: boolean;
   /** `FUN_0025dcf0`: a unit draw, `rand() / 2^31`, for this run (`RANDOM_WEIGHT`, a `WAIT`'s range). */
   random(run: EffectRun): number;
+  /**
+   * LATER 2025 (2): the animation's end (`FUN_0026ff20(5)`: stopped, failed, or every sequence run off its end), once,
+   * before its cleanup sequence (D:L118572, then D:L118599) -- where `FUN_0026fd20` D:L118430-118478 (r0004 `FUN_00270c20` D4:L125047-125095) stops the
+   * sound slots a `SOUND` marked stop-on-exit (flag 0x200; `@s2u/scene` `SOUND_STOP_ON_EXIT`). Absent: nothing.
+   */
+  ended?(run: EffectRun): void;
 }
 
 /**
@@ -148,6 +154,19 @@ export const WAIT_EQUALITY_HOLD_READING = 1e-9;
  * count the game frame is the owner's (HUMAN_TASKS H494); until then the port's tick.
  */
 export const COUNTED_WAIT_FRAME_READING = 'the port\'s tick, until H494 rules' as const;
+
+/**
+ * ZANIM_TIMELESS_STEP_READING (the while-census review's finding 2, 2026-12-04; research 89 s1.1, s16; reading, pending
+ * review): the original's stepper `FUN_00269da0` D:L114884-114891 (r0004 0x26a970) runs a command with no dt left
+ * (dt <= 0) only when its header carries the timeless bit (bit 17; `@s2u/scene` `ZAnimCommand.timeless`) and ends the
+ * tick before one without it; the menus' runtime models it (`@s2u/ui` zanimRuntime). This runner does not: an `EffectOp`
+ * carries no bit, and every command runs at dt 0 -- the start's `update(0)`, and the rest of a tick a timed command spent
+ * whole. MP81's `track_sound` is untouched by it (its twelve commands all carry the bit: the disc through
+ * `parseAnimSets`, `sceneSoundMp81.devdisc.test.ts`), so the crane's start / stop cadence stands; `crane_onoff_N`'s
+ * `hookN_moving` writes and its `ai::` commands do not carry it (when the valve flips after a press: the crane-sound read
+ * s6). Settled by carrying the bit on the op and a census of what then moves on every map.
+ */
+export const ZANIM_TIMELESS_STEP_READING = 'every command runs at dt 0' as const;
 
 /** A running WAIT (LATER 1426): its seconds and elapsed time (a compensated sum), or its frame limit and count. */
 interface WaitState {
@@ -204,11 +223,10 @@ function branchTable(ops: readonly EffectOp[]): { next: Int32Array; end: Int32Ar
 }
 
 /**
- * PR #5 B1 (the owner, 2026-11-21: "approved on the loop condition applying to forge only"): the Forge layout's own
- * programs, as `./forge/placedAccess` `scriptPrograms` names them -- an effect object's, the map script's, a damage
- * trigger's, a switch's (`forge_<kind>_run`). Only these test a WHILE's condition; a disc program's conditional WHILE
- * keeps the port's earlier reading (taken as false) until the retail case is settled on the simulation track. A browser
- * adaptation of the Forge (FG.R2); nothing a disc program does changes.
+ * The Forge layout's own programs, as `./forge/placedAccess` `scriptPrograms` names them -- an effect object's, the map
+ * script's, a damage trigger's, a switch's (`forge_<kind>_run`): the game valves a world keeps for them
+ * (`./worldState` `setKeptValve`, PR #5 B2). PR #5 B1 also had only these test a WHILE's condition; since LATER 1347 /
+ * 2025 (2) every program does (`EffectRun`'s WHILE: the original's `FUN_0025e630` tests no kind of program).
  */
 export const isForgeScriptProgram = (name: string): boolean => /^forge_(?:map_script|object_\d+|trigger_\d+|switch_\d+)_run$/.test(name);
 
@@ -221,12 +239,9 @@ export class EffectRun {
   private ended = false;
   /** Seconds since it started. */
   time = 0;
-  /** PR #5 B1: whether a conditional WHILE tests its condition here (`isForgeScriptProgram`). */
-  private readonly testsWhile: boolean;
 
   constructor(readonly program: EffectProgram, private readonly host: EffectHost, readonly context: unknown = null) {
     this.tables = program.sequences.map((s) => branchTable(s.ops));
-    this.testsWhile = isForgeScriptProgram(program.name);
     // Research 448 (a reading, pending review): the start runs the activation-1 sequences only (`FUN_0026ae20`
     // D:L115457-115509 puts every other in state 1, which `FUN_00269da0` D:L114845-114910 never steps); any other
     // waits for a start by name -- its animation's `CALL_SEQUENCE` here (the original's `OBJECT_MOTION` material and the
@@ -274,18 +289,22 @@ export class EffectRun {
   private end(): void {
     if (this.ended) return;
     this.ended = true;
+    // LATER 2025 (2): the stop-on-exit slots first -- `FUN_0026ff20` calls `FUN_0026fd20` (D:L118572) before the cleanup
+    // sequence's `FUN_0026d870` (D:L118599); Codex's crane review.
+    this.host.ended?.(this);
     const i = this.program.cleanup;
     const seq = i === undefined ? undefined : this.program.sequences[i];
-    if (i === undefined || !seq) return;
-    Object.assign(this.seqs[i]!, { pc: 0, done: false, tick: null, wait: null, loops: 0, loopTime: 0 });
-    const failed = this.failed;
-    // A WAIT under one CLEANUP_DT in a cleanup sequence now passes within this single step, and the commands after it
-    // run (this follows the dispatcher's begin-then-tick); no disc cleanup sequence holds a WAIT (pinned in
-    // test/effectRunnerWait.test.ts).
-    this.failed = false;                             // the cleanup's own commands run though the animation stopped
-    this.step(i, seq.ops, CLEANUP_DT);
-    this.failed = failed;
-    this.seqs[i]!.done = true;
+    if (i !== undefined && seq) {
+      Object.assign(this.seqs[i]!, { pc: 0, done: false, tick: null, wait: null, loops: 0, loopTime: 0 });
+      const failed = this.failed;
+      // A WAIT under one CLEANUP_DT in a cleanup sequence now passes within this single step, and the commands after it
+      // run (this follows the dispatcher's begin-then-tick); no disc cleanup sequence holds a WAIT (pinned in
+      // test/effectRunnerWait.test.ts).
+      this.failed = false;                             // the cleanup's own commands run though the animation stopped
+      this.step(i, seq.ops, CLEANUP_DT);
+      this.failed = failed;
+      this.seqs[i]!.done = true;
+    }
   }
 
   /** Ends the sequence named `name` (`STOP_SEQUENCE`). */
@@ -367,12 +386,15 @@ export class EffectRun {
           s.pc++;
           continue;
         case 'while': {
-          // `FUN_0025e630` (decomp 108131): flag 1 always goes on (the ripples' endless loop); otherwise its condition, an
-          // IF's tokens (`holds`), tested each time END_WHILE brings it back -- held, into the body; not, past END_WHILE.
-          // Was taken as false (only the endless form was on the effects' path); a Forge script's "While a flag is" runs it.
-          // A WHILE with no tokens read stays false, as before. PR #5 B1: a Forge program's only (`isForgeScriptProgram`);
-          // a disc program's conditional WHILE is still taken as false until the retail case is settled.
-          const enter = op.forever || (this.testsWhile && op.conditions !== undefined && op.conditions.length > 0 && this.holds(op.conditions));
+          // `FUN_0025e630` D:L108131-108146 (r0004 `FUN_0025f1a0` D4:L114560-114575, the same text): flag 1 always goes on
+          // (the ripples' endless loop); otherwise its condition, an IF's tokens (`holds`, `FUN_0025e960`), tested each time
+          // END_WHILE brings it back -- held, into the body; not, past END_WHILE (the pc to the u16 at +6, `FUN_0026a870`
+          // D:L115229-115237; the structural pairing gives the same target on every disc WHILE, pilot/reads/while-census
+          // s2). The function tests no kind of program, so a disc program's conditional WHILE is tested as a Forge
+          // script's is (LATER 1347, 2025 (2); was PR #5 B1's Forge-only gate, which took a disc program's as false -- MP81's
+          // `sound_hook_N` never looped on `hookN_moving`). A WHILE with no tokens read stays false; an unread operand keeps
+          // it false (`ZANIM_UNREAD_OPERAND_PLACEHOLDER`, `holds`).
+          const enter = op.forever || (op.conditions !== undefined && op.conditions.length > 0 && this.holds(op.conditions));
           s.pc = enter || table.end[s.pc]! < 0 ? s.pc + 1 : table.end[s.pc]! + 1;
           continue;
         }

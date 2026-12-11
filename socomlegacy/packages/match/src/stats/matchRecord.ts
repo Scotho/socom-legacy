@@ -261,10 +261,29 @@ export class MatchRecorder {
    * the round's start -- read at his death for assists, then cleared; and the round's own assists and damage, by seat.
    * Each attacker's record seat is kept from his hit (PR #781 Codex P2): a seat that left before the death no longer
    * resolves to its account (`MatchGame.seatFor().left()`), so `seatOf` at the death would name a `seat:<n>`.
+   * LATER 892: a life's entry is keyed by the attacker's room id AND that seat (`lifeKey`), so a joiner given a leaver's
+   * room id starts his own entry and never takes the leaver's health over (`died`).
    */
-  private lives = new Map<number, Map<number, { taken: number; seat: RecordSeat }>>();
+  private lives = new Map<number, Map<string, { id: number; taken: number; seat: RecordSeat }>>();
   private roundAssists = new Map<RecordSeat, number>();
   private roundDamage = new Map<RecordSeat, number>();
+  /**
+   * LATER 893: assists and damage after this round's part was built (`partBuilt`: under its round screens -- a grenade
+   * in flight, a burn) are `late`: at the next `roundStart` they become `carried`, and the next round's part adds them to
+   * its own, so the round parts sum to the close's totals. Never the score row's round count (`assistsOf`), which reads
+   * its own round only; a match's first round carries none (the last gap of the match before falls after its close).
+   */
+  private partBuilt = false;
+  private lateAssists = new Map<RecordSeat, number>();
+  private lateDamage = new Map<RecordSeat, number>();
+  private carriedAssists = new Map<RecordSeat, number>();
+  private carriedDamage = new Map<RecordSeat, number>();
+  /**
+   * LATER 1974 (OT.R186): the last death's assist decision (`died`) -- its victim, killer and credited seats -- and, by
+   * seat, the room ids that seat's hits on that life were kept under, for `assistersAt`. Cleared at a round's start.
+   */
+  private lastDeath: { victim: number; killer: number | null; seats: RecordSeat[] } | null = null;
+  private lastIds = new Map<RecordSeat, number[]>();
 
   /**
    * `onMatchReset`: the room's match reset (`RoomRecorder.matchReset`: the next match's start, a held game's return).
@@ -340,9 +359,11 @@ export class MatchRecorder {
     let life = this.lives.get(targetId);
     if (!life) { life = new Map(); this.lives.set(targetId, life); }
     const seat = this.seatOf(attackerId);
-    life.set(attackerId, { taken: (life.get(attackerId)?.taken ?? 0) + healthTaken, seat });
+    const key = lifeKey(attackerId, seat);                               // LATER 892: a reused room id is a new entry
+    life.set(key, { id: attackerId, taken: (life.get(key)?.taken ?? 0) + healthTaken, seat });
     this.totalsOf(seat).damage += healthTaken;
-    this.roundDamage.set(seat, (this.roundDamage.get(seat) ?? 0) + healthTaken);
+    bump(this.roundDamage, seat, healthTaken);
+    if (this.partBuilt) bump(this.lateDamage, seat, healthTaken);       // LATER 893: into the next round's part
     const e = hit ? damageEvent(hit, seat, this.seatOf(targetId), healthTaken) : null;
     if (e) {
       if (this.damage.length >= MATCH_DAMAGE_EVENTS_PER_ROUND_MAX_ADAPTATION) { this.damage.shift(); this.damageDropped++; }   // the oldest go
@@ -364,20 +385,75 @@ export class MatchRecorder {
    * score putting the two on one side takes nothing away.
    */
   private died(victim: number, killer: number | null): void {
+    // LATER 1974 (OT.R186): the decision taken once (`assistSeats`) -- the counts below and the room's `assistersAt` both read it.
+    // The review's F3: the death before it forgotten first, so a decision that throws answers none, never that one's.
+    this.lastDeath = null; this.lastIds = new Map();
+    const seats = this.assistSeats(victim, killer);
+    this.lastDeath = { victim, killer, seats };
+    for (const seat of seats) {
+      this.totalsOf(seat).assists++;
+      bump(this.roundAssists, seat, 1);
+      if (this.partBuilt) bump(this.lateAssists, seat, 1);              // LATER 893: into the next round's part
+    }
+  }
+
+  /**
+   * LCM-6a's assist decision for one death (`died`, its only caller): the record seats credited, each once -- `victim`'s
+   * life ended and read here. Never asked a second time for the same death.
+   */
+  private assistSeats(victim: number, killer: number | null): RecordSeat[] {
     const life = this.lives.get(victim);
     this.lives.delete(victim);
-    if (!life) return;
-    // the review's F1: the killer's own hits dropped by his room id too -- his seat now can differ from the one his hit
-    // kept (a leaver's grenade in flight: his account forgotten; a CPU hit before the stream marked it one)
-    if (killer !== null) life.delete(killer);
+    if (!life) return [];
     const killerSeat = killer === null ? null : this.seatOf(killer);
+    // the review's F1: the killer's own hits are dropped by his room id, though his seat now can differ from the one his
+    // hit kept (a leaver's grenade in flight: his account forgotten; a CPU hit before the stream marked it one). LATER 892:
+    // all but an entry kept under ANOTHER account while the killer is himself an account -- an earlier holder of a reused
+    // room id (a leaver the killer was seated after) keeps his share; a `seat:` or `cpu:` killer keeps none of his id's
+    if (killer !== null) {
+      for (const [k, e] of life) {
+        if (e.id !== killer) continue;
+        if (killerSeat !== null && isAccountSeat(killerSeat) && isAccountSeat(e.seat) && e.seat !== killerSeat) continue;
+        life.delete(k);
+      }
+    }
     const bySeat = new Map<RecordSeat, number>();
-    for (const { taken, seat } of life.values()) bySeat.set(seat, (bySeat.get(seat) ?? 0) + taken);
+    for (const { taken, seat } of life.values()) bump(bySeat, seat, taken);
+    const credited: RecordSeat[] = [];
     for (const [seat, taken] of bySeat) {
       if (seat === killerSeat || taken < ASSIST_MIN_DAMAGE_ADAPTATION) continue;
-      this.totalsOf(seat).assists++;
-      this.roundAssists.set(seat, (this.roundAssists.get(seat) ?? 0) + 1);
+      credited.push(seat);
     }
+    this.lastIds = new Map(credited.map((seat) => [seat, [...life.values()].filter((e) => e.seat === seat).map((e) => e.id)] as const));
+    return credited;
+  }
+
+  /**
+   * LATER 1974 ASSIST-SCORE-PLUS-ONE (the owner's intentional divergence, R427 / R505 / MISSION OT.R186; `RoomOptions.assistersAt`):
+   * the room ids of the seats `died` credited an assist at the death of `victim` by `killer` -- the same decision, read,
+   * never a second rule. Only the death the stream handled last answers (the room asks right after its `kill` broadcast,
+   * which reaches this recorder synchronously: `Room.broadcast` -> `opts.recorder.event` -> `event`'s `kill`); any other
+   * pair answers none. Each credited seat answers at most one id: its seat's room id now (`RoomStreamSource.seats`, a
+   * takeover's new id), else one of that death's own hitting ids still that seat's; a seat with neither (gone) answers
+   * none, its count kept. The review's F2: a CPU's seat (`cpu:<n>`) answers its id only while the room seats a CPU there
+   * (`RoomStreamSource.seats`' `bot`) -- `bots` is never cleared, so a human handed that free id later would otherwise
+   * be paid the CPU's assist. Read without a side effect.
+   */
+  assistersAt(victim: number, killer: number): number[] {
+    const d = this.lastDeath;
+    if (!d || d.victim !== victim || d.killer !== killer || d.seats.length === 0) return [];
+    const seated = this.room.seats();
+    const out: number[] = [];
+    for (const seat of d.seats) {
+      if (seat.startsWith('cpu:')) {
+        const id = Number(seat.slice(4));
+        if (seated.some((s) => s.id === id && s.bot === true) && !out.includes(id)) out.push(id);
+        continue;
+      }
+      const now = seated.find((s) => this.seatOf(s.id) === seat)?.id ?? (this.lastIds.get(seat) ?? []).find((id) => this.seatOf(id) === seat);
+      if (now !== undefined && !out.includes(now)) out.push(now);
+    }
+    return out;
   }
 
   /**
@@ -400,6 +476,7 @@ export class MatchRecorder {
     for (const t of this.totals.values()) t.assists = 0;
     this.roundAssists = new Map();
     this.lives = new Map();
+    this.lateAssists = new Map(); this.carriedAssists = new Map();        // LATER 893: nothing carried past a reset
   }
 
   /** Round `n`'s part: its winner, reason and length, each seat's round rows, its events (`emptied`: a leave emptied a side). */
@@ -419,19 +496,19 @@ export class MatchRecorder {
       if (!emptied && (respawn || this.roster === null || this.roster.has(r.id)) && winner !== null) { if (r.team === winner) t.won++; else t.lost++; }
       return {
         seat, kills: r.roundKills ?? 0, deaths: r.roundDeaths ?? 0, score: r.roundScore ?? 0, rescued: this.rescued.get(seat) ?? 0, roundsWon: t.won, roundsLost: t.lost,
-        assists: this.roundAssists.get(seat) ?? 0, damage: this.roundDamage.get(seat) ?? 0,
+        ...this.roundCounts(seat),
       };
     });
     // Assists everywhere (gap C): a seat with this round's assists or damage and no row at its end (a leaver) -- once, its
     // counts zero (the room's rows, gone with it), its rounds as they stood (no result for a round it left)
     const named = new Set(seats.map((s) => s.seat));
-    for (const seat of new Set([...this.roundAssists.keys(), ...this.roundDamage.keys()])) {
+    for (const seat of new Set([...this.roundAssists.keys(), ...this.roundDamage.keys(), ...this.carriedAssists.keys(), ...this.carriedDamage.keys()])) {
       if (named.has(seat)) continue;
       named.add(seat);
       const t = this.totalsOf(seat);
       seats.push({
         seat, kills: 0, deaths: 0, score: 0, rescued: this.rescued.get(seat) ?? 0, roundsWon: t.won, roundsLost: t.lost,
-        assists: this.roundAssists.get(seat) ?? 0, damage: this.roundDamage.get(seat) ?? 0,
+        ...this.roundCounts(seat),
       });
     }
     // PR #753 P2 (with the fold review's F1): the seats first seen in this round's `score`s (`pendingJoined`, as each first
@@ -448,7 +525,16 @@ export class MatchRecorder {
     };
     fitUnderLink(part);                                                  // WM-DATA task 4: the link's byte bound
     this.events = []; this.dropped = 0; this.over = null; this.damage = []; this.damageDropped = 0;
+    this.carriedAssists = new Map(); this.carriedDamage = new Map(); this.partBuilt = true;   // LATER 893
     return part;
+  }
+
+  /** A seat's assists and damage in a round's part: the round's own and LATER 893's carried from the screens before it. */
+  private roundCounts(seat: RecordSeat): { assists: number; damage: number } {
+    return {
+      assists: (this.roundAssists.get(seat) ?? 0) + (this.carriedAssists.get(seat) ?? 0),
+      damage: (this.roundDamage.get(seat) ?? 0) + (this.carriedDamage.get(seat) ?? 0),
+    };
   }
 
   /**
@@ -522,6 +608,11 @@ export class MatchRecorder {
         this.hostages = new Map(); this.rescued = new Map(); this.rescuedIds = new Set();
         this.roster = null; this.rosterDue = true; this.ghosts = new Set(ev.ghosts ?? []);   // PR #753 P2-b: the roster at the next score
         this.lives = new Map(); this.roundAssists = new Map(); this.roundDamage = new Map();   // LCM-6a: a new life for every seat
+        this.lastDeath = null; this.lastIds = new Map();                 // LATER 1974: no death of this round answered yet
+        // LATER 893: the screens' late counts go into this round's part; a match's first round carries none
+        this.carriedAssists = ev.round === 1 ? new Map() : this.lateAssists;
+        this.carriedDamage = ev.round === 1 ? new Map() : this.lateDamage;
+        this.lateAssists = new Map(); this.lateDamage = new Map(); this.partBuilt = false;
         return;
       case 'spawn': this.lives.delete(ev.id); return;                    // LCM-6a: a spawn starts a new life
       case 'kill':
@@ -573,6 +664,12 @@ export class MatchRecorder {
     }
   }
 }
+
+/** LATER 892: a life's entry -- the attacker's room id and the record seat his hit named (a seat is never a space). */
+const lifeKey = (id: number, seat: RecordSeat): string => `${id} ${seat}`;
+const bump = (m: Map<RecordSeat, number>, seat: RecordSeat, n: number): void => { m.set(seat, (m.get(seat) ?? 0) + n); };
+/** LATER 892: a record seat that is an account (`seatOf`'s first choice), not a CPU's `cpu:<n>` or an unknown `seat:<n>`. */
+const isAccountSeat = (seat: RecordSeat): boolean => !seat.startsWith('cpu:') && !seat.startsWith('seat:');
 
 /** WM-DATA task 4: central's rules for a damage event (`MATCH_ROUND_DAMAGE_SHAPE_ADAPTATION`, agent/wm-data-store `round()`). */
 const isCount = (x: number): boolean => Number.isSafeInteger(x) && x >= 0;
@@ -666,6 +763,15 @@ export function matchRecording(source: RoomStreamSource, send: (part: MatchRecor
     assistsOf(id: number): { match: number; round: number } | null {
       if (!live) return null;
       try { return recorder.assistsOf(id); } catch { return null; }
+    },
+    /**
+     * LATER 1974 ASSIST-SCORE-PLUS-ONE (OT.R186): the room's `assistersAt` (`game.ts`, `bridge.ts` hand it over) -- the
+     * recorder's answer for the death just handled; none until the record is live (as `assistsOf`'s null: a room whose
+     * record is neither kept nor sent shows no assists and pays none), and a failure contained (PT.R2) as none.
+     */
+    assistersAt(victim: number, killer: number): number[] {
+      if (!live) return [];
+      try { return recorder.assistersAt(victim, killer); } catch { return []; }
     },
   };
 }

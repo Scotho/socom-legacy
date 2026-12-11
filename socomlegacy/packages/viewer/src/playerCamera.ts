@@ -2,13 +2,14 @@ import { Vector3, type Camera } from 'three';
 import { segmentHit, segmentHits, SEAL_TUNING, surfaceMaterial, type Grid, type WorldPoly } from '@s2u/scene';
 import type { Stance } from './walk';
 import { MAP_FOV } from './accuracy';
-import { ACTION_SECONDS, isCameraClassSurface, PROBE_LIFT_FLOOR_R0004, STANCE } from './mover';
-import { deathEye, deathFar, orbit, type DeathCamera, type DeathStick } from './deathCamera';
+import { ACTION_SECONDS, isCameraClassSurface, PRONE_ROOT, PROBE_LIFT_FLOOR_R0004, STANCE } from './mover';
+import { deathEye, deathFar, lookDownView, orbit, type DeathCamera, type DeathStick } from './deathCamera';
 import { cameraEffectsTurn, turnLook } from './cameraEffects';
 import {
   CAM_BACK, CAM_CLOSE, CAM_FAR, CAM_MARGIN, HEAD_EYE_WALL_BACK_PLACEHOLDER, headEye, localCamera, lookHeight, peekShift, ramp, scopeEyeHeight, scopePeekShift, toWorld,
-  LEAD_DOWN, CAM_HOLD, CAM_REGROW, cameraPass, isPeekCameraSurface, newPassState, TYPE_ONE_CLEAR, type LocalCamera, type PassState, type Vec3,
+  LEAD_DOWN, CAM_HOLD, CAM_REGROW, cameraPass, canSeeMask, isPeekCameraSurface, newPassState, TYPE_ONE_CLEAR, type LocalCamera, type PassState, type Vec3,
 } from './cameraRig';
+import { cameraFloor } from './floorPick';
 
 // The camera's geometry lives headless in `./cameraRig` (the shared sim reads it too); the page imports it from here.
 // LATER 305: the pass (`FUN_0029bf70`) too -- the room reproduces a claimed eye with the same one (`net/shotCone.ts`).
@@ -205,8 +206,13 @@ export function viewFar(eye: Vec3, target: Vec3, far: Vec3): Vec3 {
 
 /** The map's `m_near_plane` (research 90 §5). The pass does not read it. */
 const NEAR_PLANE = 4;
-/** The game's frame, width over height, at `MAP_FOV` (`tan(hfov) / tan(vfov)` ≈ 1.54): the original's own near rectangle. */
-export const GAME_ASPECT = Math.tan(MAP_FOV.hfov) / Math.tan(MAP_FOV.vfov);
+/**
+ * The game's frame, width over height, `tan(hfov) / tan(vfov)` ≈ 1.54, at every map's camera record
+ * `cameras/camera fov (0.6109 0.4276)` (research 72): the near rectangle's corners and the camera-clearance probes. Kept
+ * on the record's 0.6109, not `MAP_FOV`'s loader 35 deg (LATER 1765), until LATER 1293 (a) settles the frame: 1765 moves
+ * the cone only and leaves the camera as it was (the controller's R98).
+ */
+export const GAME_ASPECT = Math.tan(0.6109) / Math.tan(MAP_FOV.vfov);
 /**
  * NEAR_CLEARANCE_ADAPTATION (#479, Fuse's push, taken over; research 90 §10, LATER 279): an intended divergence by the
  * owner's ruling (H309, Craig, 2026-10-23, in the merge controller's seat: "no see through anywhere"). At every aspect
@@ -467,8 +473,13 @@ function clearNearRect(grid: Grid | null, target: Vec3, eye: Vec3, accept: (p: W
  * drawn pair is the pass's (the airborne lift aside, which moves the drawn camera and its aim point alike, `./walk`
  * `follow`), and the reticle sits on the frame's exact centre (`./reticle` `hudAim`).
  */
-export interface CameraView { eye: Vec3; target: Vec3; far: Vec3; aim: { eye: Vec3; target: Vec3 }; slid?: boolean }
-type TickView = { eye: Vec3; target: Vec3; far: Vec3; aimEye: Vec3; aimTarget: Vec3; feet: Vec3; peek: number; jump: boolean; slid: boolean };
+export interface CameraView {
+  eye: Vec3; target: Vec3; far: Vec3; aim: { eye: Vec3; target: Vec3 }; slid?: boolean;
+  /** DEATH_LOOK_DOWN_ADAPTATION (`./deathCamera` `lookDownView`): the drawn view's own up; absent, the world's. */
+  up?: Vec3;
+}
+type TickView = { eye: Vec3; target: Vec3; far: Vec3; aimEye: Vec3; aimTarget: Vec3; feet: Vec3; peek: number; jump: boolean; slid: boolean; up?: Vec3 };
+const WORLD_UP: Vec3 = [0, 1, 0];
 
 /**
  * LEAD_PROBE_START_PLACEHOLDER (LATER 308; research 201 section 14, research 83 section 8.1): where the downward lead
@@ -484,11 +495,51 @@ type TickView = { eye: Vec3; target: Vec3; far: Vec3; aimEye: Vec3; aimTarget: V
 export const LEAD_PROBE_START_PLACEHOLDER = 'target' as 'target' | 'lastOutput';
 
 /**
+ * LATER 1005 (reading, pending review; research 382 s10): whether the can-see region is written all-ones in place of the
+ * floor's word. `UpdateCameraRegions` (`FUN_0029ad80` D4:L149806, D4:L149811-149812; the same block in `FUN_002974b0`
+ * D4:L148143-148150) writes `0xffffffff` when `FUN_002c4c40(ftsGetPlayer())` answers (D4:L173370-173403: null 0, the local
+ * player a named object's short at +4, another player a per-player table bit 0x10000 -- read as "spectating", not
+ * settled), else the floor polygon's word. Default false: the word. Settles it: the string at 0x4212f0 for
+ * `FUN_002c4c40`'s object, or a memory trace of `CCamera+0x2a4` on the running original. (`FUN_0054b850` /
+ * `FUN_0054b9a0` also write all-ones at a placing, D4:L452688, D4:L452734: `CAMERA_PLACE_REGION_READING`.)
+ */
+export const CAMERA_ALL_LAYERS_READING = false as boolean;
+
+/**
+ * LATER 1005 (reading, pending review; research 382 s10): the point whose floor gives the can-see region -- the camera
+ * node's origin. `FUN_002974b0` runs the chord (`FUN_0029d470`, D4:L148126/148132) and then `FUN_0029d190`
+ * (D4:L148134), whose look-at matrix takes the chord's eye as its translation (D4:L151020-151022), before the region's
+ * column under `TransformToWorld(cam+0xb4)` (`FUN_0032df20` D4:L148138, `FUN_0033b5e0(.., 1)` D4:L148139). 'passed-eye':
+ * this pass's eye after the chord, read after it, so the next pass's side probes take it. Unread: that the matrix
+ * `FUN_0029d190` writes is the `+0xb4` node's own (the call's third argument is not traced to it); the other order,
+ * 'goal-eye', takes the eye handed to the pass. Settles it: tracing that argument, or a memory trace of `+0x2a4`.
+ */
+export const CAMERA_REGION_ORIGIN_READING = 'passed-eye' as 'passed-eye' | 'goal-eye';
+
+/**
+ * LATER 1005 (reading, pending review; the fresh Fable review's F1): a placed camera's can-see region. The body's
+ * set-position (`FUN_0054b850` / `FUN_0054b9a0`, a spawn, a respawn, a teleport) zeroes the SEAL's last hit (`+0x40c`,
+ * D4:L452671 / D4:L452716) and writes all-ones to the world camera's `+0x2a4` (`FUN_00291f90(cam, 0xffffffff)`,
+ * D4:L452688 / D4:L452734), so the side probes see every layer until a floor's word is read. The write is gated on an
+ * unread predicate (a virtual call on `+0xc0`, D4:L452683): the port takes it as always answering. Settles it: that
+ * predicate's body, or a memory trace of `CCamera+0x2a4` at a spawn. The port's placings call `PlayerCamera.placed`
+ * (from `reset`, and from `WalkMode.resume`).
+ */
+export const CAMERA_PLACE_REGION_READING = 'all layers at a placing' as const;
+const CAMERA_PLACE_REGION = 0xffffffff;
+
+/**
  * The camera, a tick at a time (`WalkMode` runs `tick` after each of the mover's ticks) and drawn between the last
  * two (`view`), the way `Walker.eye` draws the feet: smooth at any frame rate.
  */
 export class PlayerCamera {
   private pass = newPassState();
+  /**
+   * LATER 1005: the can-see region `CCamera+0x2a4`, the side probes' mask (`canSeeMask`), written only nonzero
+   * (`FUN_00291f90` D4:L144934-144943) after each pass. A camera starts as a PLACED one (`CAMERA_PLACE_REGION_READING`):
+   * every layer; `FUN_00295010`'s 0 (D4:L146627) is the world's construction, always followed by a placing before play.
+   */
+  private canSeeRegion = CAMERA_PLACE_REGION;
   private root: number | null = null;
   /** The last tick's lead (target z), the probe's start under `LEAD_PROBE_START_PLACEHOLDER`'s `'lastOutput'`. */
   private leadFrom: number | null = null;
@@ -540,9 +591,19 @@ export class PlayerCamera {
   /** The stored target +0x38 and eye +0x2c, the last tick's pair before the pass; null before a tick (a new bind). */
   private stored: { target: Vec3; eye: Vec3 } | null = null;
 
+  /**
+   * LATER 1005: the body was placed (a spawn, a respawn, a teleport, a resume): the can-see region becomes all-ones as the
+   * body's set-position writes it (`FUN_0054b850` / `FUN_0054b9a0`, D4:L452688 / D4:L452734; `CAMERA_PLACE_REGION_READING`).
+   * Only the region: a placing that keeps the camera's own state (`WalkMode.resume`) calls this alone.
+   */
+  placed(): void {
+    this.canSeeRegion = CAMERA_PLACE_REGION;
+  }
+
   /** Forgets the camera: the next tick places it at the goal with no hold, as a new camera does. */
   reset(): void {
     this.pass = newPassState();
+    this.placed();
     this.root = null;
     this.leadFrom = null;
     this.prev = null;
@@ -583,10 +644,19 @@ export class PlayerCamera {
     let eye0 = world(d ? deathEye(d, eyeL, feet, yawDegrees, dt, this.deathStick ?? undefined) : eyeL);    // the orbit turns first (141213-141221)
     let far = world(add(targetL, d ? orbit(d, ahead) : ahead));
     if (d) far = deathFar(d, far, dt);
+    // DEATH_LOOK_DOWN_ADAPTATION (`./deathCamera`; proposed for the owner's ruling): the pan up over the body, once
+    // started -- the target no farther along the look than the body, so the pass is cast from it up to the eye. Its
+    // centre is the body lying at its feet, at the prone stance's root (PRONE_ROOT), never the posed root: an idle's bob
+    // or the pose swapped on a cycle back must not move the view.
+    let reach = local.dist, viewUp: Vec3 | undefined;
+    if (d) {
+      const down = lookDownView(d, eye0, far, [feet[0]!, feet[1]! + PRONE_ROOT, feet[2]!], dt);
+      eye0 = down.eye; far = down.far; reach = Math.min(reach, down.reach); viewUp = down.up;
+    }
     // FUN_00296f10: the target on the line from the eye to the aim, `dist` from the eye.
     const accept = this.peek !== 0 ? isPeekCameraSurface : isCameraClassSurface;
     // FUN_00296f10: the target on the line from the eye to the aim, `dist` from the eye.
-    let target = add(eye0, scale(unit(sub(far, eye0)), local.dist));
+    let target = add(eye0, scale(unit(sub(far, eye0)), reach));
     // INV-SPECTATE C: the +0x45 blend (D:L140737-140788), the stored pair moved toward the new by the factor; else (and
     // on a new bind's first tick) the stored pair written straight (D:L140729-140736, D:L141034-141041).
     const was = this.stored;
@@ -600,12 +670,25 @@ export class PlayerCamera {
     }
     this.stored = { target, eye: eye0 };
     // The game's eye: FUN_0029bf70's pass alone, at every aspect -- the one the shot and the order are claimed from.
-    const passed = cameraPass(this.grid, target, eye0, this.pass, dt, accept);
+    // LATER 1005: the side probes take the region the PREVIOUS pass left (the chord runs before the region's rewrite,
+    // D4:L148132 then D4:L148147; D4:L148683 then D4:L148698); the region is then read at this pass's camera node.
+    const passed = cameraPass(this.grid, target, eye0, this.pass, dt, accept, canSeeMask(this.canSeeRegion));
+    if (this.grid) {
+      const at = CAMERA_REGION_ORIGIN_READING === 'passed-eye' ? passed : eye0;
+      // The column under the node (`FUN_0033b5e0(.., 1)`, the query `cameraFloor` transcribes); a SEAL's polygon writes
+      // nothing (`FUN_005a07f0`, D4:L148141) -- the port's grid holds no body (`regionCull.ts` `REGION_EYE_BODY_READING`).
+      const under = cameraFloor(this.grid, at[0], at[1], at[2]);
+      if (under) {
+        const word = CAMERA_ALL_LAYERS_READING ? 0xffffffff : under.poly.region >>> 0;   // `GetRegion`, D4:L148146
+        if (word !== 0) this.canSeeRegion = word;                  // `FUN_00291f90` ignores 0 (D4:L144937)
+      }
+    }
     // H309's drawn-camera protection also covers an ordinary downward target beyond a wall (research 382 §1).
     // Neither the target nor the pass's eye is a safe anchor: each is pulled back from the body's axis.
     const draw = this.draw(feet, target, passed, accept, this.peek !== 0, this.jumping);
-    const next = { eye: draw.eye, target: draw.target, far, aimEye: passed, aimTarget: target,
-      feet: [feet[0]!, feet[1]!, feet[2]!] as Vec3, peek: this.peek, jump: this.jumping, slid: draw.slid };
+    const next: TickView = { eye: draw.eye, target: draw.target, far, aimEye: passed, aimTarget: target,
+      feet: [feet[0]!, feet[1]!, feet[2]!] as Vec3, peek: this.peek, jump: this.jumping, slid: draw.slid,
+      ...(viewUp ? { up: viewUp } : {}) };
     this.prev = this.cur ?? next;
     this.cur = next;
   }
@@ -644,10 +727,12 @@ export class PlayerCamera {
     const turn = cameraEffectsTurn();
     // AIM-AT-REST: displaced at either tick this frame lies between, or by the recheck here.
     const slid = (t < 1 && prev.slid) || (t > 0 && cur.slid) || draw.slid;
-    if (!turn) return { eye: draw.eye, target: draw.target, far, aim, slid };
+    // DEATH_LOOK_DOWN_ADAPTATION: the look-down's own up, between the two ticks' (the world's where a tick has none).
+    const ownUp = prev.up || cur.up ? { up: unit(lerp(prev.up ?? WORLD_UP, cur.up ?? WORLD_UP, t)) } : {};
+    if (!turn) return { eye: draw.eye, target: draw.target, far, aim, slid, ...ownUp };
     return {
       eye: draw.eye, target: turnLook(draw.eye, draw.target, turn), far: turnLook(aim.eye, far, turn),
-      aim: { eye: aim.eye, target: turnLook(aim.eye, aim.target, turn) }, slid,
+      aim: { eye: aim.eye, target: turnLook(aim.eye, aim.target, turn) }, slid, ...ownUp,
     };
   }
 

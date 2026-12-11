@@ -81,7 +81,7 @@ describe('the e2e-mega lost press: a press during the first open is answered, an
   it('(A) Save as pressed while the first base loads is refused and said -- never a press that does nothing; once open it asks', async () => {
     const load = holdFirstLoad();
     const { mounted } = await mountUnderWay();
-    pressSaves(document);                                         // EDITOR-MAP T4: File > Saves...
+    pressSaves(document);                                         // EDITOR-MAP T4: File > Open... (PR #6: the card that was Saves)
     expect(saveAsButton(), 'the Saves card opens during the load (the trace: its card drawn, Save as pressed)').toBeDefined();
     saveAsButton()!.click();
     await new Promise((r) => setTimeout(r, 50));
@@ -90,7 +90,7 @@ describe('the e2e-mega lost press: a press during the first open is answered, an
     await load.release();
     await mounted;
     saveAsButton()!.click();
-    await vi.waitFor(() => expect(promptHeading()).toBe('Save this layout'), { timeout: 3000 });
+    await vi.waitFor(() => expect(promptHeading()).toBe('Save as'), { timeout: 3000 });   // PR #6: his Save as prompt's heading (the Open card's onSaveAs)
   }, 60_000);
 
   it('(B) a layout file opened while the first base loads is the layout open after the load -- the boot never replaces it', async () => {

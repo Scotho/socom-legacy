@@ -2,8 +2,13 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ADAPTIVE_V2_ADAPTATION, AdaptiveRatio, PIXEL_RATIO_CAP_ADAPTATION, PIXEL_RATIO_FLOOR_ADAPTATION, pixelRatioCap, TOUCH_PIXEL_RATIO_CAP_ADAPTATION,
-  watchViewport, type RatioTarget, type ViewportWindow,
+  ADAPT_EVERY_MS_ADAPTATION, ADAPTIVE_V2_ADAPTATION, AdaptiveRatio, PIXEL_RATIO_CAP_ADAPTATION, PIXEL_RATIO_FLOOR_ADAPTATION, pixelRatioCap, RATIO_FRAME_MAX_MS_ADAPTATION,
+  RENDER_SCALE_RETURN_HOLD_MS_ADAPTATION, TOUCH_PIXEL_RATIO_CAP_ADAPTATION, watchViewport, type RatioTarget, type ViewportWindow,
+} from '../src/matchViewport';
+import {
+  DISPLAY_INTERVAL_FRAMES_ADAPTATION, DISPLAY_INTERVAL_MAX_SHARE_ADAPTATION, DISPLAY_INTERVAL_MIN_MS_ADAPTATION, KEEP_UP_MARGIN_ADAPTATION,
+  PIXELS_RETEST_MAX_MS_ADAPTATION, PIXELS_RETEST_MS_ADAPTATION, PROBE_TRIAL_MS_ADAPTATION, RENDER_SCALE_READOUT_NO_MATCH, renderingAtWords,
+  SPIKE_GRACE_MS_ADAPTATION, type RatioSnapshot,
 } from '../src/matchViewport';
 import { ratioTargetOf, type MatchRenderer } from '../src/matchRenderer';
 import { renderCapForV2 } from '../src/videoSettings';
@@ -304,7 +309,10 @@ describe('VS-3 (a browser adaptation): AdaptiveRatio v2 -- the 24 ms edge, the s
     sim(a, t, 36_000, helped(1));                                        // to the floor, where the trade stands (AQ-8)
     expect(ratios(t).at(-1)).toBe(0.5);
     t.set.length = 0;
-    run(a, t, 1000, 18);                                                 // 18 s over the target, under the edge: nothing
+    // RENDER-SCALE-CLIMB: was 18 ms -- a page keeping up with a display between 45 and 59 Hz, which now PROBES its way up
+    // (the probe's own cases below). 23 ms is over the target and slower than the slowest display the probe serves (45 Hz,
+    // 22.27 ms at the default target), under the 24.05 ms edge: still nothing moves it.
+    run(a, t, 1000, 23);                                                 // 23 s over the target, under the edge: nothing
     expect(t.set).toEqual([]);
     run(a, t, 3000, 1000 / 60);                                          // 50 s of vsync at 60 Hz
     const r = ratios(t);
@@ -766,7 +774,10 @@ describe('VS-3 (a browser adaptation): AdaptiveRatio v2 -- the 24 ms edge, the s
     a.start(t);
     const gpu = (_at: number, r: number): number => 24 + (55 - 24) * (r - 0.5) / 0.5;
     let floorAt = -1, above = 0, last = 0;
-    sim(a, t, 300_000, (at, r) => {
+    // RENDER-SCALE-CLIMB: was 300 s. A "pixels" verdict is re-tested after 120 s at the floor now (the expiry's own cases
+    // below count those returns over 480 s); the floor is reached again at least 22 s in, so 140 s still holds the one
+    // comparison this case measures, and nothing else.
+    sim(a, t, 140_000, (at, r) => {
       if (floorAt < 0 && r === 0.5) floorAt = at;
       if (floorAt >= 0 && r > 0.5) above += at - last;                   // time above the floor once it was first reached
       last = at;
@@ -857,6 +868,201 @@ describe('CPS-4a (CPS.R7, a browser adaptation): AdaptiveRatio.setCap -- the ren
   });
 });
 
+// RENDER-SCALE-LINE (a browser adaptation and playtest instrument, product track; no original): the governor's read-only
+// snapshot, which the HD pack report's render-scale line reads. Reading it changes nothing the governor does.
+describe('RENDER-SCALE-LINE (a browser adaptation): AdaptiveRatio.snapshot -- the ratio, the cap, the floor, the last step and its cause', () => {
+  /** One frame of `ms` through the policy, the clock at `t.at` advanced by it. */
+  const one = (a: AdaptiveRatio, t: ReturnType<typeof target>, ms: number): void => { t.at += ms; a.frame(ms / 1000, t.at, t, false); };
+  const run = (a: AdaptiveRatio, t: ReturnType<typeof target>, n: number, ms: number): void => { for (let i = 0; i < n; i++) one(a, t, ms); };
+  /** Frames of `ms` until the ratio changes once more. */
+  const untilChange = (a: AdaptiveRatio, t: ReturnType<typeof target>, ms: number | ((r: number) => number)): void => {
+    const n = t.set.length;
+    for (let i = 0; i < 100_000 && t.set.length === n; i++) one(a, t, typeof ms === 'number' ? ms : ms(t.pixelRatio()));
+  };
+
+  it('before the start no ratio; after it the cap, its floor, no step, no verdict and no frame yet', () => {
+    const a = new AdaptiveRatio(1.5), t = target();
+    expect(a.snapshot().ratio).toBeNull();
+    a.start(t);
+    expect(a.snapshot()).toMatchObject({ ratio: 1.5, cap: 1.5, floor: 0.75, lastStep: null, side: 'unknown', startedAt: null, now: null });
+  });
+
+  it('a scripted descent: a panic of two steps, then an ordinary slow step, each with its cause, size and time on the governor clock', () => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.start(t);
+    run(a, t, 30, 16);
+    run(a, t, 6, 50);                                                    // the 6th frame over the panic edge, at 780 ms
+    let s = a.snapshot();
+    expect(s.startedAt).toBe(16);                                        // the first frame after the start
+    expect(s.now).toBe(780);
+    expect(s.ratio).toBeCloseTo(0.9, 9);
+    expect(s.lastStep).toMatchObject({ direction: 'down', steps: -2, cause: 'panic', at: 780, from: 1 });
+    expect(s.lastStep!.to).toBeCloseTo(0.9, 9);
+    untilChange(a, t, 25);                                               // over the 24 ms edge, under the panic: one step once 2 s have passed
+    s = a.snapshot();
+    expect(s.ratio).toBeCloseTo(0.85, 9);
+    expect(s.lastStep).toMatchObject({ direction: 'down', steps: -1, cause: 'slow' });
+    expect(s.lastStep!.at).toBe(t.set.at(-1)![0]);
+    expect(s.lastStep!.at).toBeGreaterThanOrEqual(2780);
+    expect(s.lastStep!.from).toBeCloseTo(0.9, 9);
+    expect([s.cap, s.floor]).toEqual([1, 0.5]);
+  });
+
+  it('the side test return, a climb and a moved cap are each named by their cause', () => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.start(t);
+    for (let i = 0; i < 100_000 && a.bound() === 'unknown'; i++) one(a, t, 40);   // 40 ms whatever the ratio: the floor buys nothing
+    let s = a.snapshot();
+    expect(s.side).toBe('not-pixels');
+    expect(s.lastStep).toMatchObject({ direction: 'up', steps: 10, cause: 'side-test', from: 0.5, to: 1 });
+    const b = new AdaptiveRatio(1), u = target();
+    b.start(u);
+    for (let i = 0; i < 100_000 && u.at < 36_000; i++) one(b, u, u.pixelRatio() > 0.5 + 1e-9 ? 60 : 40);   // the floor helps: the trade stands there
+    expect(b.snapshot().side).toBe('pixels');
+    expect(u.pixelRatio()).toBe(0.5);
+    untilChange(b, u, 1000 / 60);                                        // vsync at 60 Hz: one climb after 4 s
+    s = b.snapshot();
+    expect(s.lastStep).toMatchObject({ direction: 'up', steps: 1, cause: 'climb', from: 0.5 });
+    expect(s.lastStep!.to).toBeCloseTo(0.55, 9);
+    b.setCap(0.4);
+    untilChange(b, u, 1000 / 60);                                        // the next tick meets the lowered cap
+    s = b.snapshot();
+    expect(s.lastStep).toMatchObject({ direction: 'down', cause: 'cap', to: 0.4 });
+    expect([s.ratio, s.cap, s.floor]).toEqual([0.4, 0.4, 0.2]);
+  });
+
+  it('reading the snapshot changes nothing: the same frames take the same changes with and without it', () => {
+    const changes = (read: boolean): [number, number][] => {
+      const a = new AdaptiveRatio(1), t = target();
+      a.start(t);
+      for (let i = 0; i < 4000; i++) { one(a, t, t.pixelRatio() > 0.7 ? 30 : 16); if (read) a.snapshot(); }
+      return t.set;
+    };
+    expect(changes(true)).toEqual(changes(false));
+  });
+});
+
+// RENDER-SCALE-RETURN (a browser adaptation, product track; no original): players report the HD pack "disappearing" after
+// a tab-out with the resolution left low. The governor knew nothing of the page being hidden, so the first slow frames
+// after a return (a 60 s gap, then the page waking) read as a slow page and stepped it down. Now the page shown again and
+// a stall (a frame at the side reading clamp, a second) restart the counts and hold the steps, down and up, for
+// RENDER_SCALE_RETURN_HOLD_MS_ADAPTATION; the ratio itself resumes where it was. No threshold, band, climb, side test or
+// floor changes.
+describe('RENDER-SCALE-RETURN (a browser adaptation): the page shown again and a stall restart the counts and hold the steps', () => {
+  const one = (a: AdaptiveRatio, t: ReturnType<typeof target>, ms: number): void => { t.at += ms; a.frame(ms / 1000, t.at, t, false); };
+  const run = (a: AdaptiveRatio, t: ReturnType<typeof target>, n: number, ms: number): void => { for (let i = 0; i < n; i++) one(a, t, ms); };
+  const ratios = (t: ReturnType<typeof target>): number[] => t.set.map(([, r]) => r);
+  /** A healthy page at the cap for 5 s, then hidden for `gapMs`: the first frame back carries the whole gap (`frameTime.real()`). */
+  const away = (a: AdaptiveRatio, t: ReturnType<typeof target>, gapMs: number, shown: boolean): number => {
+    run(a, t, 300, 1000 / 60);
+    if (shown) a.pageShown();
+    t.at += gapMs;
+    a.frame(gapMs / 1000, t.at, t, false);
+    return t.at;
+  };
+
+  it('the hold is the least time the trade already leaves between two changes: 2 s', () => {
+    expect(RENDER_SCALE_RETURN_HOLD_MS_ADAPTATION).toBe(2000);
+    expect(RENDER_SCALE_RETURN_HOLD_MS_ADAPTATION).toBe(ADAPT_EVERY_MS_ADAPTATION);
+  });
+
+  it('a healthy page at the cap, hidden 60 s, then 30 frames of 50 ms inside the hold and 60 fps after it: the ratio stays at the cap', () => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.start(t);
+    const back = away(a, t, 60_000, true);
+    run(a, t, 30, 50);                                                   // 1.5 s of a waking page: over the panic edge every frame
+    expect(t.at - back).toBeLessThan(RENDER_SCALE_RETURN_HOLD_MS_ADAPTATION);
+    run(a, t, 1200, 1000 / 60);                                          // 20 s at 60 fps
+    expect(ratios(t)).toEqual([1]);
+    expect(a.snapshot()).toMatchObject({ shownAt: back, holdUntil: back + RENDER_SCALE_RETURN_HOLD_MS_ADAPTATION, lastStep: null });
+  });
+
+  it('the page shown again holds on its own, a first frame back that is no stall included', () => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.start(t);
+    run(a, t, 300, 1000 / 60);
+    a.pageShown();
+    const back = t.at + 50;
+    run(a, t, 30, 50);
+    run(a, t, 1200, 1000 / 60);
+    expect(ratios(t)).toEqual([1]);
+    expect(a.snapshot().shownAt).toBe(back);                             // on the governor clock: the next frame
+  });
+
+  it('a slow page after the hold still steps down as before: the hold delays the panic, never disables it', () => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.start(t);
+    const back = away(a, t, 60_000, true);
+    for (let i = 0; i < 1000 && t.set.length < 2; i++) one(a, t, 50);   // 50 ms frames until the first change
+    expect(t.set).toHaveLength(2);
+    expect(t.set[1]![1]).toBeCloseTo(0.9, 9);                            // the panic two steps, as without a return
+    expect(t.set[1]![0]).toBeGreaterThanOrEqual(back + RENDER_SCALE_RETURN_HOLD_MS_ADAPTATION);
+    expect(t.set[1]![0]).toBeLessThan(back + RENDER_SCALE_RETURN_HOLD_MS_ADAPTATION + 1000);
+    expect(a.snapshot().lastStep).toMatchObject({ cause: 'panic', steps: -2 });
+  });
+
+  it('a page slow by the ordinary edge after the hold still takes its ordinary step', () => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.start(t);
+    const back = away(a, t, 60_000, true);
+    run(a, t, 400, 25);                                                  // 10 s of 25 ms: over the 24 ms edge
+    expect(t.set.length).toBeGreaterThan(1);
+    expect(t.set[1]![1]).toBeCloseTo(0.95, 9);
+    expect(t.set[1]![0]).toBeGreaterThanOrEqual(back + RENDER_SCALE_RETURN_HOLD_MS_ADAPTATION);
+  });
+
+  it('the return changes no ratio: a page lowered before it resumes where it was, and climbs only by the rule after the hold', () => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.start(t);
+    run(a, t, 30, 16);
+    run(a, t, 6, 50);                                                    // a panic: 0.9
+    expect(t.pixelRatio()).toBeCloseTo(0.9, 9);
+    const n = t.set.length;
+    a.pageShown();
+    t.at += 60_000; a.frame(60, t.at, t, false);
+    const back = t.at;
+    run(a, t, 30, 1000 / 60);
+    expect(t.set).toHaveLength(n);                                       // nothing moved by the return itself
+    run(a, t, 600, 1000 / 60);                                           // 10 s at 60 fps: the climb, 4 s after the hold
+    expect(t.set.length).toBeGreaterThan(n);
+    expect(t.set[n]![1]).toBeCloseTo(0.95, 9);
+    expect(t.set[n]![0]).toBeGreaterThanOrEqual(back + RENDER_SCALE_RETURN_HOLD_MS_ADAPTATION + 4000);
+  });
+
+  it('a stall frame at the clamp (a second) restarts the counts the same way, with no visibility signal', () => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.start(t);
+    const back = away(a, t, RATIO_FRAME_MAX_MS_ADAPTATION, false);
+    run(a, t, 30, 50);
+    run(a, t, 1200, 1000 / 60);
+    expect(ratios(t)).toEqual([1]);
+    expect(a.snapshot()).toMatchObject({ shownAt: null, holdUntil: back + RENDER_SCALE_RETURN_HOLD_MS_ADAPTATION });
+  });
+
+  it('a frame just under the clamp is no stall: the same 50 ms frames after it panic as before', () => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.start(t);
+    away(a, t, RATIO_FRAME_MAX_MS_ADAPTATION - 1, false);
+    run(a, t, 30, 50);
+    expect(ratios(t)[1]).toBeCloseTo(0.9, 9);
+  });
+
+  it('a page whose every frame is a stall still trades: only a stall after a frame that was not one holds', () => {
+    const a = new AdaptiveRatio(1, { ...ADAPTIVE_V2_ADAPTATION, sideTest: false }), t = target();
+    a.start(t);
+    run(a, t, 100, 1200);                                                // 2 minutes of 1.2 s frames
+    expect(t.pixelRatio()).toBe(0.5);
+  });
+
+  it('the match passes the page shown to the governor from a visibilitychange listener it takes off at the teardown', () => {
+    const mm = readFileSync(resolve(import.meta.dirname, '../src/matchMount.ts'), 'utf8');
+    expect(mm).toMatch(/const onPageShown = \(\): void => \{ if \(doc\.visibilityState !== 'hidden'\) adaptiveRatio\.pageShown\(\); \};/);
+    expect(mm).toMatch(/doc\.addEventListener\('visibilitychange', onPageShown\);/);
+    expect(mm).toMatch(/doc\.removeEventListener\('visibilitychange', onPageShown\);/);
+    expect(readFileSync(resolve(import.meta.dirname, '../src/matchViewport.ts'), 'utf8')).not.toMatch(/addEventListener\('visibilitychange'|document\./);
+  });
+});
+
 describe('PAR-12: watchViewport -- the resize, the rotation and the phone browser bar (main.ts 1507-1512)', () => {
   /** A window and its visual viewport, their listeners counted. */
   const win = (visual: boolean) => {
@@ -911,5 +1117,308 @@ describe('AQ-17: every page hands the dynamic render scale the frame\'s real tim
     const calls = src(f).match(/adaptiveRatio\.frame\(([^,]+),/g) ?? [];
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatch(/^adaptiveRatio\.frame\((frameTime\.real\(\)|realDt),$/);
+  });
+});
+
+// RENDER-SCALE-CLIMB (a browser adaptation, product track; the owner, 2026-12-09, "yes please"): the field reports at the
+// floor run a steady 60 fps (median p50 frame 16.7 ms, p10 13.9 ms) -- pages that keep up with their display at half the
+// pixels. The climb asked for a smoothed frame at or under the target for 4 s, so a page between that line and the step
+// down's edge (a dead band of about 42-59 fps), or one whose 60 Hz frames jitter or drop one frame now and then, never
+// climbed. Now the governor estimates the display's frame interval from the page's own frames and, below the cap, a page
+// keeping up with it for the climb's wait PROBES one step up; a probe that leaves the page behind its display steps back
+// at once and doubles the wait. The existing climb, the step down, the panic and the side test are unchanged.
+describe('RENDER-SCALE-CLIMB (a browser adaptation): the probe out of the dead band, judged against the display interval', () => {
+  const ratios = (t: ReturnType<typeof target>): number[] => t.set.map(([, r]) => r);
+  const sim = (a: AdaptiveRatio, t: ReturnType<typeof target>, untilMs: number, frameMs: (at: number, ratio: number) => number, stop: () => boolean = () => false): void => {
+    while (t.at < untilMs && !stop()) { const ms = frameMs(t.at, t.pixelRatio()); t.at += ms; a.frame(ms / 1000, t.at, t, false); }
+  };
+  /** AQ-8: 60 ms above the floor, 40 ms at it -- the trade stands at the floor ("pixels"). */
+  const helped = (_at: number, r: number): number => (r > 0.5 + 1e-9 ? 60 : 40);
+  /** A governor at the floor of a cap of 1 with the trade found to help, then `model` from that time on. */
+  const atFloor = (): { a: AdaptiveRatio; t: ReturnType<typeof target>; from: number } => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.start(t);
+    sim(a, t, 36_000, helped);
+    expect(t.pixelRatio()).toBe(0.5);
+    expect(a.bound()).toBe('pixels');
+    return { a, t, from: t.at };
+  };
+  /** When the ratio first reached the cap after `from` (Infinity: never). */
+  const capAt = (t: ReturnType<typeof target>, from: number): number => t.set.find(([at, r]) => at > from && r === 1)?.[0] ?? Infinity;
+  /** A frame of `base` ms with one dropped frame (two 60 Hz intervals) every `everyMs`. */
+  const hitches = (base: number, everyMs: number) => {
+    let last = 0;
+    return (at: number): number => { if (at - last >= everyMs) { last = at; return 1000 / 30; } return base; };
+  };
+
+  it('the constants: a 32 frame window, 360 Hz the fastest display, 45 Hz the slowest at the default target, a 5 % margin, a 500 ms spike grace, a 4 s trial', () => {
+    expect(DISPLAY_INTERVAL_FRAMES_ADAPTATION).toBe(32);
+    expect(DISPLAY_INTERVAL_MIN_MS_ADAPTATION).toBeCloseTo(1000 / 360, 9);
+    expect(DISPLAY_INTERVAL_MAX_SHARE_ADAPTATION).toBeCloseTo(60 / 45, 9);
+    expect(16.7 * DISPLAY_INTERVAL_MAX_SHARE_ADAPTATION).toBeLessThan(ADAPTIVE_V2_ADAPTATION.downShare * 16.7);   // never above the step down line
+    expect(KEEP_UP_MARGIN_ADAPTATION).toBe(0.05);
+    expect(SPIKE_GRACE_MS_ADAPTATION).toBe(500);
+    expect(PROBE_TRIAL_MS_ADAPTATION).toBe(2 * ADAPT_EVERY_MS_ADAPTATION);
+  });
+
+  // (5) The estimate: the median of the last 32 unheld frames -- for a page paced by its display the interval it is paced
+  // at, which dropped frames under half the window cannot move -- accepted between the fastest display and 4/3 of the
+  // interval aimed at (45 Hz at the default 16.7 ms; 44.4 ms under a 30 fps cap), else none.
+  it.each([
+    ['60 Hz', 1000 / 60, 0, 1000 / 60],
+    ['50 Hz', 20, 0, 20],
+    ['120 Hz', 1000 / 120, 0, 1000 / 120],
+    ['a 30 fps cap (its target set)', 1000 / 30, 1000 / 30, 1000 / 30],
+  ] as const)('the display interval estimate: %s', (_name, ms, cap, expected) => {
+    const a = new AdaptiveRatio(1), t = target();
+    if (cap) a.setTarget(cap);
+    a.start(t);
+    expect(a.displayIntervalMs()).toBeNull();                              // nothing read yet
+    sim(a, t, 100 * ms, () => ms);
+    expect(a.displayIntervalMs()).toBeCloseTo(expected, 6);
+  });
+
+  it('the estimate holds its interval through one dropped frame in ten; it is none below 360 Hz, above 45 Hz at the default target, before 32 frames and while held', () => {
+    const est = (frames: (i: number) => number, n: number, hold = false, cap = 0): number | null => {
+      const a = new AdaptiveRatio(1), t = target();
+      if (cap) a.setTarget(cap);
+      a.start(t);
+      for (let i = 0; i < n; i++) { const ms = frames(i); t.at += ms; a.frame(ms / 1000, t.at, t, hold); }
+      return a.displayIntervalMs();
+    };
+    expect(est((i) => (i % 10 === 9 ? 1000 / 30 : 1000 / 60), 200)).toBeCloseTo(1000 / 60, 6);
+    expect(est(() => 2, 400)).toBeNull();                                  // faster than any display
+    expect(est(() => 23, 200)).toBeNull();                                 // slower than 45 Hz: a slow page, not a display
+    expect(est(() => 1000 / 30, 200)).toBeNull();                          // 30 fps with no cap set: not a display the probe serves
+    expect(est(() => 1000 / 60, 20)).toBeNull();                           // fewer than 32 frames (one tick has passed)
+    expect(est(() => 1000 / 60, 200, true)).toBeNull();                    // held: none
+  });
+
+  // (1) RED before this change: the field shape -- a steady 60 Hz page whose frames are 13.9 and 19.5 ms in turn (16.7 ms
+  // on average); its smoothed time crosses the climb line every other frame, so the 4 s climb never ran.
+  it('a page at the floor with a steady 16.7 ms frame (13.9 and 19.5 ms in turn) climbs to the cap within 90 s, one step at a time and never down', () => {
+    const { a, t, from } = atFloor();
+    let odd = false;
+    sim(a, t, from + 120_000, () => { odd = !odd; return odd ? 13.9 : 19.5; });
+    expect(t.pixelRatio()).toBe(1);
+    expect(capAt(t, from) - from).toBeLessThan(90_000);
+    const r = ratios(t).slice(t.set.findIndex(([at]) => at > from) - 1);
+    expect(r).toHaveLength(11);                                            // the floor and ten steps up
+    for (let i = 1; i < r.length; i++) expect(r[i]! - r[i - 1]!).toBeCloseTo(0.05, 9);
+    expect(a.snapshot().lastStep).toMatchObject({ direction: 'up', steps: 1, cause: 'probe' });
+  });
+
+  // (2) A 50 Hz and a 45 Hz page: their frames are over the 16.7 ms target, under the 24.05 ms edge -- the dead band.
+  it.each([['a 50 Hz page (20 ms steady)', 20], ['a 45 Hz page (22.2 ms steady)', 22.2]] as const)('%s at the floor climbs to the cap within 90 s', (_name, ms) => {
+    const { a, t, from } = atFloor();
+    sim(a, t, from + 120_000, () => ms);
+    expect(t.pixelRatio()).toBe(1);
+    expect(capAt(t, from) - from).toBeLessThan(90_000);
+    const r = ratios(t).slice(t.set.findIndex(([at]) => at > from));
+    for (let i = 1; i < r.length; i++) expect(r[i]!).toBeGreaterThan(r[i - 1]!);   // never down
+  });
+
+  // (4) One dropped frame every 3 s at 60 Hz restarted the 4 s climb each time: the probe forgives a spike shorter than its grace.
+  it('a 60 Hz page at the floor with one dropped frame every three seconds climbs to the cap within 120 s', () => {
+    const { t, a, from } = atFloor();
+    sim(a, t, from + 150_000, hitches(1000 / 60, 3000));
+    expect(t.pixelRatio()).toBe(1);
+    expect(capAt(t, from) - from).toBeLessThan(120_000);
+  });
+
+  // (3) A page truly slow at each step: 20 ms at 0.7 of the cap and under, 33.3 ms (one refresh missed) above it. Every
+  // probe leaves it behind its display and steps back at once; each failure doubles the wait (4, 8, 16, 32, 64 s, held).
+  it('a page slower at every probe ends where it started, with at most 13 probes in ten minutes, each undone within two seconds', () => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.start(t);
+    const page = (_at: number, r: number): number => (r > 0.7 + 1e-9 ? 1000 / 30 : 20);
+    sim(a, t, 60_000, page, () => t.pixelRatio() < 0.7 + 1e-9);
+    expect(t.pixelRatio()).toBeCloseTo(0.7, 9);
+    const from = t.at, n = t.set.length;
+    sim(a, t, from + 600_000, page);
+    expect(t.pixelRatio()).toBeCloseTo(0.7, 9);
+    const after = t.set.slice(n);
+    const ups = after.filter(([, r], i) => r > (i === 0 ? 0.7 + 1e-9 : after[i - 1]![1]));
+    expect(ups.length).toBeGreaterThan(0);
+    expect(ups.length).toBeLessThanOrEqual(13);
+    expect(after.length).toBe(2 * ups.length);                             // each probe and its return: no other change
+    for (let i = 0; i < after.length; i += 2) {
+      expect(after[i]![1]).toBeCloseTo(0.75, 9);
+      expect(after[i + 1]![1]).toBeCloseTo(0.7, 9);
+      expect(after[i + 1]![0] - after[i]![0]).toBeLessThan(2000);
+    }
+    const gaps = ups.slice(1).map(([at], i) => at - ups[i]![0]);
+    for (let i = 1; i < gaps.length; i++) expect(gaps[i]!).toBeGreaterThanOrEqual(gaps[i - 1]! - 1000);  // the wait only grows (a tick and a trial of slack)
+    expect(gaps.at(-1)!).toBeGreaterThanOrEqual(64_000);
+  });
+
+  it('a page that meets the existing climb (16 ms steady) still climbs by it: the probe is never its path', () => {
+    const { a, t, from } = atFloor();
+    sim(a, t, from + 60_000, () => 16);
+    expect(t.pixelRatio()).toBe(1);
+    const n = t.set.findIndex(([at]) => at > from);
+    for (let i = n; i < t.set.length; i++) expect(t.set[i]![0] - t.set[i - 1]![0]).toBeGreaterThanOrEqual(4000);
+    expect(a.snapshot().lastStep).toMatchObject({ cause: 'climb' });
+  });
+
+  it('the step down rules win over a probe: a panic inside the trial drops as before', () => {
+    const { a, t, from } = atFloor();
+    sim(a, t, from + 60_000, () => 20, () => t.pixelRatio() > 0.5 + 1e-9);   // the first probe
+    expect(a.snapshot().lastStep).toMatchObject({ cause: 'probe', direction: 'up' });
+    const n = t.set.length;
+    sim(a, t, t.at + 2000, () => 50, () => t.set.length > n);
+    expect(t.set.length).toBe(n + 1);
+    expect(a.snapshot().lastStep).toMatchObject({ cause: 'panic', direction: 'down' });
+  });
+
+  it('no probe inside the return hold: the page shown again waits the hold and the whole climb wait again', () => {
+    const { a, t, from } = atFloor();
+    sim(a, t, from + 3000, () => 20);                                      // the estimate made, the wait begun
+    a.pageShown();
+    const shown = t.at;
+    sim(a, t, from + 60_000, () => 20, () => t.pixelRatio() > 0.5 + 1e-9);
+    expect(a.snapshot().lastStep).toMatchObject({ cause: 'probe' });
+    expect(t.set.at(-1)![0] - shown).toBeGreaterThanOrEqual(RENDER_SCALE_RETURN_HOLD_MS_ADAPTATION + ADAPTIVE_V2_ADAPTATION.improveEveryMs);
+  });
+});
+
+// RENDER-SCALE-CLIMB, B (a browser adaptation, product track): a "pixels" verdict was final for the match (LATER 907: "a
+// page ruled 'pixels' that later turns CPU-bound never climbs back", the reviewer's probe: no change over 480 s). Now it
+// expires after `PIXELS_RETEST_MS_ADAPTATION` (120 s) at or below the floor it was taken at, and the side test runs again
+// from there; each further "pixels" doubles the interval, to `PIXELS_RETEST_MAX_MS_ADAPTATION` (480 s).
+describe('RENDER-SCALE-CLIMB (a browser adaptation): the pixels verdict re-tested after an interval that doubles', () => {
+  const ratios = (t: ReturnType<typeof target>): number[] => t.set.map(([, r]) => r);
+  const sim = (a: AdaptiveRatio, t: ReturnType<typeof target>, untilMs: number, frameMs: (at: number, ratio: number) => number): void => {
+    while (t.at < untilMs) { const ms = frameMs(t.at, t.pixelRatio()); t.at += ms; a.frame(ms / 1000, t.at, t, false); }
+  };
+  /** A GPU-bound page: 55 ms at the cap, 24 ms at the floor, linear between (AQ-8 fold 4, its cost). */
+  const gpu = (_at: number, r: number): number => 24 + (55 - 24) * (r - 0.5) / 0.5;
+  const returns = (t: ReturnType<typeof target>): [number, number][] => t.set.filter(([, r], i) => i > 0 && r === 1);
+
+  it('the interval: 120 s, doubling to 480 s -- longer than the first not-pixels retry, since a pixels re-test returns a pixel-bound page to the cap', () => {
+    expect(PIXELS_RETEST_MS_ADAPTATION).toBe(120_000);
+    expect(PIXELS_RETEST_MAX_MS_ADAPTATION).toBe(480_000);
+    expect(PIXELS_RETEST_MS_ADAPTATION).toBeGreaterThan(ADAPTIVE_V2_ADAPTATION.sideRetryMs);
+    expect(PIXELS_RETEST_MAX_MS_ADAPTATION).toBe(ADAPTIVE_V2_ADAPTATION.sideRetryMaxMs);
+  });
+
+  // LATER 907's case as a test: pixel-bound for the first minute, CPU-bound (38 ms whatever the ratio) after it.
+  it('a page pixel-bound for the first minute and CPU-bound after it is back at the cap within 180 s and at the cap most of the rest of 480 s', () => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.start(t);
+    let atCap = 0, last = 0, back = Infinity;
+    sim(a, t, 480_000, (at, r) => {
+      if (back === Infinity && at > 60_000 && r === 1) back = at;
+      if (back !== Infinity && r === 1) atCap += at - last;
+      last = at;
+      return at < 60_000 ? gpu(at, r) : 38;
+    });
+    expect(back).toBeLessThan(180_000);
+    expect(atCap / (480_000 - back)).toBeGreaterThan(0.7);
+  });
+
+  it('a page that stays pixel-bound stays at the floor: the first comparison and two re-tests in 480 s, the second interval twice the first', () => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.start(t);
+    sim(a, t, 480_000, gpu);
+    const back = returns(t);
+    expect(back).toHaveLength(3);                                          // the first comparison, then 120 s and 240 s at the floor
+    expect(back[1]![0] - back[0]![0]).toBeGreaterThanOrEqual(PIXELS_RETEST_MS_ADAPTATION);
+    expect(back[2]![0] - back[1]![0]).toBeGreaterThanOrEqual(2 * PIXELS_RETEST_MS_ADAPTATION);
+    expect(t.pixelRatio()).toBe(0.5);
+    expect(a.bound()).toBe('pixels');
+    expect(Math.min(...ratios(t))).toBe(0.5);
+  });
+
+  it('a new start forgets the doubled interval: the next pixels verdict waits 120 s again', () => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.start(t);
+    sim(a, t, 200_000, gpu);                                               // the first re-test has run: the next waits 240 s
+    expect(returns(t)).toHaveLength(2);
+    a.start(t);
+    const from = t.at, n = t.set.length;
+    sim(a, t, from + 200_000, gpu);
+    const again = t.set.slice(n).filter(([, r]) => r === 1);
+    expect(again).toHaveLength(2);                                         // the comparison and a re-test 120 s on, not 240
+  });
+});
+
+// RENDER-SCALE-CLIMB, C (a browser adaptation, product track): Options > Video's "Dynamic resolution" switch. Off, the
+// governor holds the cap and trades neither down nor up; the frame cap and every other setting are as they were. On (the
+// default) is the trade as before. The readout's words come from the governor's snapshot and the canvas's size.
+describe('RENDER-SCALE-CLIMB (a browser adaptation): the Dynamic resolution switch and the Rendering at words', () => {
+  const sim = (a: AdaptiveRatio, t: ReturnType<typeof target>, untilMs: number, frameMs: (at: number, ratio: number) => number): void => {
+    while (t.at < untilMs) { const ms = frameMs(t.at, t.pixelRatio()); t.at += ms; a.frame(ms / 1000, t.at, t, false); }
+  };
+  const SCRIPTS: readonly [string, (at: number, r: number) => number][] = [
+    ['a panic (50 ms)', () => 50],
+    ['a slow page (25 ms)', () => 25],
+    ['30 fps (33.3 ms)', () => 1000 / 30],
+    ['a page the floor helps', (_at, r) => (r > 0.5 + 1e-9 ? 60 : 40)],
+    ['a dead band page (20 ms)', () => 20],
+    ['stalls of a second', (at) => (Math.floor(at / 5000) % 2 ? 1000 : 1000 / 60)],
+  ];
+
+  it('on by default; the snapshot says so', () => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.start(t);
+    expect(a.snapshot().dynamic).toBe(true);
+    a.setDynamic(false);
+    expect(a.snapshot().dynamic).toBe(false);
+  });
+
+  it.each(SCRIPTS)('Off: no change of the ratio under %s for two minutes', (_name, script) => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.setDynamic(false);
+    a.start(t);
+    sim(a, t, 120_000, script);
+    expect(t.set).toEqual([[0, 1]]);
+    expect(a.bound()).toBe('unknown');
+  });
+
+  it('Off after a trade: back to the cap at the next tick, named by its cause, then still; On again trades as before', () => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.start(t);
+    sim(a, t, 1000, () => 16);
+    sim(a, t, 1500, () => 50);                                             // a panic: two steps down
+    expect(t.pixelRatio()).toBeCloseTo(0.9, 9);
+    a.setDynamic(false);
+    const n = t.set.length;
+    sim(a, t, t.at + 300, () => 50);
+    expect(t.set.length).toBe(n + 1);
+    expect(t.pixelRatio()).toBe(1);
+    expect(a.snapshot().lastStep).toMatchObject({ direction: 'up', cause: 'cap', to: 1 });
+    sim(a, t, t.at + 60_000, () => 50);
+    expect(t.set.length).toBe(n + 1);                                      // held at the cap
+    a.setDynamic(true);
+    sim(a, t, t.at + 3000, () => 50);
+    expect(t.pixelRatio()).toBeLessThan(1);                                // the panic again
+  });
+
+  it('Off still follows a moved cap: the cap is held, not the old ratio', () => {
+    const a = new AdaptiveRatio(1), t = target();
+    a.setDynamic(false);
+    a.start(t);
+    a.setCap(0.8);
+    sim(a, t, 1000, () => 50);
+    expect(t.pixelRatio()).toBe(0.8);
+    sim(a, t, 60_000, () => 50);
+    expect(t.pixelRatio()).toBe(0.8);
+  });
+
+  const snap = (o: Partial<RatioSnapshot>): RatioSnapshot => ({ ratio: 1, cap: 1, floor: 0.5, lastStep: null, side: 'unknown', startedAt: 0, now: 0, shownAt: null, holdUntil: null, dynamic: true, ...o });
+  it('the words: at the cap, lowered automatically, fixed when Off, and outside a match', () => {
+    expect(renderingAtWords({ scale: snap({ ratio: 1.5, cap: 1.5 }), width: 1920, height: 1080 })).toBe('Rendering at 100% (1920 x 1080)');
+    expect(renderingAtWords({ scale: snap({ ratio: 0.75, cap: 1 }), width: 1440, height: 810 })).toBe('Rendering at 75% (1440 x 810), lowered automatically to keep the frame rate');
+    expect(renderingAtWords({ scale: snap({ dynamic: false }), width: 1920, height: 1080 })).toBe('Rendering at 100% (1920 x 1080), fixed');
+    expect(renderingAtWords(null)).toBe('The scale applies in a match');
+    expect(RENDER_SCALE_READOUT_NO_MATCH).toBe('The scale applies in a match');
+    expect(renderingAtWords({ scale: snap({ ratio: null }), width: 640, height: 400 })).toBe(RENDER_SCALE_READOUT_NO_MATCH);   // before the start
+    expect(renderingAtWords({ scale: snap({ ratio: 0.5 }), width: null, height: null })).toBe('Rendering at 50%, lowered automatically to keep the frame rate');
+  });
+
+  it('the match hands the switch to the governor at the mount and at each change of the video settings', () => {
+    const mm = readFileSync(resolve(import.meta.dirname, '../src/matchMount.ts'), 'utf8');
+    expect(mm.match(/adaptiveRatio\.setDynamic\(videoV2\.dynamicResolution\(\)\);/g)).toHaveLength(2);
   });
 });

@@ -5,7 +5,7 @@ import {
   PAGE_READY_TIMEOUT_MS, PAGE_TICK_EXPRESSION, PAGE_WINDOW_TITLE, PCSX2_WINDOW, PINE_CONNECT_TIMEOUT_MS, RUN_COMMAND, RunArgsError, SAVE_STATE_TIMEOUT_MS, chromiumLaunchOptions, slotStateFile, ffmpegArgs, findOnPath, formatBootPlan, formatPlan, installStop, liveBoot, liveRun, pageUrl,
   hostDeps, parseBootSteps, parseRunArgs, pcsx2Argv, planBoot, planRun, startCapture, stopFfmpeg, type ChildLike, type LiveDeps,
   type PageLike, type PineLike, type PlanContext,
-  KeyTranslator, STATUS_PREFIX, TAP_HOLD_MS, formatMarkPlan, liveMark, parseControlLine, planMark, statusLine, stdioMark, stdioSession,
+  KeyTranslator, PAD_IDS_EXPRESSION, STATUS_PREFIX, TAP_HOLD_MS, pageBrightnessFactor, stickModeNotice, formatMarkPlan, liveMark, parseControlLine, planMark, statusLine, stdioMark, stdioSession,
   type MarkHandle, type MarkStatus, type SessionControls, type SessionHandle, type SessionStatus,
 } from '../eph/run';
 import { RunAborted, RunStopped, sleep as abortableSleep } from '../eph/abort';
@@ -64,7 +64,7 @@ describe('parseRunArgs', () => {
     expect(parseRunArgs(['--script', 'C:/runs/s.txt', '--map', 'M01', '--state', '8', '--dry-run'])).toEqual({
       script: 'C:/runs/s.txt', map: 'M01', state: 8, dryRun: true, bootToMission: false, live: false, chordModifier: 'l2', chordSolo: false, base: 'http://localhost:5303',
       leadFrames: 3, holdFrames: 6, tailMs: 3000, question: 'run', renderer: null, pageBuild: null, build: 'r0001', spot: null, padLayout: 'standard',
-      extra: false, nearRadius: 30, pad: 'stub',
+      extra: false, nearRadius: 30, pad: 'stub', sticks: 'xinput', brightness: 1,
     });
     expect(parseRunArgs(['--boot-to-mission', '--state', '8', '--dry-run'])).toMatchObject({ bootToMission: true, state: 8, script: null });
   });
@@ -387,6 +387,8 @@ interface FakeOpts {
   readonly pageStance?: 'stand' | 'crouch' | 'prone';
   /** PK-2: the physical pad the live source reads (`__ephRealPads()[0]`), or null (the default: none connected). */
   readonly pad?: () => { buttons: { pressed: boolean; value: number }[]; axes: number[] } | null;
+  /** ephlive F1: the real pads' ids the page reports (PAD_IDS_EXPRESSION); none by default. */
+  readonly padIds?: readonly string[];
 }
 
 interface Gate { readonly promise: Promise<void>; readonly release: () => void }
@@ -397,7 +399,7 @@ function fakeHost(o: FakeOpts = {}) {
   const h = {
     log: [] as string[], errors: [] as string[], files: new Map<string, string>(), handlers: new Map<string, () => void>(),
     kills: [] as string[], exits: [] as number[], pads: [] as string[], writeTicks: [] as number[], schedules: [] as unknown[][][], keys: [] as string[], batches: [] as string[], steps: [] as string[], waited: [] as string[],
-    sstates: [...(o.sstates ?? [])], removed: [] as string[], evals: [] as string[], ffmpegArgs: [] as string[][], ffmpegs: [] as FakeChild[],
+    sstates: [...(o.sstates ?? [])], removed: [] as string[], evals: [] as string[], brightness: [] as string[], ffmpegArgs: [] as string[][], ffmpegs: [] as FakeChild[],
     saved: [] as number[], order: [] as string[], launched: 0, browserClosed: 0, pineClosed: 0, windowsClosed: 0,
     pcsx2: new FakeChild(false), ffmpeg: new FakeChild(true),
     gates: new Map<number, Gate>((o.gated ?? []).map((ms) => [ms, gate()])), browserGate: gate(),
@@ -444,6 +446,8 @@ function fakeHost(o: FakeOpts = {}) {
     async evaluate(expr: string): Promise<unknown> {
       await tick();
       if (expr.includes('ephPause')) { h.evals.push(expr); return undefined; }
+      if (expr === PAD_IDS_EXPRESSION) return [...(o.padIds ?? [])];
+      if (expr.includes('eph-brightness')) { h.brightness.push(expr); return true; }
       if (expr.includes('__ephRealPads')) return o.pad ? o.pad() : null;
       if (expr.includes('loading()')) return { viewer: true, walking: true, loadingBlocked: Boolean(o.pageHeld), armoryOpen: false };
       // LATER 1165 (d): the whole script handed in once; the log lands each write at its due tick (+ `landLate`).
@@ -1508,5 +1512,92 @@ describe('--control stdio and --mark-state (PK-2: the GUI runs the harness as a 
     link.feed('{"cmd":"end"}');
     expect(calls).toEqual(['mark', 'end']);
     expect(logged).toEqual([expect.stringMatching(/pause.*--mark-state/)]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The ephlive review's fold (F1, F3, F5): the sticks mode and the brightness, live only, said and recorded. Product track.
+
+const rxPushed = () => ({ buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: i === 0, value: i === 0 ? 1 : 0 })), axes: [0, 0, -0.9, 0] });
+const XINPUT_ID = 'Xbox 360 Controller (XInput STANDARD GAMEPAD)';
+
+async function liveSession(o: FakeOpts, ...more: string[]) {
+  const { h, deps } = fakeHost(o);
+  const { c, controls } = fakeControls();
+  const run = liveRun(planRun(liveArgs(...more), ctx()), deps, controls);
+  await until(() => c.statuses.some((st) => st.phase === 'live'));
+  return { h, c, run, end: async () => { c.handle!.end(); await run; return recordOf(h); } };
+}
+
+describe('ephlive F5: the live-only [Pad1] stick binds (hostPlan)', () => {
+  it('binds the sticks to XInput pad 0 on a live session with --sticks xinput only; a script run and digital keep the keys', () => {
+    expect(planRun(liveArgs(), ctx()).iniAfter).toContain('RLeft = XInput-0/-RightX');
+    expect(planRun(liveArgs('--sticks', 'digital'), ctx()).iniAfter).not.toContain('XInput-0');
+    expect(planRun(runArgs(), ctx()).iniAfter).not.toContain('XInput-0');
+    expect(planRun(runArgs('--sticks', 'xinput'), ctx()).iniAfter).not.toContain('XInput-0');
+  });
+});
+
+describe('ephlive F5: the stick keys a live session sends', () => {
+  it('xinput: no stick key reaches PCSX2 (it reads the pad itself); the button key does', async () => {
+    const s = await liveSession({ pad: rxPushed, padIds: [XINPUT_ID] });
+    await until(() => s.h.keys.includes(`down ${PCSX2_VK.cross}`));
+    for (let i = 0; i < 20; i++) await tick();
+    expect(s.h.keys).not.toContain(`down ${PCSX2_VK.rleft}`);
+    await s.end();
+  });
+
+  it('digital: the stick half is a key down on PCSX2 as before', async () => {
+    const s = await liveSession({ pad: rxPushed }, '--sticks', 'digital');
+    await until(() => s.h.keys.includes(`down ${PCSX2_VK.rleft}`));
+    await s.end();
+  });
+});
+
+describe('ephlive F5 and F3: the brightness laid in liveRun, and record.json names it and the sticks', () => {
+  it('lays the slider-top factor on the page by default and records it with the sticks mode', async () => {
+    const s = await liveSession({ padIds: [XINPUT_ID] });
+    expect(s.h.brightness).toHaveLength(1);
+    expect(s.h.brightness[0]).toContain(`brightness(${pageBrightnessFactor(1)})`);
+    expect(s.h.log).toContain(`page brightness x${pageBrightnessFactor(1)} (slider 1)`);
+    const rec = await s.end();
+    expect(rec.sticks).toBe('xinput');
+    expect(rec.brightness).toEqual({ slider: 1, factor: pageBrightnessFactor(1), laid: true });
+  });
+
+  it('--brightness off lays nothing and records null; --sticks digital is recorded', async () => {
+    const s = await liveSession({}, '--brightness', 'off', '--sticks', 'digital');
+    expect(s.h.brightness).toEqual([]);
+    const rec = await s.end();
+    expect(rec.sticks).toBe('digital');
+    expect(rec.brightness).toBeNull();
+  });
+
+  it('a script run records its sticks as the keys it plays (digital) and the brightness it laid', async () => {
+    const { h, deps } = fakeHost();
+    await liveRun(planRun(runArgs('--tail-ms', '100'), ctx()), deps);
+    const rec = recordOf(h);
+    expect(rec.sticks).toBe('digital');
+    expect(rec.brightness).toEqual({ slider: 1, factor: pageBrightnessFactor(1), laid: true });
+  });
+});
+
+describe('ephlive F1: a live --sticks xinput session says what it assumes, loudly when no XInput pad is seen', () => {
+  it('stickModeNotice: a warning with no XInput pad, the assumption named with one, nothing for digital', () => {
+    expect(stickModeNotice('xinput', [])).toMatch(/^EPH run: WARNING: --sticks xinput but the page sees no XInput pad/);
+    expect(stickModeNotice('xinput', ['DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)'])).toMatch(/WARNING.*--sticks digital/);
+    expect(stickModeNotice('xinput', null)).toMatch(/WARNING/);
+    expect(stickModeNotice('xinput', [XINPUT_ID])).toMatch(/^EPH run: --sticks xinput: PCSX2 reads the sticks of XInput user 0/);
+    expect(stickModeNotice('xinput', [XINPUT_ID])).not.toMatch(/WARNING/);
+    expect(stickModeNotice('digital', [])).toBeNull();
+  });
+
+  it('liveRun logs the warning at the session start, before the pad goes live', async () => {
+    const s = await liveSession({});
+    expect(s.h.log.some((l) => l.startsWith('EPH run: WARNING: --sticks xinput'))).toBe(true);
+    await s.end();
+    const d = await liveSession({}, '--sticks', 'digital');
+    expect(d.h.log.some((l) => l.includes('--sticks xinput'))).toBe(false);
+    await d.end();
   });
 });

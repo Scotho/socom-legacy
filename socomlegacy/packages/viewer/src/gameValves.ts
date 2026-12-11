@@ -10,17 +10,19 @@ import type { ServerEvent } from './net/protocol';
  * The names and their numbers (research 91, 192 s2, 175): teams 0 SEAL, 8 Terrorist, 16 a spectator; `aiteam_00` /
  * `aiteam_08` the living of each side (the elimination's `== 0`); `mp_timer` 1 while the round's clock runs, 0 once at
  * 00:00 (the master zeroes it, research 91 s18.1 -- "created at 1"); `mp_round_count` the rounds played (the round in play
- * is it + 1), `mp_max_rounds` the match's; `mp_score00` / `mp_score08` each side's round wins; `mp_winner` 0, 8 or 99 (a
- * draw); `mp_game_over` 1 once the match is over; `mp_game_type` the map's type (1 BREACH .. 5 SUPPRESSION, as
+ * is it + 1), `mp_max_rounds` the match's; `mp_score00` / `mp_score08` each side's round wins; `mp_winner` 64 from a
+ * round's start (no winner yet, `ROUND_START_WINNER_READING`), then 0, 8 or 99 (a draw); `mp_game_over` 1 once the match is over; `mp_game_type` the map's type (1 BREACH .. 5 SUPPRESSION, as
  * `mp_game_type` mirrors it, research 192 s1); `mp_allow_respawn` 1 under respawn rules. EXTRACTION's: `rescuecount` /
  * `hostages_rescued` the hostages rescued, `mp_hostages_by_seals` / `mp_hostages_by_turds` those each side killed,
  * `mp_penalty` the SEALs' kills (each one a minute off, research 192 G11). ESCORT's: `VIP1_valve_alive` ..
  * `VIP3_valve_alive` 1 while that VIP lives, `killcount` the VIPs dead.
  *
  * GAME_VALVES_FEED_READING: each value is the room's fact under the game's name, not the game's script's own write --
- * when the script would have written it (a frame later, after a WAIT) is not kept; `mp_winner` holds the last decided
- * round's until the next is decided [reading: the game's reset of it at a round's start is not traced]. Listed in
- * research 452 s3, with the evidence that would settle both.
+ * when the script would have written it (a frame later, after a WAIT) is not kept. `mp_winner` is reset to 64 at each
+ * round's start and in a joiner's welcome (`ROUND_START_WINNER_READING`, LATER 1772). Not kept: a joiner between a
+ * `roundOver` and the next `roundStart` reads 64 where the original's master valve still holds that round's result (99
+ * for a draw included) -- the welcome carries no last result (`MP_WINNER_BETWEEN_ROUNDS_JOIN`, research 452 s3). Listed
+ * in research 452 s3, with the evidence that would settle them.
  */
 export const GAME_VALVES_FEED_READING = 'the room events under the game valve names; their script timing not kept' as const;
 
@@ -28,6 +30,14 @@ export const GAME_VALVES_FEED_READING = 'the room events under the game valve na
 const TEAM_NO = { seal: 0, terrorist: 8 } as const;
 const SPECTATOR_NO = 16;
 const DRAW_NO = 99;
+/**
+ * [reading, pending review] LATER 1772 (MP-WINNER-ROUND-RESET): StartMultiplayerRound writes `mp_winner` = 64 at each
+ * round's start in both builds (r0001 `FUN_002a6c50` D:L149141-149145; r0004 0x2a8390 D4:L157421-157425): no winner yet,
+ * so a round's script never reads the last round's. The page writes it at `roundStart` and in a joiner's `welcome` (the
+ * decided winner there when the welcome names one); the original's client takes it from the game-state update's byte
+ * +0x1e (RemoteGameUpdateCallback), which the room's events stand in for.
+ */
+export const ROUND_START_WINNER_READING = 64;
 /** The ESCORT records' names (`VIP1`..`VIP3`): each its `<name>_valve_alive`. */
 const VIP_NAME = /^VIP\d$/i;
 /** A rescued hostage's AI state (`HostageStateWire.ai` 0x11). */
@@ -76,6 +86,9 @@ export function gameValves(set: (name: string, value: number) => void): (ev: Ser
         write('mp_allow_respawn', ev.rules === 'respawn' ? 1 : 0);
         if (ev.gameType !== undefined) write('mp_game_type', ev.gameType);
         write('mp_game_over', 0);
+        // LATER 1772: a joiner's round -- the decided winner in a decided round's hold, else no winner yet (an unset valve
+        // reads 0, the SEALs: `WorldState.valve`).
+        write('mp_winner', ev.decided ? TEAM_NO[ev.decided.winner] : ROUND_START_WINNER_READING);
         names.clear(); alive.clear(); rescued.clear(); killedBy.seal = 0; killedBy.terrorist = 0;
         for (const h of ev.hostages ?? []) {
           names.set(h.id, h.name);
@@ -88,6 +101,7 @@ export function gameValves(set: (name: string, value: number) => void): (ev: Ser
       case 'roundStart':
         // A new round: its clock running, its bodies standing again, its counts back to none.
         write('mp_timer', 1);
+        write('mp_winner', ROUND_START_WINNER_READING);   // LATER 1772: no winner yet
         write('mp_round_count', Math.max(0, ev.round - 1));
         write('mp_max_rounds', ev.rounds);
         wins(ev.wins);

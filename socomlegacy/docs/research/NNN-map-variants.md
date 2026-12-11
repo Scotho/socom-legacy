@@ -155,7 +155,7 @@ sizes match on SOCOM (USA)'s MP5 (144 and 112 bytes) and the values read as plau
 lays the fields out at the same offsets, and its fog colour floats are not exact n/255 (e.g. 0.5883), as SOCOM II's are.
 Until a capture or a read of SOCOM (USA)'s loader settles the layout, treat the field mapping as inferred.
 
-## 8. Rat's Nest (Day) (DAY-RN1; simulation track; not accepted)
+## 8. Rat's Nest (Day) (DAY-RN1; simulation track; accepted since OT.R158)
 
 - Date: 2026-11-24. Branch `agent/day-rn1` (base `agent/day-mode` c10c29bbc7), on the owner's word (~17:52Z: "prepare
   the day version the same way we did abandoned"). The same pipeline as Abandoned (Day): the builder per stem
@@ -175,7 +175,7 @@ Until a capture or a read of SOCOM (USA)'s loader settles the layout, treat the 
 | key: 52,203 vertices, fnv64 `106ade07deacd2cc` | `key` | `key.json`: `worldKey` of SOCOM II's MP8 load | reading, pending review |
 | night flag off; lens none | `night` | `settings.json` `nightMission` (false) | S1 |
 | light rig: key (0.94, 0.94, 0.94), second off, third (0.02, 0.02, 0.08), ambient (0.31, 0.31, 0.31) | `lightRig` | `settings.json` `globalLighting` | S1 |
-| fog (17, 18, 23), near 500, far 599, on; directional on, altitude off, top 800, bottom 500 | `camera` | `settings.json` fog fields | S1 |
+| fog (17, 18, 23), near 500, far 720 (S1 599; the owner's choice, RN-DAY-FOG below), on; directional on, altitude off, top 800, bottom 500 | `camera` | `settings.json` fog fields | S1 |
 | world vertex colours: exact 36,800 (0.7085 of non-sky), nearest 10,816, graded 4,323 | `colours` (`pack.rgb8`) | section 4's rule (`tools/variants/README.md`, MP8) | exact: S1; nearest, graded: section 5's grade, fitted on MP8's own exact pairs |
 | sky: SOCOM II's 264 `gen_cloudy_blue_sky.tif` vertices take 1.0 | `colours` | S1's `sky` prop is not one colour (0.40 / 0.54 / 0.70 / 1.0); the builder's `'mode'` rule takes the colour on most of its vertices (110 of 163) | S1 (the colours); the rule is an adaptation |
 | prop colours: 1,005 `lightbulb` vertices, 319 matched, 686 graded | `propColours` | section 4a's rule | as section 3 |
@@ -183,6 +183,14 @@ Until a capture or a read of SOCOM (USA)'s loader settles the layout, treat the 
 | ~~no sky texture swap~~ (replaced by the sky swap, 8.1): **the day sky was SOCOM II's own night dome, minus its stars** (B3 review F2) | -- | the dome's visible vertices are already 0.977 in SOCOM II, so the pack's 1.0 moves them by 3 in 128, and its 36 black rim vertices carry vertex alpha 0 (invisible); what shows is SOCOM II's `gen_cloudy_blue_sky.tif` (mean RGBA 125, 125, 154, 16) as at night. SOCOM II's dome texture `gen_cloudy_blue_sky.tif` (256 x 256, alpha below 128 on every texel) has no namesake in S1's MP8, whose dome is its `sky` prop over `gen_sky_top.tif`, `gen_sky_base.tif`, `gen_cloud_n_sun_256x256.tif` (carried by the builder, unread by the profile) | -- |
 | `star.tif` world parts dropped | `hideTextures: ['star.tif']` | SOCOM II's MP8 draws 172 vertices of `star.tif` world parts, unfogged (the study's SOCOM II render set; S1's MP8 has no `star.tif`): night stars, dropped by day as MP5's moon prop is | SOCOM II reading (re-read by B3's reviewer) |
 | no prop hidden | `hideProps: []` | SOCOM II's MP8 props are its 24 `lightbulb` entries (no sun or moon prop) | SOCOM II reading (re-read by B3's reviewer) |
+
+**Fog far 720 (RN-DAY-FOG; a browser adaptation, no original: SOCOM II has no Rat's Nest Day; product track).** 2026-11-28:
+the controller's relay of the owner's choice (seat-controller-q's message, 2026-11-28T22:26:31Z, refining OT.R158), verbatim: "RAT'S NEST DAY FOG = option B:
+in socomlegacy/packages/viewer/src/variants/data/MP8-day/settings.json set fogFar.value = 720 (fogNear 500, fogColor 17,18,23
+unchanged), so the fog ends at SOCOM II's draw distance and the 599-720 near-black band goes." So the row "fog ... far
+599" above reads far 720 now (`settings.json` `fogFar`, source recorded there as the owner's choice); near 500 and the
+colour stay S1's. Evidence: PC 4's stills of variant B (`D:/s2u-records/RN-DAY-STILLS/`), a rendered browser run on PC 4,
+not scored. The builder's own output still carries S1's 599 (its test pins that); the committed file is the adaptation.
 
 **A risk for the owner's stills, read off the inputs:** S1's MP8 is lit, but its own sky textures are dark
 (`gen_sky_base.tif` mean RGB 40, 40, 56; `gen_sky_top.tif` 80, 96, 120), its fog is near-black and closes by 599, just

@@ -66,7 +66,9 @@ describe('RV2-04: the replay viewer on the console\'s sheets', () => {
     expect(css).not.toMatch(/var\(--s2u-gold[\w-]*\)/);
   });
 
-  it('the rules are the console\'s: every selector under :root[data-console] [data-cx-viewer]', () => {
+  // LUI-7: the sheet's one other block, the Replays list screen's own rules (its card's room, its rounds strip), every
+  // selector under that screen (`.cx-screen[data-key="replays"]`); nothing else outside the viewer's layer.
+  it('the rules are the console\'s: every selector under :root[data-console] [data-cx-viewer], or the Replays screen (LUI-7)', () => {
     const css = bare(sheet('replay.css'));
     const selectors = [...css.matchAll(/(?:^|\})\s*([^{}@]+?)\s*\{/g)].map((m) => m[1]!.trim()).filter((s) => s && !/^(?:from|to|\d+%)$/.test(s));
     expect(selectors.length).toBeGreaterThan(10);
@@ -82,7 +84,7 @@ describe('RV2-04: the replay viewer on the console\'s sheets', () => {
       }
       return [...out, list.slice(from)];
     };
-    for (const group of selectors) for (const s of members(group)) expect(s.trim(), s).toMatch(/^:root\[data-console\](?:\[[^\]]+\])* \[data-cx-viewer\]/);
+    for (const group of selectors) for (const s of members(group)) expect(s.trim(), s).toMatch(/^:root\[data-console\](?:\[[^\]]+\])* (?:\[data-cx-viewer\]|\.cx-screen\[data-key="replays"\] )/);
   });
 
   // RVK polish (v0.4.21; the rendered keys list over the world, pv13_keys_list.png: the camera strip, the score pill and the

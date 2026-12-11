@@ -259,6 +259,8 @@ export const FORGE_EDIT_OPERATIONS: readonly ForgeEditOperation[] = [
   { id: 'flare.place', domain: 'layout', label: fixed('Place flare') },   // a browser adaptation: `Layout.flares`
   { id: 'respawn.place', domain: 'layout', label: (args) => (args['team'] === 'A' || args['team'] === 'B' ? `Place respawn point ${args['team']}` : 'Place respawn point') },   // a browser adaptation: `Layout.respawns`
   { id: 'point.place', domain: 'layout', label: fixed('Place tactical point') },
+  // The scatter brush's stroke (the Forge's owner (OT.R112), 2026-12-01; `../scatterBrush`): a person's brush, no agent's edit.
+  { id: 'scatter.paint', domain: 'layout', label: fixed('Scatter'), personOnly: true },
   { id: 'object.place', domain: 'layout', label: fixed('Place object'), personOnly: true },   // a browser adaptation: `Layout.objects`   // a browser adaptation: `Layout.tacPoints`
   { id: 'view.place', domain: 'layout', label: fixed('Place spectator view') },   // a browser adaptation: `Layout.scenicViews`
   { id: 'placement.set', domain: 'layout', label: (args) => `Set ${String(args['field'] ?? 'a field')}` },   // the Inspector's Data   // a browser adaptation: `Layout.extractionZones`   // a browser adaptation: `Layout.hostages`

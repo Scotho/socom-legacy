@@ -107,6 +107,7 @@ short hex excerpts quoted. No game run.
   other turret libraries (`TLMG`, `TLRM`, `T30M`, `TRMG`, `TLLM`: over the 22 maps all 343 of their nodes fit
   `'scale'`, none `'bias'`). The map's decoder takes the form by archive (`@s2u/mesh` `archivePositionForm`), so the
   turrets MAP-10b draws (research 215 s3) decode `'scale'`; read `'bias'` they drew ~150 times their size (2026-10-06).
+  2026-11-29: the list now also holds `T72Y` (the T-72 library, `RUN/COMMON/T72Y_MDL.ZED`) and `TCAM` (M63's `security_camera`), measured by a 34-map fit (each library's visual nodes decoded both ways against their own `nparams` bbox; `T72Y` 35 of 35 chunks (31 visual nodes) `'scale'` only, `TCAM` 3 of 3; every other drawn library fits its existing form; the list had been measured on the 22 MP maps only), found by LIBRARY-MODEL-JOIN's M72 render (the second tank drew a ~5466 u sheet in `'bias'`); reading, pending review.
 - **The same models, repacked, on five maps.** The library is rebuilt per map (the four `WEAP_*` members' bytes
   differ on every map); decoded, all 22 hold 59 weapons in 212 chunks, 19,961 triangles, with no diagnostic, and 17
   agree with MP2 vertex for vertex. MP6 and MP61 differ from it in 24 and 26 weapons (the M4A1 SD among them: 1,067

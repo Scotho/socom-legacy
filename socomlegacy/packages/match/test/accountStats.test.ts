@@ -134,8 +134,13 @@ describe('SVC-12a: the counters (D:L76614-76618, D:L76634-76636)', () => {
     ['bombsPlanted', { bombsPlanted: 2 }, 0, 2, '+0x2e += +0x38 (D:L76617)'],
     ['bombsDefused', { bombsDefused: 1 }, 5, 6, '+0x30 += +0x36 (D:L76618)'],
     ['headShots', { headShots: 4 }, 6, 10, '+0x32 += +0x00 (D:L76634)'],
-    ['bonusObjectives', { bonusObjectives: 3 }, 500, 3, 'replaced, not added (D:L76635-76636)'],
-    ['bonusObjectives', { bonusObjectives: 0x401 }, 0, 1, 'its low 10 bits (ELF 0x2251dc `andi 0x3ff`)'],
+    // LATER 1776 (atlas L136; reading, pending review): r0004's fold r0004:0x002d19c0 ADDS block +0x34 to the saved
+    // 10-bit field, masked to 10 bits (D4:L181710-181712; the r0004 ELF 0x2d1b24-0x2d1b44: the old field's bits 6-15,
+    // `lhu` +0x34, `addu`, `andi 0x3ff`, `sll 6`); r0001's 0x00225070 replaced it (D:L76635), not taken in r0004. Was:
+    // 500 -> 3, replaced.
+    ['bonusObjectives', { bonusObjectives: 2 }, 3, 5, 'summed: (old + block +0x34) & 0x3ff (r0004 D4:L181710-181712)'],
+    ['bonusObjectives', { bonusObjectives: 10 }, 1020, 6, 'the 10-bit sum wraps: (1020 + 10) & 0x3ff (ELF r0004 0x2d1b38 `andi 0x3ff`)'],
+    ['bonusObjectives', { bonusObjectives: 0x401 }, 0, 1, 'its low 10 bits (ELF r0004 0x2d1b38, r0001 0x2251dc `andi 0x3ff`)'],
   ];
   it.each(rows)('%s: %j over %i -> %i (%s)', (field, block, old, want) => {
     expect(applyMatch(record({ [field]: old } as Partial<AccountStatsRecord>), outcome({}, block))[field]).toBe(want);

@@ -55,7 +55,7 @@ describe("OPS-A3: the classic sign-in's text for a banned account (-972)", () =>
   it("-972 with an end: the timed sentence, local and UTC by the client's zone (pinned), and never the reason", async () => {
     const t = await answered(fake({ status: PLAYER_BANNED_STATUS, ban: { until: T, reason: 'invented <b>&' } }), { zoneOffset: () => -300 });
     expect(t.events).toEqual([[E.MP_MEDIUS_ERROR,
-      'This account is banned until 14 Nov 2026 21:30 (15 Nov 2026 02:30 UTC). To ask about it, contact the staff on the SOCOM II Legacy Discord.']]);
+      'This account is banned until 14 Nov 2026 21:30 (15 Nov 2026 02:30 UTC). Any questions or concerns? Open a ticket on the SOCOM II Legacy Discord.']]);
   });
 
   it("every other status is as today: -998 state 10; -997, -978 their events; the rest \"Login Failure\"", async () => {

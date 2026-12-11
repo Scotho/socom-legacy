@@ -48,10 +48,11 @@ function boxOf(r: DialogRecord): Box | null {
 const DISC_PROMPT_INK = { video: { left: null, right: 480 }, audio: { left: null, right: 475 }, controller: { left: 283, right: 465 } } as const;
 
 describe.skipIf(!HAVE)(`WM-6A: the design (the approved look 6A)${ABSENT}`, () => {
-  it('the tabs: OPTIONS and VIDEO open Display, AUDIO Audio, CONTROLLER PRESETS Controller (the launcher\'s tab ids)', () => {
-    expect(SETTINGS_ADVANCED_TABS).toEqual({ options: 'display', video: 'display', audio: 'audio', controller: 'controller' });
+  it('the tabs: OPTIONS and VIDEO open Video, AUDIO Audio, CONTROLLER PRESETS Controller (the launcher\'s tab ids)', () => {
+    // LUI-5 (OT.R131: the tab argument only): the Settings rail tabs -- the Display video rows are Video now.
+    expect(SETTINGS_ADVANCED_TABS).toEqual({ options: 'video', video: 'video', audio: 'audio', controller: 'controller' });
     const options = readFileSync(resolve(import.meta.dirname, '../src/console/adapters/options.ts'), 'utf8');
-    for (const tab of new Set(Object.values(SETTINGS_ADVANCED_TABS))) expect(options).toContain(`{ id: '${tab}', label:`);
+    for (const tab of new Set<string>(Object.values(SETTINGS_ADVANCED_TABS))) expect(options).toContain(`{ id: '${tab}', label:`);
   });
 
   it('a reading of the disc\'s data: SQUARE is bound on none of the three prompt screens (screen or control)', () => {
@@ -64,7 +65,7 @@ describe.skipIf(!HAVE)(`WM-6A: the design (the approved look 6A)${ABSENT}`, () =
     }
   });
 
-  it('OPTIONS: RETURN cloned as a green ADVANCED row in the free slot above RETURN, CROSS -> the animation at Display', () => {
+  it('OPTIONS: RETURN cloned as a green ADVANCED row in the free slot above RETURN, CROSS -> the animation at Video', () => {
     const d = lookup(SETTINGS_ADVANCED_DIALOGS.options)!;
     const to = settingsAdvancedDesign(SETTINGS_ADVANCED_DIALOGS.options, d);
     const ret = d.controls.find((c) => c.name === 'SaveAndLeaveBtn')!;
@@ -76,7 +77,7 @@ describe.skipIf(!HAVE)(`WM-6A: the design (the approved look 6A)${ABSENT}`, () =
     expect({ x: row.x, y: row.y, size: w.button.size }).toEqual({ x: ret.x, y: ret.y - rw.button.size[1], size: rw.button.size });
     expect(row.y).toBe(250);                                       // HDDOnOff at 220, RETURN at 280: the 30 px slot between
     expect(w.button.caption).toBe(SETTINGS_ADVANCED_TEXT);
-    expect(w.button.bindings).toEqual([{ ...rw.button.bindings.find((b) => b.name === 'CROSS')!, animation: SETTINGS_ADVANCED_ANIMATION, argument: 'display' }]);
+    expect(w.button.bindings).toEqual([{ ...rw.button.bindings.find((b) => b.name === 'CROSS')!, animation: SETTINGS_ADVANCED_ANIMATION, argument: 'video' }]);   // LUI-5: was display
     for (const s of [w.button.normal, w.button.active, w.button.pressed]) expect(s.textColor).toEqual([...SETTINGS_ADVANCED_GREEN]);
     expect(to.bindings).toBe(d.bindings);
   });
@@ -193,13 +194,13 @@ describe.skipIf(!HAVE)(`WM-6A: the front end -- the launcher at the tab, the men
     return { s, doc, opened, close: () => { open = false; }, frames, press, shell, focused };
   }
 
-  it('OPTIONS: CROSS on the ADVANCED row opens the launcher at Display; the screen and its focus stay as they stood', () => {
+  it('OPTIONS: CROSS on the ADVANCED row opens the launcher at Video; the screen and its focus stay as they stood', () => {
     const r = rig(SETTINGS_ADVANCED_DIALOGS.options, true);
     expect(r.shell().currentName).toBe(SETTINGS_ADVANCED_DIALOGS.options);
     for (let i = 0; i < 12 && r.focused() !== SETTINGS_ADVANCED_ROW; i++) r.press('DOWN', 8);
     expect(r.focused()).toBe(SETTINGS_ADVANCED_ROW);
     r.press('CROSS');
-    expect(r.opened).toEqual([{ settings: 'display' }]);
+    expect(r.opened).toEqual([{ settings: 'video' }]);   // LUI-5: was display
     expect(r.shell().currentName).toBe(SETTINGS_ADVANCED_DIALOGS.options);
     expect(r.focused()).toBe(SETTINGS_ADVANCED_ROW);
     r.close(); r.frames(30);                                         // the overlay closed: the same screen, as it stood

@@ -148,10 +148,15 @@ test('the play mode: the SEAL at A in the game\'s clips, over its shoulder, jump
   expect(await page.evaluate(() => window.__viewer.zoomOut())).toBe(1);
   expect(await page.evaluate(() => window.__viewer.zoomOut())).toBe(0);
   await expect.poll(async () => (await stats(page)).view.kind).toBe('third');
-
-  // Fly mode again: the body hidden, the fly camera drawing, left where the eye was.
-  const eye = await page.evaluate(() => window.__viewer.pose());
-  expect(await page.evaluate(() => window.__viewer.setMode('fly'))).toBe(true);
+  // Fly mode again: the body hidden, the fly camera drawing, left where the eye was. The eye never rests in third person
+  // (an idle sway), so it is read in the frame of the switch, in one evaluate (LATER 2006, issue #1020).
+  const { eye, ok } = await page.evaluate(() => {
+    const v = window.__viewer;
+    const eye = v.pose();
+    const ok = v.setMode('fly');
+    return { eye, ok };
+  });
+  expect(ok).toBe(true);
   await settle(page);
   const flying = await stats(page);
   expect(flying.view.kind).toBe('fly');

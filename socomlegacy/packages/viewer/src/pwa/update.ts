@@ -208,6 +208,15 @@ export interface UpdateClient {
   onPollTick(update: () => void): void;
 }
 
+/**
+ * LATER 2315 (a browser adaptation): ask the browser for a new worker and never reject or throw. In the field
+ * `update()` rejects ("invalid state", "newestWorker is null"), and a bare `void reg.update()` left that as an
+ * unhandled rejection at every poll.
+ */
+export async function checkForUpdate(reg: RegistrationHandle): Promise<void> {
+  try { await reg.update(); } catch { /* a failed check is not a new release */ }
+}
+
 /** A worker that has finished installing and is waiting to take over. */
 function readyWorker(reg: RegistrationHandle): WorkerHandle | null {
   return reg.waiting ?? (reg.installing?.state === 'installed' ? reg.installing : null);
@@ -277,7 +286,7 @@ export function createUpdateClient(o: UpdateClientOpts): UpdateClient {
         o.showNotice();
         // Fetch the new worker so Restart can activate it, and leave it waiting. Activating it now deletes
         // this build's cached chunks while the page is still running them.
-        if (!readyWorker(reg) && !reg.installing) void reg.update();
+        if (!readyWorker(reg) && !reg.installing) void checkForUpdate(reg);
         return;
       }
       if (requested) return;

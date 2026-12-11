@@ -4,6 +4,10 @@ import { noInput, type PadButton, type PadLike } from '../src/gamepad';
 import { mountTaunts } from '../src/matchTaunts';
 import type { ClientEvent } from '../src/net/protocol';
 import { createHeadsetPage, mountHeadset, VOICE_MIC_NOTICE_PLACEHOLDER, VOICE_TALK_KEY_PLACEHOLDER, type Headset, type HeadsetPage } from '../src/voice/headset';
+import { VOICE_HEAR_WITHOUT_HEADSET_OWNER } from '../src/voice/voiceHearHold';
+
+/** OT.R187: a refused microphone's line -- the can-hear line while the owner's switch is on, else the old no-headset line. */
+const REFUSED_LINE = VOICE_HEAR_WITHOUT_HEADSET_OWNER ? VOICE_MIC_NOTICE_PLACEHOLDER.noMicHear : VOICE_MIC_NOTICE_PLACEHOLDER.noHeadset;
 import { createModulator, modulationRatio, VOICE_MODULATION_PLACEHOLDER } from '../src/voice/modulation';
 import { VOICE_FRAME_SAMPLES_READING, type WebCodecs } from '../src/voice/voiceCodec';
 import { mountVoice } from '../src/voice/voiceClient';
@@ -110,7 +114,10 @@ const headsetOf = (e: Env, page: HeadsetPage, line: (t: string) => void = () => 
   mountHeadset({ line, win: e.win, doc: e.doc, pads: e.source, page });
 
 /** The voice client with a headset: `log` takes the headset's lines and the microphone's calls, in order. */
-function voiceRig(o: { page: HeadsetPage; log: string[]; mic?: 'stream' | 'null'; on?: boolean; headset?: (h: Headset) => Headset; captureFails?: boolean }) {
+function voiceRig(o: { page: HeadsetPage; log: string[]; mic?: 'stream' | 'null' | (() => 'stream' | 'null'); on?: boolean; headset?: (h: Headset) => Headset; captureFails?: boolean | (() => boolean) }) {
+  /** The release timer (`VOICE_MIC_HOLD_ADAPTATION`), run by hand: `release()` lets a held microphone go. */
+  const timers: (() => void)[] = [];
+  const release = (): void => { for (const run of timers.splice(0)) run(); };
   const sent: ClientEvent[] = [], frames: Uint8Array[] = [];
   const stream = { getTracks: () => [{ stop: () => undefined }] } as unknown as MediaStream;
   const nodes: { port: { onmessage: ((e: { data: unknown }) => void) | null } }[] = [];
@@ -121,22 +128,23 @@ function voiceRig(o: { page: HeadsetPage; log: string[]; mic?: 'stream' | 'null'
   const voice = mountVoice({
     net: () => ({ client }),                                            // one client: a new one is a new room (sync)
     tuners: () => ({ headset: 0.75 }),
-    microphone: async () => { o.log.push('mic'); return o.mic === 'null' ? null : stream; },
+    microphone: async () => { o.log.push('mic'); return (typeof o.mic === 'function' ? o.mic() : o.mic) === 'null' ? null : stream; },
     microphoneOn: () => o.on ?? true,
     permission: async () => null,
     webCodecs: WC,
     audioContext: (options) => {
       const c = new FakeContext(options);
-      if (o.captureFails) c.audioWorklet.addModule = async () => { throw new Error('AbortError: the worklet would not load'); };
+      if (typeof o.captureFails === 'function' ? o.captureFails() : o.captureFails) c.audioWorklet.addModule = async () => { throw new Error('AbortError: the worklet would not load'); };
       return c as never;
     },
     workletNode: () => { const n = { port: { onmessage: null }, connect: () => undefined, disconnect: () => undefined }; nodes.push(n); return n as never; },
     workletUrl: async () => '/voice-capture.js',
     clock: () => 0,
+    timer: { set: (run: () => void): unknown => { timers.push(run); return run; }, clear: (h: unknown): void => { const i = timers.indexOf(h as () => void); if (i >= 0) timers.splice(i, 1); } },
     headset,
   });
   const talks = (): ClientEvent[] => sent.filter((ev) => ev.type === 'voiceTalk');
-  return { voice, headset: base, sent, frames, nodes, talks, e };
+  return { voice, headset: base, sent, frames, nodes, talks, e, release };
 }
 
 /** The taunts part (it holds the talk input) on the headset's real sources. */
@@ -200,7 +208,7 @@ describe('the no-headset state (R170.11; H87 VOICE-LISTEN-ONLY, default no; cons
     const r = voiceRig({ page, log, mic: 'null' });
     r.voice.pad(true);
     await settle();
-    expect(log).toEqual([`line:${VOICE_MIC_NOTICE_PLACEHOLDER.ask}`, 'mic', `line:${VOICE_MIC_NOTICE_PLACEHOLDER.noHeadset}`]);
+    expect(log).toEqual([`line:${VOICE_MIC_NOTICE_PLACEHOLDER.ask}`, 'mic', `line:${REFUSED_LINE}`]);
     r.voice.pad(false); r.voice.pad(true); r.voice.pad(false); r.voice.pad(true);
     await settle();
     expect(log).toHaveLength(3);
@@ -213,9 +221,43 @@ describe('the no-headset state (R170.11; H87 VOICE-LISTEN-ONLY, default no; cons
     const r = voiceRig({ page, log, captureFails: true });
     r.voice.pad(true);
     await settle();
-    expect(log).toEqual([`line:${VOICE_MIC_NOTICE_PLACEHOLDER.ask}`, 'mic', `line:${VOICE_MIC_NOTICE_PLACEHOLDER.noHeadset}`]);
+    expect(log).toEqual([`line:${VOICE_MIC_NOTICE_PLACEHOLDER.ask}`, 'mic', `line:${REFUSED_LINE}`]);
     expect(r.talks()).toEqual([]);
     expect(r.voice.state().headset).toBe(false);
+  });
+
+  it('2d. VOICE-REFUSAL-LATCH (R448): a REOPEN after a grant that gets no microphone says the retry line at each such press, never the no-headset line', async () => {
+    const page = createHeadsetPage(), log: string[] = [];
+    let answer: 'stream' | 'null' = 'stream';
+    const r = voiceRig({ page, log, mic: () => answer });
+    r.voice.pad(true); await settle(); r.voice.pad(false); await settle();
+    r.release();                                                        // the hold ends: the microphone let go
+    expect(log).toEqual([`line:${VOICE_MIC_NOTICE_PLACEHOLDER.ask}`, 'mic']);
+    answer = 'null';
+    r.voice.pad(true); await settle(); r.voice.pad(false); await settle();
+    r.voice.pad(true); await settle(); r.voice.pad(false); await settle();
+    expect(log.slice(2)).toEqual(['mic', `line:${VOICE_MIC_NOTICE_PLACEHOLDER.micRetry}`, 'mic', `line:${VOICE_MIC_NOTICE_PLACEHOLDER.micRetry}`]);
+    expect(log, 'never the no-headset line on a reopen').not.toContain(`line:${VOICE_MIC_NOTICE_PLACEHOLDER.noHeadset}`);
+    expect(r.voice.state().headset).toBe(true);
+  });
+
+  it('2e. VOICE-REFUSAL-LATCH (R448): a REOPEN whose capture will not open says the retry line, never the no-headset line; a FIRST open still says no headset (2b, 2c)', async () => {
+    const page = createHeadsetPage(), log: string[] = [];
+    let fail = false;
+    const r = voiceRig({ page, log, captureFails: () => fail });
+    r.voice.pad(true); await settle(); r.voice.pad(false); await settle();
+    r.release();
+    fail = true;
+    r.voice.pad(true); await settle(); r.voice.pad(false); await settle();
+    expect(log).toEqual([`line:${VOICE_MIC_NOTICE_PLACEHOLDER.ask}`, 'mic', 'mic', `line:${VOICE_MIC_NOTICE_PLACEHOLDER.micRetry}`]);
+    expect(r.voice.state().headset).toBe(true);
+  });
+
+  it('2f. the two lines are told apart: the retry line says the microphone did not open and that talk tries again, and is not the no-headset line', () => {
+    expect(VOICE_MIC_NOTICE_PLACEHOLDER.micRetry).not.toBe(VOICE_MIC_NOTICE_PLACEHOLDER.noHeadset);
+    expect(VOICE_MIC_NOTICE_PLACEHOLDER.micRetry).toMatch(/MICROPHONE DID NOT OPEN/);
+    expect(VOICE_MIC_NOTICE_PLACEHOLDER.micRetry).toMatch(/TRY AGAIN/);
+    expect(VOICE_MIC_NOTICE_PLACEHOLDER.micRetry).not.toMatch(/NO VOICE THIS GAME/);
   });
 });
 
@@ -481,5 +523,23 @@ describe('the DEV-only talk keys (constraint 8; OT.R29; H87 VOICE-KEY: V in the 
     expect(added).toContain('blur');                                     // the focus release is not a key: it stays
     expect([...h.keys('round')]).toEqual([]);
     spy.mockRestore();
+  });
+});
+
+describe('OT.R187: the refused page is told it hears but cannot talk (the owner: "Yes, let them hear")', () => {
+  it('the can-hear line: says it cannot talk, never "NO VOICE THIS GAME"; told apart from the no-headset and retry lines', () => {
+    expect(VOICE_MIC_NOTICE_PLACEHOLDER.noMicHear).toMatch(/CANNOT TALK/);
+    expect(VOICE_MIC_NOTICE_PLACEHOLDER.noMicHear).not.toMatch(/NO VOICE THIS GAME/);
+    expect(VOICE_MIC_NOTICE_PLACEHOLDER.noMicHear).not.toBe(VOICE_MIC_NOTICE_PLACEHOLDER.noHeadset);
+    expect(VOICE_MIC_NOTICE_PLACEHOLDER.noMicHear).not.toBe(VOICE_MIC_NOTICE_PLACEHOLDER.micRetry);
+  });
+
+  it('noMicHear says it once a page; the switch off (My voice) keeps the no-headset line', async () => {
+    const page = createHeadsetPage(), log: string[] = [];
+    const r = voiceRig({ page, log, on: false });
+    r.headset.noMicHear?.(); r.headset.noMicHear?.();
+    expect(log.filter((l) => l === `line:${VOICE_MIC_NOTICE_PLACEHOLDER.noMicHear}`)).toHaveLength(1);
+    r.voice.pad(true); await settle();
+    expect(log).toContain(`line:${VOICE_MIC_NOTICE_PLACEHOLDER.noHeadset}`);
   });
 });

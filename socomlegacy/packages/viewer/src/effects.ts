@@ -18,6 +18,7 @@ import type { SurfaceShade } from './surfaceShade';
 import { markClipGeometry, squareInto, type MarkClipper, type MarkFrame } from './markClip';
 import { fixSoundName } from '@s2u/sound';
 import { cameraFloor } from './floorPick';
+import { NO_LENS_ANIM } from './sights';
 import { worldColumn } from './net/placing';
 import { impactAnimation, muzzleAnimation, rangeTestHolds, valveApply, valveTest, ZANIM_GRAVITY, MAX_EFFECT_RUNS_ADAPTATION, TRACER_OBJECT_SCALE, CAMERA_BLAST_EXEMPT_ITEMS } from './effectRules';
 
@@ -222,6 +223,32 @@ export const TRACER_ORIENTATION_READING = 'x along the shot, rolled to the world
  */
 export const TRACER_RETIRED_ANIM_READING = 'runs out' as const;
 
+/**
+ * LENS_ANIM_COMMANDS_READING (MP62-LENS-FOG's carry, research 456 s5 and s3; reading, pending review): what of a view
+ * state's lens animation the port runs (`Effects.lensAnimation`). Run: the STOP_ANIMATION (46) and CALL_ANIMATION (45)
+ * outside any IF or WHILE in its sequences of activation 1 (the ones its start runs; the code tests `activation === 1`)
+ * -- every lens animation's 46 / 45 of mp62's script sits there (`test/mp62FogScriptDisc.devdisc.test.ts`); a stop stops
+ * every run of the name, as the runner's own 46 does; a call starts only one of the map's self-starting animations
+ * (`EffectData.ambient`). Whether a call starts one while a run of it is live is `LENS_ANIM_CALL_ONCE_PLACEHOLDER`, not
+ * this reading. Not run: the rest of the animation (its colour rows are `./lensFx`'s, the goggles' the page's), a 46 / 45
+ * under a condition or in another sequence, a call of anything else. Unread: whether a 66 already waiting in the script's
+ * WAIT writes once more before the stop lands (the zanim tick's place in the frame: research 456 s3, the design read's
+ * D6, a note-only row). Settles it: a trace of the zanim list across a goggles toggle on mp62, and a capture of
+ * +0xd0 outdoors on mp62 with the goggles on.
+ */
+export const LENS_ANIM_COMMANDS_READING = "the start sequences' unconditional stops, and calls of the map's self-starting animations" as const;
+
+/**
+ * LENS_ANIM_CALL_ONCE_PLACEHOLDER (MP62-LENS-FOG's carry, split out by the fresh review's S1; research 456 s3, s5;
+ * placeholder: not read): a lens animation's CALL_ANIMATION (45) of a self-starting animation starts none while a run of
+ * it is live (`Effects.lensAnimation`'s call branch). The original's is unread: its CALL_ANIMATION (`FUN_0025d5c0`
+ * D:L107487) starts the animation through `FUN_002734b0` (D:L120717), which takes its instance from `FUN_00270ef0`, and
+ * that lookup walks past busy instances (D:L119126-119175) -- the lead reads more like "another instance when one is
+ * free", so on MP62 a 1 -> 5 -> 1 scope cycle may hold two or three copies of `fog_color_indoors_mp62`. Settles it: a
+ * trace of r0004's zanim instance list over a 1 -> 5 -> 1 scope cycle on MP62.
+ */
+export const LENS_ANIM_CALL_ONCE_PLACEHOLDER = 'none while a run of it is live' as const;
+
 /** One tracer in the pool: its flight and the zAnim run on its object. */
 interface LiveTracer {
   kind: TracerKind;
@@ -394,6 +421,23 @@ export class Effects {
     this.hull = grid;
   }
 
+  /**
+   * LATER 1669's CAMERA_INDOORS part (atlas lead L96; research 456 s4; reading, pending review): r0004's tick for set 0's
+   * 66 (r0004 0x00294b10, r0004 only, D4:L146402-146433; it replaces r0001's `CmdTickIndoorsTest` 0x002936b0) reads the
+   * camera's +0x2b8 (D4:L146402) and, on mp62, forces it true under RestoreParams' four terms (D4:L146403-146414) --
+   * `gate`, the page's `./matchCore` `mp62FogZero`, the one shared predicate -- else the camera's floor answer
+   * (`indoors`). On mp62 it then writes the camera's fog colour from that FINAL answer: 0,0,0,0 when indoors
+   * (D4:L146425-146430), the base colour r4 0x004b82f0 otherwise (D4:L146415-146423); `write` is handed the final answer
+   * at every execution and the page makes the write (`./matchCore` `mp62IndoorsFog`, which answers no write off mp62).
+   * Null (the default): the floor alone, no write.
+   */
+  setCameraIndoors(gate: (() => boolean) | null, write: ((indoors: boolean) => void) | null = null): void {
+    this.cameraIndoorsGate = gate;
+    this.cameraIndoorsWrite = write;
+  }
+  private cameraIndoorsWrite: ((indoors: boolean) => void) | null = null;
+  private cameraIndoorsGate: (() => boolean) | null = null;
+
   private playerFeet: (() => Vec3 | null) | null = null;
   private hull: (() => Grid | null) | null = null;
   /** The camera's and the player's last indoors answers (`indoors`): kept where no floor is found. */
@@ -419,12 +463,9 @@ export class Effects {
   private indoors(who: 'camera' | 'player'): boolean {
     const grid = this.hull?.() ?? this.grid();
     if (who === 'camera') {
-      const cam = this.camera;
-      if (!cam || !grid) return this.cameraInside;
-      const at = new Vector3().setFromMatrixPosition(cam.matrixWorld);
-      const floor = cameraFloor(grid, at.x, at.y, at.z)?.poly;
-      if (floor) this.cameraInside = (floor.inside ?? 0) !== 0;
-      return this.cameraInside;
+      const inside = this.cameraIndoorsGate?.() || this.cameraFloorInside(grid);   // LATER 1669: r0004 0x00294b10 on mp62
+      this.cameraIndoorsWrite?.(inside);   // its fog colour write from the final answer (`setCameraIndoors`)
+      return inside;
     }
     if (!this.playerFeet) return (this.playerInside = false);
     const feet = this.playerFeet();
@@ -432,6 +473,16 @@ export class Effects {
     const floor = probeFloor(grid, feet[0], feet[1], feet[2])?.poly;
     if (floor) this.playerInside = (floor.inside ?? 0) !== 0;
     return this.playerInside;
+  }
+
+  /** The camera's floor answer (`indoors`' 66): the last one kept where no floor is found. */
+  private cameraFloorInside(grid: Grid | null): boolean {
+    const cam = this.camera;
+    if (!cam || !grid) return this.cameraInside;
+    const at = new Vector3().setFromMatrixPosition(cam.matrixWorld);
+    const floor = cameraFloor(grid, at.x, at.y, at.z)?.poly;
+    if (floor) this.cameraInside = (floor.inside ?? 0) !== 0;
+    return this.cameraInside;
   }
 
   /** LATER 593: the world's alpha pass the particles are drawn between by range (`WorldView.alphaPass`); null, none. */
@@ -491,6 +542,46 @@ export class Effects {
       const program = this.programs.get(name.toLowerCase());
       if (program) this.ambientRuns.push(this.start(program, { node: null }, true));
     }
+  }
+
+  /**
+   * MP62-LENS-FOG's carry (research 456 s5; reading, pending review): the lens animation a view state starts
+   * (`./sights` `lensAnimationOf`; the zoom tick r0001 `FUN_001f0750` D:L52941-53172, r0004 D4:L57907-58138), or the
+   * set's `to_no_lens_fx` when it lacks `name` (`NO_LENS_ANIM`): each case sets the handle to `to_no_lens_fx`'s, puts the
+   * state's own over it when the set holds it, and starts the one handle -- a pointer fallback and ONE start a case
+   * (D:L52952-52960; D4:L57918-57926), not two starts -- of it only what `LENS_ANIM_COMMANDS_READING` names: its
+   * STOP_ANIMATION (46) and CALL_ANIMATION (45) on the map's self-starting animations, a call none while a run of it is
+   * live (`LENS_ANIM_CALL_ONCE_PLACEHOLDER`). On mp62 that is `fog_color_indoors_mp62`: `to_nvg_lens_fx` and `to_thermal_lens_fx` stop it, the others
+   * call it (`MZANIM.ZAR`; `test/mp62FogScriptDisc.devdisc.test.ts`). The lens's colour rows are `./lensFx`'s and the
+   * goggles' the page's; the rest of the animation is not run. Answers whether a run stopped or started.
+   */
+  lensAnimation(name: string): boolean {
+    const program = this.programs.get(name.toLowerCase()) ?? this.programs.get(NO_LENS_ANIM);
+    if (!program) return false;
+    const selfStart = new Set((this.data?.ambient ?? []).map((n) => n.toLowerCase()));
+    let changed = false;
+    for (const s of program.sequences) {
+      if (s.activation !== 1) continue;
+      let depth = 0;
+      for (const o of s.ops) {
+        if (o.op === 'if' || o.op === 'while') depth++;
+        else if (o.op === 'endif' || o.op === 'endWhile') depth--;
+        else if (depth > 0) continue;
+        else if (o.op === 'stopAnimation') {
+          const target = o.anim.toLowerCase();
+          for (const r of this.runs) if (!r.finished && r.program.name.toLowerCase() === target) { r.stop(); changed = true; }
+        } else if (o.op === 'call') {
+          const target = o.anim.toLowerCase();
+          const callee = this.programs.get(target);
+          if (!callee || !selfStart.has(target)) continue;
+          this.ambientRuns = this.ambientRuns.filter((r) => !r.finished);   // a stopped one is let go
+          if (this.ambientRuns.some((r) => r.program.name.toLowerCase() === target)) continue;   // LENS_ANIM_CALL_ONCE_PLACEHOLDER
+          this.ambientRuns.push(this.start(callee, { node: null }, true));
+          changed = true;
+        }
+      }
+    }
+    return changed;
   }
 
   /**

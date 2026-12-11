@@ -1,4 +1,4 @@
-import { flashLevel, segmentHits, surfaceMaterial, weaponCategory, type CollisionOwner, type Grid, type SegmentHit, type SurfaceMaterial, type WorldPoly } from '@s2u/scene';
+import { flashLevel, segmentHits, surfaceMaterial, weaponCategory, type CollisionOwner, type Grid, type SegmentHit, type SurfaceMaterial, type WorldPoly, SEAL_TUNING } from '@s2u/scene';
 import { scopeEyeHeight } from '../cameraRig';
 import type { Stance, Walker } from '../mover';
 import { roundAdmits } from '../round';
@@ -34,8 +34,22 @@ export const BLAST_RING_VOLUME = 0.35;
 
 /** `actor+0xf84` (`param_1[0x3e1] = 0x42b40000`, the SEAL's constructor L419803): the mass the push divides by. */
 export const KNOCK_MASS = 90;
-/** `DAT_0044c254` = 0x42f00000 (L328369): the push's scale. `DAT_0044c250` / 98.1 is 1 at its value, 98.1 (L328368). */
-export const KNOCK_PUSH = 120;
+/**
+ * LATER 1690 (reading: re-read at the source by its review; not proven -- `knockSpeed.capture.test.ts` skips without
+ * its record, so no run reads the record's 235 / 360; the capture BLAST-LADDER-EXIT-r0004 agrees): the push's two
+ * scales are
+ * CharacterDynamics +0x0 (Gravity, r0004 `DAT_0044f5e0`) and +0x4 (DamageToNewtons, r0004 `DAT_0044f5e4`; both are
+ * r0004's addresses, absent from r0001's decompilation). The constructor's 98.1
+ * and 120 (`DAT_0044c250` / `DAT_0044c254`, D:L328368-328369) are OVERWRITTEN on load from `dynamics.rdr` (r0001
+ * `FUN_0059ba80` D:L456657-456658; r0004 `FUN_005a15a0` D4:L497681-497682): `gravity` 235 and `DamageToNewtons` 360 on
+ * the disc (`SEAL_TUNING`, pinned to the file by scene `tuning.test.ts`). The speed is f x (Gravity / 98.1) x
+ * (GetDamage / 14) x DamageToNewtons / mass (D:L441053-441068). Was 120 with the gravity term taken as 1 (the
+ * defaults): 7.187 times too weak along the line, the rise (`f x 50`) unaffected.
+ */
+export const KNOCK_GRAVITY_SCALE = SEAL_TUNING.gravity / 98.1;
+export const KNOCK_DAMAGE_TO_NEWTONS = SEAL_TUNING.damageToNewtons;
+/** The push's whole scale: (Gravity / 98.1) x DamageToNewtons, divided by `KNOCK_MASS` (D:L441053). */
+export const KNOCK_PUSH = KNOCK_GRAVITY_SCALE * KNOCK_DAMAGE_TO_NEWTONS;
 /** The push's cap, units a second (L441056-441058), and its least rise: `f x 50` (L441060-441063). */
 export const KNOCK_SPEED_MAX = 100;
 export const KNOCK_RISE = 50;
@@ -58,7 +72,10 @@ export interface Knock { velocity: V3; fall: KnockFall }
 
 /**
  * READING (named; PF-19, ruling PF.R38, research 218 s3, 179 s11.7, 194 A04): what a knock leaves of a SEAL on a ladder,
- * a hang or mid-climb. `FUN_0057e770` has no state gate (D:L440981: inside the radius or dead, prone aside): it releases
+ * a hang or mid-climb. r0001's `FUN_0057e770` has no state gate (D:L440981: inside the radius or dead, prone aside); at
+ * r0004 that is no longer so: its twin (0x00583ad0) rewrites the knock in ONE state, the top mount
+ * (`KNOCK_TOP_MOUNT_STATE`, `topMountKnock`; LATER 1644, D4:L481563-481569, capture BLAST-LADDER-EXIT-r0004), and
+ * otherwise orders the release as r0001 does. It releases
  * the paired state (`FUN_0057ee00` D:L441131-441189), completes a pending switch (`FUN_005a5da0` D:L461653-461756),
  * leaves a turret (`FUN_00545ee0(actor, 1)` D:L411941-412032), pops the motion stack to its base (`FUN_0058a4d0(actor,
  * 0)`), releases `+0x1062` (`FUN_0059d750`), then plays the fall in the actor's state (`FUN_005807d0` D:L442059-442135).
@@ -168,7 +185,7 @@ export interface BlastOutcome {
  * `{ velocity: [0, 0, 0], fall: 'proneCover' }` (PF-19; `GLOBAL` maps it to `guard_prone_cover`, research 179 s11.9,
  * which retired PRONE_COVER_PLACEHOLDER); dead, null -- a death clip of the BODY list for prone (`FUN_005a0950(actor,
  * 3, 2)` L441013-441015: `./deaths` `deathClip('blast', ...)`). Standing or
- * crouched: the speed `min(100, f x (dmg / 14) x 120 / 90)` along the unit line from the blast to the root, its rise at
+ * crouched: the speed `min(100, f x (dmg / 14) x KNOCK_PUSH / 90)` (LATER 1690: `KNOCK_PUSH` = (235 / 98.1) x 360, dynamics.rdr's loaded scales) along the unit line from the blast to the root, its rise at
  * least `f x 50` (L441053-441068), and the fall clip by the side the blast is on -- for the dead too, in state 8
  * (L441001, `FUN_005807d0` L442057: the corpse is thrown in `Fall forward` / `Fall backwards` and lands in `Land
  * forward` / `Land backwards`, `FUN_005805b0` L441994, with no get-up: `Walker.dead`). This retires
@@ -414,7 +431,54 @@ export function blastFlashLevel(victim: Pick<BlastVictim, 'feet' | 'yaw'>, point
  * What `releaseMove` and `applyKnock` ask of the traversal moves (`../mover` `TraversalHooks`; `popSettle`, the knock's
  * pop running a climb's end handler, `../traversal` `Traversal.popSettle`, `CLIMB_KNOCK_SETTLE_READING`).
  */
-export interface KnockMoves { busy(): boolean; reset(walker?: Walker): void; popSettle?(walker: Walker): void }
+export interface KnockMoves { busy(): boolean; reset(walker?: Walker): void; popSettle?(walker: Walker): void; state?(): { kind: string } }
+
+/**
+ * LATER 1644 KNOCK-TOP-MOUNT-R4 (reading, pending review; the replace branch also MEASURED, capture
+ * BLAST-LADDER-EXIT-r0004, external, zip sha256 0d945469fb506727338d58b4c162d590a9fdbdb8b07f399838fd989f9ef953f2):
+ * the move state in which r0004's ApplyBlastReaction (r0004 0x00583ad0, the twin of r0001 `FUN_0057e770`) rewrites
+ * the knock. It tests a body that is not prone, whose current blend is type 46 (`FUN_0057d220(.., 0x2e)`) and whose
+ * top blend entry has flag 0x20 (D4:L481563-481569), before the stack's pop (D4:L481585). The capture puts blend 46 at
+ * the head of the ladder both ways, with flag 0x20 set only going DOWN: mounting from the deck to climb down, the
+ * port's `ladderMountTop` (`../traversal` `topMount`, the climb-off clip reversed). r0001 has no such clause.
+ */
+export const KNOCK_TOP_MOUNT_STATE = 'ladderMountTop' as const;
+/** The replace branch's speed (D4:L481651-481679): +10 x row 2 of the body's matrix, no rise (base (0,0,-1), D4:L363925, D4:L363935-363936). */
+export const KNOCK_TOP_MOUNT_SPEED = 10;
+/** The replace branch is taken dead, or with a push over 30 u/s (v^2 > 900, D4:L481651-481679). */
+export const KNOCK_TOP_MOUNT_REPLACE_SQ = 900;
+/** The cap branch: alive with a push of at most 30 u/s, a push over 5 u/s is scaled to 5, its direction kept (D4:L481680-481685). */
+export const KNOCK_TOP_MOUNT_CAP = 5;
+/**
+ * READING (named; LATER 1644, pending capture): the cap branch (`KNOCK_TOP_MOUNT_CAP`) is transcribed from
+ * D4:L481680-481685 and was not reached in BLAST-LADDER-EXIT-r0004: every one of its valid rounds took the replace
+ * branch (dead, or a push over 30 u/s). 'capped': built as read. Owed: a top-mount round alive with a push of 5-30 u/s.
+ */
+export const KNOCK_TOP_MOUNT_CAP_READING = 'capped' as const;
+
+/**
+ * LATER 1644: the knock as r0004's ApplyBlastReaction rewrites it for a body in the top mount
+ * (`KNOCK_TOP_MOUNT_STATE`), asked BEFORE `applyKnock` pops the move (the clause reads the blend before the pop,
+ * D4:L481563 / D4:L481585). Dead, or a push over 30 u/s: 10 u/s level along the body's back (+row 2 of its matrix; the
+ * capture's row 2 read opposite the view yaw in every standing probe; the port faces (-sin yaw, 0, -cos yaw)), and
+ * `Fall backwards`. Alive and at most 30 u/s: a push over 5 u/s is scaled to 5, the fall kept (the whole vector, the rise
+ * included, is what is tested and scaled). Any other state, `Prone cover`, or no moves: the knock unchanged. The room
+ * calls it where it resolves a knock (`Room.layKnock`, the hostages' knock). The page lays the room's knock as it is
+ * sent and never calls it, so the clause runs once.
+ */
+export function topMountKnock(knock: Knock, moves: KnockMoves | null, yawDeg: number, dead: boolean): Knock {
+  if (knock.fall === 'proneCover' || moves?.state?.().kind !== KNOCK_TOP_MOUNT_STATE) return knock;
+  const [vx, vy, vz] = knock.velocity;
+  const sq = vx * vx + vy * vy + vz * vz;
+  if (dead || sq > KNOCK_TOP_MOUNT_REPLACE_SQ) {
+    const yaw = (yawDeg * Math.PI) / 180;
+    return { velocity: [KNOCK_TOP_MOUNT_SPEED * Math.sin(yaw), 0, KNOCK_TOP_MOUNT_SPEED * Math.cos(yaw)], fall: 'fallBackwards' };
+  }
+  const len = Math.sqrt(sq);
+  if (!(len > KNOCK_TOP_MOUNT_CAP) || KNOCK_TOP_MOUNT_CAP_READING !== 'capped') return knock;
+  const s = KNOCK_TOP_MOUNT_CAP / len;
+  return { velocity: [vx * s, vy * s, vz * s], fall: knock.fall };
+}
 
 /**
  * A move holding the mover (a ladder, a hang, a climb, a dive, the 180) let go: the mover falls from where it is --

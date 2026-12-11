@@ -332,6 +332,14 @@ export interface BriefingRoomChatOptions {
    * round not yet up -- when a system message is dropped. Absent, never.
    */
   loading?: () => boolean;
+  /**
+   * PSR-6 (R4P.R11; product track, a browser adaptation with no original): the page's profanity filter on a received
+   * line's message (the viewer's `censorIfOn`), never its name, the page's own line or a line with no sender. The game
+   * lobby's panel takes it as the line is drawn; the room's history keeps the line as received and takes it at each
+   * draw (`drawRoom`), so the switch applies to the lines already there; a round's line goes on as received, its sink's
+   * to mask (the viewer's `mountRoundChat`). Absent, nothing masked.
+   */
+  censor?: (text: string) => string;
 }
 
 /**
@@ -371,8 +379,15 @@ export class BriefingRoomChat {
   private lastSystem = -Infinity;
   /** SA-43c: the front end's system messages waiting for the menu state's tick step (6) (`systemMessages`). */
   private readonly menuSystem: string[] = [];
+  /** PSR-6: a received line's record in a room's history -> where its message starts (after `name: `), for `censor`. */
+  private readonly receivedAt = new WeakMap<ChatRoomLine, number>();
 
   constructor(private readonly o: BriefingRoomChatOptions) {}
+
+  /** PSR-6: `text` with what follows `at` through `censor` (absent, `text`). */
+  private censorFrom(text: string, at: number): string {
+    return this.o.censor ? text.slice(0, at) + this.o.censor(text.slice(at)) : text;
+  }
 
   private up(): boolean { return this.o.lobby?.up ?? false; }
   private state(): number { return this.o.lobby?.state() ?? 0; }
@@ -450,10 +465,11 @@ export class BriefingRoomChat {
     if (this.state() !== LOBBY_STATE_LOGGED_IN && kind === CHAT_KIND.room) return;
     const text = `${line.originatorAccountName}: ${line.message}`;
     const round = this.o.round?.() ?? null;
-    if (round) round({ text, name: line.originatorAccountName, kind });   // a round's line: its drain's filter (`match`)
+    // a round's line: its drain's filter (`match`); a whisper to oneself is the OWN line there too, never masked (R416)
+    if (round) round(this.ownAccount(line.originatorAccountName) ? { text, name: line.originatorAccountName, kind, own: true } : { text, name: line.originatorAccountName, kind });
     else if (this.ownAccount(line.originatorAccountName)) this.screenLine(`${ownNameDrawn(line.originatorAccountName)}: ${line.message}`, null, 1, kind);   // IQ-183: a whisper to oneself, the own line's name
     else if (!chatShows('lobby', { accountId: line.originatorAccountId, name: line.originatorAccountName })) this.hiddenLine(kind);
-    else this.screenLine(text, null, 1, kind);
+    else this.screenLine(text, null, 1, kind, line.originatorAccountName.length + 2);   // PSR-6: the message after "name: "
   }
 
   /** STREAMER-P1: whether `name` is this session's own account (its lines are never filtered). */
@@ -486,11 +502,12 @@ export class BriefingRoomChat {
   /**
    * The front end screen's line call (`FUN_001f4d20` D:L54919-54934): in state 11 the room's history (`FUN_001f5020`),
    * else the game lobby's panel (`FUN_001f4df0`). Its first branch -- kind 1 with the flag 2, a system message -- is
-   * `systemMessage`'s (SA-43c), raised at the menu state's tick.
+   * `systemMessage`'s (SA-43c), raised at the menu state's tick. PSR-6: `received`, a received line's message start
+   * (`censor`'s): masked as the game lobby's panel draws it, or kept with the room's record for `drawRoom`.
    */
-  screenLine(text: string, name: string | null, flag: number, kind: number): void {
-    if (this.state() === LOBBY_STATE_LOGGED_IN) this.roomLine(text, name, flag, kind);
-    else lobbyPanelLine(this.o.uiVars, text, name, kind);
+  screenLine(text: string, name: string | null, flag: number, kind: number, received?: number): void {
+    if (this.state() === LOBBY_STATE_LOGGED_IN) this.roomLine(text, name, flag, kind, received);
+    else lobbyPanelLine(this.o.uiVars, received === undefined ? text : this.censorFrom(text, received), name, kind);
   }
 
   /**
@@ -499,13 +516,15 @@ export class BriefingRoomChat {
    * (D:L55052-55106), else to the room MEDIUS_LOBBY_NAME holds (D:L55107-55155); each history past 10 drops its oldest
    * first. Then `FUN_002f5020`.
    */
-  private roomLine(text: string, name: string | null, flag: number, kind: number): void {
+  private roomLine(text: string, name: string | null, flag: number, kind: number, received?: number): void {
     const type = kind === CHAT_KIND.universe ? MESSAGE_TYPE.universe : kind === CHAT_KIND.whisper ? MESSAGE_TYPE.whisper : MESSAGE_TYPE.room;
     const rec: ChatRoomLine = { name: (name ?? '').slice(0, CHAT_NAME_CHARS), type, text: text.slice(0, CHAT_MESSAGE_CHARS) };
     const add = (room: ChannelListEntry): void => {
       const list = this.history.get(room) ?? [];
       if (list.length > ROOM_CHAT_LINES - 1) list.shift();
-      list.push({ ...rec });
+      const copy = { ...rec };
+      if (received !== undefined) this.receivedAt.set(copy, received);   // PSR-6: masked at each draw
+      list.push(copy);
       this.history.set(room, list);
     };
     if (flag === 2 || kind === CHAT_KIND.whisper || kind === CHAT_KIND.universe) for (const r of this.o.rooms()) add(r);
@@ -531,7 +550,9 @@ export class BriefingRoomChat {
     const out: UiVarValue[] = [];
     lines.forEach((l, i) => {
       const colour = l.type === MESSAGE_TYPE.universe ? CHAT_COLOUR.universe : l.type === MESSAGE_TYPE.whisper ? CHAT_COLOUR.whisper : l.type === MESSAGE_TYPE.room ? CHAT_COLOUR.room : CHAT_COLOUR.other;
-      out.push({ type: 'string', value: l.name === '' ? `${colour}${l.text}` : `${colour} ${l.name}: ${l.text}` });
+      const at = this.receivedAt.get(l);                                   // PSR-6: a received line's message, masked now
+      const text = at === undefined ? l.text : this.censorFrom(l.text, at);
+      out.push({ type: 'string', value: l.name === '' ? `${colour}${text}` : `${colour} ${l.name}: ${text}` });
       if (i + 1 < lines.length) out.push({ type: 'string', value: '\n' });
     });
     this.o.uiVars.set(v, { type: 'array', value: out });

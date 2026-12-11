@@ -210,26 +210,23 @@ function surveyMap(stem: string, bytes: Uint8Array, defs: readonly TurretDef[] |
   const models = parseSceneGraph(Zar.parse(zdbMember(bytes, toc, `${stem}_GEO.ZED`)));
   const items: { source: Source; p: PlacedModel; node: SceneNode; off: string | null }[] = [];
   for (const { p, f, off } of placedWithNodes(models, WORLD_MODEL)) items.push({ source: p.modelName === WORLD_MODEL ? 'world' : 'prop', p, node: f.node, off });
-  // `loadMap.ts` `turretParts`: the libraries' turret prototypes under a placed turret's root, in the fallback naming.
+  // `loadMap.ts` `libraryParts` (LIBRARY-MODEL-JOIN, LATER 1238): every library model's placements off the hull's join, the
+  // key its model's buffer holds (the join's own, else the fallback naming); the turrets read only on a candidate.
   let turretsPlaced: TurretPlacement[] = [];
-  if (defs?.length) {
-    const named = (n: string | null): boolean => n !== null && matchTurretDef(defs, n) !== null;
-    try {
-      if (flattenScene(models, WORLD_MODEL).some((f) => named(f.node.name) || named(f.node.modelName))) {
-        const joined = turretSceneModels(bytes, toc, stem, models, (line) => diagnostics.push(line));
-        turretsPlaced = placeTurrets(joined, defs, null);
-        const roots = turretsPlaced.map((t) => t.root);
-        const own = new Set(flattenScene(models, WORLD_MODEL).map((f) => f.modelName));
-        if (roots.length) {
-          for (const { p, f, off } of placedWithNodes(joined, WORLD_MODEL)) {
-            if (own.has(p.modelName) || !roots.some((r) => under(p.path, r))) continue;
-            items.push({ source: 'turret', p: { ...p, instanceIndex: null, chunks: p.chunks.map((_, v) => chunkKey(p.nodeIndex, null, v)) }, node: f.node, off });
-          }
-        }
-      }
-    } catch (e) {
-      diagnostics.push(`turret parts: ${e instanceof Error ? e.message : String(e)}`);
+  let joined: SceneNode[] = models;
+  try {
+    joined = turretSceneModels(bytes, toc, stem, models, (line) => diagnostics.push(line));
+    const named = (n: string | null): boolean => defs !== null && n !== null && matchTurretDef(defs, n) !== null;
+    if (defs?.length && flattenScene(models, WORLD_MODEL).some((f) => named(f.node.name) || named(f.node.modelName))) turretsPlaced = placeTurrets(joined, defs, null);
+    const own = new Set(flattenScene(models, WORLD_MODEL).map((f) => f.modelName));
+    for (const { p, f, off } of placedWithNodes(joined, WORLD_MODEL)) {
+      if (own.has(p.modelName)) continue;
+      const entry = lib.get(p.modelName);
+      const keep = entry !== undefined && p.chunks.every((c) => resolveChunk(entry, c) !== null);
+      items.push({ source: 'turret', p: keep ? p : { ...p, instanceIndex: null, chunks: p.chunks.map((_, v) => chunkKey(p.nodeIndex, null, v)) }, node: f.node, off });
     }
+  } catch (e) {
+    diagnostics.push(`library parts: ${e instanceof Error ? e.message : String(e)}`);
   }
   // `loadMap.ts` `place` (LATER 166): a turret's scope node of the other kind is not drawn (`turretScopeHidden`).
   for (let i = items.length - 1; i >= 0; i--) if (turretScopeHidden(turretsPlaced, items[i]!.p.path)) items.splice(i, 1);
@@ -252,10 +249,12 @@ function surveyMap(stem: string, bytes: Uint8Array, defs: readonly TurretDef[] |
     diagnostics.push(`clutter: ${e instanceof Error ? e.message : String(e)}`);
   }
 
-  // `loadMap.ts` `place`: zAnim's initial state, then the name rule for what it does not name.
+  // `loadMap.ts` `place`: zAnim's initial state, then the name rule for what it does not name -- the opening resolved over
+  // the joined graph (LIBRARY-MODEL-JOIN's review fold, J1), `switchPath` over the own graph's meta.
   const meta = readMapMeta(bytes, toc, stem, models);
-  const off = meta.initial.filter((e) => e.deactivate).map((e) => e.path);
-  const named = new Set(meta.initial.map((e) => e.path));
+  const opening = joined === models ? meta.initial : readMapMeta(bytes, toc, stem, joined).initial;
+  const off = opening.filter((e) => e.deactivate).map((e) => e.path);
+  const named = new Set(opening.map((e) => e.path));
   const ruleOf = (path: string): { segment: string; index: number } | null => {
     for (const m of path.matchAll(/[^/=]+/g)) {
       if (ALTERNATE_STATE.test(m[0]) && !named.has(path.slice(0, m.index + m[0].length))) return { segment: m[0], index: m.index };

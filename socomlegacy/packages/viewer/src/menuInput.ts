@@ -3,6 +3,7 @@ import { GamePad } from './setupPad';
 import { PAD_BUTTON, PAD_PRESS, type GamepadLike, type PadButton } from './gamepad';
 import { keyboardSite } from './keyboardTesting';
 import { mountMenuTouch } from './menuTouch';
+import { MenuWheelSteps, menuWheelOurs } from './menuWheel';
 import { LEFT_DEAD_ZONE, moveStick } from './moveStick';
 import { settingsAdvancedDesignOf, settingsAdvancedPromptAt, type SettingsAdvancedTap } from './settingsAdvanced';
 
@@ -104,28 +105,47 @@ export function framePoint(clientX: number, clientY: number, rect: { left: numbe
 /** The pointer events the canvas keeps from the page beneath it. */
 const POINTER_EVENTS = ['pointerdown', 'pointerup', 'pointermove', 'pointercancel', 'lostpointercapture', 'mousedown', 'mouseup', 'click', 'dblclick', 'wheel', 'contextmenu', 'touchstart', 'touchend', 'touchmove'] as const;
 
-type PointerMenuInput = Pick<MenuInput, 'tap'> & Partial<Pick<MenuInput, 'pointerDown' | 'pointerMove' | 'pointerUp'>>;
+type PointerMenuInput = Pick<MenuInput, 'tap'> & Partial<Pick<MenuInput, 'pointerDown' | 'pointerMove' | 'pointerUp' | 'pointerCancel'>>;
 
 /**
  * Browser adaptation shared by the home menus and the in-match overlay: click and drag native sliders. WM-6A
  * (`./settingsAdvanced`): with `advanced`, a press inside the ADVANCED prompt's box on the screen shown
  * (`settingsAdvancedPromptAt`) is SQUARE (`advanced.square`), not the tap -- which, off every control, is lost (B-21).
+ * With `press` (the menus' one-read latch, `MenuPageInput.press`), the wheel is the stick (`./menuWheel`, a browser
+ * adaptation, the owner's "3 notches for scroll"): every `MENU_WHEEL_NOTCHES_PER_STEP_ADAPTATION` notches one DOWN or UP
+ * press, so it lands where a flick lands; a wheel that is ours is prevented, a Ctrl / Meta / Alt or sideways one is not.
  */
-export function attachMenuPointer(input: PointerMenuInput, canvas: HTMLCanvasElement, advanced?: SettingsAdvancedTap | null): () => void {
+export function attachMenuPointer(input: PointerMenuInput, canvas: HTMLCanvasElement, advanced?: SettingsAdvancedTap | null,
+  press?: ((button: PadSlotName) => void) | null): () => void {
   let active: number | null = null;
+  const steps = new MenuWheelSteps();
   const oldTouchAction = canvas.style.touchAction;
   canvas.style.touchAction = 'none';
-  const release = () => {
+  // cand2 mend 2 (LISTBOX_ROW_TAP_ADAPTATION): a `pointerup` ends the press as a release (`pointerUp`, which confirms a
+  // pressed list row); a `pointercancel`, a lost capture, the window's blur, a press whose release was lost and the detach
+  // end it as a cancel (`pointerCancel`: the row dropped, no CROSS). Either way the pointer is let go and its capture
+  // released. A `lostpointercapture` after a `pointerup` finds no active pointer: the click is confirmed once.
+  const end = (confirm: boolean) => {
     const id = active; active = null;
-    input.pointerUp?.();
+    if (confirm || !input.pointerCancel) input.pointerUp?.(); else input.pointerCancel();
     if (id !== null && canvas.hasPointerCapture?.(id)) canvas.releasePointerCapture(id);
   };
+  const release = () => { end(true); };
+  const cancel = () => { end(false); };
   const pointer = (event: Event) => {
     event.stopPropagation();
+    if (event.type === 'wheel') {
+      const w = event as WheelEvent;
+      if (!press || !menuWheelOurs(w)) return;
+      event.preventDefault();
+      const step = steps.take(w, performance.now());
+      if (step !== 0) press(step > 0 ? 'DOWN' : 'UP');
+      return;
+    }
     const p = event as PointerEvent;
     if (event.type === 'pointerdown') {
       if (p.button !== 0 || (active !== null && active !== (p.pointerId ?? 0))) return;
-      release();
+      cancel();
       const at = framePoint(p.clientX, p.clientY, canvas.getBoundingClientRect());
       if (at && advanced && settingsAdvancedPromptAt(advanced.design(), at.x, at.y)) { advanced.square(); event.preventDefault(); return; }   // WM-6A
       if (at) {
@@ -141,15 +161,16 @@ export function attachMenuPointer(input: PointerMenuInput, canvas: HTMLCanvasEle
         if (scale > 0) input.pointerMove?.((p.clientX - r.left - (r.width - 640 * scale) / 2) / scale,
           (p.clientY - r.top - (r.height - 448 * scale) / 2) / scale);
         event.preventDefault();
-      } else if (['pointerup', 'pointercancel', 'lostpointercapture'].includes(event.type)) release();
+      } else if (event.type === 'pointerup') release();
+      else if (event.type === 'pointercancel' || event.type === 'lostpointercapture') cancel();
     }
   };
   for (const type of POINTER_EVENTS) canvas.addEventListener(type, pointer, { passive: false });
-  canvas.ownerDocument.defaultView?.addEventListener('blur', release);
+  canvas.ownerDocument.defaultView?.addEventListener('blur', cancel);
   return () => {
-    release();
+    cancel();
     for (const type of POINTER_EVENTS) canvas.removeEventListener(type, pointer);
-    canvas.ownerDocument.defaultView?.removeEventListener('blur', release);
+    canvas.ownerDocument.defaultView?.removeEventListener('blur', cancel);
     canvas.style.touchAction = oldTouchAction;
   };
 }
@@ -240,7 +261,7 @@ export class MenuPageInput implements MenuInputSource {
    * same frame point whichever canvas shows (a browser adaptation, as the rest of this file).
    */
   attachPointer(input: PointerMenuInput, canvas: HTMLCanvasElement): () => void {
-    return attachMenuPointer(input, canvas, this.advanced);
+    return attachMenuPointer(input, canvas, this.advanced, (button) => { this.press(button); });
   }
 
 }
@@ -284,6 +305,7 @@ export function attachMenuInput(canvas: HTMLCanvasElement, win: Window, deadZone
     pointerDown: (x: number, y: number) => input?.pointerDown(x, y) ?? null,
     pointerMove: (x: number, y: number) => input?.pointerMove(x, y),
     pointerUp: () => input?.pointerUp(),
+    pointerCancel: () => input?.pointerCancel(),
   };
   const detach = page.attach(tap, canvas, win);
   const others: (() => void)[] = [];

@@ -24,14 +24,22 @@ export const PLAYER_BANNED_STATUS = -972;
 /** What central's banned sign-in shows of its ban (central `accounts.ts` `BanShown`): its end (null: permanent), its public reason. */
 export interface ShownBan { until: number | null; reason?: string }
 
-/** BAN_CONTACT_ADAPTATION: where a banned player asks (H464). The community's name as its source spells it most often. */
-export const BAN_CONTACT_ADAPTATION = 'To ask about it, contact the staff on the SOCOM II Legacy Discord.';
+/**
+ * BAN_CONTACT_ADAPTATION: where a banned player asks. The owner's word of 2026-12-03 (relayed as R470): any questions
+ * or concerns, open a ticket, in place of contacting the staff. Earlier H464's, "To ask about it, contact the staff on
+ * the SOCOM II Legacy Discord." The community's name as its source spells it most often.
+ */
+export const BAN_CONTACT_ADAPTATION = 'Any questions or concerns? Open a ticket on the SOCOM II Legacy Discord.';
+
+/** The permanent and the timed sentences before their contact line (LATER 2017: a public reason goes between the two). */
+const BANNED_PERMANENT_LEAD = 'This account is banned.';
+const BANNED_UNTIL_LEAD = 'This account is banned until <when>.';
 
 /** BANNED_PERMANENT_ADAPTATION: a permanent ban, a ban whose end is not told, and a session a ban ended (H464). */
-export const BANNED_PERMANENT_ADAPTATION = `This account is banned. ${BAN_CONTACT_ADAPTATION}`;
+export const BANNED_PERMANENT_ADAPTATION = `${BANNED_PERMANENT_LEAD} ${BAN_CONTACT_ADAPTATION}`;
 
 /** BANNED_UNTIL_ADAPTATION: a ban with an end; `<when>` is `banWhen`'s (H464). */
-export const BANNED_UNTIL_ADAPTATION = `This account is banned until <when>. ${BAN_CONTACT_ADAPTATION}`;
+export const BANNED_UNTIL_ADAPTATION = `${BANNED_UNTIL_LEAD} ${BAN_CONTACT_ADAPTATION}`;
 
 /**
  * BANNED_SHORT_ADAPTATION: the short form, for a surface that can hold only a short line. Unused today: the classic
@@ -89,11 +97,16 @@ export function shownBanOf(v: unknown): ShownBan | null {
   return typeof reason === 'string' ? { until, reason } : { until };
 }
 
-/** The ban's sentence: timed when its end is told, else the permanent one. The zone is asked at the ban's end. */
-export function banSentence(ban: ShownBan | null, zone: ZoneOffset): string {
-  if (!ban || ban.until === null) return BANNED_PERMANENT_ADAPTATION;
+/** The ban's sentence without its contact line: timed when its end is told, else the permanent one; the zone asked at the end. */
+function banLead(ban: ShownBan | null, zone: ZoneOffset): string {
+  if (!ban || ban.until === null) return BANNED_PERMANENT_LEAD;
   const until = ban.until;
-  return BANNED_UNTIL_ADAPTATION.replace('<when>', () => banWhen(until, zone(until)));
+  return BANNED_UNTIL_LEAD.replace('<when>', () => banWhen(until, zone(until)));
+}
+
+/** The ban's sentence: timed when its end is told, else the permanent one, then the contact line. The zone is asked at the ban's end. */
+export function banSentence(ban: ShownBan | null, zone: ZoneOffset): string {
+  return `${banLead(ban, zone)} ${BAN_CONTACT_ADAPTATION}`;
 }
 
 /**
@@ -108,11 +121,14 @@ export function banReasonLine(ban: ShownBan | null): string | null {
   return BAN_REASON_LINE_ADAPTATION.replace('<reason>', () => cut);
 }
 
-/** The modern surfaces' words: the sentence, then the reason on its own line when present. */
+/**
+ * The modern surfaces' words: the sentence; with a public reason, the sentence, the reason on its own line, then the
+ * contact line on its own -- so every ban closes on `BAN_CONTACT_ADAPTATION`, as the moderation messages do (LATER 2017,
+ * the owner's word of 2026-12-04: "yes on ban message. same for mute").
+ */
 export function banWords(ban: ShownBan | null, zone: ZoneOffset): string {
   const reason = banReasonLine(ban);
-  const sentence = banSentence(ban, zone);
-  return reason === null ? sentence : `${sentence}\n${reason}`;
+  return reason === null ? banSentence(ban, zone) : `${banLead(ban, zone)}\n${reason}\n${BAN_CONTACT_ADAPTATION}`;
 }
 
 /**

@@ -21,10 +21,24 @@ import { dockOf, drawn, drawnPanels, openMenu, menuRow, outlinerFilter, panel as
  * `forgeAgentPage.test.ts` mounts it (only the GPU and disc I/O replaced) for the first registrants and the seam.
  */
 
-vi.mock('../../src/renderer', () => ({ createRenderer: async () => ({
-  backend: 'webgl2', resize: () => undefined, presentation: () => 'native', render: () => undefined,
-  setPresentation: () => undefined, setClearColor: () => undefined,
-}) }));
+/** The renderer's start held while a case sets `until` (LATER 2197's review F4: a key before the renderer exists); else at once. */
+const rendererHold = vi.hoisted(() => ({ until: Promise.resolve() as Promise<unknown> }));
+vi.mock('../../src/renderer', () => ({ createRenderer: async () => {
+  await rendererHold.until;
+  return {
+    backend: 'webgl2', resize: () => undefined, presentation: () => 'native', render: () => undefined,
+    setPresentation: () => undefined, setClearColor: () => undefined,
+  };
+} }));
+/** The page's own `popOut` as it hands it to its dock shell (LATER 2197's review F4); the shell itself the real one. */
+const dockSeen = vi.hoisted(() => ({ popOut: null as ((win: Window) => (() => void) | void) | null }));
+vi.mock('../../src/forge/shell/dockShell', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/forge/shell/dockShell')>();
+  return {
+    ...actual,
+    createDockShell: (o: Parameters<typeof actual.createDockShell>[0]) => { dockSeen.popOut = o.popOut ?? null; return actual.createDockShell(o); },
+  };
+});
 const archiveLoad = vi.hoisted(() => vi.fn<(stem: string) => Promise<LoadedMap>>());
 vi.mock('../../src/forge/archives', () => ({ Archives: class {
   onProgress = null;
@@ -634,10 +648,13 @@ describe('the mounted Forge: the first registrants (FUI-1) and the editor seam (
     // FUI-22 (D5): the Local files panel (the creator's pack loading) joins the right-hand docks last. View controls live
     // in the viewport dropdown, not a World panel. FC2-4: in the contributor's order and words (OT.R112; each panel's own
     // `order` and `title`): his Program editor dock first, Map Settings (was Settings, order 25), the Light rig (35), then Rules (36).
-    expect(summaries(shell)).toEqual(['Program editor', 'Outliner', 'Inspector', 'Map Settings', 'Light rig', 'Rules', 'Starter experiences', 'Local files']);
+    // The light rig is no panel of its own (2026-11-25): its groups are Map Settings' last.
+    // PR #6 (the Forge's owner, OT.R112), 2026-12-06: his Tool panel (page.ts TOOL_SETTINGS_PANEL, order 25) after Map Settings, his UV Editor (order 70) last.
+    expect(summaries(shell)).toEqual(['Program editor', 'Outliner', 'Inspector', 'Map Settings', 'Tool', 'Rules', 'Starter experiences', 'Local files', 'UV Editor']);
     // The Object tab shows at mount, with the Inspector's own; the Map tab's (Settings, the Light rig, Rules, the
     // starters) and Content's wait till their tab shows; Rules starts folded (FC2-4: was "World", EDITOR-MAP D6, D8).
-    expect(drawnPanels(document)).toEqual(['asset-browser', 'viewport', 'outliner', 'inspector']);
+    // PR #6 (the Forge's owner, OT.R112): his Tool panel drawn at mount too, its own group under the Inspector (page.ts DEFAULT_DOCK `g-tool`).
+    expect(drawnPanels(document)).toEqual(['asset-browser', 'viewport', 'outliner', 'inspector', 'tool-settings']);
     expect((panelMounted(document, 'rules') as HTMLDetailsElement).open).toBe(false);
     // FC2-4: dropped -- `.fx-right`'s `data-forge-dock-layout` "tabs" (no right dock, EDITOR-MAP D2; his shell's
     // `layoutOf` answers "tabs" for every dock).
@@ -673,7 +690,8 @@ describe('the mounted Forge: the first registrants (FUI-1) and the editor seam (
       menuSection: () => [{ id: 'panel-agent', label: 'Connect your agent' }],
       mount: (host, ctx) => { expect(ctx.forge.status().mode).toBe('forge-editor'); host.append(document.createElement('section')); return { dispose: () => undefined }; } };
     const shell = await mountForge(document, { panels: [Promise.resolve(late)] });
-    await vi.waitFor(() => expect(summaries(shell)).toEqual(['Program editor', 'Outliner', 'Inspector', 'Map Settings', 'Light rig', 'Rules', 'Connect your agent', 'Starter experiences', 'Local files']));
+    // PR #6 (the Forge's owner, OT.R112), 2026-12-06: his Tool panel after Map Settings, his UV Editor last.
+    await vi.waitFor(() => expect(summaries(shell)).toEqual(['Program editor', 'Outliner', 'Inspector', 'Map Settings', 'Tool', 'Rules', 'Connect your agent', 'Starter experiences', 'Local files', 'UV Editor']));
     expect((panelMounted(document, 'agent') as HTMLDetailsElement).open).toBe(false);
     expect(drawn(panelMounted(document, 'agent')), 'its tab waits till pressed').toBe(false);
     // FUI.R5: the panels draw the tabs, Object open (the e2e specs' Outliner, and the Inspector in its own group). FC2-4:
@@ -681,12 +699,16 @@ describe('the mounted Forge: the first registrants (FUI-1) and the editor seam (
     // `.fx-right`'s `data-forge-dock-layout` (no right dock, D2).
     const tabs = (): string[] => [...dockOf(document, 'object').querySelectorAll<HTMLElement>(':scope > .fx-dg-tabs .fx-dg-tab')].map((b) => b.dataset['forgeTab'] ?? '');
     expect(tabs()).toEqual(['object', 'map', 'content', 'agent']);
-    expect(drawnPanels(document).filter((id) => !OFF_THE_RIGHT.has(id))).toEqual(['outliner', 'inspector']);
+    // PR #6 (the Forge's owner, OT.R112): his Tool panel drawn in its own group under the Inspector (page.ts DEFAULT_DOCK `g-tool`).
+    expect(drawnPanels(document).filter((id) => !OFF_THE_RIGHT.has(id))).toEqual(['outliner', 'inspector', 'tool-settings']);
     openMenu(document);
     const labels = [...document.querySelectorAll('.fx-menu li .fx-menu-label')].map((l) => l.textContent);
     // FC2-4: Settings is his "Map Settings" (its panel's title, OT.R112); its lighting row "Night / day" (this branch's).
-    const wanted = ['Inspector', 'Outliner', 'Map Settings', 'Wireframe', 'Night / day', 'Friendly fire', 'Connect your agent', 'Starter experiences', 'Saves'];
+    // PR #6: the match's own settings (Friendly fire among them) are no rows of the map's (the Forge's owner (crispy, OT.R112),
+    // 2026-11-25: "the user/lobby creator can define these, doesn't make sense we define it"; settingsPanel.ts).
+    const wanted = ['Inspector', 'Outliner', 'Map Settings', 'Wireframe', 'Night / day', 'Connect your agent', 'Starter experiences', 'Saves'];
     for (const label of wanted) expect(labels).toContain(label);
+    expect(labels).not.toContain('Friendly fire');
     expect(labels.filter((l) => l === 'Connect your agent')).toHaveLength(1);
     expect([...document.querySelectorAll('.fx-menu li.is-head')].map((h) => h.textContent)).toContain(PANELS_MENU_HEADING);
     shell.unregister('agent');
@@ -729,21 +751,26 @@ describe('the mounted Forge: the first registrants (FUI-1) and the editor seam (
   /*
    * FC2-4: the two fold cases below folded the Outliner. In the contributor's dock shell the Outliner is alone in its
    * Object tab and a tab of one section is always open, its fold neither taken nor kept (EDITOR-MAP D9; dockShell.ts:173,
-   * 660) -- by his design. The same intent, a folded section kept across a reload, on a tab of several sections: Map
-   * Settings in his Map tab, the Light rig beside it the control that stays open (as the Inspector was).
+   * 660) -- by his design. The same intent, a folded section kept across a reload, on a tab of several sections.
+   * PR #6: his Map tab holds Map Settings alone now (the light rig folded into it; Rules and the starters moved to Content,
+   * the Forge's owner (crispy, OT.R112), 2026-11-25: "can we just move this to the content panel"), so it is always open;
+   * the tab of several is Content: Local files (open by default) folded, Rules (folded by default) opened -- both kept.
    */
   const foldSettings = async (): Promise<void> => {
-    showTab(document, 'map');
-    const settings = shownPanel(document, 'settings') as HTMLDetailsElement;
-    expect(settings.open).toBe(true);
-    settings.open = false;
-    settings.dispatchEvent(new Event('toggle'));
+    showTab(document, 'content');
+    const files = shownPanel(document, 'creator-assets') as HTMLDetailsElement;
+    const rules = shownPanel(document, 'rules') as HTMLDetailsElement;
+    expect([files.open, rules.open]).toEqual([true, false]);
+    files.open = false;
+    files.dispatchEvent(new Event('toggle'));
+    rules.open = true;
+    rules.dispatchEvent(new Event('toggle'));
     await new Promise((done) => setTimeout(done, 5));              // the browser's own queued toggle events run
   };
   const expectSettingsFolded = (): void => {
-    showTab(document, 'map');
-    expect((shownPanel(document, 'settings') as HTMLDetailsElement).open).toBe(false);
-    expect((shownPanel(document, 'environment') as HTMLDetailsElement).open).toBe(true);
+    showTab(document, 'content');
+    expect((shownPanel(document, 'creator-assets') as HTMLDetailsElement).open, 'Local files: folded, kept').toBe(false);
+    expect((shownPanel(document, 'rules') as HTMLDetailsElement).open, 'Rules: opened, kept').toBe(true);
   };
 
   it('remembers a folded panel across a reload of the page', async () => {
@@ -817,6 +844,119 @@ describe('the mounted Forge: the first registrants (FUI-1) and the editor seam (
     expect(api.read().layout).toEqual(before.layout);
     // Nor is a piece staged while a placement is not admitted.
     expect(await editor.stagePiece('MP84:synthetic')).toBeNull();
+  }, 90_000);
+
+  /**
+   * LATER 2197 (OT.R207 (1): a key listener the Forge delta adds lives only while the Forge page is mounted, or is removed
+   * at its unmount; product track, the Forge's own editor, OT.R112): the delta's document listeners -- the scatter brush's
+   * Shift and Escape (`scatterBrush.ts`), an open tool list's Escape and outside press (`toolMenu.ts`), the tooltip's
+   * (`tooltip.ts`, whose undo the page dropped at `installTooltips(doc)`) and the asset browser's Objects menu's Escape and
+   * outside press (page.ts, `objectKindMenu`) -- each removed, or its signal aborted, at the page's teardown (a `pagehide`
+   * that is not the back/forward cache). Each is told by where it was added (the call's stack), the Objects menu's by its
+   * handler. The review's F3 (a2e7efd696): the viewport panels' fold (`legendFold.ts`, its undo dropped at
+   * `installLegendFolds(doc)` the same way) is counted too. A browser adaptation's test; nothing of the game's.
+   */
+  it("LATER 2197: the Forge delta's document listeners come off at the page's teardown", async () => {
+    type Seen = { type: string; fn: unknown; capture: boolean; signal: AbortSignal | undefined; from: string | null };
+    const added: Seen[] = [], removed: Seen[] = [];
+    const captureOf = (o: unknown): boolean => (typeof o === 'boolean' ? o : !!(o as { capture?: boolean } | undefined)?.capture);
+    const FROM = /[\\/]forge[\\/](scatterBrush|toolMenu|tooltip|legendFold)\.ts/;
+    const fromOf = (fn: unknown, stack: string): string | null => FROM.exec(stack)?.[1]
+      ?? (typeof fn === 'function' && /\bobjectKindMenu\b/.test(String(fn)) ? 'objectKindMenu' : null);
+    const add = document.addEventListener.bind(document), rem = document.removeEventListener.bind(document);
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = 100;
+    const onAdd = vi.spyOn(document, 'addEventListener').mockImplementation(((t: string, f: EventListenerOrEventListenerObject, o?: boolean | AddEventListenerOptions) => {
+      added.push({ type: t, fn: f, capture: captureOf(o), signal: typeof o === 'object' ? o.signal : undefined, from: fromOf(f, new Error().stack ?? '') });
+      return add(t, f, o);
+    }) as typeof document.addEventListener);
+    const onRemove = vi.spyOn(document, 'removeEventListener').mockImplementation(((t: string, f: EventListenerOrEventListenerObject, o?: boolean | EventListenerOptions) => {
+      removed.push({ type: t, fn: f, capture: captureOf(o), signal: undefined, from: null });
+      return rem(t, f, o);
+    }) as typeof document.removeEventListener);
+    try {
+      const { mountForge } = await import('../../src/forge/page');
+      await mountForge(document);
+      // An open tool list holds its two document listeners (`toolMenu.ts` `show`) until it closes: the Spawn list opened
+      // (PR #6: page.ts `modeMenuSection`, as `./spawnAtOnce.test.ts` opens it).
+      document.querySelector<HTMLButtonElement>('.fx-tools-row [data-command-menu="spawn"]')!.click();
+      expect(document.querySelector<HTMLElement>('.fx-tool-menu-list[aria-label="Spawn"]')!.hidden, 'the Spawn list open').toBe(false);
+      window.dispatchEvent(new PageTransitionEvent('pagehide'));
+      const ours = added.filter((a) => a.from !== null);
+      // The tooltip among them: a teardown that dropped its undo left the document marked installed, so the next mount in
+      // it (this one, after the cases above) installed no tooltip at all.
+      expect.soft([...new Set(ours.map((a) => a.from))].sort(), 'each source added its listeners at this mount').toEqual(['legendFold', 'objectKindMenu', 'scatterBrush', 'toolMenu', 'tooltip']);
+      const gone = (a: Seen): boolean => a.signal?.aborted === true || removed.some((r) => r.type === a.type && r.fn === a.fn && r.capture === a.capture);
+      expect(ours.filter((a) => !gone(a)).map((a) => `${a.from}: ${a.type}`), 'left on the document after the teardown').toEqual([]);
+    } finally {
+      Error.stackTraceLimit = limit;
+      onAdd.mockRestore();
+      onRemove.mockRestore();
+    }
+  }, 90_000);
+
+  /**
+   * LATER 2197, its second part (the Forge look's point D, rendered at 0b44ca1d3b: "in the about 3 s between Play and the
+   * match the pop-out's keys still reach the editor"): a popped-out window's `forward` sends nothing while a match or Walk
+   * is STARTING either -- the page busy with its Play, a lobby's match or Walk (`busyCause`), before the match's class or
+   * Walk's is on the body, which R1003's first line reads (`./releaseGate.test.ts` pins it). Pinned at the source: a
+   * pop-out needs a second window, which jsdom does not open.
+   */
+  it('LATER 2197: a popped-out window forwards no key while a match or Walk is starting (the load before its class)', () => {
+    const at = dirname(fileURLToPath(import.meta.url));
+    const lines = readFileSync(resolve(at, '../../src/forge/page.ts'), 'utf8').split('\n').map((l) => l.replace(/\r$/, ''));
+    const head = lines.findIndex((l) => l.trim() === 'const forward = (e: KeyboardEvent): void => {');
+    expect(head, 'one `forward`').toBeGreaterThan(0);
+    const body = lines.slice(head + 1, head + 4).map((l) => l.trim());
+    expect(body[0]).toBe("if (doc.body.classList.contains(FORGE_MATCHING_CLASS) || doc.body.classList.contains('is-playing')) return;");
+    // The review's F4: nothing before the renderer exists (the case below), then the starts.
+    expect(body[1]).toBe('if (!rendererMade) return;');
+    expect(body[2]).toBe("if (busy && (busyCause === 'play' || busyCause === 'lobbyMatch' || busyCause === 'walk')) return;");
+  });
+
+  /**
+   * LATER 2197's review F4 (a2e7efd696, seat-door): `forward` read `busy` and `busyCause` before their `let` ran -- declared
+   * after the renderer's await -- so a key in a popped-out window while the renderer started threw a ReferenceError in
+   * the listener (nothing forwarded, a console error). The page's own `popOut` (taken from its dock shell's options) is
+   * given a second document while the renderer's start is held: its key listener throws nothing and sends the page
+   * nothing; once the page is up the same key reaches the page's body. A browser adaptation's test; nothing of the game's.
+   */
+  it("LATER 2197 (review F4): a popped-out window's key before the renderer exists is refused, not a ReferenceError; after, forwarded", async () => {
+    let release!: () => void;
+    rendererHold.until = new Promise<void>((done) => { release = done; });
+    dockSeen.popOut = null;
+    const reached: string[] = [];
+    const hear = (e: Event): void => { reached.push((e as KeyboardEvent).key); };
+    let mounting: Promise<unknown> | null = null;
+    try {
+      const { mountForge } = await import('../../src/forge/page');
+      mounting = mountForge(document);
+      await vi.waitFor(() => expect(dockSeen.popOut, 'the page made its dock shell (before the renderer)').not.toBeNull(), { timeout: 30_000 });
+      const pop = document.implementation.createHTMLDocument('pop-out');
+      const keys: EventListener[] = [];
+      const add = pop.addEventListener.bind(pop);
+      const onAdd = vi.spyOn(pop, 'addEventListener').mockImplementation(((t: string, f: EventListenerOrEventListenerObject, o?: boolean | AddEventListenerOptions) => {
+        if (t === 'keydown' && typeof f === 'function') keys.push(f as EventListener);
+        return add(t, f, o);
+      }) as typeof pop.addEventListener);
+      const off = dockSeen.popOut!({ document: pop } as unknown as Window);
+      onAdd.mockRestore();
+      expect(keys, "the pop-out's `forward`").toHaveLength(1);
+      document.body.addEventListener('keydown', hear);
+      const press = (): KeyboardEvent => new KeyboardEvent('keydown', { key: 'F13', code: 'F13', bubbles: true, cancelable: true });
+      expect(() => keys[0]!(press()), 'no ReferenceError: the state it reads is declared before the dock shell').not.toThrow();
+      expect(reached, 'refused: nothing sent to the page before its renderer exists').toEqual([]);
+      release();
+      await mounting;
+      keys[0]!(press());
+      expect(reached, 'forwarded to the page once it is up').toEqual(['F13']);
+      if (typeof off === 'function') off();
+    } finally {
+      document.body.removeEventListener('keydown', hear);
+      release?.();
+      rendererHold.until = Promise.resolve();
+      await mounting?.catch(() => undefined);                       // the mount finished, so the teardown after takes it down
+    }
   }, 90_000);
 });
 

@@ -28,10 +28,12 @@ describe('FUN_00379f70: the caption into line nodes', () => {
     expect(lines('AA A A', 36)).toEqual(['AA', 'A A']);
   });
   it('the line is built a byte at a time: a lone lead byte is measured, and may end the line (FUN_00362e00, FUN_00362b70)', () => {
-    // 'A \xC2' measures 10 + 6 + 10 (the lead before the terminator decodes to 0, drawn as 'A'), 26 >= 25: cut back.
-    // Read as whole characters, 'A ' + 0x80 (no glyph: the first, ' ', 6) measures 22 and stays one line.
+    // LATER 1783 (r0004's '?'): the lead before the terminator decodes to 0, an unknown code, so it measures as the
+    // face's '?' -- on this face, which holds none, its lowest glyph ' ' (6): 'A \xC2' measures 10 + 6 + 6 = 22 < 25, and
+    // the line stays whole. Was (the letter 'A' + code % 26): code 0 drew 'A' (10), 26 >= 25, cut back after 'A'.
     const l = wrapLines(f, 'A \xC2\x80', spec);
-    expect(l.map((x) => [x.bytes, x.codes])).toEqual([[[0x41], [0x41]], [[0xc2, 0x80], [0x80]]]);
+    expect(l).toHaveLength(1);
+    expect(l[0]!.bytes).toEqual([0x41, 0x20, 0xc2, 0x80]);
   });
   it('#Crgb is counted and read in bytes: a colour byte >= 0xC0 is one signed byte, not a lead', () => {
     const l = wrapLines(f, 'A#C\xC3\x80\x80A', spec);

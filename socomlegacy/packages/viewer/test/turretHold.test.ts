@@ -370,15 +370,16 @@ async function netRig(o: {
    */
   pressAtWord?: boolean;
   /**
-   * A1 (the controller's pin, 2026-10-22): the room's take pinned to M - 1 + `pinWord` -- the take's word (`mountTake`) and a
+   * A1 (the controller's pin, 2026-10-22; since R165, LATER 1886, on time): the take's word (`mountTake`) and a
    * `pressAtWord` press held out of the injector and handed to the room in send order (the press, then the word: one
-   * TCP stream's) right after the room step on which it has run command M - 1 + `pinWord`, so it takes before M + `pinWord`
-   * (`room.ts` `mountWord`: `max(m, sim.seq + 1)`). Why: the injector's reliable queue computes `due` on the real
-   * `performance.now` while this rig fakes `setTimeout` alone (B129's seam), so a word queued behind the press landed a
-   * timer late by however much real time the run took -- the take on M - 1 + 2 or + 3 at 50 ms between runs. Pinned, the
-   * re-key runs the same way every run; the rest of the rig's traffic still rides the injector. 0 or absent: not pinned.
+   * TCP stream's) just before the room step that first runs a command at or above M -- the order the real socket keeps,
+   * the word sent before command M -- so the room takes on M. Why: the injector's reliable queue computes `due` on the
+   * real `performance.now` while this rig fakes `setTimeout` alone (B129's seam), so a word queued behind the press landed
+   * a timer late by however much real time the run took (was: pinned late on purpose, M - 1 + 3 / 6 / 9, the room taking
+   * on the next command; R165 now refuses a word that late, 'mountTake: late'). The rest of the rig's traffic still rides
+   * the injector. Absent or false: not pinned.
    */
-  pinWord?: number;
+  pinWord?: boolean;
 }) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const bytes = new Uint8Array(readFileSync(resolve(DISC!, 'RUN/MP51.ZDB')));
@@ -413,7 +414,7 @@ async function netRig(o: {
   /** A1 (`pinWord`): the press and the word held for the room, the command after which they go, and the room's count then. */
   const heldMsgs: ClientEvent[] = [];
   let heldUntil: number | null = null, deliveredAt: number | null = null;
-  const pinned = (o.pinWord ?? 0) > 0;
+  const pinned = o.pinWord === true;
   const client = new NetClient({ url: 'loopback:', map: 'MP51', name: 'Solo', socket, simulate: { latencyMs: o.latencyMs, loss: 0 }, random }, walk);
   const turrets = new TurretPage({
     turrets: () => map.turrets ?? [],
@@ -429,7 +430,7 @@ async function netRig(o: {
       send: (ev) => {
         if (ev.type === 'mount') mountSeq = ev.seq;
         if (ev.type === 'mountTake') wordSeq = ev.seq;
-        if (pinned && ev.type === 'mountTake') { heldMsgs.push(ev); heldUntil = ev.seq - 1 + o.pinWord!; return; }   // A1: the pin
+        if (pinned && ev.type === 'mountTake') { heldMsgs.push(ev); heldUntil = ev.seq; return; }   // A1: the pin (before M runs)
         client.send(o.older ? unworded(ev) : ev);
       },
     } : null),
@@ -505,14 +506,15 @@ async function netRig(o: {
         lastCam = cam;
       }
       else {
-        match.step(); nextRoom += roomDt;
-        // A1 (`pinWord`): the held press and word to the room once it has run M - 1 + k, in their send order.
-        const ranTo = match.room.player(client.id!)?.sim.seq ?? -1;
-        if (heldUntil !== null && ranTo >= heldUntil) {
-          deliveredAt = ranTo;
+        // A1 (`pinWord`): the held press and word to the room, in their send order, before the step that first runs a
+        // command at or above M (queued there: the word sent before command M, as the socket orders them).
+        const rp = match.room.player(client.id!) as unknown as { sim: { seq: number }; queue: { seq: number }[] } | undefined;
+        if (heldUntil !== null && rp && rp.queue.some((c) => c.seq >= heldUntil!)) {
+          deliveredAt = rp.sim.seq;
           for (const ev of heldMsgs.splice(0)) match.room.text(client.id!, ev);
           heldUntil = null;
         }
+        match.step(); nextRoom += roomDt;
       }
       await flush();
     }
@@ -600,27 +602,15 @@ async function netRig(o: {
  */
 const N_CLIP_FRAMES_AT_60 = 8;
 
-/**
- * A1 (the fresh review's fold 1, decided (a) by the controller 2026-10-22: accepted and named; research 215 s8.6 "A1,
- * branch B", the re-key): the MEASURED lead of the page's own body over the room's through the mount clip when the room's
- * take lands later than the page's M -- not a tolerance. The page steps its clip from M and, re-keyed on the room's later
- * `steer.after`, pauses until the room's count passes its steps; the room steps from its take, so through the clip the page
- * leads by the steps it took before the re-key landed, and the two meet at the room's hold (0.0000 from `after` + 17).
- * Units of the world, by one-way latency, at the take's offset each case pins (REKEY_WORD_AT: + 3, + 6, + 9), the lead
- * measured at that offset on 2026-10-22 (dev-disc, `simulate` on fake timers) plus 1e-3: 50 ms 3.039 (+ 3; an unpinned
- * run's + 2 gave 2.099), 100 ms 5.224, 150 ms 6.882. Unpinned, the late take was the rig's own artefact, its offset set
- * by real elapsed time (the late word behind the press, B129's seam: the injector drains on `performance.now`, the rig
- * fakes `setTimeout` alone); pinned, each case re-keys alike every run. In a browser the late take arises only from the
- * 2 s bound or a lost command. LATER 311 owes the catch-up that would remove it (its RED: within 0.25 through the clip).
+/*
+ * A1 (the fresh review's fold 1, decided (a) by the controller 2026-10-22; research 215 s8.6 "A1, branch B", the re-key):
+ * the page's own body led the room's through the mount clip when the room's take landed later than the page's M -- 3.039,
+ * 5.224, 6.882 units at 50 / 100 / 150 ms, measured 2026-10-22 on a late word pinned at M - 1 + 3 / 6 / 9 (the constants
+ * REKEY_CLIP_LEAD_BOUND and REKEY_WORD_AT, removed with the late take). Since the controller's R165 (LATER 1886) a late
+ * word is refused ('mountTake: late'), so the late-press cases below take on M (0.25 through the clip, T81-4's bar); a
+ * later take is left only after a LOST or dropped M, which these cases do not make: the A1 block's lost-M case does,
+ * and pins the re-key's lead there (one steer step, 1.064, measured 2026-11-30). LATER 311 owes the catch-up.
  */
-const REKEY_CLIP_LEAD_BOUND: Readonly<Record<number, number>> = { 50: 3.04, 100: 5.225, 150: 6.883 };
-/**
- * A1 (the controller's pin): the offset k each late-press case pins the room's take to (`netRig`'s `pinWord`: the take
- * before M + k, `after` = M - 1 + k), by one-way latency -- the offsets the unpinned runs landed on (+ 3 at 50 ms, its larger;
- * + 6; + 9), so REKEY_CLIP_LEAD_BOUND's values are the leads measured at these very offsets (3.039, 5.224, 6.882, each plus
- * 1e-3). 0 ms: none (no re-key; 0.25 through the clip). Confirmed pinned, two runs identical (3.0393, 5.2241, 6.8816).
- */
-const REKEY_WORD_AT: Readonly<Record<number, number>> = { 0: 0, 50: 3, 100: 6, 150: 9 };
 
 describe.skipIf(!HAVE)('LATER 96, the page half: the own mount steer keyed on the command sequence (MP51, mp51_turret01, `simulate`)', () => {
   afterEach(() => { vi.useRealTimers(); });
@@ -885,18 +875,17 @@ describe.skipIf(!HAVE)('A1: the mount on the word -- page = room through the tri
    * carried (`room.ts` `reloadPress` returns for a mounted body). Met here under `?lag` (`simulate`): R pressed in the frame
    * this page hears its reservation, the press sent ahead of the take's word -- the injector keeps the page's reliable
    * messages in order (`client.ts` `pumpReliable`), so the press reaches the room before the word, and the room's take
-   * (on the word, or on the next command run after a late word) finds it: the delay carried (`mountKit`). Said here,
-   * measured: the limit is not met on the word path, at any latency below. Unpinned, the word came a one-way latency late
-   * here (the take on M - 1 + 2 or + 3, + 6, + 9; the page re-keys) -- the injector drains its reliable queue on
-   * `performance.now` while this rig fakes `setTimeout` alone, so a second reliable message queued behind the press waits a
-   * timer more (B129's seam; HAZARDS, "tests"); on one clock the two leave together. Since the controller's pin the press
-   * and the word go to the room in send order at a fixed command (`pinWord`, REKEY_WORD_AT), so each case re-keys alike
-   * every run; the press's order ahead of the word -- what the case is about -- is TCP's, kept.
+   * (on the word, on M) finds it: the delay carried (`mountKit`). Said here, measured: the limit is not met on the word
+   * path, at any latency below. Unpinned, the word came a one-way latency late here -- the injector drains its reliable
+   * queue on `performance.now` while this rig fakes `setTimeout` alone, so a second reliable message queued behind the
+   * press waits a timer more (B129's seam; HAZARDS, "tests"); on one clock the two leave together. Since the controller's
+   * pin the press and the word go to the room in send order before the room runs M (`pinWord`), as the socket orders them;
+   * was: at M - 1 + 3 / 6 / 9 on purpose, a late take the page re-keyed on -- refused since the controller's R165 (LATER
+   * 1886). The press's order ahead of the word -- what the case is about -- is TCP's, kept.
    */
   for (const latencyMs of [0, 50, 100, 150]) {
     it(`${latencyMs} ms one way, 60 Hz: R pressed in the take's frame (ReloadDelay 1 s), the press ahead of the word -- there at the take, carried (the late press not met)`, { timeout: 180_000 }, async () => {
-      const k = REKEY_WORD_AT[latencyMs] ?? 0;
-      const r = await netRig({ latencyMs, hz: 60, pressAtWord: true, pinWord: k });
+      const r = await netRig({ latencyMs, hz: 60, pressAtWord: true, pinWord: true });
       const room = r.player() as unknown as { records: { reloadDelay?: number }[]; sim: { weapon: number } };
       room.records[room.sim.weapon] = { ...room.records[room.sim.weapon]!, reloadDelay: 1 };   // the Spas 12's class of delay (1 s: the 870's)
       // The room's own decision at the take (`room.ts` `mountKit`, private; read here as the rig reads `settle`): the press's
@@ -909,12 +898,8 @@ describe.skipIf(!HAVE)('A1: the mount on the word -- page = room through the tri
       await r.mount();
       await r.advance(1000);                                         // past M + 40 at every latency here
       const M = r.wordSeq()!, P = r.pressSeq()!, after = r.after()!;
-      // The fresh review's fold 1: the take re-keyed (from 50 ms, `after` past M - 1) -- the page's own steer, keyed on M - 1
-      // until the room's take is heard, pauses there until the room's count passes its own steps (`keyedStep`), with no
-      // restart from the room's body. Page against room after each command from the take through M + 40: through the clip
-      // within 0.25 (T81-4's bar) on a take on M, within the measured lead on a re-keyed one (REKEY_CLIP_LEAD_BOUND, the
-      // controller's call (a): accepted, named; LATER 311 owes its removal), and page-room 0.000 (1e-3) from the room's hold,
-      // `after` + 17 (LATER 96's), every case.
+      // Page against room after each command from the take (on M: R165 leaves no late take) through M + 40: through the
+      // clip within 0.25 (T81-4's bar), and page-room 0.000 (1e-3) from the room's hold, `after` + 17 (LATER 96's), every case.
       let clip = 0, held = 0, compared = 0;
       const cells: string[] = [];
       for (let s = after + 1; s <= M + 40; s++) {
@@ -927,13 +912,61 @@ describe.skipIf(!HAVE)('A1: the mount on the word -- page = room through the tri
       }
       console.log(`A1 late press ${latencyMs} ms: the press on ${P} (M - ${M - P}), the take after ${after} (M - 1 + ${after - (M - 1)}); at the take ${JSON.stringify(kit)}; page-room from the take ${clip.toFixed(4)} at most through the clip, ${held.toFixed(4)} from the room's hold, over ${compared} commands (k from after: ${cells.join(' ')}); replayed ${JSON.stringify(r.replayedAt)}`);
       expect(P, "R pressed in the take's frame: named M - 1").toBe(M - 1);
-      expect(after - (M - 1), `the take pinned on M - 1 + ${k} (delivered after the room ran ${r.deliveredAt()})`).toBe(k);
+      expect(after, `the take on M (the word delivered after the room ran ${r.deliveredAt()})`).toBe(M - 1);
       expect(kit, 'one take, the press there (its window from P), the delay carried').toEqual([{ seq: after + 1, press: P, carry: { until: expect.any(Number), lands: true } }]);
       expect(compared, 'every command from the take to M + 40 compared').toBe(M + 40 - after);
-      const rekeyed = k > 0;
-      const bar = rekeyed ? REKEY_CLIP_LEAD_BOUND[latencyMs]! : 0.25;
-      expect(clip, rekeyed ? `page-room through the clip, within the measured re-key lead at ${latencyMs} ms (research 215 s8.6, LATER 311)` : 'page-room through the clip, within 0.25 (T81-4)').toBeLessThanOrEqual(bar);
+      expect(clip, 'page-room through the clip, within 0.25 (T81-4)').toBeLessThanOrEqual(0.25);
       expect(held, "page-room from the room's hold (LATER 96: 0.000)").toBeLessThanOrEqual(1e-3);
+    });
+  }
+
+  /**
+   * The one route R165 leaves to a take later than M (LATER 1886; LATER 311; fold 2's D1): command M LOST -- dropped from
+   * every batch, the redundancy's cover too (`lose`) -- the word on time (`pinWord`: before the room runs a command at or
+   * above M). The room's queue goes on past M at `GAP_WAIT` and the take is made before the first command it runs above M
+   * (`takeMount`'s re-ask in `run`), so `steer.after` is later than the page's own M - 1 and the page re-keys on it
+   * (`turretPage.ts`, the re-key; `keyedStep`'s pause): it keeps the steps it took from M and places nothing until the
+   * room's count passes them. Measured: the page's lead over the room after each command through the clip, the drawn
+   * body's largest step a frame against the grid's bar (two steer steps a tick: no snap), and page-room from the room's
+   * hold. Not walked (the trip is A1's cases above): the take's place is the reservation's. Measured 2026-11-30 (this
+   * rig): the take after M (M - 1 + 1), the room mounted from M + 1; the lead 1.064 at most at 50 / 100 / 150 ms -- one
+   * steer step, the one command (M) the page ran mounted and the room never ran -- gone by k = 13 (50 ms) or 17 (100, 150
+   * ms) from M; the drawn step 1.064 at most against a bar of 2.128; 0.000 from the room's hold; no catch-up (`replayed`
+   * never called) and no snap beyond the rig's two at the spawn (the on-time cases' two). Pinned: the lead within one
+   * steer step. Was (before R165): the re-key's lead measured on a LATE word, 3.04 / 5.22 / 6.88 (the word M - 1 + 3 / 6 /
+   * 9), a route R165 now refuses.
+   */
+  for (const latencyMs of [50, 100, 150]) {
+    it(`${latencyMs} ms one way, 60 Hz: command M lost, the word on time -- the room takes after M, the page re-keys: its lead (the one command M it ran mounted) bounded by a steer step, the re-key pause itself not pinned here (unit pins: turretPage retook, doorClip mountRekey), no snap, page = room from the hold`, { timeout: 180_000 }, async () => {
+      let rig: Awaited<ReturnType<typeof netRig>> | undefined;
+      const r = rig = await netRig({ latencyMs, hz: 60, pinWord: true, lose: (s) => rig !== undefined && s === rig.wordSeq() });
+      await r.mount();
+      await r.advance(1500);                                         // past the gap, the re-key and M + 40 at every latency here
+      const M = r.wordSeq()!, after = r.after()!;
+      const roomMounted = [...r.roomMounted].filter(([, m]) => m).map(([s]) => s).sort((a, b) => a - b)[0];
+      let lead = 0, held = 0, compared = 0;
+      const cells: string[] = [];
+      for (let s = M; s <= M + 40; s++) {
+        const p = r.pageAt.get(s), q = r.roomAt.get(s);
+        if (!p || !q) continue;
+        const d = Math.hypot(p[0] - q[0], p[2] - q[2]);
+        if (s < after + 17) lead = Math.max(lead, d); else held = Math.max(held, d);
+        compared++;
+        cells.push(`${s - M}:${d.toFixed(3)}`);
+      }
+      const bar = 2 * r.steerStep(), step = Math.max(...r.frames.map((f) => f.step));
+      console.log(`A1 lost M ${latencyMs} ms: M ${M}, the take after ${after} (M - 1 + ${after - (M - 1)}), the room mounted from M + ${roomMounted! - M}; the word delivered after the room ran ${r.deliveredAt()}; the page's lead through the clip ${lead.toFixed(4)} at most, ${held.toFixed(4)} from the room's hold, over ${compared} commands (k from M: ${cells.join(' ')}); the drawn step ${step.toFixed(3)} at most (bar ${bar.toFixed(3)}); replayed ${JSON.stringify(r.replayedAt)}; corrections ${JSON.stringify(r.client.corrections)}`);
+      expect(r.roomAt.has(M), 'the room never ran M (lost)').toBe(false);
+      expect(r.deliveredAt(), 'the word on time: delivered before the room ran M').toBe(M - 1);
+      expect(after, 'the take before the first command the room runs above M: steer.after M (the re-key)').toBe(M);
+      expect(roomMounted, 'the room runs M + 1 mounted').toBe(M + 1);
+      expect(lead, 'the re-key leaves the page ahead through the clip').toBeGreaterThan(0);
+      expect(lead, "the page's lead through the clip within one steer step (measured 1.064)").toBeLessThanOrEqual(r.steerStep() + 1e-3);
+      expect(step, 'the drawn step within the bar: no snap through the clip').toBeLessThanOrEqual(bar);
+      expect(r.client.corrections.snapped, "no snap but the rig's two at the spawn").toBe(2);
+      expect(compared, 'every command the room ran from M + 1 to M + 40 compared').toBe(40);
+      expect(held, "page-room from the room's hold (LATER 96: 0.000)").toBeLessThanOrEqual(1e-3);
+      expect(r.replayedAt, 'no catch-up: the seam never called').toEqual([]);
     });
   }
 });

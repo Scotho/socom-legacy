@@ -28,7 +28,7 @@ function boot(install: InstallSurface = 'chromium') {
   const options = liveOptions(() => { page?.render(); }, { launcher: launcher(), signedIn: () => false, pads: () => [], touch: () => false, install: () => install });
   const sample = sampleAdapters();
   page = bootConsole(document, window, { ...sample, data: 'live', states: undefined, options, session: { ...sample.session, signedIn: () => false } } as Adapters, { keymap: true });
-  page.ctl.doAct('opt:app');
+  page.ctl.doAct('opt:system');   // LUI-2: System (was the tab id app)
   page.render();
   return { ctl: page.ctl, options };
 }
@@ -101,15 +101,19 @@ describe('LR-5: Settings > App', () => {
   it('a notice mounting under a stale focus never moves the focused row: Cross on row 1 is not Restart (review-lr-5 F1)', async () => {
     const restart = vi.fn();
     const { ctl } = boot();
-    ctl.S.opt.row = 1;                                              // the pad rests on the App tab's second row
-    const before = optRowLabel(optRowEls()[1]!);
+    // LUI-2: the pad rests on System's kept-disc row (nothing kept: its Cross does nothing), found by its label, not a bare index
+    const at = optRowEls().findIndex((r) => optRowLabel(r) === 'Remove downloaded content');
+    expect(at).toBeGreaterThanOrEqual(0);
+    ctl.S.opt.row = at;
+    const before = optRowLabel(optRowEls()[at]!);
     showUpdateNotice(document, { restart });                        // a build lands now; no render in between
     ctl.press('cross');
     await flush();
     expect(restart).not.toHaveBeenCalled();
-    expect(optRowLabel(optRowEls()[1]!)).toBe(before);              // the page was redrawn (notify) and row 1 is still that row
+    expect(ctl.S.overlay).toBeNull();                               // and no panel or dialog opened by that Cross
+    expect(optRowLabel(optRowEls()[at]!)).toBe(before);             // the page was redrawn (notify) and the row is still that row
     const u = row(UPDATE_NOTICE.replace(/, restart$/, ''))!;
-    expect(optRowEls().indexOf(u)).toBeGreaterThan(1);              // after the kept-disc row, never before
+    expect(optRowEls().indexOf(u)).toBeGreaterThan(at);             // after the kept-disc row, never before
   });
 
   it('Remove downloaded content stays the danger verb behind its confirm (LP.R10), locked with nothing kept', () => {

@@ -5,6 +5,7 @@ import { HOLD_CLIPS, holdFamily, Walker, type HoldClip, type TraversalHooks } fr
 import { GrenadeThrower } from '../src/grenade';
 import type { PlaySnapshot } from '../src/walk';
 import { fireAllowed, fireCapability, type PlayingMotion } from '../src/net/fireCapability';
+import type { PlaceGateRefusal } from '../src/net/placeGate';
 
 /**
  * R4P-211 (r0004 parity sprint plan; items R4-FIRE-GATE, R4B-08a; leads L48, L152, L368; reading, pending review): the
@@ -24,8 +25,8 @@ import { fireAllowed, fireCapability, type PlayingMotion } from '../src/net/fire
  *   1442 the pistol's standing throw plays the rifle's `Throw grenade`, the term too -- no pistol throw is excused (L368;
  *   `Walker.throwOnTop`; *was* the standing throw excused).
  * - `CZKit::HandleFireWeapon` r0001 0x5be9a0 / r0004 0x5c5550: the claymore's placing timer 1.3 s (D4:L517000-517071);
- *   a re-press inside it places once on the page (`GrenadeThrower.startPlacing` refuses while `placing`) -- a pin of the
- *   page's outcome (the claymore's own r0004 outcome is `R4_PLACE_NOFIRE_READING`, settled by capture C22).
+ *   a re-press inside it rewrites the timer to 1.3 and does not re-push the clip, so one charge lands 1.3 s after the
+ *   LAST press (LATER 1789; atlas-parity's read later1789-placing-in-flight.md and its erratum (sha256 f72c1c6a...); reading, pending review; `GrenadeThrower.pull`).
  *
  * Every value here is a synthetic comparator input or the port's own clip names; the disc's NoFire values for these
  * clips are `R4_TRAVERSAL_NOFIRE_READING`'s, not asked here.
@@ -166,24 +167,26 @@ function floor(): Grid {
   return buildGrid(params, [], [], [f], [{ modelName: 'worldmodel', path: 'worldmodel/f0', first: 0, count: 1 }]);
 }
 
-function seal() {
+function seal(gate: { refused: PlaceGateRefusal | null } = { refused: null }) {
   const map = floor();
   const g = new GrenadeThrower({
     grid: () => map, snapshot: () => snap(), view: () => 'third', handPoint: () => [102, 62, 192],
     aim: () => ({ eye: [100, 62, 200], far: [400, 62, 200] }), actors: () => [],
+    placeRefused: () => gate.refused,
   });
   g.setRecords([CLAYMORE]);
   g.setKit(['Claymore', null, null]);
-  const placed: string[] = [], refused: string[] = [];
+  const placed: string[] = [], refused: string[] = [], starts: string[] = [];
   g.on('place', (e) => placed.push(e.item));
   g.on('refuse', (r) => refused.push(r.text));
+  g.on('throwStart', (e) => starts.push(e.anim.clip));
   const run = (seconds: number): void => { for (let t = 0; t < seconds - 1e-9; t += 1 / 60) g.update(1 / 60); };
-  return { g, placed, refused, run };
+  return { g, placed, refused, starts, run };
 }
 
-describe('R4P-211 (R4B-08a): a claymore re-pressed during its 1.3 s placing places once (HandleFireWeapon r0004 0x5c5550)', () => {
+describe('LATER 1789: a claymore re-pressed during its 1.3 s placing re-arms the timer and places once (HandleFireWeapon r0004 0x5c5550)', () => {
   for (const again of [0.3, 0.7, 1.1]) {
-    it(`a re-press at ${again} s: the placing not restarted, one claymore down at 1.3 s, one spent`, () => {
+    it(`RED: a re-press at ${again} s: the clip not restarted, +0x87c back to 1.3, one claymore down 1.3 s after the re-press, one spent`, () => {
       const s = seal();
       expect(s.g.select('Claymore')).toBe(true);
       const before = s.g.stats().left;
@@ -196,13 +199,35 @@ describe('R4P-211 (R4B-08a): a claymore re-pressed during its 1.3 s placing plac
       expect(left!).toBeGreaterThan(0);
       s.g.release();
       s.g.pull();
-      expect(s.g.placingClock(), 'the timer not rewritten').toBeCloseTo(left!, 6);
+      expect(s.g.placingClock(), 'the timer rewritten to 1.3 (0x3fa66666)').toBeCloseTo(CLAYMORE_RULES.placeSeconds, 6);
+      expect(s.starts, 'the clip not re-pushed: one throwStart').toHaveLength(1);
       expect(s.placed).toEqual([]);
       expect(s.refused).toEqual([]);
-      s.run(CLAYMORE_RULES.placeSeconds - again + 0.1);
+      s.run(CLAYMORE_RULES.placeSeconds - 0.1);
+      expect(s.placed, 'not down before 1.3 s from the re-press').toEqual([]);
+      s.run(0.2);
       expect(s.placed).toEqual(['Claymore']);
       expect(s.g.stats().placing).toBe(false);
       expect(s.g.stats().left).toBe(before - 1);
     });
   }
+});
+
+describe("LATER 1789 (V0435-READS-2): a claymore's re-press asks the branch's gates before it re-arms (FUN_005c5550 D4:L517005-517028)", () => {
+  it('RED: the action gate refusing the re-press (CanStartAction, D4:L517019) leaves the timer, and the charge lands 1.3 s after the FIRST press', () => {
+    const gate: { refused: PlaceGateRefusal | null } = { refused: null };
+    const s = seal(gate);
+    expect(s.g.select('Claymore')).toBe(true);
+    s.g.pull();
+    expect(s.g.stats().placing).toBe(true);
+    s.run(0.7);
+    const left = s.g.placingClock()!;
+    s.g.release();
+    gate.refused = 'fall';                                   // the prelude's fall case refuses the re-press
+    s.g.pull();
+    expect(s.g.placingClock(), 'the timer not rewritten').toBeCloseTo(left, 6);
+    s.run(left + 0.05);
+    expect(s.placed).toEqual(['Claymore']);
+    expect(s.starts).toHaveLength(1);
+  });
 });

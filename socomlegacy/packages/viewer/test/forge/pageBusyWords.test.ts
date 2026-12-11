@@ -97,7 +97,7 @@ describe('LATER 819: on the mounted page, Save as during an undo says the undo, 
     const calls = archiveLoad.mock.calls.length;
     document.querySelector<HTMLButtonElement>('[data-forge="undo"]')!.click();
     await vi.waitFor(() => expect(archiveLoad.mock.calls.length, 'the undo asks for its piece archive').toBeGreaterThan(calls), { timeout: 3000 });
-    pressSaves(document);                                         // EDITOR-MAP T4: File > Saves...
+    pressSaves(document);                                         // EDITOR-MAP T4: File > Open... (PR #6: the card that was Saves)
     await vi.waitFor(() => expect(saveAsButton()).toBeDefined(), { timeout: 3000 });
     saveAsButton()!.click();
     await new Promise((r) => setTimeout(r, 50));
@@ -106,6 +106,6 @@ describe('LATER 819: on the mounted page, Save as during an undo says the undo, 
     release();
     await vi.waitFor(() => expect((api.read().refs as { asset: unknown }[]).filter((r) => r.asset !== null)).toHaveLength(1), { timeout: 3000 });
     saveAsButton()!.click();
-    await vi.waitFor(() => expect(promptHeading()).toBe('Save this layout'), { timeout: 3000 });
+    await vi.waitFor(() => expect(promptHeading()).toBe('Save as'), { timeout: 3000 });   // PR #6: his Save as prompt's heading (the Open card's onSaveAs)
   }, 60_000);
 });

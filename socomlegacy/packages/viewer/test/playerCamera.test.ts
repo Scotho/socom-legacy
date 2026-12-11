@@ -991,3 +991,9 @@ describe('JUMP-CAMERA-DIP (Craig\'s playtest, 2026-11-22): the jump\'s overhead 
     }
   });
 });
+
+describe('GAME_ASPECT (LATER 1765 F3)', () => {
+  it("stays the camera record's frame tan(0.6109) / tan(0.4276) until LATER 1293 takes the frame", () => {
+    expect(GAME_ASPECT).toBe(Math.tan(0.6109) / Math.tan(0.4276));
+  });
+});

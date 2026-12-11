@@ -6,6 +6,13 @@ export interface CombatActions {
   trigger(on: boolean): void; reload(): void; select(item: Firearm): void;
   stepZoom?(how: 'in' | 'out' | 'cycle'): unknown;
   switchFireMode?(): unknown;
+  /**
+   * COD Modern (a browser adaptation, `../controllerModern`; OT.R210 (2), "Use wins"): the action button has something
+   * to act on now (`./walkingObjectives`' picked context). Its one press is reload/use, and the common gate refuses every
+   * offer under a reload (`WalkMode.actionGateShut`), so the paired press is the use alone then; absent, never. Mirrors
+   * the standard page's `../matchLanes` `LaneParts.useOffered` (an inline rule there, not an importable function).
+   */
+  useOffered?(): boolean;
 }
 const pressLanes = ['reload', 'swap1', 'swap2', 'zoom', 'zoomOut', 'fireMode'] as const;
 type PressLane = typeof pressLanes[number];
@@ -71,7 +78,10 @@ export class PrototypeCombatInput {
     if (pressed('zoomOut')) this.actions.stepZoom?.('out');
     if (modeBlocked) this.fireMode.flush(input.fireMode);
     else if (this.fireMode.step(input.fireMode, dt, { setting: 'default', consumer: true })) this.actions.switchFireMode?.();
-    if (pressed('reload')) this.actions.reload();
+    // COD Modern's paired press with a use on offer is the use alone (`CombatActions.useOffered`, OT.R210 (2)); a
+    // layout's Reload on its own button is never asked. The edge is the press, as `../matchLanes` `playerLanes`.
+    const useOnly = pressed('reload') && input.pairedReload === true && input.action && (this.actions.useOffered?.() ?? false);
+    if (pressed('reload') && !useOnly) this.actions.reload();
     this.before = input;
   }
 }

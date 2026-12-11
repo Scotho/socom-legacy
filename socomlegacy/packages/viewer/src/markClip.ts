@@ -203,6 +203,25 @@ function invertAffine(m: Float64Array, o: number, out: Float64Array): number {
   return det;
 }
 
+/** Whether box `b` (min xyz, max xyz at `o`) meets the query box `q`. */
+function overlaps(b: Float64Array, o: number, q: Float64Array): boolean {
+  return !(b[o]! > q[3]! || b[o + 3]! < q[0]! || b[o + 1]! > q[4]! || b[o + 4]! < q[1]! || b[o + 2]! > q[5]! || b[o + 5]! < q[2]!);
+}
+
+/**
+ * Whether `obj` is a draw the clip reads (visibility apart): a mesh with a `color` attribute, not a detail or reflection
+ * pass (a child mesh on its base's geometry), not a flare, not an effect light's overlay (`./effectLights`: the receiver
+ * re-drawn on its own geometry, a sibling) -- the LIGHT's second draw, not a visual of the node: the game's clip walks the
+ * hit node's own visuals, each once (research 89 §10; `FUN_003b3ab0` 306491-306659).
+ */
+function isClipDraw(obj: Object3D): obj is Mesh {
+  if (!(obj instanceof Mesh) || !obj.geometry.getAttribute('color')) return false;
+  const parent = obj.parent;
+  if (parent instanceof Mesh && parent.geometry === obj.geometry) return false;
+  if (obj.name.endsWith('(flare)')) return false;
+  return obj.userData['effectLightPass'] !== true;
+}
+
 /**
  * Clips marks to the drawn world under `root` (the map's group, as `./surfaceShade` reads it): the visible meshes with a
  * `color` attribute, less the detail and reflection passes (a child mesh on its base's geometry) and the flares.
@@ -228,6 +247,12 @@ export class MarkClipper {
    * A match reveals its world at once (`matchMount.ts`), so it keeps the default.
    */
   worldWhole = true;
+  /**
+   * LATER 2062, a test instrument (no original; changes nothing drawn): the work the clipper has done, counted -- the
+   * geometry indices built (`indexOf`), the meshes' placements built (`entryOf`) and the triangles indexed -- so a test
+   * reads where that work falls (at `prepare`, or inside a clip) without timing it.
+   */
+  readonly work = { indexBuilds: 0, entryBuilds: 0, indexedTriangles: 0 };
 
   private readonly geometries = new WeakMap<BufferGeometry, GeometryIndex>();
   private readonly meshes = new WeakMap<Mesh, MeshEntry>();
@@ -244,6 +269,37 @@ export class MarkClipper {
   private readonly local = new Float64Array(6);
 
   constructor(private readonly root: Object3D) {}
+
+  /**
+   * LATER 2062 (the first-burst hitch): builds, now, every placement table (`entryOf`) and triangle index (`indexOf`) a
+   * clip could ask for -- the drawn colour meshes under `root` that `clip` walks, the hidden ones included (a LOD band or
+   * a switched chunk shown later) -- so no clip builds one in the frame that fires its round. The caches are the ones a
+   * clip reads (an index keyed by its geometry and the positions' version, a table by the world matrix and the instances'
+   * version), so a mark's triangles are the same built now or on first use; a mesh moved later redoes only its table.
+   * Call it once the world is built (and again after props are added); a repeat costs only the walk. Returns what this
+   * call built.
+   */
+  prepare(): { meshes: number; geometries: number; triangles: number } {
+    const t0 = performance.now();
+    const before = { ...this.work };
+    let meshes = 0;
+    const stack = this.stack;
+    stack.length = 0;
+    stack.push(this.root);
+    while (stack.length) {
+      const obj = stack.pop()!;
+      const children = obj.children;
+      for (let i = 0; i < children.length; i++) stack.push(children[i]!);
+      if (!isClipDraw(obj)) continue;
+      meshes++;
+      this.entryOf(obj);
+      this.indexOf(obj.geometry as BufferGeometry);
+    }
+    const made = { meshes, geometries: this.work.indexBuilds - before.indexBuilds, triangles: this.work.indexedTriangles - before.indexedTriangles };
+    // A browser adaptation (no original): the build's cost on the page's own timeline, for the load-time measurements.
+    performance.measure?.('markClip.prepare', { start: t0, detail: made });
+    return made;
+  }
 
   /**
    * Builds the mark for `frame` into `target` (a `markClipGeometry`), lifted `lift` along each triangle's normal toward
@@ -271,14 +327,7 @@ export class MarkClipper {
       if (!obj.visible) continue;
       const children = obj.children;
       for (let i = 0; i < children.length; i++) stack.push(children[i]!);
-      if (!(obj instanceof Mesh) || !obj.geometry.getAttribute('color')) continue;
-      const parent = obj.parent;
-      if (parent instanceof Mesh && parent.geometry === obj.geometry) continue;   // a detail or reflection pass
-      if (obj.name.endsWith('(flare)')) continue;
-      // An effect light's overlay (`./effectLights`: the receiver re-drawn on its own geometry, a sibling) is the LIGHT's
-      // second draw, not a visual of the node: the game's clip walks the hit node's own visuals, each once (research 89
-      // §10; `FUN_003b3ab0` 306491-306659).
-      if (obj.userData['effectLightPass'] === true) continue;
+      if (!isClipDraw(obj)) continue;
       this.gather(obj, frame);
     }
     if (this.candidateCount === 0 || limit <= 0) return 0;
@@ -289,15 +338,19 @@ export class MarkClipper {
   private gather(mesh: Mesh, frame: MarkFrame): void {
     const geometry = mesh.geometry as BufferGeometry;
     const entry = this.entryOf(mesh);
+    const box = this.box;
+    // LATER 2062: the box test before the index -- a geometry is indexed only when one of its placements meets the
+    // query's box. The loop below skips every placement that does not, so what a mark keeps is unchanged; only a mesh
+    // the mark cannot touch is no longer indexed in the firing frame.
+    let touched = false;
+    for (let n = 0; n < entry.count && !touched; n++) touched = overlaps(entry.box, n * 6, box);
+    if (!touched) return;
     const gi = this.indexOf(geometry);
     if (!gi) return;
     const blended = (mesh.material as Material).transparent ? 1 : 0;
     const colour = geometry.getAttribute('color') as BufferAttribute;
-    const box = this.box;
     for (let n = 0; n < entry.count; n++) {
-      const b = n * 6;
-      if (entry.box[b]! > box[3]! || entry.box[b + 3]! < box[0]! || entry.box[b + 1]! > box[4]! || entry.box[b + 4]! < box[1]!
-        || entry.box[b + 2]! > box[5]! || entry.box[b + 5]! < box[2]!) continue;
+      if (!overlaps(entry.box, n * 6, box)) continue;
       const query = ++this.query;
       const q = entry.identity[n] ? box : this.localBox(entry.inverse, n * 16);
       const x0 = Math.floor(q[0]! / CELL), y0 = Math.floor(q[1]! / CELL), z0 = Math.floor(q[2]! / CELL);
@@ -532,6 +585,7 @@ export class MarkClipper {
       for (let k = 0; k < 16; k++) if (e.seen[k] !== mw[k]) { same = false; break; }
       if (same) return e;
     }
+    this.work.entryBuilds++;
     e = {
       seen: Float64Array.from(mw), instanceVersion: version, count,
       world: new Float64Array(count * 16), inverse: new Float64Array(count * 16), flip: new Int8Array(count),
@@ -591,6 +645,8 @@ export class MarkClipper {
     const idx = geometry.getIndex();
     const index = idx ? (idx.array as ArrayLike<number>) : null;
     const triangles = Math.floor((index ? index.length : position.count) / 3);
+    this.work.indexBuilds++;
+    this.work.indexedTriangles += triangles;
     const cells = new Map<number, number[]>();
     const oversized: number[] = [];
     const pos = (interleaved ? interleaved.data.array : position.array) as ArrayLike<number>;

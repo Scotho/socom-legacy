@@ -102,6 +102,10 @@ export interface FrontEndGpuOptions {
    * while the surface is down -- the switch's `hostFor('front')`. Absent, nothing is counted.
    */
   ladder?: UiGpuLadder;
+  /** MENUS-SURFACE-RETRY (`./uiGpuRetry`, a browser adaptation): the fresh `#front-end-gpu` a rebuild made (the page's taps go onto it). */
+  remade?: (canvas: HTMLCanvasElement) => void;
+  /** MENUS-SURFACE-RETRY: a rebuilt surface's first frame on `#front-end-gpu` (the retry's `presented`). */
+  restored?: () => void;
 }
 
 /**

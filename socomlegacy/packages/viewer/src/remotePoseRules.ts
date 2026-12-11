@@ -4,9 +4,13 @@ import { stepRootTilt, tiltTopOfSnapshot, tiltWindowOf, type RootTiltState } fro
 import { flinchRefused, pushPopped, type FlinchGateBody } from './net/deaths';
 import { FLINCH_CUT_COMMANDS, noInterruptCommands } from './net/flinchReload';
 import { TICK_HZ } from './net/protocol';
-import { reloadCut, type PlayClips } from './play';
+import type { PlayClips } from './play';
+// LATER 1883 (HIT-POSE-FLINCH): `./play`'s `reloadCut` is `reloadCutOf` on the snapshot's fields; called here directly so
+// this module carries no `./play` value (three.js) and the room's poser (`./net/hitPose` `HitPoser`) runs `stepFlinch` itself.
+import { reloadCutOf } from './reloadLock';
 import type { TraversalPose } from './animator';
 import { flinchPose } from './motionPose';
+import { AXIS_DEAD, HOSTAGE_TOP_SPEED_READING } from './locomotion';
 
 /** No item (EMPTY_ITEM), the same wire sentinel as RemotePlayers. */
 const NO_ITEM = 255;
@@ -62,6 +66,60 @@ export function remoteLauncherInHand(item: number, action: PlaySnapshot['action'
   if (item !== NO_ITEM && itemClass(item) === 'rocketLauncher') return item;
   const lowering = action !== null && action.reversed && (action.name === 'rifleToLauncher' || action.name === 'pistolToLauncher');
   return lowering ? inHand : null;
+}
+
+/**
+ * REMOTE_LAUNCHER_TURRET_READING (LATER 1668, W1 item 4; research 324 §1.6, §7; reading, pending review): a copy on the
+ * turret anim set does not raise its launcher. r0004's twin of `FUN_005a64c0` (`r0004:0x005ac050`) adds one guard on
+ * the new-item == 4 (launcher) path: a REMOTE copy (`IsRemote`: the body's CONTROLLER's vtable +0x34, a null controller counts as
+ * local) whose anim set is `DAT_004507a0` (the turret set) returns 0 with no raise, before the slot pick and any +0xf79
+ * write (the guard D4:L502915-502920, served words 0x5ac1b8-0x5ac1f4; re-read at r0004 by atlas-parity, a fresh
+ * non-author read, reading.md sha256 08f935314e42371a7060d288ab9cf0e41b6dc42f71d8523a506fb934c54323de); r0001's goes straight
+ * to `FUN_005a6d30` (D:L461878-461886) with no such test. The raise tick calls the selector once per item change and drops
+ * its answer, clearing the pending bits (r0001 `FUN_005c1660`: gated on the pending bit D:L476708, the call D:L476734-476736, the bits cleared D:L476747-476748), so the raise
+ * refused is not tried again while the item stands -- the launcher stays on its carry until the item changes. [reading:
+ * r0004's raise tick twin `FUN_005c84c0` (D4:L518496-518553) re-read in the same read: it still drops the answer
+ * (D4:L518537-518538) and clears both bits (D4:L518539, D4:L518550-518551); the page's "on the turret set" is its
+ * drawn turret pose (`RemotePlayers.setMountPose`'s answer: the mount clip, the hold, the release's reversed clip), the
+ * copy's own set during the release not read. The room never raises a launcher on a mounted or releasing body
+ * (`mountedRefused`, PF.R31), so the path is reached only where the page's turret pose and the body's item disagree in
+ * time. The page's refusal is level-triggered where the original's is on the change: a frame tests the item against the
+ * refusal it kept (`turretRefusedLauncher`). The refusal and its clips' veto (`launcherClipsVetoed`) are dropped at the
+ * copy's rebuild (`RemotePlayers.frame`'s spawn, REMOTE_RESPAWN_REBUILD_READING: the rebuilt copy is a new one; the
+ * review's R3); a body not shown this frame (a corpse past its time, a ghost, a faded hostage: `frame`'s `continue`
+ * before the kit) skips their update, so a change made while it is not shown is judged at its next shown frame.
+ * Capture: a two-console r0004 raise at a turret's dismount]
+ */
+export const REMOTE_LAUNCHER_TURRET_READING = 'no raise on the turret set, until the item changes' as const;
+
+/**
+ * LATER 1668 (`REMOTE_LAUNCHER_TURRET_READING`): the launcher item whose raise the copy refused on the turret set, or null
+ * -- `refused` kept while the item stands; a new launcher item refused when the body is on the turret set (`onTurret`) and
+ * the launcher is not already in the hand (`inHand`: a raise already made is no new change); any other item clears it.
+ */
+export function turretRefusedLauncher(item: number, onTurret: boolean, refused: number | null, inHand: number | null): number | null {
+  if (item === NO_ITEM || itemClass(item) !== 'rocketLauncher') return null;
+  if (refused === item) return item;
+  return onTurret && inHand !== item ? item : null;
+}
+
+/**
+ * LATER 1668 (`REMOTE_LAUNCHER_TURRET_READING`; the Fable review's R1): whether the copy's launcher clips are withheld --
+ * while its raise stands refused (`refused`), and on through the change back to a firearm that follows it, until the item
+ * is a launcher again with no refusal (a new change, whose raise is drawn). A refused copy pushes no raise: the guard
+ * returns before `FUN_005a6d30`'s push (r0001 D:L462113-462116, the push it skips), and the raise is not on the wire
+ * (`LAUNCHER_RAISE_NETWORK_LOG_READING`); the copy never raised, so the change back pushes no lower either (r0001
+ * `FUN_005c50b0` D:L479006-479010: the reversed clip only for a launcher set the copy holds). `vetoed` is the last
+ * frame's answer.
+ */
+export function launcherClipsVetoed(refused: number | null, vetoed: boolean, item: number): boolean {
+  if (refused !== null) return true;
+  return vetoed && (item === NO_ITEM || itemClass(item) !== 'rocketLauncher');
+}
+
+/** LATER 1668: the launcher's raise and lower clips, either direction (`rifleToLauncher`, `pistolToLauncher`). */
+export function isLauncherClip(action: PlaySnapshot['action']): boolean {
+  return action !== null && (action.name === 'rifleToLauncher' || action.name === 'pistolToLauncher');
 }
 
 /**
@@ -152,18 +210,33 @@ export const LANDING_CLIP_ACTIONS: ReadonlySet<string> = new Set(['land', 'landH
  * (`FLINCH_CUT_COMMANDS`) and past the clip's NoInterrupt (`noInterruptCommands`) when the move axes or the turn stand
  * past 0.1 (`reloadCut`, D:L418182-418185) -- on the victim's replicated stick (the snapshot's ground axes, `cutStick`,
  * and `turnRate`): another console copies the replicated axes into the same fields (D:L418613-418615), unscaled. The
- * clock is the event's arrival (the event carries no tick, FLINCH_LAYER_PLACEHOLDER's note), the stick the last
- * snapshot's.
+ * clock is the event's (it carries no tick, FLINCH_LAYER_PLACEHOLDER's note: on another's body, since LATER 1883 fold 1,
+ * started at the drawn tick past the event's mark), the stick the last snapshot's.
+ *
+ * LATER 1883 fold 2 (the design read `pilot/kill/DESIGN-1883-page-clock.md` section A; Codex delta 1; a BROWSER
+ * ADAPTATION -- the page's interpolation delay has no original): a slot with an origin (`start`, a drawn tick: a flinch or
+ * a door push released from a marked event, `RemotePlayers` `releaseHeard`) stepped with a `clock` (the drawn tick,
+ * `NetClient.shownTick`) takes its time FROM that clock, `max(0, (clock - start) / TICK_HZ)`, never from `dt` -- so a
+ * snapshot gap (the drawn tick held) holds it with the body, and a clamped, slewed or irregular frame puts nothing off;
+ * `clock` null (no snapshot) leaves it. A slot with no origin (an event with no mark, a stand-in, the room's poser:
+ * `./net/hitPose` `HitPoser.step` calls the four-argument form) runs `dt` on, as before. At a push's hand-back the flinch
+ * it covered takes the origin that runs it on, derived, from its frozen time -- at the first numeric clock (the finishing
+ * fold, F1: whether the push had an origin or not).
  */
 export function stepFlinch(
-  r: { flinch: { clip: string; t: number; pushed?: true } | null; under?: { clip: string; t: number } | null; coverLand?: number | null },
+  r: { flinch: { clip: string; t: number; pushed?: true; start?: number; anchor?: true } | null; under?: { clip: string; t: number; start?: number; anchor?: true } | null; coverLand?: number | null },
   snap: { alive: boolean; traversal?: TraversalPose | null; action: PlaySnapshot['action'] } & Pick<FlinchGateBody, 'overlay' | 'launcher'>
     & Partial<Pick<PlaySnapshot, 'cutStick' | 'turnRate' | 'airborne' | 'landedBare' | 'landing'>>,
-  dt: number, clips: PlayClips | null,
+  dt: number, clips: PlayClips | null, clock?: number | null,
 ): void {
   if (!snap.alive) { r.flinch = null; r.under = null; return; }
   if (!r.flinch) return;
-  r.flinch.t += dt;
+  // LATER 1883 fold 2: the drawn clock's, not dt's; the finishing fold (F1): a handed-back flinch waiting for its origin
+  // (`anchor`) is held on a null clock and anchored at the first numeric one, so it runs on from its frozen time
+  const derived = (r.flinch.start !== undefined || r.flinch.anchor === true) && clock !== undefined;
+  if (derived && r.flinch.anchor && typeof clock === 'number') { r.flinch.start = clock - r.flinch.t * TICK_HZ; delete r.flinch.anchor; }
+  if (!derived) r.flinch.t += dt;
+  else if (clock !== null && r.flinch.start !== undefined) r.flinch.t = Math.max(0, (clock - r.flinch.start) / TICK_HZ);
   // A program's push (`pushMotion`: a door's `Open door`) has no `FUN_005a2690` before it -- `ai::ANIMATE` pushes through
   // `FUN_00588bc0` directly (D:L487256-487260) -- so the flinch's gate is not asked of it; what pops the stack takes it
   // off (`./net/deaths` `pushPopped`: a knock, a ladder's mount, a climb's start; #485's review F3).
@@ -184,7 +257,13 @@ export function stepFlinch(
   const under = r.flinch.pushed && !popped ? r.under ?? null : null;
   r.under = null;
   r.coverLand = null;
-  r.flinch = under;
+  // LATER 1883 fold 2: a derived flinch handed back runs on from its frozen time -- its origin set from the drawn clock
+  // now (`clock - t * TICK_HZ`), never its pre-cover one; the finishing fold (F1, both delta reviews): on a null clock
+  // (no snapshot) it waits for its origin (`anchor`), held, and is anchored at the first numeric clock (the review's A5);
+  // under a push with no origin (an unmarked push over a marked flinch) the same. A flinch with no origin runs on by dt.
+  const keyed = under && (under.start !== undefined || under.anchor === true);
+  r.flinch = !under ? null : !keyed ? { clip: under.clip, t: under.t }
+    : typeof clock === 'number' ? { clip: under.clip, t: under.t, start: clock - under.t * TICK_HZ } : { clip: under.clip, t: under.t, anchor: true };
   const back = under ? flinchPose(under.clip, under.t, clips) : null;
   if (back) snap.traversal = back; else r.flinch = null;
 }
@@ -192,15 +271,20 @@ export function stepFlinch(
 /**
  * LATER 512: a map program's push (`pushMotion`, a door's `Open door`) on another's body -- over a flinch, which it
  * covers without popping (only the top advances): the flinch kept under it (`under`, its time frozen); over another push,
- * the flinch below both kept; over nothing, none.
+ * the flinch below both kept; over nothing, none. LATER 1883 fold 2 (section C of the design read; a BROWSER ADAPTATION):
+ * `start`, the push's origin on the drawn-tick axis when it was released from a marked event (`RemotePlayers`
+ * `releaseHeard`) -- the push slot derived from it by `stepFlinch`, and a covered flinch with an origin of its own frozen
+ * at the push's origin, `(start - flinch.start) / TICK_HZ` (a function of the two marks, not of the frames between).
  */
 export function pushOver(
-  r: { flinch: { clip: string; t: number; pushed?: true } | null; under?: { clip: string; t: number } | null; coverLand?: number | null },
-  clip: string, coverLand: number | null = null,
+  r: { flinch: { clip: string; t: number; pushed?: true; start?: number; anchor?: true } | null; under?: { clip: string; t: number; start?: number; anchor?: true } | null; coverLand?: number | null },
+  clip: string, coverLand: number | null = null, start?: number,
 ): void {
-  r.under = r.flinch && !r.flinch.pushed ? { clip: r.flinch.clip, t: r.flinch.t } : r.flinch?.pushed ? r.under ?? null : null;
+  const f = r.flinch;
+  const frozen = f && start !== undefined && f.start !== undefined ? Math.max(0, (start - f.start) / TICK_HZ) : f?.t ?? 0;
+  r.under = f && !f.pushed ? { clip: f.clip, t: frozen, ...(f.start !== undefined ? { start: f.start } : f.anchor ? { anchor: true as const } : {}) } : f?.pushed ? r.under ?? null : null;
   r.coverLand = coverLand;                                        // the landing clip playing now is no new landing
-  r.flinch = { clip, t: 0, pushed: true };
+  r.flinch = { clip, t: 0, pushed: true, ...(start !== undefined ? { start } : {}) };
 }
 
 /**
@@ -213,5 +297,31 @@ function remoteCut(f: { clip: string; t: number }, snap: Partial<Pick<PlaySnapsh
   const c = clips?.clips.find((k) => k.name === f.clip);
   const entry = clips?.table?.find(([name]) => name === f.clip)?.[1];
   const after = Math.max(FLINCH_CUT_COMMANDS, c && entry?.playback ? noInterruptCommands(entry.playback, c.frameCount, entry.noInterrupt ?? null) : 0) / TICK_HZ;
-  return f.t >= after - 1e-9 && reloadCut({ cutStick: snap.cutStick, turnRate: snap.turnRate, airborne: snap.airborne === true, landedBare: snap.landedBare });
+  return f.t >= after - 1e-9 && reloadCutOf(snap.cutStick, snap.turnRate, snap.airborne === true || snap.landedBare === true);   // `./play` `reloadCut`'s own body
+}
+
+/** What `escorteeSnapshot` reads and rewrites of a body's snapshot (`./net/body` `snapshotOf`'s result has them all). */
+type EscorteeSnapshotIn = PlaySnapshot & { weapon: 0 | 1; item: number; aiming: boolean; trigger: boolean; boost: boolean; binoculars: boolean };
+
+/**
+ * HX-2 (web sprint 31; research 238 §3): a hostage's snapshot as its body plays it -- by the stance code and the speed
+ * alone (199 §9, §12.10: the remote's replicated stance byte 0x7f drives body `+0x374`, the sticks `SetThrottle`, the
+ * generic stance/speed selector the rest). Standing and moving faster than the dead stick (`AXIS_DEAD` of the forward
+ * top): the No_weapon set's forward bands at speed / 65 (`HOSTAGE_TOP_SPEED_READING`, `bandPick` over `CIV_SETS`);
+ * crouched, its idle (the set's crouched top is 0); going down, `transition`'s `civ_stand2crouch` once
+ * (HOSTAGE_CROUCH_CLIP_READING). The item, the aim, the trigger, the binoculars, the jumps' landings, the swap overlay and
+ * the traversal clip are not a hostage's (HOSTAGE_HANDS_PLACEHOLDER): left out. LATER 354: a blast's knock is -- its
+ * Fall, Land and get-up (the No_weapon set's `GLOBAL` include: `seal_fallforward01` .. `seal_getupbackwards01`) and its
+ * flight, as the room's snapshot carries them, over the stance's clip.
+ */
+export function escorteeSnapshot<S extends EscorteeSnapshotIn>(snap: S, transition: { serial: number; t: number; seconds: number } | null): S {
+  const m = Math.min(1, Math.hypot(snap.vx, snap.vz) / HOSTAGE_TOP_SPEED_READING.forward);
+  const moving = snap.stance === 'stand' && m > AXIS_DEAD;
+  const knock = snap.action && (ACTION_FAMILY[snap.action.name] === 'reaction' || ACTION_FAMILY[snap.action.name] === 'getUp') ? snap.action : null;
+  return {
+    ...snap, airborne: snap.airborne && knock !== null, landing: null, overlay: null, traversal: null, peek: 0,
+    action: knock ?? (transition ? { name: 'standToCrouch', serial: transition.serial, t: transition.t, seconds: transition.seconds, reversed: false } : null),
+    ground: moving ? { state: 'stand', forward: m, right: 0, cls: 1 } : { state: 'idle', forward: 0, right: 0, cls: -1 },
+    item: NO_ITEM, weapon: 0, aiming: false, trigger: false, boost: false, binoculars: false,
+  } as S;
 }

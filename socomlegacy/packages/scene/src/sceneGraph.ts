@@ -169,7 +169,9 @@ export interface SceneNode {
    * R4B-09 (research 383): the node's byte +0x80 bit 0, which the CNode constructor sets (r1 `FUN_00316e30`, D:L215827)
    * and no file writes -- absent here means that 1. r0004's edits clear or copy it on a few nodes
    * (`./r0004MapPatch`). `FUN_002d3030` reads it as a type-2 (column) query's "stop at this node's first hit"
-   * (D:L175151, D:L175276, D:L175372); the port has no type-2 query that reads it (LATER, research 383 §5).
+   * (D:L175151, D:L175276, D:L175372). LATER 1712: the look-ahead reads it (`CollisionOwner.stopAtFirstHit`,
+   * `Walker.lookAheadHit`); the body's per-part records' batch collector and the weapon line take the same stop and do not
+   * read it yet (LATER 1712's remainder).
    */
   stopAtFirstHit?: boolean;
 }

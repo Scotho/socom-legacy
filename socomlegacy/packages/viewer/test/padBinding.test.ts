@@ -4,7 +4,9 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { padKey } from '../src/controllerInput';
-import { CROUCH_BIND, EXTRA_DOUBLE_LISTEN, LISTEN_MS, PRONE_BIND, PadBinding, type BindingEvent, type PadBindingStore } from '../src/padBinding';
+import { CROUCH_BIND, FEATURE_BIND_BASE, LISTEN_MS, PRONE_BIND, PadBinding, reopenPressurePad, type BindingEvent, type PadBindingStore } from '../src/padBinding';
+import { PRESSURE_PAD_ID, PRESSURE_PAD_INDEX, pressurePad } from '../src/pressurePad';
+import { bindHooks, FEATURE_BINDS_KEY, featureBindsRecord, PAGE_FEATURES, parseFeatureBinds } from '../src/padExtras';
 import { PAD_SELECTION_KEY } from '../src/setupPad';
 import { PAD_BUTTON_NAMES, SETUP_KEY, defaultController, parseController, setControllerStanceMode } from '../src/startupSettings';
 
@@ -237,12 +239,16 @@ describe('padBinding: the settings beside the bindings', () => {
   it('Restore defaults writes defaultController() (a listen ended first); the dead zone clamps to 0-0.4; the crouch saves', () => {
     const r = rig();
     r.b.frame(r.now());
-    r.b.setDeadZone(0.3);
-    expect(profile()!.deadZone).toBe(0.3);
-    r.b.setDeadZone(0.9);
-    expect(r.b.deadZone()).toBe(0.4);
-    r.b.setDeadZone(-1);
-    expect(r.b.deadZone()).toBe(0);
+    // LATER 1962: one zone per stick, each its own field; `deadZone` left as stored (the default here).
+    r.b.setDeadZone('left', 0.3);
+    expect(profile()!.deadZoneLeft).toBe(0.3);
+    expect(profile()!.deadZone).toBe(defaultController().deadZone);
+    r.b.setDeadZone('right', 0.9);
+    expect(r.b.deadZones()).toEqual([0.3, 0.4]);
+    r.b.setDeadZone('left', -1);
+    expect(r.b.deadZones()).toEqual([0, 0.4]);
+    r.b.resetDeadZones();
+    expect(r.b.deadZones()).toEqual([defaultController().deadZone, defaultController().deadZone]);
     r.b.setCrouch(10);
     expect(profile()!.crouch).toBe(10);
     expect(r.b.crouch()).toBe(10);
@@ -368,109 +374,260 @@ describe('padBinding: the settings beside the bindings', () => {
 });
 
 /**
- * h59U9CLb task 5 (a **browser adaptation**, off by default): the extra binds' listens -- a double bind (one button held, an
- * action chosen first) and a combo (the modifier held, then the button with it) -- saved under the profile's extras key
- * (`../src/padExtras` `padExtrasKeyOf`), validated as the match reads them; every button keeps its own action (Q2), a
- * same-thumb combo kept with its warning (Q3); remove one, clear them, and Restore defaults clears them.
+ * BIND-COLUMN (product track; a browser adaptation, OT.R28, OT.R169): the second column's listens, replacing h59U9CLb's
+ * extra binds' -- each logical button's two slots (`listen(action, slot)`): the primary as before, the second a pad button
+ * held, a held combo (one button held, then another with it, the hold's time on the second), or a keyboard key (the
+ * first pressed); a key in the primary stands in for its pad button (never a menu button's, never Enter). A key or a
+ * trigger another slot holds asks the conflict's question. A slot is cleared by `clearSlot` (a menu button's primary
+ * refused). The page features' slots listen too, with no pad needed for a key. Saved under the profile's key, version 2.
  */
-describe('padBinding: the extra binds (h59U9CLb)', () => {
-  const SQUARE = 2, L1 = 4, R1 = 5, R3 = 11, PS = 16;
-  const extrasStored = (): unknown => {
+describe('padBinding: the second column (BIND-COLUMN)', () => {
+  const SQUARE = 2, CROSS = 0, L1 = 4, R1 = 5, R3 = 11, PS = 16;
+  const MIC = FEATURE_BIND_BASE + PAGE_FEATURES.findIndex((f) => f.id === 'mic');
+  const stored = (): { version: number; second: unknown[]; primaryKeys: unknown[]; notCarried: unknown[] } | null => {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i)!;
-      if (k.startsWith(`${SETUP_KEY}.pad.extras.`)) return JSON.parse(localStorage.getItem(k)!);
+      if (k.startsWith(`${SETUP_KEY}.pad.extras.[`)) return JSON.parse(localStorage.getItem(k)!);
     }
     return null;
   };
-  it('a double bind: released first, then the one button held -- saved, the button keeping its own action', () => {
+  const key = (code: string, o: KeyboardEventInit = {}): void => { document.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true, ...o })); };
+  it('the second slot: released first, then the one button held -- saved, the button keeping its own action', () => {
     const r = rig();
     r.b.frame(r.now());
     hold(r.p, 0);
-    expect(r.b.listenExtra('double', 'fire')).toBe(true);
-    expect(r.b.listening()).toBe(EXTRA_DOUBLE_LISTEN);
+    expect(r.b.listen(R1, 1)).toBe(true);
+    expect([r.b.listening(), r.b.listeningSlot()]).toEqual([R1, 1]);
     expect(r.b.capturing()).toBe(true);
     r.step(0);
-    expect(r.b.extraList()).toEqual([]);
+    expect(r.b.slotTrigger(R1, 1)).toBeNull();
     r.step();
     r.step(SQUARE);
-    expect(r.events.at(-1)).toEqual({ kind: 'extra', change: 'added' });
+    expect(r.events.at(-1)).toEqual({ kind: 'slot', action: R1, slot: 1 });
     expect(r.b.listening()).toBe(-1);
-    expect(r.b.extraList()).toEqual([{ kind: 'double', modifier: -1, button: SQUARE, action: 'fire' }]);
-    expect(extrasStored()).toEqual({ version: 1, doubles: [{ button: SQUARE, action: 'fire' }], combos: [] });
-    expect(r.b.actions()[SQUARE]!.physical).toBe(SQUARE);                // Q2: Square still jumps
+    expect(r.b.slotTrigger(R1, 1)).toEqual({ kind: 'button', button: SQUARE });
+    expect(stored()?.version).toBe(2);
+    expect(stored()?.second[R1]).toEqual({ kind: 'button', button: SQUARE });
+    expect(r.b.actions()[SQUARE]!.physical).toBe(SQUARE);                // Square still jumps
+    expect(r.b.slotTrigger(R1, 0)).toEqual({ kind: 'button', button: R1 });
   });
-  it('the overlay\'s button is refused, the listen kept for another; L1 and R1 together cancel', () => {
+  it('a held combo: one button held, then another with it held the hold\'s time; a same-thumb pair kept with its warning', () => {
+    let t = 5000;
+    const p = pad();
+    const b = new PadBinding({ pads: { getGamepads: () => [p] }, now: () => t, holdMs: 100 });
+    const step = (ms: number, ...down: number[]): void => { hold(p, ...down); b.frame(t += ms); };
+    b.frame(t);
+    b.listen(R1, 1);
+    step(16);
+    step(16, L1);
+    step(16, L1, SQUARE);
+    step(120, L1, SQUARE);
+    expect(b.slotTrigger(R1, 1)).toEqual({ kind: 'combo', modifier: L1, button: SQUARE });
+    b.listen(SQUARE, 1);
+    step(16); step(16, R3); step(16, R3, SQUARE); step(120, R3, SQUARE);
+    expect(b.slotTrigger(SQUARE, 1)).toEqual({ kind: 'combo', modifier: R3, button: SQUARE, warning: 'same-thumb' });
+    b.listen(L1, 1);
+    step(16); step(16, R3); step(120, R3);                              // the first held alone its time: the button itself
+    expect(b.slotTrigger(L1, 1)).toEqual({ kind: 'button', button: R3 });
+  });
+  it('the overlay\'s button is refused, the listen kept; SEPARATE\'s held bind is no modifier; L1 and R1 together cancel', () => {
     const r = rig();
     r.b.frame(r.now());
-    r.b.listenExtra('double', 'reload');
+    r.b.listen(R1, 1);
     r.step();
     r.step(PS);
     expect(r.events.at(-1)!.kind).toBe('refused');
-    expect(r.b.listening()).toBe(EXTRA_DOUBLE_LISTEN);
+    expect(r.b.listening()).toBe(R1);
     r.step();
     r.step(L1, R1);
-    expect(r.events.at(-1)).toEqual({ kind: 'end', action: EXTRA_DOUBLE_LISTEN, why: 'cancelled' });
-    expect(r.b.extraList()).toEqual([]);
-  });
-  it('a combo: the modifier held alone, then the button with it; together on one frame, or the modifier let go, starts over', () => {
-    const r = rig();
-    r.b.frame(r.now());
-    r.b.listenExtra('combo', 'reload');
-    r.step();
-    r.step(L1, SQUARE);                                                   // both at once: no modifier
-    r.step(L1, SQUARE);
-    expect(r.b.extraList()).toEqual([]);
-    r.step();
-    r.step(L1);
-    expect(r.b.extraModifier()).toBe(L1);
-    r.step();                                                             // let go: over
-    expect(r.b.extraModifier()).toBe(-1);
-    r.step(L1);
-    r.step(L1, SQUARE);
-    expect(r.b.extraList()).toEqual([{ kind: 'combo', modifier: L1, button: SQUARE, action: 'reload' }]);
-    expect(r.b.listening()).toBe(-1);
-  });
-  it('a same-thumb combo is kept, with its warning (Q3)', () => {
-    const r = rig();
-    r.b.frame(r.now());
-    r.b.listenExtra('combo', 'fire');
-    r.step(); r.step(R3); r.step(R3, SQUARE);
-    expect(r.b.extraList()).toEqual([{ kind: 'combo', modifier: R3, button: SQUARE, action: 'fire', warning: 'same-thumb' }]);
-  });
-  it('SEPARATE\'s held bind is refused as a modifier', () => {
-    const r = rig();
+    expect(r.events.at(-1)).toEqual({ kind: 'end', action: R1, why: 'cancelled' });
+    expect(r.b.slotTrigger(R1, 1)).toBeNull();
     setControllerStanceMode('separate');
-    r.b.frame(r.now());
     r.b.setProne(R3);
-    r.b.listenExtra('combo', 'fire');
-    r.step(); r.step(R3); r.step(R3, SQUARE);
+    let t = r.now();
+    const p = pad();
+    const b = new PadBinding({ pads: { getGamepads: () => [p] }, now: () => t, holdMs: 100 });
+    const events: BindingEvent[] = [];
+    b.onChange((e) => { events.push(e); });
+    const step = (ms: number, ...down: number[]): void => { hold(p, ...down); b.frame(t += ms); };
+    b.frame(t);
+    b.listen(R1, 1);
+    step(16); step(16, R3); step(16, R3, SQUARE); step(120, R3, SQUARE);
+    expect(events.some((e) => e.kind === 'refused')).toBe(true);
+    expect(b.slotTrigger(R1, 1)).toBeNull();
+  });
+  it('a key: the first pressed takes the slot; in the primary it stands in for the pad button', () => {
+    const r = rig();
+    r.b.frame(r.now());
+    r.b.listen(R1, 1);
+    key('KeyF');
+    expect(r.b.slotTrigger(R1, 1)).toEqual({ kind: 'key', code: 'KeyF' });
+    expect(r.b.listening()).toBe(-1);
+    r.b.listen(L1, 0);
+    expect(bindHooks.listening).toBe(true);                             // no feature bind fires while a key is listened for
+    key('KeyQ', { shiftKey: true });                                    // a game slot keeps the key alone
+    expect(bindHooks.listening).toBe(false);
+    expect(r.b.slotTrigger(L1, 0)).toEqual({ kind: 'key', code: 'KeyQ' });
+    expect(r.b.input.config.bindings[L1]).toBe(-1);
+    expect(r.b.slotName(L1, 0)).toBe('Key Q');
+    expect(stored()?.primaryKeys[L1]).toEqual({ kind: 'key', code: 'KeyQ' });
+  });
+  // Fix round 3 (the controller's ruling, a product-track taste call logged for the owner; MODAL-CLOSE's pin, OT.R62,
+  // 130b6b9fba): while a slot listens Escape is not read -- not taken, not default-prevented, the listen kept. A listen
+  // ends by L1 + R1, a bind or its timeout; Escape stays unbindable.
+  it('never Escape (not taken: the listen kept, the key not prevented); Enter only in the second slot; a menu button\'s primary takes no key', () => {
+    const r = rig();
+    r.b.frame(r.now());
+    r.b.listen(R1, 1);
+    const esc = new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', bubbles: true, cancelable: true });
+    document.dispatchEvent(esc);
+    expect(esc.defaultPrevented).toBe(false);
+    expect(r.b.listening()).toBe(R1);
+    expect(r.b.slotTrigger(R1, 1)).toBeNull();
+    r.b.cancel();
+    r.b.listen(R1, 0);
+    key('Enter');
     expect(r.events.at(-1)!.kind).toBe('refused');
-    expect(r.b.extraList()).toEqual([]);
+    expect(r.b.listening()).toBe(R1);
+    r.b.cancel();
+    // LATER 2020: Enter is open text chat's default (a page feature's slot, so a conflict); with that row cleared it is free
+    localStorage.setItem(FEATURE_BINDS_KEY, featureBindsRecord({ ...parseFeatureBinds(null), chatAll: [null, null] }));
+    r.b.listen(R1, 1);
+    key('Enter');
+    expect(r.b.slotTrigger(R1, 1)).toEqual({ kind: 'key', code: 'Enter' });
+    r.b.listen(CROSS, 0);
+    key('KeyX');
+    expect(r.events.at(-1)!.kind).toBe('refused');
+    expect(r.b.input.config.bindings[CROSS]).toBe(CROSS);
   });
-  it('remove one, clear them all; Restore defaults clears them too', () => {
+  it('a key another slot holds asks the conflict\'s question: Replace clears that slot, Swap gives it this slot\'s old one', () => {
     const r = rig();
     r.b.frame(r.now());
-    for (const [kind, action, keys] of [['double', 'fire', [[SQUARE]]], ['combo', 'reload', [[L1], [L1, SQUARE]]], ['double', 'jump', [[R3]]]] as const) {
-      r.b.listenExtra(kind, action);
-      r.step();
-      for (const k of keys) r.step(...k);
-    }
-    expect(r.b.extraList().map((x) => x.action)).toEqual(['fire', 'jump', 'reload']);   // the doubles, then the combos
-    r.b.removeExtra(1);
-    expect(r.events.at(-1)).toEqual({ kind: 'extra', change: 'removed' });
-    expect(r.b.extraList().map((x) => x.action)).toEqual(['fire', 'reload']);
-    r.b.clearExtras();
-    expect(r.b.extraList()).toEqual([]);
-    expect(extrasStored()).toEqual({ version: 1, doubles: [], combos: [] });
-    r.b.listenExtra('double', 'fire'); r.step(); r.step(SQUARE);
-    r.b.restoreDefaults();
-    expect(r.b.extraList()).toEqual([]);
-    expect(extrasStored()).toEqual({ version: 1, doubles: [], combos: [] });
+    r.b.listen(R1, 1); key('KeyF');
+    r.b.listen(SQUARE, 1); key('KeyF');
+    const q = r.b.question()!;
+    expect(q).toMatchObject({ action: SQUARE, occupied: R1, slot: 1, occupiedSlot: 1 });
+    expect(r.b.label(q.physical)).toBe('Key F');
+    r.b.answer('replace');
+    expect(r.b.slotTrigger(R1, 1)).toBeNull();
+    expect(r.b.slotTrigger(SQUARE, 1)).toEqual({ kind: 'key', code: 'KeyF' });
+    r.b.listen(R1, 1); key('KeyG');
+    r.b.listen(R1, 1); key('KeyF');
+    r.b.answer('swap');
+    expect(r.b.slotTrigger(R1, 1)).toEqual({ kind: 'key', code: 'KeyF' });
+    expect(r.b.slotTrigger(SQUARE, 1)).toEqual({ kind: 'key', code: 'KeyG' });
   });
-  it('Restore defaults with no extras stored writes no extras key', () => {
+  it('clearSlot: the second emptied; a primary left unbound; a menu button\'s primary refused in today\'s words', () => {
+    const r = rig();
+    r.b.frame(r.now());
+    r.b.listen(R1, 1); key('KeyF');
+    expect(r.b.clearSlot(R1, 1)).toBeNull();
+    expect(r.b.slotTrigger(R1, 1)).toBeNull();
+    expect(r.b.clearSlot(R1, 0)).toBeNull();
+    expect(r.b.input.config.bindings[R1]).toBe(-1);
+    expect(r.b.slotName(R1, 0)).toBe('Unbound');
+    expect(r.b.clearSlot(CROSS, 0)).toBe('Cross must stay bound: the menus need it.');
+    expect(r.b.input.config.bindings[CROSS]).toBe(CROSS);
+  });
+  it('a page feature\'s slot: a key with its modifiers, no pad needed; a modifier alone waits for the key', () => {
+    const r = rig();
+    r.lose();
+    r.b.frame(r.now());
+    expect(r.b.listen(MIC, 0)).toBe(true);
+    key('ControlLeft', { ctrlKey: true });
+    expect(r.b.listening()).toBe(MIC);
+    key('KeyM', { ctrlKey: true });
+    expect(r.b.slotTrigger(MIC, 0)).toEqual({ kind: 'key', code: 'KeyM', ctrl: true });
+    expect(r.b.slotName(MIC, 0)).toBe('Ctrl+M');
+    expect(parseFeatureBinds(localStorage.getItem(FEATURE_BINDS_KEY)).mic[0]).toEqual({ kind: 'key', code: 'KeyM', ctrl: true });
+    expect(r.b.bindName(MIC)).toBe('Microphone in game');
+    expect(r.b.listen(R1, 1)).toBe(false);                              // a game slot still needs the pad
+  });
+  it('Restore defaults clears both columns\' extra slots and the primary keys, the not-carried list kept; none stored, none written', () => {
     const r = rig();
     r.b.frame(r.now());
     r.b.restoreDefaults();
-    expect(extrasStored()).toBeNull();
+    expect(stored()).toBeNull();
+    r.b.listen(R1, 1); key('KeyF');
+    r.b.listen(L1, 0); key('KeyQ');
+    r.b.restoreDefaults();
+    expect(stored()?.second.every((x) => x === null)).toBe(true);
+    expect(stored()?.primaryKeys.every((x) => x === null)).toBe(true);
+    expect(r.b.input.config.bindings[L1]).toBe(L1);
+  });
+});
+
+/**
+ * LATER 2013 (i) (DS3-SXS-ROWS; product track, a browser adaptation, OT.R28): on load a DualShock 3 this origin was
+ * already granted is re-opened (`pressurePad.reopen`, `getDevices()`, no chooser) and re-selected as the page's pad the
+ * way Connect selects it (`connectPressure`: the pressure pad's key kept under `PAD_SELECTION_KEY`, the page's reader told).
+ */
+describe('padBinding: the granted DualShock 3 re-opened on load (LATER 2013 (i))', () => {
+  const ds3 = () => ({
+    vendorId: 0x054c, productId: 0x0268, opened: false,
+    async open() { this.opened = true; }, async close() { this.opened = false; },
+    addEventListener() {}, removeEventListener() {},
+    async receiveFeatureReport() { return new DataView(new ArrayBuffer(8)); }, async sendReport() {},
+  });
+  const access = (devices: unknown[]) => {
+    let requested = 0;
+    return { hid: { requestDevice: async () => { requested++; return []; }, getDevices: async () => devices, addEventListener() {}, removeEventListener() {} } as never, requested: () => requested };
+  };
+  afterEach(async () => { await pressurePad.disconnect(); });
+
+  it('re-opens it and selects it as Connect does, never through the chooser', async () => {
+    const store = memoryStore();
+    store.save(PAD_SELECTION_KEY, 'auto');
+    const selected: string[] = [];
+    const a = access([ds3()]);
+    expect(await reopenPressurePad({ access: a.hid, store, pad: { select: (k) => { selected.push(k); } } })).toBe(true);
+    const key = `${PRESSURE_PAD_INDEX}:${PRESSURE_PAD_ID}`;
+    expect(store.m.get(PAD_SELECTION_KEY)).toBe(key);
+    expect(selected).toEqual([key]);
+    expect(a.requested()).toBe(0);
+    expect(pressurePad.status()).not.toBe('none');
+    // the page's reader picks it: a new machine over the same store reads the pressure pad as its chosen pad
+    const b = new PadBinding({ pads: { getGamepads: () => [] }, now: () => 0, store });
+    b.frame(0);
+    expect(b.raw?.id).toBe(PRESSURE_PAD_ID);
+  });
+
+  // The fresh review's finding 1: a pad the player chose (Options > Controller saves its key, `'auto'` its "Automatic
+  // selection") is never overridden at load; the DS3's reader still opens. Only no choice -- absent, '' or 'auto', as
+  // `GamePad.poll` and `PadBinding` read them (`setupPad` `|| 'auto'`) -- or the DS3's own key is re-selected.
+  it('another pad chosen: the choice is left alone, nothing selected, the reader still open', async () => {
+    const store = memoryStore();
+    store.save(PAD_SELECTION_KEY, '0:Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)');
+    const selected: string[] = [];
+    expect(await reopenPressurePad({ access: access([ds3()]).hid, store, pad: { select: (k) => { selected.push(k); } } })).toBe(true);
+    expect(store.m.get(PAD_SELECTION_KEY)).toBe('0:Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)');
+    expect(selected).toEqual([]);
+    expect(pressurePad.status()).not.toBe('none');
+  });
+
+  it.each([
+    ['nothing stored', undefined],
+    ['an empty choice', ''],
+    ['Automatic selection', 'auto'],
+    ['the DS3 already chosen', `${PRESSURE_PAD_INDEX}:${PRESSURE_PAD_ID}`],
+  ])('%s: the DS3 is re-selected', async (_name, stored) => {
+    const store = memoryStore();
+    if (stored !== undefined) store.save(PAD_SELECTION_KEY, stored);
+    const selected: string[] = [];
+    expect(await reopenPressurePad({ access: access([ds3()]).hid, store, pad: { select: (k) => { selected.push(k); } } })).toBe(true);
+    const key = `${PRESSURE_PAD_INDEX}:${PRESSURE_PAD_ID}`;
+    expect(store.m.get(PAD_SELECTION_KEY)).toBe(key);
+    expect(selected).toEqual([key]);
+  });
+
+  it('with nothing granted, or no WebHID, the choice stays as it was and nothing throws', async () => {
+    const store = memoryStore();
+    store.save(PAD_SELECTION_KEY, '0:Some pad');
+    const selected: string[] = [];
+    expect(await reopenPressurePad({ access: access([]).hid, store, pad: { select: (k) => { selected.push(k); } } })).toBe(false);
+    expect(await reopenPressurePad({ access: undefined, store })).toBe(false);
+    expect(store.m.get(PAD_SELECTION_KEY)).toBe('0:Some pad');
+    expect(selected).toEqual([]);
+    expect(pressurePad.status()).toBe('none');
   });
 });

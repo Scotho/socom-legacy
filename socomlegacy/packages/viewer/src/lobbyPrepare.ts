@@ -1,3 +1,4 @@
+import type { MapVariant } from '@s2u/archive';
 import { pageDeviceClass, type DeviceClass } from './deviceClass';
 import { readGraphicsBackend } from './graphicsBackend';
 
@@ -54,8 +55,11 @@ export function lobbyPrepareAllowed(c: LobbyPrepareContext = {}): boolean {
 
 /** The page's two ports (`FrontEndSessionOptions.lobbyMatch`): each optional, neither expected to throw. */
 export interface LobbyPreparePorts {
-  /** The game lobby holds a game on `mission`: prepare its match (guarded by the page). */
-  lobbyPrepare?(mission: string): void;
+  /**
+   * The game lobby holds a game on `mission`: prepare its match (guarded by the page). LATER 1614: with the game's variant
+   * (the welcome's, `day` / `night`; absent or null for a plain game), so a Day game prepares the Day match.
+   */
+  lobbyPrepare?(mission: string, variant?: MapVariant | null): void;
   /** The game left, or another mission: the prepared match let go. */
   lobbyRelease?(): void;
   /**
@@ -74,10 +78,13 @@ export interface LobbyPreparePorts {
  * has settled (its dialog's ONSTART run, which may leave the game), a game still held is prepared again. A port that
  * throws is not the frame's failure. The seat's side (`side`, the game lobby's own client's team; '' with none) is
  * watched beside the mission: a change while the same mission stays prepared tells `lobbySide` (5d's ruling (a)); a new
- * mission's prepare reads the side itself.
+ * mission's prepare reads the side itself. LATER 1614 (a browser adaptation, load time only): the game's variant is part of
+ * what is prepared -- a variant change on the same mission releases and prepares again, so the hand-off's Day load finds
+ * a Day job (`./matchMount` `jobOf`).
  */
 export class LobbyPrepareTrigger {
   private asked = '';
+  private askedVariant: MapVariant | null = null;
   private side = '';
   constructor(private readonly ports: () => LobbyPreparePorts | undefined) {}
 
@@ -87,9 +94,10 @@ export class LobbyPrepareTrigger {
    */
   handedOff(): void { this.asked = ''; }
 
-  frame(mission: string, matchUp: boolean, side = ''): void {
+  frame(mission: string, matchUp: boolean, side = '', variant: MapVariant | null = null): void {
     if (matchUp) { this.asked = ''; return; }
-    if (mission === this.asked) {
+    const v = mission === '' ? null : variant;
+    if (mission === this.asked && v === this.askedVariant) {
       if (mission === '' || side === this.side) return;
       this.side = side;
       try { this.ports()?.lobbySide?.(); } catch { /* an adaptation never stops the frame */ }
@@ -97,9 +105,10 @@ export class LobbyPrepareTrigger {
     }
     const was = this.asked;
     this.asked = mission;
+    this.askedVariant = v;
     this.side = side;
     const p = this.ports();
     if (was !== '') { try { p?.lobbyRelease?.(); } catch { /* an adaptation never stops the frame */ } }
-    if (mission !== '') { try { p?.lobbyPrepare?.(mission); } catch { /* an adaptation never stops the frame */ } }
+    if (mission !== '') { try { if (v) p?.lobbyPrepare?.(mission, v); else p?.lobbyPrepare?.(mission); } catch { /* an adaptation never stops the frame */ } }
   }
 }

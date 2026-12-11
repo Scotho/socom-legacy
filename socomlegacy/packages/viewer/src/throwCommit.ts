@@ -1,6 +1,6 @@
 import {
   actorToWorldDir, actorToWorldPoint, ALL_LAYERS, segmentHits, SURFACE_SIDE, SURFACE_SKIP, surfaceMaterial, surfaceWord,
-  THROW_PARAMS, throwAnim, type Grid, type SurfaceMaterial, type ThrowStance, type V3, type WorldPoly,
+  THROW_ANIMS, THROW_PARAMS, throwAnim, type Grid, type SurfaceMaterial, type ThrowStance, type V3, type WorldPoly,
 } from '@s2u/scene';
 import { aimHitKept } from './net/aimQuery';
 import type { PlaySnapshot } from './walk';
@@ -171,14 +171,19 @@ export function throwClear(
 export const HAND_OPEN_CAST_READING = 25;
 
 /**
- * READING (named, LOW confidence; research 256 s7; the review of c5629fb494): which table point the hand-open's cast
- * starts from for a crouched state. r0004's hand-open (0x5c9158) always takes the point set at 0x66b080, whatever the
- * speed (one reader, the review; the set's points not yet compared with `THROW_ANIMS`); the port's `handOpenClear` takes `throwAnim`'s point for the state and speed, which for a crouch
- * above 15 u/s (OBF-23's crouch-run, `GetThrowAnim`'s D:L441827-441843) is the STANDING throw's. The port's choice is
- * kept (no behaviour change here): `'throwAnim'`. Settles it: 0x5c9158's branch re-read with the 0x66b080 set's points
- * against `THROW_ANIMS`, then a capture of a crouch-run throw at a wall the two points straddle.
+ * READING (named; research 256 s7; B3-21(b) CROUCH-THROW-POINT): which table point the hand-open's cast starts from for
+ * a crouched state. r0004's `CZKit::TickExplosives` (FUN_005c8860; the branch at 0x5c9158) loads, for state 1 (crouch),
+ * the fixed set at 0x66b080 = `THROW_ANIMS.crouchThrow.offset` (6.05, 15.59, 1.96) with no speed test (D4:L518951-518954;
+ * a second read of D4:L518911-518976 agrees; the 0x66b080 table's initialiser D4:L518879-518884; and from the ELF's bytes
+ * the standing arm 0x66b050 is dead, so a crouch always takes 0x66b080 -- the atlas's re-read, 2026-11-28), where `GetThrowAnim`'s pick -- the release clearance's and the clip's --
+ * reads the speed and above 15 u/s (`CROUCH_MOVING_SPEED_SQ`) takes the STANDING throw's point. So `'crouchTable'`: a
+ * crouch's hand-open casts from the crouch point whatever the speed; every other state keeps `throwAnim`'s point. Level:
+ * reading + measured on one console (a PC run, D:/s2u-records/CROUCH-THROW-POINT-r0004 RECORD.md), pending review; not
+ * capture-scored. The capture at MP5's column lane: crouch-run x3 played 'Throw grenade' (49) and the timer ran out with
+ * nothing launched, crouch-still x3 was refused at the release, standing still and running launched. *Was `'throwAnim'`:
+ * the state and speed's point, the standing one for a crouch-run.*
  */
-export const HAND_OPEN_CROUCH_POINT_READING = 'throwAnim' as const;
+export const HAND_OPEN_CROUCH_POINT_READING = 'crouchTable' as const;
 
 /**
  * Whether r0004's hand-open cast (`HAND_OPEN_CAST_READING`) lets the launch go: no hull loaded, or no hit of the release
@@ -214,8 +219,11 @@ export function handOpenCast(
   if (!grid) return { clear: true, from: null, to: null, hit: null };
   const state = releaseStance(snap);
   const v = aimVectorOf(aim);
-  // HAND_OPEN_CROUCH_POINT_READING: `throwAnim`'s point for the state and speed (r0004 0x5c9158 always takes 0x66b080's set).
-  const hand = throwAnim(power, v[1], state, snap.vx * snap.vx + snap.vz * snap.vz).offset;
+  // HAND_OPEN_CROUCH_POINT_READING: a crouch (state 1) always takes 0x66b080's set, the crouch throw's point, whatever
+  // the speed (r0004 FUN_005c8860, D4:L518951-518954); every other state `throwAnim`'s point.
+  const hand = state === 'crouch' && HAND_OPEN_CROUCH_POINT_READING === 'crouchTable'
+    ? THROW_ANIMS.crouchThrow.offset
+    : throwAnim(power, v[1], state, snap.vx * snap.vx + snap.vz * snap.vz).offset;
   const from = actorToWorldPoint(snap.feet, snap.yaw, hand);
   const L = HAND_OPEN_CAST_READING;
   const dir = actorToWorldDir(snap.yaw, [L * v[0], L * v[1], L * v[2]]);

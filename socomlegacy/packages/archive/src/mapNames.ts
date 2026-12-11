@@ -176,3 +176,18 @@ export function variantTitle(stemOrLevel: string | number, variant: MapVariant):
   const v = mapVariant(stemOrLevel, variant);
   return v ? `${mapRow(v.level)!.title} (${titleCase(v.word)})` : undefined;
 }
+
+/**
+ * REPLAY-MAP-VARIANT (LATER 1799; product track, an adaptation: the original has no Day maps): the one name for a map
+ * played as a variant, used by every public surface that holds a record's stem and its `variant` (the replay list and
+ * drawer, the replay page, the replay link's head). A (stem, variant) pair on `MAP_VARIANTS` is named by its title
+ * (`Rat's Nest (Day)`); anything else -- no variant, the plain (night) map's own `night`, a pair off the table -- is
+ * `mapLabel`'s name, as the stats routes name a plain match (`Abandoned`). Never a Day name for a night match.
+ */
+export function mapVariantLabel(text: string, variant?: string | null): string {
+  if (variant === 'day' || variant === 'night') {
+    const t = variantTitle(text, variant);
+    if (t !== undefined) return t;
+  }
+  return mapLabel(text);
+}

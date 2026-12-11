@@ -46,7 +46,7 @@ describe('STREAMER-P1: Chat from others', () => {
 });
 
 describe('STREAMER-P1: the Communication sub-rows', () => {
-  const comm = (o: ReturnType<typeof liveOptions>) => o.categories().find((c) => c.id === 'communication')!.rows;
+  const comm = (o: ReturnType<typeof liveOptions>) => o.categories().find((c) => c.id === 'voice')!.rows;   // LUI-2: Voice and chat (was Communication)
   it('On: Voice from others, My voice, Chat from others, Room and account details, in that order, at the preset; they round-trip', () => {
     const o = liveOptions(() => {}, { signedIn: () => false, pads: () => [], touch: () => false });
     expect(comm(o).map((r) => r.id)).not.toContain(STREAMER_VOICE_IN_ROW);

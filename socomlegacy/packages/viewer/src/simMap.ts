@@ -142,7 +142,10 @@ export function simMapFromBytes(bytes: Uint8Array, path: string, kits: KitSource
   const models = parseSceneGraph(Zar.parse(zdbMember(bytes, toc, `${stem}_GEO.ZED`)));
   applyR0004MapPatch(models, stem);   // R4B-09 (research 383): r0004's per-map collision, as the page's `place` does
   // LATER 1003: the hull's models with the archive's libraries joined (`hullModels`): a placed turret's gun, a ledge turret.
-  const hulls = mapCollision(hullModels(bytes, toc, stem, models, (line) => notes.push(line)), stem, () => parseClutter(Zar.parse(zdbMember(bytes, toc, 'CLUTTER.ZAR'))), WORLD_MODEL);
+  // LATER 1805: the same joined set gives the meta its library parts (`readMapMeta`'s `joined`), so the room's world
+  // switches their owners in this hull as the page's does.
+  const joined = hullModels(bytes, toc, stem, models, (line) => notes.push(line));
+  const hulls = mapCollision(joined, stem, () => parseClutter(Zar.parse(zdbMember(bytes, toc, 'CLUTTER.ZAR'))), WORLD_MODEL);
   // CLT-2 (research 422; CLT.R2): the worldmodel's hull, then CLUTTER.ZAR's instances' appended -- the page's own
   // (`./loadMap` `hull`, `mapCollision`), so the two hulls stay one. A CLUTTER.ZAR that will not read costs a note.
   const { polys, owners } = hulls;
@@ -182,7 +185,7 @@ export function simMapFromBytes(bytes: Uint8Array, path: string, kits: KitSource
     notes.push(`spawn slots: ${say(e)}`);
   }
   const escortees = ai ? mapEscortees(bytes, toc, ai, (line) => notes.push(line)) : undefined;
-  const meta = readMapMeta(bytes, toc, stem, models);
+  const meta = readMapMeta(bytes, toc, stem, models, undefined, joined);
   notes.push(...meta.diagnostics);
   const turrets = mapTurrets(bytes, stem, kits, (line) => notes.push(line), models);
   // SUP-03: C4's targets are the scene's destructibles (`meta.scene`, `./sceneHealth`), not the type-less actions.

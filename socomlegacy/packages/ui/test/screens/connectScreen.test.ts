@@ -3,6 +3,7 @@ import { DIALOG_EVENTS } from '../../src/dialog';
 import type { AcctRecord } from '../../src/screens/personaCommands';
 import { LOGIN_FAILURE_TEXT, MEDIUS_STATUS, type LobbyService } from '../../src/screens/lobbyClient';
 import { CONNECT, HAVE, PERSONA, SELECT, UNIVERSE, personaRig } from './personaRig';
+import { REBOOT_LAUNCH } from '../../src/screens/launch';
 
 /**
  * ONL-07 over the machine (web research 157 §4): the connecting screen (`dlgNetConnect.rdr`) built from the disc's own
@@ -167,17 +168,23 @@ describe.skipIf(!HAVE)(`CONNECTING over the machine${HAVE ? '' : ' (no disc and 
     expect(t.builds).toEqual([PERSONA, CONNECT, PERSONA]);
   });
 
-  it('any other status: MP_MEDIUS_ERROR\'s own text "Login Failure", CROSS, then #515 LOADING... for 5 s, then the persona form', async () => {
+  /**
+   * LATER 1768 (R265: r0004 decides on this online screen; reading, the 1768 read's s4): CROSS on the OnNetError popup of
+   * dlgNetConnect.rdr is r0004's RebootAfterError (`CPopUpDialog::HandlePad` r0004:0x0038ee40 with +0xbe8 set): the
+   * game relaunches on dlgAfterErrorReboot.rdr (the main menu) and writes no answer, so the script's wait never ends.
+   * The DRIFT, named: r0001 has no +0xbe8 and runs the script on -- #515 LOADING... for 5 s, then exit_connect_screen
+   * back to the persona form (this test's expectation before LATER 1768).
+   */
+  it('any other status: MP_MEDIUS_ERROR\'s own text "Login Failure"; CROSS reboots to the main menu (r0004 +0xbe8), no #515, no persona form', async () => {
     const t = await refused(MEDIUS_STATUS.LoginFailed);
     expect(t.popupText()).toBe(LOGIN_FAILURE_TEXT);
+    expect(t.launches).toEqual([]);
     t.press('CROSS', 0);
-    await t.runReplies(10);
-    expect([t.current(), t.popupText()]).toEqual([CONNECT, 'LOADING...']);
-    await t.runReplies(4 * SECOND);
-    expect(t.current()).toBe(CONNECT);                               // still inside the WAIT 5
-    await t.runReplies(2 * SECOND);
-    expect(t.builds).toEqual([PERSONA, CONNECT, PERSONA]);
-    expect(t.shown()).toBe(false);
+    await t.runReplies(6 * SECOND);
+    expect(t.launches).toEqual([REBOOT_LAUNCH]);                     // RebootAfterError's relaunch, once
+    expect(t.popupText()).not.toBe('LOADING...');                   // r0001's #515 never shows
+    expect(t.builds.slice(0, 2)).toEqual([PERSONA, CONNECT]);
+    expect(t.builds.slice(2)).not.toContain(PERSONA);                // no exit_connect_screen back to the form
   });
 
   it('a retry after a refusal logs in again: the second CONNECT sends the retyped password', async () => {
@@ -280,12 +287,13 @@ describe.skipIf(!HAVE)(`CONNECTING over the machine${HAVE ? '' : ' (no disc and 
     expect([t.focused(), t.valve('NameIsVulgar')]).toEqual(['playername_btn', 0]);   // OnLoginRoomstart tests and clears it
   });
 
-  it('the lobby server refused after the login (state 2): MP_MEDIUS_ERROR with #450\'s text, then #515, then the persona form', async () => {
+  it('the lobby server refused after the login (state 2): MP_MEDIUS_ERROR with #450\'s text; CROSS reboots to the main menu (r0004 +0xbe8; r0001 ran #515 and the persona form)', async () => {
     const t = await connecting(svc({ enterLobby: () => Promise.resolve(false) }), 40);
     expect([t.valve('socom_online_state'), t.popupText()]).toEqual([2, t.loc.byId.get(450)]);
     t.press('CROSS', 0);
     await t.runReplies(7 * SECOND);
-    expect(t.builds).toEqual([PERSONA, CONNECT, PERSONA]);
+    expect(t.launches).toEqual([REBOOT_LAUNCH]);
+    expect(t.builds.slice(2)).not.toContain(PERSONA);
   });
 
   it('with no lobby session (LobbyLogin answers 0) the screen leaves at once: exit_connect_screen', async () => {

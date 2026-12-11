@@ -174,11 +174,14 @@ describe.skipIf(!HAVE_MP6)(`a running jump through Desert Glory's SEAL-building 
   // ahead of the body, meets the wall over the lintel on the next tick (feet 7.26) before the body is past the face, so
   // those stop 5.7 short; only the take-off whose arc reaches the wall falling with the feet at 6.29 passes. The idle
   // head passed none of these (the RED, 4ba2d77db5; the probe's sweep 6 to 44).
-  it('of the presses 8 to 54 in half units, exactly 43.5 and 44 pass from outside; from inside, under the first floor ceiling, no jump starts', async () => {
+  // LATER 1713 (`AIR_WALLS_PER_TICK_READING` 'per-frame', 2026-11-29, seat-movement; traced, D:/s2u-records/AIR-WALLS-PORTLOG-hub (trace-per-tick.txt vs trace-per-frame.txt, SHA256SUMS)): with the air walls
+  // met once a game frame the band widens by two half units, 43.5 and 44 -> 42.5 to 44; from inside still none jumps or
+  // passes. The port's own measurement, no capture.
+  it('of the presses 8 to 54 in half units, exactly 42.5 to 44 pass from outside; from inside, under the first floor ceiling, no jump starts', async () => {
     const map = await mp6();
     const passed: number[] = [];
     for (let press = 8; press <= 54; press += 0.5) if (jumpAt(map, -1, press).through) passed.push(press);
-    expect(passed, 'from outside').toEqual([43.5, 44]);
+    expect(passed, 'from outside').toEqual([42.5, 43, 43.5, 44]);
     const jumpedInside: number[] = [];
     for (let press = 8; press <= 54; press += 0.5) {
       const run = jumpAt(map, 1, press);

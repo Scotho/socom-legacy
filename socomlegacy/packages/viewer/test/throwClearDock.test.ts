@@ -28,7 +28,7 @@ import type { PlaySnapshot } from '../src/walk';
  *
  * The pose is the rendered refusal's (pass 2, `results-pass2.json`): the feet as the hook read them, yaw 240 (the
  * teleport's -120). Its pitch and power were not recorded: the respawn's rest pitch (`init_aim_pitch`) and pass 1's
- * held power at the same spot (0.895-0.900 after a 600 ms hold) stand for them; the scratch probe found the same one hit
+ * held power at the same spot (0.895-0.900 after a 600 ms hold then; 0.815 since LATER 1302, the same full throw) stand for them; the scratch probe found the same one hit
  * at pitches 0 and 12.
  *
  * RE-RUN UNDER r0004 (OT.R97; research 256 s5.3; reading of r0004, two readers, pending review): the RELEASE REQUEST
@@ -85,7 +85,7 @@ describe.skipIf(!MP2_ZDB)(`LATER 247 under r0004: at MP2's dock barrier (worldmo
     const hits = segmentHits(g, seg.from, seg.to, (p) => (surfaceWord(p) & (SURFACE_SIDE | SURFACE_SKIP)) === SURFACE_SIDE);
     return { g, s, aim, seg, hits };
   };
-  /** A held throw (about LATER 247's 0.895) through the page's thrower and the page's ray: whether the clip started and it flew. */
+  /** A held throw (about LATER 247's 0.895 (0.872 since LATER 1302's dead frames; still a full throw)) through the page's thrower and the page's ray: whether the clip started and it flew. */
   const pageThrow = async (feet: V3) => {
     const { grid: g, material } = await map();
     const ray = rayAt(g, feet);

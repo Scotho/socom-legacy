@@ -385,14 +385,14 @@ describe('DX-3\'s review, folded (the console adapter)', () => {
 describe('Options: "Delete the kept disc", behind the console\'s confirm', () => {
   it('locked "Nothing kept" with nothing kept', async () => {
     const r = await rig();
-    const row = r.ctl.A.options.categories().find((c) => c.id === 'app')!.rows.find((x) => x.id === KEPT_DISC_ROW)!;
+    const row = r.ctl.A.options.categories().find((c) => c.id === 'system')!.rows.find((x) => x.id === KEPT_DISC_ROW)!;   // LUI-2: System (was the tab id app)
     expect(row).toMatchObject({ label: 'Remove downloaded content', action: 'Remove', locked: 'Nothing stored' });
   });
 
   it('kept: its words say what, where and how; Cross asks the confirm (No first); Yes deletes it and the chooser asks again', async () => {
     const r = await rig({ state: 'whole', kept: record() });
     const cats = r.ctl.A.options.categories();
-    const account = cats.findIndex((c) => c.id === 'app');
+    const account = cats.findIndex((c) => c.id === 'system');   // LUI-2
     const rows = cats[account]!.rows;
     const at = rows.findIndex((x) => x.id === KEPT_DISC_ROW);
     expect(rows[at]!.locked).toBeUndefined();

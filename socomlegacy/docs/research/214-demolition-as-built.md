@@ -264,10 +264,11 @@ wrong is where the bomb lies:
     DEMOLITION base's count is unchanged (the table above), The Ruins' mast cases among them (the tower is not in the
     SEAL base's group, 209 §14).
   - *Beyond the bases* (the review's F1; `central/test/blastSkipWiden.parity.test.ts`, every map on the disc, pinned):
-    the group widens 36 of 534 destructibles' skips -- the twelve DEMOLITION bases, MP61's and MP62's terrorist bases,
+    the group widens 37 of 534 destructibles' skips -- the twelve DEMOLITION bases, MP61's and MP62's terrorist bases,
     MP73's `destroy_comm_wall` and `destroy_aagun`, MP9's big shack, ammo depot and eight crates, and single-player M53's
-    eight vases and `access1` and M62's `destroy_plane`. On each one's room world (`WorldState.applyInitial`), of 192
-    blast lines about its midpoint (4 to 40 u, level and raised) three answers change: MP7's terrorist base 0 -> 192 (the
+    eight vases and `access1`, M62's `destroy_plane` and (1805) `destroy_badhelo`. On each one's room world
+    (`WorldState.applyInitial`), of 192 blast lines about its midpoint (4 to 40 u, level and raised) three answers
+    change: MP7's terrorist base 0 -> 192 (the
     fix), MP73's `destroy_comm_wall` 180 -> 190 (shield 21; the group `wall_breaker/good`) and MP9's
     `big_shack_destroy` 164 -> 187 (shield 45; `di_2`, `di_3`, `di_4`, `invis`, `ceilingdi` passed). Only MPBOMB (50)
     beats a shield of 21 or 45. MP73 plays no DEMOLITION; MP9 does (missionlist TYPE 2: *corrected 2026-11-18, X14 --
@@ -852,7 +853,7 @@ until the owner rules. No constant.
 No value is given for the carrier's speed or the satchel's weight: the sources read give none, and the room changes
 neither. The plant's animation is read (PB-1, 2026-10-09: `Place claymore`, `FUN_005be9a0` D:L475480-475481; s3), so
 no clip reading is named for it.
-| `OBJECTIVE_STAT_KIND_READING` (`viewer/src/net/objectiveScore.ts`) | `'detonate-and-breach-defuse-primary'`: the detonation and BREACH's defuse count a primary objective (YOUR STATS +0x576), the plant, a defuse off BREACH and an action's points a bonus one (+0x578) -- ruled PF.R34 from the stats the functions write (+0x1a/+0x32 against +0x38/+0x36); the round block's offsets behind +0x576 / +0x578 are not traced | capture B item 9 (a GAME COMPLETE frame after a Crossroads match with a plant and a switch); a read of the writers of +0x576 / +0x578 | open |
+| `OBJECTIVE_STAT_KIND_READING` (`viewer/src/net/objectiveScore.ts`) | `'detonate-and-breach-defuse-primary'`: the detonation and BREACH's defuse count a primary objective (YOUR STATS +0x576), an action's points a bonus one (+0x578, round +0x3a through GetRoundResult `FUN_00224d10` D:L76575). **LATER 2082 (2026-12-07; reading, pending review) corrects PF.R34's other half**: the plant (+0x38 only, `FUN_005455d0` D:L411612) and a defuse off BREACH (+0x36 only, `FUN_00545650` D:L411642) feed neither line -- the round's end folds +0x5c2 / +0x5c4 into +0x57a / +0x57c (`FUN_00223970` D:L76057-76058; the career's bombs defused / planted, D:L76617-76618) and YOUR STATS prints +0x576 (D:L76917) and +0x578 (D:L76919) only; r0004 the same (`FUN_00549ff0` D4:L451775, `FUN_0054a070` D4:L451805-451807, `FUN_00223970` D4:L82177-82180, `FUN_00225a00` D4:L83062-83080; the D4 lines as LATER 2082 cites them, not re-read in that task: r0001 re-read). Was: both read as bonus | capture B item 9 (a GAME COMPLETE frame after a Crossroads match with a plant and a switch) | open (the writers read; a capture would prove) |
 | `ACTION_POINTS_ACTOR_READING` (`viewer/src/net/objectiveScore.ts`; `match/src/room.ts` `actionDied`) | `'charge-owner'`: an action with points a destructible's death runs (a Breach map's access actions, e.g. MP61 Sujo's six; Vigilance's carry none) scores the charge's owner or the blast's thrower, a round's shooter; none when the owner left. `FUN_00545530`'s callers take the actor from the action message (193 s3), which a death's chain does not name | capture A on MP61 Sujo (an access barrier opened by C4: whose score moves by 2); a read of the death chain's actor through `FUN_002b4d80` | open |
 | `TEAM_SCORE_READING` (`viewer/src/net/objectiveScore.ts`; `match/src/room.ts` `teamScore`) | `'per-round'`: the carry accumulates in the room's `teamScore` per side, zeroed with the round, sent as the additive `score.teamScore`; nothing draws it and the room's respawn result does not read it (G25) | a read of where the game zeroes +0x7c / +0x80; G25's respawn compare when respawn returns | open |
 

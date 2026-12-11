@@ -83,12 +83,12 @@ describe.skipIf(!READY)(`DAY-RN1 B2: the Rat's Nest (Day) pack keyed to the Load
     }
     expect(coverage.props.matched.count + coverage.props.graded.count + coverage.props.own.count).toBe(pk.vertices);
 
-    // SOCOM 1's MP8 as its JSON holds it: a lit map (night off) with a near-black fog from 500 to 599
+    // SOCOM 1's MP8 as its JSON holds it: a lit map (night off) with a near-black fog from 500 (its far 599, which the builder's MP8 override sets to the owner's 720)
     const settings = JSON.parse(readFileSync(join(outA, 'settings.json'), 'utf8'));
     expect(settings.mapName.value).toBe("SOCOM (USA): RAT'S NEST");
     expect(settings.nightMission.value).toBe(false);
     expect(settings.fogColor.source).toMatch(/s1-MP8\.json/);
-    expect([settings.fogColor.value, settings.fogNear.value, settings.fogFar.value]).toEqual([[17, 18, 23], 500, 599]);
+    expect([settings.fogColor.value, settings.fogNear.value, settings.fogFar.value]).toEqual([[17, 18, 23], 500, 720]);
 
     // the textures SOCOM II's MP8 also has with other pixels, and SOCOM 1's sky prop's own
     const tex = JSON.parse(readFileSync(join(outA, 'textures.json'), 'utf8')) as { name: string; why: string }[];

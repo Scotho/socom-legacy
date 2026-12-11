@@ -16,6 +16,9 @@ const named = (id: string, cls: 's2u-tab' | 's2u-fab', index: number, name: stri
 const menuSymbol = (id: string, index: number, name: string, label: string, path: string): string =>
   `<button id="${id}" class="s2u-tab" type="button" data-pad="${index}" aria-label="${name}: ${label}"><svg viewBox="0 0 32 24" aria-hidden="true"><path d="${path}"/></svg></button>`;
 
+/** The same Menu widget in the live page and the isolated touch-layout preview. */
+export const TOUCH_MENU_MARKUP = '<button id="touch-menu" class="mu-touch-menu" type="button" aria-label="Open in-game settings">Menu</button>';
+
 /**
  * `index.html`'s `#touch` and `#mobile-tip`, its comments left out: the layer a page with none in its markup is built
  * from (the menu match). The same elements, ids and classes as `/testroom`'s, so `styles.css` places and shows both

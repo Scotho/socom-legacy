@@ -1,7 +1,10 @@
 import { playerIdent, playerLink } from './site/playerLink';
+import { easternTime, element, link, siteTitle } from './projectSite/components';
+import { kdText } from './site/statFormat';
 import {
-  badge, barList, breadcrumb, dsPanel, easternTime, element, emptyState, failure, link, loadingLine, pageShell, sectionHeading, siteTitle, type Crumb,
-} from './projectSite/components';
+  bars, crumbs, emptyPanel, failPanel, hidden, isMapStem, loadLine, sheetOf, siteBase, statsFrame, withSlash,
+} from './leaderboard/dom';
+import { bindStatsNav } from './leaderboard/statsNav';
 import { MATCH_EVENT_KIND_WORDS_ADAPTATION, NO_EVENT_FILTER, eventFilterOptions, eventRowMatches, eventRowsOf, roundClockText, type EventFilter } from './matchEvents';
 
 /**
@@ -34,8 +37,16 @@ import { MATCH_EVENT_KIND_WORDS_ADAPTATION, NO_EVENT_FILTER, eventFilterOptions,
  * and the round picked; the poll pauses while the tab is hidden and backs off after a failed read
  * (`MATCH_PAGE_BACKOFF_MS_ADAPTATION`), saying so.
  *
- * Product track (OT.R53): a browser adaptation with no original -- the game has no web pages. It imports the shell and
- * the name helper only: nothing of the launcher, the renderer, the network code or the game.
+ * **LATER 1798 stage 2c** (the owner, 2026-11-29: "make sure the subpages match the theme, and we lean towards less
+ * wordyness and a clean visual display"): the page left the shell for the board's console look (`./site/statsPage.css`,
+ * the `.sp` root, its parts `./leaderboard/dom.ts`): the sky, the board's header (the way back to Play and the
+ * Leaderboard, the map as the big title on its gold trim), the tabs as the board's pill, the scoreboard as the board's
+ * rows, the awards, rounds and events as cards; labels and numbers, one short line a state. The keyboard and a pad move
+ * through the scoreboard's players and step the tabs in the board's grammar (`./leaderboard/statsNav.ts`).
+ *
+ * Product track (OT.R53): a browser adaptation with no original -- the game has no web pages. It imports the board's DOM
+ * helpers, the name helper and the figure formatters only: nothing of the launcher, the renderer, the network code or
+ * the game.
  */
 
 /** An adaptation: a live match's page reads the stats route again this often (ms); an ended one never again. */
@@ -84,13 +95,14 @@ export const MATCH_PAGE_ROUND_WORDS_ADAPTATION: Readonly<Record<string, string>>
 const SIDE_NAMES_ADAPTATION: Readonly<Record<0 | 1, string>> = { 0: 'SEALs', 1: 'Terrorists' };
 
 /**
- * LCM-20: a side's name as drawn -- its own span (`project-side-name`, `text-transform: none` in `site.css`), so "SEALs"
+ * LCM-20: a side's name as drawn -- its own span (`sp-side-name`, `text-transform: none` in `statsPage.css`), so "SEALs"
  * keeps its lowercase s inside the caps of a caption, a round's head or the result line (the plan's Global constraints).
  */
-const sideName = (side: 0 | 1, className = ''): HTMLElement => element('span', `${className} project-side-name`.trim(), SIDE_NAMES_ADAPTATION[side]);
+const sideName = (side: 0 | 1, className = ''): HTMLElement => element('span', `${className} sp-side-name`.trim(), SIDE_NAMES_ADAPTATION[side]);
 
 const DAY_MS = 86_400_000;
-const BASE = (): string => import.meta.env.BASE_URL ?? '/';
+/** LATER 1798 2c: the site's base, one source (`./leaderboard/dom.ts` `siteBase`). */
+const BASE = siteBase;
 
 export interface MatchPagePlayer {
   name: string; bot: boolean; side: number | null; joinedInProgress: boolean; playedMs: number;
@@ -138,9 +150,6 @@ export function playerName(doc: Document, name: string | null, bot = false): HTM
   return playerLink(doc, name, 'project-name');
 }
 
-/** The base with one trailing slash. */
-const withSlash = (base: string): string => (base.endsWith('/') ? base : `${base}/`);
-
 /** The match id `/match/<id>` names under `base` (one segment, decoded), or null for any other path. */
 export function matchPageIdOf(pathname: string, base = '/'): string | null {
   const b = withSlash(base);
@@ -156,9 +165,10 @@ const mmss = (ms: number): string => {
   const s = Math.max(0, Math.round(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
-const pct = (n: number, d: number): number => (d > 0 ? Math.round((100 * n) / d) : 0);
+/** A share as a whole percent of a whole (`n` of `d`), 0 of none -- the scoreboard's HS % and Acc. %, hit locations. */
+const shareOf = (n: number, d: number): number => (d > 0 ? Math.round((100 * n) / d) : 0);
 /** K/D, two decimals on every stats page (a deathless player's kills, as the ladder's `ladderKd`). */
-const kd = (k: number, d: number): string => (d === 0 ? k : k / d).toFixed(2);
+const kd = (k: number, d: number): string => kdText(d === 0 ? k : k / d);
 /** A region code in sentence case: "us-central" -> "US central" (the capitals of a short code kept; the caps by CSS). */
 const regionWords = (s: string): string => s.split('-').filter((w) => w !== '').map((w, i) => (w.length <= 2 ? w.toUpperCase() : i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(' ');
 
@@ -167,7 +177,7 @@ const regionWords = (s: string): string => s.split('-').filter((w) => w !== '').
  * no Day maps): a match's variant asks `/api/maps/<STEM>/<variant>/still.png` (central falls back to the night still for a
  * variant with none); a word off the route's form is left out of the path.
  */
-const stillOf = (map: string | null, variant?: string | null): string | null => (map !== null && /^MP\d{1,2}$/.test(map)
+const stillOf = (map: string | null, variant?: string | null): string | null => (isMapStem(map)
   ? `/api/maps/${map}${variant && /^[a-z]{1,16}$/.test(variant) ? `/${variant}` : ''}/still.png` : null);
 const mapNameOf = (d: MatchPageData): string => d.match.mapName ?? d.match.map ?? 'Unknown map';
 
@@ -205,18 +215,12 @@ const botsOf = (d: MatchPageData): Set<string> => new Set(d.players.filter((p) =
 
 // ---- drawing ----------------------------------------------------------------------------------------------------------
 
-const crumbsFor = (last: string): Crumb[] => [{ label: 'Home', href: BASE() }, { label: 'Leaderboard', href: `${BASE()}leaderboard` }, { label: last }];
-
-/** A section of the body: the house heading (`sectionHeading`) and its content. */
-function section(title: string, className: string, ...content: Node[]): HTMLElement {
-  const sec = element('section', `project-stats-section ${className}`);
-  sec.append(sectionHeading(title), ...content);
-  return sec;
-}
+/** A section of the body: a sheet, its label and its content (`./leaderboard/dom.ts` `sheetOf`). */
+const section = (title: string, className: string, ...content: Node[]): HTMLElement => sheetOf(title, className, ...content);
 
 /** A map still behind the head, decorative; one that fails to load is removed (the head draws on ink). */
 function stillImage(src: string): HTMLImageElement {
-  const img = element('img', 'project-hero-still');
+  const img = element('img', 'sp-hero-still');
   img.src = src;
   img.alt = '';
   img.decoding = 'async';
@@ -248,21 +252,23 @@ function heroNodes(d: MatchPageData, r: Result, now: number): HTMLElement[] {
   const still = stillOf(m.map, m.variant);   // DAY-STILLS-2: the match's variant's still
   if (still) nodes.push(stillImage(still));
 
-  const headline = element('div', 'project-match-headline');
-  const title = element('div', 'project-match-title');
+  const headline = element('div', 'sp-headline');
+  const title = element('div', 'sp-title');
   const ranked = m.counted ? 'Ranked' : m.live || m.reason === 'pending' ? '' : 'Unranked';
-  title.append(element('h1', '', map), element('p', 'project-match-mode', [m.mode ?? '', ranked].filter((x) => x !== '').join(' · ')));
-  const score = element('div', 'project-match-score');
+  const h1 = element('h1', '', map);
+  h1.append(hidden(element('span', 'sp-trim')));
+  title.append(h1, element('p', 'sp-mode', [m.mode ?? '', ranked].filter((x) => x !== '').join(' · ')));
+  const score = element('div', 'sp-score');
   const resultWord = m.live ? 'Score' : r.winner === null ? 'Draw' : `${SIDE_NAMES_ADAPTATION[r.winner]} win`;
   const [first, second] = !m.live && r.winner === 1 ? [1, 0] as const : [0, 1] as const;
   const val = (side: 0 | 1): number => (side === 0 ? r.seal : r.terrorist);
-  const shown = element('div', 'project-match-score-shown');
+  const shown = element('div', 'sp-score-shown');
   shown.setAttribute('aria-hidden', 'true');
-  const line = element('p', 'project-match-scoreline');
-  const a = element('span', 'project-side', String(val(first))); a.dataset['side'] = String(first);
-  const b = element('span', 'project-side', String(val(second))); b.dataset['side'] = String(second);
-  line.append(a, element('span', 'project-match-dash', '–'), b);
-  const result = element('p', 'project-match-result');
+  const line = element('p', 'sp-scoreline');
+  const a = element('span', 'sp-side', String(val(first))); a.dataset['side'] = String(first);
+  const b = element('span', 'sp-side', String(val(second))); b.dataset['side'] = String(second);
+  line.append(a, element('span', 'sp-dash', '–'), b);
+  const result = element('p', 'sp-result');
   if (!m.live && r.winner !== null) result.append(sideName(r.winner), document.createTextNode(' win'));
   else result.textContent = resultWord;
   shown.append(result, line);
@@ -273,7 +279,7 @@ function heroNodes(d: MatchPageData, r: Result, now: number): HTMLElement[] {
   headline.append(title, score);
 
   const lobby = typeof m.settings?.['lobbyName'] === 'string' && m.settings['lobbyName'] !== '' ? m.settings['lobbyName'] : null;
-  const facts = element('ul', 'project-meta project-match-facts');
+  const facts = element('ul', 'sp-facts');
   for (const f of [
     easternTime(m.startedAt, 'date-time-year'),
     ...(m.endedAt !== null ? [`${Math.max(1, Math.round((m.endedAt - m.startedAt) / 60_000))} min`] : []),
@@ -285,35 +291,37 @@ function heroNodes(d: MatchPageData, r: Result, now: number): HTMLElement[] {
   nodes.push(breadcrumbOf(map), headline, facts);
 
   if (m.live) {
-    const live = element('div', 'project-match-live');
+    const live = element('div', 'sp-live');
     // the line seen; the frame's one status node (`Frame.status`) says it, so a re-read is announced and it is not read twice
-    const updated = element('p', 'project-match-updated', `Updated ${easternTime(now, 'time')}`);
+    const updated = element('p', 'sp-updated', `Updated ${easternTime(now, 'time')}`);
     updated.setAttribute('aria-hidden', 'true');
-    live.append(badge(r.respawn ? 'Live' : `Live · Round ${d.rounds.length + 1}`, 'live'), updated);
+    const badge = element('span', 'sp-badge', r.respawn ? 'Live' : `Live · Round ${d.rounds.length + 1}`);
+    badge.dataset['tone'] = 'live';
+    live.append(badge, updated);
     nodes.push(live);
   }
 
-  const actions = element('div', 'project-match-actions');
+  const actions = element('div', 'sp-actions');
   // LCM-RP (MATCH_PAGE_WATCH_REPLAY_ADAPTATION): the replay page, only when the match has a replay -- never `m.replay`,
   // central's raw recording fetch, which a page cannot play (it reads as a download)
   const watch = replayPageHref(m);
   if (watch !== null) {
-    const a = link('▶ Watch replay', watch, 's2u-action s2u-action--primary');
+    const a = link('▶ Watch replay', watch, 'sp-btn');
     a.dataset['focusKey'] = 'watch';
     actions.append(a);
   }
-  const copy = element('button', 's2u-action s2u-action--tertiary project-match-copy', 'Copy link');
+  const copy = element('button', 'sp-btn sp-btn--ghost sp-copy', 'Copy link');
   copy.type = 'button';
   copy.dataset['focusKey'] = 'copy';
-  const copied = element('p', 'project-match-copied s2u-visually-hidden');
+  const copied = element('p', 'sp-copied s2u-visually-hidden');
   copied.setAttribute('role', 'status');
   actions.append(copy, copied);
   nodes.push(actions);
   return nodes;
 }
 
-/** The head's breadcrumb (the shell's own component, drawn again when the head's words change). */
-const breadcrumbOf = (last: string): HTMLElement => breadcrumb(crumbsFor(last));
+/** The head's way back (the board's eyebrow as a breadcrumb, drawn again when the head's words change). */
+const breadcrumbOf = (last: string): HTMLElement => crumbs(last, BASE());
 
 function awardsSection(d: MatchPageData, cells: Map<string, MatchPagePlayer>): HTMLElement | null {
   const a = d.awards;
@@ -329,16 +337,16 @@ function awardsSection(d: MatchPageData, cells: Map<string, MatchPagePlayer>): H
   ];
   const shown = tiles.filter((t) => t[1] !== null);
   if (shown.length === 0) return null;
-  const list = element('ul', 'project-awards');
-  list.style.setProperty('--project-awards-n', String(shown.length));   // LCM-20: a wide row holds every card
+  const list = element('ul', 'sp-awards');
+  list.style.setProperty('--sp-awards-n', String(shown.length));   // LCM-20: a wide row holds every card
   for (const [label, w, value] of shown) {
     const cell = cells.get(w!.name);
-    const li = element('li', 'project-award');
-    li.append(element('p', 'project-award-label', label(w!)), element('p', 'project-award-value', value(w!)),
-      playerIdent(document, { name: w!.name, tag: cell?.tag, medal: cell?.medal, bot: cell?.bot }, 'sm', { medalSlot: 'fit' }));
+    const li = element('li', 'sp-award');
+    li.append(element('p', 'sp-award-label', label(w!)), element('p', 'sp-award-value', value(w!)),
+      playerIdent(document, { name: w!.name, tag: cell?.tag, medal: cell?.medal, bot: cell?.bot }, 'md', { medalSlot: 'fit' }));
     list.append(li);
   }
-  return section('Awards', 'project-match-awards', list);
+  return section('Awards', 'sp-awards-sec', list);
 }
 
 /** LCM-16: the scoreboard's columns -- the short label, its words (an `<abbr>` where they differ), the cell. */
@@ -348,8 +356,8 @@ const SCORE_COLUMNS_ADAPTATION: readonly { label: string; title: string; assists
   { label: 'D', title: 'Deaths', cell: (p) => String(p.deaths) },
   { label: 'A', title: 'Assists', assists: true, cell: (p) => String(p.assists) },
   { label: 'K/D', title: 'Kills per death', cell: (p) => kd(p.kills, p.deaths) },
-  { label: 'HS %', title: 'Headshot %', cell: (p) => String(pct(p.headShots, p.kills)) },
-  { label: 'Acc. %', title: 'Accuracy (hit %)', cell: (p) => String(pct(p.hits, p.shots)) },
+  { label: 'HS %', title: 'Headshot %', cell: (p) => String(shareOf(p.headShots, p.kills)) },
+  { label: 'Acc. %', title: 'Accuracy (hit %)', cell: (p) => String(shareOf(p.hits, p.shots)) },
   { label: 'Plants', title: 'Plants', cell: (p) => String(p.bombsPlanted) },
   { label: 'Defuses', title: 'Defuses', cell: (p) => String(p.bombsDefused) },
   { label: 'Rescues', title: 'Rescues', cell: (p) => String(p.rescues) },
@@ -369,30 +377,33 @@ function boardSection(d: MatchPageData, r: Result): HTMLElement {
   const cols = SCORE_COLUMNS_ADAPTATION.filter((c) => !c.assists || d.match.assistsTracked);
   const mvp = d.awards.mvp?.name ?? null;
   const table = (side: 0 | 1): HTMLElement => {
-    const wrap = element('div', 'project-table-wrap project-stat-wrap');
+    const wrap = element('div', 'sp-board-wrap');
     wrap.setAttribute('role', 'region');
     wrap.setAttribute('aria-label', `${SIDE_NAMES_ADAPTATION[side]} scoreboard`);
     wrap.tabIndex = 0;
     wrap.dataset['focusKey'] = `board-${side}`;          // a live re-read focuses it again (`refocus`)
-    const t = element('table', 'project-stat-table');
+    const t = element('table', 'sp-board');
     t.dataset['side'] = String(side);
     const caption = element('caption');
-    caption.append(sideName(side, 'project-side'));
-    if (!d.match.live && r.winner === side) caption.append(document.createTextNode(' · Won'));
+    caption.append(sideName(side, 'sp-side'));
+    if (!d.match.live && r.winner === side) caption.append(element('span', 'sp-won', ' · Won'));
     const head = element('tr');
-    head.append(headCell('Player', 'Player', 'project-stat-player'), ...cols.map((c) => headCell(c.label, c.title)), headCell('Time', 'Time played'));
+    head.append(headCell('Player', 'Player', 'sp-board-player'), ...cols.map((c) => headCell(c.label, c.title)), headCell('Time', 'Time played'));
     const thead = element('thead');
     thead.append(head);
     const tbody = element('tbody');
     for (const p of d.players.filter((x) => x.side === side).slice().sort((x, y) => y.score - x.score || y.kills - x.kills)) {
       const tr = element('tr', p.name === mvp ? 'is-mvp' : '');
-      const who = element('th', 'project-stat-player');
+      const who = element('th', 'sp-board-player');
       who.scope = 'row';
-      who.append(playerIdent(document, { name: p.name, tag: p.tag, medal: p.medal, bot: p.bot }, 'sm'));
+      const id = playerIdent(document, { name: p.name, tag: p.tag, medal: p.medal, bot: p.bot }, 'sm');
+      // LATER 1798 2c: a player's link is an item of the keys' and the pad's list (`./leaderboard/statsNav.ts`)
+      id.querySelector<HTMLElement>('a.project-ident-name')?.setAttribute('data-sp-item', '');
+      who.append(id);
       if (p.name === mvp) who.append(element('span', 's2u-visually-hidden', ', MVP'));
-      tr.append(who, ...cols.map((c) => element('td', '', c.cell(p))));
-      const time = element('td', 'project-stat-time', `${Math.round(p.playedMs / 60_000)}m`);
-      if (p.joinedInProgress) time.append(element('span', 'project-dim', ' joined'));
+      tr.append(who, ...cols.map((c) => element('td', c.label === 'Score' ? 'sp-board-score' : '', c.cell(p))));
+      const time = element('td', 'sp-board-time', `${Math.round(p.playedMs / 60_000)}m`);
+      if (p.joinedInProgress) time.append(element('span', 'sp-dim', ' joined'));
       tr.append(time);
       tbody.append(tr);
     }
@@ -400,7 +411,7 @@ function boardSection(d: MatchPageData, r: Result): HTMLElement {
     wrap.append(t);
     return wrap;
   };
-  return section('Scoreboard', 'project-match-board', table(0), table(1));
+  return section('Scoreboard', 'sp-board-sec', table(0), table(1));
 }
 
 function roundsSection(d: MatchPageData): HTMLElement | null {
@@ -408,23 +419,23 @@ function roundsSection(d: MatchPageData): HTMLElement | null {
   const bots = botsOf(d);
   const firstBy = new Map<number, string>();
   for (const e of d.events.slice().sort(byTime)) if (realKill(e) && !firstBy.has(e.round)) firstBy.set(e.round, e.actor!);
-  const list = element('ol', 'project-rounds');
+  const list = element('ol', 'sp-rounds');
   for (const r of d.rounds) {
-    const li = element('li', 'project-round');
+    const li = element('li', 'sp-round');
     li.dataset['side'] = r.winner === 0 || r.winner === 1 ? String(r.winner) : 'none';
-    const foot = element('p', 'project-round-foot', mmss(r.ms));
+    const foot = element('p', 'sp-round-foot', mmss(r.ms));
     const first = firstBy.get(r.round);
     if (first) foot.append(document.createTextNode(' · first blood '), playerName(document, first, bots.has(first)));
-    const head = element('p', 'project-round-head', `Round ${r.round} · `);
+    const head = element('p', 'sp-round-head', `Round ${r.round} · `);
     head.append(r.winner === 0 || r.winner === 1 ? sideName(r.winner) : document.createTextNode('No winner'));
-    li.append(head, element('p', 'project-round-reason', MATCH_PAGE_ROUND_WORDS_ADAPTATION[r.reason] ?? r.reason), foot);
+    li.append(head, element('p', 'sp-round-reason', MATCH_PAGE_ROUND_WORDS_ADAPTATION[r.reason] ?? r.reason), foot);
     list.append(li);
   }
-  return section('Rounds', 'project-match-rounds', list);
+  return section('Rounds', 'sp-rounds-sec', list);
 }
 
 /** A glyph of the feed's line, drawn and never read (the words beside it say the same). */
-const glyph = (text: string): HTMLElement => { const g = element('span', 'project-feed-glyph', text); g.setAttribute('aria-hidden', 'true'); return g; };
+const glyph = (text: string): HTMLElement => { const g = element('span', 'sp-feed-glyph', text); g.setAttribute('aria-hidden', 'true'); return g; };
 
 /**
  * A feed line's words after its time (the EVENTS tab's rows): a kill "<actor> ─ <weapon> ─▶ <target>" and "Head shot";
@@ -433,12 +444,12 @@ const glyph = (text: string): HTMLElement => { const g = element('span', 'projec
 function feedLine(li: HTMLElement, e: MatchPageData['events'][number], name: (n: string | null) => HTMLElement, kindWords: string): void {
   if (e.kind === 'kill') {
     if (e.actor !== null) li.append(name(e.actor), document.createTextNode(' '));
-    li.append(glyph('─'), document.createTextNode(' '), element('span', 'project-feed-weapon', e.weapon || e.how || 'kill'), document.createTextNode(' '),
+    li.append(glyph('─'), document.createTextNode(' '), element('span', 'sp-feed-weapon', e.weapon || e.how || 'kill'), document.createTextNode(' '),
       glyph('─▶'), element('span', 's2u-visually-hidden', ' killed'), document.createTextNode(' '), name(e.target));
-    if (e.part === 'head') li.append(document.createTextNode(' '), element('span', 'project-feed-head', 'Head shot'));
+    if (e.part === 'head') li.append(document.createTextNode(' '), element('span', 'sp-feed-head', 'Head shot'));
   } else {
     if (e.actor !== null) li.append(name(e.actor), document.createTextNode(' '));
-    li.append(element('span', 'project-feed-kind', kindWords));
+    li.append(element('span', 'sp-feed-kind', kindWords));
   }
 }
 
@@ -456,38 +467,36 @@ function weaponsSection(d: MatchPageData): HTMLElement | null {
   const rows = [...weapons].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1)).map(([label, n]) => ({ label, n }));
   // LCM-20: hit locations as the same bar list as the weapons (a label, its share of the kills, a meter), most first
   const hits = [...parts].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1))
-    .map(([p, n]) => ({ label: p.charAt(0).toUpperCase() + p.slice(1), n, text: `${pct(n, kills.length)}%` }));
-  const cols = element('div', 'project-match-cols');
-  cols.append(dsPanel('Kills by weapon', 'project-match-weapons', 'h3', barList(rows)), dsPanel('Hit location · kills', 'project-match-hits', 'h3', barList(hits, kills.length)));
-  return section('Weapons', 'project-match-weapons-section', cols);
+    .map(([p, n]) => ({ label: p.charAt(0).toUpperCase() + p.slice(1), n, text: `${shareOf(n, kills.length)}%` }));
+  const cols = element('div', 'sp-cols sp-weapons-sec');
+  cols.append(section('Kills by weapon', 'sp-weapons', bars(rows)), section('Hit location · kills', 'sp-hits', bars(hits, kills.length)));
+  return cols;
 }
 
 /**
  * WM-DATA-EV (the owner's approved MEGA-MOCK call 9; a BROWSER ADAPTATION, product track): the EVENTS tab -- every event
  * of the match as one list (`./matchEvents.ts` `eventRowsOf`), each row its round and its round clock (`roundClockText`:
  * from the round's START when the served round carries `startTick`, else from the round's first event), and filter chips
- * by round, side, player and kind (`eventRowMatches`; a chip is the ds tab at its nav size, `aria-pressed`; the mount's
+ * by round, side, player and kind (`eventRowMatches`; a chip is the board's pill, `aria-pressed`; the mount's
  * `wireTabs` applies them). A kind has a chip only when the served events carry it (`eventFilterOptions`): nothing is
  * staged. Drawn with the kill feed's own classes.
  */
 function eventsSection(d: MatchPageData): HTMLElement {
   const rows = eventRowsOf(d, MATCH_PAGE_TICK_HZ_ADAPTATION);
-  if (rows.length === 0) return section('Events', 'project-match-events', emptyState('No events recorded', 'This match has no kills or objectives on record.'));
+  if (rows.length === 0) return section('Events', 'sp-events', emptyPanel('No events recorded'));
   const bots = botsOf(d);
   const name = (n: string | null): HTMLElement => playerName(document, n, n !== null && bots.has(n));
   const opts = eventFilterOptions(d, rows);
-  const panel = element('div', 's2u-panel project-feed-panel');
-  const bodyBox = element('div', 's2u-panel__body');
+  const filters = element('div', 'sp-filters');
   const chips = (group: keyof EventFilter, label: string, values: { value: string; text: string | Node }[]): HTMLElement => {
-    // the ds field alone: the kill feed's `project-feed-pick` capped its width for one select, which wrapped the chips
-    const field = element('div', 's2u-field');
-    const head = element('p', 's2u-field__label', label);
-    head.id = `project-events-${group}`;
-    const row = element('div', 's2u-tabs');
+    const field = element('div', 'sp-field');
+    const head = element('p', 'sp-field-l', label);
+    head.id = `sp-events-${group}`;
+    const row = element('div', 'sp-chips');
     row.setAttribute('role', 'group');
     row.setAttribute('aria-labelledby', head.id);
     for (const v of [{ value: '', text: 'All' as string | Node }, ...values]) {
-      const b = element('button', 's2u-tab s2u-tab--nav');
+      const b = element('button', 'sp-chipbtn');
       b.type = 'button';
       b.dataset['filter'] = group;
       b.dataset['value'] = v.value;
@@ -499,66 +508,63 @@ function eventsSection(d: MatchPageData): HTMLElement {
     field.append(head, row);
     return field;
   };
-  bodyBox.append(
+  filters.append(
     chips('round', 'Round', opts.rounds.map((n) => ({ value: String(n), text: `R${n}` }))),
     chips('side', 'Side', opts.sides.map((s) => ({ value: String(s), text: sideName(s) }))),
     chips('player', 'Player', opts.players.map((n) => ({ value: n, text: n }))),
     chips('kind', 'Kind', opts.kinds.map((k) => ({ value: k, text: MATCH_EVENT_KIND_WORDS_ADAPTATION[k] ?? k }))),
   );
-  const count = element('p', 'project-fine project-match-events-count', `${rows.length} of ${rows.length} events`);
+  const count = element('p', 'sp-events-count', `${rows.length} of ${rows.length} events`);
   count.setAttribute('role', 'status');
-  const list = element('ol', 'project-feed');
+  const list = element('ol', 'sp-feed');
   for (const row of rows) {
     const li = element('li');
     li.dataset['round'] = String(row.round);
     li.dataset['side'] = row.side === null ? '' : String(row.side);
     li.dataset['kind'] = row.kind;
     li.dataset['players'] = row.players.join('\n');
-    li.append(element('span', 'project-feed-time', `R${row.round} ${roundClockText(row)}`), document.createTextNode(' '));
+    li.append(element('span', 'sp-feed-time', `R${row.round} ${roundClockText(row)}`), document.createTextNode(' '));
     feedLine(li, row.event, name, MATCH_EVENT_KIND_WORDS_ADAPTATION[row.kind] ?? row.kind);
-    if (row.kind === 'teamkill' || row.kind === 'suicide') li.append(document.createTextNode(' '), element('span', 'project-feed-kind', MATCH_EVENT_KIND_WORDS_ADAPTATION[row.kind]!));
+    if (row.kind === 'teamkill' || row.kind === 'suicide') li.append(document.createTextNode(' '), element('span', 'sp-feed-kind', MATCH_EVENT_KIND_WORDS_ADAPTATION[row.kind]!));
     list.append(li);
   }
-  bodyBox.append(count, list);
-  panel.append(bodyBox);
-  return section('Events', 'project-match-events', panel);
+  return section('Events', 'sp-events', filters, count, list);
 }
 
 /** WM-DATA-EV: the four tabs, their keys and words; Overview open first. */
 const MATCH_TABS: readonly (readonly [string, string])[] = [['overview', 'Overview'], ['rounds', 'Rounds'], ['events', 'Events'], ['weapons', 'Weapons']];
 
 /**
- * WM-DATA-EV: the body as four tabs (the ds tab row, `role="tablist"`) over four panels -- Overview the awards and the
+ * WM-DATA-EV: the body as four tabs (the board's pill, `role="tablist"`) over four panels -- Overview the awards and the
  * scoreboard, Rounds the rounds, Events `eventsSection` (in place of the kill feed), Weapons the weapons. A panel with
  * nothing to show says so. Which tab is open is the mount's (`wireTabs`).
  */
 function tabbedBodyNodes(d: MatchPageData, r: Result, cells: Map<string, MatchPagePlayer>): HTMLElement[] {
-  const nav = element('div', 's2u-tabs');
+  const nav = element('div', 'sp-tabs');
   nav.setAttribute('role', 'tablist');
   nav.setAttribute('aria-label', 'Match sections');
   const content: Record<string, (HTMLElement | null)[]> = {
     overview: [awardsSection(d, cells), boardSection(d, r)], rounds: [roundsSection(d)], events: [eventsSection(d)], weapons: [weaponsSection(d)],
   };
   const panels = MATCH_TABS.map(([key, words], i) => {
-    // `project-tap`: the site's tap size (44 px) on a control outside a ds field (the stats pages' control rule)
-    const tab = element('button', 's2u-tab project-tap', words);
+    const tab = element('button', 'sp-tab', words);
     tab.type = 'button';
-    tab.id = `project-match-tab-${key}`;
+    tab.id = `sp-tab-${key}`;
     tab.setAttribute('role', 'tab');
-    tab.setAttribute('aria-controls', `project-match-panel-${key}`);
+    tab.setAttribute('aria-controls', `sp-panel-${key}`);
     tab.setAttribute('aria-selected', i === 0 ? 'true' : 'false');
     tab.dataset['tab'] = key;
     tab.dataset['focusKey'] = `tab-${key}`;
-    if (i === 0) tab.classList.add('is-on');
+    if (i === 0) tab.classList.toggle('is-on', true);
     nav.append(tab);
-    const panel = element('div');
-    panel.id = `project-match-panel-${key}`;
+    const panel = element('div', 'sp-panel');
+    panel.id = `sp-panel-${key}`;
     panel.setAttribute('role', 'tabpanel');
     panel.setAttribute('aria-labelledby', tab.id);
     panel.dataset['tab'] = key;
     panel.hidden = i !== 0;
     const parts = content[key]!.filter((p): p is HTMLElement => p !== null);
-    panel.append(...(parts.length > 0 ? parts : [emptyState(`No ${words.toLowerCase()} recorded`, '')]));
+    panel.append(...(parts.length > 0 ? parts : [emptyPanel(`No ${words.toLowerCase()} recorded`)]));
     return panel;
   });
   return [nav, ...panels];
@@ -570,26 +576,24 @@ function bodyNodes(d: MatchPageData, r: Result, now: number): HTMLElement[] {
   const gone = d.events.length === 0 && !d.match.counted && !d.match.live && now - d.match.startedAt > MATCH_PAGE_EVENTS_KEPT_DAYS_ADAPTATION * DAY_MS;
   if (!gone) return tabbedBodyNodes(d, r, cells);
   const parts = [awardsSection(d, cells), boardSection(d, r),
-    section('Rounds', 'project-match-rounds', emptyState('Round detail is no longer kept', `Unranked matches keep their rounds for ${MATCH_PAGE_EVENTS_KEPT_DAYS_ADAPTATION} days.`))];
+    section('Rounds', 'sp-rounds-sec', emptyPanel('Rounds not kept', `Unranked: ${MATCH_PAGE_EVENTS_KEPT_DAYS_ADAPTATION} days`))];
   return parts.filter((p): p is HTMLElement => p !== null);
 }
 
 /**
- * The page's frame: the project site's shell, the match page's head and body regions, and one status node kept across
- * re-reads (a live region inserted already holding text is often not announced; this one only changes its text).
+ * The page's frame: the board's look (`statsFrame`: the `.sp` root, the sky, the skip link, the main landmark), the
+ * match page's head and body regions, and one status node kept across re-reads (a live region inserted already holding
+ * text is often not announced; this one only changes its text).
  */
 interface Frame { shell: HTMLElement; hero: HTMLElement; body: HTMLElement; status: HTMLElement }
 
 function frame(): Frame {
-  const shell = pageShell(null, 'Match', '', '', { crumbs: crumbsFor('Match'), section: 'leaderboard' });
-  shell.dataset['page'] = 'match';
-  const main = shell.querySelector('main')!;
-  const hero = main.querySelector<HTMLElement>('.project-hero')!;
-  hero.classList.add('project-match-hero');
-  const body = element('div', 'project-stats-body');
-  const status = element('p', 'project-match-live-status s2u-visually-hidden');
+  const { root: shell, main } = statsFrame('match', 'Skip to the match');
+  const hero = element('header', 'sp-top sp-hero');
+  const body = element('div', 'sp-body');
+  const status = element('p', 'sp-live-status s2u-visually-hidden');
   status.setAttribute('role', 'status');
-  main.append(status, body);
+  main.append(hero, status, body);
   return { shell, hero, body, status };
 }
 
@@ -619,7 +623,7 @@ function patchChildren(parent: HTMLElement, next: readonly Element[]): void {
 
 /** The live line's words, seen (aria-hidden) and said (the frame's status node), each changed only when they differ. */
 function setLiveLine(f: Frame, seen: string, said: string): void {
-  const line = f.hero.querySelector<HTMLElement>('.project-match-updated');
+  const line = f.hero.querySelector<HTMLElement>('.sp-updated');
   if (line && line.textContent !== seen) line.textContent = seen;
   if (f.status.textContent !== said) f.status.textContent = said;
 }
@@ -627,13 +631,13 @@ function setLiveLine(f: Frame, seen: string, said: string): void {
 function drawReady(f: Frame, d: MatchPageData, now: number): void {
   const r = resultOf(d);
   f.shell.dataset['state'] = 'ready';
-  f.hero.classList.toggle('project-hero--still', stillOf(d.match.map, d.match.variant) !== null);
+  f.hero.classList.toggle('is-still', stillOf(d.match.map, d.match.variant) !== null);
   // each scoreboard's sideways scroll, by its region's key, carried across a redraw that rebuilds it
   const scroll = new Map<string, number>();
-  for (const w of f.body.querySelectorAll<HTMLElement>('.project-stat-wrap[data-focus-key]')) scroll.set(w.dataset['focusKey']!, w.scrollLeft);
+  for (const w of f.body.querySelectorAll<HTMLElement>('.sp-board-wrap[data-focus-key]')) scroll.set(w.dataset['focusKey']!, w.scrollLeft);
   patchChildren(f.hero, heroNodes(d, r, now));
   patchChildren(f.body, bodyNodes(d, r, now));
-  for (const w of f.body.querySelectorAll<HTMLElement>('.project-stat-wrap[data-focus-key]')) {
+  for (const w of f.body.querySelectorAll<HTMLElement>('.sp-board-wrap[data-focus-key]')) {
     const left = scroll.get(w.dataset['focusKey']!);
     if (left !== undefined && w.scrollLeft !== left) w.scrollLeft = left;
   }
@@ -681,6 +685,8 @@ export interface MatchPageDeps {
   now?: () => number;
   /** Copy link's clipboard (tests); default `navigator.clipboard.writeText`. */
   copy?: (text: string) => Promise<void>;
+  /** LATER 1798 2c: Circle's way back (tests); default `location.assign`. */
+  open?: (href: string) => void;
 }
 
 const pageFetch = (win: Window): ((url: string) => Promise<PageResponse>) => (url) => win.fetch(url, { cache: 'no-cache', headers: { accept: 'application/json' } });
@@ -695,10 +701,21 @@ export function mountMatchPage(doc: Document, win: Window, id: string | null, de
   const timer = deps.setTimer ?? ((fn, ms) => { win.setTimeout(fn, ms); });
   const now = deps.now ?? Date.now;
   const copyText = deps.copy ?? ((text: string): Promise<void> => (win.navigator.clipboard ? win.navigator.clipboard.writeText(text) : Promise.reject(new Error('no clipboard'))));
+  const open = deps.open ?? ((href: string): void => { win.location.assign(href); });
   let stopped = false;
   const f = frame();
   doc.documentElement.removeAttribute('data-console');
   (doc.getElementById('stats-page') ?? doc.body).replaceChildren(f.shell);
+  // LATER 1798 2c: the board's keys and pad -- Circle back to the leaderboard, L1 / R1 the tabs, Up / Down the players
+  const unbind = bindStatsNav(f.shell, {
+    back: () => open(`${withSlash(BASE())}leaderboard`),
+    tab: (step) => {
+      const at = MATCH_TABS.findIndex(([k]) => k === openTab);
+      const next = MATCH_TABS[(at + step + MATCH_TABS.length) % MATCH_TABS.length]![0];
+      const tab = f.body.querySelector<HTMLButtonElement>(`[role="tab"][data-tab="${next}"]`);
+      if (tab) { tab.click(); tab.focus(); }
+    },
+  });
 
   /** WM-DATA-EV: the tab open and the events' filters, kept across a live re-read's redraw. */
   let openTab: string = MATCH_TABS[0]![0];
@@ -728,20 +745,22 @@ export function mountMatchPage(doc: Document, win: Window, id: string | null, de
   doc.addEventListener('visibilitychange', onVisible);
 
   const setHero = (title: string, crumb: string, ...rest: Node[]): void => {
-    f.hero.classList.remove('project-hero--still');
-    f.hero.replaceChildren(breadcrumbOf(crumb), element('h1', '', title), ...rest);
+    f.hero.classList.toggle('is-still', false);
+    const h1 = element('h1', '', title);
+    h1.append(hidden(element('span', 'sp-trim')));
+    f.hero.replaceChildren(breadcrumbOf(crumb), h1, ...rest);
     f.status.textContent = '';
     drawnJson = null;
   };
   const showLoading = (): void => {
     f.shell.dataset['state'] = 'loading';
     setHero('Match', 'Match');
-    f.body.replaceChildren(loadingLine('Loading the match…'));
+    f.body.replaceChildren(loadLine());
     doc.title = siteTitle('Match');
   };
   const showMissing = (): void => {
     f.shell.dataset['state'] = 'missing';
-    setHero('Match not found', 'Match not found', element('p', 'project-lede', 'This match is not recorded, or it is a private match still being played.'));
+    setHero('Match not found', 'Match not found', element('p', 'project-lede', 'This match is not recorded.'));
     const back = element('p', 'project-stats-way');
     back.append(link('See the leaderboard', `${BASE()}leaderboard`, 's2u-action'));
     f.body.replaceChildren(back);
@@ -750,23 +769,23 @@ export function mountMatchPage(doc: Document, win: Window, id: string | null, de
   const showError = (): void => {
     f.shell.dataset['state'] = 'error';
     setHero('Match', 'Match');
-    f.body.replaceChildren(failure('The match did not load. Try again in a minute.', () => { showLoading(); void read(); }));
+    f.body.replaceChildren(failPanel('Match did not load', () => { showLoading(); void read(); }));
     doc.title = siteTitle('Match');
   };
 
   const wire = (): void => {
     wireTabs();
-    const copy = f.hero.querySelector<HTMLButtonElement>('button.project-match-copy');
-    const said = f.hero.querySelector<HTMLElement>('.project-match-copied');
+    const copy = f.hero.querySelector<HTMLButtonElement>('button.sp-copy');
+    const said = f.hero.querySelector<HTMLElement>('.sp-copied');
     if (copy === null || wired.has(copy)) return;
     wired.add(copy);
     copy.addEventListener('click', () => {
       copyText(win.location.href).then(() => {
         copy.textContent = 'Link copied';
-        if (said) { said.classList.add('s2u-visually-hidden'); said.textContent = 'Link copied'; }
+        if (said) { said.classList.toggle('s2u-visually-hidden', true); said.textContent = 'Link copied'; }
         win.setTimeout(() => { copy.textContent = 'Copy link'; }, MATCH_PAGE_COPIED_MS_ADAPTATION);
       }, () => {
-        if (said) { said.classList.remove('s2u-visually-hidden'); said.textContent = 'Copy failed. Copy the address from the address bar.'; }
+        if (said) { said.classList.toggle('s2u-visually-hidden', false); said.textContent = 'Copy failed'; }
       });
     });
   };
@@ -788,7 +807,7 @@ export function mountMatchPage(doc: Document, win: Window, id: string | null, de
         const v = eventFilter[b.dataset['filter'] as keyof EventFilter];
         b.setAttribute('aria-pressed', (v === null ? '' : String(v)) === b.dataset['value'] ? 'true' : 'false');
       }
-      const items = [...f.body.querySelectorAll<HTMLElement>('.project-match-events .project-feed li')];
+      const items = [...f.body.querySelectorAll<HTMLElement>('.sp-events .sp-feed li')];
       let shown = 0;
       for (const li of items) {
         const side = li.dataset['side'];
@@ -799,7 +818,7 @@ export function mountMatchPage(doc: Document, win: Window, id: string | null, de
         li.hidden = !ok;
         if (ok) shown++;
       }
-      const count = f.body.querySelector<HTMLElement>('.project-match-events-count');
+      const count = f.body.querySelector<HTMLElement>('.sp-events-count');
       if (count) count.textContent = `${shown} of ${items.length} events`;
     };
     for (const t of tabs) {
@@ -867,5 +886,5 @@ export function mountMatchPage(doc: Document, win: Window, id: string | null, de
 
   if (id === null) showMissing();
   else { showLoading(); void read(); }
-  return { stop: () => { stopped = true; doc.removeEventListener('visibilitychange', onVisible); } };
+  return { stop: () => { stopped = true; unbind(); doc.removeEventListener('visibilitychange', onVisible); } };
 }

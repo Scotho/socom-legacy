@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bootConsole, type ConsolePage } from '../../src/console/app';
 import { remapAdapter } from '../../src/console/adapters/remap';
-import { PRESSURE_SEPARATE_NEEDED, PRESSURE_SILENT_STEPS, REMAP_CROUCH_ROW, REMAP_PRONE_ROW } from '../../src/console/render/remap';
+import { PRESSURE_CONNECT_ABOUT, PRESSURE_SEPARATE_NEEDED, PRESSURE_SILENT_STEPS, REMAP_CROUCH_ROW, REMAP_PRONE_ROW, pressureConnectWords, pressureConnectedToast } from '../../src/console/render/remap';
 import { sampleAdapters } from '../../src/console/sampleAdapters';
 import { REMAP_ROW, remapDeadRow, remapExtras, remapOwnRows, type Adapters } from '../../src/console/state';
 import { pressurePad, type PressureLinkStatus } from '../../src/pressurePad';
@@ -26,7 +26,7 @@ const pad = (id = DS3_ID, n = 17) => ({
 });
 type Pad = ReturnType<typeof pad>;
 const profileKey = (p: Pad): string => `${SETUP_KEY}.pad.${JSON.stringify([p.id, p.mapping, p.buttons.length, p.axes.length])}`;
-const CONNECT = 'Connect USB pressure controller';
+const CONNECT = 'Pressure controller';   // DS3-SXS UI: the one row (Connect is on its screen)
 
 let page: ConsolePage | null = null;
 let pads: Pad[] = [];
@@ -96,20 +96,20 @@ describe('PS2P: the Button mapping\'s pressure rows', () => {
     }
   });
 
-  it('Connect is offered with WebHID and a 054c:0268 pad, before Finish', () => {
+  it('one Pressure controller row before Finish, with WebHID and a 054c:0268 pad; no Connect row of its own', () => {
     withHid(true);
     openMapping(pad(), { mode: 'pop' });
     expect(titles().slice(-2)).toEqual([CONNECT, 'Finish']);
+    expect(titles()).not.toContain('Connect USB pressure controller');
   });
 
-  it('no Connect without WebHID (not Chromium), nor for a pad that is not 054c:0268', () => {
+  it('the row stays without WebHID (not Chromium) and for a pad that is not 054c:0268 (its screen says why)', () => {
     openMapping(pad(), { mode: 'pop' });
-    expect(titles()).not.toContain(CONNECT);
-    expect(titles().at(-1)).toBe('Finish');
+    expect(titles().slice(-2)).toEqual([CONNECT, 'Finish']);
     page!.dispose(); page = null; mountShell(document);
     withHid(true);
     openMapping(pad(DS4_ID, 18), { mode: 'pop' });
-    expect(titles()).not.toContain(CONNECT);
+    expect(titles().slice(-2)).toEqual([CONNECT, 'Finish']);
   });
 
   it('SEPARATE on a pressure pad: Crouch and Prone both show Triangle, light and firm', () => {
@@ -141,14 +141,15 @@ describe('PS2P: the Button mapping\'s pressure rows', () => {
  */
 describe('PAD-DS3: the Connect row\'s states and help line', () => {
   const SUBS: Readonly<Record<PressureLinkStatus, string>> = {
-    none: 'PlayStation USB through WebHID',
+    none: 'Set up step by step: DualShock 3 pressure',   // DS3-SXS UI: not connected, the row's own line
     connecting: 'Connecting... allow the controller in the browser',
     starting: 'Connected: waking the controller...',
     waiting: 'Connected: waiting for the controller...',
     silent: 'Connected, but no input yet',
-    reports: 'Connected: press Triangle lightly',
+    reports: 'Connected: press Triangle firmly once',   // LATER 2018: the order not known yet (no device here); never 'lightly'
     pressure: 'Pressure seen (Triangle: light = crouch, firm = prone)',
     unreadable: 'Connected, but its reports cannot be read',
+    refused: 'Connected, but its pressure reads are refused',   // DS3-SXS
   };
   const connectIndex = (): number => titles().indexOf(CONNECT);
   const asideText = (): string => document.querySelector('#stage .cx-aside')?.textContent ?? '';
@@ -158,7 +159,7 @@ describe('PAD-DS3: the Connect row\'s states and help line', () => {
     withHid(true);
     const spy = vi.spyOn(pressurePad, 'status').mockReturnValue(status);
     const { ctl } = openMapping(pad(), { mode });
-    ctl.S.rm.row = remapOwnRows(mode) + (remapExtras(ctl.A.remap!.current()!).indexOf('pressureConnect'));
+    ctl.S.rm.row = remapOwnRows(mode) + (remapExtras(ctl.A.remap!.current()!).indexOf('pressureSetup'));
     // the review's finding 1: remapFrame redraws only when its key changes, and the focused row is not in it -- render
     // the focus change directly, as remapStanceModes.test.ts does
     page!.render();
@@ -166,6 +167,19 @@ describe('PAD-DS3: the Connect row\'s states and help line', () => {
   }
   afterEach(() => vi.restoreAllMocks());
 
+  // LATER 2018: the button order already known (the SXS preset, or a saved order restored): the row asks for no press.
+  it('LATER 2018: with the button order known, the reports line asks for no Triangle press', () => {
+    vi.spyOn(pressurePad, 'ordered').mockReturnValue(true);
+    withStatus('reports');
+    expect(sub(connectIndex())).toBe('Connected: reading the controller');
+    expect(pressureConnectWords('reports', 'pop', false, 'sxs', true).sub).not.toMatch(/Triangle/);
+    expect(pressureConnectWords('reports', 'pop', false, 'native', false).sub).toBe('Connected: press Triangle firmly once');
+  });
+  it('LATER 2018: the connect toast asks for the firm press only while the order is unknown; no word says lightly', () => {
+    expect(pressureConnectedToast(true)).toBe('USB pressure connected.');
+    expect(pressureConnectedToast(false)).toBe('USB pressure connected. Press Triangle firmly once to finish.');
+    for (const words of [pressureConnectedToast(false), pressureConnectedToast(true), PRESSURE_CONNECT_ABOUT, ...Object.values(SUBS)]) expect(words).not.toMatch(/lightly/);
+  });
   for (const status of Object.keys(SUBS) as PressureLinkStatus[]) {
     it(`the sub line says "${SUBS[status]}" when the status is ${status}`, () => {
       withStatus(status, status === 'pressure' ? 'separate' : 'pop');
@@ -188,19 +202,20 @@ describe('PAD-DS3: the Connect row\'s states and help line', () => {
     withStatus('silent');
     const text = asideText();
     expect(text).toContain('Nothing has arrived from the controller.');
-    for (const step of ['plug it straight into the PC with a USB cable', 'DS4Windows', 'DsHidMini', 'SCP Toolkit', 'Steam Input', 'Chrome or Edge']) expect(text).toContain(step);
+    // DS3-SXS: off Windows (jsdom's user agent) the native path's steps -- no longer "close DsHidMini", which is now
+    // Windows' supported way (remapPressureSxs.test.ts holds the Windows words).
+    for (const step of ['plug it straight in with a USB cable', 'Steam Input', 'Chrome or Edge', 'Untested on this system']) expect(text).toContain(step);
+    expect(text).not.toMatch(/close[^.]*DsHidMini/);
     expect(text).not.toMatch(/start report/i);
     expect(text).not.toMatch(/needs a start/i);
   });
 
   it('silent: the next steps are exactly the approved words', () => {
     withStatus('silent');
-    expect(asideText()).toContain('Nothing has arrived from the controller. Try: plug it straight into the PC with a USB cable; '
-      + 'close DS4Windows, DsHidMini, SCP Toolkit or Steam Input, or any driver that holds the pad (they turn its buttons on/off); '
-      + 'use Chrome or Edge; then choose Connect again.');
-    expect(PRESSURE_SILENT_STEPS).toBe('Nothing has arrived from the controller. Try: plug it straight into the PC with a USB cable; '
-      + 'close DS4Windows, DsHidMini, SCP Toolkit or Steam Input, or any driver that holds the pad (they turn its buttons on/off); '
-      + 'use Chrome or Edge; then choose Connect again.');
+    const words = 'Nothing has arrived from the controller. Try: plug it straight in with a USB cable; '
+      + 'close Steam Input or any tool that holds the pad; use Chrome or Edge; then choose Connect again. Untested on this system.';
+    expect(asideText()).toContain(words);
+    expect(PRESSURE_SILENT_STEPS).toBe(words);
   });
 
   it('no row or aside promises R1 pressure, in any status (that waits for another seat)', () => {
@@ -217,8 +232,10 @@ describe('PAD-DS3: the Connect row\'s states and help line', () => {
     for (const status of Object.keys(SUBS) as PressureLinkStatus[]) {
       withStatus(status);
       const text = asideText();
-      expect(text).toContain('Pressure needs a USB DualShock 3 in Chrome or Edge with no driver wrapper.');
-      expect(text).toContain('Bluetooth, Firefox, Safari, DS4 and DualSense give no pressure.');
+      expect(text).toContain('Pressure needs a DualShock 3 on a USB cable, in Chrome or Edge.');
+      expect(text).toContain('On Windows, install DsHidMini and set the controller to SXS mode; other systems need no driver (untested).');
+      expect(text).toContain('Bluetooth is untested; Firefox, Safari, DS4 and DualSense give no pressure.');
+      expect(text).not.toMatch(/no driver wrapper/);
       expect(text).toContain('everyone else uses SEPARATE or COMBINED.');
       expect(text).not.toMatch(/R1/);
       expect(text).not.toMatch(/start report/i);
@@ -271,7 +288,7 @@ describe('PAD-DS3: the stance hints and the no-pressure hint', () => {
   it("and not while the Connect row is offered for this pad (a DS3 listed, WebHID on offer, not connected: the review's finding 5)", () => {
     withHid(true);
     const { ctl } = openMapping(pad(), { mode: 'pop' });
-    expect(titles()).toContain(CONNECT);
+    expect(titles()).toContain(CONNECT);   // DS3-SXS UI: the one row, always; the hint follows pressureConnectable
     focusStance(ctl);
     expect(asideText()).not.toContain('No pressure on this controller');
   });

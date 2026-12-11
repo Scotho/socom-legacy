@@ -3,7 +3,7 @@ import {
   type Grid, type Ladder, type MotionClip, type WorldPoly,
 } from '@s2u/scene';
 import type { TraversalPose } from './animator';
-import { BLEND_TIME_DEFAULT, blendWeight, entryOf, loopScale, oneShotSeconds, rootTravel, SEAL_ANIMS } from './locomotion';
+import { BLEND_TIME_DEFAULT, blendWeight, entryOf, loopScale, oneShotSeconds, rootTravel, SEAL_ANIMS, type AnimSet } from './locomotion';
 import { blendShapes, ClipPath, clipShape, reverseShape, rootAt, shapeTravel, STEER_RATE, straightShape, truncateShape, type ClipShape, type PathPoint } from './clipPath';
 import {
   CLIMB_TOP_FLOOR_READING, CLIMBABLE, contactFromHits, contactHolds, contactOf, cornerDrop, obstacleRay, planClimb, topFloor, type ClimbClass, type ClimbContact, type ClimbPlan, type WalkHit,
@@ -15,7 +15,7 @@ import { mountPlayedOut, mountRootVelocity, OneShotSteer } from './net/emplaceme
 import { CROUCH_HEIGHT, PRONE_HEIGHT, STANDING_HEIGHT } from './stature';
 import { shortTurn } from './yaw';
 import {
-  BODY_RADIUS, holdFamily, RELOAD_PUSH_LAG, rootY as stanceRootY, probeLiftOf, STICK_SNAP_BLEND, TICK,
+  BODY_RADIUS, holdFamily, RELOAD_PUSH_LAG, rootY as stanceRootY, probeLiftOf, STICK_SNAP_BLEND, TICK, TURN_IN_PLACE,
   WALL_BODY_READING,
   type HoldPass, type PopOutcome, type Stance, type TraversalHooks, type TraversalKept, type Walker, type WalkInput,
 } from './mover';
@@ -78,6 +78,9 @@ export const TRAVERSAL_CLIP = {
   stand2llean: 'seal_stand2llean', stand2rlean: 'seal_stand2rlean', crouch2llean: 'seal_crouch2llean',
   crouch2rlean: 'seal_crouch2rlean', prone2llean: 'seal_prone2llean', prone2rlean: 'seal_prone2rlean',
   lleanStep: 'seal_llean_rstep', rleanStep: 'seal_rlean_rstep',
+  // GUARD-ANIM-SET (LATER 1024): the Guard anim set's `dive_to_prone`, a Terrorist's dive (`Traversal.setAnimSet`). Last,
+  // so every earlier move clip keeps its code on the wire and in a replay (`./net/body` travCode: the list's index + 1).
+  guardDive: 'guard_dive2prone',
 } as const;
 
 /**
@@ -117,6 +120,9 @@ const FALLBACK: Record<string, [seconds: number, rootY: number, rise: number, ah
   [TRAVERSAL_CLIP.hangDown]: [1.5, 18.82, -7.42, -5.0, 45],
   [TRAVERSAL_CLIP.turn180]: [0.95, 11.5, 0, -5.68, 28],
   [TRAVERSAL_CLIP.dive]: [1.6, 9.76, -7.66, 27.9, 16],
+  // GUARD-ANIM-SET (LATER 1024): `guard_dive2prone`, read off `MOTION_P.ZAR` and `motion.rdr` on 2026-12-02 (playback 2;
+  // the root 10.74 at key 0, falling 5.76 and going 0.14 ahead: drawn where the body slides, as the SEAL's goes 27.9)
+  [TRAVERSAL_CLIP.guardDive]: [2, 10.74, -5.76, 0.14, 22],
   [TRAVERSAL_CLIP.climbMed]: [1.5, 11.52, 21.48, 11.44, 32],
   [TRAVERSAL_CLIP.hangUp]: [2.8, 18.14, 22.56, 5.1, 63],
   [TRAVERSAL_CLIP.over]: [1, 10.96, -0.96, 16.28, 19],
@@ -257,6 +263,14 @@ const PEEK_RIGHT = 9.5, PEEK_LEFT = 7.8375, PEEK_RAY_TOP = 8;
 export const PEEK_CUTS_ACTION_READING = true;
 
 /**
+ * READING (named; research 86 s7.2; LEAN-WHILE-MOVING, LATER 1617): the ticks a SEAL moving when the lean is pressed
+ * takes to stop -- 0, the port zeroes the walk on the press tick (`leanTick`). The original falls below 0.5 within 0-7
+ * frames (measured on the original, capture LEAN-MOVE-r0004 5cabfa5a, not yet capture-scored): its blend out of the
+ * walk is unread. Settled by scoring the capture's speed per frame after the press.
+ */
+export const LEAN_START_STOP_TICKS_READING = 0;
+
+/**
  * READING (named; research 86 s7.2; PF-20's review, research 217 s3.2): a peek already held goes on through the kit's
  * one-shot -- the lean's toss and a reload, still or not, each played over the held lean. `FUN_005b4340(seal, 1)` skips
  * `FUN_00587c20` for a SEAL in state 3 (decomp 469345-469346), and the toss is thrown from the peek (`GetThrowAnim`
@@ -265,9 +279,41 @@ export const PEEK_CUTS_ACTION_READING = true;
  * the base only `if (bVar3 && cVar1 == cVar7)`, `cVar1` the SEAL's `+0x174` (3 while peeking) and `cVar7` `FUN_0057dc20`
  * (D:L440540), the first posture down the stack that is not 3 -- never equal mid-peek -- and the reload is pushed over
  * the lean in posture 3 (`FUN_00588bc0(actor, clip, cVar1, 0, 0)`), state 3 kept (research 180 s1.13 had it backwards;
- * retracted). Not read: whether `FUN_00588bc0`'s mapped-type pops (D:L446070-446240) catch a reload's type.
+ * retracted). Not read: whether `FUN_00588bc0`'s mapped-type pops (D:L446070-446240) catch a reload's type. The reload
+ * half is a choice between two readings, not ruled (`LEAN_RELOAD_GATE_READING`, research 86 s7.2): this one, kept, is
+ * the port's behaviour before the L50 fold and stands meanwhile (PLAN-2 s.8).
  */
 export const PEEK_HOLD_CONTINUES_READING = true;
+
+/**
+ * READING (named; L50, atlas ledger row 102; research 86 s4.1, s7.2): no peek STARTS while the kit's IsReloading answers,
+ * still or moving. r0004's `CSealCtrl::PreTick` (FUN_0059a6e0) writes the lean request `+0x375` (1 right, 0xff left)
+ * only while IsReloading (r0004 0x5ad790, r0001 `FUN_005a7ab0` D:L462512-462565) answers 0 (D4:L494382-494385,
+ * D4:L494396-494399); r0001's twin `FUN_00594cf0` has no such gate (D:L453445, D:L453456). Level of the start: reading +
+ * measured on one console (a PC run, capture LEAN-RELOAD-r0004: in 19 of 19 reload rounds -- still, stick 0.40 and
+ * stick full forward -- the request stays 2 while IsReloading reads 1 and the body walks on; with the key held it
+ * changes one clock step, +0.0334 s, after the reload's end, and the moving body stops then), pending review; not
+ * capture-scored. IsReloading is narrower than the reload lock (the fable review's F1): the kit's timer (`FUN_005c2400`,
+ * `kit+0x820 > 0`, D:L477156-477159: a reload's delay or a bolt's / pump's after-shot lock), the thirteen stack-top
+ * reload ids and the moving rifle / pistol overlays (D:L462548-462553) -- not the shotgun's moving reload or pump
+ * (`./reloadClip` `isReloadingClip`). The port: `Walker.reloading` (the page's `walk.ts` `kitReloading`, the room's
+ * `watchMoves`) asked on the peek's start (`peekHeld` with no lean on), the reload's end letting the held key peek on
+ * the next tick that reads it.
+ *
+ * `'start refused'`: a peek ALREADY held (state 3) when IsReloading begins to answer is kept (`PEEK_HOLD_CONTINUES_READING`).
+ * NOT settled -- two readings, recorded for the owner (research 86 s7.2), neither ruled:
+ * (a) kept, the port's behaviour, the default (PLAN-2 s.8): `FUN_005a82e0` pushes a still reload over the lean and pops
+ * nothing (D:L462925-462928).
+ * (c) per case: r0001 `FUN_0057d810` D:L440457-440465 ends the peek on the request's 2 only while a LEAN id (0x1d-0x20,
+ * `DAT_003deb00` / `DAT_003deb08`) is the stack's top, and pops nothing once a still reload clip is the top -- so the drop
+ * happens only under the kit's timer with the lean still on top: a long reload delay (the Spas 12, the JACKHAMMER, the
+ * 870) or a bolt's / pump's after-shot timer (a shot from the peek, whose still pump then keeps a new start refused);
+ * the default 0.01 s `ReloadDelay` puts the reload clip on top at once, and the peek is kept.
+ * Settles it: a capture on r0004 of R pressed mid-peek, standing and crouched, with a long-delay shotgun, and a bolt's
+ * and a pump's shot from a peek. *Was (the L50 fold, retired by the re-review's R1): 'start refused, held dropped'; before
+ * L50, a peek refused only under a crouched or prone still reload's hold.*
+ */
+export const LEAN_RELOAD_GATE_READING = 'start refused' as 'start refused' | 'never';
 
 /**
  * READING (named; research 180 s1.12, PF-20, research 217 s3, ruling PF.R39): a stance press while peeking ends the
@@ -278,6 +324,19 @@ export const PEEK_HOLD_CONTINUES_READING = true;
  * the stance under the peek (the pop writes `+0x174` from the base entry, `FUN_0028da00` 135104). The press is the
  * peek's (`Traversal.stanceButton`): the mover's `changeStance` is never asked. Owed: a capture of a prone press while
  * holding the d-pad peek (PINE: `actor+0x174`, `+0x375` and `actor+0x534` per frame).
+ * The knock-on of W13 G3-3 (`PEEK_TRIANGLE_ACTION_GATE_READING`, the fable review's G2, 2026-11-28; reading, pending
+ * review): the stance block (`FUN_00594cf0` D:L453331-453430) runs before the lean block (D:L453431-453457) in the same
+ * update, and a LIGHT press is decided only on the first frame the pressure falls below its peak (D:L453343-453344; the
+ * peak under 0.3, D:L453351) -- for every frame before it raw Triangle is down and no side is read (D:L453432-453434),
+ * so the peek is asked to end at least one frame before the tap's stance request. On the page a light tap, the
+ * keyboard's C (or Ctrl), the touch C or the digital pad's timed hold under a held peek therefore ends the peek at the
+ * press and then plays a NORMAL stance change; 'no transition, the stance kept' now holds only for a press decided
+ * while the peek is still on (a pressure pad's full press on its press frame). NOT settled: r0001 `FUN_0057d810`
+ * (D:L440451-440468) ends a state-3 peek on the request's 2 only once the top's flags allow (`FUN_005551a0` on the
+ * top's `+0x28`: 0x10 set, 0x20 clear), where the port ends it on the first tick that reads no side (`leanTick`) --
+ * settled by the read's G3-3 capture cell (Triangle pressed lightly, then released, `+0x375` per frame). Ruling PF.R39
+ * (plans/2026-10-04-three-maps-and-feel.md, '## Rulings') is contradicted in part by this: the controller's ruling on
+ * it is pending, and the ruling is not edited here.
  */
 export const PEEK_STANCE_ENDS_PEEK_READING = true;
 
@@ -290,8 +349,35 @@ export const PEEK_STANCE_ENDS_PEEK_READING = true;
  * Read: the update reads the d-pad after the stance (`FUN_00594cf0` D:L453431-453458: `+0x375` back to 1 / 0xff), and
  * `FUN_005b4340` takes the peek again the next frame (research 180 s1.12). Not read: whether `FUN_0057d810`'s re-push
  * replays the lean's rise (key 0) -- the original's flicker; owed the capture of research 180 s1.12.
+ * W13 G3-3 (2026-11-28; `PEEK_TRIANGLE_ACTION_GATE_READING`): that read stops at Triangle -- the update reads no side
+ * while Triangle is down (D:L453433), so on the page a stance press from the stance button (the pad's Triangle, the
+ * keyboard's C, the touch C) peeks again only after the button's RELEASE, a fresh start (the popped record lapses on
+ * the first tick that reads no side, `leanTick`), not the tick after. The `'held'` resume is now reached only by a
+ * stance press the page's gate does not see down (the hook's, a test's). *Was:* the re-peek the tick after the press,
+ * whatever the button.
  */
 export const PEEK_REPUSH_KEY_READING = 'held' as const;
+
+/**
+ * READING (named; W13 G3-3, the atlas G3-control-zanim read, reading pending review; research 86 s7.2): the controller
+ * update reads no peek side while the body is dead, while the stance button is down, or while Action is held -- the
+ * request `+0x375` stays 2 (written at D:L453431), so a held peek ends (`FUN_0057d810`'s 2) and the side is read again
+ * on the button's release. r0001 `FUN_00594cf0` D:L453432-453434: `(short)seal[0x5d] != 8` (the dead), the pad's info
+ * 12 not down (`FUN_001bda78(.., 0xc)`), and `!bVar3` -- `bVar3` the action slot 0 in state 2 (held past its press
+ * frame; D:L453188, D:L453193, D:L453199, `FUN_002c64e0(0, ..)`; false while the R2 inventory is open, D:L453192);
+ * r0004 `FUN_0059a6e0` D4:L494369-494371 the same (not re-read here) -- the port wrong in both builds. Info 12 is Triangle by the profile's order (INFERRED, not read: the named
+ * unknown); the port's Triangle is the pad's `stance` lane (`./gamepad`: Triangle -> `stance`), its stand-ins the
+ * keyboard's C / Ctrl and the touch C (`WalkMode.stanceButtonDown`), Action the pad's Cross and the keyboard's X
+ * (`TraversalPage.input`: state 2 is down at two page reads running). Two known differences, named, not fixed (the
+ * fable review's G4 and G5, 2026-11-28): (G4) the port counts Action's state 2 in PAGE frames (two `input()` reads
+ * running), not in the original's 30 Hz game frames, so an Action tap of ~20-40 ms at 60 Hz or more may end the peek
+ * for a frame where the original sees states 1 then 3 and never gates; (G5) the original forces `bVar3` false while the
+ * R2 inventory is open (`+0x221` set, D:L453192), and the port's `actionHeld` has no such exception (whether the open
+ * menu passes Cross / X through to `padLanes` is not traced). Settled by a capture of a held peek with
+ * Triangle pressed lightly (pressure under 0.3, then let go) and with Action held, `+0x375` per frame (the read's G3-3
+ * cell). The room takes the lean from the command's bits (`MoverSim.prepare`), so it follows the page's gated side.
+ */
+export const PEEK_TRIANGLE_ACTION_GATE_READING = 'info 12 (Triangle) down or Action held: no side read' as const;
 
 /**
  * R4P-108 (R4-MOV-PEEKWATER, L107; reading, reviewed): a crouched body in water deeper than this refuses the peek, and
@@ -380,6 +466,40 @@ export function crawlFrame(right: number, forward: number, turn: number, memory:
 const TOP_SLIDE_WINDOW = 0.2;
 /** `FUN_0059afd0`: the jump down's height is the clip root's for its first 0.2, the fall's after. */
 const HANG_PUSH = 0.2;
+/**
+ * HANG-DROP-RISE (a player report, 2026-11-24: letting go of a hang lifts the body over the ledge before it drops).
+ * The push's height rule is a READING, re-read at the source (Fable, the main controller's, 2026-11-27): "Hang jump down"
+ * takes the height from the clip's root for its first 0.2 (`FUN_0059afd0` D:L456390-456395), the ACTOR taking the rise
+ * below 0.2 (D:L456402-456406), and the root written or capped at 11.487 over the feet (D:L456438-456461) -- so the
+ * drawn root does not ride the clip's 21.24 over the raised actor. As built: the push's rise (2.43 with the disc's clips:
+ * the clip root 18.82 up to 21.24 at the 0.2 s key) goes to the feet, and the drawn root keeps the hang's height over
+ * them (`hangRootY`: 11.487 since LATER 1631, the original's cap; was the port's own 11.35 at a 30 u ledge) through the push and, as a cap on the
+ * clip's own root, through the fall. HANG_DROP_ROOT_READING as a whole stays PLACEHOLDER LEVEL: the hang's root height
+ * is the original's cap since LATER 1631 (`HANG_ROOT_CAP_READING`), but the fall's cap is not the original's (past 0.2 the function returns without writing the
+ * root) -- both the merge seat's follow-up LATER row. Was: the push moved the drawn root to the clip's 21.30 over the
+ * raised feet and the fall drew the clip's own root -- the body 12.32 over where it hung (measured, the disc's clips).
+ */
+/**
+ * HANG-ROOT-11487 (LATER 1631; reading, pending review -- the r0001 read Fable's, the r0004 re-read an Opus read, its Fable
+ * re-read owed): the root's upper cap over the feet, 11.487 (0x4137cac0). `FUN_0059afd0` (r0004 `FUN_005a0af0`, line for
+ * line, D4 = D + 41024) caps the root of any top play whose motion carries UseVelY (motion `+0x4a` bit 0x10,
+ * `FUN_0057b510` D:L439215, tested at D:L456356; r0004 `FUN_005806f0` D4:L479739-479748) at this value on a forward play
+ * (D:L456455-456456; D4:L497462-497485), a reversed play (play flag 0x20, `FUN_0028f190` D:L134298) writing it instead
+ * (D:L456460). Its exits: action 0x24 ("Hang jump down") once the play is past 0.2 (D:L456390-456391; D4:L497414-497419),
+ * 0x2c reversed (D:L456396-456400), the dive lookup (D:L456345-456352; D4:L497369-497376) and `+0x1061` bit 0x02
+ * (D:L456353-456355). "Hang" (0x22) meets none, and `seal_hang`'s own root is 18.285 (the disc's clips), so every frame of
+ * a hang draws the root at 11.487. The port moves the FEET to it: "Stand -> Hang" ends its root where the clip and the
+ * steer put the hands on the lip, the feet 11.487 under (`climbClip`), so the world's root is the pre-1631 one at every
+ * ledge height (was: the feet at the port's split of the height and the root over them 10.58 / 11.35 / 12.12 / 12.88 at
+ * 29 / 30 / 31 / 32 u). OPEN, named: the
+ * capped float is the one at `+4` of the object the controller's vtable slot `+0x88` returns (D:L456403; D4:L497427),
+ * not `this+0xfac` (read only on the path without UseVelY, D:L456368); whether that object is `this+0xfa8` is unchecked,
+ * and the port names no field for it. Also open: every other forward UseVelY play is capped the same in the original --
+ * "Stand -> Hang" and "Hang -> Climb" (their paths keep their own roots between the ends), the crate / medium / over /
+ * step-up climbs, the ladder clips (the port draws `ladderRoot` 15.58) and the slide -- the port caps only the hang.
+ */
+export const HANG_ROOT_CAP_READING = 11.48699951171875;
+export const HANG_DROP_ROOT_READING = "the push's rise to the feet; the root no higher over them than the hang held it" as const;
 /**
  * The body's box top over the feet, by posture (`./stature`'s heights): the ripple's big / small split. Prone the size
  * class's 6.0 (`PRONE_HEIGHT`, D:L415119-415122; PF-21).
@@ -1063,6 +1183,12 @@ export function climbOffered(w: Walker, handRefuses: (() => boolean) | null = nu
   if (h && holdFamily(h.clip) === 'reload') return false;         // FUN_005a7ab0, D:L469416: a still clip on the stack
   if (w.climbLock?.()) return false;                              // the lock's other parts, the sets (D:L469416, D:L469470-469474)
   if (handRefuses?.()) return false;                              // R4P-243: r0004 FUN_00598d30, D4:L493145-493148, D4:L493164-493168
+  // LATER 1671 JUMP-CLIMB-OFFER (reading, pending review): r0004's CanStartAction (0x005ba680) kind 2 refuses while the
+  // standing `Jump` plays (D4:L510912-510914: `FUN_0057d220`, an exact-id test of the action +0x534 against 178,
+  // D4:L478052-478066; no airborne term; new in r0004: r0001's `FUN_005b4340` kind 2 block has none, D:L469466-469476).
+  // JUMP-CLIMB-OFFER-r0004 (measured): the offer bit 0 through it at a ledge and a ladder foot, the action key starting
+  // nothing. The running jump's `Jump launch` / `fall` / `land` are never asked by kind 2 (kinds 1, 3, 4, 7 ask them): offered, below.
+  if (a === 'jump') return false;
   // The air, `Jump launch` / `Jump fall` (FUN_00587f50) and `Jump land` / `Jump land hard` (FUN_00587f10): no common gate.
   if (w.airborne || a === 'launch' || a === 'fall' || a === 'land' || a === 'landHard') return true;
   // A throw or toss on top, the hand's (LATER 509, D:L462622-462631; R4P-211: r0004's IsThrowing holds the pistol peek
@@ -1129,6 +1255,12 @@ const TICK_KINDS: ReadonlySet<string> = new Set(['ladder', 'ladderSlide', 'hang'
 export class Traversal implements TraversalHooks {
   readonly ladders: Ladder[];
   readonly shapes = new TraversalShapes();
+  /**
+   * GUARD-ANIM-SET (LATER 1024): the clip the dive draws -- the body's anim set's `dive_to_prone` (`setAnimSet`), the Seal
+   * set's until told; a Terrorist's `guard_dive2prone`. Only the drawing changes with it (the pose, and the drawn root the
+   * hit volume and the eye follow, `diveRoot`): the dive's carry and its end are the original's timers on every set.
+   */
+  private diveClip_: string = TRAVERSAL_CLIP.dive;
   private running: Running | null = null;
   private kind_: TraversalKind = 'none';
   private ladder: Ladder | null = null;
@@ -1175,6 +1307,8 @@ export class Traversal implements TraversalHooks {
   private wasAirborne = false;
   /** The jump down's clock, through its fall. */
   private dropTime = 0;
+  /** HANG-DROP-RISE (`HANG_DROP_ROOT_READING`): the hang's root over the feet, the cap on the jump down's through its fall. */
+  private dropRoot: number | null = null;
   /** The slide's clock, for its loop's key. */
   private slideTime = 0;
   /** The lean button held (-1 left, 1 right), the peek value it drives, the lean clip's clock and stance. */
@@ -1208,8 +1342,6 @@ export class Traversal implements TraversalHooks {
    * second `ClipPath` the end's floor pick started from.
    */
   private climbing: { plan: ClimbPlan; crouched: boolean; request: Stance | null; over?: OverCarry } | null = null;
-  /** The hang's root over the feet: where "Stand -> Hang" left the body, the steer's lift in it (`climbClip`). */
-  private hangRoot: number | null = null;
 
   constructor(readonly grid: Grid, polys: readonly WorldPoly[]) {
     // MAP-02 (`./worldState`): read once, not against `Grid.revision` -- no ladder's node is switched by the world's
@@ -1220,6 +1352,19 @@ export class Traversal implements TraversalHooks {
   /** The clips (`PlayData`), for the moves' paths: their roots replace the fallback shapes. */
   setClips(clips: Iterable<MotionClip>, table: MotionTable | null): void {
     this.shapes.set(clips, table);
+  }
+
+  /**
+   * GUARD-ANIM-SET (LATER 1024): the body's anim set (`./locomotion` `animSetOf`, by the seat's side), its dive's clip
+   * drawn from the next dive on; a set with no dive keeps the Seal set's.
+   */
+  setAnimSet(set: Pick<AnimSet, 'dive'>): void {
+    this.diveClip_ = set.dive ?? TRAVERSAL_CLIP.dive;
+  }
+
+  /** GUARD-ANIM-SET: the clip this body's dive draws (`setAnimSet`). */
+  get diveClip(): string {
+    return this.diveClip_;
   }
 
   /** Listens for the moves' events (the audio's hook); returns the unsubscribe. */
@@ -1324,12 +1469,17 @@ export class Traversal implements TraversalHooks {
     }
     if (this.kind_ === 'dive' && this.diving) {
       // DIVE-ROOT: the clip draws its own root (null), cross-faded in over its BlendTime; the timer is not drawn.
-      const shape = this.shapes.get(TRAVERSAL_CLIP.dive);
-      return { clip: TRAVERSAL_CLIP.dive, frame: Math.min(shape.keys - 1, (this.diving.t / shape.seconds) * (shape.keys - 1)), loop: false, rootY: null };
+      // GUARD-ANIM-SET: the body's set's dive clip (`setAnimSet`).
+      const shape = this.shapes.get(this.diveClip_);
+      return { clip: this.diveClip_, frame: Math.min(shape.keys - 1, (this.diving.t / shape.seconds) * (shape.keys - 1)), loop: false, rootY: null };
     }
     if (this.kind_ === 'hangDropFall') {
       const shape = this.shapes.get(TRAVERSAL_CLIP.hangDown);
-      return { clip: TRAVERSAL_CLIP.hangDown, frame: Math.min(shape.keys - 1, (this.dropTime / shape.seconds) * (shape.keys - 1)), loop: false, rootY: null };
+      const frame = Math.min(shape.keys - 1, (this.dropTime / shape.seconds) * (shape.keys - 1));
+      // HANG-DROP-RISE (`HANG_DROP_ROOT_READING`): the clip's own root, no higher over the feet than the hang held it
+      // (was: null, the clip's own -- 21.30 over feet the hang held under the root, 11.487 since LATER 1631)
+      const rootY = this.dropRoot !== null ? Math.min(rootAt(shape, frame)[1], this.dropRoot) : null;
+      return { clip: TRAVERSAL_CLIP.hangDown, frame, loop: false, rootY };
     }
     if (this.kind_ === 'ladderSlide') {
       const shape = this.shapes.get(TRAVERSAL_CLIP.slide);
@@ -1357,6 +1507,16 @@ export class Traversal implements TraversalHooks {
     const keys = this.shapes.get(p.clip).keys;
     const phase = p.loop ? (((p.frame / keys) % 1) + 1) % 1 : keys > 0 ? Math.max(0, Math.min((keys - 1) / keys, p.frame / keys)) : 0;
     return { clip: p.clip, phase, reversed: this.running?.reverse ?? false, stateRefused: NOFIRE_STATE_READING.includes(this.kind_) };
+  }
+
+  /**
+   * `TickDriver.leanStance` (LATER 1863, reading, pending review): the stance of the lean clip `pose` draws -- the held
+   * peek's, or a popped one's still drawn at its held key -- when no other move's clip is drawn over it; null otherwise.
+   * `Walker.posture` answers it while the lean holds (a lean begun mid crouch run: the crouch body, LATER 1758).
+   */
+  leanStance(): Stance | null {
+    if (this.running || this.kind_ !== 'none') return null;
+    return (this.leanOn ?? this.popped)?.stance ?? null;
   }
 
   /** The lean buttons, held (research 86 section 4): -1 left, 1 right, 0 neither. */
@@ -1395,17 +1555,33 @@ export class Traversal implements TraversalHooks {
    * The peek held this tick (`leanTick`, 469347-469353; state 3 too while nothing but the kit's one-shot is over it).
    * R4P-108: a crouched body in water deeper than `PEEK_WATER_DEPTH_READING` is refused, every tick (the side ray's,
    * r0004 0x59c800 / r0001 `FUN_00596d60`, asked each frame the lean is held), so a held peek ends as the water rises.
+   * L50: a start is refused while `Walker.reloading` answers (`LEAN_RELOAD_GATE_READING`), a held peek not.
    */
   private peekHeld(w: Walker): boolean {
     const cont = this.leanOn !== null && w.action === null;
-    const drowned = w.posture === 'crouch' && this.depth_ > PEEK_WATER_DEPTH_READING;
-    return this.leanSide !== 0 && !w.airborne && !w.dead && !w.leanRefused() && !drowned
+    // LATER 1741: the side ray's crouched test reads the STANCE word (r0004 0x59c800), crouched through a crouch run whose
+    // body is drawn standing (atlas-parity's W14 batch 1).
+    const drowned = w.stance === 'crouch' && this.depth_ > PEEK_WATER_DEPTH_READING;
+    // L50 (LEAN_RELOAD_GATE_READING): the start only -- r0004 FUN_0059a6e0 writes no lean request under IsReloading.
+    const reloadRefused = LEAN_RELOAD_GATE_READING === 'start refused' && this.leanOn === null && (w.reloading?.() ?? false);
+    return this.leanSide !== 0 && !w.airborne && !w.dead && !w.leanRefused() && !drowned && !reloadRefused
       && (cont || (w.holding === null && w.actionInterruptible()));
   }
 
   /** The peek held (state 3): -1 left, 1 right, 0 none (`TraversalHooks.peeking`). */
   peeking(): -1 | 0 | 1 {
     return this.leanOn ? this.leanOn.side : 0;
+  }
+
+  /**
+   * LATER 1801 (reading, pending review): the room ends the peek it started on or after the command of a reload it learnt
+   * late (`Room.reload`) -- r0004 writes no lean request while IsReloading answers (`FUN_0059a6e0` D4:L494382-494385, the
+   * atlas's read; `LEAN_RELOAD_GATE_READING`), which the page, knowing its own R, kept. Ends the peek with no transition,
+   * as a refused lean (`leanTick`'s `peekHeld` false); the held key peeks again once the reload is over.
+   */
+  endPeek(): void {
+    this.leanOn = null;
+    this.popped = null;
   }
 
   /**
@@ -1462,22 +1638,28 @@ export class Traversal implements TraversalHooks {
    * pushes 10 or 11, `FUN_005af590` 466663-466694; research 80 section 1) -- `Walker.leanRefused`. Outside state 3 the
    * action on top must also give way (`FUN_00587c20`, `Walker.actionInterruptible`: never a knock's fall or a death
    * landing), and the web's kit one-shot (`w.holding`, `HOLD_CLIPS`: a throw, the claymore, a still reload, each pushed
-   * on the stack itself, 441900-441903 and 462786-462930) refuses the start as an action not yet given way. A SEAL
+   * on the stack itself, 441900-441903 and 462786-462930) refuses the start as an action not yet given way; and r0004
+   * writes no lean request while the kit's IsReloading answers, a still or a moving reload (`LEAN_RELOAD_GATE_READING`,
+   * L50: `peekHeld`'s start test). A SEAL
    * already peeking skips that test (`state == 3 ||`, 469345): a hold taken from the peek -- the lean's own toss,
    * `seal_toss_rlean` / `llean` (research 86 section 4.4: "the throw leaves the peek as it is") -- leaves the peek held
    * and so does a reload, still or not (`PEEK_HOLD_CONTINUES_READING`: `FUN_005a82e0` D:L462925-462928 pops nothing in
-   * state 3). Only that test is skipped: the ground, the
+   * state 3; the per-case reading, `LEAN_RELOAD_GATE_READING`, is not applied). Only that test is skipped: the ground, the
    * jump and the landing tests (469347-469353) follow it and run in state 3 as well, every tick the lean is held. A
    * stance press ends the peek with no transition, the stance kept (`PEEK_STANCE_ENDS_PEEK_READING`, `stanceButton`),
    * the held lean peeking again the next tick from its held key (`PEEK_REPUSH_KEY_READING`); a jump press is
-   * refused while the lean clip is on top (`topOneShot`, `FUN_0057e1b0`'s looped test). Then still, with room to the side
-   * (`FUN_00596d60`: a ray 9.5 to the right, 7.8375 to the left, at the root's height up to 8). `FUN_0057d810`
+   * refused while the lean clip is on top (`topOneShot`, `FUN_0057e1b0`'s looped test). Then, with room to the side
+   * (`FUN_00596d60`: a ray 9.5 to the right, 7.8375 to the left, at the root's height up to 8) -- moving or not: no
+   * stick or velocity test on the start (LEAN-WHILE-MOVING, research 86 section 4.1) -- `FUN_0057d810`
    * (440451-440530) plays the stance's lean clip, held on its last key, over the action (`PEEK_CUTS_ACTION_READING`).
    * While it holds, no locomotion runs (`FUN_005870e0`: `case 3: break`). True while peeking: the mover stays put.
    * Refused, the tick falls through to the mover, whose action clock runs.
    */
-  private leanTick(w: Walker, input: WalkInput, dt: number): boolean {
-    const stance = w.posture;
+  private leanTick(w: Walker, dt: number): boolean {
+    // LATER 1758 (reading, pending review): the lean's clip is the RAW stance word's -- r0004 `FUN_005829f0` reads actor
+    // +0x174 directly (D4:L481004-481030; 1 the crouch clips, 2 the prone, else the standing), not the posture: a lean
+    // pressed in a full-stick crouch run (the word 1, the posture 'stand') plays the crouch lean. Was `w.posture`.
+    const stance = w.stance;
     // A stance press popped the peek (stanceButton): its own tick takes no lean; the next re-peeks from the held key
     // if the d-pad is still held to the same side (PEEK_REPUSH_KEY_READING).
     const popped = this.popped;
@@ -1501,13 +1683,17 @@ export class Traversal implements TraversalHooks {
       if (!this.sideClear(w, side)) { this.leanOn = null; return false; }
       this.leanTime += dt;
     } else {
-      const still = Math.abs(input.forward) <= DEAD && Math.abs(input.right) <= DEAD;
+      // LEAN-WHILE-MOVING (LATER 1617): no stick or velocity test on the start -- a stick-held press peeks and cuts the
+      // walk as the held peek does, in LEAN_START_STOP_TICKS_READING ticks. A reading: r0001 FUN_00594cf0
+      // D:L453431-453458 -> FUN_00596d60 D:L453922-453975 / FUN_005b4340 D:L469321-469400 (FUN_00587c20
+      // D:L445514-445576 tests the action, not the stick), FUN_0057d810 D:L440437-440530; r0004 FUN_0059a6e0
+      // D4:L494368-494398 -> FUN_0059c800 / FUN_005ba680 D4:L510703-510750 (reading, pending re-read). Measured on the
+      // original (capture LEAN-MOVE-r0004 5cabfa5a, not yet capture-scored). Was: refused unless still.
       const resume = this.popped;
       this.popped = null;
-      if (!this.leanOn && !resume && !still) return false;    // a peek starts from a SEAL standing still (a re-push not)
       if (!this.sideClear(w, side)) { this.leanOn = null; return false; }
       if (PEEK_CUTS_ACTION_READING) w.yieldAction();
-      this.leanOn = { side, stance: w.posture };                  // a get-up the peek cut has stood the SEAL
+      this.leanOn = { side, stance: w.stance };                   // a get-up the peek cut has stood the SEAL (LATER 1758: the word)
       this.leanTime = PEEK_REPUSH_KEY_READING === 'held' && resume ? resume.time : 0;
     }
     const s = w.state;
@@ -1541,15 +1727,16 @@ export class Traversal implements TraversalHooks {
   }
 
   /**
-   * The dive's drawn root (F2): `seal_dive2prone`'s root at its key, cross-faded in over its `BlendTime` from the seam's
+   * The dive's drawn root (F2): the root of the body's set's dive clip (`seal_dive2prone`, a Terrorist's `guard_dive2prone`:
+   * `setAnimSet`) at its key, cross-faded in over its `BlendTime` from the seam's
    * root at the press with the animator's weight (`blendWeight`; the first frame at 0, `Animator.start`). The animator
    * fades from the pose it drew, the run's; the seam from the stance's root, which is what it held for the run.
    */
   private diveRoot(d: { t: number; from: number; fade: number | null }): number {
-    const shape = this.shapes.get(TRAVERSAL_CLIP.dive);
+    const shape = this.shapes.get(this.diveClip_);                 // GUARD-ANIM-SET: the body's set's dive clip
     const clip = rootAt(shape, Math.min(shape.keys - 1, (d.t / shape.seconds) * (shape.keys - 1)))[1];
     if (d.fade === null) return d.from;
-    const seconds = this.shapes.blendTime(TRAVERSAL_CLIP.dive);
+    const seconds = this.shapes.blendTime(this.diveClip_);
     return d.from + (clip - d.from) * blendWeight(seconds > 0 ? d.fade / seconds : 1);
   }
 
@@ -1559,9 +1746,15 @@ export class Traversal implements TraversalHooks {
     return r.reverse ? shape.keys - 1 - k : k;
   }
 
-  /** The hang's root over the feet: "Stand -> Hang"'s end, else "Hang -> Climb"'s key 0. */
+  /**
+   * The hang's root over the feet (LATER 1631, `HANG_ROOT_CAP_READING`): the hang clip's own root (`seal_hang`'s 18.285
+   * with the disc's clips; the `FALLBACK` shape's 18.14), capped at 11.487 as `FUN_0059afd0` caps every frame of a
+   * forward UseVelY play -- so 11.487 throughout. The cap alone when the clip gives no root at all. *Was:* "Stand -> Hang"'s
+   * end over the port's split of the feet (`hangRoot`: 10.58 / 11.35 / 12.12 / 12.88 at 29 / 30 / 31 / 32 u).
+   */
   private hangRootY(): number {
-    return this.hangRoot ?? rootAt(this.shapes.get(TRAVERSAL_CLIP.hangUp), 0)[1];
+    const clip = rootAt(this.shapes.get(TRAVERSAL_CLIP.hang), 0)[1];
+    return Number.isFinite(clip) && clip > 0 ? Math.min(clip, HANG_ROOT_CAP_READING) : HANG_ROOT_CAP_READING;
   }
 
   /**
@@ -1631,7 +1824,7 @@ export class Traversal implements TraversalHooks {
       case 'hangDropFall': this.dropping(w, dt); return false;
       default: break;
     }
-    if (this.leanTick(w, input, dt)) return true;
+    if (this.leanTick(w, dt)) return true;
     // LC-1: the ladder is offered from its contact (CLIMB) and mounted only on the action press -- `FUN_00550ef0` calls the
     // mount `FUN_005b4b40` only under the controller's one-frame bit +0x170 0x4 (D:L418120-418155), set by `FUN_00592d50`
     // on the Action release with CLIMB selected (D:L452181-452183). The step-up below stays automatic (its own plan).
@@ -1641,8 +1834,9 @@ export class Traversal implements TraversalHooks {
     const plan = this.plan;
     // R4P-243 (L373): r0004's `FUN_0058d580` -- no step-up under `Jump launch` or `Jump fall`, airborne or not (D4:L510630).
     const jumpBlend = w.action?.name === 'launch' || w.action?.name === 'fall';
+    // AUTO-STEP-UP-SETTING (the owner's setting, `../mover` `AUTO_STEP_UP_OWNER_SETTING`): off, the step-up waits for the press.
     const stepUp = plan?.automatic === true && !(AIR_STEP_UP_READING === 'not-in-jump-blend' && jumpBlend)
-      && (CLIMB_STEP_UP_STICK_READING === 'none' || this.pushing(w, input, plan.contact));
+      && (CLIMB_STEP_UP_STICK_READING === 'none' || this.pushing(w, input, plan.contact)) && w.autoStepUp;
     // DG-GUARD (OWNER): a floorless step-up plan starts neither by itself nor on a press (DG-GUARD-AFTER-PC4's hole: the
     // press started it from `pressed`).
     const floorless = STEP_UP_FLOOR_GUARD_OWNER && plan?.automatic === true && stepUpEndFloor(this.grid, this.shapes, plan) === null;
@@ -1882,18 +2076,21 @@ export class Traversal implements TraversalHooks {
         : null;
     };
     if (plan.kind === 'high') {
-      // "Stand -> Hang": its share of the height (6.81 of the two clips' 29.4), the whoosh at 0.5. The body ends where
-      // the clip and the steer put it -- the hands on the ledge -- and the hang holds it there (`hangRoot`; LATER 1250:
-      // less the vertical the tilt left open, so the hang takes the root the clip's end drew).
-      const hangUp = shapeTravel(this.shapes.get(TRAVERSAL_CLIP.hangUp));
-      const share = travel.rise / (travel.rise + hangUp.rise);
+      // "Stand -> Hang", the whoosh at 0.5. The body's drawn root ends where the clip and the steer put it -- the hands
+      // on the ledge, `from + startRoot + rise + lift` -- and the hang draws the root at 11.487 over the feet
+      // (`hangRootY`, LATER 1631's cap), so the feet end that far under it: the world's root kept at every ledge height.
+      // *Was:* the feet at the port's own split of the height (`plan.h` x the clips' rise share) and the root over them
+      // whatever that left (11.35 at 30 u, 12.88 at 32 u); capping the root without moving the feet stepped the drawn
+      // body off the lip by -1.4 to +0.9 u (LATER 1631's review, F1).
       const [x, z] = ahead(travel.ahead);
-      const top = from[1] + plan.h * share;
-      this.hangRoot = from[1] + startRoot + travel.rise + lift - top;
-      const path = new ClipPath(shape, from, [x, top, z], startRoot, this.hangRoot, lift);
+      const hangRoot = this.hangRootY();
+      const top = from[1] + startRoot + travel.rise + lift - hangRoot;
+      const path = new ClipPath(shape, from, [x, top, z], startRoot, hangRoot, lift);
       const hangEnd = (): void => {
+        // LATER 1250: the tilt's open vertical, which the drawn root kept, goes to the feet now the root is the cap's --
+        // the world's root continuous into the hang.
         const v = held.steer?.tilt?.v ?? 0;
-        if (this.hangRoot !== null) this.hangRoot -= v;
+        w.state.y -= v;
         this.kind_ = 'hang';
       };
       this.run('climb', plan.clip, path, false, hangEnd, [{ at: 0.5, event: { type: 'jumpWhoosh' }, fired: false }]);
@@ -1979,8 +2176,12 @@ export class Traversal implements TraversalHooks {
     const rise = r1[1] - r0[1];
     const to: [number, number, number] = [s.x + c.nx * back, s.y + rise, s.z + c.nz * back];
     const push = truncateShape(shape, HANG_PUSH);
-    // From where the hang holds the body (`hangRootY`) to the clip's own root at the push's end, the fall's start.
-    const path = new ClipPath(push, [s.x, s.y, s.z], to, this.hangRootY(), r1[1]);
+    // HANG-DROP-RISE (`HANG_DROP_ROOT_READING`): the feet take the push's rise; the drawn root starts and ends the hang's
+    // height over them (`hangRootY`), so the body rises by the clip root's rise alone. Was: to the clip's own root at the
+    // push's end (`r1[1]`) over the raised feet.
+    const held = this.hangRootY();
+    const path = new ClipPath(push, [s.x, s.y, s.z], to, held, held);
+    this.dropRoot = held;
     this.emit({ type: 'climbEnd', kind: k.plan.kind });
     this.run('hangDown', TRAVERSAL_CLIP.hangDown, path, false, (m) => {
       // The push over: the fall from here, at the root's rise rate at 0.2 (the clip's own, per second).
@@ -2084,7 +2285,7 @@ export class Traversal implements TraversalHooks {
     if (e.t >= e.seconds) { this.diveEnd = null; return; }
     e.last = this.diveEndRoot(e);
     e.t += dt;
-    e.turn = w.turn !== 0;
+    e.turn = Math.abs(w.turn / SEAL_TUNING.turnMaxRate) > TURN_IN_PLACE;   // TURN-CLIP-GATE: the animator's own gate
     e.fresh = true;
   }
 
@@ -2515,7 +2716,9 @@ export class Traversal implements TraversalHooks {
   private cutClimb(w: Walker, r: Running): boolean {
     this.running = null;
     if (r.kind === 'climb' && this.climbing?.plan.kind === 'high') {
-      this.hangRoot = this.drawnRoot(r, r.path.at(r.time));
+      // LATER 1631: the root as drawn at the cut becomes the cap's over the feet, the feet moved by the difference so the
+      // world's root holds where the clip had it.
+      w.state.y += this.drawnRoot(r, r.path.at(r.time)) - this.hangRootY();
       this.kind_ = 'hang';
       return true;
     }
@@ -2940,7 +3143,7 @@ export class Traversal implements TraversalHooks {
     this.plan = null;
     this.ladderOffer = null;
     this.climbing = null;
-    this.hangRoot = null;
+    this.dropRoot = null;
     this.turn = null;
     this.diving = null;
     this.diveEnd = null;

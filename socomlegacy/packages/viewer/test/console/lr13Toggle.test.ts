@@ -30,7 +30,7 @@ function boot() {
   const played: string[] = [];
   const cue = { selection: () => { played.push('move'); }, play: (c: string) => { played.push(c); } };
   page = bootConsole(document, window, { ...sample, data: 'live', states: undefined, options, cue, session: { ...sample.session, signedIn: () => false } } as unknown as Adapters, { keymap: true });
-  page.ctl.doAct('opt:appearance');
+  page.ctl.doAct('opt:launcher');   // LUI-2: the Launcher tab (was Appearance)
   page.render();
   return { ctl: page.ctl, options, played };
 }
@@ -64,10 +64,11 @@ describe('LR-13 B: a toggle flips on Cross and on a click', () => {
 
   it('a click on the row flips it (the row an action for the pointer); a click on the pill too', () => {
     boot();
-    row('Launcher sounds').click();
-    expect(optRowValue(row('Launcher sounds'))).toBe('Off');                    // On by default (CX-52), flipped
-    row('Launcher sounds').querySelector<HTMLElement>('.cx-r__pill')!.click();
-    expect(optRowValue(row('Launcher sounds'))).toBe('On');
+    // LUI-2: Launcher sounds is the Audio tab row now; Scanline overlay is this tab toggle (Off by default).
+    row('Scanline overlay').click();
+    expect(optRowValue(row('Scanline overlay'))).toBe('On');
+    row('Scanline overlay').querySelector<HTMLElement>('.cx-r__pill')!.click();
+    expect(optRowValue(row('Scanline overlay'))).toBe('Off');
   });
 
   it('the clock stays a select: Cross changes nothing there, Left / Right step it', () => {
@@ -109,8 +110,8 @@ describe('LR-13 B (review F4): the knob motion plays only on a flip, never on a 
     expect(flipped()).toEqual(['Backdrop motion']);
     ctl.press('down');
     expect(flipped()).toEqual([]);
-    row('Launcher sounds').click();
-    expect(flipped()).toEqual(['Launcher sounds']);
+    row('Scanline overlay').click();
+    expect(flipped()).toEqual(['Scanline overlay']);
   });
 });
 

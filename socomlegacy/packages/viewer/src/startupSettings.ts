@@ -1,6 +1,6 @@
 import { pageSettings } from './pageStore';
 import { parseLayout, type PadLayout } from './padLayout';
-import type { StanceMode } from './stanceButton';
+import { STANCE_FULL_PRESS_READING, type StanceMode } from './stanceButton';
 /** Browser setup preferences, separate from the game's own options and memory card. */
 export const SETUP_KEY = 's2u.startup.v1';
 /**
@@ -20,7 +20,30 @@ export const PAD_BUTTON_NAMES: readonly string[] = ['Cross', 'Circle', 'Square',
  * were; `prone` is new, absent from a profile saved before it (read as unbound). `layout` (LATER 380) is a pad of another
  * layout's taught raw-to-standard map (`./padLayout`), absent for a standard pad and for one not taught.
  */
-export interface ControllerConfig { version: 1; bindings: number[]; deadZone: number; crouch: number; prone: number; nativePressure?: boolean; layout?: PadLayout }
+export interface ControllerConfig {
+  version: 1; bindings: number[]; deadZone: number; crouch: number; prone: number; nativePressure?: boolean; layout?: PadLayout;
+  /**
+   * LATER 1962 (R386, the owner's word via the main controller 2026-12-02T00:46:20Z; a browser adaptation): the left and
+   * the right stick's own dead zones, each 0..0.4. Optional: each absent IS `deadZone` (`padZones`), so a profile saved
+   * before them reads as it did, and `deadZone` stays the stored single value an older build reads. Written only by the
+   * launcher's two rows, never on a load.
+   */
+  deadZoneLeft?: number; deadZoneRight?: number;
+}
+const zoneOk = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 0.4;
+/** LATER 1962: the two sticks' effective zones, [left, right] -- each field, else `deadZone`. Every reader of a zone uses it. */
+export const padZones = (c: Pick<ControllerConfig, 'deadZone' | 'deadZoneLeft' | 'deadZoneRight'>): [number, number] =>
+  [c.deadZoneLeft ?? c.deadZone, c.deadZoneRight ?? c.deadZone];
+export type PadStickSide = 'left' | 'right';
+/** LATER 1962: one stick's row moved -- its own field written (0..0.4); `deadZone` and the other stick's field left as they are. */
+export function setPadZone(c: ControllerConfig, side: PadStickSide, v: number): void {
+  const z = Math.max(0, Math.min(0.4, v));
+  if (side === 'left') c.deadZoneLeft = z; else c.deadZoneRight = z;
+}
+/** LATER 1962: a dead-zone row's reset -- both sticks' fields to the default; `deadZone` left as stored. */
+export function resetPadZones(c: ControllerConfig): void {
+  c.deadZoneLeft = PAD_DEAD_ZONE_DEFAULT_ADAPTATION; c.deadZoneRight = PAD_DEAD_ZONE_DEFAULT_ADAPTATION;
+}
 /**
  * PAD_DEAD_ZONE_DEFAULT_ADAPTATION (WM-PAD-DEADZONE, WM-52; MISSION OT.R133; product track, a browser adaptation's
  * default). The owner, 2026-11-15, verbatim: "one little one to throw in the pile - set the stick drift default down to
@@ -102,7 +125,7 @@ export function parseController(raw: string | null): ControllerConfig {
       || !Number.isInteger(c.crouch) || c.crouch < -1 || c.crouch > 31
       || typeof prone !== 'number' || !Number.isInteger(prone) || prone < -1 || prone > 31) return defaultController();
     const layout = parseLayout((c as { layout?: unknown }).layout);
-    return { version: 1, bindings: repairMenuBindings([...c.bindings], c.crouch, prone), deadZone: c.deadZone, crouch: c.crouch, prone, ...(typeof c.nativePressure === 'boolean' ? { nativePressure: c.nativePressure } : {}), ...(layout ? { layout } : {}) };
+    return { version: 1, bindings: repairMenuBindings([...c.bindings], c.crouch, prone), deadZone: c.deadZone, ...(zoneOk(c.deadZoneLeft) ? { deadZoneLeft: c.deadZoneLeft } : {}), ...(zoneOk(c.deadZoneRight) ? { deadZoneRight: c.deadZoneRight } : {}), crouch: c.crouch, prone, ...(typeof c.nativePressure === 'boolean' ? { nativePressure: c.nativePressure } : {}), ...(layout ? { layout } : {}) };
   } catch { return defaultController(); }
 }
 /**
@@ -121,10 +144,11 @@ export const STANCE_MODE_WORDS: Readonly<Record<StanceMode, string>> = { pop: 'C
  * product track): where pressure is turned on, in the Stance mode row's own about. The requirements and the path are the
  * Connect row's and its failure lines' (`./console/render/remap` `PRESSURE_HELP`, `PRESSURE_ABSENT_WRAPPED`, the
  * `pressureConnect` row; the row lives in Button mapping, `./console/adapters/options` REMAP_ROW). It names SEPARATE
- * without a colon, so the about still splits into its two mode lines at 'SEPARATE:'.
+ * without a colon, so the about still splits into its two mode lines at 'SEPARATE:'. DS3-SXS (2026-11-29): no longer "no
+ * driver wrapper" -- on Windows the pad is read through DsHidMini's SXS mode (research 373).
  */
-export const STANCE_MODE_PRESSURE_NOTE = 'Light or firm Triangle pressure needs a USB DualShock 3 in Chrome or Edge with no driver wrapper: '
-  + 'turn it on in Button mapping > Connect USB pressure controller, then choose SEPARATE.';
+export const STANCE_MODE_PRESSURE_NOTE = 'Light or firm Triangle pressure needs a USB DualShock 3 in Chrome or Edge (on Windows, with DsHidMini in SXS mode): '
+  + 'turn it on in Button mapping > Pressure controller, then choose SEPARATE.';
 /**
  * STM.R1 ("There should be tooltips explaining these two modes concicesly"): the Stance mode row's tooltip, one line per
  * mode -- the row's `about`, which the console shows in its side panel (it has no hover): Options > Controller's row and
@@ -145,15 +169,66 @@ export function controllerStanceMode(): StanceMode {
 }
 export function setControllerStanceMode(mode: StanceMode): void { savePreference(STANCE_MODE_KEY, mode); }
 /**
+ * AUTO-STEP-UP-SETTING (the owner's setting, 2026-12-05: "verify that we've scoped and finished the auto stepup setting",
+ * then "Try for Sunday"; a browser row, product track): this browser's choice whether the automatic step-up runs
+ * (`./mover` `AUTO_STEP_UP_OWNER_SETTING`, the setting's doc and its source). Stored as "off" or "on" (the review fold's
+ * F3: On is stored, so a settings file exported while On carries it); absent is On (the original's), for every pad. The
+ * game reads it each frame (`main.ts`, `matchMount.ts`: `WalkMode.setAutomaticStepUp`).
+ */
+export const AUTO_STEP_UP_KEY = 's2u.startup.v1.autoStepUp';
+/**
+ * AUTO-STEP-UP-SETTING: the row's help text (Options > Controller, its side panel) -- the owner's meaning for Off ("Press
+ * Action to step up", his answer when asked) in plain words.
+ */
+export const AUTO_STEP_UP_ABOUT = "Off: press Action to step up. On: step up automatically.";
+/** AUTO-STEP-UP-SETTING: the saved choice -- Off only when "off" is stored, else On (the original's). */
+export function controllerAutoStepUp(): boolean {
+  return readPreference(AUTO_STEP_UP_KEY) !== 'off';
+}
+/** AUTO-STEP-UP-SETTING: Off stores "off", On stores "on" (the review fold's F3). */
+export function setControllerAutoStepUp(on: boolean): void { savePreference(AUTO_STEP_UP_KEY, on ? "on" : "off"); }
+/**
+ * OT.R177 (the owner, 2026-11-29 ~23:00Z, seat redotcom-53: "Allow the pressure sens to be adjusted in this UI, as in how
+ * much of a tap can read as a crouch (keep the original line as how it worked on ps2 as a ref)"; a labelled departure, a
+ * browser adaptation): the crouch / prone split -- the pressure from which a press is the full press (prone) rather than
+ * the light one (crouch), `./controllerInput` `StancePress`. Stored in this browser, for every pad. Its default is the
+ * original's `STANCE_FULL_PRESS_READING` (0.3, `./stanceButton`; FUN_00594cf0 D:L453336-453341, research 373 section 1),
+ * which stays the named reading; a stored value off the bounds' grid reads as that default.
+ */
+export const STANCE_SPLIT_KEY = 's2u.startup.v1.stanceSplit';
+/** OT.R177: the split's range and step (5%-95% in 5% steps), a browser adaptation with no original. */
+export const STANCE_SPLIT_BOUNDS_ADAPTATION = { min: 0.05, max: 0.95, step: 0.05 } as const;
+/** The split's whole-percent grid, so 0.05 steps compare exactly (0.1 + 0.2 is not 0.3 in floating point). */
+const splitPct = (v: number): number => Math.round(v * 100);
+/** OT.R177: the player's split, or the original reading when none is stored (or a stored one is off the grid). */
+export function controllerStanceSplit(): number { return parseStanceSplit(readPreference(STANCE_SPLIT_KEY)) ?? STANCE_FULL_PRESS_READING; }
+/** OT.R177: a stored split as the reader takes it (inside the bounds, on the 5% grid), or null; the transfer's check too. */
+export function parseStanceSplit(raw: string | null): number | null {
+  const v = raw === null || raw.trim() === '' ? NaN : Number(raw);
+  const { min, max, step } = STANCE_SPLIT_BOUNDS_ADAPTATION;
+  if (!Number.isFinite(v) || splitPct(v) < splitPct(min) || splitPct(v) > splitPct(max) || splitPct(v) % splitPct(step) !== 0 || Math.abs(v * 100 - splitPct(v)) > 1e-6) return null;
+  return splitPct(v) === splitPct(STANCE_FULL_PRESS_READING) ? STANCE_FULL_PRESS_READING : splitPct(v) / 100;
+}
+/** OT.R177: saves the split, clamped to the bounds and rounded to the step. */
+export function setControllerStanceSplit(v: number): void {
+  const { min, max, step } = STANCE_SPLIT_BOUNDS_ADAPTATION;
+  const pct = Math.round(Math.max(min, Math.min(max, Number.isFinite(v) ? v : STANCE_FULL_PRESS_READING)) * 100 / splitPct(step)) * splitPct(step);
+  savePreference(STANCE_SPLIT_KEY, String(pct / 100));
+}
+/** OT.R177: back to the original's split ("Reset to PS2 (30%)"). */
+export function resetControllerStanceSplit(): void { setControllerStanceSplit(STANCE_FULL_PRESS_READING); }
+/**
  * SEP-ROWS (the owner, 2026-11-11: "that alias should now show a tooltip when viewing that setting and a warning icon when
  * separate is on and crouch and prone are not set. the tooltip saying they must be mapped in controller bindings"): the
  * Options > Controller Stance mode row's tip, and its warning mark's words. A browser adaptation.
  */
 export const STANCE_SEPARATE_BINDS_TIP = 'SEPARATE needs Crouch and Prone mapped in Button mapping.';
 /**
- * SEP-ROWS: whether SEPARATE leaves a stance out of reach on this profile -- Prone unbound, or Crouch unbound and not
+ * SEP-ROWS: whether SEPARATE leaves a stance bind missing on this profile -- Prone unbound, or Crouch unbound and not
  * reached by the light press of Prone's button on a pressure pad (PS2P: `./padBinding` `pressureLight`). Either one is
- * enough: a stance with no button is one the player cannot take. A browser adaptation.
+ * enough for the warning. Prone unbound does not put prone out of reach: Triangle then keeps the original's tap and hold
+ * (`./controllerInput`, `triangleOff`; `./stanceButton` `PAD_STANCE_SEPARATE`), so a bind is what is missing, not a
+ * stance. A browser adaptation.
  */
 export function stanceBindsMissing(c: Pick<ControllerConfig, 'crouch' | 'prone'>, pressureCapable: boolean): boolean {
   return c.prone < 0 || (c.crouch < 0 && !pressureCapable);

@@ -516,7 +516,7 @@ describe('LATER 1407: a hand throw the room refuses is told to its thrower alone
   it("'rate': told", () => told(refused((_s, p) => { p.lastThrow = 1e9; }), 'rate'));
   it("'net cap': told", () => told(refused((_s, _p, room) => { room.netCapRefused = () => true; }), 'net cap'));
   it("'hand far': told", () => told(refused((_s, _p, room) => { room.startRefused = () => 'far'; }), 'hand far'));
-  it("'hand walled': told", () => told(refused((_s, _p, room) => { room.throwRelease = () => 'walled'; }), 'hand walled'));
+  it("'hand untied': told", () => told(refused((_s, _p, room) => { room.throwRelease = () => 'walled'; }), 'hand untied'));
   it("'launch': told", () => {
     const r = refused(() => {}, 'M67', { velocity: [0, 5000, 0] });
     told(r, 'launch');

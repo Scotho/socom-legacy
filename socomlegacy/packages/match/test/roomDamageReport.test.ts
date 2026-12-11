@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { ServerEvent } from '../../viewer/src/sim';
 import { PROTOCOL_VERSION, SNAPSHOT_HZ, TICK_HZ } from '../../viewer/src/net/protocol';
-import type { Room } from '../src/room';
+import { DAMAGE_REPORT_SHOTS_CAP, type Room } from '../src/room';
 import { decodeRecords, REPLAY_FORMAT_VERSION, type ReplayHeader } from '../src/replay/format';
 import { FileRecorder } from '../src/replay/recorder';
 import { dmgTrack } from './helpers/dmgTrack';
-import { damageScript, isReport, isReportFrame, seatedRoom, six, tallies, type Client, type DamageReport, type Run } from './helpers/damageReportRoom';
+import { damageScript, isReport, isReportFrame, seatedRoom, six, tallies, withoutShots, type Client, type DamageReport, type Run } from './helpers/damageReportRoom';
 
 /**
  * WM-DATA task 3 (WM.R10; the MATCH-DATA lane's design item (c)): the damage report's room-owned ledger
@@ -113,15 +113,26 @@ describe('WM-DATA task 3: the damage report at the round\'s end (DAMAGE_REPORT_A
     }
   });
 
-  it('exact keys: a round report carries type, round, taken and dealt, and each entry only its id, hits and health', () => {
+  it('exact keys: a round report carries type, round, taken and dealt, and each entry only its id, hits, health and shots', () => {
     const { on } = runs();
-    expect([1, 2, 3, 4].flatMap((id) => roundReports(on, id))).toHaveLength(8);
+    const raw = (id: number): DamageReport[] => on.cs[id - 1]!.rawEvents().filter(isReport).filter((r) => !('life' in r));   // shots and all
+    expect([1, 2, 3, 4].flatMap(raw)).toHaveLength(8);
+    expect([1, 2, 3, 4].flatMap(raw).some((r) => [...r.taken, ...r.dealt].some((e) => e.shots!.length > 0))).toBe(true);
     for (const id of [1, 2, 3, 4]) {
-      for (const r of roundReports(on, id)) {
+      for (const r of raw(id)) {
         expect(Object.keys(r).sort()).toEqual(['dealt', 'round', 'taken', 'type']);
-        for (const t of r.taken) expect(Object.keys(t).sort()).toEqual(['from', 'health', 'hits']);
-        for (const d of r.dealt!) expect(Object.keys(d).sort()).toEqual(['health', 'hits', 'to']);
-        for (const e of [...r.taken, ...r.dealt!]) for (const v of Object.values(e)) expect(typeof v).toBe('number');
+        for (const t of r.taken) expect(Object.keys(t).sort()).toEqual(['from', 'health', 'hits', 'shots']);
+        for (const d of r.dealt) expect(Object.keys(d).sort()).toEqual(['health', 'hits', 'shots', 'to']);
+        for (const e of [...r.taken, ...r.dealt]) {
+          for (const [k, v] of Object.entries(e)) if (k !== 'shots') expect(typeof v).toBe('number');
+          // W11 task 1: the hits one by one -- part, DMG points, weapon; under the cap they are every hit and sum to the health
+          expect(e.shots!.length).toBe(Math.min(e.hits, DAMAGE_REPORT_SHOTS_CAP));
+          for (const s of e.shots!) {
+            expect(Object.keys(s).sort()).toEqual(['dmg', 'part', 'weapon']);
+            expect([typeof s.dmg, typeof s.weapon, s.part === null || Number.isInteger(s.part)]).toEqual(['number', 'string', true]);
+          }
+          if (e.hits <= DAMAGE_REPORT_SHOTS_CAP) expect(e.shots!.reduce((t, s) => t + s.dmg, 0)).toBeCloseTo(e.health, 9);
+        }
       }
     }
   });
@@ -161,7 +172,7 @@ describe('WM-DATA task 3: the ledger\'s condition is the observer\'s (health onl
     };
     const reports = (): [number, ServerEvent][] => {
       const sent: [number, ServerEvent][] = [];
-      (room as unknown as { send(id: number, ev: ServerEvent): void }).send = (id, ev) => { sent.push([id, ev]); };
+      (room as unknown as { send(id: number, ev: ServerEvent): void }).send = (id, ev) => { sent.push([id, withoutShots(ev)]); };
       (room as unknown as { reportRoundDamage(): void }).reportRoundDamage();
       return sent;
     };
@@ -261,7 +272,7 @@ describe('WM-DATA task 3: a classic round\'s ghost gets no report', () => {
     target.health.hp[1]! -= 4;
     (room as unknown as { combat(a: unknown, t: unknown, d: Record<string, unknown>): void }).combat(room.player(3), room.player(1), { status: 'applied', request: 'fire', healthBefore, armourBefore });
     const sent: [number, ServerEvent][] = [];
-    (room as unknown as { send(id: number, ev: ServerEvent): void }).send = (id, ev) => { sent.push([id, ev]); };
+    (room as unknown as { send(id: number, ev: ServerEvent): void }).send = (id, ev) => { sent.push([id, withoutShots(ev)]); };
     (room as unknown as { reportRoundDamage(): void }).reportRoundDamage();
     expect(sent.map(([id]) => id).sort()).toEqual([1, 2, 3]);
     expect(sent.find(([id]) => id === 1)![1]).toEqual({ type: 'damageReport', round: 1, taken: [{ from: 3, hits: 1, health: dmgTrack().hit(1, 4) }], dealt: [] });

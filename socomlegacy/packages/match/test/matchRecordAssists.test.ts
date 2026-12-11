@@ -426,3 +426,112 @@ describe('SA-7a: assists only from a live match record', () => {
     expect(r.rec.assistsOf(1)).toBeNull();
   });
 });
+
+/**
+ * LATER 892 (product track): a victim's life is kept by the attacker's room id AND his record seat, so a joiner given a
+ * leaver's room id never inherits the leaver's hits -- each keeps his own share, and the joiner's kill drops only his own.
+ */
+describe('LATER 892: a reused room id never carries a leaver\'s hits to the joiner', () => {
+  it('A (id 1) hits V and leaves; B joins as id 1, hits V and kills him: A one assist, B none', () => {
+    const alias = new Map<number, string>();
+    const f = fake(new Set(), alias);
+    f.start(1);
+    f.rec.combatApplied(1, 2, 30);
+    alias.set(1, '105');                                                      // room id 1 now B's (account 105)
+    f.rec.combatApplied(1, 2, 70);
+    f.ev(1_100, kill(1, 2));
+    f.ev(1_500, roundOver(1, true)); f.ev(1_500, score(SEATS.map((s) => row(s.id, s.team)))); f.rec.onRoundOver(report(1, true));
+    const totals = f.close().totals;
+    expect(totals.find((t) => t.seat === '101')).toMatchObject({ assists: 1, damage: 30 });
+    expect(totals.find((t) => t.seat === '105')).toMatchObject({ assists: 0, damage: 70 });
+  });
+
+  it('892 review F1: a CPU hit as seat:6, then marked cpu:6, its fatal hit recorded, kills V: no assist beside its kill', () => {
+    const f = fake(new Set([6]));
+    f.start(1);
+    f.rec.combatApplied(6, 2, 40);                                            // `seat:6`: not yet known a CPU
+    const rows = score([...SEATS.map((s) => row(s.id, s.team)), { ...row(6, 'seal'), bot: true }]);
+    f.ev(1_050, rows);                                                        // now `cpu:6`
+    f.rec.combatApplied(6, 2, 60);                                            // the fatal hit, recorded (room.ts records it)
+    f.ev(1_100, kill(6, 2));
+    f.ev(1_500, roundOver(1, true)); f.ev(1_500, rows); f.rec.onRoundOver(report(1, true));
+    expect(f.close().totals.filter((t) => (t.assists ?? 0) > 0)).toEqual([]);
+  });
+
+  it('892 review F1: A hits V seated, leaves, his blast is recorded as seat:1 and kills V: no assist for A beside his kill', () => {
+    const gone = new Set<number>();
+    const f = fake(gone);
+    f.start(1);
+    f.rec.combatApplied(1, 2, 30);
+    gone.add(1);
+    f.rec.combatApplied(1, 2, 70);                                            // the leaver's blast, now `seat:1`
+    f.ev(1_100, kill(1, 2));
+    f.ev(1_500, roundOver(1, true)); f.ev(1_500, score(SEATS.map((s) => row(s.id, s.team)))); f.rec.onRoundOver(report(1, true));
+    expect(f.close().totals.filter((t) => (t.assists ?? 0) > 0)).toEqual([]);
+  });
+
+  it('A (id 1) hits V and leaves; B joins as id 1 and kills V with no hit of his own recorded: A still one assist', () => {
+    const alias = new Map<number, string>();
+    const f = fake(new Set(), alias);
+    f.start(1);
+    f.rec.combatApplied(1, 2, 30);
+    alias.set(1, '105');
+    f.ev(1_100, kill(1, 2));
+    f.ev(1_500, roundOver(1, true)); f.ev(1_500, score(SEATS.map((s) => row(s.id, s.team)))); f.rec.onRoundOver(report(1, true));
+    expect(f.close().totals.find((t) => t.seat === '101')).toMatchObject({ assists: 1, damage: 30 });
+  });
+
+  it('A (id 1) hits V and leaves; B joins as id 1 and hits V; C kills: A and B one assist each', () => {
+    const alias = new Map<number, string>();
+    const f = fake(new Set(), alias);
+    f.start(1);
+    f.rec.combatApplied(1, 2, 30);
+    alias.set(1, '105');
+    f.rec.combatApplied(1, 2, 20);
+    f.rec.combatApplied(3, 2, 50);
+    f.ev(1_100, kill(3, 2));
+    f.ev(1_500, roundOver(1, true)); f.ev(1_500, score(SEATS.map((s) => row(s.id, s.team)))); f.rec.onRoundOver(report(1, true));
+    const totals = f.close().totals;
+    expect(totals.find((t) => t.seat === '101')).toMatchObject({ assists: 1, damage: 30 });
+    expect(totals.find((t) => t.seat === '105')).toMatchObject({ assists: 1, damage: 20 });
+    expect(f.seatOf(totals, 3)).toMatchObject({ assists: 0, damage: 50 });
+  });
+});
+
+/**
+ * LATER 893 (product track): a kill or a hit after a round's part was built (under its round screens) is counted in the
+ * next round's part -- the ended round's part has already gone -- so the round parts sum to the close's totals.
+ */
+describe('LATER 893: assists and damage after the round\'s part are in the next round\'s part', () => {
+  it('round 1 ends, then A\'s hit and B\'s kill under the screens: round 2\'s part carries them; the parts sum to the close', () => {
+    const f = fake();
+    f.start(1);
+    const r1 = f.end(1, false);
+    f.rec.combatApplied(1, 2, 30);                                            // under ROUND COMPLETE
+    f.rec.combatApplied(3, 2, 70);
+    f.ev(1_600, kill(3, 2));
+    f.start(2);
+    expect(f.rec.recorder.assistsOf(1).round).toBe(0);                        // the score row's round reads its own round
+    const r2 = f.end(2, true);
+    expect(f.seatOf(r1.seats, 1)).toMatchObject({ assists: 0, damage: 0 });
+    expect(f.seatOf(r2.seats, 1)).toMatchObject({ assists: 1, damage: 30 });
+    expect(f.seatOf(r2.seats, 3)).toMatchObject({ assists: 0, damage: 70 });
+    const totals = f.close().totals;
+    for (const id of [1, 3]) {
+      const sum = (k: 'assists' | 'damage'): number => (f.seatOf(r1.seats, id)[k] ?? 0) + (f.seatOf(r2.seats, id)[k] ?? 0);
+      expect({ assists: sum('assists'), damage: sum('damage') }).toEqual({ assists: f.seatOf(totals, id).assists, damage: f.seatOf(totals, id).damage });
+    }
+  });
+
+  it('a match\'s last gap never reaches the next match\'s first round', () => {
+    const f = fake();
+    f.start(1);
+    f.end(1, true);
+    f.rec.combatApplied(1, 2, 30);
+    f.rec.combatApplied(3, 2, 70);
+    f.ev(1_600, kill(3, 2));
+    f.start(1);
+    const r = f.end(1, true);
+    expect(f.seatOf(r.seats, 1)).toMatchObject({ assists: 0, damage: 0 });
+  });
+});

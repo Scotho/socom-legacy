@@ -135,6 +135,9 @@ const OFF_THE_TOOLBAR: Readonly<Record<string, readonly [string, string]>> = {
   Duplicate: ['T7', "Edit > Duplicate (pressMenubar(doc, 'Edit', 'Duplicate'))"],
   Delete: ['T7', "Edit > Delete (pressMenubar(doc, 'Edit', 'Delete'))"],
   'Reset layout': ['D11', "Window > Reset layout (pressMenubar(doc, 'Window', 'Reset layout'))"],
+  // PR #6 (the Forge's owner, 2026-11-25: "remove these two buttons, put them in the dropdown menu View"): page.ts top.append.
+  Controls: ['T5-T10', "View > See Controls (pressMenubar(doc, 'View', 'See Controls'))"],
+  Docks: ['T5-T10', "View > Toggle Docks (pressMenubar(doc, 'View', 'Toggle Docks'))"],
 };
 
 /**
@@ -185,7 +188,7 @@ export const pressNew = (doc: Document): void => pressMenubar(doc, 'File', 'New�
 /** Map T3, C3: Open (File > Open...). */
 export const pressOpen = (doc: Document): void => pressMenubar(doc, 'File', 'Open…');
 /** Map T4, C1: Saves (File > Saves...). */
-export const pressSaves = (doc: Document): void => pressMenubar(doc, 'File', 'Saves…');
+export const pressSaves = (doc: Document): void => pressMenubar(doc, 'File', 'Open…');
 
 /* ---------------- the forge menu (map T1, M1-M3) ---------------- */
 
@@ -197,11 +200,12 @@ const OPEN_MENU = '.fx-padmenu:not([hidden]) .fx-menu';
 export const menuOpen = (doc: Document): boolean => drawn(doc.querySelector(OPEN_MENU));
 
 /**
- * Map T1, M3: the pointer's way to the forge menu in his UI -- Controls, then the card's "Forge menu (M)" -- which presses
+ * Map T1, M3: the pointer's way to the forge menu in his UI -- View > See Controls (PR #6 took Controls off the toolbar),
+ * then the card's "Forge menu (M)" -- which presses
  * the menu's own button: the same toggle as the old toolbar button (a second press shuts the menu) and its pointer hint.
  */
 export function pressForgeMenu(doc: Document): void {
-  toolbarButton(doc, 'Controls').click();
+  pressMenubar(doc, 'View', 'See Controls');
   const way = doc.querySelector<HTMLButtonElement>('.fx-help footer button[data-help-menu]');
   if (!drawn(way) || way.closest<HTMLElement>('[hidden]')) throw new EditorMapError('T1', "the Controls card's 'Forge menu (M)' button is not shown");
   way.click();

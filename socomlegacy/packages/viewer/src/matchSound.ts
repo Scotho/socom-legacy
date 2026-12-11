@@ -1,3 +1,4 @@
+import { startRenderWorker, type OffThreadRenderer } from './offThreadRender';
 import { SEAL_TUNING, type Side } from '@s2u/scene';
 import { rangeGain, SOUND_DEFAULT_RANGE, soundFor, type RenderedSound } from '@s2u/sound';
 import { Matrix4, Vector3 } from 'three';
@@ -17,6 +18,7 @@ import { RingingEars } from './ringingEars';
 import { RoundAudioHost } from './roundAudioHost';
 import type { SoundData } from './soundData';
 import type { WalkMode } from './walk';
+import type { Stance } from './mover';
 import { WalkSounds } from './walkSounds';
 
 /**
@@ -41,8 +43,17 @@ export interface MatchAudio {
 /** What the sound reads. */
 export interface MatchSoundParts {
   audio: GameAudio;
+  /**
+   * SOUND-WORKER (OFF_THREAD_RENDER_ADAPTATION on every class; the owner's "Yes, worker on everywhere"): the one-shots'
+   * worker renderer, set at the mount. Unset: the page's own, started with the map's first sound data (`startRenderer`;
+   * SOUND-WORKER review F4: a mount that throws before its map comes in starts none); null: none -- each play renders at
+   * its call, as before (SOUND-WORKER review F5: a mount with no audio of its own). Let go at the dispose.
+   */
+  renderer?: OffThreadRenderer | null;
+  /** The starter for the unset case (the tests' own); unset, `./offThreadRender` `startRenderWorker`. */
+  startRenderer?: () => OffThreadRenderer | null;
   /** AMB-1: `gridOfGround`, the camera's floor pick in every view (`WalkSignals.sceneGrid`); absent, `grid` alone. */
-  walk: Pick<WalkMode, 'mode' | 'drawnFeet' | 'posture' | 'grid'> & Partial<Pick<WalkMode, 'gridOfGround'>>;
+  walk: Pick<WalkMode, 'mode' | 'drawnFeet' | 'posture' | 'stance' | 'grid'> & Partial<Pick<WalkMode, 'gridOfGround'>>;
   fly: Pick<FlyCamera, 'groundWish'>;
   loadouts: Pick<PlayerLoadout, 'type'>;
   /** The page's side (`./matchCore` `matchSide`): the page's own body's voice. */
@@ -78,6 +89,18 @@ export interface MatchSoundParts {
   ambienceOff?(): boolean;
   /** B-86 (`./walkSounds`): the page's own view state (`Zoom.state()`, body+0x200); absent, 0. */
   viewState?(): number;
+}
+
+/**
+ * CROUCH-RUN-RAW-STANCE (LATER 1741; reading, pending review -- atlas-parity's read `w-crouchrun-stance/reading.md` sha256
+ * 97df8665...): the footfall's stance, as the original reads it -- GetStance MODE 0, the raw stance word `+0x174`
+ * (`FUN_005a9520` D4:L501440; r0001 D:L460403), crouched through a crouched full-stick run where the body drawn
+ * (`posture`) stands. `WalkMode.stance` is that word. INAUDIBLE today (the review's F2): the footfall tests only for
+ * prone, words 0 and 1 alike choosing by the throttle over 0.5 (D4:L501445-501455; the port's `footstepSound` the same),
+ * so a crouch-runner's step sounds as a standing one either way; the source is the original's.
+ */
+export function footstepStance(walk: { posture(): Stance; stance(): Stance }): Stance {
+  return walk.stance();
 }
 
 /**
@@ -274,6 +297,12 @@ export interface MatchSound {
    * round screens (OBF-31, `ROUND_SCREENS_STOP_ALL_READING`). The world's step itself runs on there (LATER 580).
    */
   sceneSound(name: string, at: [number, number, number] | null, volume: number): void;
+  /**
+   * LATER 2025 (2): a scene program's HELD voice (`./worldState`'s `soundSlot` hook; `FUN_0026e7c0` / `FUN_002659c0`):
+   * started, re-placed or stopped by its slot key on the audio's `sceneSlot`. Under the round screens no start or re-place
+   * (OBF-31, as `sceneSound`); a stop always passes.
+   */
+  sceneSlot(key: string, verb: 'start' | 'place' | 'stop', name: string, at: [number, number, number] | null, volume: number): void;
   /** The sound part's `NetPage` hooks. */
   netDeps(): MatchSoundDeps;
   /**
@@ -328,12 +357,23 @@ export function mountSound(p: MatchSoundParts): MatchSound {
    * match's end -- empties the AI vocal queue too (`vocal`, below), so a backward seek leaves no queued YES to burst.
    */
   const resetRound = roundAudio.reset.bind(roundAudio);
-  roundAudio.reset = () => { resetRound(); vocal.reset(); };
+  roundAudio.reset = (levelEnd?: boolean) => { resetRound(levelEnd); vocal.reset(); };
   audio.setFallTable(SEAL_TUNING.gravity, SEAL_TUNING.fallingDamage);
+  // SOUND-WORKER: D1 (seat-perf's profile, 2026-11-28) put the one-shots' render at ~1.6 ms of every frame of a
+  // twelve-firing fight on the page's thread; the worker mixes the same sound, sample for sample (offThreadRender.test.ts).
+  let renderer: OffThreadRenderer | null = p.renderer ?? null;
+  let starts = p.renderer === undefined;               // the page's own worker, at the first data
+  if (renderer) audio.setOffThreadRenderer(renderer);
+  const startWorker = (): void => {
+    if (!starts) return;
+    starts = false;
+    renderer = (p.startRenderer ?? startRenderWorker)();
+    if (renderer) audio.setOffThreadRenderer(renderer);
+  };
   const walkSounds = new WalkSounds(audio, {
     walking: () => walk.mode() === 'walk',
     feet: () => walk.drawnFeet(),
-    stance: () => walk.posture(),
+    stance: () => footstepStance(walk),                          // LATER 1741: the raw stance word (the original's source; inaudible, the footfall tests only prone)
     wish: () => fly.groundWish(),
     grid: () => walk.grid(),
     sceneGrid: () => walk.grid() ?? walk.gridOfGround?.() ?? null,   // AMB-1: the dead and spectator cameras pick the beds too
@@ -396,6 +436,12 @@ export function mountSound(p: MatchSoundParts): MatchSound {
     playEvent: (e) => { if (!p.screenUp?.()) walkSounds.playEvent(e); },   // OBF-7: ROUND_SCREENS_SILENCE_WALK_READING
     ladderSlide: (at) => { audio.setLadderSlide(p.screenUp?.() ? null : at); },   // OBF-7: the loop let go under the screens
     ladderLand: (speed, at) => { if (!p.screenUp?.()) audio.onLand(speed, walkSounds.materialAt(at), at); },
+    sceneSlot: (key, verb, name, at, volume) => {
+      // OBF-31 + R620: under a screen the slot is kept but sounds nothing (`setSceneSlotsQuiet`); it begins when the
+      // screen is down if the game still holds it (the world's restart comes while the last screen counts as up).
+      audio.setSceneSlotsQuiet(screens());
+      audio.sceneSlot(key, verb, name, at, volume);
+    },
     sceneSound: (name, at, volume) => {
       if (screens()) return;                                    // OBF-31
       // FORGE_SCRIPT_SOUND_ADAPTATION (`SoundData.lentStreams`): a Forge switch's stream, where no bank holds the name.
@@ -449,6 +495,7 @@ export function mountSound(p: MatchSoundParts): MatchSound {
       // a ring's duck holding or fading is put back to the saved masters at once -- ended, nothing resumed next round.
       if (up && !screensWere) ears.stop();
       screensWere = up;
+      audio.setSceneSlotsQuiet(up);                   // R620: the held slots wait out the screens (`GameAudio.updateSceneSlot`)
       // The game's listener is the camera (0x48dd40): the game's, three's `lookAt` with y up as the drawn one is placed.
       if (game) ear.lookAt(earEye.fromArray(game.eye), earAt.fromArray(game.target), EAR_UP).setPosition(earEye);
       audio.setListener(game ? ear.elements : camera.matrixWorld.elements);
@@ -464,9 +511,9 @@ export function mountSound(p: MatchSoundParts): MatchSound {
       if (up) audio.setAmbience(false);
       else walkSounds.frame(game ? [game.eye[0], game.eye[1], game.eye[2]] : [camera.position.x, camera.position.y, camera.position.z]);   // the reverb, the beds
     },
-    setData: (next) => { data = next; audio.setData(next); if (next) roundAudio.dataChanged(); },
+    setData: (next) => { if (next) startWorker(); data = next; audio.setData(next); if (next) roundAudio.dataChanged(); },
     setLoops: (loops) => { audio.setLoops(loops); },
-    dispose: () => { ears.stop(); roundAudio.reset(); audio.setData(null); },   // the queue with it (review F4)
+    dispose: () => { ears.stop(); roundAudio.reset(true); audio.setData(null); starts = false; if (renderer) { audio.setOffThreadRenderer(null); renderer.dispose(); renderer = null; } },   // the queue with it (review F4); SOUND-WORKER: the worker let go
   };
 }
 

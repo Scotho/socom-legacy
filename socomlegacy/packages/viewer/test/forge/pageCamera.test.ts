@@ -262,8 +262,11 @@ describe('the mounted Forge page plays an agent camera shot (R5-B)', () => {
     const withoutCamera = (layout: unknown): Record<string, unknown> => { const copy = { ...(layout as Record<string, unknown>) }; delete copy['camera']; return copy; };
     expect(withoutCamera(api.read().layout)).toEqual(withoutCamera(before.layout));
     // A human edit while it runs is not masked: the layout revision moves, the shot goes on.
-    const field = document.querySelector<HTMLInputElement>('[aria-label="Layout name"]')!;
-    field.value = 'Human during the shot'; field.dispatchEvent(new Event('change'));
+    // (PR #6 made the layout's name a label: the person's edit is the game type's -- synchronous and, as the name's was,
+    // no view setting: a Map Settings edit writes the view at once, on next before the import too, filed apart.)
+    const field = document.querySelector<HTMLSelectElement>('[aria-label="Game type"]')!;
+    field.value = ['1', '2', '3', '4'].find((v) => v !== field.value && [...field.options].some((o) => o.value === v))!;
+    field.dispatchEvent(new Event('change'));
     expect(api.status().revision).toBeGreaterThan(layoutRevision);
     expect(api.shotRunning?.()).toBe(true);
     for (let i = 0; i < 30 && api.shotRunning?.(); i++) frame();

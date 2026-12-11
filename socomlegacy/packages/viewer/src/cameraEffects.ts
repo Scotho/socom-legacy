@@ -20,13 +20,13 @@ import type { OpTick } from './effectRunner';
 type Quat = [number, number, number, number];
 
 /** `FUN_00307360` (D:L206240ff), called `(y, x, z)` (D:L110368): half angles, sin `FUN_001b3720`, cos `FUN_001b3548`. */
-function eulerQuat(x: number, y: number, z: number): Quat {
+export function eulerQuat(x: number, y: number, z: number): Quat {
   const s1 = Math.sin(y / 2), c1 = Math.cos(y / 2), s2 = Math.sin(x / 2), c2 = Math.cos(x / 2), s3 = Math.sin(z / 2), c3 = Math.cos(z / 2);
   return [s1 * c2 * s3 + c1 * s2 * c3, s1 * c2 * c3 - c1 * s2 * s3, c1 * c2 * s3 - s1 * s2 * c3, s1 * s2 * s3 + c1 * c2 * c3];
 }
 
 /** `FUN_003070c0` (D:L206148-206162): a x b (`FUN_001bfc78`) + b.w a + a.w b; w = a.w b.w - a . b. */
-function quatMul(a: Quat, b: Quat): Quat {
+export function quatMul(a: Quat, b: Quat): Quat {
   return [
     a[1] * b[2] - a[2] * b[1] + b[3] * a[0] + a[3] * b[0],
     a[2] * b[0] - a[0] * b[2] + b[3] * a[1] + a[3] * b[1],
@@ -36,7 +36,7 @@ function quatMul(a: Quat, b: Quat): Quat {
 }
 
 /** `FUN_00307270` (D:L206210ff): to unit length. */
-function normalize(q: Quat): Quat {
+export function normalize(q: Quat): Quat {
   const l = Math.hypot(q[0], q[1], q[2], q[3]);
   return [q[0] / l, q[1] / l, q[2] / l, q[3] / l];
 }

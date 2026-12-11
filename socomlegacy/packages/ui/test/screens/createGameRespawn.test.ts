@@ -31,7 +31,8 @@ describe.skipIf(!HAVE)('CREATE GAME respawn playlist toggle over the original sc
     const r = createGameRig();
     await r.enter();
     expect(enabled(r, 'Respawn')).toBe(true);
-    expect([r.valve('mp_allow_respawn'), r.valve('mp_max_round_time'), r.valve('mp_max_rounds')]).toEqual([0, 360, 11]);
+    // OT.R230: the first arrival's ROUND TIME is the owner's 4 minutes, 240 s (was the original's 6, 360 s).
+    expect([r.valve('mp_allow_respawn'), r.valve('mp_max_round_time'), r.valve('mp_max_rounds')]).toEqual([0, 240, 11]);
     r.go('RoundTime_btn'); r.press('CROSS', 4);
     r.go('NumberRounds_btn'); r.press('CROSS', 4);
     r.uiVars.set('PLAYLISTVAR', mixed);
@@ -43,7 +44,7 @@ describe.skipIf(!HAVE)('CREATE GAME respawn playlist toggle over the original sc
     expect(list(r, 'PLAYLISTVAR_SAVE')).toEqual(mixed);
     expect([enabled(r, 'RoundTime_btn'), enabled(r, 'NumberRounds_btn'), enabled(r, 'Respawn')]).toEqual([false, false, true]);
     r.press('CROSS', 30);
-    expect([r.valve('mp_allow_respawn'), r.valve('mp_max_round_time'), r.valve('mp_max_rounds')]).toEqual([0, 420, 3]);
+    expect([r.valve('mp_allow_respawn'), r.valve('mp_max_round_time'), r.valve('mp_max_rounds')]).toEqual([0, 300, 3]);   // OT.R230: 4 -> 5 minutes (was 6 -> 7, 420)
     expect(list(r)).toEqual(mixed);
     expect([enabled(r, 'RoundTime_btn'), enabled(r, 'NumberRounds_btn'), enabled(r, 'Respawn')]).toEqual([true, true, true]);
   });
@@ -60,7 +61,7 @@ describe.skipIf(!HAVE)('CREATE GAME respawn playlist toggle over the original sc
     const r = createGameRig();
     await r.enter();
     r.go('RoundTime_btn');
-    r.press('CROSS', 4);                              // SetRT_valve: 6 -> 7 minutes
+    r.press('CROSS', 4);                              // SetRT_valve: 4 -> 5 minutes (OT.R230's first arrival; was 6 -> 7)
     r.go('NumberRounds_btn');
     r.press('CROSS', 4);                              // SetNR_valve: 11 -> 3 rounds
     r.uiVars.set(r.uiVars.add('PLAYLISTVAR', null, 2), mixed);
@@ -74,8 +75,8 @@ describe.skipIf(!HAVE)('CREATE GAME respawn playlist toggle over the original sc
 
     toggle(r);
     expect(list(r)).toEqual(mixed);
-    expect([r.valve('mp_allow_respawn'), r.valve('mp_max_round_time'), r.valve('mp_max_rounds')]).toEqual([0, 420, 3]);
-    expect([r.text('RoundTimeVal'), r.text('RoundCountVal')]).toEqual(['7 minutes', '3']);
+    expect([r.valve('mp_allow_respawn'), r.valve('mp_max_round_time'), r.valve('mp_max_rounds')]).toEqual([0, 300, 3]);
+    expect([r.text('RoundTimeVal'), r.text('RoundCountVal')]).toEqual(['5 minutes', '3']);
     expect([enabled(r, 'RoundTime_btn'), enabled(r, 'NumberRounds_btn'), enabled(r, 'Respawn')]).toEqual([true, true, true]);   // OT.R71: RESPAWN offered (was false)
   });
 
@@ -92,7 +93,7 @@ describe.skipIf(!HAVE)('CREATE GAME respawn playlist toggle over the original sc
     ] };
     r.uiVars.set('PLAYLISTVAR', later);
     r.go('RoundTime_btn');
-    r.press('CROSS', 4);                              // a new draft: 7 minutes, 3 rounds
+    r.press('CROSS', 4);                              // a new draft: 5 minutes (OT.R230: from 4; was 7 from 6), 3 rounds
     r.go('NumberRounds_btn');
     r.press('CROSS', 4);
     toggle(r);
@@ -100,7 +101,7 @@ describe.skipIf(!HAVE)('CREATE GAME respawn playlist toggle over the original sc
     expect(list(r, 'PLAYLISTVAR_SAVE')).toEqual(later);
     toggle(r);
     expect(list(r)).toEqual(later);
-    expect([r.valve('mp_max_round_time'), r.valve('mp_max_rounds')]).toEqual([420, 3]);
+    expect([r.valve('mp_max_round_time'), r.valve('mp_max_rounds')]).toEqual([300, 3]);
     expect([enabled(r, 'RoundTime_btn'), enabled(r, 'NumberRounds_btn')]).toEqual([true, true]);
   });
 
@@ -116,7 +117,7 @@ describe.skipIf(!HAVE)('CREATE GAME respawn playlist toggle over the original sc
     expect(list(r, 'PLAYLISTVAR_SAVE')).toEqual({ type: 'array', value: [] });
     toggle(r);
     expect(list(r)).toEqual({ type: 'array', value: [] });
-    expect([r.valve('mp_allow_respawn'), r.valve('mp_max_round_time'), r.valve('mp_max_rounds')]).toEqual([0, 360, 11]);
+    expect([r.valve('mp_allow_respawn'), r.valve('mp_max_round_time'), r.valve('mp_max_rounds')]).toEqual([0, 240, 11]);   // OT.R230 (was 360)
   });
 
   it('a list containing only DEMOLITION rows becomes empty on ON and restores every row on OFF', async () => {
@@ -131,7 +132,7 @@ describe.skipIf(!HAVE)('CREATE GAME respawn playlist toggle over the original sc
     expect(list(r)).toEqual(selected);
   });
 
-  it('prunes by the mission table TYPE without widening the eleven-map offer', async () => {
+  it('prunes by the mission table TYPE without widening the sixteen-map offer', async () => {
     const r = createGameRig();
     await r.enter();
     // Only missionlist.rdr is read: seeded rows exercise the handler without offering any additional map.
@@ -142,9 +143,11 @@ describe.skipIf(!HAVE)('CREATE GAME respawn playlist toggle over the original sc
     expect(playListNumbers(list(r))).toEqual([51, 64, 81, 2, 5, 8]);
     r.go('SelectGames');
     r.press('CROSS', 10);
-    // The offer's SUPPRESSION rows with RESPAWN on: VIGILANCE, SHADOW FALLS, FROSTFIRE, ABANDONED (B5, 2026-11-21),
+    // The offer's SUPPRESSION rows with RESPAWN on: VIGILANCE, SHADOW FALLS, CHAIN REACTION (R993, 2026-12-06), FROSTFIRE, ABANDONED (B5, 2026-11-21),
     // ABANDONED (DAY) after ABANDONED under ABANDONED's filter (DAY-4; DAY-R1 accepted MP5 day), RAT'S NEST (RN-1, 2026-11-24),
-    // RAT'S NEST (DAY) after RAT'S NEST under its filter (OT.R158, 2026-11-25: the owner accepted Rat's Nest (Day)).
-    expect(r.list('AVAILABLE_MISSIONS').items.map((row) => Number(row.captions[0]))).toEqual([51, 64, 2, 5, 5, 8, 8]);
+    // RAT'S NEST (DAY) after RAT'S NEST under its filter (OT.R158, 2026-11-25: the owner accepted Rat's Nest (Day)). THE MIXER
+    // and FOXHUNT (R41, 2026-11-29) are ESCORT, REQUIEM (OT.R193, 2026-12-04) DEMOLITION and DEATH TRAP (DT, 2026-12-09)
+    // EXTRACTION, so left out with RESPAWN on (FUN_00274940 D:L121528-121530).
+    expect(r.list('AVAILABLE_MISSIONS').items.map((row) => Number(row.captions[0]))).toEqual([51, 64, 81, 2, 5, 5, 8, 8]);
   });
 });

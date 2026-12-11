@@ -264,10 +264,12 @@ describe('LR-45 N6: at 844x390 Settings\' legend holds its prompts whole beside 
       // LR-45's review fold (box run 8, `lr45-settings-3e480d606-legend-844x390.png`): the Display list overflows its pane at
       // this height, so the frame draws the paged legend (`render/frame.ts`: `legendHtml(s, a, pageList(...) && pageRows(...))`)
       // -- a fifth prompt, L2 R2 Page, which lost its word under the cluster's edge while this test modelled four.
-      const said = prompts(S, A, true);
+      // LUI-1: the prompts the bar draws at this viewport (`prompts` with its `view`): on the short bar the Triangle the
+      // legend adds for the account gives way first (`PROMPT_RANK`), so this list is what is truly shown here.
+      const said = prompts(S, A, true, { w, h });
       expect(said.map((p) => p.label), 'the frame\'s prompts (Display, its first row, the list paged)').toEqual(['Change', 'Back', 'Reset to default', 'Category', 'Page']);
       const host = document.createElement('div');
-      host.innerHTML = legendHtml(S, A, true);
+      host.innerHTML = legendHtml(S, A, true, { w, h });
       const text = (sel: string): string => host.querySelector(sel)?.textContent?.trim() ?? '';
 
       const bar = w - len(need(['.cx-app'], 'padding-left', env)) - len(need(['.cx-app'], 'padding-right', env));
@@ -305,8 +307,8 @@ describe('LR-45 N6: at 844x390 Settings\' legend holds its prompts whole beside 
       const row = marks + prompts_ + start + 2 * len(need(['.cx-legend'], 'column-gap', env));
       expect(row, `the bar at ${w}x${h}: marks ${marks.toFixed(0)}px, prompts ${prompts_.toFixed(0)}px, START ${start.toFixed(0)}px, room ${bar.toFixed(0)}px`)
         .toBeLessThanOrEqual(bar);
-      // LR-19's give-way rule stands: past the room the last prompt's word gives way first.
-      expect(decl(['.cx-legend .cx-prompts > li:last-child'], 'flex-shrink', env)).toBe('1');
+      // HINT-BAR-FIT: no prompt gives way (was LR-19's: the last prompt's word first); past the room a hint is hidden whole by rank.
+      expect(decl(['.cx-legend .cx-prompts > li:last-child'], 'flex-shrink', env)).toBe('0');
       for (const sel of ['.cx-legend .cx-cluster--start > .cx-marks', '.cx-legend .cx-cluster--start > .cx-start']) expect(decl([sel, sel.replace(' .cx-cluster--start >', '')], 'flex-shrink', env), sel).toBe('0');
     });
   }

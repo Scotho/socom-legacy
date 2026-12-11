@@ -1,4 +1,4 @@
-import { VIEWER_KEY_ROWS, VIEWER_KEY_SECTIONS, VIEWER_KEYS_NOTE } from './viewerKeys';
+import { VIEWER_KEY_ROWS, VIEWER_KEY_SECTIONS, VIEWER_KEYS_NOTE, VIEWER_PAD_ROWS } from './viewerKeys';
 
 /**
  * The replay viewer's keys list (RVK-B, LATER 966, V21.R7; the owner, 2026-11-12: "The replay mode should be fully
@@ -81,6 +81,23 @@ export function mountKeysList(doc: Document, id: string): KeysList {
     }
     table.append(body);
   }
+  // LUI-17 (RB.R9): what the controller alone does on the launcher's Watch (`VIEWER_PAD_ROWS`), its own section after the
+  // keys -- its rows their own hook (`data-pad-row`) and cell (`cx-replay__keys-button`), no key of their own
+  const padBody = el('tbody', '');
+  padBody.dataset['section'] = 'pad';
+  const padGroup = el('tr', 'cx-replay__keys-group');
+  const pg = el('th', '', 'Controller');
+  pg.scope = 'rowgroup';
+  pg.colSpan = 3;
+  padGroup.append(pg);
+  padBody.append(padGroup);
+  for (const r of VIEWER_PAD_ROWS) {
+    const tr = el('tr', '');
+    tr.dataset['padRow'] = r.pad;
+    tr.append(el('td', 'cx-replay__keys-does', r.does), el('td', 'cx-replay__keys-caps', '—'), el('td', 'cx-replay__keys-button', r.pad));
+    padBody.append(tr);
+  }
+  table.append(padBody);
   const close = el('button', 'cx-replay__keys-close', 'Close');
   close.type = 'button';
   close.dataset['keysClose'] = '';

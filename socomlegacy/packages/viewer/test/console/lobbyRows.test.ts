@@ -46,23 +46,25 @@ const rows = (box: HTMLElement): [string, string, string][] => [...box.querySele
   r.querySelector('.cx-r__hint')?.textContent ?? r.querySelector('.cx-r__value')?.textContent ?? '']);
 
 describe('the lobby screens in the artifact\'s rows (LR-3)', () => {
-  it('a Briefing room: its games as link rows under "Games", its players as info rows under "Players"; the old items gone', () => {
+  // LUI-9: the Briefing room moved to the Browse template (`render/browse.ts`): its games under the Games tab, its players
+  // under the Players tab, each row its item's index for the click (`test/console/briefingRoom.test.ts` holds the rest).
+  it('a Briefing room (LUI-9): its games as Browse rows under the Games tab, its players under the Players tab; the old items gone', () => {
     const { A, S } = setup();
     S.screen = 'room'; S.lb.row = 1;
     const box = draw(lobbyRoomHtml(S, A));
-    expect(box.querySelector('.cx-item')).toBeNull();
-    expect(rows(box)).toEqual([
-      ['header', 'Games', ''], ['link', 'Bravo', 'Frostfire · Suppression · 2/16'], ['link', 'Charlie', 'Crossroads · Breach · 1/8 · Password'],
-      ['header', 'Players', ''], ['info', 'HUSH', ''], ['info', 'Kilo', ''],
-    ]);
-    const games = [...box.querySelectorAll<HTMLElement>('.cx-r--link[data-act="lbrow"]')];
-    expect(games.map((g) => [g.dataset['i'], g.dataset['id']])).toEqual([['0', 'g1'], ['1', 'g2']]);
+    expect(box.querySelector('.cx-item, .cx-rlist')).toBeNull();
+    const said = (b: HTMLElement): [string, string][] => [...b.querySelectorAll<HTMLElement>('.cx-browse__row')].map((r) => [
+      r.querySelector('.cx-tv-name')!.textContent!, r.querySelector('.cx-tv-sub')?.textContent ?? '']);
+    expect(said(box)).toEqual([['Bravo', 'Frostfire · Suppression · 2/16'], ['Charlie', 'Crossroads · Breach · 1/8 · Password']]);
+    const games = [...box.querySelectorAll<HTMLElement>('.cx-browse__row[data-act="lbrow"]')];
+    expect(games.map((g) => [g.dataset['i'], g.dataset['fk']])).toEqual([['0', 'lobby-room-g1'], ['1', 'lobby-room-g2']]);
     expect(games[1]!.classList.contains('is-focused')).toBe(true);
     expect(box.querySelectorAll('.is-focused')).toHaveLength(1);
-    // the pad's focus on a player (item 3) is drawn on its row
+    // the pad's focus on a player (item 3) shows the Players tab, drawn on its row
     S.lb.row = 3;
-    const on = draw(lobbyRoomHtml(S, A)).querySelector('.cx-r.is-focused')!;
-    expect(on.querySelector('.cx-r__label')!.textContent).toBe('Kilo');
+    const players = draw(lobbyRoomHtml(S, A));
+    expect(said(players)).toEqual([['HUSH', ''], ['Kilo', '']]);
+    expect(players.querySelector('.cx-browse__row.is-focused .cx-tv-name')!.textContent).toBe('Kilo');
   });
 
   it('LR-10: players, facts and notes with an act are focusable (tabindex 0, data-act, data-i); the private players note keeps its lock icon', () => {
@@ -132,7 +134,9 @@ describe('the lobby screens in the artifact\'s rows (LR-3)', () => {
     const { A, S } = setup();
     S.screen = 'room';
     const room = draw(lobbyRoomHtml(S, A));
-    expect([...room.querySelectorAll<HTMLElement>('[data-act="lbrow"]')].map((r) => r.dataset['i'])).toEqual(['0', '1', '2', '3']);
+    expect([...room.querySelectorAll<HTMLElement>('.cx-browse__row[data-act="lbrow"]')].map((r) => r.dataset['i'])).toEqual(['0', '1']);
+    S.lb.row = 2;                                                                // LUI-9: the Players tab, its own indexes
+    expect([...draw(lobbyRoomHtml(S, A)).querySelectorAll<HTMLElement>('.cx-browse__row[data-act="lbrow"]')].map((r) => r.dataset['i'])).toEqual(['2', '3']);
     S.screen = 'game';
     const game = draw(lobbyGameHtml(S, A));
     expect([...game.querySelectorAll<HTMLElement>('[data-act="lbgame"]')].map((r) => r.dataset['i'])).toEqual(['0', '1', '2', '3', '4']);

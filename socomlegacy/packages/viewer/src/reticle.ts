@@ -100,6 +100,27 @@ export const PIP_FADE = 32;
 export const PIP_FULL = 128;
 /** The scoped clamp on the pip's offset, PS2 pixels (`FUN_00215250`: 40012.8 = 200.032²). */
 export const PIP_SCOPED_REACH = 200.032;
+/**
+ * SCOPE-PIP, the fresh review's F1 (reading, pending review): the pip's place in the draw. `m_miss_x` (`hud+0x1f0`) is
+ * the LAST of the reticle's FIRST list (`hud+0x1c`), after the ring `+0x70`, `+0xf0`, `+0x170` (D:L70968-70973) and the
+ * grenade meter's parts -- the fill `+0x270`, `+0x460`, the frame `+0x650`, `+0x840` (`FUN_002178c0` D:L70964-70988,
+ * r0001; r0004 D4:L77014-77035, the same order; s2d
+ * src/Apps/FTS/hud_bitmapreticule.cpp:1189-1196), so the second list's (`+0x34`) scope quads and tube (D:L70992-70998;
+ * set 3's big sight is the same quads, `FUN_00213e20` D:L69595-69640) and the third's (`+0x4c`) arms and threat marks
+ * (D:L71001-71013) are drawn over it -- the three lists appended to the root in order (D:L70789-70797) and the root and
+ * each list walked front to back (`C2D::Draw`, `FUN_00364e70` D:L262104-262117; r0004 `FUN_00382750`
+ * D4:L283859-283872; s2d src/gamez/ztwod/ztwod.cpp:77-85), every `FUN_001feae0` an append (D:L59340-59368; D4:L64657-64686).
+ * (#982's review G3 -- was: "drawn in order (`FUN_002151f0` D:L69697-69702)": that is `BitmapReticule::On`, each list's
+ * show slot, not the draw.) After the ring's 0 and the meter's
+ * fill (0.1) and frame (0.2), before the tube's 0.5: a scoped pip lies under the tube and the glass, an unscoped one
+ * under the arms, and under set 4, where the pip only fades out (4 game frames at most, `FUN_00216770` D:L70435-70445),
+ * over the meter (#982's review B2; was: the meter's frame at 1, over the fading pip). Was: 3, over them all -- it never
+ * showed in a scope before SCOPE-PIP.
+ */
+export const PIP_RENDER_ORDER = 0.25;
+/** #982 review B2: the grenade meter's fill and frame, in the first list after the ring and before the pip (above). */
+export const METER_FILL_RENDER_ORDER = 0.1;
+export const METER_FRAME_RENDER_ORDER = 0.2;
 
 export interface PipState { alpha: number; offset: [number, number] | null }
 
@@ -1595,6 +1616,20 @@ export function nightLayout(frame: { width: number; height: number }): {
  */
 export const NVG_GRAIN = { uv: [0.01, 0.995] as const, quadAlpha: 64, alpha1: 0x49 } as const;
 
+/** R376: night vision's grain, switched (`NVG_GRAIN_OWNER`): `'off'` the owner's departure, `'r0004'` R4P-246's reading. */
+export type NvgGrainMode = 'off' | 'r0004';
+
+/**
+ * NVG_GRAIN_OWNER (R376; the owner, in the controller's seat, 2026-12-01T22:28:55Z, verbatim: "in the last patch or two we
+ * added a grainy filter to night vision that made it substantially worse, let's disable that feature and return it
+ * visually to the way it worked before roughly"): an INTENTIONAL DEPARTURE from r0004 (research 84 s14.1). `'off'`, the
+ * shipped value, builds and draws none of the four grain quads and never refills their texels -- night vision draws as
+ * before R4P-246; the goggles, the lens colours, R4P-245's lens fold and LATER 1544's light tint are not the grain and do
+ * not read this. `'r0004'` is R4P-246's reading (`NVG_GRAIN`, `NVG_GRAIN_ALPHA_RAMP`, the refill), kept and tested
+ * (`nightGrain.test.ts`): LATER 1825 (scoring the grain against Q-246) stays open, and may bring a corrected grain back.
+ */
+export const NVG_GRAIN_OWNER: NvgGrainMode = 'off';
+
 /**
  * `noise50.tif`'s CT32 palette's alphas (raw, 0..128) in lookup order -- the texel index's alpha, through the GS's CSM1
  * order (`csm1ClutIndex`) -- off every map's `HUD2_PAL.ZED` at the record's TEX0.CBP (the same 256 on all 22; the RGB is
@@ -1705,6 +1740,9 @@ export function pageSpawned(o: { room: boolean; spawned: boolean; armoryOpen: bo
 }
 
 export class Reticle {
+  /** R376: the grain's mode (`NVG_GRAIN_OWNER` unless a test asks for the other). */
+  private readonly nvgGrain: NvgGrainMode;
+  constructor(opts: { nvgGrain?: NvgGrainMode } = {}) { this.nvgGrain = opts.nvgGrain ?? NVG_GRAIN_OWNER; }
   private readonly sampling = new UiTextureExperiment();
   /** Test-room-only browser experiment (research 260); aim, spread and timing stay in the original path. */
   setExperimentalSampling(settings: UiSamplingSettings): void { this.sampling.set(settings); }
@@ -1756,6 +1794,8 @@ export class Reticle {
   private grainClock = 0;
   private binocMeshes: Mesh[] = [];
   private colour: ReticleColour = 'rest';
+  /** CROSSHAIR-COLOUR (`setRestTint`, a browser adaptation): this browser's resting tint, or null for the game's own. */
+  private restTint: [number, number, number] | null = null;
   private on = false;
   private frame = { width: 0, height: 0 };
   private readonly size = new Vector2();
@@ -1819,7 +1859,7 @@ export class Reticle {
       return material;
     };
     const fixed = make(bitmaps.fixed, null, RETICLE_TEXTURES.fixed);
-    const floating = make(bitmaps.floating, reticleTint(this.colour), RETICLE_TEXTURES.floating);
+    const floating = make(bitmaps.floating, this.armTint(), RETICLE_TEXTURES.floating);
     armWrap(floating.map as DataTexture);   // the rifle's arms, set 1 (ARM_WRAP_S_READING)
     this.armMaterial = floating;
     this.fixedMaterial = fixed;
@@ -1829,7 +1869,7 @@ export class Reticle {
       pip.opacity = 0;
       this.pipMaterial = pip;
       this.pipSize = [bitmaps.accuracy.width, bitmaps.accuracy.height];
-      this.pipMesh = this.addMesh(pip, 3);
+      this.pipMesh = this.addMesh(pip, PIP_RENDER_ORDER);
     }
     this.set = 1;
     this.armsSet = 1;
@@ -1839,7 +1879,7 @@ export class Reticle {
     // NU-3a C2: set 3's sight, `ret_rocket_01` four times, coloured with the arms (D:L70278-70283), at PS2 alpha 128.
     const rocket = bitmaps.sets?.[RETICLE_SETS[3]!.fixed];
     if (rocket) {
-      const sight = make(rocket, reticleTint(this.colour), RETICLE_SETS[3]!.fixed);
+      const sight = make(rocket, this.armTint(), RETICLE_SETS[3]!.fixed);
       sight.map!.offset.set(LAUNCHER_SIGHT_UV.u0, LAUNCHER_SIGHT_UV.v0);
       sight.map!.repeat.set(LAUNCHER_SIGHT_UV.u1 - LAUNCHER_SIGHT_UV.u0, LAUNCHER_SIGHT_UV.v1 - LAUNCHER_SIGHT_UV.v0);
       this.sightMaterial = sight;
@@ -1855,7 +1895,10 @@ export class Reticle {
         material.opacity = tint.opacity;
         this.meterMaps[part] = material.map!;
         for (const half of ['top', 'bottom'] as const) {
-          const mesh = this.addMesh(material, part === 'fill' ? 0 : 1);
+          // #982 review B2 (reading, pending review): the first list's parts after the ring (0) and before the pip
+          // (`PIP_RENDER_ORDER`): the fill `+0x270`, `+0x460`, then the frame `+0x650`, `+0x840` (`FUN_002178c0`
+          // D:L70964-70988, r0001). Was: 0 and 1, the frame over a fading pip.
+          const mesh = this.addMesh(material, part === 'fill' ? METER_FILL_RENDER_ORDER : METER_FRAME_RENDER_ORDER);
           mesh.userData.meter = part;
           mesh.userData.half = half;
           this.meterMeshes.push({ part, half, mesh });
@@ -1879,11 +1922,15 @@ export class Reticle {
       if (!sampler(name)) { material.map!.minFilter = material.map!.magFilter = LinearFilter; material.map!.userData.gsLinear = true; }
       for (let i = 0; i < 4; i++) {
         // LATER 164: the tube's quads (`hud+0x11f0..`) are in the HUD's second list, drawn after the first's ring
-        // (`hud+0x70`) and before the third's arms (`hud+0x2930..`): `FUN_002151f0` D:L69697-69702 over the lists
-        // `+0x1c`, `+0x34`, `+0x4c` (filled at `FUN_002178c0` D:L70965-71005) -- so 0.5, between the ring's 0 and the arms'
-        // 1; `ret_scope_02` stays at 2 [reading: it is in the same list, filled per quadrant `hud+0xa30[i]` then
-        // `hud+0x11f0[i]` (D:L70992-70998), but `FUN_001feae0`'s insert direction is unread, so the original's order of the
-        // two under the scope is not known; the port draws the tube first, as it did before at one order, by insertion].
+        // (`hud+0x70`) and before the third's arms (`hud+0x2930..`): the lists `+0x1c`, `+0x34`, `+0x4c` appended to the
+        // root in order (D:L70789-70797; filled at `FUN_002178c0` D:L70965-71005) and walked front to back (`FUN_00364e70`
+        // D:L262104-262117) -- so 0.5, between the ring's 0 and the arms' 1; `ret_scope_02` stays at 2.
+        // #982's reviews (G5; cx-982-d1), a FINDING, not changed here: the port's scope order is the reverse of the
+        // original's. Set 5 lays `+0xa30[i]` with slot `hud+0x44d0` (D:L69467-69498), `ret_scope_02` the glass; the Init
+        // lays `+0x11f0[i]` with slot `hud+0x44d4` (D:L70918-70955), `ret_scope_01` the tube; each quadrant appends
+        // `+0xa30[i]` then `+0x11f0[i]` (D:L70992-70998; D4:L77042-77045), each an append (D:L59340-59368): the original
+        // draws the tube over the glass, the port the glass (2) over the tube (0.5). Its own row: LATER 1927
+        // (placing the glass against the bars' 2 and the set-0 tube); no order changes with #982.
         // Under set 5 neither ring nor arms is drawn, and in view 2 `ret_scope_02` is hidden: nothing else changes.
         const mesh = this.addMesh(material, name === 'ret_scope_01.tif' ? 0.5 : 2);
         mesh.userData.bitmap = name;                 // the weapon's scope takes it or not (`setScopeBitmaps`)
@@ -1913,7 +1960,8 @@ export class Reticle {
     // after them (`FUN_001feae0` inserts before the list's end, D:L71092-71093 against D:L71028-71030), so drawn after them
     // and before the arms. Its texture is its own, the refill's: 64x64 indices through the palette's alphas
     // (`NVG_GRAIN_ALPHA_RAMP`), filled once at the init (D:L71121-71133) and once a game frame while the goggles are on.
-    const noise = bitmaps.sets?.['noise50.tif'];
+    // R376 (`NVG_GRAIN_OWNER`): under 'off' none of it is built -- no quad drawn, no texture, no refill.
+    const noise = this.nvgGrain === 'r0004' ? bitmaps.sets?.['noise50.tif'] : undefined;
     if (nvg && noise) {
       // Not through `texture()`: a dynamic texture no HD pack may stand in for (`hdTextures` is not told of it). Sampled
       // as its record asks (TEX1 linear, CLAMP repeat on all 22 maps; the former point sampling without a record).
@@ -2153,21 +2201,28 @@ export class Reticle {
    * treatment is the controller's choice, logged for the owner).
    */
   setPip(offset: [number, number] | null, scoped: boolean, dt = GAME_FRAME_DT): void {
+    // Under set 4 the pip fades whatever the aim ray found (D:L70435-70445: the bit cleared at D:L70415-70417); SCOPE-PIP:
+    // and under the binoculars, whatever is in the hand (`FUN_00215250`'s `!IsUsingBinocs`, D:L69706-69770; s2d
+    // src/Apps/FTS/hud_bitmapreticule.cpp:908). A scope draws it (`scoped`: pulled in to 200.032, the same function).
+    const shown = this.set === 4 || this.mode === 'binoculars' ? null : offset;
     this.pipClock += dt;
     while (this.pipClock >= GAME_FRAME_DT - 1e-9) {
       this.pipClock -= GAME_FRAME_DT;
-      // Under set 4 the pip fades whatever the aim ray found (D:L70435-70445: the bit cleared at D:L70415-70417).
-      this.pip = stepPip(this.pip, this.set === 4 ? null : offset, this.drawSize, scoped);
+      this.pip = stepPip(this.pip, shown, this.drawSize, scoped);
       // NU-3a C2 (research 321 D7): under set 3 `FUN_00215250` steps it (D:L70433) and the frame fades it 32 after
       // (D:L70435-70445): from rest it never shows; a shown one holds while blocked (at most 96) and drops 64 a frame clear.
-      if (this.set === 3) {
+      // #982 review G2: keyed on the original's drawn set -- under the binoculars that is 7 whatever is in the hand
+      // (`FUN_005be300` D:L474912-474915; `ChangeReticule` D:L69280), which `setSet` refuses and so leaves `this.set` at 3,
+      // and the second fade is not run (only sets 4, 10, 3: D:L70435-70436; D4:L76482-76483). The scoped set-3 case
+      // (the original's set 5, D:L474917-474925) is not keyed here: research 321 C5, a named difference.
+      if (this.set === 3 && this.hudSet !== 7) {
         const alpha = Math.max(0, this.pip.alpha - PIP_FADE);
         this.pip = { alpha, offset: alpha > 0 ? this.pip.offset : null };
       }
     }
     // Between two of the game's frames a shown pip rides the latest offset.
-    if (this.pip.offset && offset && this.set !== 4) {
-      const now = stepPip({ alpha: PIP_FULL, offset: null }, offset, this.drawSize, scoped).offset;
+    if (this.pip.offset && shown) {
+      const now = stepPip({ alpha: PIP_FULL, offset: null }, shown, this.drawSize, scoped).offset;
       if (now) this.pip = { alpha: this.pip.alpha, offset: now };
     }
   }
@@ -2201,8 +2256,31 @@ export class Reticle {
   setColour(colour: ReticleColour): void {
     if (colour === this.colour) return;            // called every frame: the tint only on a change
     this.colour = colour;
-    this.armMaterial?.color.setRGB(...reticleTint(colour));
-    this.sightMaterial?.color.setRGB(...reticleTint(colour));    // NU-3a: set 3's sight greys with the arms
+    this.tintArms();
+  }
+
+  /**
+   * CROSSHAIR-COLOUR (product track, **a browser adaptation** with no original; `./crosshairColour`, proposed for the
+   * owner's ruling): this browser's own resting colour for the arms, as the page's tint (0..1 a channel, the frame's own
+   * values), or null for the game's (200, 200, 24). Only the rest state takes it -- the teammate's green, the enemy's
+   * red, the greys and the black are the game's signals (`FUN_00215c10`) and are drawn as before -- and the game's own
+   * state (`state().colour`) is untouched: it changes what `rest` is drawn in, never which state the arms are in. Kept
+   * across a map's bitmaps (`setBitmaps`); set 3's sight takes it with the arms, the ring and the dot stay untinted.
+   */
+  setRestTint(tint: readonly [number, number, number] | null): void {
+    this.restTint = tint ? [tint[0], tint[1], tint[2]] : null;
+    this.tintArms();
+  }
+
+  /** The tint the arms are drawn in: the state's own (`reticleTint`), but this browser's at rest when one is set. */
+  private armTint(): [number, number, number] {
+    return this.colour === 'rest' && this.restTint ? [this.restTint[0], this.restTint[1], this.restTint[2]] : reticleTint(this.colour);
+  }
+
+  private tintArms(): void {
+    const tint = this.armTint();
+    this.armMaterial?.color.setRGB(...tint);
+    this.sightMaterial?.color.setRGB(...tint);    // NU-3a: set 3's sight greys with the arms
   }
 
   /** Whether it is being drawn, and where, in the drawing buffer's pixels (y down) of the last frame drawn. */
@@ -2391,7 +2469,10 @@ export class Reticle {
     if (this.pipMesh && this.pipMaterial) {
       const p = this.pip.offset;
       const layout = reticleLayout(this.frame, this.aim, this.drawSize, this.offset, this.sizes, this.set);
-      this.pipMesh.visible = !!p && this.pip.alpha > 0 && !binocs && !none;
+      // #982 review B1 (reading, pending review): not hidden by the binoculars -- `FUN_00215250` fades it 32 a frame and
+      // hides it at zero (D:L69738-69750, r0001; `setPip`), and `ChangeReticule` type 7 never hides `+0x1f0`
+      // (`FUN_00213e20` D:L69510-69571); the mask's quads, second-list members, draw over it. Was: `&& !binocs`.
+      this.pipMesh.visible = !!p && this.pip.alpha > 0 && !none;
       if (p) {
         const s = layout.scale;
         const src = this.set === 4 ? meterCentreSource(GRENADE_METER_CENTRE_OWNER, this.laid, { aim: this.aim, offset: this.offset }) : { aim: this.aim, offset: this.offset };
@@ -2444,7 +2525,8 @@ export class Reticle {
       mesh.position.set(q.x, q.y, 0);
       mesh.scale.set(q.flipX ? -q.width : q.width, q.flipY ? -q.height : q.height, 1);
     });
-    if (night && this.grainMeshes.length > 0) {
+    // R376: no grain meshes under 'off' (`setBitmaps` builds none), so no refill; the mode is checked here as well.
+    if (night && this.nvgGrain === 'r0004' && this.grainMeshes.length > 0) {
       const now = performance.now();
       if (this.grainAt === -Infinity) { this.refillGrain(); this.grainAt = now; this.grainClock = 0; }
       else {
@@ -2499,7 +2581,11 @@ export class Reticle {
   }
 
   private add(part: Quad['part'], material: MeshBasicMaterial): void {
-    const mesh = this.addMesh(material, part === 'floating' ? 1 : 0);
+    // SCOPE-PIP, the re-check's G1 (reading, pending review): set 3's sight is the second list's `m_scopepoly[0..3]` laid
+    // with the rocket's bitmap (`FUN_00213e20` D:L69595-69640, r0001; the list, `FUN_002178c0` D:L70992-70998; s2d
+    // src/Apps/FTS/hud_bitmapreticule.cpp:1746-1758; the list, 1200) -- over the first
+    // list's pip (`PIP_RENDER_ORDER`), under the third's corners: the tube's 0.5. Was: 0, the ring's, which set 3 hides.
+    const mesh = this.addMesh(material, part === 'floating' ? 1 : part === 'sight' ? 0.5 : 0);
     if (part === 'sight') mesh.userData.sight = true;
     this.meshes.push({ part, mesh });
   }

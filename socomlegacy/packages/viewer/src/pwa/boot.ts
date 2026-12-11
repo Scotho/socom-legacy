@@ -3,7 +3,7 @@ import { fileDiscMounted } from './fileDisc';
 import { bindInstallOffer } from './install';
 import { pageInMatch, pageReloadHeld } from './matchSignals';
 import { staleFromServed } from './staleRelease';
-import { bindChunkLoadFailures, fetchServedRev, markPageBroken, RELEASE_POLL_MS, showUpdateNotice, watchInstalledRelease, watchRelease } from './update';
+import { bindChunkLoadFailures, checkForUpdate, fetchServedRev, markPageBroken, RELEASE_POLL_MS, showUpdateNotice, watchInstalledRelease, watchRelease } from './update';
 
 /**
  * Register the service worker and watch for a release (PWA-3, PWA-4). A browser adaptation.
@@ -95,7 +95,7 @@ export function startPwa(win: Window, rev = viewerRev(), base = import.meta.env.
         },
       });
       win.setInterval(() => {
-        client.onPollTick(() => { void reg.update(); void watch.check(); });
+        client.onPollTick(() => { void checkForUpdate(reg); void watch.check(); });
       }, RELEASE_POLL_MS);
     },
   });

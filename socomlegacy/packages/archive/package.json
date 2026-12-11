@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./node": "./src/node.ts",
     "./mapNames": "./src/mapNames.ts",
+    "./respawnMaps": "./src/respawnMaps.ts",
     "./discArchives": "./src/discArchives.ts"
   }
 }

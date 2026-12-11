@@ -1,6 +1,6 @@
 import type { Rgba } from '@s2u/gs';
-import type { UiDrawItem } from '@s2u/ui';
-import { presentUiFrame, rasterizeUiDrawList, type RasterOptions, type UiCanvasTarget, type UiTextures } from './uiCompositorView';
+import { UI_FRAME, type UiDrawItem } from '@s2u/ui';
+import { presentUiFrame, rasterizeUiDrawList, rasterScale, type RasterOptions, type UiCanvasTarget, type UiTextures } from './uiCompositorView';
 
 /**
  * GM-09 (plan 2026-11-01-gpu-menus; product track, a browser adaptation that changes nothing drawn): the seam between
@@ -42,6 +42,15 @@ export interface CpuUiPresenterOptions {
    * before GM-09, the frame goes once it is put -- and `readFrame` reads the canvas back instead.
    */
   retain?: boolean;
+  /**
+   * LOAD-FRAME-REUSE (a browser memory adaptation, product track; no pixel changed): one frame store kept between
+   * presents and drawn into each time (the target's own ImageData, put as it stands), where a present otherwise makes
+   * two frame-sized stores and lets both go -- a loading screen at 60 presents a second is 130 MiB a second of them at
+   * 640 x 448, and a browser that collects seldom (Series X after a restart) held ~65 MiB of them at a match's start.
+   * For a presenter that presents every frame and says when it stops (`letGo`). Not with `retain`, nor on a present
+   * whose frame is kept (`retainNext`): those frames are another's to read, and are made fresh as before.
+   */
+  reuseFrame?: boolean;
 }
 
 /**
@@ -61,6 +70,8 @@ export class CpuUiPresenter implements UiPresenter {
   private kept: Rgba | null = null;
   private size: { width: number; height: number } | null = null;
   private left: readonly string[] = [];
+  /** LOAD-FRAME-REUSE: the store kept between presents (`reuseFrame`), of the last frame's size; null once let go. */
+  private store: ReturnType<UiReadableTarget['createImageData']> | null = null;
   constructor(readonly target: UiReadableTarget, private readonly o: CpuUiPresenterOptions = {}) {}
 
   present(items: readonly UiDrawItem[], textures: UiTextures, options: RasterOptions = {}, probe?: UiPresentProbe | null): UiPresented {
@@ -70,10 +81,18 @@ export class CpuUiPresenter implements UiPresenter {
     // The last frame (if retained) is let go first: at most one frame is held across the raster (2560 x 1792 at 4x is 18 MB).
     this.frame = null;
     const t0 = probe ? probe.now() : 0;
-    const { frame, undrawn } = rasterizeUiDrawList(items, textures, options);
+    // LOAD-FRAME-REUSE: the kept store of this frame's size, drawn into and put as it stands; else a fresh frame, copied.
+    let store: typeof this.store = null;
+    if (this.o.reuseFrame && !this.o.retain && !this.keepNext) {
+      const s = rasterScale(options.scale), w = UI_FRAME.width * s, h = UI_FRAME.height * s;
+      store = this.store;
+      if (!store || store.width !== w || store.height !== h) store = this.store = this.target.createImageData(w, h);
+    }
+    const { frame, undrawn } = rasterizeUiDrawList(items, textures, store ? { ...options, into: store.data as Uint8ClampedArray } : options);
     const t1 = probe ? probe.now() : 0;
     this.o.fit?.(frame.width, frame.height);
-    presentUiFrame(this.target, frame);
+    if (store && frame.data === store.data) this.target.putImageData(store as Parameters<UiReadableTarget['putImageData']>[0], 0, 0);
+    else presentUiFrame(this.target, frame);
     probe?.rendered(t1 - t0, probe.now() - t1);
     if (this.o.retain) this.frame = frame;
     if (this.keepNext) { this.kept = frame; this.keepNext = false; }
@@ -81,6 +100,9 @@ export class CpuUiPresenter implements UiPresenter {
     this.left = undrawn;
     return { undrawn, width: frame.width, height: frame.height };
   }
+
+  /** LOAD-FRAME-REUSE: the kept store let go (the presenter's screen is down); the next present makes one again. */
+  letGo(): void { this.store = null; }
 
   readFrame(): Rgba | null {
     if (this.frame) return this.frame;

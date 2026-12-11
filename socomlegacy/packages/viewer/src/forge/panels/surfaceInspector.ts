@@ -1,6 +1,6 @@
 import { pageSettings } from '../../pageStore';
 import { forgeEl } from '../shell/panel';
-import { MATERIAL_COUNT, materialLabel, reverbZoneNote, type HullReverb } from '../hull';
+import { HULL_PROPERTY_VALUES, MATERIAL_COUNT, materialLabel, reverbZoneNote, slideValueOf, type HullReverb } from '../hull';
 import type { SurfaceStateView } from '../geometry/editor';
 import { CLIMB_FLAGS, COLLISION_TYPES, type SurfaceChange } from '../geometry/hullGeometry';
 
@@ -128,6 +128,18 @@ export function buildSurfaceInspector(doc: Document, hooks: SurfaceInspectorHook
   blocks.addEventListener('change', () => { hooks.change({ cameraThrough: !blocks.checked }, blocks.checked ? 'Camera blocked' : 'Camera passes through'); blocks.blur(); });
   row('Camera', (blocks as HTMLInputElement & { box: HTMLElement }).box, 'On: the third-person camera stops at these faces and pulls in in front of them. Off: it passes through (foliage, nets, thin rails); players and shots still collide');
 
+  // Slide: the slide kind the steep-ground slide reads off the floor under the feet (the Forge's owner (OT.R112),
+  // 2026-12-01; research 201 s3): Default (the disc's), Slippery, No slide.
+  const slide = select('Slide');
+  const slideMixed = option(slide, MIXED, 'mixed');
+  slideMixed.disabled = true;
+  for (const v of HULL_PROPERTY_VALUES.slide) option(slide, String(v.value), v.label);
+  slide.addEventListener('change', () => {
+    if (slide.value !== MIXED) hooks.change({ slide: Number(slide.value) }, 'Set slide');
+    slide.blur();
+  });
+  row('Slide', slide, 'Whether players slide down these faces: Default slides only past 50 degrees (every face on the disc), Slippery on any slope, No slide never. A wall is never stood on, so never slid on');
+
   // The region (the visibility zones) is not shown (the Forge's owner (crispy, OT.R112), 2026-11-20: "remove the regions for now. maybe too complex
   // for our users"): every edit here keeps each face's own, and a new face takes its object's.
 
@@ -139,7 +151,7 @@ export function buildSurfaceInspector(doc: Document, hooks: SurfaceInspectorHook
     const none = !s;
     const w = hooks.words();
     count.textContent = none ? 'Select faces (Face selection), or objects, to set their surface' : `${s.count} face${s.count === 1 ? '' : 's'}`;
-    for (const c of [collision, material, zone, blocks, ...areaTabs.map((t) => t.b)]) c.disabled = none;
+    for (const c of [collision, material, zone, blocks, slide, ...areaTabs.map((t) => t.b)]) c.disabled = none;
     if (doc.activeElement !== collision) collision.value = !s || s.collision === null ? MIXED : s.collision;
     materialOptions[0]!.textContent = `0 · ${materialLabel(0, w.defaultMaterial)}`;
     if (doc.activeElement !== material) material.value = s?.material === null || !s ? MIXED : String(s.material);
@@ -147,6 +159,7 @@ export function buildSurfaceInspector(doc: Document, hooks: SurfaceInspectorHook
     blocks.checked = s?.cameraThrough === false;
     blocks.indeterminate = !!s && s.cameraThrough === null;
     if (doc.activeElement !== zone) zone.value = s?.reverbZone === null || !s ? MIXED : String(s.reverbZone);
+    if (doc.activeElement !== slide) slide.value = s?.slide === null || !s ? MIXED : String(slideValueOf(s.slide).value);
     // Each zone's depth on its option: the side the faces are on, both sides while they differ.
     zoneOptions.forEach((o, z) => {
       const zz = z as 0 | 1;

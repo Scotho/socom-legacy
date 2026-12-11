@@ -111,9 +111,9 @@ it('diagnostics: none before a report; then the last report ID, length and first
   await r.input.connect(r.hid);
   expect(r.input.diagnostics()).toBeNull();
   r.report(1, 48, (d) => { neutral(d); d.setUint8(2, 0x10); d.setUint8(0, 0xab); });
-  expect(r.input.diagnostics()).toEqual({ reportId: 1, length: 48, head: 'ab 00 10 00 00 80 80 80' });
+  expect(r.input.diagnostics()).toEqual({ reportId: 1, length: 48, head: 'ab 00 10 00 00 80 80 80', mode: 'native' })   // DS3-SXS: the mode named;
   r.report(0x11, 5, (d) => { d.setUint8(4, 0xff); });
-  expect(r.input.diagnostics()).toEqual({ reportId: 0x11, length: 5, head: '00 00 00 00 ff' });
+  expect(r.input.diagnostics()).toEqual({ reportId: 0x11, length: 5, head: '00 00 00 00 ff', mode: 'native' });
   await r.input.disconnect();
   expect(r.input.diagnostics()).toBeNull();
 });

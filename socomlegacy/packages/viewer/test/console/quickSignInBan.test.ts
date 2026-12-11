@@ -55,8 +55,8 @@ describe("OPS-Q1: the quick sign-in of a banned account", () => {
     });
   }
 
-  it("the timed form keeps the reason on its own line", () => {
-    expect(TIMED).toMatch(/\nReason: invented reason$/);
+  it("the timed form keeps the reason on its own line, the contact line after it (LATER 2017)", () => {
+    expect(TIMED).toMatch(/\nReason: invented reason\nAny questions or concerns\? Open a ticket on the SOCOM II Legacy Discord\.$/);
   });
 
   it("the adaptation is 20 seconds", () => {

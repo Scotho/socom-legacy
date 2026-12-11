@@ -67,7 +67,7 @@ rows in this area.
 | ARMORY_PROFILE_KEY_READING | NOT-A-GAP | STRONG | ruling W5.R4; the source's key is cited |
 | ARMORY_PROFILE_REVALIDATE_READING | RESOLVED | STRONG | per item: a refused item is skipped and its slot keeps what it held |
 | ARMORY_ROUND_START_RACE_READING | NOT-A-GAP | STRONG | viewer-only; no original race |
-| ARMORY_RULES_READING | RESOLVED | STRONG | the one divergence is unreachable on all 22 maps |
+| ARMORY_RULES_READING | RESOLVED | STRONG | **(2026-11-29: SUPERSEDED by LATER 1775 ARMORY-DUP-R4 / research 95 s4.3 -- r0004's HasSlotsForItem (r0004:0x002853c0, D4:L137114-137127) admits C4 / Claymore / PMN / 2X ammo / thermal scope into Equip 1 while Equip 3 holds one, where the port refused; seat-fix's fix at agent/fix-1775 3c410cb535. Was:)** the one divergence is unreachable on all 22 maps |
 | ARMORY_SCRIPT_SOUNDS_READING | RESOLVED | STRONG | the original plays every script SOUND plus 3 implicit cues |
 | CALL_ANIMATION_AT_ONCE_READING | RESOLVED | STRONG | contradicted: the callee runs later in the same frame |
 | CHILD_OPACITY_INHERIT_READING | RESOLVED | PROVEN | contradicted: opacity multiplies down the tree |
@@ -310,7 +310,7 @@ are C6's by `ledger_by_cluster.tsv`, though their constants are also defined in 
   `Enable_c4 = 16` (the SEAL lock) on MP61, MP62 and MP73, and on those three maps the SEALs have **no** cost-2 or
   launcher item (no LAW, no M203 rifle). The restricted modes zero frag, HE, 203, GL, PMN, RPG, LAW and satchel
   (`SetMPWeaponValves`, R95 §3.5).
-- **Answer.** The divergent case is unreachable with the disc's data. The viewer's choice cannot differ from the
+- **Answer.** **(2026-11-29: SUPERSEDED by LATER 1775 ARMORY-DUP-R4 / research 95 s4.3 -- r0004's HasSlotsForItem (r0004:0x002853c0, D4:L137114-137127) admits C4 / Claymore / PMN / 2X ammo / thermal scope into Equip 1 while Equip 3 holds one, where the port refused; seat-fix's fix at agent/fix-1775 3c410cb535. Was:)** The divergent case is unreachable with the disc's data. The viewer's choice cannot differ from the
   original on any shipped map. **STRONG.**
 - **Implementation.** None. Record the probe as a dev-disc test, so a future map or mode that reaches the case fails
   loudly.

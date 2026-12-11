@@ -101,8 +101,27 @@ export const PREPARED: readonly PreparedPressure[] = [
   { input: 'lright', pressure: 0.5, key: 'P', vk: 0x50, macro: 12, iniPressure: lightStickPressure(0.5, AXIS_SCALE) },
 ];
 
-/** The harness [Pad1] body: the settings, one key per input, then a Macro<N> triple per prepared pressure. */
-export function pad1Lines(prepared: readonly PreparedPressure[] = PREPARED): string[] {
+/**
+ * A live session's sticks read by PCSX2 itself (the owner, 2026-11-28: "i can't turn slowly"): the keyboard binds are on
+ * or off, so a live pad's partial push never reached PCSX2. `xinput` binds the eight stick halves to XInput pad 0 as
+ * the desktop's own PCSX2 copy does for its player's pad (tools/pcsx2/inis/PCSX2.ini [Pad1] LUp..RLeft, outside its git,
+ * read 2026-11-28); the buttons stay on their keys (the light Triangle and the page's Prone/L3 translation need the
+ * harness in between). Live mode only: a script run keeps the keyboard sticks, so a resting pad's drift never reaches a
+ * scripted run. An adaptation's binding, no game value.
+ */
+export type NativeSticks = 'xinput';
+export const NATIVE_STICK_BINDS: Readonly<Record<NativeSticks, Readonly<Partial<Record<Input, string>>>>> = {
+  xinput: {
+    lup: 'XInput-0/-LeftY', lright: 'XInput-0/+LeftX', ldown: 'XInput-0/+LeftY', lleft: 'XInput-0/-LeftX',
+    rup: 'XInput-0/-RightY', rright: 'XInput-0/+RightX', rdown: 'XInput-0/+RightY', rleft: 'XInput-0/-RightX',
+  },
+};
+
+/**
+ * The harness [Pad1] body: the settings, one key per input, then a Macro<N> triple per prepared pressure; with `sticks`,
+ * the stick halves bound to that pad source instead of their keys (NATIVE_STICK_BINDS).
+ */
+export function pad1Lines(prepared: readonly PreparedPressure[] = PREPARED, sticks?: NativeSticks): string[] {
   const keys = new Set(INPUTS.map((i) => PCSX2_VK[i]));
   for (const p of prepared) {
     if (keys.has(p.vk)) throw new Error(`EPH [Pad1]: the macro key Keyboard/${p.key} is already a plain bind`);
@@ -113,7 +132,7 @@ export function pad1Lines(prepared: readonly PreparedPressure[] = PREPARED): str
   const order = Object.keys(PAD1_NAME) as Input[];
   return [
     ...PAD1_SETTINGS.map(([k, v]) => `${k} = ${v}`),
-    ...order.map((i) => `${PAD1_NAME[i]} = Keyboard/${pcsx2KeyName(PCSX2_VK[i])}`),
+    ...order.map((i) => `${PAD1_NAME[i]} = ${(sticks && NATIVE_STICK_BINDS[sticks][i]) ?? `Keyboard/${pcsx2KeyName(PCSX2_VK[i])}`}`),
     ...prepared.flatMap((p) => [
       `Macro${p.macro} = Keyboard/${p.key}`, `Macro${p.macro}Binds = ${PAD1_NAME[p.input]}`,
       `Macro${p.macro}Pressure = ${p.iniPressure.toFixed(6)}`,
@@ -126,7 +145,7 @@ export function pad1Lines(prepared: readonly PreparedPressure[] = PREPARED): str
  * ends kept. Refused when there is no [Pad1] (_ini_pad1), and when a harness key is bound outside [Pad1]: a macro key
  * anywhere in a chord (light_ini_text), a plain key bound alone (a chord such as Alt & Return does not fire on Return).
  */
-export function replacePad1(iniText: string, prepared: readonly PreparedPressure[] = PREPARED): string {
+export function replacePad1(iniText: string, prepared: readonly PreparedPressure[] = PREPARED, sticks?: NativeSticks): string {
   const lines = iniText.split(/(?<=\n)/);
   const eol = lines[0]?.endsWith('\r\n') ? '\r\n' : '\n';
   const plain = new Set(INPUTS.map((i) => `Keyboard/${pcsx2KeyName(PCSX2_VK[i])}`));
@@ -161,7 +180,7 @@ export function replacePad1(iniText: string, prepared: readonly PreparedPressure
     out.push(ln);
   }
   if (start < 0) throw new Error('EPH [Pad1]: no [Pad1] section in the PCSX2 ini');
-  const body = pad1Lines(prepared).map((l) => l + eol);
+  const body = pad1Lines(prepared, sticks).map((l) => l + eol);
   return [...out.slice(0, start), ...body, ...out.slice(lastBody)].join('');
 }
 

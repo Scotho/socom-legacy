@@ -2,6 +2,7 @@ import {
   appendGameLobbyChat, ArmoryProfileCommands, GameLobbyCommands, type LobbyTextChat, type ArmoryLoadoutProfile, type ArmoryLoadoutRecord, type ArmoryLoadoutService, type ArmoryLoadoutSide, type BotSetting, type LobbySide, type GameJoinService, type GameLobbyLobby, type GameLobbyMatchStart, type GameListEntry, type GameSocketPort,
   type GameLobbyVoicePort, type GameSeatPass, type JoinGameQuery, type JoinGameReply, type SeatQueueState, type UiCommandHost, type UiVarManager, type ValveStore, type WorldReportQuery, type ZAnimUiCommand,
 } from '@s2u/ui';
+import { BOT_MAPS } from '../../match/src/botGates';
 import { clearNetEnding, netEndingOf, setNetEnding, type NetEnding } from './net/netEnding';
 import { tunersOfVars } from './audio';
 import {
@@ -19,6 +20,7 @@ import type { VoiceDown } from './net/voiceWire';
 import { dropRetry, GAME_FINAL_CLOSES, retryDueAt } from './netPage';
 import { SEAT_CLAIM_TAKEN_LINE_ADAPTATION } from './seatClaim';
 import type { TauntMenuDeps } from './tauntMenu';
+import { censorIfOn } from './profanityFilter';
 import { mountHeadset, type Headset } from './voice/headset';
 import { LOBBY_TALK_BUTTON, TalkInput } from './voice/talkInput';
 import { ensureSocialLoaded, friendOrClan, streamerAllows, voiceFromOthers } from './streamerMode';
@@ -277,6 +279,15 @@ export class LobbyTalk {
 
   /** The match's taunts part takes the instance on (`../matchTaunts`): its Chat menu's hooks bound; the input returned. */
   adopt(deps: TauntMenuDeps): TalkInput { this.menu = deps; return this.input; }
+
+  /**
+   * The taunts part's dispose lets its hooks go (TALK_HOOKS_RELEASE_ADAPTATION, a browser memory adaptation; no original --
+   * the console's menu holds no match). The hooks close over the match -- its client, its sound data -- and this
+   * instance outlives it in the lobby: kept, a finished match's streams and banks stood until the next launch's `adopt`
+   * (about 35 MiB of the page in the lobby after a match, Chrome's heap snapshot, 2026-11-20). Another part's hooks are
+   * left alone; with none the menu sends, sounds and lists nothing, as before the first `adopt`.
+   */
+  release(deps: TauntMenuDeps): void { if (this.menu === deps) this.menu = null; }
 }
 
 /**
@@ -411,6 +422,13 @@ export class GameLobbyVoice implements GameLobbyVoicePort, GameSocketVoice {
   private entry(): number | null { return this.floorOf !== null && this.floorOf === this.o.link() ? this.floor : null; }
 
   button(on: boolean): void { this.circle = on; }
+  /**
+   * LATER 1777: the talk flag (`CZNetVoice` +0x4a) as `VCButton` leaves it -- what r0004's popup command reads over the
+   * GAME LOBBY (`CPopUpDialog::TickZAnimCmd` D4:L289301) before it runs `do_team_button_up`. `SetTalkFlag` stores 0 on
+   * the radio-off channel 0xb (r0004 0x0032bc60, D4:L231833-231835); the page's RADIO OFF is the ARMORY's, whose entry
+   * clears the flag first (`armory`), so the two agree.
+   */
+  talkFlag(): boolean { return this.circle; }
   /** STREAMER-P1 slice 3: whether a speaker (a room member id) is a friend or clan mate, by its seat's name (`../socialSet`). */
   friendOrClan(id: number): boolean { const name = this.o.seatName?.(id) ?? null; return name !== null && friendOrClan({ name }); }
   recording(): boolean { const c = this.o.link(); return this.flag && c !== null && this.entry() === c.id; }
@@ -725,6 +743,12 @@ export class GameSocketHost implements GameSocketPort {
   /** The socket's client while the lobby holds it (none before the open, none from the hand-off until the match gives it back). */
   link(): NetClient | null { return this.client; }
 
+  /**
+   * LATER 1614 (a browser adaptation, load time only): the game's variant as the room's welcome told it (`day` / `night`,
+   * DAY-7a), null before a welcome or for a plain game -- the lobby prepare keys on it (`./lobbyPrepare`).
+   */
+  variant(): 'day' | 'night' | null { return this.welcome?.variant ?? null; }
+
   private listenVoice(client: NetClient): void {
     this.offVoice?.();
     this.offVoice = client.onVoice((down) => { this.voice?.voiceFrame(down); });
@@ -829,6 +853,16 @@ export class GameSocketHost implements GameSocketPort {
       // welcome from now on (`queuedWelcome`), so the match does not replay the spectator's welcome over the seated walk.
       case 'promoted':
         this.welcome = queuedWelcome(this.welcome, ev);
+        // QUEUE-GHOST-HANDOFF (Mike's playtest, 2026-11-28): seated a ghost after the start of the round in play (a claim
+        // seated `SEAT_CLAIM_TAKE_DELAY_MS_ADAPTATION` after a seat freed just before that start, or a leave mid-round),
+        // the seat is that round's ghost -- but the `roundStart` kept here was heard while it watched, so it names nobody
+        // of it (`ghosts`). The match replays that start after this welcome (`./lobbyMatch` `start`), and the page's
+        // round start clears a ghost it does not name (`NetPage` `roundStart`): its own body drawn, its walk left dead,
+        // WEAPON EXCHANGE read it alive. Named here as the room names a seat its start passed by.
+        if (ev.ghost && this.welcome && this.roundStarted && (this.roundEnded === null || this.roundEnded.n < this.roundStartedN)) {
+          const ghosts = this.roundStarted.ghosts ?? [];
+          if (!ghosts.includes(this.welcome.id)) this.roundStarted = { ...this.roundStarted, ghosts: [...ghosts, this.welcome.id] };
+        }
         // SEAT_QUEUE_BUTTON_ADAPTATION: seated by its own claim (`NetClient.seatedByClaim`) in a launched game -- the load
         // is owed: the page runs the screen's own READY (`takeSeatLoad`), the late seat's hand-off, as its press would. A
         // claim seated in a lobby not launched (a queue kept across the game's return to its lobby) is a player there,
@@ -1190,11 +1224,12 @@ export function queuedWelcome(
   welcome: GameLobbyHandOff['welcome'], ev: Extract<ServerEvent, { type: 'promoted' | 'demoted' }>,
 ): GameLobbyHandOff['welcome'] {
   if (!welcome) return welcome;
-  const { char: _char, armory: _armory, ...rest } = welcome;
+  const { char: _char, armory: _armory, ghostPlace: _ghostPlace, ...rest } = welcome;
   if (ev.type === 'demoted') return { ...rest, role: 'spectator', team: null, queue: ev.position, ghost: false };
   return {
     ...rest, role: 'player', team: ev.team, queue: 0, ghost: ev.ghost,
     ...(ev.char !== undefined ? { char: ev.char } : {}), ...(ev.armory ? { armory: ev.armory } : {}),
+    ...(ev.ghostPlace ? { ghostPlace: ev.ghostPlace } : {}),   // GHOST-OWN-PLACE: the promotion's own place, as its `ghost`
   };
 }
 
@@ -1247,7 +1282,7 @@ export function adoptedWelcome(
  */
 export function returnedWelcome(welcome: GameLobbyHandOff['welcome']): GameLobbyHandOff['welcome'] {
   if (!welcome) return welcome;
-  const { join: _join, startTick: _tick, decided: _decided, ...rest } = welcome;
+  const { join: _join, startTick: _tick, decided: _decided, ghostPlace: _place, ...rest } = welcome;   // GHOST-OWN-PLACE: no ghost, no place
   return { ...rest, ghost: false, phase: 'waiting' };
 }
 
@@ -1265,12 +1300,16 @@ type SeatsView = readonly { id: number; name: string; team: NetClient['team'] }[
  *   page holds no side for is drawn a SEAL (`RemotePlayers`), so a switched one, or one seated after this welcome, would
  *   be. A player still on the side the welcome named keeps the kit and type it named; a switched one's go (its spawn's
  *   follow); one gone from the view is gone; a watcher (no side) is no player.
+ * SPECTATOR-ROSTER (a player's report, 2026-11-30: "spectating a game right now and everyone is a seal", the names
+ * "Player1 2 3"): a watcher's welcome takes the others' correction too -- it was handed on as sent, so a watcher in the
+ * lobby before the players drew every later joiner a SEAL named `Player<id>` (`NetPage.nameOf`). Its own side stays
+ * none (a watcher's welcome names none).
  * Without a view the welcome's own players are kept; a welcome whose seat and players all stand is handed on as sent.
  */
 export function seatWelcome(welcome: GameLobbyHandOff['welcome'], team: NetClient['team'], seats: SeatsView = null): GameLobbyHandOff['welcome'] {
-  if (!welcome || welcome.role !== 'player') return welcome;
+  if (!welcome) return welcome;
   let out = welcome;
-  if (team && welcome.team !== team) {
+  if (welcome.role === 'player' && team && welcome.team !== team) {
     const { char: _, ...seat } = welcome;
     out = { ...seat, team };
   }
@@ -1366,6 +1405,7 @@ export function connectGameLobby(host: UiCommandHost, m: GameLobbyMount): { comm
   const commands = new GameLobbyCommands({
     uiVars: m.uiVars, valves: m.valves, lobby, games: m.games, roomWorldId: m.roomWorldId, inputString: m.inputString, event: m.event,
     switchMenu: m.switchMenu, socket: socket ?? undefined, recoverLobby: m.recoverLobby,
+    censor: censorIfOn,                                              // PSR-6 (R4P.R11, a browser adaptation): the profanity filter, others' lines
     ...(m.dialog ? { dialog: m.dialog } : {}),                      // R4B-08: r0004's Team Switch Error asks the dialog's name
     service: m.service && lobby ? sessionGameLobby(m.service, () => lobby.ticket(), (t) => { lobby.sessionLost(t); }) : undefined,
     matchStart: (s) => { socket?.handOff(s); },
@@ -1374,6 +1414,7 @@ export function connectGameLobby(host: UiCommandHost, m: GameLobbyMount): { comm
     ...(m.chat ? { chat: m.chat } : {}),
     ...(m.clanId ? { clanId: m.clanId } : {}),
     ...(m.allBotGames ? { allBotGames: m.allBotGames } : {}),       // P537-L2: the server's all-maps word
+    botMissionAlso: (n: number) => BOT_MAPS.includes(`MP${n}`),      // DGR A3 (OT.R137): BOTS on BOT_MAPS' respawn games (MP6)
     ...(m.joinRefused ? { joinRefused: m.joinRefused } : {}),
     ...(m.missionVars ? { missionVars: m.missionVars } : {}),     // LOBBY-MAPNAME: FUN_002acc10's UiVars half
     ...(m.suspendMenuInput ? { suspendMenuInput: m.suspendMenuInput } : {}),   // AS-17 / L98: r0004's create pause (FUN_001f3bb0)

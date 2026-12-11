@@ -23,6 +23,7 @@
  */
 
 import { HOSTAGE_FLEE_END_PLACEHOLDER, HOSTAGE_FLEE_POSTURE_READING } from './hostageDanger';
+import { ESCORTEE_ANIM_SET_READING, gateStance, type StanceAnimSet } from './hostageStanceGate';
 
 type V3 = [number, number, number];
 
@@ -446,6 +447,22 @@ export interface HostageWorldBody {
   yaw?: number; velocity?: V3; topSpeed?: number; stance?: 0 | 1 | 2;
   /** LATER 960: the body's placement stamp (`Walker.placement`); a change is a placement, which zeroes its trail. */
   placement?: number;
+  /**
+   * FISHHOOK-TRAIL (research 404 s38; reading, pending review): the serial of the running jump's launch action now on the
+   * body, 0 none. A new serial is the original's forced add: `+0x1061` bit 6, set by the running jump's launch request
+   * (r0001 `FUN_0057e1b0` D:L440838; its twin unchanged in r0004, research 417 s25.10), which appends the cell the body
+   * stands in though it has not changed (r0001 `FUN_005b7ba0` D:L471309-471324; its r0004 twin `FUN_005be100`
+   * D4:L512763-512768, the plan's read). The standing jump (`jump`, `seal_jump`) sets
+   * no bit 6. Absent (a fixture, a hostage, a CPU seat): never forced.
+   */
+  launch?: number;
+  /**
+   * FISHHOOK-TRAIL: the body's action is a jump blend, 8-11 as the animset maps them -- `launch` (8), `fall` (9, `Jump
+   * fall`, the walk-off's too: PostCheckDIDown D4:L508176-508189 -> `FUN_005832c0`), `land` / `landHard` (10 / 11); the
+   * standing jump `jump` (`seal_jump`) EXCLUDED. r0004's clear after an append reads it for a human's body
+   * (`FUN_005be100` D4:L512769-512777; absent from r0001's `FUN_005b7ba0` D:L471319-471325). Absent: never cleared.
+   */
+  jumpBlend?: boolean;
 }
 
 /** What a frame of the AI sees: the hostage's own feet and every other body in the round (players and hostages). */
@@ -466,6 +483,11 @@ export interface HostageAiOptions {
    * handle no longer matches: detonated or removed). Absent: the object never goes (a test without a room).
    */
   flee?: (dt: number, danger: number) => { gone: boolean; moving?: boolean; inside?: boolean };
+  /**
+   * HOSTAGE-START-POSE: the body's anim set the stance gate reads (`hostageStanceGate.ts`); absent, the escortee's
+   * `No_weapon anim set` (`ESCORTEE_ANIM_SET_READING`) -- every hostage the room makes. A test may name another set.
+   */
+  animSet?: StanceAnimSet;
 }
 
 /**
@@ -525,10 +547,12 @@ export class HostageAi {
   private readonly listener: ((state: AiState, signal: AiSignal) => void) | undefined;
   private readonly moveFollow: HostageAiOptions['follow'];
   private readonly moveFlee: HostageAiOptions['flee'];
+  private readonly animSet: StanceAnimSet;
 
   constructor(opts: HostageAiOptions) {
     this.id = opts.id;
     this.random = opts.random;
+    this.animSet = opts.animSet ?? ESCORTEE_ANIM_SET_READING;
     this.listener = opts.signal;
     this.moveFollow = opts.follow;
     this.moveFlee = opts.flee;
@@ -753,8 +777,21 @@ export class HostageAi {
     }
     if (this.stance !== this.requestedStance) {
       this.stanceDelay -= dt;
-      if (this.stanceDelay < 0) this.stance = this.requestedStance;
+      if (this.stanceDelay < 0) this.applyStance(this.requestedStance);
     }
+  }
+
+  /**
+   * HOSTAGE-START-POSE (research 238 s9; reading, pending review): a due request applied through the body. `FUN_00567eb0`
+   * (r0004 D4:L466243-466275) clears the controller's request (`+0x279` none, `+0x280` 0) and writes the body's; the body's
+   * gate (`FUN_00558080` -> `FUN_0058ae10`, `gateStance`) takes it or keeps the stance (r0004's online copy-back,
+   * D4:L457722-457726), and the next post-tick re-syncs `+0x278` from the body (`FUN_00604110`). "None" is the port's
+   * request equal to the stance held.
+   */
+  private applyStance(requested: 0 | 1 | 2): void {
+    this.stance = gateStance(this.animSet, this.stance, requested);
+    this.requestedStance = this.stance;
+    this.stanceDelay = 0;
   }
 
   /** SetStance (`FUN_00563100` D:L427285-427300): a new stance asked with `delay`, -1 the default (`STANCE_DELAY_READING`). */
@@ -764,11 +801,9 @@ export class HostageAi {
     this.requestedStance = stance;
   }
 
-  /** SetStance now (`FUN_005631a0`): asked and applied with no delay. */
+  /** SetStance now (`FUN_005631a0`): asked and applied with no delay, through the body's gate (HOSTAGE-START-POSE). */
   private setStanceNow(stance: 0 | 1 | 2): void {
-    this.requestedStance = stance;
-    this.stanceDelay = 0;
-    this.stance = stance;
+    this.applyStance(stance);
   }
 
   private tick(st: AiState, dt: number, world: HostageWorld): void {

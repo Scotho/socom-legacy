@@ -3,6 +3,8 @@ import {
   type BufferGeometry, type Camera, type ColorRepresentation, type InterleavedBufferAttribute, type Material, type SkinnedMesh,
   type Texture,
 } from 'three';
+import { heldPartDrawn } from './heldBand';
+import { markCasters, SHADOW_LAYER } from './shadowLayer';
 import { ConvexHull } from 'three/addons/math/ConvexHull.js';
 import { MeshBasicNodeMaterial, type Node } from 'three/webgpu';
 import {
@@ -57,8 +59,8 @@ export interface ShadowRenderer {
   render(scene: Scene, camera: Camera): unknown;
 }
 
-/** The layer the shadow camera sees: the SEAL's meshes are put on it, and nothing else is. */
-export const SHADOW_LAYER = 7;
+/** The layer the shadow camera sees (`./shadowLayer`, its one definition): the SEAL's meshes, and nothing else. */
+export { markCasters, SHADOW_LAYER, unmarkCasters } from './shadowLayer';
 /** `ShadowX_%d`: 256 by 256 (`FUN_00320310`'s `FUN_003553a0(..., 0x100, 0x100, 2)`). */
 export const SHADOW_MAP_SIZE = 256;
 /** `CWorld`'s constructor default at `+0x680`, the weight when the root names no `ShadowWeight` (no map does). */
@@ -203,22 +205,8 @@ export function fitShadowCamera(cam: OrthographicCamera, box: Box3, direction: V
   return range;
 }
 
-/**
- * Puts the actor's own meshes on the map's layer and takes everything else under it off: VU1 `0x40` draws the actor's
- * triangles, once. An effect light's overlay (`./effectLights`, `userData.effectLightPass`: the receiver re-drawn in the
- * light's pass, hung beside it) is not the actor's -- drawn into the map it only repeated the silhouette, and at the
- * first blast its own silhouette program linked in the frame (research 90 #23: 47-50 ms on WebGL2).
- */
-// The idle skip (CPS H8 step 2b) records the actor's subtree alone and assumes the shadow layer holds nothing else:
-// `markCasters` is the only code that enables it, and a body part that leaves the body is removed, never re-parented
-// (the batch-2 review, 2026-11-03). A clone of a marked mesh inherits the layer: whoever clones one into the world
-// disables `SHADOW_LAYER` on the copy, or the skipped map goes stale.
-export function markCasters(actor: Object3D): void {
-  actor.traverse((o) => {
-    if (o.userData['effectLightPass'] === true) o.layers.disable(SHADOW_LAYER);
-    else o.layers.enable(SHADOW_LAYER);
-  });
-}
+// `markCasters` and `unmarkCasters` (who is on the map's layer) live in `./shadowLayer` with the layer itself, imported
+// above and re-exported: no three.js there, so `./sights` reaches them without this module's graph (LATER 2271's fold).
 
 const _vertex = new Vector3();
 const _part = new Box3();
@@ -530,6 +518,7 @@ function recordDrawInputs(r: FrameInputs, actor: Object3D): void {
   actor.traverse((object) => {
     const o = object as Drawn;
     r.push(o); r.push(o.visible); r.push(o.layers.mask); r.matrix(o.matrixWorld); r.push(o.frustumCulled); r.push(o.renderOrder);
+    r.push(o.userData['heldBand'] ? heldPartDrawn(o) : null);   // R610 / R620 (Codex (b)): a held part's band flipping redraws the map
     r.push(o.children.length);
     recordVertices(r, o);
     const materials = o.material;

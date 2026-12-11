@@ -96,7 +96,7 @@ describe('WM-PACKS-SETTING: the two TEXTURES rows (a browser adaptation)', () =>
       release?.(); release = setTexturePackSource(m, sizeOf);
       const base = sampleAdapters();
       const rows = texturePackSpecs().map((s) => ({ ...s.row, ...(s.row.action ? {} : { values: s.values(), def: 0 }) }));
-      const cats: readonly OptCat[] = [{ id: 'display', label: 'Display', icon: 'display', family: 'game', rows }];
+      const cats: readonly OptCat[] = [{ id: 'display', label: 'Display', icon: 'display', family: 'settings', rows }];   // LUI-2: the one rail family
       const A: Adapters = { ...base, mods: m, options: { ...base.options, categories: () => cats, value: (id: string) => (id === TEXTURE_PACK_ROW ? pack().get() ?? 0 : 0) } };
       const S = createState(A, 'page');
       S.opt.cat = 0;
@@ -294,7 +294,7 @@ describe('the link row opens the MODS screen through the launcher\'s own doAct(\
     release = setTexturePackSource(m, sizeOf);
     const base = sampleAdapters();
     const rows = texturePackSpecs().map((s) => ({ ...s.row, ...(s.row.action ? {} : { values: s.values() }) }));
-    const cats: readonly OptCat[] = [{ id: 'display', label: 'Display', icon: 'display', family: 'game', rows }];
+    const cats: readonly OptCat[] = [{ id: 'display', label: 'Display', icon: 'display', family: 'settings', rows }];   // LUI-2: the one rail family
     const A: Adapters = { ...base, mods: m, options: { ...base.options, categories: () => cats } };
     const S = createState(A, 'page');
     const host: Host = { render: vi.fn(), announce: vi.fn(), fit: vi.fn(), close: vi.fn() };
@@ -324,7 +324,7 @@ describe('the whole console: a pointer step on the drawn row writes once and red
     const sample = sampleAdapters();
     page = bootConsole(document, window, { ...sample, data: 'live', states: undefined, options } as Adapters, { keymap: true });
     try {
-      page.ctl.doAct('opt:display');
+      page.ctl.doAct('opt:video');   // LUI-2: Video (was Display)
       page.ctl.press('down');                                          // pad mode, as the e2e's keys leave it
       page.render();
       const row = (): HTMLElement => document.querySelector<HTMLElement>(`#stage .cx-r[data-id="${TEXTURE_PACK_ROW}"]`)!;

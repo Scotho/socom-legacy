@@ -1,12 +1,17 @@
 import { btn, dpad, esc, ico, shoulders, type FaceButton } from '../icons';
 import { closesOnly, extractButtons } from './extract';
-import { REMAP_STANCE_ROW, remapBindOfRow, remapDeadRow, remapExtraAt } from './remap';
+import { REMAP_STANCE_ROW, remapBindOfRow, remapDeadSide, remapExtraAt, remapSlotRow } from './remap';
+import { PRESSURE_SETUP_CONNECT_ROW, PRESSURE_SETUP_TEST_ROW } from './pressureSetup';
 import { fieldMeta, personaItems } from './profile';
-import { customItems, lobbyRoomItems } from './lobbies';
+import { briefingCardFlips, briefingCardHint, briefingCrossWords, customItems, lobbyRoomItems } from './lobbies';
 import { overlayDiscLine, sourceMenuHtml } from './home';
+import { replayMatchOf } from './report';                           // LUI-19
 import { senderButtons, shareCrossWord } from './discShare';
 import { SEND_BACK, SEND_CLOSE, SEND_COPY_LINK, SEND_NO, SEND_ROW_VERB, SEND_STOP, SEND_YES, SHARE_ROW_VERB } from '../../discShareWords';
 import { COPY_LAUNCHER_ADDRESS, installCopyOffered } from '../../pwa/install';
+import { POINTER_KEY, SAYS_WHY_KEY, handledKeys, pointerPrompt, type HandledButton, type HandledKeys } from '../grammar';
+import { hasViewerPad, VIEWER_PAD_HINTS } from '../../modern/replays/viewerKeys';   // LUI-17: the replay pad map's words
+import { NARROW_PX, rootFontPx } from '../fit';
 import {
   CATS, DISC_SOURCES, MODS_DROP_ROW, MODS_FIRST_PACK_ROW, MODS_TEXTURE_ROW, modsTestHdRow, PLAY_LABEL, PLAY_NEED_WORDS, RESUME_LABEL, canChangeRow, canResetRow, deployChecks, isToggleRow, optRowsNow, LOADOUT_SAVE_ROW, PERSONA_DELETE_ROW, PERSONA_GENDER_ROW, PERSONA_NEW_CREATE_ROW, PERSONA_NEW_GENDER_ROW, cardNames, discSource, homeItems, inert, loadoutRows, loadoutSideItems, optCategories, overGame, playNeed, replayRows, replayStatus, roomFull, roundRunning, selectedRoom, serverItems, startLabel,
   startReady, visibleRooms, browseRows, BROWSE_CUSTOM, type Adapters, type Button, type ConsoleState, type LoadoutLocked,
@@ -21,17 +26,143 @@ import {
  */
 
 /** One legend prompt: its glyph (`cross` ... `triangle`, `dpad-h`, `dpad-v`, or shoulder words), its verb, its press. */
-export interface Prompt { k: string; label: string; act: Button | null }
+export interface Prompt { k: string; label: string; act: Button | null; rank?: number }
 
 /**
  * `paged` (CX-12): the screen's list is taller than its pane, so L2 / R2 page it (`../grammar` `pageList`, `./frame`
  * `pageRows`): "Page" on L2 R2 after the screen's own prompts, its click R2's (a page down), as Filter's is.
  */
-export function prompts(s: ConsoleState, a: Adapters, paged = false): Prompt[] {
+export function prompts(s: ConsoleState, a: Adapters, paged = false, view?: BarView): Prompt[] {
+  // LUI-1: the account menu open takes Circle alone (`../grammar` `pressNow`), so the bar names Circle alone.
+  if (s.accountOpen) return [{ k: 'circle', label: 'Close', act: 'circle' }];
   const out: Prompt[] = [];
   const all = prompted(s, a, out);
-  if (paged && all) out.push({ k: 'L2 R2', label: 'Page', act: 'r2' });
-  return out;
+  const keys = handledKeys(s, a);
+  const shown = keys ? handled(out, keys) : out;
+  if (paged && all) shown.push({ k: 'L2 R2', label: 'Page', act: 'r2', rank: PROMPT_RANK.page });
+  return view ? fitBar(shown, view, Number(a.options.value('uiscale')) || 0) : shown;
+}
+
+/**
+ * LUI-1 (the box run at 67c1913088, `lr45Close.test.ts` N6) and HINT-BAR-FIT (the render of the tip at 1280x720): a
+ * prompt's rank when the bar has no room for every true hint, a higher rank leaving first -- the Triangle the legend adds
+ * for the account (named in the header's account mark too), then L2 R2 Page, then the screen's own hints (the last of
+ * them first: the legend lists them most needed first); `keep`, Cross and Circle (and a dialog's prompts), never leaves.
+ * A hint left out is not a lie: the handler still takes the button. A hint is drawn whole or not at all (`fitWhole`).
+ */
+export const PROMPT_RANK = { keep: 0, own: 1, page: 2, account: 3 } as const;
+
+/**
+ * HINT-BAR-FIT: which of the hints (`widths`, in order, in any one unit; `ranks`, `PROMPT_RANK`) are drawn in `room`,
+ * `gap` between two: while they do not fit whole, the highest rank leaves (the last of equals first); rank 0 never does.
+ * The one rule for the page (`fitLegend`, the bar measured) and the short bar's model (`fitBar`).
+ */
+export function fitWhole(widths: readonly number[], ranks: readonly number[], room: number, gap: number): boolean[] {
+  const kept = widths.map(() => true);
+  const used = (): number => { let t = 0, n = 0; widths.forEach((w, i) => { if (kept[i]) { t += w; n++; } }); return t + Math.max(0, n - 1) * gap; };
+  while (used() > room) {
+    let at = -1;
+    ranks.forEach((r, i) => { if (kept[i] && r > 0 && (at < 0 || r >= ranks[at]!)) at = i; });
+    if (at < 0) break;
+    kept[at] = false;
+  }
+  return kept;
+}
+
+/**
+ * HINT-BAR-FIT (the render of the tip at 1280x720: Account and Page cut under the bar's fade beside LAUNCH, "Clear tar..."
+ * ellipsized): the page's bar measured after each draw and on a resize (`../app`): the hints its prompts' box has no room
+ * for -- the room it really has beside the disc chip, the device marks and START, whatever START's label -- are hidden
+ * whole by rank (`fitWhole`, each list item's `data-rank`); every one shown again first. Nothing with no layout.
+ */
+export function fitLegend(doc: Document): void {
+  const box = doc.querySelector<HTMLElement>('#legend .cx-prompts, .cx-legend .cx-prompts');
+  if (!box) return;
+  const items = [...box.children] as HTMLElement[];
+  for (const li of items) li.hidden = false;
+  if (!(box.clientWidth > 0)) return;
+  const cs = doc.defaultView?.getComputedStyle(box);
+  const num = (v: string | undefined): number => parseFloat(v ?? '') || 0;
+  const room = box.clientWidth - num(cs?.paddingLeft) - num(cs?.paddingRight);
+  const kept = fitWhole(items.map((li) => li.offsetWidth), items.map((li) => Number(li.dataset['rank'] ?? 0) || 0), room, num(cs?.columnGap));
+  items.forEach((li, i) => { li.hidden = !kept[i]; });
+}
+
+/** LUI-1: the viewport the bar is drawn in, in CSS px. */
+export interface BarView { w: number; h: number }
+
+/** LUI-1: the short landscape bar `../console.css` tightens -- `(width > 760px) and (max-height: 550px) and (orientation: landscape)`. */
+export const shortBar = (v: BarView): boolean => v.w > NARROW_PX && v.h <= 550 && v.w > v.h;
+
+/**
+ * LUI-1: the short bar's measures (`../console.css`, its short landscape rule; `shared/ds/components.css`), in rem. A
+ * prompt: its padding 0.375 + 0.5, its glyph-to-word gap 0.375, its pill's -0.375 margin; a face glyph 1.75, the D-pad
+ * 2, a shoulder chip 2.25 with 0.375 between two; its word at 0.875rem x the text scale 1.08 and 0.5em a character (the
+ * body face's bound, `lr45Close.test.ts` ADV_BODY). Between prompts 0.75; the prompts' box 0.375 + 1 padding, -0.375
+ * margin. Beside them (measured at 844x390, the N6 run): the three marks 10.3125, START GAME 9.9219, the legend's two
+ * gaps 1.5; and the page's side padding, 12 px each side. A longer START (a launch target named) is not modelled here:
+ * the page measures the bar it has and hides what still does not fit, whole (`fitLegend`, HINT-BAR-FIT).
+ */
+const SHORT_BAR = { pill: 0.875, face: 1.75, dpad: 2, shoulder: 2.25, shoulderGap: 0.375, char: 0.5 * 0.875 * 1.08, between: 0.75, box: 1, beside: 10.3125 + 9.9219 + 1.5, sidePx: 24 } as const;
+
+/** LUI-1: a prompt's width on the short bar, in rem (`SHORT_BAR`). */
+function promptRem(p: Prompt): number {
+  const n = p.k.split(' ').length;
+  const glyph = p.k.startsWith('dpad') ? SHORT_BAR.dpad : FACE.includes(p.k) ? SHORT_BAR.face : n * SHORT_BAR.shoulder + (n - 1) * SHORT_BAR.shoulderGap;
+  return SHORT_BAR.pill + glyph + p.label.length * SHORT_BAR.char;
+}
+
+/**
+ * LUI-1: on the short bar, the prompts that do not fit beside the marks and START leave by `PROMPT_RANK`, the highest
+ * rank first (the last of equals first); a prompt of rank 0 never leaves. Any other bar keeps every prompt. A rule by
+ * width, for every screen.
+ */
+function fitBar(list: readonly Prompt[], v: BarView, ui: number): Prompt[] {
+  const kept = [...list];
+  if (!shortBar(v)) return kept;
+  const room = (v.w - SHORT_BAR.sidePx) / rootFontPx(v.w, v.h, ui) - SHORT_BAR.beside;
+  const keep = fitWhole(kept.map(promptRem), kept.map((p) => p.rank ?? PROMPT_RANK.keep), room - SHORT_BAR.box, SHORT_BAR.between);   // HINT-BAR-FIT: the one rule
+  return kept.filter((_, i) => keep[i]);
+}
+
+/** LUI-1: the buttons a prompt stands for -- the D-pad's axis, a shoulder pair, or its one press (LUI-17: L3, SELECT). */
+export function promptButtons(p: Prompt): HandledButton[] {
+  if (p.k === 'dpad-h') return ['left', 'right'];
+  if (p.k === 'dpad-v') return ['up', 'down'];
+  if (p.k === 'L1 R1') return ['l1', 'r1'];
+  if (p.k === 'L2 R2') return ['l2', 'r2'];
+  if (p.k === 'L3') return ['l3'];
+  if (p.k === 'SELECT') return ['select'];
+  // LUI-17 mend: a face hint with no act (the viewer world own: drawn, not clickable) still names its button
+  if (!p.act && FACE.includes(p.k)) return [p.k as Button];
+  return p.act ? [p.act] : [];
+}
+
+/**
+ * LUI-1 (lane UI, the truthful hint bar; a browser adaptation, OT.R28): the screen's prompts kept only where its press
+ * handler takes the button (`../grammar` `handledKeys`) -- a press that only says why it cannot is not offered -- and each
+ * thing named once (the Server screen offered Refresh on Cross and on Square; the first prompt keeps it). A pad's Cross
+ * that waits for the pointer says so. Triangle is named wherever it opens the account or the sign-in and no prompt
+ * already does that.
+ */
+function handled(out: readonly Prompt[], keys: HandledKeys): Prompt[] {
+  const shown: Prompt[] = [];
+  const done = new Set<string>();
+  for (const p of out) {
+    const did = promptButtons(p).map((b) => keys[b]).find((x) => x !== undefined && x !== SAYS_WHY_KEY);
+    if (did === undefined) continue;
+    // HINT-BAR-FIT: Cross and Circle are kept; the screen's other hints may leave the bar by rank (`PROMPT_RANK`).
+    const rank = p.rank ?? (p.act === 'cross' || p.act === 'circle' ? PROMPT_RANK.keep : PROMPT_RANK.own);
+    if (p.k.startsWith('dpad') || !p.act) { shown.push({ ...p, rank }); continue; }
+    if (done.has(did)) continue;
+    done.add(did);
+    shown.push(did === POINTER_KEY && p.act === 'cross' ? { ...p, rank, label: pointerPrompt(p.label) } : { ...p, rank });
+  }
+  const t = keys.triangle;
+  if ((t === 'account' || t === 'signin') && !shown.some((p) => p.act === 'triangle') && !done.has(t)) {
+    shown.push({ k: 'triangle', label: t === 'account' ? 'Account' : 'Sign in', act: 'triangle', rank: PROMPT_RANK.account });
+  }
+  return shown;
 }
 
 /** The context's prompts into `out`; answers false where nothing may follow them (a dialog, a listen). */
@@ -57,6 +188,7 @@ function prompted(s: ConsoleState, a: Adapters, out: Prompt[]): boolean {
     add('triangle', 'Space', 'triangle');
     add('L2', s.q.shift ? 'Shift on' : 'Shift', 'l2');
     add('R2', 'Search', 'r2');
+    if (a.rooms.filters().length > 1) add('L1 R1', 'Filter', 'r1');     // LUI-9: the room filter, under Triangle
     return false;
   }
   if (s.overlay === 'field') {
@@ -69,7 +201,13 @@ function prompted(s: ConsoleState, a: Adapters, out: Prompt[]): boolean {
     add('R2', fieldMeta(s, a).done === 'SAVE' ? 'Save' : 'Done', 'r2');
     return false;
   }
-  if (s.overlay === 'agreement') { add('cross', 'Choose', 'cross'); add('dpad-v', 'Scroll', null); add('circle', 'Decline', 'circle'); return false; }
+  if (s.overlay === 'agreement') {
+    // R681 (the review of c8523cdb99): over the privacy notice Cross and Circle both go back to the agreement (no Choose,
+    // no Decline: nothing there is accepted or declined); the words are the adaptation's (`../adapters/session`).
+    const pv = a.session.agreement?.privacy;
+    if (pv && s.ag.view === 'privacy') { add('cross', pv.legend.agreement, 'cross'); add('dpad-v', 'Scroll', null); add('triangle', pv.legend.agreement, 'triangle'); add('circle', pv.legend.back, 'circle'); return false; }
+    add('cross', 'Choose', 'cross'); add('dpad-v', 'Scroll', null); if (pv) add('triangle', pv.legend.open, 'triangle'); add('circle', 'Decline', 'circle'); return false;
+  }
   if (s.overlay === 'extract') {
     // DX-3: the extraction's popover (`./extract` `extractPress`): Circle cancels while it runs (Stop the check for a
     // check); on a refusal Cross presses the focused button (Try again, Resume, Check again, or Continue from the disc),
@@ -106,10 +244,42 @@ function prompted(s: ConsoleState, a: Adapters, out: Prompt[]): boolean {
   if (s.overlay === 'viewer') {
     // CX-15: the replay viewer over the page -- what Cross presses there by the control's own name (the viewer's words),
     // or on the seek bar the D-pad's jump; Circle is Close.
-    const f = a.replays.watching?.()?.focused();
+    // LUI-17 (RB.R9): with a recording open, the pad map after Close (`../grammar` `viewerHandled`; the words
+    // `VIEWER_PAD_HINTS`); with the replay menu open, Circle closes the menu and nothing else is offered.
+    // LUI-20 on HINT-BAR-FIT (the coordinator's order): every hint ranked by how much it is needed -- Cross and Circle
+    // kept; START, L1 R1, L2 R2 the screen's own (the last of them first to go); the D-pad seek hint next to go; L3 and
+    // SELECT first to go (SELECT, then L3). The bar is drawn focused hint first (the launcher's convention), then Back,
+    // then the map, and fits by `fitWhole` (`fitLegend` on the page, `fitBar`'s model).
+    const VIEW_RANK = { own: PROMPT_RANK.own, seek: PROMPT_RANK.page, extra: PROMPT_RANK.account } as const;
+    const w = a.replays.watching?.();
+    // LUI-17 mend: the world focused -- what the world does with its buttons (the keys list's words), Circle Back; Cross and
+    // Circle carry rank 0, so a short bar keeps them (`fitBar`, unchanged)
+    // After LUI-16 8872231664 a click on a shown hint is its press: the world hints only name what the world does (the frame
+    // reads those buttons; the console asks nothing of them), so they carry no act and are drawn, not clickable; Back is.
+    if (hasViewerPad(w) && w.worldFocused()) {
+      out.push({ k: 'cross', label: VIEWER_PAD_HINTS.worldFree, act: null, rank: PROMPT_RANK.keep });   // LUI-20: Cross kept
+      add('circle', VIEWER_PAD_HINTS.back, 'circle');
+      out.push({ k: 'dpad-h', label: VIEWER_PAD_HINTS.worldPlayer, act: null, rank: PROMPT_RANK.page });
+      out.push({ k: 'dpad-v', label: VIEWER_PAD_HINTS.worldScenic, act: null, rank: PROMPT_RANK.page });
+      out.push({ k: 'triangle', label: VIEWER_PAD_HINTS.worldInView, act: null, rank: PROMPT_RANK.page });
+      out.push({ k: 'square', label: VIEWER_PAD_HINTS.worldUp, act: null, rank: PROMPT_RANK.page });
+      out.push({ k: 'SELECT', label: VIEWER_PAD_HINTS.scoreboard, act: null, rank: PROMPT_RANK.page });
+      return false;
+    }
+    const f = w?.focused();
     if (f?.kind === 'control') add('cross', f.label, 'cross');
-    else if (f?.kind === 'seek') add('dpad-h', f.label, null);
-    add('circle', 'Close', 'circle');
+    else if (f?.kind === 'seek') out.push({ k: 'dpad-h', label: f.label, act: null, rank: VIEW_RANK.seek });
+    const map = hasViewerPad(w) && w.mapped() ? w : null;
+    // LUI-17 mend: Circle is named Back in every state (LUI-1), the menu's and the viewer's alike
+    if (map?.menuOpen()) { add('circle', VIEWER_PAD_HINTS.back, 'circle'); return false; }
+    add('circle', VIEWER_PAD_HINTS.back, 'circle');
+    if (map) {
+      add('START', VIEWER_PAD_HINTS.start, 'options');
+      add('L1 R1', VIEWER_PAD_HINTS.jump, 'r1');
+      out.push({ k: 'L2 R2', label: VIEWER_PAD_HINTS.round, act: 'r2', rank: VIEW_RANK.own });
+      out.push({ k: 'L3', label: VIEWER_PAD_HINTS.kill, act: null, rank: VIEW_RANK.extra });
+      out.push({ k: 'SELECT', label: VIEWER_PAD_HINTS.scoreboard, act: null, rank: VIEW_RANK.extra });
+    }
     return false;
   }
   if (s.screen === 'home') {
@@ -199,8 +369,7 @@ function prompted(s: ConsoleState, a: Adapters, out: Prompt[]): boolean {
     // offered under CUSTOM where there is a custom matches adapter, else where the rooms can be read again (a lost session
     // offers none, the CX-LOBBIES review's F2).
     if (s.rooms.kind === BROWSE_CUSTOM ? !!a.custom : refreshes(a)) add('square', 'Refresh', 'square');
-    if (a.rooms.search) add('triangle', 'Search', 'triangle');
-    add('L2 R2', 'Filter', 'r2');
+    add('triangle', 'Search and filter', 'triangle');                  // LUI-9: the filter under Triangle (L2 / R2 freed)
     // LR2 review F1: Left / Right step the left column's ALL / CLASSIC / CUSTOM, named as the column is ("Show"), the D-pad's
     // left / right glyph as the legend's other steppers draw it.
     add('dpad-h', 'Show', null);
@@ -209,11 +378,16 @@ function prompted(s: ConsoleState, a: Adapters, out: Prompt[]): boolean {
     if (replayRows(a).length) add('cross', roundRunning(s) ? 'After the round' : a.disc.state() === 'ready' ? 'Watch' : 'Needs disc', 'cross');
     else { const status = replayStatus(a); if (status) add('cross', status.verb, 'cross'); }
     add('circle', 'Back', 'circle');
+    // LUI-19: where the match is stored; before Refresh, so the bar fit (own hints leave from the last) keeps it longer
+    if (replayMatchOf(s, a) !== null) add('triangle', 'Match report', 'triangle');
     add('square', 'Refresh', 'square');
+  } else if (s.screen === 'report') {
+    add('circle', 'Back', 'circle');                                  // LUI-19: the match report (`../grammar` `pressReport`)
   } else if (s.screen === 'server') {
     // CX-28: the Server screen. Cross is the focused row's verb; Square refreshes; Circle goes back to Play online.
     const it = serverItems(a)[s.sv.row];
     if (it) add('cross', it.verb, 'cross');
+    else if (s.sv.row >= serverItems(a).length) add('dpad-v', 'Read', null);   // LUI-6: on the announcement, Up / Down read it
     add('circle', 'Back', 'circle');
     add('square', 'Refresh', 'square');
   } else if (s.screen === 'mods') {
@@ -228,7 +402,8 @@ function prompted(s: ConsoleState, a: Adapters, out: Prompt[]): boolean {
     if (row?.up || row?.down) add('dpad-h', 'Order', null);
     add('circle', 'Back', 'circle');
   } else if (s.screen === 'options') {
-    if (s.opt.zone === 'cats') { add('cross', 'Open', 'cross'); add('circle', 'Back', 'circle'); }
+    // LUI-1: L1 / R1 step the tab from the tabs too (`../grammar` `pressNow`), so they are named here as on the rows.
+    if (s.opt.zone === 'cats') { add('cross', 'Open', 'cross'); add('circle', 'Back', 'circle'); if (!s.opt.panel) add('L1 R1', 'Category', 'r1'); }
     else {
       const row = optRowsNow(s, a)[s.opt.row];
       // LR-20 (the LR.R11 side-by-side's P4): Cross is named by what it does on the row's kind -- a link (Appearance's
@@ -295,10 +470,14 @@ function prompted(s: ConsoleState, a: Adapters, out: Prompt[]): boolean {
     if (v?.kind === 'signed-in') add('square', 'Refresh', 'square');
   } else if (s.screen === 'room') {
     // CX-LOBBIES: Open on a game of the room; its players are read only. Square reads the list again.
-    if (lobbyRoomItems(a, s.lb.room)[s.lb.row]?.kind === 'game') add('cross', 'Open', 'cross');
+    const it = lobbyRoomItems(a, s.lb.room)[s.lb.row];
+    if (it?.kind === 'game' && it.id !== undefined) add('cross', briefingCrossWords(s, a, it.id), 'cross');   // LUI-9: as the card says it
     add('circle', 'Back', 'circle');
     if (refreshes(a)) add('square', 'Refresh', 'square');
-    if (clears(s, a)) add('L1', 'Clear target', 'l1');
+    // LUI-12: the card view they switch to, before the tabs: the screen own hints leave from the last (HINT-BAR-FIT), and
+    // the tabs are drawn and clickable on the screen, while the card flip is found only here.
+    if (briefingCardFlips(s, a)) add('L2 R2', briefingCardHint(s), 'r2');
+    add('L1 R1', 'Games or players', 'r1');                             // LUI-9: the tabs (Clear target on Browse rooms and a game)
   } else if (s.screen === 'game') {
     add('circle', 'Back', 'circle');
     if (refreshes(a)) add('square', 'Refresh', 'square');
@@ -308,32 +487,41 @@ function prompted(s: ConsoleState, a: Adapters, out: Prompt[]): boolean {
     if (customItems(s, a)[s.lb.crow]?.kind === 'match' && !overGame(s)) add('cross', 'Join', 'cross');
     add('circle', 'Back', 'circle');
     add('square', 'Refresh', 'square');
+  } else if (s.screen === 'pressureSetup') {
+    // DS3-SXS: the steps walk with the d-pad; Cross on the Connect step is Connect (a browser chooser: a click or a key);
+    // the links are the mouse's (a pad's press is no user gesture, so it opens no tab).
+    add('dpad-v', 'Step', null);
+    if (s.ps.row === PRESSURE_SETUP_CONNECT_ROW && (globalThis.navigator as { hid?: unknown } | undefined)?.hid) add('cross', 'Connect', 'cross');
+    if (s.ps.row === PRESSURE_SETUP_TEST_ROW) { add('dpad-h', 'Split', null); add('cross', 'Reset to PS2', 'cross'); }   // OT.R177; codex F2 (Square too)
+    add('circle', 'Back', 'circle');
   } else if (s.screen === 'remap') {
     // CX-14: while a binding is listened for, every pad button is the binding's but L1 + R1 together, which cancel (the
     // prompt's click is Circle's, which cancels too); otherwise the row's change, Back, the tuner's reset, Restore defaults.
-    // LATER 380: the teach pass -- the raw pad holds and taps its own way; the one prompt is Circle's Skip on a step that
-    // may be skipped (the taught Circle's tap does it on the pad; #491's review, 3), Not now the panel's own button.
-    // Before it, Start and Back.
+    // LATER 380: the teach pass -- the raw pad holds and taps its own way. LATER 2019: Circle's Skip on any step leaves the
+    // whole pass (the taught Circle's tap does it on the pad), Cross's Next passes a step that may be skipped (the taught
+    // Cross's tap). Before it, Start and Back -- but for a pad whose pass was skipped, which gets the list's prompts.
     const rm = a.remap?.current() ?? null;
     const teach = rm?.teachState() ?? null;
-    if (teach) { if (!teach.required) add('circle', 'Skip', 'circle'); return false; }
-    if (rm?.raw && rm.teachable() && !rm.usable()) { add('cross', 'Start', 'cross'); add('circle', 'Back', 'circle'); return true; }
-    if ((rm?.listening() ?? -1) >= 0) { add('L1 R1', 'Cancel', 'circle'); return false; }
+    if (teach) { if (!teach.required) add('cross', 'Next', 'cross'); add('circle', 'Skip', 'circle'); return false; }
+    if (rm?.raw && rm.teachable() && !rm.usable() && !rm.teachDeclined()) { add('cross', 'Start', 'cross'); add('circle', 'Back', 'circle'); return true; }
+    // LATER 2019 half 2: a drafting row's listen takes every raw input, L1 + R1 too (they are not taught): its Cancel is the prompt's.
+    if ((rm?.listening() ?? -1) >= 0) { add(rm?.drafting() ? 'circle' : 'L1 R1', 'Cancel', 'circle'); return false; }
     // PP-5: the dead zone and the Stance mode are tuners; Crouch and Prone listen as an action's row, Square unbinds
     // (STM.R1: SEPARATE's rows only).
-    const tuner = s.rm.row === remapDeadRow() || s.rm.row === REMAP_STANCE_ROW;
+    const tuner = remapDeadSide(s.rm.row) !== null || s.rm.row === REMAP_STANCE_ROW;   // LATER 1962: both sticks' rows
     const bind = remapBindOfRow(s.rm.row) !== undefined;
     const extra = remapExtraAt(rm, s.rm.row);                     // OBF-10b's review: an extra row's Cross is its act
-    // h59U9CLb: Extra binds shows or hides its rows (Square clears them); an Add row chooses its action and binds; a kept
-    // extra's Cross removes it.
-    const adds = extra === 'addDouble' || extra === 'addCombo';
+    // BIND-COLUMN (OT.R169): a row with two slots chooses its slot with Left / Right; Circle held on it clears the slot
+    // (a tap is Back). h59U9CLb's Extra binds prompts (Show / Hide, Action, Bind, Remove, Clear) went with its rows.
+    const slots = remapSlotRow(rm, s.rm.row);
     if (tuner) add('dpad-h', 'Change', null);
-    else if (adds) { add('dpad-h', 'Action', null); add('cross', 'Bind', 'cross'); }
-    else add('cross', extra === 'teach' ? 'Teach again' : extra === 'finish' ? 'Finish' : extra === 'extras' ? (rm?.extrasOpen ? 'Hide' : 'Show') : extra?.startsWith('bind:') ? 'Remove' : 'Change', 'cross');
-    add('circle', 'Back', 'circle');
+    else {
+      if (slots && !rm?.drafting()) add('dpad-h', 'Slot', null);   // LATER 2019 half 2: a drafting row has its primary only
+      add('cross', extra === 'teach' ? 'Teach again' : extra === 'pressureSetup' ? 'Open' : extra === 'finish' ? 'Finish' : 'Change', 'cross');
+    }
+    add('circle', slots ? 'Back · hold to clear' : 'Back', 'circle');
     if (tuner) add('square', 'Reset to default', 'square');
     else if (bind) add('square', 'Unbind', 'square');
-    else if (extra === 'extras' && rm && rm.extraList().length > 0) add('square', 'Clear', 'square');
     add('triangle', 'Restore defaults', 'triangle');
   }
   return true;
@@ -373,15 +561,18 @@ export const OVERLAY_TAG_WORDS = 'Browser adaptation, not part of the original';
 export const legendReady = (s: ConsoleState, a: Adapters): boolean => startReady(s, a) && s.overlay !== 'signin' && s.overlay !== 'search' && s.overlay !== 'viewer' && s.overlay !== 'extract' && s.overlay !== 'field';
 
 /** The legend's prompts, drawn (`prompts`). */
-function promptsHtml(s: ConsoleState, a: Adapters, paged: boolean): string {
-  return prompts(s, a, paged).map((p) => {
+function promptsHtml(s: ConsoleState, a: Adapters, paged: boolean, view?: BarView): string {
+  return prompts(s, a, paged, view).map((p) => {
     const glyph = FACE.includes(p.k) ? btn(p.k as FaceButton) : p.k === 'dpad-h' ? dpad('h') : p.k === 'dpad-v' ? dpad('v') : shoulders(p.k);
-    return `<li>${p.act ? `<button type="button" class="cx-prompt" data-act="press" data-b="${p.act}">` : '<span class="cx-prompt">'}${glyph}<span class="cx-label">${esc(p.label)}</span>${p.act ? '</button>' : '</span>'}</li>`;
+    return `<li data-rank="${p.rank ?? PROMPT_RANK.keep}">${p.act ? `<button type="button" class="cx-prompt" data-act="press" data-b="${p.act}">` : '<span class="cx-prompt">'}${glyph}<span class="cx-label">${esc(p.label)}</span>${p.act ? '</button>' : '</span>'}</li>`;
   }).join('');
 }
 
+/** LUI-1: the page's viewport for `fitBar`, where there is a window; none otherwise (every prompt kept). */
+const pageView = (): BarView | undefined => (typeof globalThis.innerWidth === 'number' && typeof globalThis.innerHeight === 'number' ? { w: globalThis.innerWidth, h: globalThis.innerHeight } : undefined);
+
 /** `paged` (CX-12): the screen's list overflows its pane, so the prompts end with L2 R2 "Page" (`prompts`). */
-export function legendHtml(s: ConsoleState, a: Adapters, paged = false): string {
+export function legendHtml(s: ConsoleState, a: Adapters, paged = false, view: BarView | undefined = pageView()): string {
   const ready = startReady(s, a);
   // Under the on-screen keyboard (ConsoleLegend README); and under the replay viewer (CX-15) and the extraction's popover
   // (DX-3), where START is not read.
@@ -449,7 +640,7 @@ export function legendHtml(s: ConsoleState, a: Adapters, paged = false): string 
     const discMark = `<span class="cx-markbox"><button type="button" class="cx-mark is-${disc} cx-status--${over ? (over.ok ? 'ready' : 'warning') : discTone}${menu && s.src.open ? ' is-open' : ''}" data-mark="disc" data-tone="${tone}"${over ? ` data-disc-line="${over.state}"` : ''} data-act="discmark"${menu ? ` aria-haspopup="menu" aria-expanded="${s.src.open}"` : ''} aria-label="${esc(markTip)}" title="${esc(markTip)}">${glyph('disc')}${hidden}</button>${menu ? sourceMenuHtml(s, a) : ''}</span>`;
     return `
     <ul class="cx-prompts" aria-label="Controller prompts">
-      ${promptsHtml(s, a, paged)}
+      ${promptsHtml(s, a, paged, view)}
     </ul>
     <div class="cx-cluster cx-cluster--marks${start ? ' cx-cluster--start' : ''}"><div class="cx-marks" aria-label="Device status">${discMark}${mark('pad', pad ? 'ok' : 'warn', pad ? 'Controller connected' : 'No controller connected')}${mark('mic', micTone, mic ? 'Microphone on' : 'Microphone off (optional)')}</div>${start}</div>
     ${s.mode === 'overlay' ? `<p class="cx-overlaytag" data-overlay-label>${OVERLAY_TAG_WORDS}</p>` : ''}
@@ -457,7 +648,7 @@ export function legendHtml(s: ConsoleState, a: Adapters, paged = false): string 
   }
   return `
     <ul class="cx-prompts" aria-label="Controller prompts">
-      ${promptsHtml(s, a, paged)}
+      ${promptsHtml(s, a, paged, view)}
     </ul>
     ${showCluster ? `<div class="cx-cluster">
       <div class="cx-devices" aria-label="Device status">${device('pad', pad, pad ? 'Controller connected' : 'No controller connected')}${device('mic', mic, mic ? 'Microphone on' : 'Microphone off (optional)')}</div>

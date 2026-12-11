@@ -257,13 +257,13 @@ describe.skipIf(!MP2 || !PACK || !READERC)(`PRONE-THROW-HITBOX: the room's hit p
     return worst;
   };
 
-  it("the clips: every throw and placing clip the page's hands play is among the room's (HIT_POSE_CLIPS and the server skeleton's motion); the reading is 'fire-throw-reload' (RELOAD-HITPOSE)", () => {
+  it("the clips: every throw and placing clip the page's hands play is among the room's (HIT_POSE_CLIPS and the server skeleton's motion); the reading is 'fire-throw-reload-flinch' (RELOAD-HITPOSE; LATER 1883)", () => {
     const held = new Set(seal().motion!.clips.map((c) => c.name));
     for (const name of THROW_CLIPS) {
       expect(HIT_POSE_CLIPS, name).toContain(name);
       expect(held.has(name), name).toBe(true);
     }
-    expect(HIT_POSE_LAYERS_READING).toBe('fire-throw-reload');
+    expect(HIT_POSE_LAYERS_READING).toBe('fire-throw-reload-flinch');
   });
 
   for (const c of CASES) {

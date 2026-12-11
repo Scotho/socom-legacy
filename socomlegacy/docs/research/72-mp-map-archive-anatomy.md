@@ -400,6 +400,7 @@ created at load from `grid_params`.
   (`research/recom/src/gamez/zArchive/zar_main.cpp:676-790`).
 - **World-root reader**: small; flat key fetches; the only structs are `GlobalLighting` (112 B), `camera` (144 B)
   and `grid_params` (20 B) (`node_saveload.cpp:236-341`).
+  The `camera` record's `m_hfov` (0.6109) is read and then overwritten at load with 35 deg exact (LATER 1765; research 84 s5).
 - **Scene-graph reader (`MP*_GEO.ZED`)**: small; `nparams` is a 4x4 matrix plus bbox; recurse `children`;
   `model_name` is the prototype reference (`node_io.cpp:251-320`).
   **Superseded 2026-09-21:** the 96 bytes are matrix 64 + bbox **24** + `m_type` u32 + flags u32, and

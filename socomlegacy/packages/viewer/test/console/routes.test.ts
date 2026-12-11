@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HOME_CATEGORY, createState, optCategories, type Adapters, type ConsoleState } from '../../src/console/state';
+import { CATS, HOME_CATEGORY, createState, optCategories, type Adapters, type ConsoleState } from '../../src/console/state';
 import { sampleAdapters } from '../../src/console/sampleAdapters';
 import { gamePath } from '../../src/console/adapters/gamePath';
 import { inviteAt } from '../../src/console/adapters/invite';
@@ -100,6 +100,21 @@ describe('CX-33: the launcher route table', () => {
     expect(launcherBackLabel(s)).toBe('Profiles');
     s.screen = 'personaNew';
     expect(launcherBackLabel(s)).toBe('Profiles');
+  });
+
+  // LUI-6 (LUI.R5): Server status is one item under Online; its Back names the category it was opened from (was: always
+  // "Play online"), and the page under it is that category, the one Home page every category shares.
+  it("Server status goes back to the category it was opened from, under that category's name", () => {
+    const s = createState(a);
+    s.screen = 'server';
+    s.cat = CATS.findIndex((c) => c.id === 'online');
+    expect(launcherBackLabel(s)).toBe('Play online');
+    expect(launcherParentKey(s, a)).toBe('home');
+    for (const c of CATS.filter((x) => x.id !== 'online')) {
+      s.cat = CATS.indexOf(c);
+      expect(launcherBackLabel(s), c.id).toBe(c.label);
+      expect(launcherParentKey(s, a), c.id).toBe('home');
+    }
   });
 
   describe('the persona editor\'s path (a browser adaptation: a Chrome before ~117 refuses a path holding %00)', () => {

@@ -22,8 +22,8 @@ export function discordMark(): string {
   return `<svg class="cx-discord__mark" width="64" height="48" viewBox="0 0 64 48" fill="none" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><path d="${MARK_PATH}" fill="white"/></svg>`;
 }
 
-/** Opens `url` in a new tab, as the anchors do natively; the pad's Cross uses this. */
-function openNewTab(url: string): void {
+/** Opens `url` in a new tab, as the anchors do natively; the pad's Cross uses this (and System's Xbox host rows, lane X2). */
+export function openNewTab(url: string): void {
   const open = globalThis.open;
   if (typeof open !== 'function') return;
   open.call(globalThis, url, '_blank', 'noopener,noreferrer');

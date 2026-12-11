@@ -772,6 +772,14 @@ Its existing port geometry and colours are reused provisionally, explicitly belo
 that SOCOM II drew a C4 bar in that position or style. A capture of the original planting C4 through
 its explosion, including weapon changes and multiple charges, would settle the presentation.
 
+*Correction (2026-11-30, ESCORT-TIMER-BAR's read; reading, pending review -- source inspection of the decompilation's
+matched tree, not measured running):* the original registers a timed charge's fuse as the weapons' timer.
+`CZKit::HandleRemotePlaceExplosive` (0x5BC730) marks item 151 (C4), and 152 with a timer, as timed and, online, calls
+`CZWeapon::RegisterTimer(&fuse, fuse, true)` on the placer's own console (`gamez/zkit/seal_kit.cpp`); the reticle's
+`TimerProgressTick` (0x213680) draws that as the HUD's timer bar at (532, 185)-(586, 201), the fill `left / max`,
+emptying (research 175 §4b). So the original reads as drawing a C4 countdown, in the timer bar's place rather than the
+hold bar's. The adaptation above stands until the owner rules on it (OT.R64).
+
 The separate `HudModel.c4FuseBar` and draw group leave `holdBar` intact. A live or fading bomb hold has
 priority at the shared location. The C4 view hides with the prompt group under scoreboard, spectator,
 START and round-screen suppression; ordinary HUD visibility applies too. The view is cleared at round

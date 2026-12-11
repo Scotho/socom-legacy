@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
-  OUTLINER_USER_ROW, openOutlinerFilter, openSaves, outlinerFilter, outlinerFilterKind, outlinerSearch, placingTool, pressDelete, pressDuplicate,
+  OUTLINER_USER_ROW, openOutlinerFilter, openSaves, outlinerFilter, outlinerFilterKind, outlinerSearch, pressDelete, pressDuplicate, pressPlacingTool,
 } from './forgeBase';
 import { forgeStoredList } from './forgeStore';
 
@@ -83,16 +83,18 @@ test('keeps an unknown piece through save and reopen, and names the file', async
   await page.waitForTimeout(500);
   await page.reload();
   await expect(page.locator('.fx-outliner li.fx-missing')).toContainText('does_not_exist', { timeout: 30_000 });
-  await expect(page.getByLabel('Layout name')).toHaveValue('Night op');
+  // PR #6 (the Forge's owner (crispy, OT.R112), 2026-11-25: "don't show an editable textbox. just make it a readonly
+  // text"): the layout's name is a read-only span (`page.ts` `layoutNameText`), its text the name.
+  await expect(page.getByLabel('Layout name')).toHaveText('Night op');
 });
 
 test('places, multi-selects, and keeps the selection across undo and redo', async ({ page }) => {
   await page.goto('/forge');
   await expect(page.locator('.fx-outliner li.fx-missing')).toHaveCount(1, { timeout: 30_000 });
   const view = page.locator('.fx-input');
-  await placingTool(page, 'Spawn SEAL').click();
+  await pressPlacingTool(page, 'Spawn SEAL');
   await view.click({ position: { x: 200, y: 240 } });
-  await placingTool(page, 'Spawn Terrorist').click();
+  await pressPlacingTool(page, 'Spawn Terrorist');
   await view.click({ position: { x: 420, y: 300 } });
   const spawns = page.locator('.fx-outliner li.fx-team-a, .fx-outliner li.fx-team-b');
   await expect(spawns).toHaveCount(2);
@@ -116,9 +118,9 @@ test('duplicate undo selects the original, and redo selects the copy in its own 
   await page.goto('/forge');
   await expect(page.locator('.fx-outliner li.fx-missing')).toHaveCount(1, { timeout: 30_000 });
   const view = page.locator('.fx-input');
-  await placingTool(page, 'Spawn SEAL').click();
+  await pressPlacingTool(page, 'Spawn SEAL');
   await view.click({ position: { x: 200, y: 240 } });
-  await placingTool(page, 'Spawn Terrorist').click();
+  await pressPlacingTool(page, 'Spawn Terrorist');
   await view.click({ position: { x: 420, y: 300 } });
   await page.locator('.fx-outliner li.fx-missing').click();
   await pressDuplicate(page);                                           // FC2-4 (EDITOR-MAP T7): Edit > Duplicate
@@ -147,9 +149,9 @@ test('multi-delete undo selects every restored item, and redo selects nothing', 
   await page.goto('/forge');
   await expect(page.locator('.fx-outliner li.fx-missing')).toHaveCount(1, { timeout: 30_000 });
   const view = page.locator('.fx-input');
-  await placingTool(page, 'Spawn SEAL').click();
+  await pressPlacingTool(page, 'Spawn SEAL');
   await view.click({ position: { x: 200, y: 240 } });
-  await placingTool(page, 'Spawn Terrorist').click();
+  await pressPlacingTool(page, 'Spawn Terrorist');
   await view.click({ position: { x: 420, y: 300 } });
   await page.locator('.fx-outliner li.fx-missing').click();
   await page.locator('.fx-outliner li.fx-team-a').click({ modifiers: ['Shift'] });

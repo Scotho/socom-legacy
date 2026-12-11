@@ -221,6 +221,12 @@ export interface ZAnimSet {
   names: string[];
   rdrPaths: string[];
   siScripts: ZAnimSiScript[];
+  /**
+   * CMD26-MOTION (`./siScript`): each script's `Script_Data` bytes, in `siScripts` order -- a view into the archive, what
+   * `OBJECT_MOTION_SI_SCRIPT`'s tick reads (`FUN_0025f1b0` D:L108613-108618, the set's script +0x14). Absent on a set
+   * built by hand.
+   */
+  siData?: Uint8Array[];
   anims: ZAnimAnimation[];
 }
 
@@ -278,12 +284,14 @@ export function parseAnimSets(zar: Zar): ZAnimArchive {
     const siCount = u32Of(setKey, 'SoftImage_Script_Count', path);
     const siKeys = zar.child(setKey, 'SoftImage_Script_List')?.children ?? [];
     if (siKeys.length !== siCount) throw new Error(`zAnim ${path}: SoftImage_Script_Count ${siCount} but ${siKeys.length} scripts`);
+    const siData: Uint8Array[] = [];
     const siScripts = siKeys.map((k, i): ZAnimSiScript => {
       const p = need(k, 'Script_Params', `${path}/script ${i}`);
       if (p.size !== SI_PARAMS) throw new Error(`zAnim ${path}/script ${i}: Script_Params ${p.size} bytes`);
       const r = new Reader(zar.data(p));
       const dataSize = r.i32(16), data = zar.child(k, 'Script_Data');
       if ((data?.size ?? 0) !== dataSize) throw new Error(`zAnim ${path}/script ${i}: size ${dataSize} but Script_Data holds ${data?.size ?? 0}`);
+      siData.push(data ? zar.data(data) : new Uint8Array(0));
       return { path: nameAt(r.u16(0), 'a script path'), object: nameAt(r.u16(2), 'a script object'), word: r.u32(4), frameTime: r.f32(8), frameCount: r.i32(12), dataSize };
     });
 
@@ -291,7 +299,7 @@ export function parseAnimSets(zar: Zar): ZAnimArchive {
     const animKeys = zar.child(setKey, 'Animation_List')?.children ?? [];
     if (animKeys.length !== animCount) throw new Error(`zAnim ${path}: Animation_List_Count ${animCount} but ${animKeys.length} animations`);
     const anims = animKeys.map((a) => readAnimation(zar, a, `${path}/${a.name}`, nameAt, need, u32Of));
-    return { name: setKey.name, names: setNames, rdrPaths, siScripts, anims };
+    return { name: setKey.name, names: setNames, rdrPaths, siScripts, siData, anims };
   });
   return { main, names, sets };
 }

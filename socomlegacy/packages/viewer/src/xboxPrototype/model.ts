@@ -7,6 +7,7 @@ import type { PlayData } from '../motionTable';
 import { drawState, materialSpec, type MaterialSpec, type DrawState } from '../materialSpec';
 import { heldSkeleton } from '../heldItem';
 import type { BodyRig } from './runtimeAssets';
+import type { HeldBand } from '../heldBand';
 import { lodPlacements, type PrototypeLod } from './lod';
 import type { WorldPlacementSpec } from './worldPlacement';
 import { BOMB_MODEL_READING } from '../bombPage';
@@ -20,6 +21,8 @@ export interface PrototypeDraw {
   fitting?: { name: string; bone: number; offset: Matrix4 };
   scroll?: readonly [number, number] | null;
   weapon?: string;
+  /** R610 / R618 (3): a weapon part's LOD band, tested per actor at its held matrix (`../heldBand`). */
+  heldBand?: HeldBand;
   lod?: PrototypeLod;
   facade?: number;
   world?: WorldPlacementSpec;
@@ -85,7 +88,8 @@ export function prototypeDraws(map: LoadedMap, body: LoadedBody | readonly Loade
     }
   });
   for (const name of new Set(weapons)) for (const part of map.weapons?.[name]?.parts ?? []) {
-    add(part, new Matrix4(), true, Number.MAX_SAFE_INTEGER, { actor: true, weapon: name });
+    add(part, new Matrix4(), true, Number.MAX_SAFE_INTEGER, { actor: true, weapon: name,
+      ...(part.lod && part.lodAt ? { heldBand: { band: part.lod, at: part.lodAt, last: part.lodLast ?? false } } : {}) });
   }
   // Geometry/texture bytes are charged to the same arena and payload cap as every other draw, even while hidden.
   // The objective's model and the throwables' (`./walkingGrenades`: a grenade, a charge, a launched round in the air).

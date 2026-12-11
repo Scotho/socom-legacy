@@ -4,7 +4,7 @@ import { bootConsole, type ConsolePage } from '../../src/console/app';
 import { rootFontPx } from '../../src/console/fit';
 import { sampleAdapters } from '../../src/console/sampleAdapters';
 import { CATS, createState, type Adapters } from '../../src/console/state';
-import { prompts } from '../../src/console/render/legend';
+import { PROMPT_RANK, fitWhole, prompts } from '../../src/console/render/legend';
 import { declsOf as decls, fontSizeOf, rem, ruleApplies as applies, side, TIERS, words, type At, type Rule } from './cascade';
 import { mountShell } from './shell';
 
@@ -102,11 +102,12 @@ describe('LR-19 (a), P3: the legend is one line and the status never breaks', ()
         expect.soft(decl(PROMPTS, 'flex-shrink', env) ?? '1').toBe('1');
         // The lowest prompt (the last: Cross, Circle, the screen's own, then the shoulders) gives way first: its word
         // ellipsized, the others whole; past it the box fades at its end (Q3), over a padding as long as the fade.
-        expect.soft(decl(ITEM, 'flex-shrink', env), 'a prompt shrinks before the last has given way').toBe('0');
-        expect.soft(decl(LAST, 'flex-shrink', env), 'the last prompt does not give way').toBe('1');
+        expect.soft(decl(ITEM, 'flex-shrink', env), 'a prompt gives way (HINT-BAR-FIT: never, a hint is hidden whole)').toBe('0');
+        // HINT-BAR-FIT: no prompt gives way any more -- a hint is drawn whole or hidden whole by rank (`render/legend` `fitLegend`).
+        expect.soft(decl(LAST, 'flex-shrink', env), 'the last prompt gives way (a hint is whole or not drawn)').toBe('0');
         expect.soft(decl(LAST, 'min-width', env)).toBe('0');
         expect.soft(decl(LABEL, 'white-space', env), 'a prompt\'s words wrap').toBe('nowrap');
-        expect.soft(decl(LABEL, 'text-overflow', env)).toBe('ellipsis');
+        expect.soft(decl(LABEL, 'text-overflow', env), 'a hint word ellipsized (HINT-BAR-FIT: never)').toBe('clip');
         expect.soft(decl(LABEL, 'overflow', env)).toBe('hidden');
         expect.soft(decl(LABEL, 'min-width', env)).toBe('0');
         const mask = decl(PROMPTS, 'mask-image', env) ?? '';
@@ -278,7 +279,7 @@ describe('LR-19 fold, the box at 8b88093ca: a prompt\'s word is whole until the 
    * now; was LR-13's panel open on Deploy: Deploy, Back, L1 R1 Menu, Account): the bar's room -- the chip, its cog, the
    * devices and no START (LR.R22) -- and the prompts' width.
    */
-  function row(w: number, h: number, advance: number): { room: number; need: number; lastAlone: number } {
+  function row(w: number, h: number, advance: number): { room: number; need: number; lastAlone: number; each: number[]; ranks: number[]; gap: number; box: number } {
     const env: Env = { w, h, pointer: 'fine', input: 'pad' };
     const px = rootFontPx(w, h, 0);
     const a: At = { w, h, ui: 0, px, bar: 0 };
@@ -302,20 +303,31 @@ describe('LR-19 fold, the box at 8b88093ca: a prompt\'s word is whole until the 
       : k.split(' ').length * len(need(['.cx-shoulder'], 'min-width', env)) + (k.split(' ').length - 1) * len(need(['.cx-shoulders'], 'gap', env)));
     const each = said.map((p) => pill + glyph(p.k) + word(p.label, font));
     const box = len(need(PROMPTS, 'padding-left', env)) + len(need(PROMPTS, 'padding-right', env));
-    const need_ = each.reduce((s, x) => s + x, 0) + (said.length - 1) * len(need(['.cx-legend .cx-prompts'], 'gap', env)) + box;
-    return { room, need: need_, lastAlone: each[each.length - 1]! };
+    const between = len(need(['.cx-legend .cx-prompts'], 'gap', env));
+    const need_ = each.reduce((s, x) => s + x, 0) + (said.length - 1) * between + box;
+    return { room, need: need_, lastAlone: each[each.length - 1]!, each, ranks: said.map((p) => p.rank ?? PROMPT_RANK.keep), gap: between, box };
   }
 
   it('1280x720: four prompts fit whole, with the widest face the room holds them', () => {
     const r = row(1280, 720, 0.62);
     expect(r.need, `the prompts ${r.need.toFixed(0)}px in a room of ${r.room.toFixed(0)}px`).toBeLessThanOrEqual(r.room);
   });
-  it('1024x768: with the widest face the prompts before the last fit whole; past the room only the last gives way (the others never shrink)', () => {
+  // HINT-BAR-FIT (the render of the tip at 1280x720) succeeds this fold: a word is always whole now. No prompt shrinks,
+  // the last neither; past the room the lowest-ranked hint is hidden whole (`fitWhole`, measured on the page by
+  // `fitLegend`), never clipped. Was: only the last prompt gave way, its word ellipsized.
+  it('1024x768: no prompt shrinks; with the widest face the hints kept fit whole, the lowest rank hidden first, Cross kept', () => {
     // LR-23: Home's bar lost START, so the row may fit at 1024 now (was: it overflowed even with the narrowest face).
     const r = row(1024, 768, 0.62);
-    expect(r.need - r.lastAlone, `the prompts before the last ${(r.need - r.lastAlone).toFixed(0)}px in a room of ${r.room.toFixed(0)}px`).toBeLessThanOrEqual(r.room);
     const env: Env = { w: 1024, h: 768, pointer: 'fine', input: 'pad' };
     expect(decl(ITEM, 'flex-shrink', env)).toBe('0');
-    expect(decl(LAST, 'flex-shrink', env)).toBe('1');
+    expect(decl(LAST, 'flex-shrink', env), 'the last prompt gives way').toBe('0');
+    const kept = fitWhole(r.each, r.ranks, r.room - r.box, r.gap);
+    const shown = r.each.filter((_, i) => kept[i]);
+    const used = shown.reduce((s, x) => s + x, 0) + Math.max(0, shown.length - 1) * r.gap + r.box;
+    expect(used, `the hints kept ${used.toFixed(0)}px in a room of ${r.room.toFixed(0)}px`).toBeLessThanOrEqual(r.room);
+    r.ranks.forEach((k, i) => { if (k === PROMPT_RANK.keep) expect(kept[i], `hint ${i} (rank 0) kept`).toBe(true); });
+    const keptMax = Math.max(...r.ranks.filter((_, i) => kept[i]));
+    const droppedMin = Math.min(...r.ranks.filter((_, i) => !kept[i]));
+    expect(keptMax, 'a hint hidden while a lower-ranked one stays').toBeLessThanOrEqual(droppedMin);
   });
 });

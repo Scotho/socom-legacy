@@ -14,7 +14,7 @@ import { createSession, type SessionSnapshot } from '../../src/modern/session';
 
 const BASE = 'https://lobby.test';
 const T = Date.UTC(2026, 10, 15, 2, 30);
-const TAIL = 'To ask about it, contact the staff on the SOCOM II Legacy Discord.';
+const TAIL = 'Any questions or concerns? Open a ticket on the SOCOM II Legacy Discord.';
 /** Invented, never a real credential. */
 const PW = 'invented-pw';
 const NO_TIMERS = { every: () => () => {}, after: () => () => {} };
@@ -27,7 +27,7 @@ describe("OPS-A3: the overlay's sign-in says the ban's words", () => {
     const seen: SessionSnapshot[] = [];
     o.session.onChange((s) => { seen.push(s); });
     const r = await o.session.signIn({ name: 'Kilo', password: PW });
-    const words = `This account is banned until 14 Nov 2026 21:30 (15 Nov 2026 02:30 UTC). ${TAIL}\nReason: invented <b>&`;
+    const words = `This account is banned until 14 Nov 2026 21:30 (15 Nov 2026 02:30 UTC).\nReason: invented <b>&\n${TAIL}`;
     expect(r).toEqual({ ok: false, error: { code: 'banned', status: -972, message: words } });
     expect(o.session.error()).toEqual({ code: 'banned', status: -972, message: words });
     expect(seen.at(-1)).toEqual({ state: 'signed-out', account: null, error: { code: 'banned', status: -972, message: words } });

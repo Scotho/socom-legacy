@@ -13,7 +13,7 @@ import { MenuShell, type MenuShellHost } from './menuShell';
 import { DEFAULT_MENU_SCREEN, LoadState, MenuState, ShutdownState, type MapLoader } from './menuState';
 import type { PopupSlot } from './popupSlot';
 import type { BuiltDialog } from './dialogParts';
-import { playListSets } from './createGameCommands';
+import { CREATE_GAME_DEFAULT_SETS_UNMATCHED, createGameDefaultSetsStatus, playListSets, type CreateGameDefaultsStatus } from './createGameCommands';
 import { ScreenCommands, type ScreenCommandsNet } from './screenCommands';
 import { screenScripts } from './screenScripts';
 
@@ -129,6 +129,8 @@ export interface FrontEndMachineOptions {
   /** Every `LoadExecPS2` the game makes (the reboot, the shutdown), before the browser relaunches. */
   onLaunch?: (l: Launch) => void;
   online?: () => ScreenCommandsNet;
+  /** OT.R230's one warning when CREATE GAME's defaults could not be applied (`CREATE_GAME_DEFAULT_SETS_UNMATCHED`); absent, `console.warn`. */
+  warn?: (message: string) => void;
 }
 
 /**
@@ -155,6 +157,13 @@ export class FrontEndMachine {
   shutdown!: ShutdownState;
   commands!: ScreenCommands;
   valves!: ValveStore;
+  /**
+   * OT.R230: whether the menu's sets carry CREATE GAME's owner round time (`createGameDefaultSetsStatus`): CREATE GAME's
+   * `ownerDefaults` reads `applied`, so the friendly-fire default goes with it.
+   */
+  createGameDefaults: CreateGameDefaultsStatus['state'] = 'absent';
+  /** The unmatched warning said once a machine, not at every relaunch. */
+  private createGameDefaultsWarned = false;
   readonly host: UiCommandHost;
   private pending: Launch | null = null;
 
@@ -210,7 +219,15 @@ export class FrontEndMachine {
     this.queue = new MenuQueue();
     this.states = new GameStateMachine({ frameSync: o.frameSync });
     this.core = o.core ?? placeholderCore();
-    const menuHost = this.shellHost(playListSets(o.sets ?? []));            // PLAY_LIST_NO_MEDLEY_ROW_READING (CREATE GAME's PLAY LIST)
+    // PLAY_LIST_NO_MEDLEY_ROW_READING (CREATE GAME's PLAY LIST); OT.R230: ROUND TIME's default the owner's 4 minutes, or the
+    // disc's script as given (and one warning) where it does not match (createGameDefaultSetsStatus)
+    const defaults = createGameDefaultSetsStatus(playListSets(o.sets ?? []));
+    this.createGameDefaults = defaults.state;
+    if (defaults.state === 'unmatched' && !this.createGameDefaultsWarned) {
+      this.createGameDefaultsWarned = true;
+      (o.warn ?? ((m: string) => { console.warn(m); }))(`${CREATE_GAME_DEFAULT_SETS_UNMATCHED} (matched: ${defaults.matched.join(', ') || 'none'})`);
+    }
+    const menuHost = this.shellHost(defaults.sets);
     this.menu = new MenuState({
       queue: this.queue, shellHost: menuHost, popups: o.popups, toLoad: () => this.states.switchTo(this.load),
       movie: o.movie?.service, movieFrame: o.movie ? (dt) => o.movie!.frame(dt) : undefined, pad: o.pad,
@@ -233,6 +250,13 @@ export class FrontEndMachine {
     this.commands.register(this.host);
     this.states.switchTo(this.menu);
   }
+
+  /**
+   * LATER 1768: `RebootAfterError` (r0004:0x0022ed10, the same as r0001's `FUN_0022ed10`) for the popup's CROSS on a
+   * connect-error popup -- the relaunch with `--menu_state dlgAfterErrorReboot.rdr` at once (the same launch as the
+   * shell's `reboot` hook), not `SWITCHMENU(REBOOT)`'s fade.
+   */
+  rebootAfterError(): void { this.launch({ elf: REBOOT_LAUNCH.elf, argv: [...REBOOT_LAUNCH.argv] }); }
 
   /** `LoadExecPS2`: reported, then applied at the end of the frame (the console never returns from it). */
   private launch(l: Launch): void {

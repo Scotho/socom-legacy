@@ -16,9 +16,9 @@ export interface PackApplyProgress {name: string; applied: number; total: number
 
 /**
  * The overlay's words before WM-PACKS-CHIP: the count once the pack has named a texture here, the refusal's reason on a
- * refusal. The chip (`./packApplyChip` `packApplyChipWords`) says a refusal in these words and its count as "n of N";
- * the count's form here is no longer drawn -- the modding wiki still quotes it and `tools/test/moddingWikiPages.test.ts`
- * pins it, both outside WM-PACKS-CHIP's claim (owed to the wiki's owner).
+ * refusal. The chip (`./packApplyChip` `packApplyChipWords`) says a refusal in these words and its count as "n of N":
+ * only the refusal branch is drawn; the count's form is kept for `test/packApplyOverlay.test.ts` alone. The modding wiki
+ * no longer quotes it (WM-PACKS-WIKI; `tools/test/moddingWikiPages.test.ts` refuses "Applying pack" on its pages; LATER 1082).
  */
 export function packApplyWords(p: PackApplyProgress): string {
   if (p.refused) return `${p.name}: not applied -- ${p.refused}`;

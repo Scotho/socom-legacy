@@ -1,5 +1,5 @@
 import { OSK_ROWS } from '../grammar';
-import { btn, esc, ico } from '../icons';
+import { btn, esc, ico, shoulders } from '../icons';
 import { closeButtonHtml, dialogHeadHtml } from './close';
 import { deployPanelHtml, deploySteps } from '../deployPanel';
 import { LOAD_IN_DISC, loadInLobbyLinkAt, loadInPanelHtml } from '../../loadIn';
@@ -68,12 +68,20 @@ function newsHtml(a: Adapters): string {
     </div></div>`;
 }
 
-/** Search (slice 2: the live lobby's name query, Triangle in the room list; "Controller UI" 2 and 5): the keyboard shown. */
-function searchHtml(s: ConsoleState): string {
+/**
+ * Search (slice 2: the live lobby's name query, Triangle in the room list; "Controller UI" 2 and 5): the keyboard shown.
+ * LUI-9: Search and filter -- the room filter Browse rooms' L2 / R2 stepped (the rooms adapter's `filters`) above the
+ * name, L1 / R1 step it here (`../grammar` `pressSearch`), a click picks one; the filter shown is pressed.
+ */
+function searchHtml(s: ConsoleState, a: Adapters): string {
   const q = s.q;
+  const filters = a.rooms.filters();
+  const chips = filters.length > 1 ? `<div class="cx-filters" role="group" aria-label="Filter rooms">${shoulders('L1')}${filters.map((f, i) =>
+    `<button type="button" class="cx-filter" aria-pressed="${i === s.rooms.filter}" data-act="filter" data-i="${i}"><span class="cx-label">${esc(f.label)}</span></button>`).join('')}${shoulders('R1')}</div>` : '';
   return `<div class="cx-scrim" data-key="search"><div class="cx-dialog" role="dialog" aria-modal="true" aria-labelledby="sq-title">
-      ${dialogHeadHtml('Search rooms', 'sq-title')}
-      <p class="cx-dialog__lead">Rooms whose name holds what you type.</p>
+      ${dialogHeadHtml('Search and filter', 'sq-title')}
+      <p class="cx-dialog__lead">Which rooms to show, and rooms whose name holds what you type.</p>
+      ${chips}
       <form class="cx-field" data-form="search">
         <span class="cx-field__label" id="sq-label">Name</span>
         <label class="cx-field__box ${q.text ? '' : 'is-empty'}" for="${SEARCH_ID}"><input class="s2u-visually-hidden" type="search" id="${SEARCH_ID}" name="query" autocomplete="off" maxlength="64" aria-labelledby="sq-label"><span aria-hidden="true">${q.text ? esc(q.text) : 'Use the keys below, or type on a keyboard'}</span><span class="cx-caret"></span></label>
@@ -203,12 +211,16 @@ function rememberHtml(s: ConsoleState, a: Adapters): string {
  */
 function agreementHtml(s: ConsoleState, a: Adapters): string {
   const ag = a.session.agreement;
+  // R681: the privacy notice in the agreement's box. The review of c8523cdb99 (finding 1): Accept and Decline are not drawn
+  // over it -- the agreement is not on screen, so nothing there accepts or declines it; its button, focused (Cross), goes back.
+  const privacyShown = s.ag.view === 'privacy' && !!ag?.privacy;
   return `<div class="cx-scrim" data-key="agreement"><div class="cx-dialog" role="dialog" aria-modal="true" aria-labelledby="ag-title">
       ${dialogHeadHtml(esc(ag?.title ?? 'User agreement'), 'ag-title')}
       <p class="cx-dialog__lead">${esc(ag?.lead ?? '')}</p>
-      <div class="cx-dialog__note" data-agreement-text tabindex="0" style="max-height: 22rem; overflow-y: auto; white-space: pre-wrap">${esc(s.ag.text)}</div>
-      <button type="button" class="cx-toggle ${s.ag.row === 0 ? 'is-focused' : ''}" data-act="agree" data-i="0" data-fk="ag-0"><span>Accept</span></button>
-      <button type="button" class="cx-toggle ${s.ag.row === 1 ? 'is-focused' : ''}" data-act="agree" data-i="1" data-fk="ag-1"><span>Decline</span></button>
+      <div class="cx-dialog__note" data-agreement-text tabindex="0" style="max-height: 22rem; overflow-y: auto; white-space: pre-wrap">${esc(privacyShown ? s.ag.privacy ?? '' : s.ag.text)}</div>
+      ${privacyShown ? '' : `<button type="button" class="cx-toggle ${s.ag.row === 0 ? 'is-focused' : ''}" data-act="agree" data-i="0" data-fk="ag-0"><span>Accept</span></button>
+      <button type="button" class="cx-toggle ${s.ag.row === 1 ? 'is-focused' : ''}" data-act="agree" data-i="1" data-fk="ag-1"><span>Decline</span></button>`}
+      ${ag?.privacy ? `<button type="button" class="cx-dialog__note${privacyShown ? ' is-focused' : ''}" data-act="ag-privacy" data-fk="ag-privacy">${esc(privacyShown ? ag.privacy.back : ag.privacy.button)}</button>` : ''}
     </div></div>`;
 }
 
@@ -324,7 +336,9 @@ function conflictConfirmHtml(s: ConsoleState, a: Adapters): string {
   const b = a.remap?.current() ?? null;
   const q = b?.question() ?? null;
   if (!b || !q) return '';
-  const name = b.bindName(q.occupied);                              // an action's, or Crouch / Prone (PP-5)
+  // BIND-COLUMN (review fold N2): a key or a trigger another slot holds -- that slot named, Swap's words only where it fits.
+  const slotQ = q.occupiedSlot !== undefined;
+  const name = `${b.bindName(q.occupied)}${slotQ && q.occupiedSlot === 1 ? ' (second)' : ''}`;   // an action's, Crouch / Prone (PP-5), a slot's
   // The controller's button and the action named apart (the merge controller's wording, 2026-10-16): the d-pad's
   // four say so, and the action is set in capitals as its row draws it.
   const physical = (p: number): string => (p >= 12 && p <= 15 ? `D-pad ${b.label(p)}` : b.label(p));
@@ -332,11 +346,13 @@ function conflictConfirmHtml(s: ConsoleState, a: Adapters): string {
   const offer = conflictOffer(b);
   const menu = offer?.menu ?? null;
   const need = `${menu} must stay bound: the menus need it`;
-  const lead = !menu ? `${button} is already used for ${name.toUpperCase()}. Swap them, replace it, or cancel.`
+  const noFit = slotQ ? `${name}'s slot cannot take ${b.slotName(q.action, q.slot ?? 0)}` : '';
+  const lead = slotQ && !offer!.available[0] ? `${button} is already used for ${name.toUpperCase()}. ${noFit}, so replace it or cancel.`
+    : !menu ? `${button} is already used for ${name.toUpperCase()}. Swap them, replace it, or cancel.`
     : offer!.available[0] ? `${button} is already used for ${name.toUpperCase()}. ${need}, so swap them (${menu} moves to ${physical(offer!.old)}) or cancel.`
       : `${button} is already used for ${name.toUpperCase()}. ${need}, and ${b.bindName(q.action)} has no button to give it, so they cannot be swapped. Cancel, then choose another button.`;
   // WM-9: an unavailable answer stays reachable by the pointer but answers nothing (`aria-disabled`, its reason its title).
-  const why = [`${b.bindName(q.action)} has no button to give ${menu}.`, `${need}.`, ''];
+  const why = slotQ ? [`${noFit}.`, '', ''] : [`${b.bindName(q.action)} has no button to give ${menu}.`, `${need}.`, ''];
   return `<div class="cx-scrim" data-key="confirm-conflict"><div class="cx-dialog" role="dialog" aria-modal="true" aria-labelledby="cf-title" style="width: 44rem">
       ${dialogHeadHtml('Button already in use', 'cf-title')}
       <p class="cx-dialog__lead">${esc(lead)}</p>
@@ -398,7 +414,7 @@ export function overlayHtml(s: ConsoleState, a: Adapters): string {
   if (s.overlay === 'states') return statesHtml(s, a);
   if (s.overlay === 'confirm') return confirmHtml(s, a);
   if (s.overlay === 'agreement') return agreementHtml(s, a);
-  if (s.overlay === 'search') return searchHtml(s);
+  if (s.overlay === 'search') return searchHtml(s, a);
   if (s.overlay === 'news') return newsHtml(a);
   if (s.overlay === 'extract') return s.extract ? extractHtml(s.extract) : '';   // DX-2: the extraction's popover
   if (s.overlay === 'field') return fieldHtml(s, a);                              // CX-PERSONA: the Profile's field

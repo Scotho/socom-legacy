@@ -15,6 +15,7 @@ import { simSkeletonsFromBytes } from '../../viewer/src/simMap';
 import { stanceVolumes, type StanceVolumes } from '../../viewer/src/net/hitVolumes';
 import { PART } from '../../viewer/src/net/damage';
 import { fixture } from '../../archive/test/fixtures';
+import { originalSeating } from './helpers/originalSeating';
 
 /**
  * PF-22 (web sprint 28; research 219 s1, 179 s8.2-s8.3, 192 G12, 181 s2.3): damage as the victim's console applies it.
@@ -83,16 +84,18 @@ class Client implements Conn {
 
 const tok = (tab: number): string => `tab${tab}`.padEnd(22, '_');
 /**
- * Players 1 (T), 2 (S), 3 (S), 4 (T) -- the join rule -- at `at[i]` (feet on the floor), each side's kit; the combat
- * report on (it changes nothing the room does) so the applied damage can be read.
+ * Players 1 (T), 2 (S), 3 (S), 4 (T) -- the original's join rule, forced (`originalSeating`; the port's own ties to the
+ * Terrorists, JOIN_TIE_SIDE_ADAPTATION) -- at `at[i]` (feet on the floor), each side's kit; the combat report on (it
+ * changes nothing the room does) so the applied damage can be read.
  */
 function setup(at: readonly V3[], opts: { allowFriendlyFire?: boolean; random?: () => number; deathlessSeat?: string; ruleHost?: RoomRuleHost } = {}, terrorist: Loadout = KIT, seal: Loadout = KIT, cpu = false) {
   let seed = 1;
   const random = (): number => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const room = new Room(map(), null, { now: () => 0, random, combatReport: true, ...opts }, null, kits(terrorist, seal));
+  const sides = originalSeating(at.length);                     // the original's join rule, forced (JOIN_TIE_SIDE_ADAPTATION)
   const cs = at.map((_, i) => {
     const c = new Client(cpu && i === 0 ? true : undefined);
-    room.hello(i + 1, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${i + 1}`, map: 'MP99', session: tok(i + 1) }, `10.0.0.${i + 1}`);
+    room.hello(i + 1, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${i + 1}`, map: 'MP99', session: tok(i + 1) }, `10.0.0.${i + 1}`, { side: sides[i] });
     return c;
   });
   room.step();
@@ -169,12 +172,14 @@ describe('PF-22: damage as the victim\'s console applies it (research 219 s1)', 
     expect(s.room.player(2)!.alive).toBe(true);
   });
 
-  it.each([false, true])('a close shell still kills when four pellets hit a human head (CPU shooter: %s)', (cpu) => {
+  // LATER 1707: at 50 u the draw 0.2 gives 8 + 4 = 12 pellets (`shotgunPellets`), every one to the head; the fourth is
+  // lethal and the loop runs on (D4:L500582-500600), so all twelve are laid (was four: the loop stopped at the kill).
+  it.each([false, true])('a close shell still kills when its pellets hit a human head, the fourth lethal, all twelve laid (CPU shooter: %s)', (cpu) => {
     const s = setup([[0, 0, 0], [50, 0, 0]], { random: () => 0.2 }, kit(84, 15, 255, 255, 255), KIT, cpu);
     s.face(1, [50, 12, 0]); s.shoot(1, [50, 12, 0], 4);
     const hits = s.applied(s.c[0]!, 'fire');
     expect(hits).toHaveLength(1);
-    expect(hits[0]!.hitLocations).toEqual(Array.from({ length: 4 }, () => ({ part: PART.HEAD, rawDamage: 2.45 })));
+    expect(hits[0]!.hitLocations).toEqual(Array.from({ length: 12 }, () => ({ part: PART.HEAD, rawDamage: 2.45 })));
     expect(s.room.player(2)!.alive).toBe(false);
   });
 
@@ -502,9 +507,10 @@ describe('CPS cell-alive: the deathless seat (RoomOptions.deathlessSeat)', () =>
   });
 
   // the batch-3 review (part B), F4: a copy per fragment let every one of a shell's pellets land on the deathless seat
-  it("a shotgun shell: the deathless seat's pellets stop at the lethal one, as a mortal seat's do; the default path applies them as before", () => {
-    // 50 u at the draw 0.2 (the close-shell case above): four pellets, each to the head, each the raw 2.45 at the raw
-    // piercing (research 94 C2.1); the head's 8 holds three (0.65 left) and the fourth is lethal
+  it("a shotgun shell: the deathless seat's pellets run on past the lethal one, as a mortal seat's do (LATER 1707); the default path applies them as before", () => {
+    // 50 u at the draw 0.2 (the close-shell case above): twelve pellets, each to the head, each the raw 2.45 at the raw
+    // piercing (research 94 C2.1); the head's 8 holds three (0.65 left), the fourth is lethal, and the loop runs on
+    // (LATER 1707, D4:L500582-500600: the eight after it still laid)
     const shell = (opts: { deathlessSeat?: string }) => {
       const s = setup([[0, 0, 0], [50, 0, 0]], { random: () => 0.2, ...opts }, kit(84, 15, 255, 255, 255));
       s.face(1, [50, 12, 0]); s.shoot(1, [50, 12, 0], 4);
@@ -515,12 +521,13 @@ describe('CPS cell-alive: the deathless seat (RoomOptions.deathlessSeat)', () =>
     const mortal = shell({});
     expect(mortal.hit.killed).toBe(true);
     expect(mortal.s.room.player(2)!.alive).toBe(false);
-    // the default path: the pellets laid one by one on the victim's own health, the last one lethal and none before it
-    expect(mortal.hit.hitLocations).toEqual(Array.from({ length: 4 }, () => ({ part: PART.HEAD, rawDamage: 2.45 })));
+    // the default path: the pellets laid one by one on the victim's own health, the fourth lethal, none before it, none
+    // after it a second kill (`applyHit` answers "this hit killed")
+    expect(mortal.hit.hitLocations).toEqual(Array.from({ length: 12 }, () => ({ part: PART.HEAD, rawDamage: 2.45 })));
     const replay = freshHealth();
     const deaths = mortal.hit.hitLocations!.map((h) => applyHit(replay, h.part, h.rawDamage, SHOTGUN.piercing));
-    expect(deaths).toEqual([false, false, false, true]);
-    expect(mortal.hit.rawDamage).toBe(2.45 * 4);
+    expect(deaths).toEqual([false, false, false, true, false, false, false, false, false, false, false, false]);
+    expect(mortal.hit.rawDamage).toBe(2.45 * 12);
     // the deathless seat: the same pellets (the same draws), no more, unharmed and not killed
     const spared = shell({ deathlessSeat: 'P2' });
     expect(spared.hit.hitLocations).toEqual(mortal.hit.hitLocations);

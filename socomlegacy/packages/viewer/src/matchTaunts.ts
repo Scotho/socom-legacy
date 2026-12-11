@@ -87,7 +87,7 @@ export interface MatchTauntsDeps {
    */
   aborting?(): boolean;
   /** ONL-16b (W20.R9): the game lobby's talk input, handed on at the launch (`./gameLobbyHost` `LobbyTalk`); absent, a new one. */
-  talk?: { adopt(deps: ConstructorParameters<typeof TalkInput>[0]): TalkInput };
+  talk?: { adopt(deps: ConstructorParameters<typeof TalkInput>[0]): TalkInput; release?(deps: ConstructorParameters<typeof TalkInput>[0]): void };
 }
 
 /** The browser spec's view of the part. */
@@ -98,6 +98,10 @@ export interface TauntsState {
   /** SVC-23f: the roots drawn, in the tree's order (`./tauntMenu`: SPECTATORS while a spectator is present). */
   roots: number[];
   defaults: string[]; custom: string[]; received: HeardTaunt[];
+  /** R182 (a browser instrument): seconds left on the TeamCommand hold (`TalkInput.holdLeft`); 0 once a tap opens the menu. */
+  teamCommandHold: number;
+  /** R185(a) (a browser instrument): the forced closes that added the hold (`TalkInput.forcedHeldCloses`). */
+  forcedHeldCloses: number;
 }
 
 export interface MatchTaunts {
@@ -126,8 +130,12 @@ export interface MatchTaunts {
   walking(): boolean;
   /** The menu on the HUD's overlay (layer 1, beside the R2 inventory and WEAPON EXCHANGE). */
   draw(frame: { width: number; height: number }, sizes: Record<string, { width: number; height: number }>): { quads: HudQuad[]; tris: HudTri[] };
-  /** Closed (a death, a respawn, a new map). */
-  reset(): void;
+  /** Closed (a death, another screen's opening, a new map). */
+  /**
+   * The command menu's close forced from outside. `hold: false` (a browser tool's close, the taunt dev editor's opening):
+   * no 0.3 s hold on an idle menu -- r0004's close holds it for its 16 counted callers only (R4P-318's review).
+   */
+  reset(o?: { hold?: boolean }): void;
   state(): TauntsState;
   /** Everything let go: the menu closed, its held buttons forgotten, the map's data and the heard list gone. */
   dispose(): void;
@@ -143,11 +151,25 @@ const HEARD_KEPT = 100;
  * DEATH_CLOSE_IDLE_TIMER_READING (AD-10, research 227 §2.9): the death edge (`FUN_001f7ff0` D:L56631-56644) calls
  * `FUN_00235300(menu, 0)` whether or not the menu is open, which sets the shared TeamCommand timer `+0xdb4` to 0.3 s
  * (D:L83944-83946) and the menu's state to 3 (D:L83947-83951). The port closes an open menu through the talk input's
- * own close (its 0.3 s timer, `./voice/talkInput` `VOICE_TALK_LOCKOUT_READING.menuClose`); a closed menu at the edge
- * is left as it is -- no 0.3 s timer, and a talk under way (route A, the menu's state 5) is not moved to state 3,
- * whose effect on the talk flag is not read. [reading]
+ * own close (its 0.3 s timer, `./voice/talkInput` `VOICE_TALK_LOCKOUT_READING.menuClose`), and since R4P-318's fold
+ * (b) an idle closed menu at the edge too: r0004's close `FUN_002d1d20` runs the 0.3 s hold in every state but 6
+ * (atlas-parity's L138 read, spot-checked at its lines, 2026-11-29; r0001's `FUN_00235300` the same, D:L83944-83946), so a tap inside it opens
+ * nothing. A talk under way (route A, the menu's state 5) is ended at the edge, r0004's close clearing the talk flag
+ * (`FUN_002d1d20` D4:L181759-181763, reached from the death edge D4:L61775; `./voice/talkInput` `TalkInput.closeMenu`).
+ * [reading, pending review: R4P-318]
  */
-export const DEATH_CLOSE_IDLE_TIMER_READING = 'open menu only' as const;
+export const DEATH_CLOSE_IDLE_TIMER_READING = 'every close' as const;
+
+/**
+ * CLOSE_TALK_REARM_READING (R4P-318, research 227 §3): after r0004's close ends route A's talk (`FUN_002d1d20`
+ * D4:L181759-181763 zeroes the hold counter `+0xdc8` and the press latch `+0xdcc`), a TeamCommand still held does not
+ * talk again and its release opens no menu: read in r0004's `FUN_002359a0` (the same address as r0001's, called from
+ * the tick at r4 0x2d1f40; the review's F3, 2026-11-24) -- the latch `+0xdcc` is set only with the button fully up
+ * (r4 0x2359d4-0x2359e4), a held button talks only with it (r4 0x235bd0-0x235bd4), and the release opens the menu only
+ * with it (r4 0x235c84-0x235c88). So the button is ignored until let go. Capture C318-1's row "killed while holding
+ * TeamCommand past 0.3 s" would prove it. [reading]
+ */
+export const CLOSE_TALK_REARM_READING = 'ignored until let go' as const;
 
 export function mountTaunts(d: MatchTauntsDeps): MatchTaunts {
   const clock = d.clock ?? ((): number => performance.now() / 1000);
@@ -218,10 +240,13 @@ export function mountTaunts(d: MatchTauntsDeps): MatchTaunts {
       // The death edge (`FUN_001f7ff0` D:L56631-56644): the viewed actor alive on the last frame (`DAT_00408f08`,
       // D:L56754) and dead now, and it is the page's own (D:L56641-56642; a living player views itself), closes the menu
       // once -- `FUN_00235300(menu, 0)`, a close's 0.3 s timer -- through the talk input's own close; not a gate: the dead
-      // reopen it. A closed menu at the edge is left alone (`DEATH_CLOSE_IDLE_TIMER_READING`).
+      // reopen it. An idle closed menu at the edge gets the close's 0.3 s too (`DEATH_CLOSE_IDLE_TIMER_READING`, R4P-318
+      // fold (b)); a route-A talk under way is ended at the edge, before this frame's input (R4P-318: r0004
+      // `FUN_002d1d20` D4:L181759-181763, from D4:L61775; `CLOSE_TALK_REARM_READING`).
       const alive = !!gate?.alive;
       const died = wasAlive && !alive;
       wasAlive = alive;
+      if (died) talk.closeMenu(clock());
       // The talk's own gate (`./voice/talkInput` `talkAllowed`): in a match, no other screen over it. The dead and the
       // spectators talk too -- the online talk routes carry no alive test (`VOICE_DEAD_TALK_READING`, research 170 C4,
       // the strong reading); the room puts them on their own channel (constraint 3).
@@ -257,8 +282,18 @@ export function mountTaunts(d: MatchTauntsDeps): MatchTaunts {
     },
     walking: () => MENU_STICK_ADAPTATION && menu.isOpen() && guard.soldierHas(),
     draw: (frame, sizes) => drawTaunts(frame, menu.state(), texts(), clock(), sizes),
-    reset: () => { menu.reset(); guard.reset(); },
-    state: () => ({ ...menu.state(), defaults: [...(data?.defaults ?? [])], custom: texts(), received: [...heard] }),
-    dispose: () => { menu.reset(); guard.reset(); consume.blur(); data = null; heard.length = 0; if (!d.headset) headset.dispose(); },
+    // A forced close (the START menu's opening, `FUN_00204a40` D:L61936, r4 0x204a64, through the pages' `opened`; the
+    // HUD's round reset, r0001 `FUN_001fb790` D:L57725, r4 0x1fb9e8, online at each round's reset, D:L149757): r0004's
+    // close ends a route-A talk and holds 0.3 s (R4P-318, `TalkInput.closeMenu`). The round's reset reaches it through
+    // `./matchMount`'s `roundClear`, every console's round start, not a seat's own respawn (LATER 1525; research 227 §3's
+    // `DEATH_CLOSE_IDLE_TIMER_READING` row, the review's F2), and through the solo page's `clearAir`. The round's
+    // `abandoned` (through `clearAir`) is the original's level leave, which runs the same close (r0004 `FUN_001f1bb0`
+    // D4:L58438 -> `FUN_002adaa0` D4:L160543 -> `FUN_001fb790` D4:L62857; R182's reviews, re-filed from "a browser
+    // adaptation" -- reading, pending review). The hold counts down by wall clock here, by the menu's frame dt there
+    // (`FUN_002d1e90` D4:L181800-181803), which runs no frames through a load: the port's hold is at most the original's.
+    // The taunt dev editor's opening is a browser tool (`hold: false`, no hold on an idle menu).
+    reset: (o) => { talk.closeMenu(clock(), o?.hold ?? true); if (menu.isOpen()) menu.reset(); guard.reset(); },   // Codex cx-318-voice: a closed menu's pending press kept (`TalkInput.closeMenu`)
+    state: () => ({ ...menu.state(), defaults: [...(data?.defaults ?? [])], custom: texts(), received: [...heard], teamCommandHold: talk.holdLeft(clock()), forcedHeldCloses: talk.forcedHeldCloses() }),
+    dispose: () => { menu.reset(); guard.reset(); consume.blur(); data = null; heard.length = 0; if (!d.headset) headset.dispose(); d.talk?.release?.(menuDeps); },   // `LobbyTalk.release`: the lobby's talk input keeps no finished match
   };
 }

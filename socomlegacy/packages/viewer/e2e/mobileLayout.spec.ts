@@ -12,15 +12,15 @@ const sizes = [{ width: 812, height: 375 }, { width: 915, height: 412 }, { width
 async function editor(menu: Page | FrameLocator): Promise<FrameLocator> {
   // A reload keeps the launcher's page (CX-34..36, `../src/console/history.ts`; LATER 198): back on Options > Mobile the
   // roller is shown already. From Home: the rail's Settings, tapped (LR-0: every category its own target; LR-24: the
-  // page's rail has no L1/R1 "Next category" chips), then Launcher and its Mobile tab (#595's layout A, H363: the Settings
-  // list holds Game, Launcher and Theme; Mobile is a Launcher tab, shown where touch exists).
+  // page's rail has no L1/R1 "Next category" chips), then its Mobile item (LUI-2, the launcher submenus plan's Settings
+  // migration: the Settings list names each rail tab; Mobile is the last tab, shown where touch exists).
   const row = menu.locator('[data-key="options"] [data-act="optrow"]').filter({ hasText: 'Touch layout' });   // LR-5: LR-1's row
   const settings = menu.getByRole('button', { name: 'Settings', exact: true });
   await expect(row.or(settings).first()).toBeVisible();
   if (!(await row.isVisible())) {
     await settings.tap();
-    await menu.locator('.cx-item').filter({ has: menu.locator('.cx-item__title', { hasText: /^Launcher$/ }) }).tap();
-    await menu.locator('.cx-tabs').getByRole('button', { name: 'Mobile', exact: true }).tap();
+    await menu.locator('.cx-item').filter({ has: menu.locator('.cx-item__title', { hasText: /^Mobile$/ }) }).tap();
+    await expect(menu.locator('#stage h1.cx-title')).toHaveText('Mobile');
   }
   await row.tap();
   await expect(menu.locator('[data-mobile-editor]')).toHaveAttribute('data-ready', 'true');
@@ -61,6 +61,7 @@ for (const size of sizes) test(`home: touch drag, reload, cancel and reset at ${
   await edit.getByRole('button', { name: 'Reset', exact: true }).tap();
   expect((await edit.locator('#tw-r1').boundingBox())!.x).not.toBeCloseTo(placed.x, 0);
   await edit.getByRole('button', { name: 'Save', exact: true }).tap();
+  await expect(page.locator('[data-mobile-editor]')).toHaveCount(0, { timeout: 5000 }); // the Save has written before the profile is read (as at the first Save; issue 1034)
   const profile = JSON.parse((await page.evaluate((k) => localStorage.getItem(k), KEY))!);
   expect(profile[size.width > size.height ? 'landscape' : 'portrait']).toEqual({});
   expect(errors).toEqual([]);

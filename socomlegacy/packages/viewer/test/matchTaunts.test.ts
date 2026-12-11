@@ -182,6 +182,72 @@ describe('input ownership while the menu is open (research 301 §7, a browser sa
     r.t.dispose();
     expect(r.t.state().received).toEqual([]);
   });
+
+  it('R4P-318 (2): the death edge while route A talks (r0004 FUN_002d1d20 D4:L181759-181763, from D4:L61775) ends the talk that frame; still held, no talk and no menu at the release', () => {
+    const r = rig();
+    r.frame(['Circle'], noInput(), 0.05);
+    expect(r.frame(['Circle'], noInput(), 0.45).talk).toBe(true);      // held 0.5 s: route A talking
+    r.gate.alive = false;
+    expect(r.frame(['Circle']).talk).toBe(false);                      // the edge's frame
+    for (let i = 0; i < 40; i++) expect(r.frame(['Circle']).talk).toBe(false);   // 2 s more, still held
+    r.frame([]);
+    expect(r.t.isOpen()).toBe(false);                                  // the release opens no menu
+    r.frame([], noInput(), 0.5);
+    expect(r.t.isOpen()).toBe(false);
+  });
+
+  it('R4P-318 (2): a forced close (`reset`: another screen, a respawn) while route A talks ends the talk the same way', () => {
+    const r = rig();
+    r.frame(['Circle'], noInput(), 0.05);
+    expect(r.frame(['Circle'], noInput(), 0.45).talk).toBe(true);
+    r.t.reset();
+    expect(r.frame(['Circle']).talk).toBe(false);
+    for (let i = 0; i < 40; i++) expect(r.frame(['Circle']).talk).toBe(false);
+    r.frame([]);
+    expect(r.t.isOpen()).toBe(false);
+  });
+
+  it("R4P-318 fold (a): the pause opening while route A talks (its opening hook, then the screen over the match) ends it with the close's 0.3 s, not route A's 1.3 s", () => {
+    // r0004's CZPauseTest::OpenPauseMenu closes the command menu through CTCM::Close (atlas-parity's L138 read; reading,
+    // pending review): Hold(0.3) and the state-5 talk end; the release's Hold(1.0) is not run. The page's start menu
+    // opens through `opening` -> `taunts.reset()` before the screen's first frame (main.ts).
+    let paused = false;
+    const r = rig({ other: () => paused });
+    r.frame(['Circle'], noInput(), 0.05);
+    expect(r.frame(['Circle'], noInput(), 0.45).talk).toBe(true);      // route A talking
+    r.t.reset(); paused = true;                                        // the pause opens
+    expect(r.frame(['Circle']).talk).toBe(false);
+    r.frame([], noInput(), 0.1);                                       // let go under the pause
+    paused = false;
+    r.frame([], noInput(), 0.3);                                       // the pause closed, 0.45 s after the close
+    r.frame(['Circle'], noInput(), 0.1); r.frame([]);
+    expect(r.t.isOpen()).toBe(true);                                   // past 0.3 s: a tap opens the menu (1.3 s would refuse it)
+  });
+
+  it("R4P-318 review: a browser tool's close (`reset({ hold: false })`, the taunt dev editor's opening) holds no 0.3 s: a tap after it opens the menu", () => {
+    // The close's 0.3 s hold is r0004's CTCM::Close's (16 counted callers); the dev editor is none of them, a browser
+    // tool, so its close ends a route-A talk as the others do but sets no hold on an idle menu.
+    const r = rig();
+    r.frame([], noInput(), 0.2);
+    r.t.reset({ hold: false });
+    r.frame(['Circle'], noInput(), 0.05); r.frame([]);
+    expect(r.t.isOpen()).toBe(true);
+  });
+
+  it("R4P-318 fold (b): the death edge with the menu closed and idle sets the close's 0.3 s timer: a tap inside it opens nothing", () => {
+    // DEATH_CLOSE_IDLE_TIMER_READING, read now (atlas-parity's L138; reading, pending review): the edge's CTCM::Close
+    // runs Hold(0.3) whatever the menu's state but 6.
+    const r = rig();
+    r.frame([], noInput(), 0.2);
+    r.gate.alive = false;
+    r.frame([]);                                                        // the edge's frame
+    r.gate.alive = true;                                               // back (a respawn is no edge)
+    r.frame(['Circle'], noInput(), 0.05); r.frame([]);
+    expect(r.t.isOpen()).toBe(false);                                  // inside the 0.3 s
+    r.frame([], noInput(), 0.4);
+    r.frame(['Circle'], noInput(), 0.05); r.frame([]);
+    expect(r.t.isOpen()).toBe(true);
+  });
 });
 
 describe('the room\'s taunts heard (research 301 §4, §8)', () => {

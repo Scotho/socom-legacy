@@ -68,7 +68,53 @@ own header, and PV-9's browser run measures the ones it can):
   reticle. **A thermal sight** shows only if the page can resolve the subject's kit (the spawn and welcome messages
   carry it; the wiring task settles it).
 - **The bloom** is the room's model of the owner's bloom (the per-seat cone the room already runs), not the value
-  on the owner's own page.
+  on the owner's own page. Since LATER 1709 (2026-11-28, below) each unscoped round sets the size to the room's own
+  cone as the room held it when it sent the round, one byte; between rounds the watcher's rebuilt cone runs on from it.
+- **The aim offset, and its fix (LATER 1709 SPECTATE-POV-FIDELITY, 2026-11-28; product track, our own wire -- the
+  owner approved the two `shot` fields 2026-11-28, via the controller).** The view drew the watched player's look on
+  his command clock and the other bodies at the watcher's own view tick, while the room judged each round with the
+  bodies REWOUND by the shooter's own delay and round trip (research 223; match `room.ts` `rewindCapTicks`, `fireAt`'s
+  `at`). So a running target showed about 10-16 u (up to 26) AHEAD of the aim when it was hit (the owner's M4A1 clip),
+  and the reticle's bloom was the watcher's own rebuild. The fix: the others' `shot` carries `viewTick` (the tick the
+  room judged the round's bodies at) and `cone` (the shooter's cone size as the room holds it when the `shot` is built:
+  after the round's bloom and the re-run of the commands since the round's own, so at the seat's newest command --
+  normally one command past the round's, a round being decided once the command after it has run;
+  `ShotCone.state().size` rounded and clamped to a byte; absent when scoped) (match `room.ts` `shotPovFields`,
+  `SHOT_POV_FIELDS_ADAPTATION`; never the shooter's own `impact`; nothing judged, bloomed or simulated reads them).
+  The view keeps the subject's LEAD, L = (the room tick of the snapshot that carried the round: the live client's
+  `heardTick`, the replay's record tick) - `viewTick`, clamped to [0, 24] (`POV_LEAD_CAP_TICKS`, the room's
+  `REWIND_CEILING_MS_ADAPTATION`), from his latest round. It is set at once on his first round, eased at
+  `POV_LEAD_SLEW_ADAPTATION` (6 ticks a second) to a later one, held between rounds, and reset at a new subject
+  (`viewer/src/povLens.ts` `PovLead`). That is the LIVE client's lead: from the rounds heard since the bind or the
+  welcome. A REPLAY's lead (LATER 1709's fold, 2026-11-30, DESIGN-1709-lead-seek) is a pure function of the recording,
+  the subject and the playhead tick by the same rule -- each recorded round's lead its record's tick less its `viewTick`,
+  the first set at once, eased at 6 ticks a second of the recording between rounds (`povLens.ts` `povLeadAt` over
+  `ReplayClient.viewRounds`) -- so forward play and any seek draw the same lead at the same tick. The view draws every other body L ticks late (`NetClient.bodies(now, lead)`,
+  `ReplayClient.bodies(now, lead)`; the 32 kept snapshots reach the 6-tick delay plus 24), and the drawn tick handed
+  with them is late by the same L. The subject's own body keeps today's entry (`netPage.ts` `povBodies`), and his own
+  reload, flinch and death heard under a mark are released at today's drawn tick, not L late (`RemotePlayers.frame`'s
+  `subject`, `netPage.ts` `povSubjectTick`). The size per round is `POV_CONE_ADAPTATION` (`PovLens.shot(cone)`), kept
+  on the lens's newest command, so a later round re-run at or before it puts it back (`ShotCone.setSize`,
+  `ConeRun.sized`). **Its limits:** the lead is measured from the snapshot the
+  round came with, so live it can be a tick or two short (the room sends a tick's events before that tick's
+  snapshot). The view is empty of a lead until the subject's first round, and the first round's lead is a step back of
+  the others by up to 24 ticks. Live, a watcher who rejoins (a welcome) or binds a subject mid-match sees no lead until
+  that subject's next round. In a replay a newly watched subject shows his last recorded round's lead at once -- in
+  forward play too, where before the fold he showed none until his next round: deliberate, so the drawing never depends
+  on when the viewer pressed the key. The watcher's reticle bloom (`PovLens`, PV-7a) still depends on playback history
+  across a seek (the rig rebuilt from the commands in hand); out of the fold's scope. A third player's rounds, blood and tracers are still drawn at today's time, against
+  the late bodies. A shotgun pull blooms the room's cone once a pellet and the view's lens once a pull (as it did
+  before), so a pull's reticle takes its LAST pellet's cone -- of the rays in hand when the pull is shown (a pull shown on
+  arrival, the tab hidden or the frame held, takes its first ray's) -- handed with the first ray's effects (`netPage.ts`
+  `showPull`). The `cone` is the room's size at the seat's newest command, not at the round's own: the view's lens sets
+  it at the round's command, so it can stand up to one command's constriction off the room's own there. In a jump's
+  flight the byte carries the room's WIDER cone: the room keeps the body's velocity in the bloom (match `room.ts`
+  `p.cone.tick`'s AS-34 comment, the main controller's ruling of 2026-11-29, a deliberate lenient slack) where the
+  original and the shooter's own page zero it (r0004 `FUN_00552790` D4:L455096-455109), so a walking jump's round shows
+  a reticle of about 20.8 in the view where the shooter saw about 10.4 (the 1709 re-merge's review, F1; not measured in
+  a rendered run). The view's drawing only; nothing judged reads it.
+  An older room or .s2r sends neither field, and the view draws as before (`viewer/test/povFidelity.test.ts`,
+  `povFirearmCone.test.ts`; match `test/roomShotViewTick.test.ts`; unit tests only, no rendered run).
 - **In a head view against an owner's screen above 60 Hz** the watcher's look trails by up to one command's turn
   while the aim turns, and is exact when it is still; the wire does not carry the owner's frame phase.
 - **After a rebuild of the rig** (a burst past the 90-command warm window, a seek, a bind) a wall pull that was still
@@ -191,7 +237,7 @@ the main controller by 2026-11-12T18:00Z.
 
 | byte | field | meaning |
 |---|---|---|
-| 15 | `view` u8 | the page's view state, `zoom.ts` 0-12; a value past 12 is read as 0 |
+| 15 | `view` u8 | bits 0-5 the page's view state, `zoom.ts` 0-12 (past 12 read as 0); bit 6 `Command.manualStepUp` (AUTO-STEP-UP-SETTING, `MANUAL_STEP_UP_BIT`, no protocol change); bit 7 `Command.repitch` (D23, `REPITCH_BIT`) |
 | 16 | `swayX` i8 | the scope's sway, the page's `accuracy` value in PS2 pixels at `VIEW_SWAY_STEP_ADAPTATION` (0.5 px: set by PV-1 from the largest `SniperDistLimit` on the disc's records, 60; section 7) |
 | 17 | `swayY` i8 | the same, y |
 
@@ -418,6 +464,9 @@ section for the ones the shared sim declares.
 | `POV_DROP_SHOT_WINDOW_ADAPTATION` | 4 | viewer `povLens.ts` | the commands within which a round heard after the view dropped out of a scope is put back on the scoped command, as the room's cone replays it |
 | `VIEW_SWAY_STEP_ADAPTATION` | 0.5 px | viewer `net/codec.ts` | PS2 pixels one unit of the wire's sway i8 is (section 3; PV-1): the smallest round step holding the largest `SniperDistLimit` over every weapon record and stance (60, the M82A1A's and the M87ELR's standing x; `RUN/ZWEAPON.ZAR` through `readKitTable`) in +-127 steps |
 | `VIEW_RECIPIENTS_ADAPTATION` | (a doc anchor) | viewer `net/protocol.ts` | who is told a body's tail whole (section 3; PV.R9; PV-2): the body's own side, alive or dead, and the spectators (`viewTold`, the recipients of NU-3c's `healthTold`); the other side gets the three bytes zeroed, and the recording keeps them whole |
+| `SHOT_POV_FIELDS_ADAPTATION` | (a doc anchor) | match `room.ts` (`shotPovFields`) | LATER 1709: the others' `shot` names its judged tick (`viewTick`) and the shooter's cone at his newest command after the round's re-run as one byte (`cone`, absent scoped), for the view (section 2's limits; the owner's approval of 2026-11-28); nothing judged reads them |
+| `POV_CONE_ADAPTATION` | (a doc anchor) | viewer `povLens.ts` | LATER 1709: a round with a `cone` sets the lens's size to it in place of the watcher's own bloom (`PovLens.shot`) |
+| `POV_LEAD_SLEW_ADAPTATION` | 6 ticks a second | viewer `povLens.ts` | LATER 1709: how fast the view's lead (`PovLead`, capped at `POV_LEAD_CAP_TICKS`, 24: the room's rewind ceiling) moves to a later round's; the first round of a subject sets it at once. Live: from the rounds heard since the bind or the welcome; replay: from the recording's rounds up to the playhead (`povLeadAt`), the same at any seek -- a newly watched subject's last recorded lead shows at once, and the reticle bloom (PV-7a) still depends on playback history across a seek (section 2) |
 | `COMMAND_CLOCK_BASE_ADAPTATION` | 1024 | viewer `net/commandClock.ts` | where the unwrapped command count starts, above the rig's warm window (LATER 735; section 4) |
 | `COMMAND_CLOCK_GAP_TICKS_ADAPTATION` | 15 | viewer `net/commandClock.ts` | a gap in the subject's snapshots past which the four-bit number cannot be unwrapped and the clock restarts |
 | `COMMAND_CLOCK_STALL_TICKS_ADAPTATION` | 30 | viewer `net/commandClock.ts` | the longest stall whose burst is unwrapped against the room's ticks; past it the count is unknowable and the clock restarts (section 3) |

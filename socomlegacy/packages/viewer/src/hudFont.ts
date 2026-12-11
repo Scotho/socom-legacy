@@ -16,7 +16,7 @@ import { botTextCharacters, plainBotText } from './botPresentation';
  * S/s-caron 0x160/0x161, Y-diaeresis 0x178, the low double quote 0x201E, the euro sign 0x20AC), code 96 twice (the
  * first record kept, as `@s2u/scene`'s `FONT_DUP_GLYPH_READING`); its 18 texture-2 records are `FONT_SPECIAL_01`.
  * `DispPos.y` is 0, `HorScale` and `VertScale` 1 and `texture` 1 on every one; `baseline` is 1 on `!` and `.` alone
- * and not modelled. A code the face lacks draws a stand-in (`HUD_UNKNOWN_GLYPH_READING`).
+ * and not modelled. A code the face lacks draws the face's '?' (LATER 1783, `glyphOf`).
  */
 export const FONT_TEXT_01 = {
   texture: 'font_text_01.tif',
@@ -107,25 +107,21 @@ export function hudTagText(tagBytes: string): string {
 }
 
 /**
- * HUD_UNKNOWN_GLYPH_READING (LATER 1030 (c); research 111 R111.6, research 87 §3.1): a code the face lacks draws a
- * letter, as `FUN_0035a3a0` (D:L255682) chooses one -- the map's own glyph; none for 0x0D (D:L255701), which
- * `FUN_00363c20` then advances by 0 (D:L261347-261355); past the Hangul table (D:L255714; the disc's faces have none)
- * the glyph of `'A' + code % 26` (D:L255755). The code is the 16-bit one the lookup takes (`ushort`), as `@s2u/ui`'s
- * `lookupGlyph` keeps it. Its last resort, the map's first glyph (D:L255757-255770; `lookupGlyph`'s third branch), is
- * unreachable here: the face holds A-Z. A line break (0x0A) is the draw's, not the lookup's (`FUN_00362350`
- * D:L260497-260505); the HUD's lines are one line each and keep the advance of a space for it, the break not modelled.
- * Read, not measured on a frame: reading, pending review.
+ * The glyph a code draws with: the face's own; none for 0x0D (D:L255701), which `FUN_00363c20` then advances by 0
+ * (D:L261347-261355); a line break (0x0A) the advance of a space (the draw's, not the lookup's: `FUN_00362350`
+ * D:L260497-260505; the HUD's lines are one line each, the break not modelled); past the Hangul table (D:L255714; the
+ * disc's faces have none) LATER 1783 (r0004; reading, pending review; atlas-s2d's L356): the face's '?' (D4:L277155),
+ * as `@s2u/ui`'s `lookupGlyph`. Was (LATER 1030 (c), HUD_UNKNOWN_GLYPH_READING, retired): r0001's letter
+ * `'A' + code % 26` (D:L255755). The code is the 16-bit one the lookup takes (`ushort`). The face holds '?', so the
+ * last resort (the map's first glyph, D:L255757-255770) stays unreachable here.
  */
-export const HUD_UNKNOWN_GLYPH_READING = "'A' + code % 26; nothing for 0x0D" as const;
-
-/** The glyph a code draws with (`HUD_UNKNOWN_GLYPH_READING`): null for 0x0D, which draws and advances nothing. */
 function glyphOf(char: string): Glyph | null {
   const code = char.codePointAt(0)! & 0xffff;
   const own = BY_CODE.get(code);
   if (own) return own;
   if (code === 0x0d) return null;
   if (code === 0x0a) return BY_CODE.get(32)!;
-  return BY_CODE.get(0x41 + (code % 26))!;
+  return BY_CODE.get(0x3f)!;                                       // LATER 1783: r0004's '?'
 }
 
 /**
@@ -255,7 +251,8 @@ export const SPECIAL_GLYPH_PLACEMENT_READING = 'code-relative-to-letters-fit' as
  * A line of text at `scale` with its pen starting at `x` and its baseline at `y` (research 87 §3; `FUN_00361bd0` emits
  * each glyph, `FUN_003625e0` moves the pen). Each glyph's quad starts at the pen + `DispPos.x` x scale and is
  * `(width - 1) x scale + 0.5` wide over the texels `UL.x .. UL.x + width - 1`; the pen then moves by `advance`. A
- * code the face lacks draws its stand-in (`HUD_UNKNOWN_GLYPH_READING`; was: the advance of a space, nothing drawn);
+ * code the face lacks draws the face's '?' (LATER 1783; was the letter 'A' + code % 26, and before it the advance of
+ * a space, nothing drawn);
  * 0x0D draws and advances nothing. With `opts.special` the pad glyphs'
  * codes (`FONT_SPECIAL_01`) are placed from `font_special_01.tif` (`SPECIAL_GLYPH_PLACEMENT_READING`).
  *

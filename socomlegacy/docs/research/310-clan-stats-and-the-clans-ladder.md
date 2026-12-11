@@ -93,7 +93,7 @@
   §4). So the roster is the members' player-ladder entries, and the clan's value is a function of their ratings. *The
   medal (corrected at the review, 2026-10-13):* `FUN_002eaee0` (D:L186663) weighs the row's position against the
   client's own players' total `DAT_0044f800` -- the PlayerTotal reply's (D:L189011, D:L189071, D:L189137), not the
-  row's total field -- and gives 5 (the top-ten medal) for any position under 11 once that total is 1 or more, position
+  row's total field -- and gives 5 (the top-ten medal; in r0004 ENSIGN (1) for position 0 at a total of 12 or more, LATER 1782) for any position under 11 once that total is 1 or more, position
   0 included; what the original's server sent as an unranked member's position is not known
   (`ROSTER_UNRANKED_POSITION_READING`, below).
 - **The port when this note was written**: the server answered LadderStat = the request's index (0), the position 1 and the total 0
@@ -105,7 +105,7 @@
   his place on SVC-13's board (the `ladder` option, `LadderService.board`), off it `ROSTER_UNRANKED_POSITION_READING`
   (0), and its total with the board's length in every row. The page's `clanRosterRating` is unchanged and now draws the
   eight-best mean. An unranked member's row then draws "0" in RANK (D:L186655) and, against the page's own players'
-  total, the top-ten medal (5) once that total is 1 or more, none while it is 0 (D:L188942-188954) -- the same medal
+  total, the top-ten medal (5) once that total is 1 or more (in r0004 ENSIGN (1) at a total of 12 or more, LATER 1782), none while it is 0 (D:L188942-188954) -- the same medal
   position 1 drew before. *Without a board* (a `ClanService` given no `ladder`) every position is 0 and the total 0,
   the LadderStat still the stored rating; `createServices` (`bridge.ts`) gives the clan service SVC-13's board (the same
   `LadderService` the lobby's ladder answers from), so the live services' rows carry the board's positions and length.
@@ -207,7 +207,7 @@ banned member's rating counts toward the clan's value today (the roster's Ladder
 same; the ban list is empty) -- whether it still should once SVC-23's bans exist is not decided.
 | `CLAN_LADDER_TIE_ORDER_PLACEHOLDER` (never in code) | `'the lower clan id first'` | the clans' order at equal values; the client keeps one row a position and draws what it is sent (`FUN_002ebcf0`) | ruled: the owner's word 2026-10-14 (H221, "default is fine", W19.R7); the players' `LADDER_TIE_ORDER_OWNER` the precedent | retired: replaced by `CLAN_LADDER_TIE_ORDER_OWNER` at CLAN-BOARD-SERVER's build (2026-10-14) |
 | `CLAN_LADDER_TIE_ORDER_OWNER` (server `ladder.ts`) | `'clan id ascending'` | the clans' order at equal values: the lower clan id first, the players' `LADDER_TIE_ORDER_OWNER` applied to clans | nothing to settle: the owner's rule (H221, W19.R7; named `CLAN_LADDER_TIE_ORDER_PLACEHOLDER` until the build) | the owner's rule (W19.R7); in code since CLAN-BOARD-SERVER (2026-10-14) |
-| `ROSTER_UNRANKED_POSITION_READING` (server `clans.ts`) | `0` | the position the original's server sent in a roster row for a member with no place on the players' board; with a players' total held, the client draws the top-ten medal for any position under 11 (`FUN_002eaee0` D:L186663, D:L188946-188954), 0 included, and prints "0" in RANK (D:L186655); no medal while it holds no total. 0 is the port's own "no position" (the players' position answer off the board, a ClanNotFound row); -1 is excluded (the medal function takes it for the viewer's own position, D:L188943-188944) | ONL-32's roster transcript with an unranked member | in code since CLAN-ROSTER-LADDER (2026-10-14); reading, pending review |
+| `ROSTER_UNRANKED_POSITION_READING` (server `clans.ts`) | `0` | the position the original's server sent in a roster row for a member with no place on the players' board; with a players' total held, the client draws (in r0004 ENSIGN (1) at a total of 12 or more, LATER 1782) the top-ten medal for any position under 11 (`FUN_002eaee0` D:L186663, D:L188946-188954), 0 included, and prints "0" in RANK (D:L186655); no medal while it holds no total. 0 is the port's own "no position" (the players' position answer off the board, a ClanNotFound row); -1 is excluded (the medal function takes it for the viewer's own position, D:L188943-188944) | ONL-32's roster transcript with an unranked member | in code since CLAN-ROSTER-LADDER (2026-10-14); reading, pending review |
 | `CLAN_STATS_DIGITS_STALE_READING` (note only) | -- | the stats record's twelve digits carry the rating as last computed, before the post's own recompute (D:L187243 before D:L187250); no reader of them was found (§2.1) | ONL-32's transcript of a leader's tag post after a roster change (the digits against the ClanRating drawn) | *note only* |
 
 ## 6. What CLAN-STATS (and the clans' ladder) should build

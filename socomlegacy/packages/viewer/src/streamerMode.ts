@@ -1,6 +1,13 @@
 import type { Settings } from '@s2u/card';
 import { CREATE_CLAN, PLAYER_GAME_PASSWORD_VAR, setChatFilter, setOwnNameDisplay, setUiVarDisplayMask, setUiVarDisplayText, SPECTATOR_GAME_PASSWORD_VAR, uiVarDisplayChanged, type ChatSender } from '@s2u/ui';
 import { pageSettings } from './pageStore';
+import { bindHooks, FEATURE_BINDS_KEY, KEY_READ_FEATURES, keyMatches, PAGE_FEATURES, parseFeatureBinds, type PageFeature } from './padExtras';
+import { roundLineTakes } from './roundLineKeys';
+import { MIC_ENABLED_KEY } from './gameMicrophone';
+import { NAME_TAGS_WORDS, readNameTags, saveNameTags } from './nameTags';
+import { CLAN_TAGS_WORDS, readClanTags, saveClanTags } from './clanTagOption';
+import { JOIN_LEAVE_LINE_WORDS, readJoinLeaveLine, saveJoinLeaveLine } from './joinLeaveLine';
+import { RANGE_READOUT_WORDS, readRangeReadout, saveRangeReadout } from './rangeReadout';
 
 /**
  * STREAMER-P1 (product track, **a browser adaptation** with no original; it changes nothing the game does, nothing on the
@@ -308,9 +315,73 @@ export function isStreamerHotkey(e: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'sh
 /** The toast's words for the state just set. */
 export const streamerToastWords = (on: boolean): string => `Streamer mode ${on ? 'on' : 'off'}`;
 
+/**
+ * BIND-COLUMN (product track; a browser adaptation, OT.R169; the owner, 2026-11-29: "And then add some binds for our
+ * arbitrary features like streamer mode in there"): the page features' binds (`./padExtras` `PAGE_FEATURES`, Button
+ * mapping's "Page features" rows). The hotkey above is Streamer mode's row's default primary (`FEATURE_DEFAULT_BINDS`), so a
+ * player who never opens the screen keeps Ctrl+Shift+S; a player who rebinds or clears it is read as stored. Each act is
+ * the option row's own write, said on the toast; the four match options apply from the next match, as their rows say.
+ * Left out (BIND-COLUMN's report): Copy performance line (the options adapter's own act and state, and the clipboard a
+ * pad press may not open) and Open the overlay (its own button, the Overlay button row).
+ */
+export const FEATURE_FROM_NEXT_MATCH = ' (from the next match)';
+export function runFeatureBind(f: PageFeature, settings: Settings = pageSettings): string {
+  if (KEY_READ_FEATURES.has(f)) return '';                   // LATER 2020: read by its own listener, never a toggle here
+  if (f === 'streamer') {
+    const on = !readStreamer(settings).on;                  // the stored switch, never a stale kept one (the review's F2)
+    setStreamerMode(on, settings);
+    return streamerToastWords(on);
+  }
+  if (f === 'mic') {
+    const on = settings.get(MIC_ENABLED_KEY) === 'off';     // `./gameMicrophone` `gameMicrophoneOn`: on unless 'off'
+    settings.set(MIC_ENABLED_KEY, on ? 'on' : 'off');
+    return `Microphone in game ${on ? 'on' : 'off'}`;
+  }
+  if (f === 'nameTags') {
+    const l = readNameTags(settings) === 'modern' ? 'original' : 'modern';
+    saveNameTags(l, settings);
+    return `Name tags: ${NAME_TAGS_WORDS[l]}${FEATURE_FROM_NEXT_MATCH}`;
+  }
+  if (f === 'clanTags') {
+    const c = readClanTags(settings) === 'shown' ? 'hidden' : 'shown';
+    saveClanTags(c, settings);
+    return `Clan tags in names: ${CLAN_TAGS_WORDS[c]}${FEATURE_FROM_NEXT_MATCH}`;
+  }
+  if (f === 'joinLeave') {
+    const v = readJoinLeaveLine(settings) === 'on' ? 'off' : 'on';
+    saveJoinLeaveLine(v, settings);
+    return `Join/leave lines: ${JOIN_LEAVE_LINE_WORDS[v]}${FEATURE_FROM_NEXT_MATCH}`;
+  }
+  const v = readRangeReadout(settings) === 'on' ? 'off' : 'on';
+  saveRangeReadout(v, settings);
+  return `Range readout: ${RANGE_READOUT_WORDS[v]}${FEATURE_FROM_NEXT_MATCH}`;
+}
+/**
+ * The feature whose key bind `e` is (the stored binds, Streamer mode's default where none is stored), or null; never one
+ * of `KEY_READ_FEATURES` (LATER 2020: the scoreboard's, the chat's and the damage report's keys are their listeners').
+ */
+export function featureOfKey(e: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>, settings: Settings = pageSettings): PageFeature | null {
+  const binds = parseFeatureBinds(settings.get(FEATURE_BINDS_KEY));
+  for (const { id } of PAGE_FEATURES) if (!KEY_READ_FEATURES.has(id) && binds[id].some((t) => t?.kind === 'key' && keyMatches(t, e))) return id;
+  return null;
+}
+const inTextField = (t: EventTarget | null): boolean => {
+  const el = t as { tagName?: string; isContentEditable?: boolean } | null;
+  return !!el && (el.isContentEditable === true || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT');
+};
+
 type Toast = (words: string, ms: number) => void;
 /** Per target, one listener and a stack of toasts: the top one says the change (the launcher over the game page's own). */
-const hotkeys = new WeakMap<object, { sinks: { toast: Toast; settings: Settings }[]; onKey: (ev: Event) => void }>();
+const hotkeys = new WeakMap<object, { sinks: { toast: Toast; settings: Settings }[]; onKey: (ev: Event) => void; onFeature: (ev: Event) => void }>();
+/** A chord: a key with Ctrl, Alt or Meta, which neither the round's /w line nor the soft keyboard types. */
+const chord = (e: KeyboardEvent): boolean => e.ctrlKey || e.altKey || e.metaKey;
+/** BIND-COLUMN: every installed toast, newest last -- a feature's pad trigger (a match's, `./controllerInput`) says it there. */
+const allSinks: { toast: Toast; settings: Settings }[] = [];
+bindHooks.runFeature = (f) => {
+  const top = allSinks[allSinks.length - 1];
+  const words = runFeatureBind(f, top?.settings);
+  if (words) top?.toast(words, STREAMER_TOAST_MS_ADAPTATION);   // LATER 2020: a key-read feature says nothing
+};
 
 /**
  * Listens for the chord on `target` (the window, in the capture phase, so a field or a page handler that stops the key
@@ -325,27 +396,46 @@ export function installStreamerHotkey(
 ): () => void {
   let entry = hotkeys.get(target);
   if (!entry) {
-    const e0: { sinks: { toast: Toast; settings: Settings }[]; onKey: (ev: Event) => void } = { sinks: [], onKey: () => {} };
+    const e0: { sinks: { toast: Toast; settings: Settings }[]; onKey: (ev: Event) => void; onFeature: (ev: Event) => void } = { sinks: [], onKey: () => {}, onFeature: () => {} };
+    // BIND-COLUMN: a slot's key listen on Button mapping takes the key (`bindHooks.listening`). Streamer mode's chord
+    // (Ctrl, Alt or Meta held: Ctrl+Shift+S by default) acts here, on the capture phase, also while a text field has the
+    // focus, as its hotkey always did.
     e0.onKey = (ev: Event): void => {
       const e = ev as KeyboardEvent;
       const top = e0.sinks[e0.sinks.length - 1];
-      if (!top || e.repeat || !isStreamerHotkey(e)) return;
+      if (!top || e.repeat || bindHooks.listening || !chord(e) || roundLineTakes(e)) return;
+      if (featureOfKey(e, top.settings) !== 'streamer') return;
       e.preventDefault();
-      const on = !readStreamer(top.settings).on;              // the stored switch, never a stale kept one (the review's F2)
-      setStreamerMode(on, top.settings);
-      top.toast(streamerToastWords(on), STREAMER_TOAST_MS_ADAPTATION);
+      top.toast(runFeatureBind('streamer', top.settings), STREAMER_TOAST_MS_ADAPTATION);
+    };
+    // BIND-COLUMN review fold B1: every other feature key (and a plain key bound to Streamer mode) on the bubble phase --
+    // so the round's /w line (`./roundTextLine`, its window capture stops a key it types) and the soft keyboard
+    // (`./softKeyboardKeys`, the same) keep their keys -- never in a text field, never a key the open line takes
+    // (`./roundLineKeys` `roundLineTakes`, the project's way for a listener ahead of the line).
+    e0.onFeature = (ev: Event): void => {
+      const e = ev as KeyboardEvent;
+      const top = e0.sinks[e0.sinks.length - 1];
+      if (!top || e.repeat || bindHooks.listening || inTextField(e.target) || roundLineTakes(e)) return;
+      const f = featureOfKey(e, top.settings);
+      if (!f || (f === 'streamer' && chord(e))) return;
+      e.preventDefault();
+      top.toast(runFeatureBind(f, top.settings), STREAMER_TOAST_MS_ADAPTATION);
     };
     target.addEventListener('keydown', e0.onKey, true);
+    target.addEventListener('keydown', e0.onFeature);
     hotkeys.set(target, e0);
     entry = e0;
   }
   const sink = { toast, settings };
   entry.sinks.push(sink);
+  allSinks.push(sink);
   const held = entry;
   return () => {
     const k = held.sinks.indexOf(sink);
     if (k >= 0) held.sinks.splice(k, 1);
-    if (held.sinks.length === 0 && hotkeys.get(target) === held) { target.removeEventListener('keydown', held.onKey, true); hotkeys.delete(target); }
+    const a = allSinks.indexOf(sink);
+    if (a >= 0) allSinks.splice(a, 1);
+    if (held.sinks.length === 0 && hotkeys.get(target) === held) { target.removeEventListener('keydown', held.onKey, true); target.removeEventListener('keydown', held.onFeature); hotkeys.delete(target); }
   };
 }
 

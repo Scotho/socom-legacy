@@ -103,27 +103,50 @@ export const PLAY_LIST_RANDOM = { number: 0xff, name: 'Random' } as const;
  * amended a second time by the owner's word of 2026-11-08, the DF plan's DF.R1, pending his confirmation at the merge,
  * H429) MP6 Desert Glory and MP71 Fish Hook, both EXTRACTION (`missionlist.rdr` TYPE 4, `FUN_002c9540` D:L168877-168906;
  * research 192 G2), classic only (DF.R2): left out with RESPAWN on by the same filter, and a respawn create on either
- * plays classic (`playedRules`, `FUN_002a7560` D:L149405-149431); since the owner's B5 and S9 (2026-11-21: "New maps:
+ * plays classic (`playedRules`, `FUN_002a7560` D:L149405-149431) -- since DGR A2 (MISSION OT.R137, the owner's intentional
+ * divergence; his order of 2026-12-05) Desert Glory alone is listed with RESPAWN on too and plays respawn, by the page's
+ * `respawnAlso` hook from `DESERT_GLORY_RESPAWN_ADAPTATION`; Fish Hook stays classic; since the owner's B5 and S9 (2026-11-21: "New maps:
  * ABANDONED and SHADOW FALLS only, each after a walk"; "an AGENT WALKS each in a real browser, FILMED ...; NO BOTS on them
  * until he says") MP5 Abandoned and MP64 Shadow Falls, both SUPPRESSION (`missionlist.rdr` TYPE 5; research 192: SUPPRESSION
  * 2, 5, 8, 51, 64, 81), so listed with RESPAWN on and off, and never in `BOT_MAPS` (`packages/match/src/botGates.ts`); since
  * RN-1 (the owner, 2026-11-24, relayed by the main controller: "we're including rats nest in the rotation"; its filmed
  * walk before the merge and no bots, the controller's ruling as B5's) MP8 Rat's Nest, SUPPRESSION (`missionlist.rdr` TYPE
- * 5, the 18th of its 22 multiplayer records), listed with RESPAWN on and off, not in `BOT_MAPS`. In stem order (a set:
+ * 5, the 18th of its 22 multiplayer records), listed with RESPAWN on and off, not in `BOT_MAPS`; since R41 (the owner's word
+ * of 2026-11-29, relayed by the controller: "yes on mixer and foxhunt tuesday") MP52 The Mixer and MP53 Foxhunt, both
+ * ESCORT (`missionlist.rdr` TYPE 3, `FUN_002c9540` D:L168877-168906; the 2nd and 3rd of its 22 multiplayer records), classic
+ * only as DF-14's: left out with RESPAWN on by `availableMissionRows` as `FUN_00274940` does (D:L121528-121530; the respawn
+ * list unchanged, [51, 64, 2, 5, 8]), a respawn create on either played classic (`playedRules`), and not in `BOT_MAPS` (no
+ * bots, the owner's S9); since OT.R193 (the owner's word of 2026-12-04 in the main controller's seat, "Requim and Chain
+ * reaction"; the main controller's R518, and R529 / R532: MP83 alone for v0.4.40, MP81 later) MP83 Requiem, DEMOLITION
+ * (`missionlist.rdr` TYPE 2, `FUN_002c9540` D:L168877-168906; research 192 G2; the 12th of its 22 multiplayer records,
+ * between MP82 and MP1), classic only as V13-2's: left out with RESPAWN on by `availableMissionRows` as `FUN_00274940`
+ * does (D:L121528-121530; the respawn list unchanged, [51, 64, 2, 5, 8]), a respawn create on it played classic
+ * (`playedRules`), and not in `BOT_MAPS` (OT.R193: no bots until the owner says); since R993 (the owner's word of 2026-12-06
+ * in the main controller's seat, during his playtest: "ship it as a possible known issue, ill check later"; it replaces R522
+ * A (1)'s wait on the crane's sound, LATER 2025 (2)) MP81 Chain Reaction, SUPPRESSION (`missionlist.rdr` TYPE 5; research
+ * 192: SUPPRESSION 2, 5, 8, 51, 64, 81; the 10th of its 22 multiplayer records, between MP73 and MP82), listed with RESPAWN
+ * on and off (the respawn list [51, 64, 81, 2, 5, 8]), not in `BOT_MAPS` (R522 A (2): no bots); since DT (lane DT, the
+ * sixteenth; the owner's word of 2026-12-09: "Let's bite off death trap and sujo, death trap planned for thursday and sujo
+ * planned for sunday") MP11 Death Trap, EXTRACTION (`missionlist.rdr` TYPE 4, `FUN_002c9540` D:L168877-168906; research
+ * 192 G2: EXT 6, 10, 11, 71; MP11 the 21st of its 22 multiplayer records, between MP10 and MP12, research 164), classic
+ * only as Fish Hook: left out with RESPAWN on by `availableMissionRows` as `FUN_00274940` does (D:L121528-121530; the
+ * respawn list unchanged, [51, 64, 81, 2, 5, 8]), a respawn create on it played classic (`playedRules`), and not in
+ * `BOT_MAPS` (no bots). In stem order (a set:
  * the rows are drawn in `missionlist.rdr`'s order, `availableMissionRows`). **The one source**: central's
  * `FIRST_RELEASE_MAPS` (`packages/central/src/lobby.ts`) is these numbers as `MP<n>` stems, not a second list. On every
  * host, the nightly included (OT.R58): a server's offer only narrows them (`CreateGameCommandsOptions.offered`).
  */
-export const FIRST_RELEASE_MAPS = [1, 2, 5, 6, 7, 8, 12, 51, 64, 71, 72] as const;
+export const FIRST_RELEASE_MAPS = [1, 2, 5, 6, 7, 8, 11, 12, 51, 52, 53, 64, 71, 72, 81, 83] as const;
 
 /**
  * PLAY_LIST_FIRST_RELEASE_READING (OT.R16; the owner's three-map list, 2026-10-07; OT.R45's fourth, 2026-10-12; V13-2's
  * fifth and V13-3's sixth, OT.R58 amended 2026-11-07; DF-14's seventh and eighth, OT.R58 amended 2026-11-08, DF.R1; the
- * owner's B5's ninth and tenth, 2026-11-21; RN-1's eleventh, 2026-11-24):
- * `GetAvailableMPMissions` lists only the maps the release offers -- Vigilance, Shadow Falls, Fish Hook, Crossroads,
- * Blizzard, Frostfire, Abandoned, Desert Glory, Night Stalker, Rat's Nest and The Ruins, in `missionlist.rdr`'s order (of
- * its 22 multiplayer records MP51 is the 1st, MP64 the 6th, MP71 the 7th, MP72 the 8th, MP1 the 13th, MP2 the 14th, MP5 the
- * 15th, MP6 the 16th, MP7 the 17th, MP8 the 18th, MP12 the 22nd;
+ * owner's B5's ninth and tenth, 2026-11-21; RN-1's eleventh, 2026-11-24; R41's twelfth and thirteenth, 2026-11-29;
+ * OT.R193's fourteenth, 2026-12-04; R993's fifteenth, 2026-12-06; DT's sixteenth, 2026-12-09):
+ * `GetAvailableMPMissions` lists only the maps the release offers -- Vigilance, The Mixer, Foxhunt, Shadow Falls, Fish
+ * Hook, Crossroads, Chain Reaction, Requiem, Blizzard, Frostfire, Abandoned, Desert Glory, Night Stalker, Rat's Nest, Death
+ * Trap and The Ruins, in `missionlist.rdr`'s order (of its 22 multiplayer records MP51 is the 1st, MP52 the 2nd, MP53 the 3rd, MP64 the
+ * 6th, MP71 the 7th, MP72 the 8th, MP81 the 10th, MP83 the 12th, MP1 the 13th, MP2 the 14th, MP5 the 15th, MP6 the 16th, MP7 the 17th, MP8 the 18th, MP11 the 21st, MP12 the 22nd;
  * `createGameCommands.test.ts` reads them off the disc) -- and leaves every other row out at the source, as the
  * original's own `FUN_00274940` leaves out the maps a game cannot play (with respawn on, every mission not SUPPRESSION, D:L121528-121530; a mission whose archive is absent, D:L121535) rather
  * than disabling them: every row listed can be taken, and nothing the list binds is swallowed. Medley (0xfe) and Random
@@ -135,7 +158,7 @@ export const FIRST_RELEASE_MAPS = [1, 2, 5, 6, 7, 8, 12, 51, 64, 71, 72] as cons
  * in a grey `COLOR`, on which SQUARE, TRIANGLE and RIGHT were swallowed (research 164 §3). A deviation from the
  * original's rows for the first release. [reading]
  */
-export const PLAY_LIST_FIRST_RELEASE_READING = 'only the offered maps listed (Vigilance, Shadow Falls, Fish Hook, Crossroads, Blizzard, Frostfire, Abandoned, Desert Glory, Night Stalker, Rat\'s Nest, The Ruins); the rest, Medley and Random included, left out at the source' as const;
+export const PLAY_LIST_FIRST_RELEASE_READING = 'only the offered maps listed (Vigilance, The Mixer, Foxhunt, Shadow Falls, Fish Hook, Crossroads, Chain Reaction, Requiem, Blizzard, Frostfire, Abandoned, Desert Glory, Night Stalker, Rat\'s Nest, Death Trap, The Ruins); the rest, Medley and Random included, left out at the source' as const;
 
 /**
  * PLAY_LIST_NO_MEDLEY_ROW_READING: the set's `add_a_mission` takes row 0 for Medley whenever respawn is off
@@ -217,6 +240,13 @@ function missionRow(number: number, name: string): UiVarValue {
  */
 export function availableMissionRows(missions: readonly MissionRecord[], o: {
   respawn: boolean; present?: (n: number) => boolean; offered?: (n: number) => boolean;
+  /**
+   * DGR A2 (MISSION OT.R137, the owner's intentional divergence): a mission listed with RESPAWN on although not
+   * SUPPRESSION -- the page hands the one constant's test (`viewer/src/net/rules.ts` `ownerRespawnMap`, by `MP<n>` and
+   * TYPE: Desert Glory). Absent, none: the original's rows (`FUN_00274940` D:L121528-121530). A mission it admits lists
+   * its plain row only: no variant row with RESPAWN on (OT.R139: Desert Glory (Night) stays parked).
+   */
+  respawnAlso?: (n: number, type: number) => boolean;
   /** DAY.R7: a variant listed beside its map (`acceptedVariant`, or every one on the all-maps word); absent, none. */
   variantOffered?: (n: number, v: MapVariant) => boolean;
 }): UiVarValue[] {
@@ -224,9 +254,10 @@ export function availableMissionRows(missions: readonly MissionRecord[], o: {
   const out: UiVarValue[] = [];
   if (!o.respawn) for (const r of [PLAY_LIST_MEDLEY, PLAY_LIST_RANDOM]) if (offered(r.number)) out.push(missionRow(r.number, r.name));
   for (const m of missions) {
-    if (!m.multiplayer || (o.respawn && m.type !== SUPPRESSION_TYPE) || !(o.present?.(m.number) ?? true) || !offered(m.number)) continue;
+    const owners = o.respawn && m.type !== SUPPRESSION_TYPE && o.respawnAlso?.(m.number, m.type) === true;   // DGR A2 (OT.R137)
+    if (!m.multiplayer || (o.respawn && m.type !== SUPPRESSION_TYPE && !owners) || !(o.present?.(m.number) ?? true) || !offered(m.number)) continue;
     out.push(missionRow(m.number, m.name));
-    out.push(...variantRows(m.number, o.variantOffered));                // DAY-4: kept apart from the filters above
+    if (!owners) out.push(...variantRows(m.number, o.variantOffered));   // DAY-4: kept apart from the filters above; DGR A2: no variant
   }
   return out;
 }
@@ -368,6 +399,127 @@ export const GAME_LOBBY_GATE_READING = 'a success handed to `created`, which tak
  */
 export const RESPAWN_ROW_DISABLED_READING = 'DisableButton(Respawn) with init_cg_screen\'s first row, every arrival' as const;
 
+// ---- the defaults (OT.R230) ----
+
+/**
+ * CREATE_GAME_ROUND_MINUTES_READING: the original's ROUND TIME default, in minutes. `dlgCreateGame.rdr`'s set
+ * (`RUN/UIZANIM.ZAR`) writes `VALVE RTimeValve = 6` in `init_cg_screen`'s first arrival (`CreateGameSettingsChanged` 0)
+ * and in RESTORE DEFAULTS' `SetDefaultStatus`; `refresh_cg_screen` draws it as #275 "6 minutes" and writes
+ * `mp_max_round_time` 360. ROUND TIME's values are `SetRT_valve`'s 4 -> 5 -> ... -> 10 -> 4 (#273-#279, 240..600 s).
+ * Research 163 R163.1, R163.2; `tools/test/onlineDialogs.pinned.json`; held against the disc's set by
+ * `createGameDefaults.test.ts`. The screen starts at `CREATE_GAME_ROUND_MINUTES_OWNER` instead. [reading]
+ */
+export const CREATE_GAME_ROUND_MINUTES_READING = 6;
+
+/**
+ * CREATE_GAME_FRIENDLY_FIRE_READING: the original's FRIENDLY FIRE on the first arrival. `init_cg_screen` does not write
+ * `mp_friendly_fire`, so the row shows the valve as it stands: `global_valves.rdr` (`RUN/READERC.ZAR`) declares it 0
+ * (viewer `test/golden/global-valves.json`), "Friendly Fire is disabled." (#257). Research 163 R163.2. The screen starts
+ * at `CREATE_GAME_FRIENDLY_FIRE_OWNER` instead. [reading]
+ */
+export const CREATE_GAME_FRIENDLY_FIRE_READING = 0;
+
+/**
+ * CREATE_GAME_RESTORE_FRIENDLY_FIRE_READING: the original's RESTORE DEFAULTS friendly fire: `SetDefaultStatus` writes
+ * `VALVE mp_friendly_fire = 1`, "Friendly Fire is enabled." (#258). Research 163 R163.2, section 7 (research 203's
+ * "default 1" is this one). Equal to `CREATE_GAME_FRIENDLY_FIRE_OWNER`, so the disc's own write stands. [reading]
+ */
+export const CREATE_GAME_RESTORE_FRIENDLY_FIRE_READING = 1;
+
+/**
+ * CREATE_GAME_ROUND_MINUTES_OWNER (OT.R230; the owner, in the main controller's seat, 2026-12-09, verbatim, accepting a
+ * player's request: "accept this feature request <-- Can we have the default for creating rooms set to 4 minute rounds
+ * and friendly fire enabled since this is the set norm for the community. Thank you"): an INTENTIONAL DEPARTURE from the
+ * original's default (`CREATE_GAME_ROUND_MINUTES_READING`, 6). CREATE GAME's first arrival and RESTORE DEFAULTS start
+ * ROUND TIME at 4 minutes (#273, `mp_max_round_time` 240) -- `SetRT_valve`'s own first value, so no row value is added --
+ * by `createGameDefaultSets`. Every value stays choosable; a later arrival restores the player's saved settings as the
+ * original does (`create_game_exit`, `init_cg_screen` with `CreateGameSettingsChanged` 1).
+ */
+export const CREATE_GAME_ROUND_MINUTES_OWNER = 4;
+
+/**
+ * CREATE_GAME_FRIENDLY_FIRE_OWNER (OT.R230; the owner's words of 2026-12-09 at `CREATE_GAME_ROUND_MINUTES_OWNER`): an
+ * INTENTIONAL DEPARTURE from the original's first arrival (`CREATE_GAME_FRIENDLY_FIRE_READING`, 0). CREATE GAME's first
+ * arrival (`CreateGameSettingsChanged` not 1) starts FRIENDLY FIRE on: `SetMission`, `init_cg_screen`'s first
+ * statement, writes `mp_friendly_fire` 1 before the screen draws it. RESTORE DEFAULTS already writes 1
+ * (`CREATE_GAME_RESTORE_FRIENDLY_FIRE_READING`). A later arrival leaves the valve as the player left it, as the original.
+ */
+export const CREATE_GAME_FRIENDLY_FIRE_OWNER = 1;
+
+/** The VALVE command's assignment op (`FUN_00353fd0` op 11, D:L252215-252228) and its flags (+13): 2 named, 0x10 a valve operand. */
+const VALVE_OP_SET = 11, VALVE_FLAG_NAMED = 2, VALVE_FLAG_OPERAND_VALVE = 0x10;
+/** The two animations that write ROUND TIME's default: the first arrival's and RESTORE DEFAULTS'. */
+const ROUND_TIME_DEFAULT_ANIMATIONS: readonly string[] = ['init_cg_screen', 'SetDefaultStatus'];
+/**
+ * The words `FrontEndMachine.boot` warns with, once, when `createGameDefaultSetsStatus` could not match exactly its two
+ * writes (OT.R230's guard): the disc's script then runs as the disc gives it.
+ */
+export const CREATE_GAME_DEFAULT_SETS_UNMATCHED = 'CREATE GAME defaults (OT.R230) not applied: the disc script did not hold exactly one RTimeValve = 6 in init_cg_screen and one in SetDefaultStatus, so it runs with the defaults of the supplied disc' as const;
+
+/**
+ * What `createGameDefaultSetsStatus` did: `applied` both writes rewritten; `unmatched` a CREATE GAME set held other than
+ * exactly its two writes, so every set is returned as given; `absent` no CREATE GAME set handed in (nothing to apply);
+ * `reading` the original's minutes asked, nothing to change. `matched` the animations whose write was found.
+ */
+export interface CreateGameDefaultsStatus {
+  sets: ZAnimRtSet[];
+  state: 'applied' | 'unmatched' | 'absent' | 'reading';
+  matched: string[];
+}
+
+/**
+ * The menu's sets with ROUND TIME's default made `minutes` (OT.R230, `CREATE_GAME_ROUND_MINUTES_OWNER` by default): in
+ * `dlgCreateGame.rdr`'s `init_cg_screen` and `SetDefaultStatus`, each `VALVE RTimeValve = 6` (a named valve, op 11, the
+ * constant `CREATE_GAME_ROUND_MINUTES_READING`) has its operand word (+8) made `minutes`. `RTimeValve = RTimeValve_saved`
+ * (a valve operand), `SetRT_valve`'s cycle and `set_respawn_valve`'s 20 are left as the disc has them, as is every other
+ * set; the sets handed in are not written.
+ *
+ * Never throws. The page takes any retail release of SOCOM II (`@s2u/archive` `SOCOM2_RELEASES`: USA, Europe, Australia,
+ * Japan, Korea), whose scripts were not all read: when a CREATE GAME set does not hold exactly one such write in each of
+ * the two animations, nothing is rewritten, the sets come back as given (the supplied disc's own defaults) and the status says
+ * `unmatched` -- `FrontEndMachine.boot` warns once (`CREATE_GAME_DEFAULT_SETS_UNMATCHED`) and hands `state` to CREATE
+ * GAME's `ownerDefaults`, so the friendly-fire default is applied with the round time or not at all.
+ */
+export function createGameDefaultSetsStatus(sets: readonly ZAnimRtSet[], minutes: number = CREATE_GAME_ROUND_MINUTES_OWNER): CreateGameDefaultsStatus {
+  if (minutes === CREATE_GAME_ROUND_MINUTES_READING) return { sets: [...sets], state: 'reading', matched: [] };
+  const want = [...ROUND_TIME_DEFAULT_ANIMATIONS].sort().join(',');
+  let state = 'absent' as CreateGameDefaultsStatus['state'];   // written in the map below (no narrowing to the start value)
+  const matchedAll: string[] = [];
+  const out = sets.map((set) => {
+    if (set.name.toLowerCase() !== CREATE_GAME.toLowerCase()) return set;
+    const matched: string[] = [];
+    const anims = set.anims.map((anim) => {
+      if (!ROUND_TIME_DEFAULT_ANIMATIONS.includes(anim.name)) return anim;
+      const sequences = anim.sequences.map((q) => {
+        const commands = q.commands.map((c) => {
+          if (c.set !== 0 || c.cmd !== ZCMD_VALVE || c.bytes.length < 16) return c;
+          const v = new DataView(c.bytes.buffer, c.bytes.byteOffset, c.bytes.byteLength);
+          const flags = v.getUint8(13);
+          if ((flags & VALVE_FLAG_NAMED) === 0 || (flags & VALVE_FLAG_OPERAND_VALVE) !== 0) return c;
+          if (anim.names[v.getUint32(4, true)] !== 'RTimeValve' || v.getUint8(12) !== VALVE_OP_SET || v.getUint32(8, true) !== CREATE_GAME_ROUND_MINUTES_READING) return c;
+          const bytes = c.bytes.slice();
+          new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setUint32(8, minutes, true);
+          matched.push(anim.name);
+          return { ...c, bytes };
+        });
+        return { ...q, commands };
+      });
+      return { ...anim, sequences };
+    });
+    matchedAll.push(...matched);
+    if ([...matched].sort().join(',') !== want) { state = 'unmatched'; return set; }
+    if (state === 'absent') state = 'applied';
+    return { ...set, anims };
+  });
+  // A set that did not match leaves every set as given: the ruling applies whole or not at all.
+  return state === 'unmatched' ? { sets: [...sets], state, matched: matchedAll } : { sets: out, state, matched: matchedAll };
+}
+
+/** `createGameDefaultSetsStatus`'s sets alone (never throws; an unmatched CREATE GAME set comes back as given). */
+export function createGameDefaultSets(sets: readonly ZAnimRtSet[], minutes: number = CREATE_GAME_ROUND_MINUTES_OWNER): ZAnimRtSet[] {
+  return createGameDefaultSetsStatus(sets, minutes).sets;
+}
+
 /** The animation whose first statement is `SetMission(NONE)` on this dialog. */
 const INIT_ANIMATION = 'init_cg_screen';
 /** The lobby's state in the menus (`FUN_002f9410` answers 0 unless the session is up in state 11). */
@@ -426,6 +578,18 @@ export interface CreateGameCommandsOptions {
   created?: (game: CreatedGame) => boolean | void;
   /** A row called, as it happens. */
   log?: (name: CreateGameCommandName, arg: string, answer: boolean) => void;
+  /**
+   * DGR A2 (MISSION OT.R137): the owner's respawn map test the page hands from its one constant (`viewer/src/net/rules.ts`
+   * `ownerRespawnMap`): listed with RESPAWN on (`availableMissionRows`' `respawnAlso`) and kept by `set_respawn_valve`'s
+   * prune (`RemoveNonSuppressionMaps`). Absent, the original's SUPPRESSION-only rows.
+   */
+  respawnAlso?: (n: number, type: number) => boolean;
+  /**
+   * OT.R230's tie: whether the sets this screen runs carry the owner's round time (`createGameDefaultSetsStatus`'s state
+   * `applied`, `FrontEndMachine.createGameDefaults`). The friendly-fire default (`SetMission`) applies only then, so on a
+   * disc whose script did not match neither owner default applies. Absent, or false: not applied (the original's).
+   */
+  ownerDefaults?: () => boolean;
 }
 
 export class CreateGameCommands {
@@ -459,11 +623,17 @@ export class CreateGameCommands {
    * `FUN_0027eb50` (D:L126657-126679): the argument (INPUT_STRING replaced), a UI variable's string when one of that
    * name holds one, copied into the current mission (0x414e00) and the game's (`FUN_002acc10`); answer 1. On this
    * dialog's `init_cg_screen` RESPAWN is left as the original draws it, offered (OT.R71); only `respawnRules` false
-   * disables it (`RESPAWN_ROW_DISABLED_READING`).
+   * disables it (`RESPAWN_ROW_DISABLED_READING`). OT.R230: on `init_cg_screen`'s first arrival (`CreateGameSettingsChanged`
+   * not 1, the branch that sets the defaults) FRIENDLY FIRE starts at `CREATE_GAME_FRIENDLY_FIRE_OWNER` -- only when
+   * `ownerDefaults` says the round time's rewrite was applied to the sets this screen runs, so the two owner defaults go
+   * together; a later arrival, which restores the saved settings, leaves `mp_friendly_fire` as the player left it.
    */
   SetMission: UiCommandHandler = (cmd) => {
     const held = this.str(cmd.arg);
     this.missionName = held ?? cmd.arg;
+    if (cmd.anim === INIT_ANIMATION && this.valve('CreateGameSettingsChanged') !== 1 && this.o.ownerDefaults?.() === true) {
+      this.o.valves().set('mp_friendly_fire', CREATE_GAME_FRIENDLY_FIRE_OWNER, VALVE_TYPE.PERM);   // OT.R230 (was the valve as it stood, 0)
+    }
     if (cmd.anim === INIT_ANIMATION && this.o.respawnRules === false) this.o.row('DisableButton', 'Respawn');
     return this.answer('SetMission', cmd, true);
   };
@@ -476,7 +646,10 @@ export class CreateGameCommands {
     const all = this.o.allMaps?.() === true;
     const offered = offer ? (n: number) => (all || (FIRST_RELEASE_MAPS as readonly number[]).includes(n)) && offer.includes(n) : undefined;
     const variantOffered = offer && all ? () => true : acceptedVariant; // DAY.R7: the all-maps word (with an offer) lists every variant
-    const rows = availableMissionRows(this.o.missions?.() ?? [], { respawn: this.valve('mp_allow_respawn') === 1, present: this.o.present, offered, variantOffered });
+    const rows = availableMissionRows(this.o.missions?.() ?? [], {
+      respawn: this.valve('mp_allow_respawn') === 1, present: this.o.present, offered, variantOffered,
+      ...(this.o.respawnAlso ? { respawnAlso: this.o.respawnAlso } : {}),   // DGR A2 (OT.R137): the owner's respawn map
+    });
     vars.set(vars.add(cmd.arg, null, 1), A(rows));
     return this.answer('GetAvailableMPMissions', cmd, true);
   };
@@ -488,10 +661,17 @@ export class CreateGameCommands {
   RemoveNonSuppressionMaps: UiCommandHandler = (cmd) => {
     const selected = this.o.uiVars.find(cmd.arg);
     if (selected?.value.type === 'array') {
-      const suppression = new Set((this.o.missions?.() ?? []).filter((m) => m.type === SUPPRESSION_TYPE).map((m) => m.number));
+      // DGR A2 (OT.R137): the owner's respawn map is kept with them (`respawnAlso`); absent, SUPPRESSION alone.
+      const missions = this.o.missions?.() ?? [];
+      const suppression = new Set(missions.filter((m) => m.type === SUPPRESSION_TYPE || this.o.respawnAlso?.(m.number, m.type) === true).map((m) => m.number));
+      // F5 (OT.R139): an owner-admitted map is kept by its plain row alone -- its variant rows (DESERT GLORY (NIGHT)) are parked.
+      const owners = new Set(missions.filter((m) => m.type !== SUPPRESSION_TYPE && this.o.respawnAlso?.(m.number, m.type) === true).map((m) => m.number));
       this.o.uiVars.set(selected, A(selected.value.value.filter((row) => {
         const number = row.type === 'array' ? row.value[0] : row;
-        return number?.type === 'int' && suppression.has(number.value);
+        if (number?.type !== 'int' || !suppression.has(number.value)) return false;
+        if (!owners.has(number.value) || row.type !== 'array') return true;
+        const name = row.value[1];
+        return !(name?.type === 'string' && MAP_VARIANTS.some((v) => v.level === number.value && variantName(number.value, v.variant) === name.value));
       })));
     }
     return this.answer('RemoveNonSuppressionMaps', cmd, true);

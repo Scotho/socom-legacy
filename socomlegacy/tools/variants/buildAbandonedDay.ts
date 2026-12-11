@@ -112,6 +112,11 @@ export interface DayStem {
    * texture name `as`. Absent (MP5): nothing written, the output unchanged.
    */
   skySwap?: { readonly map: string; readonly texture: string; readonly as: string };
+  /**
+   * Settings the adaptation sets over SOCOM 1's values (a browser adaptation; each carries its own source text). MP8:
+   * fogFar 720, the owner's choice 2026-11-28T22:26:31Z, refining OT.R158. Absent (MP5): SOCOM 1's values as they are.
+   */
+  settingsOverrides?: Readonly<Record<string, { readonly value: unknown; readonly source: string }>>;
 }
 
 export const DAY_STEMS: { readonly MP5: DayStem; readonly MP8: DayStem } = {
@@ -136,6 +141,12 @@ export const DAY_STEMS: { readonly MP5: DayStem; readonly MP8: DayStem } = {
     renderJson: 'dumps/s1-MP8.render.json', renderBin: 'dumps/s1-MP8.render.bin',
     skyTextures: ['gen_cloudy_blue_sky.tif'], skyColour: 'mode', lightRayTexture: null,
     skySwap: RATS_NEST_DAY_SKY_CHOICE_PLACEHOLDER,
+    settingsOverrides: {
+      fogFar: {
+        value: 720,
+        source: "adaptation, no original (SOCOM II has no Rat's Nest Day): the owner's choice 2026-11-28T22:26:31Z, refining OT.R158 -- fogFar = SOCOM II's MP8 camera far plane 720 (s1-MP8.json settings.camera.fogFar is 599)",
+      },
+    },
   },
 };
 
@@ -362,6 +373,8 @@ export async function buildDayVariant(stem: keyof typeof DAY_STEMS, opts: BuildO
   for (const f of ['fogColor', 'fogNear', 'fogFar', 'fogTop', 'fogBottom', 'fogEnabled', 'fogDirectional', 'fogAltitude', 'nearPlane', 'farPlane']) {
     if (f in s1json.settings.camera) settings[f] = { value: s1json.settings.camera[f], source: `${src} settings.camera.${f}` };
   }
+
+  for (const [k, o] of Object.entries(spec.settingsOverrides ?? {})) settings[k] = { value: o.value, source: o.source };
 
   // ---- the props pack (IQ-143): every SOCOM II prop vertex, map.props order, each entry's parts, each part's vertices
   const props = buildPropsPack(map, render.props, f32, lut.bytes);

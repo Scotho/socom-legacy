@@ -12,6 +12,7 @@ import { typedModels, walkingAssets } from './runtimeAssets';
 import { MATCH_ABORT_DIALOG_ID } from '../matchAbort';
 import { PROTOTYPE_BONE_LIMIT_ADAPTATION } from './model';
 import { frameCapGate } from '../frameCap';
+import { pageSettings } from '../pageStore';
 
 /**
  * The lightweight match behind the real front end (a browser adaptation for the Xbox class, opt-in; no original).
@@ -54,12 +55,17 @@ const LIGHTWEIGHT_FRAME_CAP = 30;
 const PAYLOAD_LIMIT_BYTES = 96 * 1024 * 1024;
 /** The lobby's events kept while the mount builds (the production mount's own bound, `LOBBY_MATCH_EVENTS_ADAPTATION`'s order of size). */
 const PENDING_EVENTS = 4096;
+/**
+ * A development build's test switch (a browser adaptation, no original): '1' draws no hostages on the Xbox Lite page; anything
+ * else, nothing there or a storage that cannot be read draws them. Read through the page's one storage door (`../pageStore`).
+ */
+export const NO_HOSTAGES_TEST_KEY = 's2u.xbtest.noHostages';
 
 /** The renderer's CPU clocks and counts for an instrument (`./raw` stats), when it carries them. */
 function renderCost(renderer: { stats: object } | null): Record<string, number> | null {
   const s = renderer?.stats as Record<string, unknown> | undefined; if (!s) return null;
   const out: Record<string, number> = {};
-  for (const key of ['cpuSetupMs', 'cpuWorldMs', 'cpuEffectsMs', 'cpuHudMs', 'cpuErrorCheckMs', 'heldFrames', 'drawCalls', 'batches', 'triangles', 'particles']) if (typeof s[key] === 'number') out[key] = s[key] as number;
+  for (const key of ['cpuSetupMs', 'cpuWorldMs', 'cpuEffectsMs', 'cpuHudMs', 'cpuFenceMs', 'hudDrawCalls', 'cpuErrorCheckMs', 'heldFrames', 'drawCalls', 'batches', 'triangles', 'particles']) if (typeof s[key] === 'number') out[key] = s[key] as number;
   return out;
 }
 
@@ -108,12 +114,14 @@ function mountLightweight(inner: MatchLoader, target: HTMLElement, o: Omit<Match
     cost: runtime ? { ...runtime.costStats(), render: renderCost(renderer) } : null });
   if (import.meta.env.DEV) (win as unknown as Reported).__lightweightBlind = (level) => { runtime?.blindNow(level); };
   if (import.meta.env.DEV) (win as unknown as Reported).__lightweightAbort = () => { runtime?.abortNow(); };
+  // A development build's instrument: the runtime's whole report (the HUD's board, the hostages drawn).
+  if (import.meta.env.DEV) (win as unknown as { __lightweightReport?: () => unknown }).__lightweightReport = () => runtime?.report() ?? null;
 
   void (async () => {
     const assets = await inner.load(o.handOff.mission, o.handOff.welcome?.variant);   // DAY-8: the welcome's variant
     if (gone) return;
     if (!assets?.map.body || !assets.clips?.clips.length) throw new Error('The mission did not decode a map, a body and its motions');
-    const map = assets.map, typed = typedModels(map, PROTOTYPE_BONE_LIMIT_ADAPTATION), models = typed.models;
+    const map = assets.map, typed = typedModels(map, PROTOTYPE_BONE_LIMIT_ADAPTATION, !(import.meta.env.DEV && pageSettings.get(NO_HOSTAGES_TEST_KEY) === '1')), models = typed.models;
     stage = 'building renderer';
     const built = await (await import('./raw')).rawPrototype(canvas, map, models, PAYLOAD_LIMIT_BYTES, Object.keys(map.weapons ?? {}), true);
     if (gone) { await built.dispose(); return; }
@@ -168,6 +176,7 @@ function mountLightweight(inner: MatchLoader, target: HTMLElement, o: Omit<Match
     part(() => { void Promise.resolve(owned?.dispose()).catch(() => undefined); });
     canvas.remove();
     if ((win as unknown as Reported).__lightweightMatch) delete (win as unknown as Reported).__lightweightMatch;
+    delete (win as unknown as { __lightweightReport?: unknown }).__lightweightReport;
     delete (win as unknown as Reported).__lightweightBlind; delete (win as unknown as Reported).__lightweightAbort;
   };
   return {

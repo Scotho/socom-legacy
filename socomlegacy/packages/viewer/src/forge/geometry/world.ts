@@ -5,7 +5,7 @@ import { commonGroundSurface, floorOrWall, hullOfMesh, importCollision, isGround
 import { addCorner, addFace, addVert, cloneMesh, compact, cornerAttrs, dot, emptyMesh, facePoints, faceVerts, polygonNormal, triangulate, vertPos, type EditMesh, type Vec3 } from './editMesh';
 import { applyMat, transformVerts } from './ops';
 import type { TextureSize } from './texturing';
-import { compileMesh, importWorld, NO_NODE, type DrawSources } from './worldMesh';
+import { compileMesh, importWorld, NO_NODE, type DrawCache, type DrawSources } from './worldMesh';
 
 /**
  * A map's editable geometry (a browser adaptation, FG.R2): its objects -- the map's own world first, then what was made
@@ -25,6 +25,12 @@ export interface GeoObject {
    * Absent: every face of `mesh` is the object's.
    */
   group?: number;
+  /**
+   * The object's node off at the map's load (the Forge's owner (crispy, OT.R112), 2026-11-24: the Outliner's eye, saved with the map): its
+   * `m_active` clear (research 318 section 1.2) -- none of its faces drawn (`compileDraws`), its hull passed over
+   * (`buildHullMesh`: a node's owners' flag word bit 0 clear; a made object's hull not built). Absent: active, as every
+   * node of the disc is.
+   */
   hidden?: boolean;
   /**
    * A hull built from its faces, on these surface words (`./collision` `hullOfMesh`), rebuilt at each compile; absent,
@@ -124,6 +130,30 @@ export function objectFaces(o: GeoObject): number[] {
   return out;
 }
 
+/**
+ * `objectFaces` for many objects at once (performance, 2026-12-05: a world's objects share one mesh, and each call read
+ * every face of it -- Select All's highlight on M72 read 48,755 faces once an object). Each mesh's faces bucketed by group
+ * on first ask; valid while the faces stand as they are (one drawing's or one tool's while).
+ */
+export function objectFacesIndex(): (o: GeoObject) => number[] {
+  const buckets = new Map<EditMesh, { all: number[]; byGroup: Map<number, number[]> }>();
+  return (o) => {
+    let b = buckets.get(o.mesh);
+    if (!b) {
+      b = { all: [], byGroup: new Map() };
+      const fs = o.mesh.faces;
+      for (let i = 0; i < fs.length; i++) {
+        const f = fs[i];
+        if (!f) continue;
+        b.all.push(i);
+        if (f.group !== undefined) { const l = b.byGroup.get(f.group); if (l) l.push(i); else b.byGroup.set(f.group, [i]); }
+      }
+      buckets.set(o.mesh, b);
+    }
+    return o.group === undefined ? b.all.slice() : (b.byGroup.get(o.group) ?? []).slice();
+  };
+}
+
 /** An object's points. */
 export const objectVerts = (o: GeoObject): Set<number> => new Set(objectFaces(o).flatMap((f) => faceVerts(o.mesh, f)));
 
@@ -136,14 +166,18 @@ export const GEOMETRY_OWNER_MODEL = 'forge.geometry';
  * The draws: each mesh once, in the order its first object stands (the world's first), a hidden object's faces left
  * out. The hull is `buildHull`'s, not rebuilt here (the Forge's owner (crispy, OT.R112), 2026-11-14: collision only on Build).
  */
-export function compileDraws(g: WorldGeometry, sources?: DrawSources, grid?: GridParams): LoadedMesh[] {
-  const meshes: EditMesh[] = [];
-  for (const o of g.objects) if (!meshes.includes(o.mesh)) meshes.push(o.mesh);
-  return meshes.flatMap((m) => {
+export function compileDraws(g: WorldGeometry, sources?: DrawSources, grid?: GridParams, cache?: DrawCache): LoadedMesh[] {
+  // Each mesh once, named by the first object on it (`DrawCache`: a mesh put back by an undo is a new mesh, its name the same).
+  const meshes = new Map<EditMesh, string>();
+  for (const o of g.objects) if (!meshes.has(o.mesh)) meshes.set(o.mesh, o.id);
+  cache?.begin();
+  const out = [...meshes].flatMap(([m, key]) => {
     const hidden = new Set(g.objects.filter((o) => o.mesh === m && o.hidden).map((o) => o.group ?? null));
     if (hidden.has(null)) return [];
-    return compileMesh(m, hidden.size ? (f) => hidden.has(f.group ?? -1) : undefined, sources, grid);
+    return compileMesh(m, hidden.size ? (f) => hidden.has(f.group ?? -1) : undefined, sources, grid, cache, key);
   });
+  cache?.end();
+  return out;
 }
 
 /** The draws and the hull: `compileDraws`, and the hull layer with each solid object's (`buildHull`). */
@@ -192,8 +226,10 @@ export function mul4(a: readonly number[], b: readonly number[]): number[] {
  *   tilted owner's frame turned with it);
  * - a node reshaped: its owners' polygons taken out, and a hull from its faces (`hullOfMesh`) on its commonest surface
  *   (a browser adaptation: how the original's tools made a hull is not known);
- * - each visible solid object (a primitive, a copy, a piece separated): a hull from its faces.
- * A hidden object keeps its hull: hiding is the view's.
+ * - each visible solid object (a primitive, a copy, a piece separated): a hull from its faces;
+ * - a hidden object (`GeoObject.hidden`, its node off): a world node's owners kept with their flag word's bit 0
+ *   (`m_active`) clear, so every ray, probe and step passes them over as the engine's gate does (research 209 section 7,
+ *   `modelGate`); a made object's hull not built. (The editor's quick hide is the view's alone and never reaches here.)
  */
 export function buildHull(g: WorldGeometry): GroundData | null {
   const c = buildHullMesh(g);
@@ -222,9 +258,14 @@ export function buildHullMesh(g: WorldGeometry): CollisionMesh | null {
       if (frame) c.owners[i] = { ...c.owners[i]!, frame: Float32Array.from(transpose4(mul4(m, transpose4(Array.from(frame))))) };
     }
   }
+  // A hidden world node's owners off (`m_active`, bit 0 of the flag word), the word's other bits as the disc has them.
+  for (const o of g.objects) {
+    if (!o.hidden || o.group === undefined) continue;
+    for (const i of ownersOf(g, o)) c.owners[i] = { ...c.owners[i]!, flags: (c.owners[i]!.flags ?? 0) & ~1 };
+  }
   // Each Build starts from the read layer, so a solid object's hull is made anew, never found from the last one.
   // Its faces floors facing up, walls else (`floorOrWall`; the Forge's owner (crispy, OT.R112), 2026-11-17: "wall collision for walls and floor for floors").
-  for (const o of g.objects) if (o.solid) appendOwnedPolys(c, hullOfMesh(o.mesh, floorOrWall(o.solid), objectFaces(o)), { modelName: GEOMETRY_OWNER_MODEL, path: `forge/${o.id}`, first: 0, count: 0 });
+  for (const o of g.objects) if (o.solid && !o.hidden) appendOwnedPolys(c, hullOfMesh(o.mesh, floorOrWall(o.solid), objectFaces(o)), { modelName: GEOMETRY_OWNER_MODEL, path: `forge/${o.id}`, first: 0, count: 0 });
   return c;
 }
 

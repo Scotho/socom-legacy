@@ -50,8 +50,9 @@ describe('OBF-8: the crouch-run quick throw, as the original reads', () => {
     // LATER 1027 re-pin (comments only): the power is the original's per-game-frame chase at its exact per-second law,
     // 1 - exp(-3.16099 t) -- three 60 Hz frames (0.05 s) 0.146 (was 0.143, the 60 Hz Euler step), four (0.0667 s) 0.190
     // (was 0.185); the threshold 0.15 still falls between them.
-    expect(releasePowerClears(heldPower(3 / 60))).toBe(false);   // 0.146: three 60 Hz frames
-    expect(releasePowerClears(heldPower(4 / 60))).toBe(true);    // 0.190
+    // LATER 1302 re-pin: the hold's first two game frames (4.0 page frames) add nothing -- seven 60 Hz frames 0.146, eight 0.190.
+    expect(releasePowerClears(heldPower(7 / 60))).toBe(false);
+    expect(releasePowerClears(heldPower(8 / 60))).toBe(true);
     expect(THROW_PARAMS.abortThreshold).toBe(0.15);
   });
 
@@ -108,7 +109,7 @@ function tap(s: PlaySnapshot, item: GrenadeItem) {
   g.select(item);
   g.update(1 / 60);
   g.pull();
-  for (let i = 0; i < 6; i++) g.update(1 / 60);
+  for (let i = 0; i < 10; i++) g.update(1 / 60);               // LATER 1302: ten frames (0.271) for the old six past the dead frames
   g.release();
   for (let i = 0; i < 120 && !g.stats().lastThrow; i++) g.update(1 / 60);
   return g.stats().lastThrow;

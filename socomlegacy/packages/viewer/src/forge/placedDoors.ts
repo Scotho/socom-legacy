@@ -116,6 +116,9 @@ export function copiedDoor(t: DoorTemplate, m: Matrix4, name: string, index: num
     ...t.spec, index, node: name, path: root, valve: name,
     parent: Array.from(m.clone().multiply(new Matrix4().fromArray(t.spec.parent)).elements),
     owners: owners.map((_, k) => firstOwner + k), sweep,
+    // LATER 2001's fresh review: the copy's own rest -- its renamed leaf owners at their moved points, in the order
+    // `withPlacedDoors` packs them -- never the template's disc `rest` (`../doors` `restInHull`).
+    rest: owners.map((o) => ({ path: o.path, points: polys.filter((p) => p.path === o.path).map((p) => Array.from(p.points)) })),
   };
   const action = t.action ? { ...t.action, node: name, valve: name, path: root, at: moved(m, t.action.at) } : null;
   return { spec, owners, polys, props: copiedProps(t, m, root, foreign), action };

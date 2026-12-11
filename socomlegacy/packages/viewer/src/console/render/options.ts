@@ -25,7 +25,12 @@ import { rowHtml, type Row } from './rows';
  * LR-21 (the LR.R11 side-by-side's P10): a tab's word sits in its own label (`.cx-tab__label`), the anchor of the gold bar
  * under the current one (`../console.css`: the tabs drawn as the artifact's list rows, not part G's filled slabs).
  */
-const NUMBER = /^(-?\d+)(%?)$/;
+/**
+ * A slider's value word: a whole number with an optional percent sign, or (LUI-2: the plan's "Saturation (81 steps) and
+ * Detail distance (31) drawn as step-through choices because the slider test takes whole numbers only") a decimal, with an
+ * optional times sign (Detail distance's "2.0×"). The value is still drawn as the row's own word (`optRowHtml`).
+ */
+const NUMBER = /^(-?\d+(?:\.\d+)?)(%|×)?$/;
 
 /**
  * LR-20 (the LR.R11 side-by-side's P12): an action row's line -- the adapter's own `hint` where it gives one (what the act
@@ -52,7 +57,7 @@ export function optRowKind(row: OptRow, v: number, lock: string | null): Row {
   if (row.link && row.action) return { kind: 'link', ...base, hint: row.action };     // LR-13: Appearance's "Theme & background"
   if (row.action) {
     const hint = lock ?? actionHint(row);
-    return { kind: 'action', ...base, ...(hint ? { hint } : {}), ...(lock ? { tone: 'muted' as const } : row.tone ? { tone: row.tone } : {}) };
+    return { kind: 'action', ...base, ...(hint ? { hint } : {}), ...(lock ? { tone: 'muted' as const } : row.tone ? { tone: row.tone } : {}), ...(row.swatch ? { swatch: row.swatch } : {}) };   // CROSSHAIR-COLOUR: the typed colour's chip
   }
   const values = row.values ?? [];
   if (lock) return { kind: 'select', ...base, value: lock };
@@ -65,7 +70,7 @@ export function optRowKind(row: OptRow, v: number, lock: string | null): Row {
   }
   // WM-PACKS-SETTING (a browser adaptation, `../texturePackSetting`): Texture pack's one short line under its label.
   if (row.id === TEXTURE_PACK_ROW && row.hint) return { kind: 'select', ...base, value: word, hint: row.hint };
-  return { kind: 'select', ...base, value: word };
+  return { kind: 'select', ...base, value: word, ...(row.swatch ? { swatch: row.swatch } : {}) };   // CROSSHAIR-COLOUR: the chosen colour's chip
 }
 
 /** One option row's markup: LR-1's row, with the grammar's hooks and the pointer's step marks added. */
@@ -85,6 +90,12 @@ function optRowHtml(row: OptRow, i: number, catId: string, focused: boolean, v: 
       .replace(/<span class="cx-r__choice">([^<]*)<\/span>/, `<span class="cx-r__choice"><span class="cx-r__name">$1</span><span class="cx-r__size">${esc(size)}</span></span>`);
   }
   if (kind.kind === 'slider') html = html.replace('<span class="cx-r__ctl">', `<span class="cx-r__ctl">${step(-1, '‹')}`).replace(/<\/span><\/div>$/, `${step(1, '›')}</span></div>`);
+  // LUI-2: a slider says its value in the row's own word ("1.00", "2.0×"), as its choice did; a whole-number word is the
+  // same text the slider drew before ("74%").
+  const sliderWord = kind.kind === 'slider' ? row.values?.[Math.max(0, Math.min((row.values?.length ?? 1) - 1, v))] : undefined;
+  if (sliderWord !== undefined) {
+    html = html.replace(/ aria-valuetext="[^"]*"/, ` aria-valuetext="${esc(sliderWord)}"`).replace(/<span class="cx-r__value">[^<]*<\/span>/, `<span class="cx-r__value">${esc(sliderWord)}</span>`);
+  }
   const changed = !lock && row.def !== undefined && v !== row.def && (kind.kind === 'toggle' || kind.kind === 'slider' || kind.kind === 'select');   // review-lr-5 F2: remap's marker
   // LR-13 (LR.R16 (6)): a toggle's click flips it, as Cross does -- an action for the pointer.
   const extra = [lock ? 'is-locked' : '', changed ? 'is-changed' : '', kind.kind === 'action' || kind.kind === 'pick' || kind.kind === 'toggle' || kind.kind === 'link' ? 'is-action' : ''].filter(Boolean).join(' ');
@@ -207,13 +218,15 @@ const asideWatched = new WeakSet<HTMLElement>();
 /**
  * LR-22 (the side-by-side's pass 3, R2): under the CX-ASIDE grid the description panel is a short box scrolling its own text
  * (`../console.css`); it marks the edge the text can still scroll toward (`data-more`, as the tabs' strip does), which the
- * sheet fades, at each draw and at each scroll. A browser adaptation: the launcher's layout, nothing of the game.
+ * sheet fades, at each draw and at each scroll. LATER 2026 (a): the Button mapping's help panel too, bounded under its
+ * drawing above the legend (`../console.css`, the LATER 380 block). A browser adaptation: the launcher's layout, nothing
+ * of the game.
  */
 export function keepAsideEdges(doc: Document): void {
-  const box = doc.querySelector<HTMLElement>('#stage [data-key="options"] .cx-aside');
-  if (!box) return;
-  if (!asideWatched.has(box)) { asideWatched.add(box); box.addEventListener('scroll', () => keepAsideEdges(doc), { passive: true }); }
-  setMore(box, moreOf(box.scrollTop, box.scrollHeight - box.clientHeight));
+  for (const box of doc.querySelectorAll<HTMLElement>('#stage [data-key="options"] .cx-aside, #stage [data-key="remap"] .cx-aside')) {
+    if (!asideWatched.has(box)) { asideWatched.add(box); box.addEventListener('scroll', () => keepAsideEdges(doc), { passive: true }); }
+    setMore(box, moreOf(box.scrollTop, box.scrollHeight - box.clientHeight));
+  }
 }
 export function keepTabInView(doc: Document): void {
   const nav = doc.querySelector<HTMLElement>('#stage [data-key="options"] .cx-tabs');

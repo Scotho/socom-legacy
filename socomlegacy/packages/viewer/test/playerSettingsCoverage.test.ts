@@ -27,12 +27,14 @@ import { cardOptionStore } from '../src/modern/settings/store';
 const here = dirname(fileURLToPath(import.meta.url));
 const src = (f: string): string => readFileSync(resolve(here, '../src', f), 'utf-8');
 
-type Owner = 'RB-10' | 'RB-15' | 'RB-16' | 'RB-23' | 'VIDEO-SHAPE';
+type Owner = 'RB-10' | 'RB-15' | 'RB-16' | 'RB-23' | 'VIDEO-SHAPE' | 'LATER-1899';
 type Cell = { reads: [file: string, text: string] } | { todo: Owner; why: string } | { none: string };
 interface Row { id: string; label: string; main: Cell; testRoom: Cell; forgePlay: Cell }
 
 const MM = 'matchMount.ts', TR = 'main.ts', FE = 'frontEnd.ts', PS = 'playerSettings.ts', AU = 'audio.ts';
 const AMBIENCE_READ = 'this.ambienceVolume = options.ambienceVolume ?? ((): number => ambienceGainOf(readAmbienceVolume()));';
+/** CROSSHAIR-COLOUR: the firearm mount's own read where it makes the reticle (`matchFirearm.ts`), every surface's. */
+const MF = 'matchFirearm.ts', CROSSHAIR_READ = 'reticle.setRestTint(readCrosshairTint());';
 /** The Forge's Play mounts the front end's match; a `reads` there is `matchMount.ts`'s own read, with no session dep. */
 const viaMount = (text: string): Cell => ({ reads: [MM, text] });
 
@@ -96,6 +98,10 @@ const PLAYER_SETTINGS_CENSUS: readonly Row[] = [
   // the net page's deps (the main game and the Forge's Play through `matchMount.ts`, the test room through `main.ts`)
   { id: 'join-leave-line', label: 'Join/leave lines', main: { reads: [MM, "joinLeaveLines: readJoinLeaveLine() === 'on',"] },
     testRoom: { reads: [TR, "joinLeaveLines: readJoinLeaveLine() === 'on',"] }, forgePlay: viaMount("joinLeaveLines: readJoinLeaveLine() === 'on',") },
+  // CROSSHAIR-COLOUR (a browser adaptation, proposed for the owner's ruling): this browser's key `s2u.viewer.crosshairColour`,
+  // read by the firearm mount itself where it makes the reticle and followed live -- one read for every surface that
+  // mounts a firearm (the main game and the Forge's Play through `matchMount.ts`, the test room through `main.ts`)
+  { id: 'crosshair-colour', label: 'Crosshair color', main: { reads: [MF, CROSSHAIR_READ] }, testRoom: { reads: [MF, CROSSHAIR_READ] }, forgePlay: { reads: [MF, CROSSHAIR_READ] } },
   // LATER 1177(b) (a browser adaptation): this browser's key `s2u.viewer.ambienceVolume`, read by `GameAudio` itself at each
   // ambience start -- one read for every surface that plays a map's ambience (the main game, the test room, the Forge's Play)
   { id: 'ambience-volume', label: 'Ambience volume', main: { reads: [AU, AMBIENCE_READ] }, testRoom: { reads: [AU, AMBIENCE_READ] }, forgePlay: { reads: [AU, AMBIENCE_READ] } },
@@ -106,6 +112,9 @@ const PLAYER_SETTINGS_CENSUS: readonly Row[] = [
     testRoom: { todo: 'RB-23', why: "the test room has no Automatic floor or first-match probe (`autoAdaptiveOptions`, `firstMatchProbe`)" }, forgePlay: viaMount("autoAdaptiveOptions(videoV2.get().preset)") },
   { id: 'video-ceiling', label: 'Max resolution', main: { reads: [MM, "renderCapForV2(renderPct, renderCeiling,"] },
     testRoom: { todo: 'RB-23', why: "the test room sizes through the v1 render scale (`renderCapFor`); the ceiling needs its v1-to-v2 render-scale source swap" }, forgePlay: viaMount("renderCapForV2(renderPct, renderCeiling,") },
+  // RENDER-SCALE-CLIMB (a browser adaptation): Dynamic resolution, handed to the match's governor at its mount and at each change
+  { id: 'dynamic-resolution', label: 'Dynamic resolution', main: { reads: [MM, 'adaptiveRatio.setDynamic(videoV2.dynamicResolution());'] },
+    testRoom: { todo: 'RB-23', why: "the test room's governor reads no VS V2 row (its own `adaptiveRatio` in main.ts)" }, forgePlay: viaMount('adaptiveRatio.setDynamic(videoV2.dynamicResolution());') },
   { id: 'video-frame-cap', label: 'Frame cap', main: { reads: [MM, "frameCapGate(videoV2.get().frameCap)"] },
     testRoom: { todo: 'RB-23', why: "the test room's frame loop has no draw skip (`frameCapGate`'s `shouldDraw`)" }, forgePlay: viaMount("frameCapGate(videoV2.get().frameCap)") },
   { id: 'video-antialias', label: 'Antialias', main: { reads: [MM, "antialias: graphics !== 'xbox' && v.antialias"] },
@@ -113,10 +122,18 @@ const PLAYER_SETTINGS_CENSUS: readonly Row[] = [
   // WM-R20-FOLDS fold (b): the Colour filter row is drawn under every preset since it is no preset's (it was Custom-only)
   { id: 'video-colour-filter', label: 'Colour filter', main: { reads: [MM, 'colourFilter(canvas, v.colourFilter);'] },
     testRoom: { todo: 'RB-23', why: "the test room's canvas takes no colour filter (no `colourFilter` call in main.ts)" }, forgePlay: viaMount('colourFilter(canvas, v.colourFilter);') },
+  // LATER 1899 (a browser adaptation): the launcher's Saturation, read by the match itself (`pictureSaturation.ts`), so the
+  // Forge's Play takes it through the mount; the test room keeps its own Experimental panel's Saturation
+  { id: 'picture-saturation', label: 'Saturation', main: { reads: [MM, 'renderer?.setExperimental?.(matchExperimentalOf(readSaturation()));'] },
+    testRoom: { todo: 'LATER-1899', why: "the test room's renderer takes its own Experimental panel's settings (`mountExperimentalGraphics` in main.ts), not the launcher's key" },
+    forgePlay: viaMount('renderer?.setExperimental?.(matchExperimentalOf(readSaturation()));') },
   // Controller (this browser's rows, then the card's CONTROLLER OPTIONS)
   { id: 'stance-mode', label: 'Stance mode', main: { reads: [MM, 'walk.setStanceMode(controllerStanceMode());'] },
     testRoom: { reads: [TR, 'walk.setStanceMode(controllerStanceMode());'] }, forgePlay: viaMount('walk.setStanceMode(controllerStanceMode());') },
-  ...(['pad-device', 'pad-dead', 'remap'] as const).map((id): Row => ({
+  // AUTO-STEP-UP-SETTING (the owner's setting, 2026-12-05; a browser row): read each frame beside the Stance mode
+  { id: 'auto-step-up', label: 'Automatic step-up', main: { reads: [MM, 'walk.setAutomaticStepUp(controllerAutoStepUp());'] },
+    testRoom: { reads: [TR, 'walk.setAutomaticStepUp(controllerAutoStepUp());'] }, forgePlay: viaMount('walk.setAutomaticStepUp(controllerAutoStepUp());') },
+  ...(['pad-device', 'pad-dead', 'pad-dead-right', 'remap'] as const).map((id): Row => ({   // LATER 1962: a dead-zone row per stick
     id, label: id, main: { reads: [MM, "import { GamePad } from './setupPad';"] },
     testRoom: { reads: [TR, "import { GamePad } from './setupPad';"] }, forgePlay: viaMount("import { GamePad } from './setupPad';"),
   })),
@@ -149,6 +166,9 @@ const PLAYER_SETTINGS_CENSUS: readonly Row[] = [
   // Mobile (the touch layout)
   { id: 'mobile-layout', label: 'Touch layout', main: { reads: [MM, 'const touch = mountTouch('] },
     testRoom: { reads: [TR, 'const touch = mountTouch(document.body, {'] }, forgePlay: viaMount('const touch = mountTouch(') },
+  // Touch controls (Auto / Hidden): the layer itself reads it wherever it is mounted (`matchTouch.ts` `padConnected`).
+  { id: 'touch-controls', label: 'Touch controls', main: { reads: ['matchTouch.ts', 'const on = read || touchControlsHidden();'] },
+    testRoom: { reads: ['matchTouch.ts', 'const on = read || touchControlsHidden();'] }, forgePlay: { reads: ['matchTouch.ts', 'const on = read || touchControlsHidden();'] } },
   // Communication (the card's ONLINE OPTIONS, this browser's microphone)
   { id: 'EnableExternalWhispers', label: 'External whispers', main: { reads: [FE, 'externalWhispers: whispers'] },
     testRoom: { todo: 'RB-16', why: 'the test room mounts no round chat at all (`mountRoundChat` is `matchMount.ts`\'s and `briefingRoomHost.ts`\'s only), so nothing there takes the setting: a round chat on the test room is its own task' },
@@ -156,6 +176,10 @@ const PLAYER_SETTINGS_CENSUS: readonly Row[] = [
   ...(['mic-on', 'mic-device'] as const).map((id): Row => ({
     id, label: id, main: { reads: [MM, 'mountVoice('] }, testRoom: { reads: [TR, 'mountVoice({'] }, forgePlay: viaMount('mountVoice('),
   })),
+  // PSR-6 (R4P.R11, a browser adaptation): this browser's key `s2u.viewer.profanityFilter`, read at each received round
+  // line (`censorIfOn`, passed to `roundChatPost` at both mounts; the Forge's Play through `matchMount.ts`)
+  { id: 'profanity-filter', label: 'Profanity filter', main: { reads: [MM, 'censor: censorIfOn'] },
+    testRoom: { reads: [TR, 'censor: censorIfOn'] }, forgePlay: viaMount('censor: censorIfOn') },
   // STREAMER-P1 (OT.R152, a browser adaptation): this browser's `s2u.viewer.streamer.*`, read live where GAME DETAILS is
   // drawn (`shownDetailLines`), one draw for every surface; its sub-rows show only while it is On
   { id: 'streamer-mode', label: 'Streamer mode', main: { reads: ['scoreboard.ts', 'const details = shownDetailLines('] },
@@ -180,15 +204,19 @@ const PLAYER_SETTINGS_CENSUS: readonly Row[] = [
 
 /** Rows the census holds that the launcher does not offer today: the card's fives and the planned rows. */
 const NOT_LAUNCHER_ROWS = new Set(['taunts', 'messages', 'mouse-sensitivity', 'mouse-uniform-pitch', 'mouse-invert', 'frame-cap', 'colour-filter', 'shadow-tiers']);
-/** Launcher rows that are not a match's settings: the launcher's own, the account, and one action. */
-const NOT_PLAYER_CATEGORIES = new Set(['app', 'appearance', 'account']);
+/** Launcher rows that are not a match's settings: the launcher's own, the account, and one action. LUI-2: the Launcher and System tabs. */
+const NOT_PLAYER_CATEGORIES = new Set(['launcher', 'system']);
 const NOT_SETTINGS = new Set([
   'perf-line',         // Copy performance line: an action, nothing stored
   'video-restore',     // Restore defaults (the VS page): an action, nothing stored
   'device-memory',     // This device's memory (the VS page): a read-only diagnostic
   'device-detected',   // This device's detected class (the VS page): a read-only diagnostic
+  'rendering-at',      // RENDER-SCALE-CLIMB: Rendering at (the VS page): a read-only line from the match's governor
   'texture-pack',      // WM-PACKS-SETTING: stored by MODS (StoredModsState.texture), outside the card census; each surface applies it through MODS's pack runtime
   'texture-pack-mods', // WM-PACKS-SETTING: Add or remove packs in Mods -- an action (a link that opens Mods), nothing stored
+  'map-brightness-list', // LATER 1913: Brightness per map -- a link pushing the per-map panel, nothing stored itself (its values are LATER 1666's, which matchMount applies at setMapInPlay)
+  'sounds',            // LUI-2: Launcher sounds, the launcher's own (CX-52), on the Audio tab -- not a match's setting
+  'soundVolume',       // LUI-2: Launcher sound volume, likewise
 ]);
 
 function launcherRows(): string[] {

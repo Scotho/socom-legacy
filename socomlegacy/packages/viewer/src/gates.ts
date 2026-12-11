@@ -4,7 +4,7 @@ import {
   type CollisionOwner, type EffectCondition, type EffectOp, type EffectProgram, type Footprint, type SceneNode, type ZAnimNodeParent,
 } from '@s2u/scene';
 import { apply4, invertAffine, matrixOfQuat, mul4, quatMul, quatOfMatrix, quatSlerp, type Quat } from './doorMath';
-import { PHASE_REST, valveApply, valveTest } from './doors';
+import { ownersAtRest, PHASE_REST, restInHull, valveApply, valveTest, type OwnerRest } from './doors';
 import { EffectRun, type EffectHost, type OpTick } from './effectRunner';
 import { ACTION_TYPE_CODES, readMapActions } from './mapActions';
 import { under } from './mapMeta';
@@ -96,6 +96,8 @@ export const GATE_PREDICT_ADAPTATION = 'pose from rest, after the lever\'s lead-
  * LATER 1381: the page's presentation runs (the world's, the sounds; `present`'s, the handles) hold on the lever's timed
  * commands as the room's run does (`leverHold`), so the leaf's sound starts with the room's slide, after the handle's
  * 0.5 s turn (was: every runner ended the turn at once, the slide and its sound at the 0.24 s wait).
+ * LATER 1382: the world's run also holds on the leaf's slide for its seconds (`fromToHold`), moving nothing, so MP11's
+ * `~FENCE_GATE` slot stops at the slide's end, as the room's slide ends (was: the stop in the tick of the start).
  */
 export const GATE_LEVER_PRESENT_ADAPTATION = 'the room\'s action event presented: sounds and handles, the valves copied, no slide';
 
@@ -127,11 +129,13 @@ export const GATE_LEVER_PRESSER_HOLD_READING = 'the doors\' frames: the pre-wait
  * do not advance past 0 (D:L114896-114903, D:L115199-115211); done at once only when the node is not found
  * (D:L108905-108918) -- `resolves` says whether it is (`gatehand` resolves beneath `lever_N`; MP62 `on_lablights`' does
  * not). The hold covers an `OBJECT_MOTION_FROM_TO` only when it carries a rotation (the source holds any from-to whose node
- * resolves; rotation only, by the disc's programs -- the same on today's four lever programs). Death Trap's and Enowapi's
- * `gatehand`: flags 0x60, 0.5 s. The port's first slide tick, 0.8333 s (room tick 50), is inside the capture's 0.817-0.834 s
- * since LATER 1426 (the shared `WAIT` hands its rest on, research 89 s1.1); the one tick above the ideal 0.8167 s is the
- * presser arm's frame count below. The presser's `ai::ANIMATE` holds as
- * `GATE_LEVER_PRESSER_HOLD_READING` reads it. Anything else answers at once (undefined): the host's own business.
+ * resolves; the lever's own commands, the handles' turns, carry a rotation only on today's four lever programs). Death Trap's
+ * and Enowapi's `gatehand`: flags 0x60, 0.5 s. The port's first slide tick, 0.8333 s (room tick 50), is inside the capture's
+ * 0.817-0.834 s since LATER 1426 (the shared `WAIT` hands its rest on, research 89 s1.1); the one tick above the ideal
+ * 0.8167 s is the presser arm's frame count below. The presser's `ai::ANIMATE` holds as
+ * `GATE_LEVER_PRESSER_HOLD_READING` reads it. Anything else answers at once (undefined): the host's own business -- the
+ * leaf's slide (a translation in the called `gateopen` / `gateclose`) is the room's host's own tick and, in the world's
+ * presentation run, `fromToHold`'s (LATER 1382).
  */
 export function leverHold(op: EffectOp, resolves: (node: number) => boolean): OpTick | undefined {
   if (op.op === 'aiAnimate') {
@@ -151,7 +155,24 @@ export function leverHold(op: EffectOp, resolves: (node: number) => boolean): Op
       return false;
     };
   }
-  if (op.op !== 'fromTo' || !op.rotation || !(op.seconds > 0) || !resolves(op.node)) return undefined;
+  if (op.op !== 'fromTo' || !op.rotation) return undefined;
+  return fromToHold(op, resolves);
+}
+
+/**
+ * LATER 1382 (research 174 s5.1, 175 s5.3; reading, pending review): the `OBJECT_MOTION_FROM_TO` tick's hold, whatever the
+ * command moves. `FUN_0025f9b0` answers done at once only when the command's node is not found (D:L108905-108908); with
+ * the node found it answers not done while dt plus the command's elapsed time is at or under its +0x34 seconds and, once
+ * past, done with the rest of the tick written back through dt (D:L108910-108918) -- and it returns that one answer
+ * (D:L109030) whether the command carries a rotation, a translation or both: no channel is asked before it. So the
+ * leaf's 3 s slide in a lever's `gateopen` / `gateclose` holds its sequence as the handle's 0.5 s turn holds the lever's
+ * (`leverHold`, which keeps to the lever's own turn), and the command after the slide -- MP11's `~FENCE_GATE` stop (flags
+ * 0x102) -- comes at the slide's end. Used by the world's presentation run of a gate lever's program (`./worldState`);
+ * the room's run holds its leaf's slide in its own host (`GateSet.host`). A zero-second command answers at once here, as
+ * `leverHold` always did (by D:L108911 the source's begin tick at dt 0 would hold one tick more: kept as it was, not settled here).
+ */
+export function fromToHold(op: EffectOp, resolves: (node: number) => boolean): OpTick | undefined {
+  if (op.op !== 'fromTo' || !(op.seconds > 0) || !resolves(op.node)) return undefined;
   const seconds = op.seconds;
   let elapsed = 0;
   return (dt: number): boolean | number => {
@@ -228,6 +249,8 @@ export interface GateSpec {
   /** The slide's seconds (`OBJECT_MOTION_FROM_TO` +0x34). */
   seconds: number;
   levers: GateLeverSpec[];
+  /** LATER 2001 (a port fix, as `DoorSpec.rest`): the leaf's polygons as the load placed them; absent, the hull's as they stand. */
+  rest?: OwnerRest[];
 }
 
 /** What the page lends a gate: the leaf drawn where it is now (a column-major delta). */
@@ -483,6 +506,7 @@ export function readGates(
       spec = {
         index: gates.length, node: at.node.name, path: at.path, local: Array.from(at.node.matrix), parent,
         owners: mine, sweep, open: slide.open, seconds: slide.seconds, levers: [],
+        rest: ownersAtRest(owners, polys, mine),                     // LATER 2001: the leaf as the load placed it
       };
       byPath.set(at.path, spec);
       gates.push(spec);
@@ -515,19 +539,12 @@ export class GateSet {
     readonly specs: readonly GateSpec[], ground: GroundData | null, private readonly hooks: GateHooks = {},
     private readonly external: (name: string) => number = () => 0,
   ) {
+    // LATER 2001: the rest is the load's (`GateSpec.rest`), written back into the hull, as `DoorSet`'s (`restInHull`).
     const polys = ground ? groundPolygons(ground) : [];
-    const base = ground ? ground.points.byteOffset : 0;
     this.gates = specs.map((spec, i) => {
       for (const lever of spec.levers) this.byAction.set(lever.action, i);
       const world0 = mul4(spec.local, spec.parent);
-      const rest: Gate['rest'] = [];
-      for (const o of spec.owners) {
-        const owner = ground?.owners[o];
-        if (!owner) continue;
-        for (const p of polys.slice(owner.first, owner.first + owner.count)) {
-          rest.push({ offset: (p.points.byteOffset - base) / 4, points: Float32Array.from(p.points) });
-        }
-      }
+      const rest: Gate['rest'] = restInHull(ground, polys, spec.owners, spec.rest);
       return {
         spec, offset: [0, 0, 0], world0, inv0: invertAffine(world0), rest, lever: '',
         run: null, runAction: -1, swing: null, follow: null, seenPhase: -1, seenValve: 0, heading: 0, predicted: null,

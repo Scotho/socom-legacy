@@ -81,11 +81,11 @@ describe('the pad adapter', () => {
     const p = pad();
     const a = live(() => [p]).adapter;
     a.read();
-    expect(a.deadZone()).toBe(0.05);
+    expect(a.deadZones()).toEqual([0.05, 0.05]);   // LATER 1962: one zone per stick
     saveProfile(p, { deadZone: 0.3 });
     const b = live(() => [p]).adapter;
     b.read();
-    expect(b.deadZone()).toBe(0.3);
+    expect(b.deadZones()).toEqual([0.3, 0.3]);       // an old profile: both sticks at its one zone
   });
 
   it('the saved bindings apply: a pad whose Circle is bound to Cross presses Cross', () => {

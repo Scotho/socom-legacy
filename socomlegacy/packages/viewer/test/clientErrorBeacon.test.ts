@@ -199,6 +199,66 @@ describe('the page\'s listeners', () => {
   });
 });
 
+/**
+ * LATER 2318 (a browser adaptation): a bare cross-origin "Script error." -- an error event with no error object -- was 99
+ * per cent of the error kind events, a few pages looping on it and spending the load budget. It is sent once a load; every
+ * later one is counted in the record and not sent, outside the send gap and the load budget.
+ */
+describe('LATER 2318: a bare Script error is sent once a load, the rest counted', () => {
+  it('three bare Script error events, each past the send gap: one send, the record counts three', () => {
+    let t = 0;
+    const { b, sent } = beacon({ now: () => t });
+    const off = installClientErrorBeacon(window, b);
+    try {
+      window.dispatchEvent(new ErrorEvent('error', { message: 'Script error.' }));
+      t += BEACON_MIN_GAP_MS_ADAPTATION;
+      window.dispatchEvent(new ErrorEvent('error', { message: 'Script error.' }));
+      t += BEACON_MIN_GAP_MS_ADAPTATION;
+      window.dispatchEvent(new ErrorEvent('error', { message: 'Script error' }));
+    } finally { off(); }
+    expect(sent.map((r) => r.message)).toEqual(['Script error.']);
+    expect(sent[0]).toMatchObject({ kind: 'error', stack: null, count: 1 });
+    expect(b.record()).toMatchObject({ counts: { error: 3 }, sent: 1, refused: 0 });
+    expect(b.record().first?.message).toBe('Script error.');
+  });
+
+  it('a real error after them is still sent, subject to the usual gap', () => {
+    let t = 0;
+    const { b, sent } = beacon({ now: () => t });
+    const off = installClientErrorBeacon(window, b);
+    try {
+      window.dispatchEvent(new ErrorEvent('error', { message: 'Script error.' }));
+      t += BEACON_MIN_GAP_MS_ADAPTATION;
+      window.dispatchEvent(new ErrorEvent('error', { message: 'Script error.' }));
+      t += BEACON_MIN_GAP_MS_ADAPTATION;
+      window.dispatchEvent(new ErrorEvent('error', { message: 'Script error.' }));
+      t += 1;
+      const err = new Error('boom');
+      err.stack = `Error: boom\n    at f (${window.location.origin}/assets/index-abc.js:1:1)`;
+      window.dispatchEvent(new ErrorEvent('error', { message: 'boom', error: err }));
+      t += 1;
+      window.dispatchEvent(new ErrorEvent('error', { message: 'again', error: new Error('again') }));
+    } finally { off(); }
+    expect(sent.map((r) => r.message)).toEqual(['Script error.', 'boom']);
+    expect(sent[1]).toMatchObject({ kind: 'error', stack: `at f (${window.location.origin}/assets/index-abc.js:1:1)`, count: 4 });
+    expect(b.record()).toMatchObject({ counts: { error: 5 }, sent: 2, refused: 1 });   // the last inside the gap of the real one
+  });
+
+  it('an error event with an error object whose message is Script error. is not folded', () => {
+    let t = 0;
+    const { b, sent } = beacon({ now: () => t });
+    const off = installClientErrorBeacon(window, b);
+    try {
+      for (let i = 0; i < 3; i++) {
+        window.dispatchEvent(new ErrorEvent('error', { message: 'Script error.', error: new Error('Script error.') }));
+        t += BEACON_MIN_GAP_MS_ADAPTATION;
+      }
+    } finally { off(); }
+    expect(sent.map((r) => r.message)).toEqual(['Script error.', 'Script error.', 'Script error.']);
+    expect(b.record()).toMatchObject({ counts: { error: 3 }, sent: 3, refused: 0 });
+  });
+});
+
 describe('the page\'s context and beacon', () => {
   it('reads the frame sampler\'s source for the backend and the map; the match elapsed comes from the match\'s own attach, null outside one', () => {
     const canvas = document.createElement('canvas');
@@ -237,7 +297,7 @@ describe('the page\'s context and beacon', () => {
     const match = read('../src/matchMount.ts');
     expect(match.indexOf('beaconMatchBegan();')).toBeGreaterThan(match.indexOf('attached = true;'));
     // VS-8: the teardown's one line hands the match's seats, its map code and the scale it ended at to the perf report
-    expect(match).toMatch(/const teardown = \(\): void => \{[\s\S]{0,400}beaconMatchEnded\(\{ seats: net\?\.rows\.length \?\? null, map: map\?\.archive \?\? null, scaleAtEnd: ratioTargetOf\(renderer\)\?\.pixelRatio\(\) \?\? null, video: videoAtStart \}\);/);
+    expect(match).toMatch(/const teardown = \(\): void => \{[\s\S]{0,400}beaconMatchEnded\(\{ seats: net\?\.rows\.length \?\? null, map: map\?\.archive \?\? null, scaleAtEnd: ratioTargetOf\(renderer\)\?\.pixelRatio\(\) \?\? null, video: videoAtStart, phases: perfPhases\.summary\(\) \}\);/);   // LATER 1327 (b): the match's phases ride the end
   });
 
   it('the page\'s beacon is one, its page id random and not a person; its text is the performance line\'s graphics part', () => {
@@ -441,6 +501,7 @@ describe('VS-10 F3: the report carries the rows the match was drawn with, not th
     try {
       const { pageVideoReading } = await import('../src/perfLine');
       const { VIDEO_AUTO_KEY } = await import('../src/autoQuality');
+      const { pageVersion } = await import('../src/console/pageVersion');
       const { PRESET_VALUES } = await import('../src/videoSettings');
       const atStart = pageVideoReading();                                  // the mount's reading (`./matchMount` `videoAtStart`)
       expect(atStart.preset).toBe('automatic balanced');
@@ -448,7 +509,8 @@ describe('VS-10 F3: the report carries the rows the match was drawn with, not th
       beaconMatchBegan(0);
       for (let i = 0; i < 300; i++) pageFrameSampler().frame(16.7, 'match', { backend: 'webgl2' }, canvas, { name: 'MP2' }, { rows: [1] });
       // the first-match probe saves mid-match: Standard moves from Balanced to Performance (applies from the next match)
-      localStorage.setItem(VIDEO_AUTO_KEY, JSON.stringify({ deviceClass: atStart.deviceClass, renderer: null, preset: 'performance' }));
+      // PROBE-EXPIRY: the record as the probe now saves it (its time and this page's release); the old shape reads as expired
+      localStorage.setItem(VIDEO_AUTO_KEY, JSON.stringify({ deviceClass: atStart.deviceClass, renderer: null, preset: 'performance', savedAt: Date.now(), release: pageVersion() }));
       expect(pageVideoReading().preset).toBe('automatic performance');
       beaconMatchEnded({ seats: 4, map: 'MP2', scaleAtEnd: 1, video: atStart } as Parameters<typeof beaconMatchEnded>[0], 40_000);
       expect(await beaconPerfPending()).toBe(true);
@@ -464,6 +526,32 @@ describe('VS-10 F3: the report carries the rows the match was drawn with, not th
     const read = match.indexOf('const videoAtStart = ');
     expect(read).toBeGreaterThan(-1);
     expect(read).toBeLessThan(match.indexOf('let autoProbe = firstMatchProbe('));
-    expect(match).toContain('video: videoAtStart });');
+    expect(match).toContain('video: videoAtStart, phases: perfPhases.summary() });');   // LATER 1327 (b): the phases follow the video
+  });
+});
+
+/** LATER 1327 (b): the match's phases ride the perf report as central takes them; an older or refusing central costs nothing. */
+describe("LATER 1327 (b): the perf report's phases", () => {
+  const PHASES = { quiet: [100, 16.5, 2, 4.1], firing: [40, 24, 3, 6.2], blast: [5, 33.5, 1, null], roundStart: [0, null, 0, null] } as const;
+  it("given, the report carries them in central's shape; not given, no key at all (the v1 report as before)", () => {
+    const r = buildPerfReport({ ...PERF_IN, phases: PHASES as never });
+    expect(r.phases).toEqual(PHASES);
+    expect('phases' in buildPerfReport(PERF_IN)).toBe(false);
+  });
+  it('a refused report (central answers 400, or the send rejects or throws) adds no error and the next report still goes', async () => {
+    const sent: string[] = [];
+    let mode: 'reject' | 'throw' | 'ok' = 'reject';
+    const b = new ClientErrorBeacon({ context: () => CTX, pageId: 'p', enabled: () => true, now: (() => { let t = 0; return () => (t += 60_000); })(),
+      send: (body) => { sent.push(body); if (mode === 'reject') return Promise.reject(new Error('400')); if (mode === 'throw') throw new Error('down'); return Promise.resolve(); } });
+    const r = buildPerfReport({ ...PERF_IN, phases: PHASES as never });
+    expect(() => b.reportPerf(r)).not.toThrow();
+    mode = 'throw';
+    expect(() => b.reportPerf(r)).not.toThrow();
+    mode = 'ok';
+    b.reportPerf(r);
+    await Promise.resolve();
+    expect(sent).toHaveLength(3);                                         // each went out; none was held back by the last's refusal
+    expect(JSON.parse(sent[2]!).phases).toEqual(PHASES);
+    expect(b.record().counts).not.toHaveProperty('perf');
   });
 });

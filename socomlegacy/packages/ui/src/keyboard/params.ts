@@ -184,7 +184,19 @@ function keyProps(list: RdrNode[] | undefined): SkbKeyProps[] {
   });
 }
 
-/** One `SoftKeyboards` record (`FUN_003963f0`). */
+/**
+ * NAME_KEYBOARD_NAMES / NAME_KEYBOARD_WIDTH (LATER 1790; reading, pending review): r0004's look parser (`ParseLook`,
+ * `r0004:0x003b6840`, D4:L313619-313637; D4 is the r0004 decompilation, cited as the controller read it; the atlas's
+ * three r0004 reads: docs/atlas/data/r0004/labels/changed-025.jsonl:8, changed-025.check.md:55-56,
+ * changed-025.codex-check.md:40-42, and LEADS L111) sets the main text's width (`UserStringWidth`, which r0004 stores
+ * at +0xc0, the offset r0001 stores it to, D:L289391-289392; SkbWidth goes to +0x6c, D:L289388-289389) to 310 when the look's name is exactly `MPPLAYERNAME` or `MPPLAYERNAME2` (a
+ * case-sensitive `strcmp`), over what the file holds. r0001's record parser (`FUN_003963f0`, D:L289238-289464) has no
+ * such test, and the disc's file gives 190 for both: the spec is r0004, so the 310 is applied here.
+ */
+export const NAME_KEYBOARD_NAMES: readonly string[] = ['MPPLAYERNAME', 'MPPLAYERNAME2'];
+export const NAME_KEYBOARD_WIDTH = 310;
+
+/** One `SoftKeyboards` record (`FUN_003963f0`; the name test of `r0004:0x003b6840`, above). */
 export function readSoftKeyboard(rec: RdrNode): SkbLayout {
   const grid = (field(rec, 'Grid') ?? []).map((row) => (Array.isArray(row) ? row : [row]).map((c) => skbCell(typeof c === 'string' ? c : '')));
   return {
@@ -197,7 +209,7 @@ export function readSoftKeyboard(rec: RdrNode): SkbLayout {
     skbPos: two(rec, 'SkbPos'),
     skbWidth: one(rec, 'SkbWidth'),
     skbHeight: one(rec, 'SkbHeight'),
-    userStringWidth: one(rec, 'UserStringWidth'),
+    userStringWidth: NAME_KEYBOARD_NAMES.includes(str(rec, 'Name') ?? '') ? NAME_KEYBOARD_WIDTH : one(rec, 'UserStringWidth'),
     userStringLineHeight: one(rec, 'UserStringLineHeight'),
     cursorY: one(rec, 'CursorY'),
     cursorY2nd: one(rec, 'CursorY2nd'),

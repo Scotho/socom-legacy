@@ -327,7 +327,7 @@ describe('usable in overlay mode, in a match too', () => {
     optRow(ctl, 'controller', 'remap');
     expect(optRowValue(document.querySelector('#stage [data-act="optrow"].is-focused')!)).toBe('Choose what each button does');   // LR-20 (P12)
     cat(ctl, 'online');
-    focus(ctl, 'Server Information');                                         // LR-37 (6): the news is the Server screen's
+    focus(ctl, 'Server status');                                              // LUI-6 (LUI.R5); LR-37 (6): the news is the Server screen's
     ctl.press('cross');
     expect(ctl.S.screen).toBe('server');
     ctl.press('circle');

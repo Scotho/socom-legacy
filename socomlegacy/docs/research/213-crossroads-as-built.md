@@ -270,6 +270,19 @@ r0001 value read in §4; something the scene round's death books beside the kill
 2026-11-15): `SCENE_ROUND_TEAM_KILL_SCORE_READING` stays -2 and the room's booking as it is; the ordinary -2 and the
 press's 2 are the source's, and nothing read books -1 for this cause.
 
+**Found (LATER 1038, 2026-11-29; reading, pending review; built on `agent/kill-crane2`):** the offset is r0004's,
+not r0001's. Before the award (`FUN_00549f50`, r0001 `FUN_00545530`) r0004 turns an action's points of EXACTLY 2 into
+1, any other value as is, at all three of its callers: the host's own press (`FUN_002bd230` D4:L169427-169431), the
+host receiving a peer's press (D4:L169343-169347) and the presser's console receiving the points packet
+(D4:L169455-169459) -- `docs/atlas/readings/r4p-phase2-reads-318-319.md:195-196` (LEADS L88; atlas-parity's W14
+batch 2 rank 45 and its three-sites read, external, sha256 15e76c45...; 1038's review confirmed the three `jal 0x549f50`
+at 0x2bd1e4 / 0x2bd3c4 / 0x2bd454 from the r0004 bytes). The cut is to the round score `+0x5c8` and, through it, the team total; the objectives count
+`+0x3a` (+1 either way) and the team carry are unchanged. Both switches' records are 2 on the disc, so the press scores
+1: Q18 (a) 3 = +1 press + 2 kill; Q18 (b) and Q18-b2 -1 = +1 press - 2 team kill -- every captured case now matches.
+The port's `actionPoints` (viewer `net/objectiveScore.ts`) takes the clamp; every multiplayer action record with points
+carries 2 (26 records, `viewer/test/actionPointsDisc.devdisc.test.ts`), so every action objective scores 1.
+`SCENE_ROUND_TEAM_KILL_SCORE_READING` stays -2. Settles it as proven: the blind two-instance cell G-SCORE (queued).
+
 **Where the point goes: Q18's per-poll rows read, not settled** (source inspection of a capture of the original: the
 runner seat's read of the bucket's `score.txt`, `README.txt` and the zip's `case-a-r5/times.txt`, `case-b-r2/times.txt`
 and `rows-b.txt`, 2026-11-15, `agent-mail/evidence/weekend-mega-2026-11-14/box/q18-presser-score-read/READ.md`; nothing

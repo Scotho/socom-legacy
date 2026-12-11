@@ -7,6 +7,7 @@ import { PULL_OUT_SECONDS, type ArmoryExit } from './armoryState';
 import { ArmoryView, type ArmoryRenderer } from './armoryView';
 import type { LoadedMap } from './loadMap';
 import type { GamepadLike, PadButton } from './gamepad';
+import type { InventoryMenu } from './inventoryMenu';
 import { ArmoryStick } from './lobbyArmory';
 import type { PlayerLoadout } from './loadout';
 import { menuStick } from './menuInput';
@@ -74,6 +75,11 @@ export interface MatchArmoryDeps {
    * stick's flick read through it (`./menuInput` `MENU_STICK_READING`); absent, the console's default (`LEFT_DEAD_ZONE`).
    */
   deadZone?(): number;
+  /**
+   * QSP.R3 (`./inventoryMenu` `QUICK_SLOTS_PRESET_ADAPTATION`): the seat's live menu where a body exists, which the
+   * ARMORY's L1 / L2 and Circle set at once (`ArmoryDeps.quick`); absent, the pair is only stored, for the next body.
+   */
+  quick?(): Pick<InventoryMenu, 'binds' | 'assign'> | null;
 }
 
 /** The `NetPage` deps the part owns (`./matchNet` `PART_DEPS.armory`). */
@@ -159,7 +165,10 @@ export function mountArmory(d: MatchArmoryDeps): MatchArmory {
       d.net()?.armoryDone();                           // the seat the room held for it takes its first spawn
       d.done?.();
     },
-    ...(d.store ? { store: d.store } : {}),
+    // QSP.R7: the quick slots' pair in the same browser store (its own key, `./quickSlotsStore` `QUICK_SLOTS_KEY`); no
+    // store (the menu match's dormant part), none set.
+    ...(d.store ? { store: d.store, quickStore: d.store } : {}),
+    ...(d.quick ? { quick: () => d.quick?.() ?? null } : {}),
     sound: (name) => { if (name === '.TYPE') d.audio.restart(name); else d.audio.play(name, null); },
     names: () => { const net = d.net(); return armoryNames({ online: d.online() && !!net, server: net?.serverName() ?? null, room: d.map()?.name ?? '' }); },
     device: () => d.device(),

@@ -5,6 +5,8 @@ import {
   CAM_BACK, CAM_FAR, CAM_MARGIN, cameraPass, isPeekCameraSurface, LEAD_DOWN, LEAD_PROBE, localCamera, lookHeight, newPassState, proneEyeTerms, scopeEye, toWorld,
 } from '../cameraRig';
 import { pitchStickOf } from '../look';
+import { repitchToward } from '../headRepitch';
+import type { RepitchExpect } from './lookGate';
 import { ACTION_SECONDS, isCameraClassSurface, rootY, SCOPED_STICK, type Stance } from '../mover';
 import type { PlayingMotion } from './fireCapability';
 import type { GateTop } from './actionGate';
@@ -456,6 +458,42 @@ export const AT_BODY_REACH_ADAPTATION = ROOT_POSE_SLACK_PLACEHOLDER + 1 + 7;
 export const AT_OPEN_REACH_ADAPTATION = 550;
 
 /**
+ * LATER 1632, the computed bound (an ADAPTATION, the room's own check): degrees a switch's named re-pitch may stand from
+ * the room's computation of the original's (`ShotCone.expectRepitch`) and be laid as named. The room's reproduced eye,
+ * its reach cap (550 against the page's ~600) and the wire's 0.01 pitch step sit well inside it at range. LATER 1754: the
+ * reach's part is bounded, not aligned (the room has no map camera): every disc record reaches at least the page's 600
+ * floor, so the page's reach is never under 550, and against any longer one -- an endless reach the worst -- the room's
+ * value stands at most 0.78 deg off over every pitch and stance, under half this tolerance (viewer
+ * `repitchExpect.test.ts`, `repitchReachRecords.test.ts`).
+ */
+export const REPITCH_TOLERANCE_DEG_ADAPTATION = 2;
+
+/**
+ * LATER 1632: units the room's reproduced eye (third person: `reproducedEye`; the root's pose) may stand off the page's;
+ * its angle at the point joins the tolerance, which matters near a wall (d 4: the point ~6 u from the eye).
+ */
+export const REPITCH_EYE_SLACK_ADAPTATION = 0.5;
+
+/**
+ * LATER 1632: `ShotCone.expectRepitch`'s computation on one frame of the view being left (exported for its tests): the
+ * eye of that view (third person `reproducedEye`, first the head eye), the nearest kept hull hit along its look within
+ * `reach` (else the far end), the vertex (the head eye entering first, the tether's target leaving), and
+ * `repitchToward` of them, with the tolerance.
+ */
+export function expectRepitchFrom(prev: AimFrame, toFirst: boolean, grid: Grid, defaultMaterial: string, reach: number): { pitch: number; tol: number } {
+  const eye = toFirst ? reproducedEye(prev, grid) : headPoint(prev);
+  const far = add(eye, scale(aheadOf(prev.yaw, prev.pitch), reach));
+  const of = (m: number): SurfaceMaterial => surfaceMaterial(m, defaultMaterial);
+  const hit = segmentHit(grid, v3(eye), far, (p) => aimQueryAdmits(p, 'eye') && aimHitKept(p, of));
+  const point = hit ? add(eye, scale(sub(far, eye), hit.t)) : far;
+  const root = prev.moveRoot ?? rootY(prev.posture);
+  const vertex = toFirst ? headPoint(prev) : toWorld(prev.feet, prev.yaw, localCamera(root, prev.pitch, prev.peek).target);
+  const pitch = repitchToward(vertex, point, prev.yaw, prev.pitch, !toFirst);
+  const d = len(sub(point, vertex));
+  return { pitch, tol: REPITCH_TOLERANCE_DEG_ADAPTATION + (Math.atan2(REPITCH_EYE_SLACK_ADAPTATION, Math.max(d, 1e-6)) * 180) / Math.PI };
+}
+
+/**
  * A body the room knows for `at`'s check (`ShotCone.setBodies`): the hit test's own volumes, as the room builds them at the
  * round's rewound tick (`room.ts`: the posed bone boxes, or the stance's set with its lean and tilt; the placeholder's
  * capsules without a skeleton) -- the controller's ruling (a) on the delta re-review's S-1.
@@ -689,6 +727,11 @@ interface ConeRun {
   dropped: boolean;
   /** ROOM-HAND (LATER 652): the item the command ran on (`ShotCone.setItem`), set back when it is run again (`replay`). */
   item: ItemReticle | null;
+  /**
+   * LATER 1709 (a browser adaptation, the player's view only: `setSize`): the room's size set on the kit after this
+   * command's first `rounds` rounds, put back there when the command is run again (`replay`). Never on a room's cone.
+   */
+  sized?: { size: number; rounds: number };
 }
 
 /** One player's cone on the server: the page's `Accuracy`, fed from the commands. */
@@ -813,7 +856,7 @@ export class ShotCone {
     const row = m.coneStance ?? m.stanceInUse ?? m.posture;                         // TURRET-CONE: mounted, the turret record's row
     const input: AccuracyInput = {
       stance: row, rawStance: m.coneStance ?? m.stance ?? m.posture, airborne: m.airborne, yawRate, pitchRate, zoomState: scoped ? 5 : 0,
-      velocity: m.rise ? [m.velocity[0], m.velocity[1] + m.rise, m.velocity[2]] : m.velocity,   // AS-34: the page's `airBloomFeed`
+      velocity: m.rise ? [m.velocity[0], m.velocity[1] + m.rise, m.velocity[2]] : m.velocity,   // AS-34: the page's `airBloomFeed`; in a jump's flight the body term is kept (a deliberate slack, wider than the page's zeroed one: `room.ts`'s cone frame)
       sticks: {
         forward: cmd.forward * slow, right: cmd.right * slow,
         turn: yawRate / SEAL_TUNING.turnMaxRate, pitch: pitchStickOf(pitchRate, 1 / (m.lookScale ?? 1)),   // LATER 351, 476
@@ -938,9 +981,13 @@ export class ShotCone {
         const f = this.frames.find((x) => x.seq === r.seq);
         if (f) f.cone = this.acc.cone(f.scoped ? 5 : 0, 1);
       }
-      for (const b of r.rounds) {
+      const sized = r.sized;                                                               // LATER 1709 (`setSize`)
+      if (sized && sized.rounds === 0) this.acc.load({ ...this.acc.save(), size: sized.size });
+      for (let j = 0; j < r.rounds.length; j++) {
+        const b = r.rounds[j]!;
         const out = this.acc.round(b.zoom, b.stance, b.weapon, b.depth, roomRoundScale(b.weapon, b.zoom));   // AS-34 F4
         if (k === i && out.dropZoom) r.dropped = true;                                     // LATER 233
+        if (sized && sized.rounds === j + 1) this.acc.load({ ...this.acc.save(), size: sized.size });
       }
       if (r.rounds.length > 0) {                                                           // LATER 934
         const f = this.frames.find((x) => x.seq === r.seq);
@@ -955,16 +1002,35 @@ export class ShotCone {
   state(): ReturnType<Accuracy['state']> { return this.acc.state(); }
 
   /**
+   * LATER 1709 (a browser adaptation, the player's view only: `../povLens` `PovLens.shot`): the cone's size set to the
+   * room's own after a round (the `shot`'s `cone`), the rest of the kit's state kept. Never called on a room's cone.
+   * The review's F4: kept on the newest command too, after the rounds it holds (`ConeRun.sized`), so a later round
+   * bloomed at or before it (`round`'s re-run, `replay`) puts the size back where it was set instead of losing it.
+   */
+  setSize(size: number): void {
+    this.acc.load({ ...this.acc.save(), size });
+    const r = this.runs[this.runs.length - 1];
+    if (!r) return;
+    if (r.rounds.length === 0) r.after = this.acc.save();   // no round on it yet: its `after` is the state the replay loads
+    r.sized = { size, rounds: r.rounds.length };
+  }
+
+  /**
    * Whether a round at command `seq` is one this player's cone allows (null) or why not. `laterRay`: a later ray of a
    * pull whose first was taken at `seq` (a shotgun's pellet 2 onward: `room.ts` `fireAt`'s `ofVolley`), judged with the
-   * cone the pull's rays before it bloomed (`AimFrame.bloomed`, LATER 934); any other round, never.
+   * cone the pull's rays before it bloomed (`AimFrame.bloomed`, LATER 934); any other round, never. `look` (LATER 1650,
+   * the room's TRADE_LOOK_STEP_ADAPTATION): a traded round's own command's gated look, laid on the frame judged and its
+   * blend in place of their stored look -- the dead body's commands lay no frame of their own; absent, every other round
+   * (the living, the bots), unchanged.
    */
-  check(seq: number, claim: ShotClaim, laterRay = false): ShotVerdict {
+  check(seq: number, claim: ShotClaim, laterRay = false, look?: { yaw: number; pitch: number }): ShotVerdict {
     const at = this.frames.findIndex((f) => f.seq === seq);
     if (at < 0) return 'stale';
-    const cur = this.frames[at]!;
+    const stored = this.frames[at]!;
     // The page draws between the tick before and this one, and its look may run up to the next tick.
-    const blend = this.frames.slice(Math.max(0, at - 1), at + 2);
+    const near = this.frames.slice(Math.max(0, at - 1), at + 2);
+    const cur = look ? { ...stored, yaw: look.yaw, pitch: look.pitch } : stored;
+    const blend = look ? near.map((f) => ({ ...f, yaw: look.yaw, pitch: look.pitch })) : near;
     if (!this.eyeFits(blend, claim.eye)) return 'eye';
     if (claim.at) {
       // LATER 1141 (protocol 19; the checks a browser adaptation, the cone the original's): the aim point on the look
@@ -992,6 +1058,36 @@ export class ShotCone {
   depthOf(claim: ShotClaim): number | null | undefined {
     const at = claim.at ? this.aimPoint(claim.eye, claim.aim, claim.at) : undefined;
     return claimDepth(at ? { ...claim, at } : claim);
+  }
+
+  /**
+   * LATER 1632, the COMPUTED bound (the owner approved D23 "with the bound"; the controller's ruling, 2026-11-28; an
+   * ADAPTATION, the room's own check): the room's own computation of the original's re-pitch for a view switch, from the
+   * frame of the view being left (the last one held; `room.ts` asks it before the switch's command runs) -- the
+   * transcription the page lays (`../headRepitch` `repitchToward`; `../walk` `repitchOnSwitch`). The point: the eye
+   * query's nearest kept hit along the view being left (`aimQueryAdmits` 'eye', `aimHitKept`; the hull alone -- r0004 keeps
+   * the nearest hull OR body, LATER 1583, so a switch toward a body nearer than the wall differs on the page and the room
+   * alike), from that view's eye (third person: the reproduced camera, `reproducedEye`; first: the head eye), within the
+   * weapon's reach capped at `AT_OPEN_REACH_ADAPTATION`. The vertex: the head eye entering first person, the tether's target
+   * leaving it. Tolerance `REPITCH_TOLERANCE_DEG_ADAPTATION` + the angle `REPITCH_EYE_SLACK_ADAPTATION` subtends at the
+   * point (the room's reproduced eye may stand off the page's by a fraction of a unit, which at d 4 is several degrees).
+   * `grid` is the room's map (never absent in a match); null when the cone holds no frame yet (a new life's first command,
+   * the spawn grace's: LATER 1755). LATER 1753 (the D23 review F3): at a silhouette edge the first kept hit switches from
+   * a near surface to a far one between two close pitches, so the value JUMPS (~7.8 deg for a 15 u wall 30 u ahead of a
+   * far one) -- the original's own rule, the point being the nearest hit. The gate's range (its samples at the stick's
+   * reach either side) spans both surfaces whenever the edge lies within that reach; past it only the surface the look is
+   * on counts (viewer `repitchExpect.test.ts`). A NAMED LIMIT (the 1753 review's F1): that holds for one edge; a thin
+   * occluder lying wholly between two of the gate's three samples is seen by none of them, so an honest switch the
+   * page's camera made against it (a 0.4 u bar 30 u ahead of a far wall: 3.6-5.1 deg; a 0.3 u bar at 12 u leaving first
+   * person: 18.6 deg) falls outside the range and is laid at the room's value, counted 'size' -- the three-sample rule's
+   * own, filed as its own LATER row.
+   */
+  expectRepitch(toFirst: boolean, grid: Grid, defaultMaterial: string): Exclude<RepitchExpect, 'trust'> | null {
+    const prev = this.frames[this.frames.length - 1];
+    if (!prev) return null;
+    const reach = Math.min(this.weapon.maximumRange * UNITS_PER_METRE, AT_OPEN_REACH_ADAPTATION);
+    // The review F1: at any pitch of the view being left (the gate samples the stick's reach either side of the frame's).
+    return { at: (pitch: number) => expectRepitchFrom({ ...prev, pitch }, toFirst, grid, defaultMaterial, reach) };
   }
 
   /**

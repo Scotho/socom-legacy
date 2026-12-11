@@ -513,6 +513,19 @@ export class UiGpuSwitch {
   }
 
   /**
+   * MENUS-SURFACE-RETRY (a browser adaptation; `./uiGpuRetry`): a surface's session kill lifted, once a fresh surface built
+   * for it after its death has drawn a frame on the GPU -- only a kill by its own loss (`loss-limit`, `restore-timeout`); a
+   * guard trip or a failed self-check (a mis-draw) stays for the session. True when a kill was lifted. The kill stays in
+   * `kills`, the read-out's record of the session; a later death of the fresh surface kills it again (its `die`).
+   */
+  revive(surface: UiGpuSurface): boolean {
+    const reason = this.killed.get(surface);
+    if (reason !== 'loss-limit' && reason !== 'restore-timeout') return false;
+    this.killed.delete(surface);
+    return true;
+  }
+
+  /**
    * Count one frame or event at a fallback level. GM-30: with `surface` (a surface's host from `hostFor`), counted in that
    * surface's entry too; without it (the front end's presenter, a test's), the aggregate only, as before.
    */

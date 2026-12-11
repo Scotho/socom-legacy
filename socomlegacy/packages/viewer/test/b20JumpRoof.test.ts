@@ -8,8 +8,10 @@ import { Walker } from '../src/mover';
  * capture's own press points on Frostfire (MP2), from its record `D:/s2u-records/B20-PC1/` (Shadow PC 1, r0004,
  * unreviewed; points as the fresh review of agent/b20 0fdf690669 lists them, F2). Where the original's running jump
  * went, the port's ray must be clear; where its standing jump was refused, closed. A closed ray at a "went" point is
- * the port refusing a jump the original took. The ray's foot is the idle head (`JUMP_HEAD_READING`), the running
- * jump's included (review F1: a bias of 1.6-2.0 u upward for a running jump, named there).
+ * the port refusing a jump the original took. The bodies here are placed at rest, so the ray's foot is the idle head
+ * (`JUMP_HEAD_READING` 'posed' takes the idle head at rest); a moving body's is the posed head since JUMP-POSED-HEAD
+ * (LATER 1364, `jumpPosedHead.test.ts`) -- *was*: the idle head for the running jump too (review F1: a bias of 1.6-2.0 u
+ * upward, named there).
  */
 const MP2 = fixture('RUN/MP2.ZDB');
 describe.skipIf(!MP2)(`B-20: the jump's head ray at the capture's press points on Frostfire${MP2 ? '' : ` (${FIXTURES_ABSENT})`}`, () => {

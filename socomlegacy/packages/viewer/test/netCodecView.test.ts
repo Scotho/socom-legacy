@@ -38,7 +38,7 @@ const NOT_A_STATE = [13, 15, 200, -1, 2.5, Number.NaN];
 
 describe('WIRE-16: protocol 16 and the frames\' sizes (research 402 s3)', () => {
   it('the view came with 16 (VIEW_SINCE_PROTOCOL), the raise with 14; the version is 17 since WM-DATA-17 (the hand byte, ./netCodecHand.test.ts)', () => {
-    expect(PROTOCOL_VERSION).toBe(19);   // LATER 1141 (the round's `at`, research 441)
+    expect(PROTOCOL_VERSION).toBe(21);   // 21 GUARD-ANIM-SET's (PR #1033: traversal code 25, a Terrorist posed on the Guard set; no frame change); 20 LATER 1805's (library instance ids appended; no frame change); LATER 1141 (the round's `at`, research 441)
     expect(VIEW_SINCE_PROTOCOL).toBe(16);
     expect(RAISED_SINCE_PROTOCOL).toBe(14);
   });
@@ -88,8 +88,10 @@ describe('WIRE-16: the command\'s tail (bytes 15-17)', () => {
     expect([twelve[twelve.byteLength - 3], decodeCommands(twelve).commands[0]!.view, quantiseCommand(command(1, { view: 12 })).view]).toEqual([12, 12, 12]);
   });
 
+  // AUTO-STEP-UP-SETTING: bit 6 of the byte is `Command.manualStepUp` (`MANUAL_STEP_UP_BIT`), as bit 7 is D23's re-pitch,
+  // so the view is the low six bits; 200 (0xc8) was a past-12 byte here and is now view 8 with both bits set.
   it('the decoder reads a byte past 12 as 0, the sway as the bytes hold', () => {
-    for (const byte of [13, 15, 200, 255]) {
+    for (const byte of [13, 15, 0x3f, 0xcd, 255]) {
       const bytes = encodeCommands({ viewTick: 1, commands: [command(1)] });
       bytes[bytes.byteLength - 3] = byte; bytes[bytes.byteLength - 2] = 0x80;
       const back = decodeCommands(bytes).commands[0]!;

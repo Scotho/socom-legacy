@@ -37,7 +37,48 @@ export const POPUP_NODE = 'POPUP';
 export type PopupSound = '.METAL' | 'SELECTION';
 
 /** The screen's side (PLAT-23 resolves the sounds; PLAT-10 holds the popup). */
-export interface PopupHost { sound(name: PopupSound): void }
+export interface PopupHost {
+  sound(name: PopupSound): void;
+  /**
+   * LATER 1768: `RebootAfterError` (r0004:0x0022ed10, the same as r0001's `FUN_0022ed10`): the relaunch with
+   * `--menu_state dlgAfterErrorReboot.rdr` (the page's own, `REBOOT_LAUNCH`, research 160 R160.5). Absent: nothing.
+   */
+  reboot?(): void;
+  /** LATER 1768: `SuspendMenuInput` on the menu (`FUN_001f3bb0`, the menu state's +0x900; research 116 R116.8-9). */
+  suspendMenuInput?(seconds: number): void;
+}
+
+/**
+ * LATER 1768 POPUP-CROSS (simulation track; reading, pending review; the main controller's read of the r0004 bytes,
+ * agent-mail/planning/mega-2026-11-28-reviews/1768-POPUP-READ.md; atlas lead L376): r0004's popup command sets two bytes
+ * from the current menu's name and the running animation's (`CPopUpDialog::TickZAnimCmd` r0004:0x0038bd20,
+ * D4:L289280-289320) -- +0xbe8 on `dlgNetConnect.rdr` under `OnNetError`, kept for the popup's life (the constructor zeroes it, r0004 0x28051c; the popup is freed at the menu's teardown, 0x3874d0 via 0x280220 -- one popup per menu, so it never carries across menus); +0xbe9, cleared on every command,
+ * on `dlgGameLobby.rdr` or `dlg_equipment_mp.rdr` under `OnNetError` -- and its CROSS on a popup with a valve
+ * (`CPopUpDialog::HandlePad` r0004:0x0038ee40, D4:L290955-290965) reboots after the error (+0xbe8) or suspends the menu's
+ * input 3.0 s (0x40400000) before answering (+0xbe9). r0001 has neither. Which network events start `OnNetError` is not
+ * read here.
+ */
+export const POPUP_NET_ERROR_ANIM = 'OnNetError' as const;
+export const POPUP_NET_ERROR_REBOOT_MENU = 'dlgNetConnect.rdr' as const;
+export const POPUP_NET_ERROR_SUSPEND_MENUS: readonly string[] = ['dlgGameLobby.rdr', 'dlg_equipment_mp.rdr'];
+export const POPUP_NET_ERROR_SUSPEND_S = 3;
+
+/**
+ * LATER 1777 LOBBY-TALK-STICKS (simulation track; reading, pending review; atlas-parity's L378 read of the r0004 export,
+ * agent-mail V0435-READS/xa/V0435-L378-L138): the second of r0004's three menu-name tests in the popup command
+ * (`CPopUpDialog::TickZAnimCmd` r0004:0x0038bd20, D4:L289293-289304, between LATER 1768's +0xbe8 and +0xbe9): when the
+ * running menu (`r0004:0x003884e0`, its name compared without case by `FUN_00198b80`) is `dlgGameLobby.rdr` (0x424f00)
+ * and the voice object's talk flag (`CZNetVoice` +0x4a, `DAT_0045eae8`) is set, the menu's `do_team_button_up` (0x424f20)
+ * is run (`FUN_0026ae20(0x441570, .., 0)`, `FUN_002743c0(that, 0)`) -- `VCButton(0T)` and `ChatIconReset`, as CIRCLE's
+ * release runs it, so a popup over the GAME LOBBY ends a talk under way, whatever the popup; a CIRCLE still held talks
+ * again only on a new press. r0001 has no such step (D:L266854-266859). The start is the find-then-start pair every
+ * binding start uses: the atlas twins r0004 0x0026ae20 / 0x002743c0 with r0001 `CZAnimMain::GetAnim` 0x0026a250 /
+ * `CZAnim::Activate` 0x002734b0 (`screenScripts.ts` `startBinding`), so the port starts it through the dialog's
+ * `startBinding` (`WidgetContext.animation`). Not read: whether it runs at once or at the next tick (a frame at most).
+ * No `_READING` constant names +0x4a: the byte is identified (L378's writers and readers), not unknown.
+ */
+export const POPUP_LOBBY_TALK_MENU = 'dlgGameLobby.rdr' as const;
+export const POPUP_LOBBY_TALK_END_ANIM = 'do_team_button_up' as const;
 
 /** What the popup reads: PLAT-15's widget context with the valve store it writes, and the script's input string. */
 export interface PopupContext extends Omit<WidgetContext, 'valves'> {
@@ -50,6 +91,10 @@ export interface PopupContext extends Omit<WidgetContext, 'valves'> {
    * it. The page answers only `dlgNetError.rdr`'s errno-32 popup ("You") while a seat's ending is set.
    */
   nameText?: (name: string) => string | null;
+  /** LATER 1768: the current menu's name (`r0004:0x003884e0`'s menu, its name at +0x8e1), or null when none. */
+  dialog?: () => string | null;
+  /** LATER 1777: the voice object's talk flag (`CZNetVoice` +0x4a), as `VCButton` leaves it; absent, clear. */
+  talkFlag?: () => boolean;
 }
 
 /** The line height the menu's load gives the text object (+0x16c = 20.0, `FUN_00370610` D:L268382): the pitch. */
@@ -145,6 +190,13 @@ export class Popup {
   /** +0x339 TRIANGLE answers; +0xbe0 keep open on CROSS. */
   triangle = false;
   keep = false;
+  /**
+   * LATER 1768, r0004 +0xbe8: CROSS reboots after the error -- set by a command, kept for the popup's life (the constructor zeroes it, r0004 0x28051c; the popup is freed at the menu's teardown, 0x3874d0 via 0x280220 -- one popup per menu, so it never carries across menus).
+   * A refactor that shares a popup between menus must clear it at the menu's change.
+   */
+  netErrorReboot = false;
+  /** LATER 1768, r0004 +0xbe9: CROSS suspends the menu's input 3 s before answering (cleared on every command). */
+  netErrorSuspend = false;
   /** +0x330: the answer valve, or null for a record without buttons (the draw and CROSS test it). */
   valve: Valve | null = null;
   /**
@@ -216,6 +268,12 @@ export class Popup {
     this.w = r.w; this.h = r.h; this.textX = r.textX; this.textY = r.textY;          // D:L266849-266853
     this.triangle = r.triangle; this.keep = r.keep;                                  // D:L266854-266855
     this.valve = null;                                                               // D:L266856-266858
+    // LATER 1768 (r0004 D4:L289280-289320): the two bytes, by the menu's name and the running animation's.
+    const menu = this.ctx.dialog?.() ?? null;
+    if (menu === POPUP_NET_ERROR_REBOOT_MENU && cmd.anim === POPUP_NET_ERROR_ANIM) this.netErrorReboot = true;
+    // LATER 1777 (r0004 D4:L289293-289304): over the GAME LOBBY, a talk under way ends with the popup's command.
+    if (menu !== null && menu.toLowerCase() === POPUP_LOBBY_TALK_MENU.toLowerCase() && this.ctx.talkFlag?.() === true) this.ctx.animation?.(POPUP_LOBBY_TALK_END_ANIM, null);   // FUN_0026ae20 + FUN_002743c0 (WidgetContext.animation)
+    this.netErrorSuspend = menu !== null && POPUP_NET_ERROR_SUSPEND_MENUS.includes(menu) && cmd.anim === POPUP_NET_ERROR_ANIM;
     if (r.hasButtons) {
       this.valve = this.ctx.valves.acquire(this.nameOf(cmd, r.valve) ?? '', VALVE_TYPE.TEMP);   // D:L266859-266862
       this.answer = 1;                                                               // D:L266863
@@ -268,6 +326,13 @@ export class Popup {
     const pressed = (n: 'CROSS' | 'TRIANGLE' | 'LEFT' | 'RIGHT'): boolean => padOf(pad, n) === PAD.FALLING;
     if (pressed('CROSS')) {
       if (this.valve) {
+        // LATER 1768, r0004 D4:L290958-290961. Review F3: a host with no reboot (a test, a tool) does not swallow the press --
+        // CROSS falls through to the answer as before.
+        if (this.netErrorReboot && host.reboot) { host.reboot(); return true; }
+        if (this.netErrorSuspend) {                                                  // LATER 1768, r0004 D4:L290962-290965
+          this.netErrorSuspend = false;
+          host.suspendMenuInput?.(POPUP_NET_ERROR_SUSPEND_S);
+        }
         this.write(this.answer);                                                     // D:L268488-268499
         (this.answer === 1 ? b1 : b2).press();                                       // D:L268500-268505
       }

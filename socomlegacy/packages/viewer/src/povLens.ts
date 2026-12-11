@@ -1,6 +1,6 @@
 import type { WeaponRecord, WeaponStanceName } from '@s2u/scene';
 import { ShotCone } from './net/shotCone';
-import { Button, TICK_HZ, type Command } from './net/protocol';
+import { Button, REWIND_CEILING_MS_ADAPTATION, TICK_HZ, type Command } from './net/protocol';
 import { handReticleType, type ReticleMode } from './reticle';
 import { viewLens, type ViewLens } from './sights';
 import { BINOCULARS, Zoom, type RenderView, type ZoomView } from './zoom';
@@ -71,6 +71,15 @@ export const POV_COMMAND_DT_ADAPTATION = 1 / TICK_HZ;
  * put on the scoped command too (no bloom where the owner's blooms); a zoom-out to the night vision (5 -> 3) is not.
  */
 export const POV_DROP_SHOT_WINDOW_ADAPTATION = 4;
+
+/**
+ * LATER 1709 SPECTATE-POV-FIDELITY (a browser adaptation with no original, research 402 s2; our own wire, the owner's
+ * approval of 2026-11-28): a round whose `shot` carries the room's `cone` (the shooter's cone size after its bloom, one
+ * byte) sets the lens's size to it (`shot`), in place of the watcher's own bloom; the knock, the pull's count and the
+ * exertion stay the lens's, and the size runs on from there. A round with none (scoped, an older room or .s2r) is
+ * today's bloom.
+ */
+export const POV_CONE_ADAPTATION = "the view's reticle size per round from the room's cone byte" as const;
 
 /** The wire's view state as the watcher reads it: a whole 0-12, anything else 0 (research 402 section 3). */
 export function povViewState(view: number): number {
@@ -233,7 +242,7 @@ export class PovLens {
    * replay takes back (LATER 233), as the room's cone does. The caller delivers the event once the command clock has run
    * past the body that carried it (the event names no command).
    */
-  shot(): void {
+  shot(cone?: number): void {
     if (!this.cone || !this.alive || this.seq === 0) return;
     let at = this.seq;
     const newest = this.recent[this.recent.length - 1];
@@ -241,6 +250,9 @@ export class PovLens {
       for (let i = this.recent.length - 2; i >= 0; i--) if (this.recent[i]!.state >= 5) { at = this.recent[i]!.seq; break; }
     }
     this.cone.round(at);
+    // LATER 1709 (POV_CONE_ADAPTATION): the room's own size after the round, when the event carries one -- the knock, the
+    // pull's count and the exertion stay the bloom's above; the size runs on from it at the next command.
+    if (typeof cone === 'number' && Number.isFinite(cone) && cone >= 0) this.cone.setSize(cone);
   }
 
   /** The run's applied magnification (`Zoom.magnification`). */
@@ -289,4 +301,116 @@ export class PovLens {
     this.alive = true;
     this.settleNext = true;
   }
+}
+
+/**
+ * LATER 1709 SPECTATE-POV-FIDELITY (a browser adaptation with no original, research 402 s2; product track): the cap of
+ * the player's view's lead, ticks -- the room's rewind ceiling (`REWIND_CEILING_MS_ADAPTATION`, 400 ms: no seat's round
+ * is judged further back, match `room.ts` `rewindCapTicks`), 24 at 60 Hz.
+ */
+export const POV_LEAD_CAP_TICKS = Math.ceil((REWIND_CEILING_MS_ADAPTATION / 1000) * TICK_HZ - 1e-9);
+
+/**
+ * LATER 1709 (a browser adaptation with no original): how fast the view's lead moves to a later round's, ticks of lead a
+ * second of the page's frames -- so a change of a few ticks between rounds plays the others 10% slow or fast for a moment
+ * rather than stepping them. The first round of a subject sets it at once (nothing to ease from).
+ */
+export const POV_LEAD_SLEW_ADAPTATION = 6;
+
+/**
+ * LATER 1709 SPECTATE-POV-FIDELITY (a browser adaptation, research 402 s2; product track; the `shot`'s `viewTick`, our own
+ * wire, the owner's approval of 2026-11-28): the watched player's LEAD -- how far behind the room's time the room judged
+ * his rounds' bodies (`shot.viewTick`), measured as the room tick of the snapshot that carried the round less that tick,
+ * in [0, `POV_LEAD_CAP_TICKS`] -- by which the player's view draws the OTHER bodies late, so they stand where his own
+ * page showed them when he fired (`../netPage` `frame`). Kept per subject from his latest round; between rounds the last
+ * holds; a new subject (`bind`) starts at none, and so does a welcome (`reset`). A round with no `viewTick` (an older room or .s2r) moves nothing: none
+ * ever seen, the lead stays 0 and the view draws as before. Pure: ticks in, a lead out.
+ *
+ * LATER 1709 FOLD (DESIGN-1709-lead-seek): this is the LIVE client's lead (the rounds heard since the bind or the welcome).
+ * A replay does not read it: its lead is `povLeadAt` over the recording's rounds (`ReplayClient.viewRounds`) at the playhead.
+ */
+export class PovLead {
+  private id: number | null = null;
+  private target: number | null = null;
+  private now = 0;
+
+  /** The view's subject (`SpectatorView.boundId`), or null: a change starts at no lead. */
+  bind(id: number | null): void {
+    if (id === this.id) return;
+    this.id = id;
+    this.target = null;
+    this.now = 0;
+  }
+
+  /**
+   * LATER 1709 fix forward (R190; the cx-1709 review's blocking finding): the lead dropped -- no round seen -- the subject
+   * kept, so his next round sets it at once (as a fresh bind's first does). Called at a live welcome (a rejoin): the lead
+   * held was measured on the old connection's `heardTick`. A replay's lead is `povLeadAt`'s, which no welcome or seek moves.
+   */
+  reset(): void {
+    this.target = null;
+    this.now = 0;
+  }
+
+  /** A round of `id`'s: `carried` the room tick of the snapshot it came with (null unknown), `viewTick` the shot's. */
+  shot(id: number, carried: number | null | undefined, viewTick: number | null | undefined): void {
+    if (this.id === null || id !== this.id) return;
+    if (typeof carried !== 'number' || !Number.isFinite(carried) || typeof viewTick !== 'number' || !Number.isFinite(viewTick)) return;
+    const lead = Math.max(0, Math.min(POV_LEAD_CAP_TICKS, carried - viewTick));
+    if (this.target === null) this.now = lead;
+    this.target = lead;
+  }
+
+  /** One page frame of `dt` seconds: the lead eased toward the latest round's (`POV_LEAD_SLEW_ADAPTATION`); the lead now. */
+  frame(dt: number): number {
+    if (this.target !== null && this.now !== this.target) {
+      const step = POV_LEAD_SLEW_ADAPTATION * Math.max(0, dt);
+      this.now = this.target > this.now ? Math.min(this.target, this.now + step) : Math.max(this.target, this.now - step);
+    }
+    return this.now;
+  }
+}
+
+/** LATER 1709 FOLD: one recorded round of a shooter's, as `ReplayClient.viewRounds` lists them (file order, `viewTick` finite). */
+export interface PovRound { readonly tick: number; readonly viewTick: number }
+
+/** `x` moved toward `target` by at most `step` (`PovLead.frame`'s slew). */
+function approach(x: number, target: number, step: number): number {
+  return target > x ? Math.min(target, x + step) : Math.max(target, x - step);
+}
+
+/** The lead each round names, and the eased lead standing at each round's instant (a prefix fold), per rounds array. */
+const POV_LEAD_PREFIX = new WeakMap<readonly PovRound[], { leads: number[]; at: number[] }>();
+
+function povLeadPrefix(rounds: readonly PovRound[], tickHz: number): { leads: number[]; at: number[] } {
+  const held = POV_LEAD_PREFIX.get(rounds);
+  if (held && held.leads.length === rounds.length) return held;
+  const leads = rounds.map((r) => Math.max(0, Math.min(POV_LEAD_CAP_TICKS, r.tick - r.viewTick)));
+  const at: number[] = [];
+  for (let k = 0; k < rounds.length; k++) {
+    at.push(k === 0 ? leads[0]! : approach(at[k - 1]!, leads[k - 1]!, (POV_LEAD_SLEW_ADAPTATION * (rounds[k]!.tick - rounds[k - 1]!.tick)) / tickHz));
+  }
+  const made = { leads, at };
+  POV_LEAD_PREFIX.set(rounds, made);
+  return made;
+}
+
+/**
+ * LATER 1709 FOLD (DESIGN-1709-lead-seek; product track, a browser adaptation): a REPLAY's lead for the watched subject at
+ * the playhead `tick` -- a pure function of the recording's rounds of his (`rounds`, file order), so forward play and any
+ * seek draw the same lead at the same tick. Each round's lead is its record's tick less its `viewTick` (the tick forward
+ * play carried it at: `../netPage` `shotCarriedTick` reads the told record's tick), in [0, `POV_LEAD_CAP_TICKS`]; his first
+ * round sets it at once; between rounds it eases toward the latest at `POV_LEAD_SLEW_ADAPTATION` ticks a second of the
+ * recording (`tickHz`), as `PovLead.frame` eases by the replay's scaled seconds. 0 before his first round (or none).
+ * Rounds at the playhead count (`<=`, as forward play tells them). Cached per rounds array; a binary search a read.
+ */
+export function povLeadAt(rounds: readonly PovRound[], tick: number, tickHz: number): number {
+  if (rounds.length === 0 || !(tick >= rounds[0]!.tick)) return 0;
+  let lo = 0, hi = rounds.length - 1;                     // the last round with tick <= the playhead
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (rounds[mid]!.tick <= tick) lo = mid; else hi = mid - 1;
+  }
+  const { leads, at } = povLeadPrefix(rounds, tickHz);
+  return approach(at[lo]!, leads[lo]!, (POV_LEAD_SLEW_ADAPTATION * (tick - rounds[lo]!.tick)) / tickHz);
 }

@@ -22,18 +22,39 @@ describe('objective scoring (research 192 s3.6, s6.5; FUN_005455d0, FUN_00545650
     expect(objectivePoints({ kind: 'detonate' }, 1)).toBe(4);
     expect(objectivePoints({ kind: 'detonate' }, 2)).toBe(2);
     // FUN_00545530: the record's own `points` (Crossroads' switches and Vigilance's access actions: 2), none without.
-    expect(actionPoints({ points: 2 })).toBe(2);
+    // LATER 1038 (r0004; reading, pending review): an award of exactly 2 is scored 1, any other value as is -- the host's
+    // two callers and the receive path (D4:L169343-169347, D4:L169427-169431, D4:L169455-169459). Was: 2.
+    expect(actionPoints({ points: 2 })).toBe(1);
     expect(actionPoints({ points: 0 })).toBe(0);
+    expect(actionPoints({ points: 1 })).toBe(1);
+    expect(actionPoints({ points: 3 })).toBe(3);
     expect(actionPoints({ points: 5 })).toBe(5);
-    expect(objectivePoints({ kind: 'action', points: 2 }, 5)).toBe(2);
+    expect(objectivePoints({ kind: 'action', points: 2 }, 5)).toBe(1);   // LATER 1038: through actionPoints (was 2)
     // The YOUR STATS kind (OBJECTIVE_STAT_KIND_READING, PF.R34): primary the detonation and BREACH's defuse.
     expect(OBJECTIVE_STAT_KIND_READING).toBe('detonate-and-breach-defuse-primary');
     expect(statKind({ kind: 'detonate' }, 2)).toBe('primary');
     expect(statKind({ kind: 'detonate' }, 1)).toBe('primary');
     expect(statKind({ kind: 'defuse' }, 1)).toBe('primary');
-    expect(statKind({ kind: 'defuse' }, 2)).toBe('bonus');
-    expect(statKind({ kind: 'plant' }, 1)).toBe('bonus');
+    // LATER 2082: the plant and a defuse off BREACH feed neither line ('none'; the case below). Was: 'bonus'.
+    expect(statKind({ kind: 'defuse' }, 2)).toBe('none');
+    expect(statKind({ kind: 'plant' }, 1)).toBe('none');
     expect(statKind({ kind: 'action', points: 2 }, 5)).toBe('bonus');
+  });
+
+  it('LATER 2082: a plant, in any type, and a defuse off BREACH reach neither YOUR STATS objective line', () => {
+    // Reading, pending review. r0001: the plant FUN_005455d0 writes only the round block's +0x38 (D:L411612) and the
+    // score +0x3c; the defuse FUN_00545650 writes +0x36 (D:L411642) and +0x32 only online in BREACH (D:L411643-411644).
+    // The round's end folds +0x5c2 (+0x36) into +0x57a and +0x5c4 (+0x38) into +0x57c (FUN_00223970 D:L76057-76058),
+    // which the career fold reads as bombs defused and planted (FUN_00225070 D:L76617-76618); YOUR STATS
+    // (FUN_00225a00) prints +0x576 (D:L76917) and +0x578 (D:L76919) only. r0004 the same (LATER 2082:
+    // FUN_00549ff0 D4:L451775, FUN_0054a070 D4:L451805-451807, FUN_00223970 D4:L82177-82180, FUN_00225a00
+    // D4:L83062-83080).
+    for (const t of [0, 1, 2, 3, 4, 5]) expect(statKind({ kind: 'plant' }, t)).toBe('none');
+    for (const t of [0, 2, 3, 4, 5]) expect(statKind({ kind: 'defuse' }, t)).toBe('none');
+    expect(statKind({ kind: 'defuse' }, 1)).toBe('primary');          // BREACH: +0x32 (D:L411644)
+    for (const t of [1, 2]) expect(statKind({ kind: 'detonate' }, t)).toBe('primary');   // +0x32 (D:L411690)
+    // An action's points stay a bonus objective (round +0x3a, folded by GetRoundResult D:L76575; atlas L126).
+    expect(statKind({ kind: 'action', points: 2 }, 2)).toBe('bonus');
   });
 
   it("each objective adds +1 to the side's team score per living teammate, the scorer included; a dead teammate none (FUN_00544d60 D:L411236-411306)", () => {

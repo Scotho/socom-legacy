@@ -689,7 +689,7 @@ The room now (`packages/match/src/room.ts`):
    release clearance, research 256 s5), and once `FUN_005c1970` spends it (+0x818 up, +0x1d4 down, D:L477024-477042) and launches it (`FUN_005c5340`,
    D:L477094-477095, D:L477133) nothing takes it back. The
    room's refusals of a released hand throw are the port's, so each one an honest page can reach -- `not alive`,
-   `none left`, `no frame`, `rate`, `net cap`, `hand far`/`hand walled`, `launch`, `unclear` (`room.ts` `throwGrenade`)
+   `none left`, `no frame`, `rate`, `net cap`, `hand far`/`hand untied` (was `hand walled` to 2026-11-28), `launch`, `unclear` (`room.ts` `throwGrenade`)
    and a `throw`'s `too many waiting` and `its command never ran` (`timed`, `settle`) -- is told to the thrower alone by
    the EXISTING `{ type: 'stale', request: 'throw', seq }` (`Room.tellRefusedThrow`; no wire change, the same fields
    `decide`'s stale bound, LATER 206's mount, LATER 929's charges and LATER 503's rockets send); `unknown kind` and
@@ -730,7 +730,8 @@ bounces off the floor on the way; it bursts 15 game frames (29-31 page frames at
 the same point), `netPageRound.test.ts` (the event's `age` reaches `remoteGrenade`, a malformed one is none). What it
 leaves:
 
-- (LATER 643's half 2, filed as LATER 648) every page still bursts its copy on its own fuse: the thrower's at its
+- (LATER 643's half 2, filed as LATER 648; CLOSED by LATER 1965, §6.2: online a hand grenade's copy bursts on the
+  room's word) every page still bursts its copy on its own fuse: the thrower's at its
   release + `Timer1`, ahead of a room that runs behind by its line's latency, and the others' by the `grenade` event's
   one-way trip after the room's; the page does not hold its burst for the room's blast as it holds C4's
   (`C4_SERVER_DETONATE_GRACE_S_ADAPTATION`);
@@ -743,6 +744,102 @@ leaves:
   launched round's copy too, but the room tells none); the doors, gates, cranes, the world's step, the bomb and the
   round's clock still step a tick a step (LATER 643, left open for these).
 
+### 6.2 Online: every copy follows the room's grenade (LATER 1965, 2026-12-02; reading, pending review)
+
+**Why.** An owner-reported death (R393; the match 5774-3-1796182859881, Crossroads, round 1, tick 11605): a player's
+own M67 killed him while his page drew it over a roof. The room flies the authoritative grenade and, since LATER 1619
+FIX A, bounces it off the bodies where it holds them now; each page flew its own copy, bounced off the bodies as drawn
+(~100 ms in the past), and was never corrected -- the room's broadcast skipped the thrower and the blast carried no
+point. In the match the second of three throws (pid 11) passed 2.3 u from a teammate's axis at head height at the top
+of his jump; the drawn body stood ~2.5 u lower. Inferred, medium-high (agent-mail pilot/reads/1965-grenade-design.md
+s7; the re-fly since done, §6.3).
+
+**The original** (a fresh read at the source, r0001 with the r0004 twins compared, and re-read by the 2026-12-02 review;
+research 193 s2.3, s2.4, s4.3, s12 (a); research 206 s1 row 23):
+- A grenade is a net object (GrenadeState / KProjectileObject, 0x24 bytes) OWNED BY THE THROWER's console. The owner
+  packs its live projectile every PostTick (`FUN_002c1420` D:L163600-163640; r0004 0x002c3070 D4:L172355-172401,
+  unchanged): the position from +0x48, the velocity from +0x60 (so 193's BELIEVED second vec3 is the velocity: a
+  reading), the state = max(report, stored).
+- The DME sends a field when its interval has run and its change test passes against the last value sent
+  (`FUN_0061a488` D:L526642-526706). The fields register through the selectors `FUN_002bd060` / `FUN_002bd020` / `FUN_002bd0a0`
+  (`FUN_002c1850` D:L163785-163790), which pick by `ComeFromLan` (`FUN_003045b0`; D:L161503-161556, D:L80988-80994): ONLINE
+  the position 0x440d30 (a vec3 distance past 5.0, at most every 50 ms), the velocity 0x440d40 (past 0.1, at most every
+  50 ms), the state 0x440d20 (on any change, every pass); the LAN set 0x440dd0 / 0x440de0 / 0x440dc0 is 100 / 100 /
+  50 ms; a field's interval has run when last + interval < now, strictly (D:L526672-526674). The values are the static initialiser's at 0x400400 (r0001), decoded by the review; r0004's online records
+  0x44d750 / 0x44d760 / 0x44d740 hold 50 / 50 / 0 ms, its LAN set 0x44d7f0 / 0x44d800 / 0x44d7e0 100 / 100 / 50 ms.
+  (Draft 1 of this section cited the LAN set as online: corrected.)
+- Every other console flies its own copy on its own physics (PreTick, no online gate) but online never goes off on its
+  fuse (`FUN_003c99a0` D:L319885-319886) or on impact (`FUN_003c8920` D:L319477-319478), never sets itself at rest
+  after a bounce (`FUN_003c8f50` D:L319680-319684: the velocity is zeroed ungated, only the state write is gated) and
+  never removes itself (`FUN_003c9fb0` D:L320113-320116): each is gated on the owner's bits.
+- Each update OVERWRITES the fields it carries on the copy as it stands (`FUN_002c16a0` D:L163703-163735; r0004 0x002c32f0
+  D4:L172458-172492, unchanged): the position to both frame positions (`FUN_003c70e0`), the velocity (`FUN_003c7060`;
+  an exact zero puts a flying copy at rest), then the state (`FUN_003c6f60` D:L318419-318439): 2 = burst now, at the
+  copy's (just overwritten) position. The owner's come-to-rest reaches the copies as the velocity's exact zero, under the
+  velocity's own test. r0004 differs in one place: the create fires the copy only in the game's major state 3 (play).
+
+**The port** (R400, the main controller's ruling: A(ii)). The room is the owner (as MINES-ROOM moved the trip, research
+235 s8), so every page's copy -- the thrower's own included -- is a non-owner copy:
+- The room (`match/src/room.ts` `ownerUpdates`, `GRENADE_SEND_POLICY_READING`) tells every page, the thrower's
+  included, `projectile {pid, frame, pos?, velocity?}` for each flying or resting HAND grenade by the online policy above (a
+  come-to-rest as the velocity's exact zero, under the velocity's test), and the burst (`flyFrame`, `state: 'detonated'`)
+  with its point at once (the state field, every pass). `frame` is the room's flight frame count.
+- The page (`viewer/src/grenadeCore.ts` `correct`, `followsRoom`, `keepFrame`) keeps its hand grenade copy's whole state at
+  each of its last frames (at most `REMOTE_AGE_MAX_FRAMES_ADAPTATION` + 1). On an update it takes ITS OWN state at the room's
+  frame -- the bounces, the first bounce, the age, the fuse, the removal, the tumble with it -- overwrites the fields the
+  room sent (the original's overwrite; a state 'rest' sent alone is an exact-zero velocity), and flies that on to its own
+  frame (`GRENADE_CORRECT_REFLY_ADAPTATION`, ours: the thrower's copy runs ahead of the room by his line latency, so the
+  original's overwrite as it arrives would pull it back along its arc at each update). A frame older than those kept, or
+  ahead of the copy, is overwritten in place with no re-fly. 'detonated' bursts it at the room's point.
+- The copy's fuse is held for the room's word only once the room has told it an update (`Live.roomTold`) and only where
+  its source says `roomOwnsGrenades` (the main page's `matchThrow.ts`): a room build that tells none, or a recording
+  made before it (`replay/replayClient.ts` plays a recording's events forward; `replay/fold.ts` classes `projectile`
+  transient), leaves the copy its own fuse; so does the frozen Xbox page (`xboxPrototype/walkingGrenades.ts`, no
+  `roomOwnsGrenades` and no `correct` wiring: its owner's fork, left as it is, its copies bursting on their own fuse as
+  before). A copy told once whose room then goes quiet (a lost line) keeps holding, as the original's non-owner copy never
+  removes itself; the rejoin hydrates anew.
+- KNOWN COST (told to the owner, a playtest note): the thrower sees his own burst later than before, by his line
+  latency; his grenade may jump once onto the room's path when the room met something his page did not.
+- LEFT: the launched rounds, rockets and charges are not told (the original's object for them is not read); the
+  copy's own come-to-rest is kept (the original's copy leaves the state to the owner; the room's exact zero overwrites
+  it, and a pos-only update re-flown from a frame before it rests it again by its own physics); the re-fly plays no
+  event but the rest, so a bounce the copy reaches only by a correction (the room's body bounce its page never drew --
+  the reported death's case) is not heard and its contact is not run on the page; a copy that joins already at rest (a
+  joiner, a rejoin) is told nothing until the burst (its position and velocity no longer change), so it keeps its own
+  fuse as before 1965 and the room's later burst finds it gone; a rest told as the velocity's zero carries no position
+  when the grenade moved under 5.0 since the last sent (the original's own policy), so a parted copy may rest up to
+  0.5 m off the room's until the burst brings the point; the additive event is v0.4.36's protocol step.
+- Tests: `packages/match/test/roomGrenadeOwnerUpdates.test.ts` (the bounce to every page within 50 ms; the online policy's
+  50 ms, not 100, and 5.0; one exact-zero rest with no state; the burst with the room's point to all),
+  `packages/viewer/test/grenadeFollowsRoom.test.ts` (an agreeing copy unmoved, across its first bounce and told twice, its
+  bounces and timers kept; a parted copy on the room's path; a velocity-only and a position-only update from the copy's
+  own frame; a state-only rest; no own burst once told, the burst at the room's point; the thrower's own once named; an
+  untold copy, the Xbox page and offline keep the fuse; an unknown pid), `netPageRoomGrenades.test.ts` (the dispatch),
+  `replayFold.test.ts` (the kind classed).
+
+### 6.3 The bodies a thrown grenade meets: the thrower's picture (LATER 2000, 2026-12-03; a network adaptation, pending review)
+
+**Why.** LATER 1965 (§6.2) makes every page follow the room's grenade; the room still met the other bodies at its present,
+while the thrower's page draws them about 100 ms and the line's latency in the past. A grenade that cleared a teammate on
+the thrower's screen could turn back off them in the room and kill the thrower. In the original the thrower's console owns and flies
+its own grenade (research 193 s2.3, s4.3). That it meets the other bodies where that console has them, hence as it draws
+them, is an inference from that ownership: not read in the code, and no capture shows it.
+
+**The port.** A hand throw names the view tick and the displayed tick of its release, as a `fire` does (viewer
+`net/throwWire.ts` `seenTicks`; additive, `PROTOCOL_VERSION` kept). The room (`match/src/room.ts` `throwSeen`, `seenTick`,
+`bodyCast`) meets each other body where that page drew it on the same frame of the flight -- the past a round's bodies are
+judged at (`drawnPastOf`), run on by the frames flown, never further back than the thrower's rewind cap (`rewindCapTicks`)
+nor nearer the present than that page draws (`seen.lag`): so a throw its line held, and a hitch of the room's, keep the picture.
+The room still decides; the contact deals no damage, and the blast is judged on the bodies' present, unchanged. A throw
+that names no tick (a bot, an older page), a death's drop, and a launched round or rocket meet the present, as before. The
+cost: on the struck or passed body's own screen a grenade can pass through, or bounce off where it stood a moment before.
+
+**Evidence** (a re-fly, not a capture of the original): match 5774-3-1796182859881, Crossroads, the throw at tick 11427, through the room's
+own flight on MP72's hull with the recorded bodies posed. No tick named: it turns back off the jumping teammate at 11429
+and bursts 18 u from the thrower at 11607 (the recorded death: 11605). The bodies 6 to 12 ticks back: it clears them and bursts 679 u away
+(`D:/s2u-records/kill-1965/refly-8b/roomfly.mjs`, its output `roomfly-output-2026-12-03.txt` beside it, on the owner's host).
+Held by match `test/roomGrenadeSeenBodies.test.ts` and viewer `test/throwWire.test.ts`.
+
 ## 7. The explosion
 
 ### 7.1 The damage (`CZProjectile::GetDamage`, 0x3c7600, decomp 318700-318760)
@@ -753,6 +850,8 @@ ammo+0x1c (Explosion_Radius)`; `r > 1` -> 0; `r > 0.5` -> `damage x (1 - (r - 0.
 of the explosion radius registered at the point in `PreTick` state 3 (`FUN_0031dc90` with `FUN_003d4500(ammo)`).
 The page's own `explode` event carries the damage at the player's feet for its looks; the damage itself is the room's
 (the match server's, and offline the same room in the page): section 12.
+
+**A hit after death (LATER 1707's parity half, 2026-11-28, seat-kill; reading, pending review; atlas-parity w-frag-50u, sha256 7f1bd167...8d06):** r0004's part-damage applier `FUN_005ab3a0` (D4:L502504-502583; the r0001 twin `FUN_005a5830` D:L461469-461547) has no "already dead" return, and its BODY case runs only while BODY is above 0 (D4:L502530). Its fragment and pellet loops do not stop at death (D4:L500582-500600, D4:L505771-505790), so a fragment or pellet on a dead body still writes. The kill and its credit are the first lethal hit's; the death's cause and clip are the LAST hit's part: a volley's last pellet (`FUN_005ab040` after the loops, D4:L500602-500604, D4:L505793-505795; the fresh review's F1, 2026-11-28) and a blast's last fragment (D4:L500312), as `volleyHit`'s own note and research 216 (PF.R21) have it. So a volley whose first pellet kills on the HEAD and whose last strikes a leg is a plain bullet death, not a headshot: shotgun headshot counts change (a patch-notes line). The port follows at every site: viewer `net/damage.ts` `applyHit` (it returns whether THIS hit killed), and match `room.ts`'s hostage volley (`hostageBulletHit`) and player volley (`volleyHit`, the CPS deathless copy alike). Tests: viewer `hitAfterDeath`, match `roomHostagePelletsAfterDeath` and `roomPlayerPelletsAfterDeath` (each red at its parent). `resolveBlast` reports the last fragment's part, as the original does (D4:L500312; with cause 4 it names nothing more). A browser adaptation beside it (the review F3, the controller's ruling): the room's damage observer counts only the health removed while the victim lived (`Health.atDeath`, set by the killing hit; `Room.combat`), so a kill's figure does not grow with the hits after it; and a hit on a body already dead before it books nothing (no last hurt, no observer, no damage-board row: `damagePoints` would book the bar left; the controller's correction, from seat-dmg). Named (the fresh re-check, 2026-11-28): FF1, `FUN_005a7660` makes a SECOND `FUN_005ab040(actor, the packet's part, 5)` after the pellet branch (about D4:L500629 / D4:L500647); the cause cannot change, but whether it re-picks the death clip from the ray's part is UNREAD (a read owed). FF2, the playtest combat report's healthAfter / damageApplied / totalBodyPartHealthChange (`combatHealth.ts`) still show the parts the after-death hits wrote: an instrument, named, not capped. Owed: FRAG-PARTS-50U-r0004 (agent-mail SHADOW-IDLE-QUEUE IQ-242, via TWO-INSTANCE G1), which would score this reading on the original. The change moves no P(dead) at 50 u (LATER 1707's death rate stays open).
 
 ### 7.2 The picture: the zAnim `frag_grenade` (`RUN/CZANIM.ZAR`, the set `common`)
 
@@ -1193,6 +1292,7 @@ What it found:
 
 | name | value | stands for |
 |---|---|---|
+| `THROW_POWER_DEAD_FRAMES_READING` (LATER 1302, 2026-11-27; reading, pending review) | 2 game frames | the frames from the press in which the throw power's chase adds nothing (`scene/src/projectile.ts` `stepHeldThrowPower`; §2): r0004 captures IQ-160 3A, KILL-FEETFRAG, PADR1-PC2, IQ-084 / IQ-152 (research 458 row 15); one frame read (r0001 D:L453564, D:L453637, D:L453478: the press's update only sets the wind-up bit; r0004 `FUN_0059a6e0` alike: the chase arm D4:L494421-494423, the edge 0 -> 2 D4:L494507, bit 0x40 D4:L494580 (atlas-waves, reading, pending review)), the second unread |
 | `HAND_PLACEHOLDER` | (3.5, 12.5, -4) | the hold, only without a posed body |
 | release point | `GetThrowAnim`'s table | the posed hand, only without a posed body |
 | `L2_SLOT_PLACEHOLDER` (retired) | was the M67 | L2 is sourced: the controller's default slot 1.0, the Mark 23 (`FUN_00598280` 454786; `kit.ts`, `gamepad.ts`) |
@@ -1228,10 +1328,13 @@ What it found:
 | `CROUCH_RUN_QUICK_THROW_READING` (`projectile.ts`) | the standing throw, 0.710 s, reach 300, no thrower velocity; the reported second applied nowhere | the crouch-run quick throw's "missing 1 sec" (Trello xNAdEL9i): every step read at the source agrees with the port (§4.1); settles: the clip measured frame by frame beside the port (OBF-8, reading, pending review) |
 | `THROW_DATE_BACK_TICKS_ADAPTATION` (`match/src/room.ts`) | 60 ticks (1 s, `CREDIT_MAX`'s) | a network adaptation, no original (§6.1): the most a late hand throw is dated back -- flown from the page's release, not the room's decision; past it the throw runs late by the rest; the part of a throw's age past the room's own credit (§6.1). The owner's ruling (2026-11-02, Craig's own word in the controller seat ef): 60, and it stays. Since LATER 643 the `grenade` event carries the throw's age as the room flew it (§6.1, 4.), so every page sees the shortened fuse: the vector the ruling first accepted -- a page flying its grenade up to 1 s early against the others' full fuse -- is closed. What remains, the cost the 60 is judged against (LATER 643's review, F2): a held line still makes the others' copy appear up to 1 s into its flight, mid-arc, with up to 1 s less of its fuse to see (not new: the room's blast already reached them that early) |
 | `ROOM_FLIGHT_MAX_FRAMES_ADAPTATION` (`match/src/room.ts`) | 300 game frames (the queue's 10 s, `QUEUE_MAX`) | a server guard, no original (§6.1): the most frames the room's flight runs in one step on its credit; a longer stall's surplus is dropped, as the page's accumulator drops a stalled tab's (`GAME_FRAME_MAX_STEPS`) |
+| `GRENADE_SEND_POLICY_READING` (`match/src/room.ts`; LATER 1965, reading, pending review) | position past 5.0, velocity past 0.1, each at most every 50 ms; the state (the burst) every pass | the original owner's ONLINE DME policy for its grenade (§6.2; records 0x440d30 / 0x440d40 / 0x440d20, r0001, r0004 0x44d750 / 760 / 740 the same; the LAN set 0x440dd0.. is 100 / 100 / 50 ms); settles: a capture of the original's grenade traffic online |
+| `GRENADE_CORRECT_REFLY_ADAPTATION` (`viewer/src/grenadeCore.ts`; LATER 1965) | the copy's own whole state at the room's frame, the sent fields overwritten, flown to the copy's frame | a network adaptation (§6.2): the original's copy overwrites the sent fields as each update arrives (`FUN_002c16a0`); the port overwrites them at the room's frame and flies on, so a copy ahead of the room by its line is not pulled back; at most `REMOTE_AGE_MAX_FRAMES_ADAPTATION` frames kept, an older frame overwritten in place |
+| `THROW_SEEN_BODIES_ADAPTATION` (`match/src/room.ts`; LATER 2000, reviewed 2026-12-03: a fresh review PASS WITH FINDINGS + Codex PASS at 8a32ad20d8; MISSION OT.R190) | a thrown hand grenade meets the other bodies at the thrower's displayed tick, capped as a round's rewind | a network adaptation: the original's thrower's console owns and flies its grenade (research 193 s2.3, s4.3), so by inference against the bodies as it has them (§6.3); the room flies it here, so it takes that picture |
 | `REMOTE_AGE_MAX_FRAMES_ADAPTATION` (`viewer/src/grenade.ts`) | 300 game frames | a browser guard, no original (§6.1, 4.; LATER 643): the most frames a page starts another's copy into its flight at once from the `grenade` event's `age`; the room's own bound, pinned equal by `roomGrenadeFuse.test.ts` |
 | `VIGI_TUNNEL_CEILING_OWNERS_ADAPTATION` (`projectile.ts`; MISSION OT.R140, an intentional divergence, the owner's) | MP51's six tunnel owners (`worldmodel/wc11/di_tunnel_wc11`, `wc12A/di_tunnels_wc12`, `wc12A/di_tunnels_wc12a`, `wc13/di_tunnel_wc13`, `wc13/di_tunnel_wc13a`, `wc14A/di_tunnels_wc14`); the collision census finds none on another multiplayer map; the dev-disc test `vigiCeiling.disc.test.ts` asserts it over every archive, the campaign's included | no original: Craig's "Soften the ceiling bounce" -- the faces whose ceiling contact keeps its forward speed |
-| `VIGI_TUNNEL_CEILING_MIN_DOWN_ADAPTATION` (OT.R140) | 0.5: the contact's normal turned toward the grenade has n_y <= -0.5 (met from below, the face within 60 degrees of level; a wall's n_y is about 0). Not 0.7: wc12A's vault is an arch and Kill's throw meets its sloped face at n_y -0.55 (Shadow run 233) | no original: what counts as a ceiling contact on those owners; walls, floors, a roof met from above and every launched round (its dud; the live bounce-typed smoke rounds 0xac, 0xad, 0xb2 and 0xb6) keep `HandleBounce`: thrown grenades only, categories 0x79 / 0x97 (the v0.4.31 release-head review's F1) |
-| `VIGI_TUNNEL_CEILING_KEPT_SPEED_ADAPTATION` (OT.R140) | 0.9 of the velocity along the ceiling, in place of ELASTICITY_COEFF (x0.75 on the first bounce); the part off the ceiling keeps the original's damping | no original: the original keeps ~37% of the whole on Kill's throw (STONE 0.5 x 0.75; an r0004 capture on a Shadow PC, the Shadow ledger's IQ-084, outside the repository; the port matched it on Shadow run 213); the factor is the owner's to judge from the dev-disc run |
+| `VIGI_TUNNEL_CEILING_MIN_DOWN_ADAPTATION` (OT.R140) | 0.5: the contact's normal turned toward the grenade has n_y <= -0.5 (met from below, the face within 60 degrees of level; a wall's n_y is about 0). Not 0.7: wc12A's vault is an arch and a tester's throw meets its sloped face at n_y -0.55 (Shadow run 233) | no original: what counts as a ceiling contact on those owners; walls, floors, a roof met from above and every launched round (its dud; the live bounce-typed smoke rounds 0xac, 0xad, 0xb2 and 0xb6) keep `HandleBounce`: thrown grenades only, categories 0x79 / 0x97 (the v0.4.31 release-head review's F1) |
+| `VIGI_TUNNEL_CEILING_KEPT_SPEED_ADAPTATION` (OT.R140) | 0.9 of the velocity along the ceiling, in place of ELASTICITY_COEFF (x0.75 on the first bounce); the part off the ceiling keeps the original's damping | no original: the original keeps ~37% of the whole on a tester's throw (STONE 0.5 x 0.75; an r0004 capture on a Shadow PC, the Shadow ledger's IQ-084, outside the repository; the port matched it on Shadow run 213); the factor is the owner's to judge from the dev-disc run |
 
 ## 11. The yellow arc (round 5)
 
@@ -1331,7 +1434,7 @@ distance (research 83, `explosionShake`) was the only reaction, offline and on.
 | the fragments | `FUN_005a18b0`'s count (research 91 section 5); each `GetDamage` at the feet (full to r/2, 0 at r, x 14) at the round's piercing | L459236-459256 |
 | the part a fragment strikes | the first of `DAT_006508e0` = 0.3, 0.6, 0.7, 0.8, 0.9, 1.0 over a draw names `DAT_006508d0` = bytes 00 03 02 01 05 04: **head 30 %, body 30 %, left arm, right arm, left leg, right leg 10 % each** (was `FRAGMENT_PART_PLACEHOLDER`) | L459240-459252; `.data` |
 | the push, stored | when fragments struck and `GetDamage` at the feet is over 0: the blast point, `dmg / 14`, `r` (`FUN_0057ed10`; stored for the player: its controller's `+0x34` is `FUN_00544200`, returning 0) | L459261-459281; `FUN_0057ed10` L441094-441127 |
-| the push, applied | from the root (the origin plus the y of `actor+0x2e8` = `skel_root`, bound at L419606): inside the radius (or dead), `f = clamp(1 - len^2 / r^2)`; **prone: no push, the `Prone cover` action in place**; standing or crouched: `Fall forward` or `Fall backwards` (`FUN_005807d0`) and the velocity `min(100, f x (DAT_0044c250 / 98.1) x (dmg/14) x DAT_0044c254 / mass)` along the unit line, its y at least `50 f`; `DAT_0044c250` = 98.1, `DAT_0044c254` = 120 (L328368-328369), mass `actor+0xf84` = 90 (L419803) | `FUN_0057e770` L440940-441092 |
+| the push, applied | from the root (the origin plus the y of `actor+0x2e8` = `skel_root`, bound at L419606): inside the radius (or dead), `f = clamp(1 - len^2 / r^2)`; **prone: no push, the `Prone cover` action in place**; standing or crouched: `Fall forward` or `Fall backwards` (`FUN_005807d0`) and the velocity `min(100, f x (DAT_0044c250 / 98.1) x (dmg/14) x DAT_0044c254 / mass)` -- the two scales are CharacterDynamics +0x0 / +0x4 (r0004 `DAT_0044f5e0` / `DAT_0044f5e4`), loaded from `dynamics.rdr` (`gravity` 235, `DamageToNewtons` 360: r0001 `FUN_0059ba80` D:L456657-456658, r0004 `FUN_005a15a0` D4:L497681-497682) over the constructor's 98.1 / 120 (LATER 1690, 2026-11-28; was built on the defaults, 7.187x short along the line; BLAST-LADDER-EXIT-r0004's bottom rounds agree) -- along the unit line, its y at least `50 f`; `DAT_0044c250` = 98.1, `DAT_0044c254` = 120 (L328368-328369), mass `actor+0xf84` = 90 (L419803) | `FUN_0057e770` L440940-441092 |
 | the root's height | `skel_root` y at key 0 of `seal_stand` 11.48, `seal_crouch` 5.50, `seal_prone` 2.17 (`MOTION_P.ZAR`) | the clips |
 | the knock's clips | on the ground in `Fall forward` / `Fall backwards`, `Land forward` / `Land backwards` (`FUN_005805b0`, via L441960-441985); at its end, alive, `Get up forward` / `Get up backwards` (L446653-446700); dead, state 8. The get-up leaves the SEAL standing whatever the stance: `FUN_00589aa0` pops the stack to its bottom (action 1, state 0) before it pushes the get-up (L446653-446677), and the get-up's pop writes `actor+0x174` from the top's state (`FUN_0028da00` L135104, vtable 0x406100 +0x14 = `FUN_0028dfb0`) -- stand (`mover.ts` `endAction`, review 2 m-1) | as cited; `animset.rdr` `Seal anim set`: `seal_fallforward01`, `seal_landforward01`, `seal_getupforward01`, `seal_fallbackwards01`, `seal_landbackwards01`, `seal_getupbackwards01` |
 | the other throwables | the smoke (AN-M8): `Explosion_Damage` 0 -- nothing (not queued); the flashbang: reached without damage, the white-out (section 9.5) and the ringing, no fragments, no push -- the white-out only through this queue, past the line and the friendly-fire gate (P2, section 9.5: `FUN_005a5250`'s slot 0 from D:L459228 alone) | `FUN_005ac070` D:L464837-464840; `FUN_005a0e70` D:L459228; zweapon.rdr |
@@ -1339,6 +1442,12 @@ distance (research 83, `explosionShake`) was the only reaction, offline and on.
 
 For an M67 standing 20 units off: `f` from the root (11.48 up) is 0.976, the push 13.0 u/s away and **48.8 u/s up** --
 the knock is mostly a hop (about 0.4 s in the air) and the fall clip, not a throw across the map.
+
+The residual after LATER 1690's scale (reading, pending capture; LATER 1764): against BLAST-LADDER-EXIT-r0004's bottom-exit
+rounds the room's own geometry is within 0.25 u/s an axis, not 2e-3. Two named unknowns hold it: the root height in the
+bottom-exit pose (11.62-11.72 back-solved from the rise, against `ROOT_HEIGHT` 11.48) and the node GetDamage measures
+from (BX120-4's p 5.329 in the port against the captured 5.3775). `knockSpeed.test.ts`'s 2e-3 holds on x/z; its y holds
+only with the root back-solved.
 
 **What the viewer does now** (`packages/viewer/src/net/blast.ts`, behind the shared sim; `packages/match/src/room.ts`
 `blast`):
@@ -1360,6 +1469,8 @@ out of reach; the wall; the ringing; the knock's numbers and sides; prone), `tes
 its clips, two movers agreeing), `match/test/roomBlast.test.ts` (a survivor knocked in the room, the thrower killed by
 its own, the wall), `test/netDamage.test.ts` (the part table), `test/ringingEars.test.ts`.
 
+**The ladder, capture-scored (layer (b), 2026-11-28, seat-kill; LATER 1619's owed item):** viewer `test/grenadeLadder.capture.test.ts` scores `resolveBlast` against GRENADE-BLAST-LADDER-r0004 (measured: the original running, a PCSX2 PC run, the thrower its own victim RUN into place, MP5, an M67; 98 rounds, 77 random states; zip sha256 04208c5d...38ba; the record EXTERNAL, read through `S2U_GRENADE_BLAST_LADDER_RECORD`, and the file SKIPS without it). Each round goes in at its own stance and its own dist_A (the lifted point: the factor and the count) and dist_B (the node: GetDamage). Rounds of one cell that share a random state count once. In each of the record's 22 groups (21 cells and the off-cell rounds), the dead, hit (a fragment landed) and reached counts lie inside the port's central 99% Poisson-binomial interval (4000 seeded draws a round). No cell is a named miss. The 50 u band (LATER 1707), standing and crouched pooled, died 10 of 10 against a port P(all dead) of 0.015: inside [3, 10], a named tension, still open for the two-console leg. Two port mutations turn the file red: a radius of 130 through the reach counts, and a damage of 4 through the band test only (with it all 66 per-cell lines still pass). PROVEN, capture-scored within the stated interval (the fresh review on ATLAS, 2026-11-28, PASS WITH FINDINGS): the REACH EDGE and the band's count. The per-cell dead and hit outcomes are 1-12 draws a cell: consistent with the port, not discriminating, so they are not filed as proven one by one. Named: the port counts a hit when a fragment is thrown, the record when a part word falls; they differ for a fragment on an armoured part under 15 damage (dist_B past about 142 u: standing 150 u only; no line changes). The 50 u death rate stays open.
+
 ### 12.1 Placeholders and readings (named in the code)
 
 - `DETONATOR_KEPT_READING` (LATER 1129, 2026-11-18; `match/src/worldDrops.ts`; §9.7.1): the kit's Detonator is added
@@ -1378,14 +1489,33 @@ its own, the wall), `test/netDamage.test.ts` (the part table), `test/ringingEars
   blast, the page and the bots following the room (`blast.flash`). Rests on research 179 s8.2's disassembly and call
   graph (`OnWeaponHit`'s gate before `FUN_005ab850` -> `FUN_005ac070`, the only filler of the queue the white-out is
   reached from; section 9.5). Owed: a two-console capture of a teammate's Mark141 with friendly fire off.
+- `KNOCK_TOP_MOUNT_CAP_READING` (LATER 1644 KNOCK-TOP-MOUNT-R4, 2026-11-28; `viewer/src/net/blast.ts`
+  `topMountKnock`; reading, pending review): r0004's blast reaction (r0004 0x00583ad0, "ApplyBlastReaction" the atlas's proposed name, not r0004's; the twin of r0001
+  `FUN_0057e770`) adds a clause r0001 lacks. It applies to a body that is not prone, whose current blend is type 46
+  (`FUN_0057d220(.., 0x2e)`) with flag 0x20 on its top blend entry (D4:L481563-481569), read before the stack's pop
+  (D4:L481585). Dead, or a push over 30 u/s (v^2 > 900): v = +10 x row 2 of the body's matrix, no rise (base (0,0,-1),
+  D4:L363925, D4:L363935-363936), `Fall backwards` (D4:L481651-481679, D4:L481687-481688). Otherwise a push over 5 u/s
+  is scaled to 5, its direction kept (D4:L481680-481685). The capture BLAST-LADDER-EXIT-r0004 (measured, one console,
+  a PC run; external, zip sha256 0d945469fb506727338d58b4c162d590a9fdbdb8b07f399838fd989f9ef953f2) puts blend 46 at the
+  ladder's head both ways, with flag 0x20 set only going DOWN. So the state is the TOP MOUNT (deck to ladder), the port's
+  `ladderMountTop` (`KNOCK_TOP_MOUNT_STATE`). Its 11 valid rounds (52.9-67.9 u, dead and alive; 10 independent draws, TM-dev2 = TM-4) MEASURE the
+  replace branch's speed, level, fall and branch: 10.0, level, `Fall backwards` (the fresh review, 2026-11-28, PASS WITH
+  FINDINGS). NOT measured: the 30 u/s boundary -- all 4 alive rounds pushed 36-37.5 u/s from the rise floor alone, so the
+  900.0 literal (D4:L481651) is a READING; and the direction -- the capture test carries the yaw from the record's own
+  row 2, while the port uses the ladder lock (room.ts `layKnock`) and the record's row 2 drifts about 1.2-3.4 deg, so
+  "along +row 2 (opposite the view yaw)" is a reading too. `viewer/test/knockTopMount.test.ts`
+  (layer (a), no data) and `knockTopMount.capture.test.ts` (layer (b), `S2U_BLAST_LADDER_EXIT_RECORD`, skips without it)
+  hold it; the room applies it in `layKnock` and on hostages, and the page lays the room's knock as sent. 'capped':
+  the 5 u/s branch is built as read; no round reached it. Owed: a top-mount round alive with a push of 5-30 u/s (and
+  the exit off the top under a blast, which one console could not reach, the record's "not settled" 2).
 - `KNOCK_SIDE_READING`: which of the two fall clips -- the game puts the line through a VU0 matrix routine
   (`FUN_00306fd0`) on a stack copy of the actor's negated first row (L441044-441051) and takes `Fall backwards` for a
   positive third component; read as "pushed against the facing falls backwards".
 - `PRONE_COVER_PLACEHOLDER` -- **retired 2026-10-05** (web sprint 28, PF-19): the clip is on the disc -- `GLOBAL` maps
   `Prone cover` (`DAT_003dece0`) to `guard_prone_cover` (research 179 §11.9); a living prone SEAL plays it in place and
   the others are sent it as an action code (`proneCover`, research 218 §3.2). Before: nothing played.
-- `KNOCK_IN_MOVE_PLACEHOLDER` -- **retired 2026-10-05** (web sprint 28, PF-19; ruling PF.R38): `FUN_0057e770` has no
-  state gate; the knock now releases the move, completes a pending swap and leaves a turret before the reaction
+- `KNOCK_IN_MOVE_PLACEHOLDER` -- **retired 2026-10-05** (web sprint 28, PF-19; ruling PF.R38): r0001's `FUN_0057e770` has no
+  state gate (r0004's twin has one, the top mount: `KNOCK_TOP_MOUNT_CAP_READING` above); the knock now releases the move, completes a pending swap and leaves a turret before the reaction
   (`KNOCK_LADDER_STATE_READING`, research 179 §11.7, 218 §3.1). Before: the viewer skipped the knock while a traversal
   move held the mover.
 - `CORPSE_KNOCK_PLACEHOLDER` -- **retired 2026-09-29**: the game pushes the dead too (`FUN_0057e770` L440981: inside the radius *or dead*; state 8 at L441001; prone dead, `FUN_005a0950(actor, 3, 2)` L441013-441015), and so does the viewer now: `blastKnock(..., dead)` throws the SEAL the blast kills (the room sends the knock before the `kill`), the corpse lands in `Land forward` / `Land backwards` and stays down (`Walker.dead`), and a prone one plays the BODY list's prone death clip (`deathClip('blast', ...)`). Tests: `test/localDeath.test.ts`, `match/test/roomBlast.test.ts`.

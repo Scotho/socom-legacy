@@ -184,6 +184,24 @@ describe('the page keeps the damage reports for the panel (WM-DATA, DAMAGE_REPOR
     expect(net.damageReports()).toEqual(before);
   });
 
+  it('W11 task 1: a line\'s shots reach the panel\'s line as the room sent them; a room that sends none leaves the key out', () => {
+    const { net, server } = page();
+    scores(server);
+    const shots = [{ part: 0, dmg: 12.5, weapon: 'M4A1' }, { part: null, dmg: 30, weapon: '' }];
+    server({
+      type: 'damageReport', round: 1,
+      taken: [{ from: 2, hits: 2, health: 42.5, shots }],
+      dealt: [{ to: 3, hits: 1, health: 25 }],                    // an older room's line: no shots
+    });
+    const r = net.damageReports().round!;
+    expect(r.taken).toEqual([{ id: 2, name: 'Bravo', hits: 2, health: 42.5, shots }]);
+    expect(r.dealt).toEqual([{ id: 3, name: 'Charlie', hits: 1, health: 25 }]);
+    expect('shots' in r.dealt[0]!).toBe(false);
+    r.taken[0]!.shots![0]!.dmg = 0;                              // a copy: the page's report stays whole
+    r.taken[0]!.shots!.length = 0;
+    expect(net.damageReports().round!.taken[0]!.shots).toEqual(shots);
+  });
+
   it('the accessor hands out copies: mutating one leaves the page\'s report whole', () => {
     const { net, server } = page();
     server(roundReport(1));

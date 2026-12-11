@@ -96,7 +96,9 @@ describe('h59U9CLb: an extra stored acts in the match', () => {
     localStorage.removeItem(extrasKey(p));
     expect(frame(g, src).out.fire).toBe(false);
   });
-  it('validated at load: a bad entry drops alone; the overlay\'s button and a SEPARATE held bind as modifier are refused', () => {
+  // BIND-COLUMN: the record is migrated at load (version 1 -> 2, `../src/padExtras` `parsePadBinds`): an entry it cannot
+  // place is kept aside as not carried, never dropped; the overlay's button and a SEPARATE held bind as modifier never act.
+  it('migrated at load: a bad entry kept aside; the overlay\'s button and a SEPARATE held bind as modifier never act', () => {
     const p = pad();
     setControllerStanceMode('separate');
     localStorage.setItem(profile(p), JSON.stringify({ version: 1, bindings: Array.from({ length: 16 }, (_, i) => i), deadZone: 0.15, crouch: -1, prone: R3 }));
@@ -106,7 +108,13 @@ describe('h59U9CLb: an extra stored acts in the match', () => {
       combos: [{ modifier: R3, button: L1, action: 'reload' }] });
     const g = new GamePad({ waitForRest: false }); const src = source([p]);
     frame(g, src);
-    expect(g.input.extras).toEqual({ doubles: [{ button: Square, action: 'fire' }], combos: [] });
+    expect(g.input.binds.second.filter(Boolean)).toEqual(expect.arrayContaining([{ kind: 'button', button: Square }, { kind: 'button', button: Triangle }]));
+    expect(g.input.binds.second.filter(Boolean)).toHaveLength(2);
+    expect(g.input.binds.notCarried).toEqual([{ button: Square, action: 'boost' }, { modifier: R3, button: L1, action: 'reload' }]);
+    press(p, Square);
+    expect(frame(g, src).out.fire).toBe(true);
+    press(p, Triangle);                                     // the overlay's opening button: no Reload added
+    expect(frame(g, src).out.reload).toBe(false);
   });
   it('the modifier state resets on a flush, a blur and a pad change: a button held through any is no combo', () => {
     const p = pad(); storeExtras(p, { version: 1, combos: [{ modifier: L1, button: Square, action: 'reload' }] });

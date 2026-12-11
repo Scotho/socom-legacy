@@ -16,6 +16,8 @@
  *   the viewer's `roundScreens.ts` transcribes it); `STATS_FOLD_ROUNDING_READING`.
  */
 
+import { f32 } from '@s2u/scene';
+
 /** The game types (game +0x111; research 91 §11, S:0x3e5828-0x3e5850). Only ESCORT changes the fold. */
 export const GAME_TYPE = { BREACH: 1, DEMOLITION: 2, ESCORT: 3, EXTRACTION: 4, SUPPRESSION: 5 } as const;
 
@@ -71,7 +73,10 @@ export interface AccountStatsRecord {
   kills: number;
   /** +0x20 bits 0-21: games (TOTAL # OF GAMES:; D:L76652-76654). */
   games: number;
-  /** +0x20 bits 22-31: bonus objectives (BONUS OBJECTIVES:), replaced by each match's (D:L76635-76636). */
+  /**
+   * +0x20 bits 22-31: bonus objectives (BONUS OBJECTIVES:), each match's added, in 10 bits (r0004 D4:L181710-181712,
+   * LATER 1776; r0001 replaced it, D:L76635-76636).
+   */
   bonusObjectives: number;
   /** +0x24, 16 bits: hostages rescued, every type but ESCORT (D:L76631-76633). */
   hostagesRescued: number;
@@ -245,18 +250,7 @@ export interface MatchOutcome {
  */
 export const STATS_FOLD_ROUNDING_READING = 'chop' as const;
 
-const BOX = new Float32Array(1);
-const BITS = new Uint32Array(BOX.buffer);
-
-/** `x` to single precision rounded toward zero (`STATS_FOLD_ROUNDING_READING`). */
-function f32(x: number): number {
-  if (!Number.isFinite(x)) return Math.fround(x);
-  const r = Math.fround(x);
-  if (r === x || Math.abs(r) <= Math.abs(x)) return r;
-  BOX[0] = r;
-  BITS[0] = BITS[0]! - 1;   // one step toward zero, either sign
-  return BOX[0]!;
-}
+// `f32`, `x` to single precision rounded toward zero (`STATS_FOLD_ROUNDING_READING`): `@s2u/scene`'s (LATER 1857 phase 1).
 
 /** An unsigned 32-bit integer to single precision as the compiler converts it (ELF 0x225220-0x225248: halved, odd bit kept, doubled). */
 function u32ToF32(n: number): number {
@@ -325,7 +319,9 @@ export function uploadsAfter(o: Pick<MatchOutcome, 'respawn' | 'comeFromLan'>): 
  *   (D:L76615-76618, D:L76634);
  * - ESCORT (game +0x111 = 3): a SEAL's VIPs rescued += +0x1c (D:L76627-76628), a Terrorist's VIPs killed += +0x18
  *   (D:L76621-76625); any other type: hostages rescued += +0x1c (D:L76631-76632);
- * - bonus objectives := block +0x34, its low 10 bits (D:L76635-76636; ELF 0x2251d4-0x2251e8 `lhu`, `andi 0x3ff`);
+ * - bonus objectives := (old + block +0x34) in 10 bits -- r0004's fold, `r0004:0x002d19c0`, called in r0001's place
+ *   (D4:L181710-181712; the r0004 ELF 0x2d1b24-0x2d1b44: the old field, `lhu` +0x34, `addu`, `andi 0x3ff`, `sll 6`;
+ *   LATER 1776, atlas L136; reading, pending review). r0001's `FUN_00225070` replaced it (D:L76635-76636).
  * - hit percentage := `(int)((old x games + pct) / (games + 1) + 0.5) & 0x7f`, games the count before this match,
  *   pct `matchHitPercent`, in single precision (D:L76637-76641); bit 7 kept;
  * - seconds played += `secondsOfClock(game +0xf0)` (D:L76642-76649);
@@ -348,7 +344,7 @@ export function applyMatch(record: AccountStatsRecord, o: MatchOutcome): Account
     next.hostagesRescued = u16(record.hostagesRescued + u16(b.escorteesBroughtOut));
   }
   next.headShots = u16(record.headShots + u16(b.headShots));
-  next.bonusObjectives = b.bonusObjectives & 0x3ff;
+  next.bonusObjectives = (record.bonusObjectives + b.bonusObjectives) & 0x3ff;   // LATER 1776: r0004 sums (D4:L181710-181712)
 
   const games = record.games & GAMES_MASK;
   const sum = (Math.imul(record.hitPercent & 0x7f, games) + matchHitPercent(b.hits, b.shots)) >>> 0;

@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { MEDIUS_STATUS, type UsagePolicyService, USAGE_POLICY_RETRIEVING } from '@s2u/ui';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MEDIUS_STATUS, moderationWords, type UsagePolicyService, USAGE_POLICY_RETRIEVING } from '@s2u/ui';
 import { bootConsole, type ConsolePage } from '../../../src/console/app';
 import { liveSession } from '../../../src/console/adapters/session';
 import { SIGNIN_ADD_NEW_WORDS } from '../../../src/console/render/overlay';
 import { sampleAdapters } from '../../../src/console/sampleAdapters';
 import { fetchAccountService } from '../../../src/connectHost';
-import { createSession, type ModernSession } from '../../../src/modern/session';
+import { createSession, loginMessagesBox, pageSession, type ModernSession } from '../../../src/modern/session';
 import { mountShell } from '../shell';
 
 /**
@@ -217,5 +217,70 @@ describe('the session adapter: signing out', () => {
     expect(ctl.S.overlay).toBe('signedout');
     expect(ctl.S.toast).toBe('');
     expect(text('#header .cx-player__name')).toBe('Sign in');
+  });
+});
+
+describe('LATER 2042 (R551 (d)): a sign-in whose typed password just became the account\'s says so on the modern panel', () => {
+  /** As `boot`, the session wired as `pageSession` wires it: the sign-in's `messages` kept for the session (`loginMessagesBox`). */
+  function bootTold(answers: Partial<Record<string, Answer[]>>) {
+    const f = fakeFetch(answers);
+    const box = loginMessagesBox();
+    const modern = createSession(fetchAccountService(BASE, f.fetch, undefined, undefined, { modMessages: box.told }), { ...NO_TIMERS, told: box.take });
+    const session = liveSession(() => { page?.render(); }, { session: modern, policy: POLICY });
+    const card = { ...sampleAdapters().card, persona: () => 'RANGER7', personas: () => 2, names: () => ['RANGER7', 'NIGHTOWL'] };
+    page = bootConsole(document, window, { ...sampleAdapters(), data: 'live', states: undefined, card, session }, { keymap: true });
+    return Object.assign(page.ctl, { box });
+  }
+  const AT = Date.UTC(2026, 11, 4, 12, 0);
+  const PASSWORD_SET = { id: AT, kind: 'password', at: AT, until: null };
+  /** The words of `@s2u/ui` moderationWords for the password kind: its sentence, the one line shown here. */
+  const LINE = moderationWords({ id: AT, kind: 'password', at: AT, until: null }, () => 0).split('\n')[0]!;
+
+  it('the password kind\'s line is the sign-in\'s toast; the moderation kinds are not shown here', async () => {
+    expect(LINE).toBe("The password you just typed is now this account's password.");
+    const ctl = bootTold({ '/account/login': [{ body: { status: MEDIUS_STATUS.Success, ticket: gen('t'), messages: [{ id: 3, kind: 'warn', at: AT - 1000, until: null }, PASSWORD_SET] } }] });
+    ctl.press('triangle');
+    ctl.press('cross');
+    ctl.press('r2');
+    await flush();
+    expect(ctl.S.overlay).toBe('agreement');
+    expect(ctl.S.toast).toBe(LINE);
+  });
+
+  it('a message left in the box by an earlier attempt is cleared at the start of each sign-in: this one, told none, says nothing', async () => {
+    const ctl = bootTold({ '/account/login': [{ body: { status: MEDIUS_STATUS.Success, ticket: gen('t') } }] });
+    ctl.box.told([PASSWORD_SET as never]);                // an earlier attempt's, never taken (its reply dropped)
+    ctl.press('triangle');
+    ctl.press('cross');
+    ctl.press('r2');
+    await flush();
+    expect(ctl.S.overlay).toBe('agreement');
+    expect(ctl.S.toast).toBe('');
+  });
+
+  it("pageSession wires the box: a sign-in through the page's session carries the answer's `password` message", async () => {
+    const answered = vi.fn(async (input: RequestInfo | URL) => new Response(JSON.stringify(String(input).endsWith('/account/login')
+      ? { status: MEDIUS_STATUS.Success, ticket: gen('t'), messages: [PASSWORD_SET] } : { status: 0 }), { status: 200 }));
+    vi.stubGlobal('fetch', answered);
+    const s = pageSession(window);
+    try {
+      const r = await s.signIn({ name: 'RANGER7', password: gen('p') });
+      expect(answered.mock.calls.some(([u]) => String(u).endsWith('/account/login'))).toBe(true);
+      expect(r).toEqual({ ok: true, messages: [PASSWORD_SET] });
+    } finally {
+      s.close();
+      await flush();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('a sign-in with only a moderation message says nothing more here', async () => {
+    const ctl = bootTold({ '/account/login': [{ body: { status: MEDIUS_STATUS.Success, ticket: gen('t'), messages: [{ id: 3, kind: 'warn', at: AT, until: null }] } }] });
+    ctl.press('triangle');
+    ctl.press('cross');
+    ctl.press('r2');
+    await flush();
+    expect(ctl.S.overlay).toBe('agreement');
+    expect(ctl.S.toast).toBe('');
   });
 });

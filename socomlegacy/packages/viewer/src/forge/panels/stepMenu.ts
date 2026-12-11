@@ -52,6 +52,8 @@ export function closeStepMenu(): void { openNow?.close(); }
 export function openStepMenu(doc: Document, anchor: HTMLElement, steps: readonly (readonly [string, string])[], pick: (value: string) => void,
   opts: { current?: string; actions?: readonly (readonly [string, string])[] } = {}): void {
   closeStepMenu();
+  // In the window its anchor is in: the page's, or a panel's popped out into its own (`../shell/dockShell` `popOut`).
+  doc = anchor.ownerDocument;
   const m = forgeEl(doc, 'div', 'fx-sg-menu fx-step-menu');
   m.setAttribute('role', 'menu');
   const rank = (k: string): number => { const i = STEP_MENU_ORDER.indexOf(k); return i < 0 ? STEP_MENU_ORDER.length : i; };

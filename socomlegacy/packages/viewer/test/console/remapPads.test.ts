@@ -12,6 +12,7 @@ import { PAD_SELECTION_KEY } from '../../src/setupPad';
 import { GamePad } from '../../src/setupPad';
 import { SETUP_KEY, controllerStanceMode, parseController } from '../../src/startupSettings';
 import { mountShell } from './shell';
+import { PAGE_FEATURES } from '../../src/padExtras';
 
 /**
  * OBF-10 (the owner: "playstation pad rebinding on the menu"): a remap driven end to end through the LIVE chain -- the
@@ -178,7 +179,8 @@ function teachAgainByPad(p: Pad, map: Record<number, number>): void {
   expect(ctl.S.screen).toBe('remap');
   tick(); tick();
   for (let k = 0; k < 30; k++) tapStd(p, 13);
-  tapStd(p, 12);                                            // OBF-13: Finish is the last row; Teach again just above it
+  tapStd(p, 12);                                            // OBF-13: Finish is the last row; DS3-SXS: the setup row above it
+  tapStd(p, 12);                                            // and Teach again above that
   const focused = document.querySelector('#stage [data-act="remaprow"].is-focused .cx-item__title');
   expect(focused?.textContent).toBe('Teach again');
   expect(remap.current()!.teachState()).toBeNull();
@@ -293,8 +295,8 @@ describe('OBF-10b review (1): Teach again by the pad on the GameSir-G7 HE (the o
 
 // STM-1 (STM.R1): the Stance mode row is shown again -- at 0 since STANCE-TOP (the owner, 2026-11-02: "move stance mode
 // to the top"), the dead zone under it at 1 since DEAD-UP (the owner, 2026-11-03: "can we move stick dead zone up below
-// stance mode"); in COMBINED (the default) the extra rows follow the last action (17, Right) at 18.
-describe('OBF-10b fold: the extra row just after the screen\'s own rows (18 in COMBINED) is none of the Stance mode\'s', () => {
+// stance mode"); in COMBINED (the default) the extra rows follow the last action (18, Right) at 19 (LATER 1962: was 17 / 18).
+describe('OBF-10b fold: the extra row just after the screen\'s own rows (19 in COMBINED) is none of the Stance mode\'s', () => {
   it('on Teach again, Left / Right / Square leave the Stance mode alone, and the legend is the row\'s own', () => {
     const p = rawSony('054c-09cc-Wireless Controller', 14);
     const { ctl } = bootLive(p);
@@ -303,10 +305,11 @@ describe('OBF-10b fold: the extra row just after the screen\'s own rows (18 in C
     ctl.S.opt.row = ctl.A.options.categories()[ctl.S.opt.cat]!.rows.findIndex((r) => r.id === REMAP_ROW);
     ctl.press('cross');
     tick();
-    // STANCE-TOP, DEAD-UP: from Cross (row 2, where the screen opens) to the last of the screen's own rows (17, Right).
-    // h59U9CLb: Extra binds (18) comes first among the extra rows; Teach again follows it (19).
-    expect(remapActionRow()).toBe(2);
-    for (let k = remapActionRow(); k < 19; k++) ctl.press('down');
+    // STANCE-TOP, DEAD-UP: from Cross (row 3, where the screen opens) to the last of the screen's own rows (18, Right).
+    // BIND-COLUMN: the Page features (19-24) come first among the extra rows; Teach again follows them (25).
+    // LATER 1962: the right stick's dead-zone row moves each of these one further (was 2, 17, 18-23, 24).
+    expect(remapActionRow()).toBe(3);
+    for (let k = remapActionRow(); k < 19 + PAGE_FEATURES.length; k++) ctl.press('down');
     expect(document.querySelector('#stage [data-act="remaprow"].is-focused .cx-item__title')?.textContent).toBe('Teach again');
     for (const b of ['square', 'right', 'left', 'right'] as const) ctl.press(b);
     expect(controllerStanceMode()).toBe('pop');

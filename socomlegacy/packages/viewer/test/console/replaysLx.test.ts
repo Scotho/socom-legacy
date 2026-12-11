@@ -27,24 +27,25 @@ function draw(view: ReplaysView, row = 0) {
 }
 
 describe('Profile: Replays (LR-4)', () => {
-  it('the panel head: back to Profile, the h1 "Your matches", the description of where they are kept', () => {
+  it('the panel head: back to Profile, the h1 "Replays" (LUI-7; was "Your matches"), the description of where they are kept', () => {
     const box = draw({ kind: 'ok', entries: [ROW('a')] });
-    expect(box.querySelector('h1.cx-title')!.textContent).toBe('Your matches');
+    expect(box.querySelector('h1.cx-title')!.textContent).toBe('Replays');
     expect(box.querySelector('.cx-back')!.textContent).toBe('Profile');
     const desc = box.querySelector('.cx-screenhead__desc')?.textContent ?? '';
     expect(desc).toMatch(/server/i);
     expect(desc).not.toMatch(/this device/i);
   });
 
-  it('the paged list keeps its table: a row per match (act replay, its index), the column head, the tally, the focused match\'s drawer', () => {
+  // LUI-7: the list is LUI-0's Browse template now (render/browse.ts): its rows in the scroll box, no column head (each row
+  // says its own facts), the tally under it, the focused match's card beside it.
+  it('the paged list: a row per match (act replay, its index), the tally, the More line, the focused match card', () => {
     const box = draw({ kind: 'ok', entries: [ROW('a'), ROW('b')], more: { kind: 'idle' } }, 1);
-    const rows = [...box.querySelectorAll<HTMLElement>('.cx-rooms [data-scroll] .cx-room')];
+    const rows = [...box.querySelectorAll<HTMLElement>('.cx-browse__list[data-scroll] > .cx-browse__row')];
     expect(rows.map((r) => [r.dataset['act'], r.dataset['i'], r.dataset['fk']])).toEqual([['replay', '0', 'replay-a'], ['replay', '1', 'replay-b']]);
     expect(rows[1]!.classList.contains('is-focused')).toBe(true);
-    expect(box.querySelector('.cx-rooms__head')!.textContent).toBe('MapRulesRecordedLengthPlayers');
-    expect(box.querySelector('.cx-rooms__foot')!.textContent).toBe('2 loaded · newest first');
-    expect(box.querySelector('[data-act="replays-more"]')).not.toBeNull();
-    expect(box.querySelector('.cx-drawer')).not.toBeNull();
+    expect(box.querySelector('.cx-browse__foot')!.textContent).toBe('2 loaded · newest first');
+    expect(box.querySelector('.cx-browse__list [data-act="replays-more"]')).not.toBeNull();
+    expect(box.querySelector('.cx-browse__card')).not.toBeNull();
   });
 
   // LR-11 (review-lr-4 F3): the status line was a `.cx-item` beside LR-3's rows (two drawings on one screen); it is LR-1's info
@@ -82,7 +83,8 @@ describe('Profile: Replays (LR-4)', () => {
  * `/api/maps/<STEM>/still.png` (LCM-9), the same picture the match page, the player page, the leaderboard and the public
  * replay page draw -- in the Rooms drawer's markup (`.cx-drawer__map` with an `<img>`, no `is-guide`), its `alt` the
  * map's name. No still (a stem the route cannot answer, or one whose picture failed), the text as before, per the disc's
- * state. A browser adaptation (product track).
+ * state. LUI-7: the drawer is the Browse card now, its map slot the card's hero (`.cx-browse__hero`, `has-still` with a
+ * picture, `.cx-browse__guide` for the words). A browser adaptation (product track).
  */
 describe('Replays: the drawer\'s map still (REPLAY-STILLS)', () => {
   const STEM_ROW = (map: string): ReplayRow => ({ ...ROW('s'), map });
@@ -94,7 +96,7 @@ describe('Replays: the drawer\'s map still (REPLAY-STILLS)', () => {
     S.screen = 'replays';
     const box = document.createElement('div');
     box.innerHTML = replaysHtml(S, A);
-    return box.querySelector<HTMLElement>('.cx-drawer__map')!;
+    return box.querySelector<HTMLElement>('.cx-browse__card .cx-browse__hero')!;
   }
 
   for (const disc of ['ready', 'empty'] as const) {
@@ -105,9 +107,9 @@ describe('Replays: the drawer\'s map still (REPLAY-STILLS)', () => {
       expect(img.getAttribute('src')).toBe('/api/maps/MP72/still.png');
       expect(img.getAttribute('alt')).toBe('Crossroads');
       expect([img.getAttribute('loading'), img.getAttribute('decoding')]).toEqual(['lazy', 'async']);
-      expect(slot.classList.contains('is-guide')).toBe(false);
+      expect(slot.classList.contains('has-still')).toBe(true);                     // LUI-7: the card's hero (was the drawer's map slot)
       expect(slot.textContent).not.toMatch(/Map picture from your disc|Needs disc/);
-      expect(slot.querySelector('.cx-drawer__name')!.textContent).toBe('Crossroads');
+      expect(slot.querySelector('h2.cx-tv-hero')!.textContent).toBe('Crossroads');
     });
   }
 
@@ -117,8 +119,8 @@ describe('Replays: the drawer\'s map still (REPLAY-STILLS)', () => {
     for (const [disc, words] of [['ready', 'Frostfire'], ['empty', 'Needs disc']] as const) {
       const slot = drawDisc('Frostfire', disc);
       expect(slot.querySelector('img')).toBeNull();
-      expect(slot.classList.contains('is-guide')).toBe(true);
-      expect(slot.querySelector('span')!.textContent).toBe(words);
+      expect(slot.classList.contains('has-still')).toBe(false);
+      expect(slot.querySelector('.cx-browse__guide')!.textContent).toBe(words);
     }
   });
 
@@ -132,7 +134,7 @@ describe('Replays: the drawer\'s map still (REPLAY-STILLS)', () => {
       expect(failed).toEqual(['MP73']);
       const again = drawDisc('MP73', 'ready');
       expect(again.querySelector('img')).toBeNull();
-      expect(again.querySelector('span')!.textContent).toBe('Sandstorm');   // REPLAY-STILL-STEM: the map's name (was 'Map picture from your disc')
+      expect(again.querySelector('.cx-browse__guide')!.textContent).toBe('Sandstorm');   // REPLAY-STILL-STEM: the map's name (was 'Map picture from your disc')
       slot.remove();
     } finally { detach(); }
   });
@@ -149,7 +151,7 @@ describe('Replays: the drawer\'s map still (REPLAY-STILLS)', () => {
         S.screen = 'replays';
         const box = document.createElement('div');
         box.innerHTML = replaysHtml(S, A);
-        return box.querySelector<HTMLElement>('.cx-drawer__map')!;
+        return box.querySelector<HTMLElement>('.cx-browse__card .cx-browse__hero')!;
       };
       const slot = live();
       document.body.append(slot);
@@ -158,7 +160,7 @@ describe('Replays: the drawer\'s map still (REPLAY-STILLS)', () => {
       expect(failed).toEqual(['MP2']);
       const again = live();
       expect(again.querySelector('img')).toBeNull();
-      expect(again.querySelector('span')!.textContent).toBe('Frostfire');
+      expect(again.querySelector('.cx-browse__guide')!.textContent).toBe('Frostfire');
       slot.remove();
     } finally { detach(); }
   });
@@ -176,7 +178,7 @@ describe('Replays: the drawer\'s still keyed on (stem, variant) (DAY-STILLS)', (
     S.screen = 'replays';
     const box = document.createElement('div');
     box.innerHTML = replaysHtml(S, A);
-    return box.querySelector<HTMLElement>('.cx-drawer__map')!;
+    return box.querySelector<HTMLElement>('.cx-browse__card .cx-browse__hero')!;
   };
   it('a Day row: the Day still; a plain row: the night still unchanged', () => {
     const day = drawRow({ ...ROW('d'), map: 'Abandoned', stem: 'MP5', variant: 'day' });

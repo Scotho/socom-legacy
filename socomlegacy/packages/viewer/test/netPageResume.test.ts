@@ -284,6 +284,23 @@ describe('RECONNECT-GHOST (D) step 1 on the page\'s own parts: the pouch and the
     expect(sent.length).toBeGreaterThan(0);
     expect(sent.every((s) => s.weapon === 1 && (s.buttons & Button.Swap) === 0)).toBe(true);
   });
+
+  it("LATER 1005 (the Codex delta's F1): a resume is a placing -- the drawn camera's can-see region re-opens to every layer", async () => {
+    const { WalkMode, packGround } = await import('../src/walk');
+    const { FlyCamera } = await import('../src/camera');
+    const c = document.createElement('canvas');
+    c.setPointerCapture = () => undefined; c.releasePointerCapture = () => undefined; c.hasPointerCapture = () => false;
+    const mode = new WalkMode(new FlyCamera(c), () => undefined);
+    const floor = { modelName: 'worldmodel', path: 'worldmodel/floor', region: 0, ditype: 3, material: 25, ptcount: 4, cameratype: 0, points: Float32Array.from([-200, 0, 200, 200, 0, 200, 200, 0, -200, -200, 0, -200]) };
+    mode.setGround(packGround({ atomCount: 8192, posts: 16, cellDim: 100, cellsX: 4, cellsZ: 4, originX: -200, originZ: -200 }, [floor], [{ modelName: 'worldmodel', path: 'worldmodel/floor', first: 0, count: 1 }]), null);
+    expect(mode.respawn([150, 0, 150], 0)).toBe(true);
+    const cam = (mode as unknown as { player: { canSeeRegion: number; pass: object } }).player;
+    cam.canSeeRegion = 2;                                            // a region a floor's word narrowed it to in play
+    const pass = cam.pass;
+    expect((mode as unknown as { resume(...a: unknown[]): boolean }).resume([100, 0, 120], 90, 'stand', 0, null)).toBe(true);
+    expect(cam.canSeeRegion >>> 0).toBe(0xffffffff);                 // FUN_0054b850's all-ones (CAMERA_PLACE_REGION_READING)
+    expect(cam.pass).toBe(pass);                                     // E3: only the region -- the chord's hold and distance kept
+  });
 });
 
 describe('RESUME-MOUNTED on a real WalkMode: the first command after a mounted resume reads no move', () => {

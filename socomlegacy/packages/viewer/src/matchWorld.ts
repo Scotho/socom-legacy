@@ -26,6 +26,8 @@ export interface PageWorldHooks {
   moveNode?(path: string, delta: readonly number[]): void;
   /** A program's `SOUND` where the world places it (null: without a place; `SCENE_SOUND_PLACE_READING`), at its volume. */
   sound(name: string, at: [number, number, number] | null, volume: number): void;
+  /** LATER 2025 (2): a program's held voice by its slot key (`./worldState` `soundSlot`); absent, the one-shot fallback. */
+  soundSlot?(key: string, verb: 'start' | 'place' | 'stop', name: string, at: [number, number, number] | null, volume: number): void;
   /** XR-04: a program's common-set effect (`COMMON_EFFECT_CALL_READING`) at the calling program's root. */
   effect(name: string, at: [number, number, number]): void;
   /** A line of the page's log (`console.info` on both pages). */
@@ -54,6 +56,7 @@ export function buildPageWorld(map: LoadedMap, hooks: PageWorldHooks, ambient: r
     scroll: (path, u, v) => { hooks.setNodeUvOffset?.(path, u, v); },
     translate: (path, delta) => { hooks.moveNode?.(path, delta); },   // LATER 951: a sky held at the camera
     sound: (name, _path, volume, at) => { hooks.sound(name, at, volume); },   // SCENE_SOUND_PLACE_READING: the node's origin
+    ...(hooks.soundSlot ? { soundSlot: hooks.soundSlot } : {}),   // LATER 2025 (2): held voices; none lent, the one-shot fallback
     call: (name, path) => {
       const at = path !== null ? world.placeOf(path) : null;
       if (at) hooks.effect(name, at);

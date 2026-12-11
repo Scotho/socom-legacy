@@ -234,6 +234,14 @@ export const HUD_LAYOUT = {
    */
   holdBar: { box: { x: 585, y: 345, w: 50, h: 15 }, fill: { x: 587, y: 347, w: 46, h: 11 } },
   /**
+   * ESCORT-TIMER-BAR (research 175 §4b): the HUD's timer bar, two untextured widgets of the reticle's third group,
+   * placed by `BitmapReticule::Init` (0x2178C0; the decompilation's tree, `Apps/FTS/hud_bitmapreticule.cpp`) with
+   * `SetPos(x0, y0, x1, y1)`: the box `m_timer_BKGRD` at (0x214, 0xB9)-(0x24A, 0xC9), 532-586 x 185-201; the fill
+   * `m_timer_IMAGE` from (534, 187) to (534, 199), its right edge `(int)(534 + 50 x the share)` while a timer runs
+   * (`TimerProgressTick` 0x213680), so 50 px at full. SEALcheck's `HUD_START_DEFUSE_TIMER` starts it on the escort maps.
+   */
+  timerBar: { box: { x: 532, y: 185, w: 54, h: 16 }, fill: { x: 534, y: 187, w: 50, h: 12 } },
+  /**
    * The event banner ("STARTING ROUND 1 OF 11"): measured on the Vigilance frames -- the panel x 147-492, y 0-99, the
    * line centred on x 320 with its ink at y 81-93.
    */
@@ -456,6 +464,14 @@ export const HUD_COLOURS = {
    * set at D:L73823) at alpha 100 (`0x42c80000`, D:L74440).
    */
   holdFill: [100 / 255, 100 / 255, 100 / 255, 100 / 128] as Rgba4,
+  /** ESCORT-TIMER-BAR: the timer bar's box, untextured black (`BitmapReticule::Init`) at alpha 38.4 (`TimerProgressTick`). */
+  timerBox: [0, 0, 0, 38.4 / 128] as Rgba4,
+  /**
+   * ESCORT-TIMER-BAR: the timer bar's fill, untextured in the HUD's text colour -- `CHUD::Init` sets `m_hud_textcolor`
+   * (OVL1 bss 0x408E40) to 128, 128, 128 before the reticle's Init copies it (`Apps/FTS/hud_main.cpp`) -- at alpha 100
+   * (`TimerProgressTick`).
+   */
+  timerFill: [128 / 255, 128 / 255, 128 / 255, 100 / 128] as Rgba4,
 };
 
 /**
@@ -602,6 +618,21 @@ export type ActionFeed = ActionPrompt | readonly ActionEntry[] | null;
  * both below 0 (vtable +0x18, `FUN_00364e50`); the fill keeps its last width. In GS alpha units.
  */
 export const HOLD_BAR_FADE = { from: 100, perSecond: 400 } as const;
+/**
+ * ESCORT-TIMER-BAR: the timer bar off its timer. With no timer held, `TimerProgressTick` (0x213680) takes the fill's
+ * alpha (100 while it ran) down by 400 x the frame's time, gives the box the same alpha, and turns both off under 0; the
+ * fill keeps its last width. In GS alpha units.
+ */
+export const TIMER_BAR_FADE = { from: 100, perSecond: 400 } as const;
+/**
+ * ESCORT-TIMER-BAR: the timer bar's share of its 50 px with `left` of `seconds` to run (`TimerProgressTick` 0x213680):
+ * the time clamped at 0 over the maximum, then -- unless the timer counts up -- one less it, so a count-down fills as it
+ * runs out (the escort's) and a count-up empties.
+ */
+export function timerBarFill(left: number, seconds: number, countUp: boolean): number {
+  const share = (left < 0 ? 0 : left) * (seconds !== 0 ? 1 / seconds : 0);
+  return Math.min(1, Math.max(0, countUp ? share : 1 - share));
+}
 /**
  * The ammo box's fade (`DAT_003dc380`): hidden for 1 s, then up over 0.5 s. Its counter is zeroed at the HUD's init
  * (`FUN_001fa360` D:L57489; the port's `setBitmaps`) and the tactical map's close (D:L56164), not at a spawn (research
@@ -765,6 +796,16 @@ export const OBJECTIVE_MARK_PULSE_READING = { min: 64, max: 128, rate: 250 } as 
  */
 export const EXTRACT_CAPTION_READING = 'EXTRACT';
 
+/**
+ * DGR A2 (MISSION OT.R137, `DESERT_GLORY_RESPAWN_ADAPTATION`): the mode a room's caption names -- `FUN_0022be20` names the
+ * game's own type (game `+0x111`, D:L79744-79758), so a room that tells the page SUPPRESSION (5, the welcome's `gameType`:
+ * the owner's respawn room on Desert Glory, `Room.playedType`) is captioned SUPPRESSION whatever the map's rank says; any
+ * other type, or none, keeps `mode` (the map's).
+ */
+export function roomModeName(mode: string, roomType: number | null | undefined): string {
+  return roomType === 5 ? 'suppression' : mode;
+}
+
 /** The scoreboard's caption for a mode name (`./mapOrder`'s `mode`): `EXTRACT_CAPTION_READING`, else the name upper-cased. */
 export function gameCaption(mode: string): string {
   return mode.toLowerCase() === 'extraction' ? EXTRACT_CAPTION_READING : mode.toUpperCase();
@@ -828,6 +869,9 @@ export const SCOREBOARD_HIDES: ReadonlySet<HudElement> = new Set<HudElement>(
     // PB-8: the hold bar's two widgets are the prompt's children (`FUN_0021ded0` D:L73819-73829, `FUN_001feae0`),
     // hidden with it (the prompt's hide, D:L56814).
     'holdBar', 'c4FuseBar', // C4_FUSE_BAR_PRESENTATION_ADAPTATION: same visibility group.
+    // ESCORT-TIMER-BAR: the reticle's groups off and its second alone back on (`BitmapReticule::Off`, `OnPauseTest`, in
+    // the same block; the decompilation's tree, `Apps/FTS/hud_main.cpp`), so its third group's timer bar goes.
+    'timerBar',
     'bar', 'name', 'box', 'range', 'spectatorInfo', 'help',
     'voice']);
 /**
@@ -869,6 +913,9 @@ export const START_MENU_HIDES: ReadonlySet<HudElement> = new Set<HudElement>([
   // NU-9 (c): the over-head name texts -- D:L56341 is the hide of `+0x17580`, `CMPTeammateNames` (its vtable at
   // `+0x1758c`; research 329 §1.7); the talk sprites are not the part's and stay (329 N1).
   'teamTags',
+  // ESCORT-TIMER-BAR: the reticle's root (D:L56327) -- `C2D::Draw` draws its children only while it is on
+  // (`gamez/ztwod/ztwod.cpp` in the decompilation's tree), so the timer bar of its third group goes with it.
+  'timerBar',
 ]);
 
 /** The words `PoseBitmap` writes. */
@@ -886,6 +933,8 @@ export type HudElement =
   | 'voice'
   /** PB-8: the bomb's hold bar (`HUD_LAYOUT.holdBar`), the prompt's own widgets. */
   | 'holdBar' | 'c4FuseBar'
+  /** ESCORT-TIMER-BAR: the HUD's timer bar (`HUD_LAYOUT.timerBar`), the reticle's third group. */
+  | 'timerBar'
   /** LkPaioX5 part 2 (a): list[1] and list[2] beside the prompt (`HudModel.actionSides`); (b) the caption under it. */
   | 'actionSides' | 'actionCaption'
   /** PAR-48 (research 282): a spectator's panel `CSpectatorInfo` and its help lines (`Hud.setSpectator`). */
@@ -1066,6 +1115,12 @@ export interface HudModel {
   holdBar?: { fill: number; fade?: number } | null;
   /** C4 projectile fuse share; separate from the DEMOLITION hold (research 209 §17). */
   c4FuseBar?: { fill: number } | null;
+  /**
+   * ESCORT-TIMER-BAR: the HUD's timer bar (`setTimerBar`): `fill`, the fill's share of its 50 px, 0..1 (`timerBarFill`);
+   * `fade`, absent while its timer runs (the box at 38.4, the fill at 100), else the GS alpha both widgets share as they
+   * fade out (`TIMER_BAR_FADE`). Absent or null: not drawn.
+   */
+  timerBar?: { fill: number; fade?: number } | null;
   /** PAR-48: the seat's view when it is not a walker viewing himself (`Hud.setSpectator`); absent or null: the walker's HUD. */
   spectator?: HudSpectatorView | null;
   /**
@@ -1527,7 +1582,11 @@ export const MP_TEAM_TAG_COLOUR_READING: readonly [number, number, number] = [1,
 export const TEAMMATE_NAME_AT_HEAD_ADAPTATION = { fullAt: 0.5, floor: 0.3 } as const;
 
 /** One tag drawn: its text, its pen (left edge) and baseline on the frame (448-high units), its width at the view's scale, its alpha. */
-export interface TeamTag { id: number; text: string; x: number; y: number; width: number; alpha: number }
+export interface TeamTag {
+  id: number; text: string; x: number; y: number; width: number; alpha: number;
+  /** Its point's own colour, 0..1 (`./hudTags` `TeamTagPoint.rgb`); absent, `MP_TEAM_TAG_COLOUR_READING`. */
+  rgb?: readonly [number, number, number];
+}
 
 /**
  * NU-9 (c) T1's layout (research 329 §1.3 steps 4-7, §1.6): the points of `./hudTags` `teamTags` on a frame `width`
@@ -1556,9 +1615,10 @@ export function teamTagLayout(
   const hit = (x0: number, y0: number, x1: number, y1: number, t: TeamTag): boolean =>
     x0 < Math.trunc(t.x + t.width) && t.x < x1 && y0 < t.y + line && t.y < y1;
   const atHead = view.atHead === true, rise = textRise(scale);
+  const dim = view.dimCovered !== false;   // a view's own (`TeamTagsView.dimCovered`): false, no tag dimmed under another
   const shown: number[] = [];   // NAME-TAGS-AT-HEAD: each laid tag's share left after its cover, 0..1
   for (const p of view.points) {
-    if (tags.length >= T.max) break;
+    if (tags.length >= (view.max ?? T.max)) break;   // a view's own cap (`TeamTagsView.max`); absent, the original's eight
     const w = textWidth(p.text, scale), h = w * 0.5;
     const x = p.u * width, left = x - h;
     let y = p.y;
@@ -1571,7 +1631,7 @@ export function teamTagLayout(
       y = Math.trunc(y);
       const px = Math.trunc(pen);
       let cover = 0;
-      for (let k = 0; k < tags.length && w > 0; k++) {
+      for (let k = 0; dim && k < tags.length && w > 0; k++) {
         const t = tags[k]!;
         const ox = Math.min(px + w, t.x + t.width) - Math.max(px, t.x), oy = Math.min(y, t.y) - Math.max(y - rise, t.y - rise);
         if (ox > 0 && oy > 0) cover += (ox * oy) / (w * rise) * shown[k]!;
@@ -1590,7 +1650,7 @@ export function teamTagLayout(
       sprites = tagTalkSprites({ id: p.id, x, y }, view.holder, view.self)
         .map((s) => ({ ...s, x0: Math.trunc(s.x0), y0: Math.trunc(s.y0), x1: Math.trunc(s.x1), y1: Math.trunc(s.y1) }));
     }
-    tags.push({ id: p.id, text: p.text, x: Math.trunc(pen), y: Math.trunc(y), width: w, alpha });
+    tags.push({ id: p.id, text: p.text, x: Math.trunc(pen), y: Math.trunc(y), width: w, alpha, ...(p.rgb ? { rgb: p.rgb } : {}) });
   }
   return { tags, sprites };
 }
@@ -1601,6 +1661,7 @@ export const SPECTATOR_HIDES: ReadonlySet<HudElement> = new Set<HudElement>([
   'compass', 'marks',                               // `FUN_00212260` (D:L56359; D:L68360-68369)
   'action', 'actionSides', 'actionCaption', 'holdBar', 'c4FuseBar',   // the prompts and their children (D:L56325)
   'stance', 'zoom', 'scopeRange',                   // D:L56328, D:L56338; the reticle's root (D:L56327)
+  'timerBar',                                       // ESCORT-TIMER-BAR: the reticle's root's child (`START_MENU_HIDES`)
   'smallMessage',                                   // PICKUP-LINE correction 3: the small message window (D:L56355)
   // Not the number at (587, 433), 'range': written online each frame with no seat test (D:L56605-56613), hidden by the
   // hide-all offline only (D:L56320-56324), shown each frame with SPECTATOR HUD on (D:L56803-56806) -- the review's F3,
@@ -1816,6 +1877,56 @@ const READ_PLAIN: { special: boolean } = { special: false }, READ_SPECIAL: { spe
 const NO_TEXT_OPTS: { special?: boolean; shadow?: number } = {};
 
 /**
+ * HUD-TEXT-CACHE (a CPU-side browser adaptation, product track; every output bit-identical): a HUD line's measure
+ * (`textWidth`) and its placed glyphs (`layoutText`) kept from the last frame that drew the same line at the same scale,
+ * pen and baseline, where each frame measured and placed every line anew -- the generator's `{ char, rgb }` a character,
+ * a glyph object a character, twice (Series X, a Lite match: `hudLayout` and what it calls 25% of the page's sampled
+ * allocation, 6 MiB a second). Both are pure functions of the line, the scale, the read option and (the glyphs) the pen
+ * and the baseline, so the kept answer is the one a fresh call returns; a line that moves (a name tag) is placed anew.
+ * The glyphs are read only. Bounded: `HUD_TEXT_LINES_MAX_ADAPTATION` lines (all dropped when full), four placements a
+ * line and scale.
+ */
+export const HUD_TEXT_LINES_MAX_ADAPTATION = 256;
+const HUD_TEXT_PLACEMENTS = 4;
+type PlacedGlyphs = ReturnType<typeof layoutText>['glyphs'];
+interface LineMeasure { scale: number; special: boolean; width: number; pens: number[]; ys: number[]; glyphs: PlacedGlyphs[]; next: number }
+const TEXT_LINES = new Map<string, LineMeasure[]>();
+/** The kept measure of `line` at `scale` (made on a miss). */
+function lineMeasure(line: string, scale: number, special: boolean): LineMeasure {
+  let rows = TEXT_LINES.get(line);
+  if (rows) { for (let i = 0; i < rows.length; i++) { const r = rows[i]!; if (r.scale === scale && r.special === special) return r; } }
+  else { if (TEXT_LINES.size >= HUD_TEXT_LINES_MAX_ADAPTATION) TEXT_LINES.clear(); rows = []; TEXT_LINES.set(line, rows); }
+  const made: LineMeasure = { scale, special, width: textWidth(line, scale, special ? READ_SPECIAL : READ_PLAIN), pens: [], ys: [], glyphs: [], next: 0 };
+  if (rows.length >= HUD_TEXT_PLACEMENTS) rows.length = 0;
+  rows.push(made);
+  return made;
+}
+/** The line's glyphs with its pen at `pen` and its baseline at `y`: the kept ones, or placed now and kept. */
+function lineGlyphs(m: LineMeasure, line: string, pen: number, y: number): PlacedGlyphs {
+  for (let i = 0; i < m.glyphs.length; i++) if (m.pens[i] === pen && m.ys[i] === y) return m.glyphs[i]!;
+  const glyphs = layoutText(line, pen, y, m.scale, m.special ? READ_SPECIAL : READ_PLAIN).glyphs;
+  const at = m.glyphs.length < HUD_TEXT_PLACEMENTS ? m.glyphs.length : m.next;
+  m.pens[at] = pen; m.ys[at] = y; m.glyphs[at] = glyphs;
+  m.next = (at + 1) % HUD_TEXT_PLACEMENTS;
+  return glyphs;
+}
+/** A test's: the kept lines dropped; how many are kept. */
+export function hudTextCacheClear(): void { TEXT_LINES.clear(); }
+export function hudTextCacheSize(): number { return TEXT_LINES.size; }
+/**
+ * A test seam (HUD-TEXT-CACHE; no effect on a frame, called by no frame): every kept placement -- the line, its scale and
+ * read option, its pen and baseline -- with the kept glyph array itself (the one handed to every frame that drew it there),
+ * so a test can hold that array equal to a fresh `layoutText` after frames have read it. It reads the store and changes nothing.
+ */
+export function hudTextCacheGlyphs(): { line: string; scale: number; special: boolean; pen: number; y: number; glyphs: ReturnType<typeof layoutText>['glyphs'] }[] {
+  const out: { line: string; scale: number; special: boolean; pen: number; y: number; glyphs: ReturnType<typeof layoutText>['glyphs'] }[] = [];
+  for (const [line, rows] of TEXT_LINES) for (const r of rows) for (let i = 0; i < r.glyphs.length; i++) {
+    out.push({ line, scale: r.scale, special: r.special, pen: r.pens[i]!, y: r.ys[i]!, glyphs: r.glyphs[i]! });
+  }
+  return out;
+}
+
+/**
  * The HUD's quads on a frame of `frame` pixels: pure, for the tests and the pass. `sizes` gives each bitmap's texel
  * size; a bitmap missing from it is not drawn. `rects` is each element's bounding box on the frame.
  * Internal draws may supply storage: then quads are borrowed until its next layout, never retained by a caller.
@@ -1875,10 +1986,11 @@ export function hudLayout(
   ): void => {
     const font = FONT_TEXT_01.texture;
     if (!sizes[font] || a <= 0) return;
-    const read = opts.special === true ? READ_SPECIAL : READ_PLAIN;
-    const width = textWidth(line, spot.scale, read);
+    // HUD-TEXT-CACHE: the line's measure and its glyphs at this pen, kept from the last frame that drew it here.
+    const measure = lineMeasure(line, spot.scale, opts.special === true);
+    const width = measure.width;
     const pen = spot.align === 'right' ? spot.x - width : spot.align === 'centre' ? spot.x - width / 2 : spot.x;
-    const { glyphs } = layoutText(line, pen, spot.y, spot.scale, read);
+    const glyphs = lineGlyphs(measure, line, pen, spot.y);
     const [dx, dy] = FONT_TEXT_01.dropShadow.pixels;
     for (const pass of TEXT_PASSES) {
       const ox = pass === 'shadow' ? dx * spot.scale : 0, oy = pass === 'shadow' ? dy * spot.scale : 0;
@@ -2017,11 +2129,13 @@ export function hudLayout(
   // each over its rectangle as `FUN_00364660` takes it -- the arrow's y0 under its y1, so drawn flipped.
   if (model.teamTags) {
     const laid = teamTagLayout(model.teamTags, s > 0 ? frame.width / s : PS2_W);
-    if (model.teammateNames !== false && !model.commandMenu) {
+    // REPLAY-NAMES (a browser adaptation; the owner, 2026-12-08): a view on its own switch (`TeamTagsView.ownSwitch`, the
+    // replay Names tags) is not gated by TEAMMATE NAMES, which stays as the card set it; the Chat menu hides it as any.
+    if ((model.teamTags.ownSwitch === true || model.teammateNames !== false) && !model.commandMenu) {
       // NAME-TAGS-AT-HEAD (a browser adaptation): an atHead view is laid nearest first, so it is drawn back to front --
       // the nearest name last, whole, never under a dimmed farther one. The Original look draws in its laid order.
       for (const t of model.teamTags.atHead === true ? [...laid.tags].reverse() : laid.tags) {
-        text('teamTags', t.text, { x: t.x, y: t.y, scale: model.teamTags.scale ?? TEAM_TAG_LAYOUT.scale }, L, 1, MP_TEAM_TAG_COLOUR_READING, t.alpha / 128,
+        text('teamTags', t.text, { x: t.x, y: t.y, scale: model.teamTags.scale ?? TEAM_TAG_LAYOUT.scale }, L, 1, t.rgb ?? MP_TEAM_TAG_COLOUR_READING, t.alpha / 128,
           { shadow: Math.min(t.alpha, 96) / 128 });
       }
     }
@@ -2087,6 +2201,18 @@ export function hudLayout(
     bitmap('c4FuseBar', WHITE, R(H.box.x), Y(H.box.y), H.box.w * s, H.box.h * s, HUD_COLOURS.holdBox);
     const width = Math.trunc(H.fill.w * f);
     if (width > 0) bitmap('c4FuseBar', WHITE, R(H.fill.x), Y(H.fill.y), width * s, H.fill.h * s, HUD_COLOURS.holdFill);
+  }
+
+  // ESCORT-TIMER-BAR: the HUD's timer bar, the box then the fill (`TimerProgressTick` 0x213680), its alphas its own. The
+  // console's frame is 4:3; on a wider one it keeps its place by the reticle's centre, the group it belongs to.
+  if (model.timerBar) {
+    const T = HUD_LAYOUT.timerBar, f = Math.min(1, Math.max(0, model.timerBar.fill)), fade = model.timerBar.fade;
+    const box: Rgba4 = fade === undefined ? HUD_COLOURS.timerBox : [0, 0, 0, fade / 128];
+    const [r, g, b] = HUD_COLOURS.timerFill;
+    const fill: Rgba4 = fade === undefined ? HUD_COLOURS.timerFill : [r, g, b, fade / 128];
+    bitmap('timerBar', WHITE, C(T.box.x), Y(T.box.y), T.box.w * s, T.box.h * s, box);
+    const width = Math.trunc(T.fill.x + T.fill.w * f) - T.fill.x;     // the (int) of the right edge
+    if (width > 0) bitmap('timerBar', WHITE, C(T.fill.x), Y(T.fill.y), width * s, T.fill.h * s, fill);
   }
 
   // PAR-48: a spectator's own (`FUN_001f9160` D:L56875-56895): the panel `CSpectatorInfo` -- the stats panel, then the
@@ -2374,14 +2500,28 @@ export function modernScoreboardFit(
 }
 
 /**
- * The scoreboard's quads and shapes for the model, in the presentation's place: the Modern one lifted
+ * The scoreboard's place for the model in the presentation: the Modern one's lift and scale (`modernScoreboardFit`,
+ * measured with the room's rows when it has them), the PS2 one the game's (none). `boardLayout` draws at it; the damage
+ * board's hover (`HudState.boardPointer`, DAMAGE_BOARD_HOVER_ADAPTATION) reads rows in it.
+ */
+export function boardFit(
+  frame: { width: number; height: number }, model: HudModel, sizes: Record<string, { width: number; height: number }>,
+  presentation: Presentation,
+): { lift: number; scale: number } {
+  if (presentation !== 'native') return { lift: 0, scale: 1 };
+  const { lift, scale } = modernScoreboardFit(frame, sizes, !!model.scoreRows.rows);
+  return { lift, scale };
+}
+
+/**
+ * The scoreboard's quads and shapes for the model, in the presentation's place (`boardFit`): the Modern one lifted
  * (`MODERN_SCOREBOARD_LIFT`) and scaled to clear the bottom HUD (`modernScoreboardFit`); the PS2 one the game's.
  */
 export function boardLayout(
   frame: { width: number; height: number }, model: HudModel, sizes: Record<string, { width: number; height: number }>,
   presentation: Presentation,
 ): ReturnType<typeof scoreboardLayout> {
-  const fit = presentation === 'native' ? modernScoreboardFit(frame, sizes, !!model.scoreRows.rows) : { lift: 0, scale: 1 };
+  const fit = boardFit(frame, model, sizes, presentation);
   // WM-DATA (a browser adaptation, `HudModel.pointer`): the row under the pointer, read in the board's own place.
   const p = model.pointer, rows = model.scoreRows.rows;
   const hoverRow = p && rows ? scoreboardRowAt(frame, { rows }, p.x, p.y, fit.lift, fit.scale) : null;

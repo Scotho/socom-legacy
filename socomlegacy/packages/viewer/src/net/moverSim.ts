@@ -1,8 +1,9 @@
 import { STANCES, type HoldClip, type HoldPass, type LauncherClipName, type MoverAction, type Stance, type SwapPick, type TraversalHooks, type Walker, type WalkInput, type PlaySnapshot } from '../mover';
+import { placeActionRefused } from './placeGate';
 import { ACTION_CLIPS, moverSnapshot, playedOutCommand, TICK } from '../mover';
 import { Button, COMMAND_STANCE_CODES, holdOf, STANCE_CODES, type Command } from './protocol';
 import { popStance } from '../stanceButton';
-import { aimPitchLimitsOf, LookGate, OPEN_LOOK_CONTEXT, type LookContext, type Looked, type LookLog } from './lookGate';
+import { aimPitchLimitsOf, LookGate, OPEN_LOOK_CONTEXT, type LookContext, type Looked, type LookLog, type RepitchExpect } from './lookGate';
 
 /**
  * One command applied to a mover (web sprint 3, W3.R8): the page's prediction and the server run every tick through
@@ -121,6 +122,8 @@ export class MoverSim {
   lookLog: LookLog | null = null;
   /** What the gate let the last command do: its look and derived turn (the room's cone reads them). */
   looked: Looked = { yaw: 0, pitch: 0, turn: 0, clampedYaw: false, clampedPitch: false };
+  /** LATER 1632: the room's expectation of the next command's re-pitch (`ShotCone.expectRepitch`), consumed by `apply`. */
+  repitchExpect: RepitchExpect | null = null;
   /** The weapon in hand's scope and kick for the gate (the room's records); absent, `OPEN_LOOK_CONTEXT`. */
   lookContext: ((weapon: 0 | 1) => LookContext) | null = null;
   /**
@@ -138,6 +141,8 @@ export class MoverSim {
    * code's default (the claymore's and the PMN's, after the driver).
    */
   holdPass: ((clip: HoldClip) => HoldPass | undefined) | null = null;
+  /** The CanStartAction fix: the claymore / PMN hold codes this mover refused under r0004's action gate 0 (`./placeGate`), counted from 0. */
+  placeRefusals = 0;
   /**
    * PAR-84 (research 230 section 5.2.10): the launcher clip command `seq` starts, asked in `prepare` before its swap and
    * its hold -- the page's run under a victory dance answers from the clip it kept with the command (`./walk`
@@ -171,6 +176,9 @@ export class MoverSim {
     // SEP-POP / COMBINED-CUT (OT.R93): a command that states the mode lays the cut in both modes unless the room has marked
     // this seat AI (`ai`: `IsAi`, the refusal by id), and its mode SEPARATE's own (`Walker.stanceSeparate`).
     if (cmd.separate !== undefined) { w.stanceCut = !this.ai; w.stanceSeparate = cmd.separate; }
+    // AUTO-STEP-UP-SETTING (the owner's setting, `../mover` `AUTO_STEP_UP_OWNER_SETTING`): an AI seat always the original's;
+    // a player's from a command that states the settings (`separate` present: every page command); else the last kept.
+    if (this.ai) w.autoStepUp = true; else if (cmd.separate !== undefined) w.autoStepUp = cmd.manualStepUp !== true;
     // IDLE-FRAME (BOT ADAPTATION, `Walker.idleFrame`): the 30 Hz read window is a pad's; an AI seat's stick is the planner's
     // every tick. Laid on every command from the seat's kind, so an adoption or a release switches it on its next command.
     w.idleFrame = !this.ai;
@@ -179,7 +187,10 @@ export class MoverSim {
     // holds the yaw (a ladder, its "180") lays its own in the tick, as before.
     const ctx = this.lookContext?.(this.weapon) ?? OPEN_LOOK_CONTEXT, held = (m?.yaw() ?? null) !== null, limits = aimPitchLimitsOf(w);
     this.lookLog?.record(cmd.seq, this.gate, cmd, ctx, held, limits);
-    const looked = this.gate.step(w.state, cmd, ctx, held, limits);
+    // LATER 1632: the room's expectation of this command's re-pitch (`repitchExpect`, set by the room before `apply`), once.
+    const expect = this.repitchExpect ?? undefined;
+    this.repitchExpect = null;
+    const looked = this.gate.step(w.state, cmd, ctx, held, limits, expect);
     this.looked = looked;
     this.turn = looked.turn;
     w.state.yaw = looked.yaw;
@@ -219,7 +230,14 @@ export class MoverSim {
     // page (`WalkMode.hold` then `setStance`), so the two movers agree. The original pushes a reload's clip from the kit's
     // timer a later frame than the press (D:L476550-476558), and its same-frame order with the stance applier is unread.
     const hold = holdOf(b);
-    if (hold) w.hold(hold, this.holdPeriod?.(hold, this.weapon), hold === 'seal_place_claymore' ? this.holdPass?.(hold) : undefined);
+    if (hold) {
+      const pass = hold === 'seal_place_claymore' ? this.holdPass?.(hold) : undefined;
+      // The CanStartAction fix (research 392 s3): the claymore's and the PMN's push asks r0004's action gate 0 first
+      // (r4 0x5c5780-0x5c578c, 0x5c58b8-0x5c58c4; `./placeGate`), on this mover at this command, as the page's
+      // `startPlacing` asks it. The bomb's plant (pass 'before') is not the kit's fire and is not asked.
+      if (hold === 'seal_place_claymore' && pass !== 'before' && placeActionRefused(w, m) !== null) this.placeRefusals++;
+      else w.hold(hold, this.holdPeriod?.(hold, this.weapon), pass);
+    }
     if (b & Button.Stance) {
       // OT.R67: the prone-pop's code runs the page's own rule (`../stanceButton` `popStance`), so the two movers agree.
       // SEP-POP review N1 (STM.R2a, OT.R93): SEPARATE has no pop -- a SEPARATE walker ignores the code (a crafted command

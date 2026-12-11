@@ -44,6 +44,13 @@ describe('the day builder per stem (DAY-RN1 B2)', () => {
     expect('skySwap' in DAY_STEMS.MP5).toBe(false);
   });
 
+  it("MP8's fogFar is the owner's 720 override, written by the builder (an adaptation; not SOCOM 1's 599); MP5 has none", () => {
+    const o = DAY_STEMS.MP8.settingsOverrides?.fogFar;
+    expect(o?.value).toBe(720);
+    expect(o?.source).toBe("adaptation, no original (SOCOM II has no Rat's Nest Day): the owner's choice 2026-11-28T22:26:31Z, refining OT.R158 -- fogFar = SOCOM II's MP8 camera far plane 720 (s1-MP8.json settings.camera.fogFar is 599)");
+    expect(DAY_STEMS.MP5.settingsOverrides).toBeUndefined();
+  });
+
   it('the sky swap takes the texture as the map decoded it, at its native size, and refuses a missing one by name', () => {
     const rgba = { width: 4, height: 2, data: new Uint8ClampedArray(32).map((_, i) => i) };
     const choice = { map: 'RUN/MP2.ZDB', texture: 'cuba1a_sky01.tif', as: 'gen_cloudy_blue_sky.tif' };

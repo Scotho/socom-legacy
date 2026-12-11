@@ -152,11 +152,16 @@ export function roundChatLine(
 /**
  * The round line's post on a HUD (`NetPageDeps.roundChat`): drawn while IN-GAME TEXT MESSAGES is on (`external`, the
  * `./roundChat` `externalWhispers` of the session's option), else not at all; a line without `round` is not one.
+ * PSR-6 (R4P.R11, a browser adaptation): another seat's text through `censor` (the viewer's `censorIfOn`), its name
+ * never; the page's own line (its sender `self`) never. Absent, the text as sent.
  */
-export function roundChatPost(d: { hud: Pick<Hud, 'postMessage'>; external(): boolean }): (ev: Extract<ServerEvent, { type: 'chat' }>) => void {
+export function roundChatPost(d: {
+  hud: Pick<Hud, 'postMessage'>; external(): boolean; censor?: (text: string) => string; self?: () => number | null;
+}): (ev: Extract<ServerEvent, { type: 'chat' }>) => void {
   return (ev) => {
     if (!ev.round || !d.external()) return;
-    d.hud.postMessage([roundChatLine({ name: ev.name, text: ev.text, round: ev.round, ...(ev.team ? { team: ev.team } : {}) })]);
+    const text = d.censor && ev.sender !== d.self?.() ? d.censor(ev.text) : ev.text;
+    d.hud.postMessage([roundChatLine({ name: ev.name, text, round: ev.round, ...(ev.team ? { team: ev.team } : {}) })]);
   };
 }
 

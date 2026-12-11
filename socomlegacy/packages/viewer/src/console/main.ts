@@ -25,6 +25,9 @@ import { replayPageOf } from './routes';
 startPwa(window);
 watchSoftwareRenderer(document, window);   // CPS-4c: a software WebGL renderer named, after the first frame (browser adaptation)
 installClientErrorBeacon(window, pageClientErrorBeacon());   // CLIENT_ERROR_BEACON_ADAPTATION, part A (2026-11-05): what breaks is kept, named on the page and (part B) told to our server
+// LATER 2013 (i) (a browser adaptation, OT.R28): a DualShock 3 this origin already granted is re-opened and re-selected
+// (`../padBinding` `reopenPressurePad`: WebHID's granted list, no chooser); nothing to do or a failure changes nothing.
+void import('../padBinding').then((m) => m.reopenPressurePad()).catch(() => undefined);
 // LCM-8: a lobby link's page (`/online/lobby/<id>`) boots the launcher as before and shows "Live match stats" while
 // `/api/live` names its match. LCM-16: `/match/<id>` and `/player/<name>` are no longer this document's -- each is its own
 // (`leaderboard/match/index.html`, `leaderboard/player/index.html`), central's head injected, the dev server's rewrite.

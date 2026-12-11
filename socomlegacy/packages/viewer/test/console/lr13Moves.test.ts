@@ -19,15 +19,15 @@ const tab = (o: ReturnType<typeof live>, id: string) => o.categories().find((c) 
 describe('LR-13 D: Interface size and Scanline overlay in Appearance', () => {
   it('App no longer lists them; Appearance does, after the launcher\'s sound volume', () => {
     const o = live();
-    expect(tab(o, 'app').map((r) => r.id)).not.toContain('uiscale');
-    expect(tab(o, 'app').map((r) => r.id)).not.toContain('scan');
-    const ids = tab(o, 'appearance').map((r) => r.id);
-    expect(ids.slice(ids.indexOf('soundVolume'))).toEqual(['soundVolume', 'uiscale', 'scan']);
+    expect(tab(o, 'system').map((r) => r.id)).not.toContain('uiscale');
+    expect(tab(o, 'system').map((r) => r.id)).not.toContain('scan');
+    const ids = tab(o, 'launcher').map((r) => r.id);   // LUI-2: the Launcher tab (was Appearance); the sounds are on Audio
+    expect(ids.slice(ids.indexOf('clock'))).toEqual(['clock', 'uiscale', 'scan', 'skip-menu']);
   });
 
   it('their words, values, keys and defaults are unchanged', () => {
     const o = live();
-    const rows = tab(o, 'appearance');
+    const rows = tab(o, 'launcher');
     const ui = rows.find((r) => r.id === 'uiscale')!;
     const scan = rows.find((r) => r.id === 'scan')!;
     expect([ui.label, ui.values, ui.def]).toEqual(['Interface size', ['100%', '115%', '130%'], 0]);

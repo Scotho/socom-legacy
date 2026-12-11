@@ -4,7 +4,7 @@ import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import {
   CmdBytes, decodeEffectOp, lightAt, lightRange, NODE_CALLER, decodeEffectProgram, frictionFactor, keyAt, launchDirection, launchMotion, MOTION,
   parseAnimSets, particleColour, particleFade, particleScale, particleTextureAt, sourceVelocity, stepMotion, terminalFactor, tracerRound,
-  SOUND_NEW_PLAY, SOUND_PRIORITY_SLOT_READING, ZANIM_COMMAND_NAMES, ZCMD,
+  SOUND_NEW_PLAY, SOUND_PRIORITY_SLOT_READING, SOUND_STOP, SOUND_STOP_ON_EXIT, ZANIM_COMMAND_NAMES, ZCMD,
   type EffectProgram, type MotionWorld, type ZAnimLight, type ObjectMotion, type ParticleSource,
 } from '../src/index';
 
@@ -94,6 +94,52 @@ describe('the small commands, from their bytes', () => {
     expect(decodeEffectOp(cmd(ZCMD.SOUND, payload(0x880)), names)).toMatchObject({ op: 'sound', newPlay: false });
     expect(decodeEffectOp(cmd(ZCMD.SOUND, payload(0x480)), names)).toMatchObject({ op: 'sound', newPlay: false });
     expect(decodeEffectOp(cmd(ZCMD.SOUND, payload(0x92)), names)).toMatchObject({ op: 'sound', newPlay: true });
+  });
+  it('names the stop (0x100) and the stop-on-exit mark (0x200) of SOUND (FUN_002659c0 D:L112489-112509, D:L112360-112362)', () => {
+    // LATER 2025 (2) (the crane-sound read s2; r0004 `FUN_00266530` D4:L118927-118947 and D4:L118798-118800, the same text).
+    expect(SOUND_STOP).toBe(0x100);
+    expect(SOUND_STOP_ON_EXIT).toBe(0x200);
+  });
+  it("MP81's `sound_hook_1` decodes whole, its three condition lists included (the crane-sound read s1; GREEN on arrival: it pins the reading)", () => {
+    // The 14 commands of `RUN/MP81.ZDB` `MZANIM.ZAR` set `mission`, as the read's s1 tabulates them (decoded data, built
+    // here field by field): `callbeast` (VALVE `hook1_moving := 1`, CALL_SEQUENCE `track_sound`) and `track_sound`.
+    const hook = ['NA', 'hook1', 'sound_hook_1', 'callbeast', 'hook1_moving', 'track_sound', '~CRANE'];
+    const valve = (operand: number, op: number): number[] => [0x3d, 0, 0x40, 0, ...u32(4), ...u32(operand), op, 2, 0, 0];   // a 16-byte VALVE, name ref 4
+    const sound = (flags: number): number[] => [flags & 0xff, flags >> 8, 6, 0, ...new Array(8).fill(0), 0xf9, 0, 0, 0, ...new Array(12).fill(0)];
+    const ops = [
+      cmd(ZCMD.VALVE, valve(1, 0x0b).slice(4)),
+      cmd(ZCMD.CALL_SEQUENCE, [5, 0, 0, 0]),
+      cmd(ZCMD.WHILE, [1, 0, 0xec, 0]),
+      cmd(ZCMD.IF, [...u32(1), ...valve(1, 2)]),
+      cmd(ZCMD.SOUND, sound(0x0282)),
+      cmd(ZCMD.WHILE, [0, 0, 0x94, 0, ...valve(1, 2)]),
+      cmd(ZCMD.SOUND, sound(0x0002)),
+      cmd(ZCMD.END_WHILE, [0, 0, 0x5c, 0]),
+      cmd(ZCMD.ELSE, u32(1)),
+      cmd(ZCMD.SOUND, sound(0x0102)),
+      cmd(ZCMD.WHILE, [0, 0, 0xdc, 0, ...valve(0, 2)]),
+      cmd(ZCMD.END_WHILE, [0, 0, 0xc4, 0]),
+      cmd(ZCMD.ENDIF, u32(1)),
+      cmd(ZCMD.END_WHILE, [0, 0, 0x1c, 0]),
+    ].map((c) => decodeEffectOp(c, hook));
+    const moving = (operand: number) => [{ kind: 'valve', valve: 'hook1_moving', operation: 2, operand }];
+    const crane = (flags: number) => ({ op: 'sound', sound: '~CRANE', node: -7, volume: 1, flags, newPlay: (flags & 0x80) !== 0 });
+    expect(ops).toEqual([
+      { op: 'valve', valve: 'hook1_moving', operation: 11, operand: 1 },
+      { op: 'callSequence', sequence: 'track_sound' },
+      { op: 'while', forever: true },
+      { op: 'if', conditions: moving(1) },
+      crane(0x0282),
+      { op: 'while', forever: false, conditions: moving(1) },
+      crane(0x0002),
+      { op: 'endWhile' },
+      { op: 'else' },
+      crane(0x0102),
+      { op: 'while', forever: false, conditions: moving(0) },
+      { op: 'endWhile' },
+      { op: 'endif' },
+      { op: 'endWhile' },
+    ]);
   });
   it('names the priority slot drop a reading: 0x400 (priority 1) and 0x800 (priority 3), FUN_002659c0 112480-112486', () => {
     expect(SOUND_PRIORITY_SLOT_READING).toBe(0x400 | 0x800);

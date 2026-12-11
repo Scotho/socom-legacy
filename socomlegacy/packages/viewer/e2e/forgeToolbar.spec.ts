@@ -3,14 +3,15 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { emptyLayout } from '../src/forge/layout';
-import { dockOf, expectBase, pressNew, TOOLBAR_CONTROLS, TOOLBAR_CONTROLS_FLOOR } from './forgeBase';
+import { dockOf, expectBase, placingRow, pressMenubar, pressNew, toolsPalette, TOOLBAR_CONTROLS, TOOLBAR_CONTROLS_FLOOR, TOOLBAR_ROW_PX } from './forgeBase';
 
 /**
  * LATER 226 (the merge controller's product-track call, 2026-10-21): the forge's toolbar is one row about 1112-1271 px
  * wide; below that its right end lay past the screen's edge and could not be reached (a phone lost most of the row, a
  * 1024 px window Docks, Walk, Check, Create lobby and Play). It scrolls sideways at every width where it overflows
  * (`../src/forge/forge.css` `.fx-top`): every control can be brought on screen, Docks can be tapped on a phone, the row
- * keeps its 46 px height (the docks' top), and where the row fits nothing scrolls. A browser adaptation (OT.R28).
+ * keeps its one-row height (the docks' top; LATER 2218: the stylesheet's `--fx-top-bar`, `./forgeBase` `TOOLBAR_ROW_PX`,
+ * 38 px since public PR #6, was 46), and where the row fits nothing scrolls. A browser adaptation (OT.R28).
  */
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -26,6 +27,12 @@ async function open(page: Page): Promise<void> {
   await page.goto('/forge');
   await expect(page.locator('header.fx-top')).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('button.fx-play')).toBeAttached();
+  // LATER 1986 (#1013; R456): the settled row -- the menu bar's titles in the header and the floor's controls shown -- before
+  // anything is counted (the old row's half second at the Forge's start was counted on a fast machine). The floor is unchanged.
+  await expect(page.locator('header.fx-top nav.fx-menubar summary.fx-menubar-title').first()).toBeVisible({ timeout: 30_000 });
+  // and its menus ready (Codex's review of 7ed78ef5df): a press before that is held until ready, never a one-shot the spec could time out on
+  await expect(page.locator('header.fx-top nav.fx-menubar[data-ready="true"]')).toBeAttached({ timeout: 60_000 });
+  await expect.poll(() => controls(page).count(), { timeout: 30_000 }).toBeGreaterThanOrEqual(TOOLBAR_CONTROLS_FLOOR);
 }
 
 /** Each control brought into view lies wholly on the screen. */
@@ -53,9 +60,8 @@ for (const size of [{ width: 390, height: 844 }, { width: 760, height: 900 }]) {
       await everyReachable(page, size.width);
       // FC2-4 (EDITOR-MAP D1, D10): the old left dock is his Assets group; the docks off, only the viewport is drawn.
       await expect(dockOf(page, 'assets')).toBeHidden();
-      const docks = page.locator('button.fx-tool[title^="Show or hide the docks"]');
-      await docks.scrollIntoViewIfNeeded();
-      await docks.tap({ timeout: 5_000 });
+      // PR #6 (crispy: "remove these two buttons, put them in the dropdown"): no Docks button on the row; View > Toggle Docks.
+      await pressMenubar(page, 'View', 'Toggle Docks', 'tap');
       await expect(dockOf(page, 'assets')).toBeVisible();
     });
 
@@ -86,19 +92,20 @@ for (const size of [{ width: 390, height: 844 }, { width: 760, height: 900 }]) {
 test.describe('a 1024 px window', () => {
   test.use({ viewport: { width: 1024, height: 768 } });
 
-  test('every toolbar control can be scrolled to; scrolled to Play the row keeps its 46 px and the docks\' top', async ({ page }) => {
+  test('every toolbar control can be scrolled to; scrolled to Play the row keeps its one-row height and the docks\' top', async ({ page }) => {
     await open(page);
     await everyReachable(page, 1024);
     await page.locator('button.fx-play').scrollIntoViewIfNeeded();
     const top = (await page.locator('header.fx-top').boundingBox())!;
-    expect(top.height, 'the row\'s height').toBeCloseTo(46, 0);
-    // OT.R112: the docks start under the toolbar's 46 px and the placing tools' 40 px row under it
-    // (`../src/forge/forge.css`: `--fx-top: 86px`, `--fx-top-bar: 46px`, `.fx-tools-row` height 40px).
-    const tools = (await page.locator('nav.fx-tools-row').boundingBox())!;
-    expect(tools.y, 'the tools row\'s top').toBeCloseTo(46, 0);
-    expect(tools.height, 'the tools row\'s height').toBeCloseTo(40, 0);
+    expect(top.height, 'the row\'s height').toBeCloseTo(TOOLBAR_ROW_PX, 0);
+    // LATER 2218 (public PR #6, OT.R112; the Forge's owner, 2026-12-04: "tools in the panel should be on by default"): the
+    // placing tools stand in the viewport's palette (`./forgeBase` `toolsPalette`); the row under the toolbar has nothing
+    // to show in Object mode and is not drawn (`../src/forge/forge.css` `.fx-tools-row:not(...):not(:has(...))`), so
+    // `fitToolbar` sets `--fx-top` to the toolbar's own height and the docks start there (no placing row under it).
+    await expect(toolsPalette(page), 'the placing tools in the viewport\'s palette').toBeVisible();
+    await expect(placingRow(page), 'the row under the toolbar, nothing on it').toBeHidden();
     const left = (await dockOf(page, 'assets').boundingBox())!;           // FC2-4 (EDITOR-MAP D1): his Assets group
-    expect(left.y, 'the docks\' top').toBeCloseTo(86, 0);
+    expect(left.y, 'the docks\' top: the toolbar\'s foot').toBeCloseTo(top.y + top.height, 0);
   });
 });
 
@@ -161,7 +168,7 @@ test.describe('a lobby\'s joiner at 1280x720 (LATER 470)', () => {
     expect(w.scroll, 'the row\'s width within the window: nothing to scroll').toBeLessThanOrEqual(w.client);
     expect(w.left, 'the row unscrolled').toBe(0);
     const bar = (await top.boundingBox())!;
-    expect(bar.height, 'one row, its 46 px: nothing wrapped').toBeCloseTo(46, 0);
+    expect(bar.height, 'one row, its one-row height: nothing wrapped').toBeCloseTo(TOOLBAR_ROW_PX, 0);
     const n = await controls(page).count();
     // FC2-4: his row's floor and Save map beside it (`./forgeBase` `TOOLBAR_CONTROLS_FLOOR`; b5b37ed00's 13, his titles not counted).
     expect(n, 'the toolbar\'s controls').toBeGreaterThan(TOOLBAR_CONTROLS_FLOOR);

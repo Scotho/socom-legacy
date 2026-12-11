@@ -50,6 +50,34 @@ describe("the room's press order (MoverSim.prepare)", () => {
 });
 
 /**
+ * LEAN-WHILE-MOVING (LATER 1617; the review's F5): the room's path -- a command carrying the lean with the stick held
+ * peeks on that command and stops the body, as the page's Traversal does (measured on the original, capture
+ * LEAN-MOVE-r0004 5cabfa5a, not yet capture-scored; r0001 FUN_005b4340 D:L469321-469400 has no stick test, reading).
+ */
+describe("LEAN-WHILE-MOVING: the room's MoverSim peeks a stick-held lean and stops the walk", () => {
+  it('a lean pressed on a command with the stick full forward peeks on that command, the speed 0 and the body held', () => {
+    const polys = [floor(0)];
+    const grid = world(polys);
+    const w = new Walker(grid);
+    const t = new Traversal(grid, polys);
+    const sim = new MoverSim(w, t);
+    w.place(0, 10, 0);
+    let seq = 0;
+    const cmd = (buttons: number): Command =>
+      ({ seq: ++seq, forward: 1, right: 0, yaw: 0, pitch: 0, turn: 0, buttons, stance: 0, weapon: 0 });
+    for (let i = 0; i < 30; i++) sim.apply(cmd(0));
+    expect(Math.hypot(w.state.vx, w.state.vz)).toBeGreaterThan(0.5);
+    sim.apply(cmd(Button.LeanRight));
+    expect(t.peeking()).toBe(1);
+    expect(Math.hypot(w.state.vx, w.state.vz)).toBe(0);
+    const at = [w.state.x, w.state.z];
+    for (let i = 0; i < 20; i++) sim.apply(cmd(Button.LeanRight));
+    expect(t.peeking()).toBe(1);
+    expect([w.state.x, w.state.z]).toEqual(at);
+  });
+});
+
+/**
  * PAR-84 (research 230 section 5.2.10, build step 4): the launcher's raise and still lower start in the one function both
  * movers run each command through. The raise is pushed in the controller's frame before the driver -- the item swap's
  * path (`FUN_005c1660` D:L476734 -> `FUN_005a64c0` -> `FUN_005a6d30` D:L461878-461886) -- so `prepare` asks its hook

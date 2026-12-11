@@ -1,3 +1,4 @@
+import type { PerfPhasesSummary } from './perfPhases';
 import { graphicsRecord, graphicsText, onGraphicsEvent } from './graphicsLost';
 import { pageFrameSampler, type FrameStats } from './frameSampler';
 import { pageVersion } from './console/pageVersion';
@@ -164,6 +165,8 @@ export const PERF_CAPS_ADAPTATION = { deviceClass: 16, preset: 32, row: 16 } as 
  */
 export interface PerfMatchEnd {
   seats: number | null; map: string | null; scaleAtEnd: number | null;
+  /** LATER 1327 (b): the match's frames by phase (`./perfPhases`), as central takes them; absent: none sent. */
+  phases?: PerfPhasesSummary | null;
   video?: Pick<VideoReading, 'deviceClass' | 'preset' | 'resolved'> | null;
 }
 
@@ -177,6 +180,8 @@ export interface PerfReport {
   /** MB, rounded (`performance.memory`, Chromium's); null where not exposed. */
   memory: { usedJSHeap: number; totalJSHeap: number } | null;
   seats: number | null; map: string | null; durationMs: number;
+  /** LATER 1327 (b): central's optional `phases` (accepted since LATER 1327 (a), deployed with H487); absent when not read. */
+  phases?: PerfPhasesSummary;
 }
 
 /** What `buildPerfReport` is given: the readings as the page has them. */
@@ -186,6 +191,7 @@ export interface PerfInput {
   screen: { w: number | null; h: number | null; dpr: number | null }; buffer: { w: number | null; h: number | null };
   stats: FrameStats; scaleAtEnd: number | null; memory: { usedJSHeapSize: number; totalJSHeapSize: number } | null;
   seats: number | null; map: string | null; durationMs: number;
+  phases?: PerfPhasesSummary | null;
 }
 
 const fin = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
@@ -222,6 +228,7 @@ export function buildPerfReport(i: PerfInput): PerfReport {
     seats: intOrNull(i.seats),
     map: cut(i.map, BEACON_CAPS_ADAPTATION.map),
     durationMs: Math.max(0, Math.round(i.durationMs)),
+    ...(i.phases ? { phases: i.phases } : {}),
   };
 }
 
@@ -265,6 +272,8 @@ export class ClientErrorBeacon {
   /** LATER 859: three's console errors this load, and how many of them were sent. */
   private threeSeen = 0;
   private threeSent = 0;
+  /** LATER 2318: whether this load has reported its one bare cross-origin `Script error.` (`reportBareScriptError`). */
+  private bareScriptErrorReported = false;
 
   constructor(private readonly o: BeaconOptions) { this.pageId = o.pageId ?? randomPageId(); }
 
@@ -338,6 +347,18 @@ export class ClientErrorBeacon {
   /** LATER 859: three's console errors seen this load (sent or not). */
   threeErrorsSeen(): number { return this.threeSeen; }
 
+  /**
+   * LATER 2318 (a browser adaptation): a bare cross-origin `Script error.` -- an `error` event with no error object, the
+   * message a browser gives in place of a script it hides; 99 per cent of the error kind's events, a few pages looping on
+   * it -- goes through `report` once a load. Every later one this load is only counted in the record (`counts.error`):
+   * never sent, never refused, so it touches neither the send gap nor the load's twenty. Null when only counted.
+   */
+  reportBareScriptError(message: string): BeaconReport | null {
+    if (!this.bareScriptErrorReported) { this.bareScriptErrorReported = true; return this.report('error', message, null); }
+    this.rec.counts.error = (this.rec.counts.error ?? 0) + 1;
+    return null;
+  }
+
   private trySend(r: BeaconReport, pastGap = false): void {
     if (!(this.o.enabled?.() ?? true)) return;
     const now = this.o.now?.() ?? Date.now();
@@ -393,6 +414,8 @@ export function installClientErrorBeacon(win: Listened & { location?: { origin?:
   const origin = win.location?.origin ?? null;
   const onError: EventListener = (e) => {
     const { error, message } = e as unknown as ErrorEventLike;
+    // LATER 2318: a bare cross-origin script error (no error object) is sent once a load, the rest only counted.
+    if (error == null && (message === 'Script error.' || message === 'Script error')) { beacon.reportBareScriptError(message); return; }
     const m = messageOf(error, typeof message === 'string' && message ? message : 'error');
     beacon.report('error', m.message, trimStack(m.stack, origin));
   };
@@ -525,7 +548,7 @@ export function pagePerfReport(match: PerfMatchEnd, durationMs: number, video: P
     screen: { w: scr?.width ?? null, h: scr?.height ?? null, dpr: part(() => globalThis.devicePixelRatio) },
     buffer: { w: canvas?.width ?? null, h: canvas?.height ?? null },
     stats, scaleAtEnd: match.scaleAtEnd, memory: mem && typeof mem.usedJSHeapSize === 'number' && typeof mem.totalJSHeapSize === 'number' ? { usedJSHeapSize: mem.usedJSHeapSize, totalJSHeapSize: mem.totalJSHeapSize } : null,
-    seats: match.seats, map: match.map, durationMs,
+    seats: match.seats, map: match.map, durationMs, phases: match.phases ?? null,
   });
 }
 

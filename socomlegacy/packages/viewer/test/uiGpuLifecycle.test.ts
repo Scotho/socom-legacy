@@ -7,14 +7,15 @@ import type { UiDrawItem } from '@s2u/ui';
 import type { RasterOptions, UiTextures } from '../src/uiCompositorView';
 import type { UiPresenter, UiPresented } from '../src/uiPresenter';
 import {
-  UI_GPU_LOSS_FALLBACK_ADAPTATION, UI_GPU_LOSS_LIMIT_ADAPTATION, UI_GPU_RESTORE_WAIT_MS_ADAPTATION, UiGpuSurfacePresenter, uiGpuLossFallbackOptions,
-  type UiGpuSurfaceOptions,
+  UI_GPU_HIDDEN_LOSS_UNCOUNTED_ADAPTATION, UI_GPU_LOSS_FALLBACK_ADAPTATION, UI_GPU_LOSS_LIMIT_ADAPTATION, UI_GPU_RESTORE_WAIT_MS_ADAPTATION,
+  UiGpuSurfacePresenter, uiGpuLossFallbackOptions, type UiGpuSurfaceOptions,
 } from '../src/uiGpuPresenter';
 import { UI_GPU_PROGRAMS, readUiGpuCaps } from '../src/uiGpuWebgl2';
 import { UiGpuSwitch } from '../src/uiGpuSwitch';
 import { UiQuadRasterCache } from '../src/uiCompositorView';
 import { GL, fakeGl, type Fake, type FakeGlOptions } from './uiGpuFakeGl';
 import { UI_RASTER_CASES, caseRasterInputs } from './uiRasterCases';
+import { UI_GPU_RETRY_MAX_ADAPTATION, UI_GPU_RETRY_REASONS, UI_GPU_RETRY_SETTLE_MS_ADAPTATION } from '../src/uiGpuRetry';
 
 // GM-12a (plan 2026-11-01-gpu-menus, row GM-12a; "The fallback ladder"; GM.R9, GM.R12, GM.R13; research 380 §5): the GPU
 // surface's lifecycle and loss -- a PRODUCT-TRACK browser adaptation that decides which drawer makes a frame, never a
@@ -57,6 +58,20 @@ class TestClock {
   advance(ms: number): void {
     this.t += ms;
     for (const x of this.timers.filter((y) => y.at <= this.t).sort((a, b) => a.at - b.at)) { this.timers = this.timers.filter((y) => y !== x); x.fn(); }
+  }
+}
+
+/** The page's document as the surface reads it: its visibility and its `visibilitychange` listeners (a test's own). */
+class FakeDocument {
+  visibilityState: 'visible' | 'hidden' = 'visible';
+  private readonly listeners = new Set<() => void>();
+  addEventListener = (type: string, fn: () => void): void => { if (type === 'visibilitychange') this.listeners.add(fn); };
+  removeEventListener = (type: string, fn: () => void): void => { if (type === 'visibilitychange') this.listeners.delete(fn); };
+  get listening(): number { return this.listeners.size; }
+  /** The tab hidden or shown: the state changed, then `visibilitychange` dispatched, as a browser does. */
+  set(state: 'visible' | 'hidden'): void {
+    this.visibilityState = state;
+    for (const fn of [...this.listeners]) fn();
   }
 }
 
@@ -352,6 +367,225 @@ describe('GM-12a: webglcontextlost and webglcontextrestored, restore in place', 
     expect(r.clock.pending).toBe(0);
     r.clock.advance(UI_GPU_RESTORE_WAIT_MS_ADAPTATION * 2);
     expect(r.s.state).not.toBe('dead');
+  });
+});
+
+// The texture pack lost at a tab-out (a player's report relayed by the owner: "Whenever I tab out of the game I lose my
+// texture pack"; its cause on that player's browser is unproven): a context lost while the page is hidden is the
+// browser's to take and give back, and it is given back once the tab is shown. Written blind (no run on this seat).
+describe("UI_GPU_HIDDEN_LOSS_UNCOUNTED_ADAPTATION: a context lost while the page is hidden", () => {
+  const hiddenRig = (): { r: Rig; doc: FakeDocument; asked: () => number } => {
+    const doc = new FakeDocument();
+    let asked = 0;
+    const keys = { pack: 7, version: 1, gpuKeyOf: (image: Rgba) => `hd|7|w${image.width}` };   // the page's pack keys, made up
+    const r = readyRig({}, { document: doc, hdKeys: () => { asked++; return keys; } } as Partial<UiGpuSurfaceOptions>);
+    return { r, doc, asked: () => asked };
+  };
+
+  it("is named, and true", () => {
+    expect(UI_GPU_HIDDEN_LOSS_UNCOUNTED_ADAPTATION).toBe(true);
+  });
+
+  it("no restore wait while hidden; shown and restored: ready again, the pack's keys on the new backend, the GPU path not switched off", () => {
+    const { r, doc, asked } = hiddenRig();
+    doc.set('hidden');
+    r.f.loss.lose(); r.f.events.flush();
+    expect(r.s.state).toBe('lost');
+    expect(r.clock.pending).toBe(0);                          // no timer while hidden
+    expect(doc.listening).toBe(1);                            // waiting for the tab to be shown
+    r.clock.advance(UI_GPU_RESTORE_WAIT_MS_ADAPTATION * 4);   // far more than the wait, hidden
+    expect(r.s.state).toBe('lost');
+    expect(r.swi.readout().kills).toEqual([]);
+    doc.set('visible');
+    expect(r.clock.pending).toBe(1);                          // the wait starts once shown
+    r.clock.advance(100);
+    const before = asked();
+    r.f.loss.restore(); r.f.events.flush();
+    expect(r.clock.pending).toBe(0);
+    expect(doc.listening).toBe(0);
+    expect(asked()).toBeGreaterThan(before);                  // the restore's new backend is handed the pack's keys
+    frame(r);
+    expect(r.s.state).toBe('ready');
+    expect(r.s.lastPath).toBe('gpu');
+    expect(r.swi.readout().kills).toEqual([]);                // the session's GPU path not switched off
+    r.clock.advance(UI_GPU_RESTORE_WAIT_MS_ADAPTATION * 2);
+    expect(r.s.state).toBe('ready');
+  });
+
+  it("shown and never restored: the wait runs from the showing, as for a visible loss", () => {
+    const { r, doc } = hiddenRig();
+    doc.set('hidden');
+    r.f.loss.lose(); r.f.events.flush();
+    r.clock.advance(60_000);
+    doc.set('visible');
+    r.clock.advance(UI_GPU_RESTORE_WAIT_MS_ADAPTATION - 1);
+    expect(r.s.state).toBe('lost');
+    r.clock.advance(1);
+    expect(r.s.state).toBe('dead');
+    expect(r.swi.readout().kills).toEqual([{ reason: 'restore-timeout', surface: 'front' }]);
+  });
+
+  it("restored while still hidden: the listener taken off, no wait started when shown", () => {
+    const { r, doc } = hiddenRig();
+    doc.set('hidden');
+    r.f.loss.lose(); r.f.events.flush();
+    r.f.loss.restore(); r.f.events.flush();
+    expect(doc.listening).toBe(0);
+    doc.set('visible');
+    expect(r.clock.pending).toBe(0);
+    frame(r);
+    expect(r.s.state).toBe('ready');
+  });
+
+  it(`${UI_GPU_LOSS_LIMIT_ADAPTATION.losses} hidden losses within ${UI_GPU_LOSS_LIMIT_ADAPTATION.windowMs / 60000} minutes do not trip the loss limit`, () => {
+    const { r, doc } = hiddenRig();
+    for (let i = 0; i < UI_GPU_LOSS_LIMIT_ADAPTATION.losses; i++) {
+      doc.set('hidden');
+      r.f.loss.lose(); r.f.events.flush();
+      expect(r.s.state).toBe('lost');
+      doc.set('visible');
+      r.f.loss.restore(); r.f.events.flush();
+      frame(r);
+      expect(r.s.lastPath).toBe('gpu');
+      r.clock.advance(60_000);
+    }
+    expect(r.s.state).toBe('ready');
+    expect(r.s.stats.losses).toBe(UI_GPU_LOSS_LIMIT_ADAPTATION.losses);   // still counted as losses on the read-out
+    expect(r.swi.readout().kills).toEqual([]);
+    // and a visible loss after them is the window's first, not its fourth
+    r.f.loss.lose(); r.f.events.flush();
+    expect(r.s.state).toBe('lost');
+    expect(r.clock.pending).toBe(1);
+  });
+
+  it("(c) a loss while VISIBLE that stays visible still times out at exactly the wait, with the document read", () => {
+    const { r, doc } = hiddenRig();
+    r.f.loss.lose(); r.f.events.flush();
+    expect(doc.listening).toBe(1);                            // the whole lost state watches the page
+    expect(r.clock.pending).toBe(1);
+    r.clock.advance(UI_GPU_RESTORE_WAIT_MS_ADAPTATION - 1);
+    expect(r.s.state).toBe('lost');
+    r.clock.advance(1);
+    expect(r.s.state).toBe('dead');
+    expect(r.swi.readout().kills).toEqual([{ reason: 'restore-timeout', surface: 'front' }]);
+    expect(doc.listening).toBe(0);                            // the kill takes the listener off
+  });
+
+  it("(a) lost while visible, hidden at 2 s: no kill hidden; shown and never restored: killed exactly the wait after the showing", () => {
+    const { r, doc } = hiddenRig();
+    r.f.loss.lose(); r.f.events.flush();
+    r.clock.advance(2000);
+    doc.set('hidden');
+    expect(r.clock.pending).toBe(0);                          // the running wait paused
+    r.clock.advance(UI_GPU_RESTORE_WAIT_MS_ADAPTATION - 2000);  // the old wait's end, hidden
+    expect(r.s.state).toBe('lost');
+    r.clock.advance(60_000);
+    expect(r.s.state).toBe('lost');
+    expect(r.swi.readout().kills).toEqual([]);
+    doc.set('visible');
+    expect(r.clock.pending).toBe(1);                          // a fresh, full wait
+    r.clock.advance(UI_GPU_RESTORE_WAIT_MS_ADAPTATION - 1);
+    expect(r.s.state).toBe('lost');
+    r.clock.advance(1);
+    expect(r.s.state).toBe('dead');
+    expect(r.swi.readout().kills).toEqual([{ reason: 'restore-timeout', surface: 'front' }]);
+    expect(doc.listening).toBe(0);
+  });
+
+  it("(a) lost while visible, hidden at 2 s, shown, then restored: ready, no kill, the listener off", () => {
+    const { r, doc, asked } = hiddenRig();
+    r.f.loss.lose(); r.f.events.flush();
+    r.clock.advance(2000);
+    doc.set('hidden');
+    r.clock.advance(60_000);
+    doc.set('visible');
+    r.clock.advance(100);
+    const before = asked();
+    r.f.loss.restore(); r.f.events.flush();
+    expect(asked()).toBeGreaterThan(before);
+    expect(r.clock.pending).toBe(0);
+    expect(doc.listening).toBe(0);
+    frame(r);
+    expect(r.s.state).toBe('ready');
+    expect(r.s.lastPath).toBe('gpu');
+    r.clock.advance(UI_GPU_RESTORE_WAIT_MS_ADAPTATION * 2);
+    expect(r.swi.readout().kills).toEqual([]);
+  });
+
+  it("(a) a loss while visible stays counted toward the limit though the page hid before its restore", () => {
+    const { r, doc } = hiddenRig();
+    r.f.loss.lose(); r.f.events.flush();                     // visible: counted
+    doc.set('hidden'); doc.set('visible');
+    r.f.loss.restore(); r.f.events.flush(); frame(r);
+    r.clock.advance(60_000);
+    r.f.loss.lose(); r.f.events.flush();                     // visible: counted
+    r.f.loss.restore(); r.f.events.flush(); frame(r);
+    r.clock.advance(60_000);
+    r.f.loss.lose(); r.f.events.flush();                     // the third in the window
+    expect(r.s.state).toBe('dead');
+    expect(r.swi.readout().kills).toEqual([{ reason: 'loss-limit', surface: 'front' }]);
+    expect(doc.listening).toBe(0);
+  });
+
+  it("(b) hidden, shown, hidden again before the restore: no kill while hidden; restored once shown: ready", () => {
+    const { r, doc } = hiddenRig();
+    doc.set('hidden');
+    r.f.loss.lose(); r.f.events.flush();
+    doc.set('visible');
+    expect(r.clock.pending).toBe(1);
+    r.clock.advance(2000);
+    doc.set('hidden');
+    expect(r.clock.pending).toBe(0);
+    r.clock.advance(60_000);
+    expect(r.s.state).toBe('lost');
+    expect(r.swi.readout().kills).toEqual([]);
+    doc.set('visible');
+    expect(r.clock.pending).toBe(1);
+    r.f.loss.restore(); r.f.events.flush();
+    expect(doc.listening).toBe(0);
+    frame(r);
+    expect(r.s.state).toBe('ready');
+    expect(r.swi.readout().kills).toEqual([]);
+  });
+
+  it("(d) dispose in each waiting state takes the listener and the timer off; nothing killed after", () => {
+    const states: ((r: Rig, doc: FakeDocument) => void)[] = [
+      (r) => { r.f.loss.lose(); r.f.events.flush(); },                                            // lost visible, the wait running
+      (r, doc) => { doc.set('hidden'); r.f.loss.lose(); r.f.events.flush(); },                     // lost hidden, waiting for the tab
+      (r, doc) => { r.f.loss.lose(); r.f.events.flush(); r.clock.advance(2000); doc.set('hidden'); },   // lost visible, then hidden
+      (r, doc) => { doc.set('hidden'); r.f.loss.lose(); r.f.events.flush(); doc.set('visible'); },     // lost hidden, then shown
+    ];
+    for (const enter of states) {
+      const { r, doc } = hiddenRig();
+      enter(r, doc);
+      expect(r.s.state).toBe('lost');
+      expect(doc.listening).toBe(1);
+      r.s.dispose();
+      expect(doc.listening).toBe(0);
+      expect(r.clock.pending).toBe(0);
+      doc.set('visible'); doc.set('hidden'); doc.set('visible');
+      r.clock.advance(UI_GPU_RESTORE_WAIT_MS_ADAPTATION * 2);
+      expect(r.swi.readout().kills).toEqual([]);
+    }
+  });
+
+  it("a match's release while lost takes the listener off", () => {
+    const { r, doc } = hiddenRig();
+    r.f.loss.lose(); r.f.events.flush();
+    r.s.release();
+    expect(doc.listening).toBe(0);
+    expect(r.clock.pending).toBe(0);
+  });
+
+  it("dispose while waiting for the tab: the listener taken off, nothing killed when shown", () => {
+    const { r, doc } = hiddenRig();
+    doc.set('hidden');
+    r.f.loss.lose(); r.f.events.flush();
+    r.s.dispose();
+    expect(doc.listening).toBe(0);
+    doc.set('visible');
+    r.clock.advance(UI_GPU_RESTORE_WAIT_MS_ADAPTATION * 2);
+    expect(r.swi.readout().kills).toEqual([]);
   });
 });
 
@@ -703,5 +937,103 @@ describe("GM-12a: the front end's lifecycle wiring (source inspection; GM-12b ma
     expect(src).toMatch(/uiGpuFront = gpuFront;/);
     expect(src.match(/uiGpuFront = (?!null)/g)).toHaveLength(1);
     expect(src).not.toMatch(/^import [^;]*uiGpuPresenter/m);
+  });
+});
+
+// MENUS-SURFACE-RETRY (the owner, 2026-12-09: one retry when the player returns to the page or from a match, the fallback
+// kept if it fails again; PRODUCT TRACK, a browser adaptation): what the retry (`../src/uiGpuRetry`, through the mount's
+// `rebuild`, `test/uiGpuRetry.test.ts`) needs of a dead surface and of the switch. Nothing of L3 or L4 changes: every test
+// above holds them as they were. Evidence kind: unit test on the fake WebGL2, not a GPU.
+describe('MENUS-SURFACE-RETRY: a dead surface let go, a fresh one built, the kill lifted', () => {
+  const visibleLossesToDeath = (r: Rig): void => {
+    for (let i = 0; i < UI_GPU_LOSS_LIMIT_ADAPTATION.losses - 1; i++) {
+      r.f.loss.lose(); r.f.events.flush(); r.f.loss.restore(); r.f.events.flush(); frame(r);
+      r.clock.advance(60_000);
+    }
+    r.f.loss.lose(); r.f.events.flush();
+  };
+  const fresh = (r: Rig, fo: FakeGlOptions = {}): { f: Fake; s: UiGpuSurfacePresenter } => {
+    const f = fakeGl({ unmaskedRenderer: GPU_RENDERER, ...fo });
+    const s = new UiGpuSurfacePresenter({
+      canvas: f.canvas as unknown as UiGpuSurfaceOptions['canvas'], software: r.sw, transparent: false, surface: 'front', clock: r.clock, host: r.swi,
+      shown: (w) => r.shown.push(w),
+    });
+    return { f, s };
+  };
+
+  it('the constants: one retry a page, its settle the restore wait, only the deaths by a loss', () => {
+    expect(UI_GPU_RETRY_MAX_ADAPTATION).toBe(1);
+    expect(UI_GPU_RETRY_SETTLE_MS_ADAPTATION).toBe(UI_GPU_RESTORE_WAIT_MS_ADAPTATION);
+    expect([...UI_GPU_RETRY_REASONS].sort()).toEqual(['loss-limit', 'restore-timeout']);
+  });
+
+  it('three visible losses kill the surface; its dispose lets go of the listeners, the timers and the count; a fresh surface draws on the GPU', () => {
+    const r = readyRig();
+    visibleLossesToDeath(r);
+    expect(r.s.state).toBe('dead');
+    expect(r.swi.readout().kills).toEqual([{ reason: 'loss-limit', surface: 'front' }]);
+    expect(r.swi.readout().contexts).toBe(0);
+    r.s.dispose();
+    expect(r.s.state).toBe('disposed');
+    expect(r.f.listening('webglcontextlost')).toBe(0);
+    expect(r.f.listening('webglcontextrestored')).toBe(0);
+    expect(r.clock.pending).toBe(0);
+    expect(r.swi.readout().contexts).toBe(0);
+    r.f.loss.restore(); r.f.events.flush();                  // a late restore of the old context: heard by nothing, counted by nothing
+    expect(r.swi.readout().contexts).toBe(0);
+    const n = fresh(r);
+    expect(n.f.calls.filter((c) => c[0] === 'getContext')).toHaveLength(0);   // lazily, at its first present, as the first
+    n.s.present([clearItem([10, 20, 30])], noTextures, { scale: 2 });
+    expect(n.s.state).toBe('ready');
+    expect(n.s.lastPath).toBe('gpu');
+    expect(n.s.selfChecks).toHaveLength(1);                  // the first surface path: the self-check ran at its link
+    expect(n.f.calls.filter((c) => c[0] === 'getContext')).toHaveLength(1);
+    expect(r.f.calls.filter((c) => c[0] === 'getContext')).toHaveLength(1);   // nothing more asked of the old canvas
+    expect(r.swi.readout().contexts).toBe(1);                // one front context, never two
+    n.s.dispose();
+  });
+
+  it('a death by GL errors: every program and texture the dead surface made is deleted and its context let go before a fresh one is made', () => {
+    const r = readyRig();
+    for (let i = 0; i < UI_GPU_LOSS_LIMIT_ADAPTATION.losses; i++) { r.f.failNext('clear'); frame(r, [i, 1, 2]); frame(r, [i, 3, 4]); }
+    expect(r.s.state).toBe('dead');
+    r.s.dispose();
+    const made = (name: string): number => r.f.names().filter((x) => x === name).length;
+    expect(r.f.programs.length).toBeGreaterThan(0);
+    expect(made('createProgram')).toBe(r.f.programs.length);
+    expect(r.f.programs.every((p) => p.deleted)).toBe(true);
+    expect(r.f.textures.every((t) => t.deleted)).toBe(true);
+    expect(r.f.st.lost).toBe(true);
+    expect(r.swi.readout().contexts).toBe(0);
+    const n = fresh(r);
+    n.s.present([clearItem([10, 20, 30])], noTextures, { scale: 2 });
+    expect(n.s.lastPath).toBe('gpu');
+    expect(r.swi.readout().contexts).toBe(1);
+    n.s.dispose();
+  });
+
+  it('UiGpuSwitch.revive lifts a kill by a loss only; a guard trip and a self-check stay for the session', () => {
+    const make = (): UiGpuSwitch => new UiGpuSwitch({ search: '', storage: () => null, devTools: false });
+    for (const reason of ['loss-limit', 'restore-timeout'] as const) {
+      const s = make();
+      s.kill(reason, 'front');
+      expect(s.resolve('front', 4).mode).toBe('off');
+      expect(s.revive('front')).toBe(true);
+      expect(s.resolve('front', 4)).toMatchObject({ mode: 'on', source: 'table' });
+      expect(s.readout().kills).toEqual([{ reason, surface: 'front' }]);   // the record of the session kept
+      expect(s.revive('front')).toBe(false);                               // nothing left to lift
+    }
+    const trip = make();
+    trip.kill('guard-trip', 'front');
+    expect(trip.revive('front')).toBe(false);
+    expect(trip.resolve('front', 4).mode).toBe('off');
+    const check = make();
+    check.kill('self-check');
+    expect(check.revive('front')).toBe(false);
+    expect(check.resolve('front', 4).mode).toBe('off');
+    const other = make();
+    other.kill('loss-limit', 'overlay');
+    expect(other.revive('front')).toBe(false);
+    expect(other.resolve('overlay', 4).mode).toBe('off');
   });
 });

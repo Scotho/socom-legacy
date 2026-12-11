@@ -12,7 +12,7 @@ import { CARD_FILES, EPH_STATUS_PREFIX, EXPECTED_ELF_CRC, GUI_PORT, PACK_CHORDS,
 import { createPreparer } from '../parity-pack/gui/prepare';
 import { SaveRefused, save, saveEntries, zipPathFor, type ZipEntry } from '../parity-pack/gui/save';
 import { startGui, phaseWords, type GuiDeps } from '../parity-pack/gui/server';
-import { HarnessSession, newestRunDirIn, sessionArgs, sessionEnv, type SessionChild, type SessionSpec } from '../parity-pack/gui/session';
+import { HarnessSession, PACK_STICKS, newestRunDirIn, sessionArgs, sessionEnv, type SessionChild, type SessionSpec } from '../parity-pack/gui/session';
 import { canPlay, checklist, elfCrc, findBrowser, keyTable, withBios, type ChecklistFacts } from '../parity-pack/gui/state';
 import { systemFacts } from '../parity-pack/gui/system';
 import { createSiteServer } from '../siteServer';
@@ -154,12 +154,21 @@ const nextChange = (s: HarnessSession) => new Promise<void>((ok) => { const off 
 describe('the session child', () => {
   it('the live command line parses as EPH reads it: live, M51, the build\'s slot, the site, l2, the layout, stdio', () => {
     const a = sessionArgs(SPEC);
-    expect(a).toEqual(['run', '--live', '--map', 'M51', '--state', '5', '--build', 'r0004', '--base', 'http://127.0.0.1:5391/', '--chord', 'l2', '--pad-layout', 'machete', '--control', 'stdio']);
+    expect(a).toEqual(['run', '--live', '--map', 'M51', '--state', '5', '--build', 'r0004', '--base', 'http://127.0.0.1:5391/', '--chord', 'l2', '--pad-layout', 'machete', '--sticks', 'digital', '--control', 'stdio']);
     const p = parseRunArgs(a.slice(1));
-    expect([p.live, p.map, p.state, p.build, p.base, p.chordModifier, p.padLayout, p.control]).toEqual([true, 'M51', 5, 'r0004', 'http://127.0.0.1:5391/', 'l2', 'machete', 'stdio']);
+    expect([p.live, p.map, p.state, p.build, p.base, p.chordModifier, p.padLayout, p.sticks, p.control]).toEqual([true, 'M51', 5, 'r0004', 'http://127.0.0.1:5391/', 'l2', 'machete', 'digital', 'stdio']);
     const m = sessionArgs({ ...SPEC, kind: 'mark', build: 'r0001' });
     expect(m).toEqual(['run', '--mark-state', '8', '--build', 'r0001', '--control', 'stdio']);
     expect(parseRunArgs(m.slice(1)).markState).toBe(8);
+  });
+
+  it('ephlive F1: a live session names --sticks, digital by default (the pack cannot tell the pad is XInput user 0); xinput when the spec says so', () => {
+    expect(PACK_STICKS).toBe('digital');
+    expect(sessionArgs(SPEC)).toContain('--sticks');
+    const x = sessionArgs({ ...SPEC, sticks: 'xinput' });
+    expect(x.slice(x.indexOf('--sticks'), x.indexOf('--sticks') + 2)).toEqual(['--sticks', 'xinput']);
+    expect(parseRunArgs(x.slice(1)).sticks).toBe('xinput');
+    expect(sessionArgs({ ...SPEC, kind: 'mark' })).not.toContain('--sticks');
   });
 
   it("PK-8: the pad presets, and Machete's on the command line as --chord touchpad --chord-solo", () => {
@@ -168,7 +177,7 @@ describe('the session child', () => {
     expect(PAD_PRESETS.machete.words).toBe("Machete's: Select on Create, Start on PS, Circle on Options, R3 on the Circle button; the touchpad alone or with Triangle is the light press");
     const m = PAD_PRESETS.machete;
     const a = sessionArgs({ ...SPEC, layout: m.layout, chord: m.chord, chordSolo: m.chordSolo });
-    expect(a).toEqual(['run', '--live', '--map', 'M51', '--state', '5', '--build', 'r0004', '--base', 'http://127.0.0.1:5391/', '--chord', 'touchpad', '--chord-solo', '--pad-layout', 'machete', '--control', 'stdio']);
+    expect(a).toEqual(['run', '--live', '--map', 'M51', '--state', '5', '--build', 'r0004', '--base', 'http://127.0.0.1:5391/', '--chord', 'touchpad', '--chord-solo', '--pad-layout', 'machete', '--sticks', 'digital', '--control', 'stdio']);
     const p = parseRunArgs(a.slice(1));
     expect([p.chordModifier, p.chordSolo, p.padLayout]).toEqual(['touchpad', true, 'machete']);
   });

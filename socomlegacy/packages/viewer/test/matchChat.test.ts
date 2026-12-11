@@ -10,6 +10,7 @@ import { FRONT_END_CAPABILITIES, TESTROOM_CAPABILITIES } from '../src/matchCore'
 import { PART_DEPS } from '../src/matchNet';
 import { mountTaunts } from '../src/matchTaunts';
 import type { ServerEvent } from '../src/net/protocol';
+import { SPECTATOR_VOTE_ANY_VIEW_OWNER, voteRowsOpenByReading } from '../src/spectatorVote';
 import type { SoundData } from '../src/soundData';
 import type { TauntData } from '../src/tauntData';
 import { plainBotText } from '../src/botPresentation';
@@ -31,7 +32,7 @@ const DATA = {
   tactical: { seal: [Array.from({ length: 7 }, (_, n) => record(n))], terrorist: [Array.from({ length: 7 }, (_, n) => record(n))] },
 } as unknown as TauntData;
 
-function rig(o: { bot?: boolean; gameType?: number | null; messages?: (string | null)[]; missing?: string[]; spectators?: () => number; spectator?: boolean; teammates?: boolean; alive?: boolean; cameraOnSelf?: boolean } = {}) {
+function rig(o: { bot?: boolean; gameType?: number | null; messages?: (string | null)[]; missing?: string[]; spectators?: () => number; spectator?: boolean; teammates?: boolean; alive?: boolean; cameraOnSelf?: boolean; censor?: (t: string) => string } = {}) {
   let now = 0;
   const sent: Record<string, unknown>[] = [], posted: unknown[] = [], played: string[] = [], streams: [string, unknown][] = [], unsupported: string[] = [];
   const gate = { inMatch: true, alive: o.alive ?? true, cameraOnSelf: o.cameraOnSelf ?? true, spectator: o.spectator ?? false };
@@ -51,6 +52,7 @@ function rig(o: { bot?: boolean; gameType?: number | null; messages?: (string | 
   const chat = mountChat({
     net: () => net as never, hud: { postMessage: (lines) => { posted.push(lines); }, ...(o.spectators ? { spectatorCount: o.spectators } : {}) }, audio,
     messages: () => o.messages ?? ['_60757_ImGoingLeft_MSG', 'HOLD THE BRIDGE', '', null, null], side: () => 'seal', character: () => 0,
+    ...(o.censor ? { censor: o.censor } : {}),
   });
   chat.setData({ taunts: DATA } as unknown as SoundData);
   const t = mountTaunts({
@@ -170,12 +172,16 @@ describe("R4B-08 (r0004, VOTE_ROWS_CAMERA_GATE_READING): the vote rows only on t
   // 0x234f10) whose prologue enables the row only when the camera's viewed actor is the page's own (0x2d1720-0x2d1730) or
   // the page is a spectator (0x2d1738-0x2d1740); else disabled (0x2d1748). r0001's `FUN_0022f440` / `FUN_0022f210`
   // (D:L83803, D:L83805) had no such test -- superseded (OT.R97). A disabled row is not drawn; a parent all disabled is not.
-  it('a dead player following a teammate: PLAYER n keeps MUTE alone, no VOTE row; SPECTATORS not drawn', () => {
+  // SPECTATOR_VOTE_ANY_VIEW_OWNER (OT.R168, the owner 2026-11-27, verbatim: "allow that while spectating in any view
+  // with the normal permissions"): the port departs here -- the original's rows (`voteRowsOpenByReading`) are closed.
+  it('a dead player following a teammate: under the owner constant VOTE and VOTE ALL as on his own body (the original: MUTE alone)', () => {
+    expect(SPECTATOR_VOTE_ANY_VIEW_OWNER).toBe(true);
+    expect(voteRowsOpenByReading({ cameraOnSelf: false, spectator: false })).toBe(false);
     const r = rig({ teammates: true, alive: false, cameraOnSelf: false, spectators: () => 2 });
-    expect(r.chat.entries(3).map((e) => e.children!.map((c) => c.label))).toEqual([['MUTE OFF']]);
-    expect(r.chat.entries(5)).toEqual([]);
+    expect(r.chat.entries(3)[0]!.children!.map((c) => c.label)).toEqual(['VOTE REMOVE', 'MUTE OFF']);
+    expect(r.chat.entries(5).map((e) => e.label)).toEqual(['VOTE ALL REMOVE']);
     r.tap('Circle');
-    expect(r.t.state().roots).not.toContain(5);
+    expect(r.t.state().roots).toContain(5);
   });
   it("a dead player on his own body's death camera, and a living player: VOTE and VOTE ALL as before", () => {
     for (const alive of [false, true]) {
@@ -279,6 +285,25 @@ describe('one wiring (ONE-WIRE): both switches mount it, its hook is one PART_DE
       expect(s, f).not.toContain('s2u.options');
       if (f !== 'main.ts') expect(s, f).not.toContain('localStorage');   // main.ts's own panel settings are the page's, not the game's
     }
+  });
+});
+
+describe('PSR-6 the profanity filter on a teammate\'s custom message (R4P.R11, a browser adaptation)', () => {
+  const darn = (t: string): string => t.replace(/\bdarn\b/gi, (w) => '*'.repeat(w.length));
+  const text = (r: ReturnType<typeof rig>, i: number): string => (r.posted[i] as { text: string }[])[0]!.text;
+  it('on: another\'s text masked, its name never; off: the text as sent', () => {
+    let on = true;
+    const r = rig({ censor: (t) => (on ? darn(t) : t) });
+    r.chat.netDeps().communication(comm({ name: 'Darn', text: 'darn it', request: 1 }));
+    on = false;
+    r.chat.netDeps().communication(comm({ name: 'Darn', text: 'darn it', request: 2 }));
+    expect([text(r, 0), text(r, 1)]).toEqual(['Darn : **** it', 'Darn : darn it']);
+    expect(r.chat.state().received.map((h) => h.text)).toEqual(['Darn : **** it', 'Darn : darn it']);
+  });
+  it('the page\'s own message (its sender the page\'s id) is never masked; a tactical order\'s record text untouched', () => {
+    const r = rig({ censor: darn });
+    r.chat.netDeps().communication(comm({ sender: 2, name: 'Me', text: 'darn it' }));
+    expect(text(r, 0)).toBe('Me : darn it');
   });
 });
 

@@ -1,6 +1,7 @@
 import { Matrix4, type Sphere } from 'three';
 import { staticBounds } from './bounds';
 import { frameVisibility } from './visibility';
+import { heldBandDrawnFrom } from '../heldBand';
 import { placementOpacity } from './lod';
 import { facingPlacement } from './facing';
 import { fadeMaterial, type FadeMaterial } from '../lodFade';
@@ -95,6 +96,10 @@ void main() {
   else if (fadeMode == 3) c.rgb *= opacity;
   result = vec4(mix(fogColour,c.rgb,fogKeep),c.a);
 }`;
+/** LW-ALLOC-2: read-only constants a frame made anew (no fog colour; a fade's mode as the shader's number). */
+const NO_FOG_COLOUR: readonly number[] = [0, 0, 0];
+const FADE_MODES = { solid: 1, alpha: 2, carrier: 3 } as const;
+
 /** Fixed shader experiment. Uploads are bounded and all handles have one explicit owner. No TSL/WebGPU imports. */
 export async function rawPrototype(canvas: HTMLCanvasElement, map: LoadedMap, body: LoadedBody | readonly LoadedBody[], limitBytes: number, weapons: readonly string[] = [], withHud = false) {
   const modelCount = Array.isArray(body) ? body.length : 1;
@@ -103,13 +108,16 @@ export async function rawPrototype(canvas: HTMLCanvasElement, map: LoadedMap, bo
   const budget = new PayloadBudget(limitBytes), cleanup: (() => void)[] = [];
   const textures = new Map<string, WebGLTexture>();
   // Keep GPU draw metadata only after upload, not the geometry's CPU arrays.
-  type Draw = Pick<PrototypeDraw, 'model' | 'lit' | 'skinned' | 'actor' | 'modelIndex' | 'fitting' | 'spec' | 'state' | 'weapon' | 'scroll' | 'order' | 'lod' | 'objectModel'>;
+  type Draw = Pick<PrototypeDraw, 'model' | 'lit' | 'skinned' | 'actor' | 'modelIndex' | 'fitting' | 'spec' | 'state' | 'weapon' | 'heldBand' | 'scroll' | 'order' | 'lod' | 'objectModel'>;
   type Placement = ReturnType<typeof worldPlacement>;
   const placementWrites = new Map<Placement, (byteOffset: number, next: ArrayBufferView) => void>();
   const placements = new Set<Placement>();
   const batches: { draw: Draw; hasNormals: boolean; bounds: Sphere | null; vao: WebGLVertexArrayObject; texture: WebGLTexture; count: number;
     instanced: boolean; indexCount: number; indexOffset: number; ordinal: number; opacity: number; fade?: FadeMaterial; facing?: ReturnType<typeof facingPlacement>; world?: Placement }[] = [];
   let disposed = false, lost = false, sinceYield = 0;
+  // LW-ALLOC-2: the draw order's comparison, made once (the opaque list, then the blended; each in walk order).
+  const batchOrder = (a: (typeof batches)[number], b: (typeof batches)[number]): number =>
+    Number(a.draw.state.transparent || a.opacity < 1) - Number(b.draw.state.transparent || b.opacity < 1) || a.draw.order - b.draw.order || a.ordinal - b.ordinal;
   const onLost = (event: Event) => { event.preventDefault(); lost = true; };
   canvas.addEventListener('webglcontextlost', onLost);
   const dispose = () => {
@@ -153,6 +161,7 @@ export async function rawPrototype(canvas: HTMLCanvasElement, map: LoadedMap, bo
     };
     type Linked = ReturnType<typeof link>;
     const staticProgram = link(false), skinnedProgram = link(true);
+    const programs = [staticProgram, skinnedProgram] as const;
     const u1i = (p: Linked, name: UniformName, v: number) => { if (p.sent.get(name) === v) return; p.sent.set(name, v); gl.uniform1i(p.uniforms[name], v); };
     const u1f = (p: Linked, name: UniformName, v: number) => { if (p.sent.get(name) === v) return; p.sent.set(name, v); gl.uniform1f(p.uniforms[name], v); };
     const u2f = (p: Linked, name: UniformName, x: number, y: number) => {
@@ -247,9 +256,9 @@ export async function rawPrototype(canvas: HTMLCanvasElement, map: LoadedMap, bo
         for (let i=0;i<4;i++) { gl.enableVertexAttribArray(6+i); gl.vertexAttribPointer(6+i,4,gl.FLOAT,false,64,offset+i*16); gl.vertexAttribDivisor(6+i,1); }
       }
       const indexOffset = arena.bind(draw.indices, 'index');
-      const { model, lit, skinned, actor, modelIndex, fitting, spec, state, weapon, scroll, order, lod, objectModel } = draw;
+      const { model, lit, skinned, actor, modelIndex, fitting, spec, state, weapon, heldBand, scroll, order, lod, objectModel } = draw;
       const world = placementFor(draw);
-      batches.push({ draw: { model, lit, skinned, actor, modelIndex, fitting, spec, state, weapon, scroll, order, lod, objectModel }, hasNormals: draw.normals !== null, ordinal: batches.length, facing: draw.facade ? facingPlacement(model, draw.facade) : undefined, opacity: 1, fade: lod ? fadeMaterial(spec, false) : undefined, bounds: staticBounds(draw), vao, texture: textureFor(draw),
+      batches.push({ draw: { model, lit, skinned, actor, modelIndex, fitting, spec, state, weapon, heldBand, scroll, order, lod, objectModel }, hasNormals: draw.normals !== null, ordinal: batches.length, facing: draw.facade ? facingPlacement(model, draw.facade) : undefined, opacity: 1, fade: lod ? fadeMaterial(spec, false) : undefined, bounds: staticBounds(draw), vao, texture: textureFor(draw),
         count: draw.instances ? draw.instances.length / 16 : 1, instanced: !!draw.instances, indexCount: draw.indices.length, indexOffset, world });
       // A test instrument's upload pacing, not a claimed browser RAM budget. Never queue another asset class here.
       if (sinceYield >= 4*1024*1024) { sinceYield = 0; await new Promise(resolve => setTimeout(resolve, 0)); }
@@ -257,6 +266,10 @@ export async function rawPrototype(canvas: HTMLCanvasElement, map: LoadedMap, bo
     arena.finishBindings(); placementCache.clear(); draws.length = 0; uploadMap = null;
     gl.bindVertexArray(null); check();
     const rig = map.lightRig ?? FALLBACK_RIG, fog = map.camera;
+    // LW-ALLOC-2 (a browser adaptation; the same uniforms): the rig's rows flattened once (the rig is the map's, fixed for
+    // the match), the two programs' list, the fog colour's array and the batches' order kept across frames.
+    const rigDirections = rig.directions.flat(), rigColours = rig.colours.flat();
+    const fogColourScratch: number[] = [0, 0, 0];
     const hud = withHud ? new (await import('./rawHud')).RawHud(gl, budget) : undefined;
     if (hud) { cleanup.push(() => hud.dispose()); hud.setBitmaps({ ...map.hud, ...reticleTextures(map.reticle) }); }
     let drawnReticleSet = 1;
@@ -275,7 +288,7 @@ export async function rawPrototype(canvas: HTMLCanvasElement, map: LoadedMap, bo
         geometryBuffers: arena.buffers, hud: hud?.stats, bufferSourceRanges: arena.sourceRanges, geometryPayloadBytes: arena.payloadBytes,
         textures: textures.size + (hud?.stats.textures ?? 0), batches: batches.length,
         drawCalls: batches.length, culledBatches: 0, lodHiddenBatches: 0, fadingBatches: 0, collapsedFacades: 0, triangles: batches.reduce((sum, b) => sum + b.indexCount / 3 * b.count, 0),
-        actors: 0, heldFrames: 0, particles: 0, particleDrawCalls: 0, particleTextures: 0, effectMeshDrawCalls: 0, glowPasses: 0, cpuSetupMs: 0, cpuWorldMs: 0, cpuEffectsMs: 0, cpuHudMs: 0, cpuErrorCheckMs: 0, worldPlacementCpuBytes: [...placements].reduce((sum, item) => sum + item.cpuPayloadBytes, 0),
+        actors: 0, heldFrames: 0, particles: 0, particleDrawCalls: 0, particleTextures: 0, effectMeshDrawCalls: 0, glowPasses: 0, cpuSetupMs: 0, cpuWorldMs: 0, cpuEffectsMs: 0, cpuHudMs: 0, cpuFenceMs: 0, hudDrawCalls: 0, cpuErrorCheckMs: 0, worldPlacementCpuBytes: [...placements].reduce((sum, item) => sum + item.cpuPayloadBytes, 0),
         gpuPayloadBytes: gpuBytes, gpuPayloadLimitBytes: limitBytes };
     return { stats, hud,
       /**
@@ -306,21 +319,27 @@ export async function rawPrototype(canvas: HTMLCanvasElement, map: LoadedMap, bo
         }
         // Preserve the existing walk-order approximation within each list. A
         // fading opaque placement must join the blended list without writing depth.
-        batches.sort((a, b) => Number(a.draw.state.transparent || a.opacity < 1) - Number(b.draw.state.transparent || b.opacity < 1)
-          || a.draw.order - b.draw.order || a.ordinal - b.ordinal);
+        // LW-ALLOC-2 (a browser adaptation; the same order): the list is sorted only when it is out of order -- `ordinal`
+        // makes the order total, so a list already in it is what the sort would return (was: sorted every frame, the
+        // sort's own working copy and a comparator made each time).
+        let ordered = true;
+        for (let i = 1; i < batches.length; i++) if (batchOrder(batches[i - 1]!, batches[i]!) > 0) { ordered = false; break; }
+        if (!ordered) batches.sort(batchOrder);
         gl.viewport(0,0,canvas.width,canvas.height); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
         gl.depthMask(true); gl.colorMask(true,true,true,true);
         // The wash lifts the fog colour too (`washFogColour`: c x rgb + w, in 0..255).
         const washRow = frame.wash ?? null;
-        const color = (fog?.fogColor ?? [0,0,0]).map((v, i) => Math.min(1, (washRow ? v * washRow[i]! + washRow[3] : v) / 255));
+        // LW-ALLOC-2: the frame's fog colour in one kept array (was: a new one a frame); the same three numbers.
+        const fogSource = fog?.fogColor ?? NO_FOG_COLOUR, color = fogColourScratch;
+        for (let i = 0; i < 3; i++) { const v = fogSource[i]!; color[i] = Math.min(1, (washRow ? v * washRow[i]! + washRow[3] : v) / 255); }
         gl.clearColor(color[0]!,color[1]!,color[2]!,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
         gl.colorMask(true,true,true,false);
         gl.activeTexture(gl.TEXTURE0);
-        for (const linked of [staticProgram, skinnedProgram]) {
+        for (const linked of programs) {
           gl.useProgram(linked.program);
           gl.uniformMatrix4fv(linked.uniforms.projection!,false,camera.projectionMatrix.elements);
           gl.uniformMatrix4fv(linked.uniforms.view!,false,camera.matrixWorldInverse.elements);
-          gl.uniform3fv(linked.uniforms.ambient!,rig.ambient); gl.uniform3fv(linked.uniforms.directions!,rig.directions.flat()); gl.uniform3fv(linked.uniforms.lights!,rig.colours.flat());
+          gl.uniform3fv(linked.uniforms.ambient!,rig.ambient); gl.uniform3fv(linked.uniforms.directions!,rigDirections); gl.uniform3fv(linked.uniforms.lights!,rigColours);
           gl.uniform3fv(linked.uniforms.fogColour!,color);
           gl.uniform4f(linked.uniforms.wash!, washRow?.[0] ?? 1, washRow?.[1] ?? 1, washRow?.[2] ?? 1, washRow ? washRow[3] / 128 : 0);
           gl.uniform4f(linked.uniforms.fogRange!,fog?.fogNear ?? 0,(fog?.fogFar ?? 100000) + (frame.farExtra ?? 0),fog?.fogAltitude ? fog.fogBottom : -10000,fog?.fogAltitude ? fog.fogTop : -9000);
@@ -342,6 +361,22 @@ export async function rawPrototype(canvas: HTMLCanvasElement, map: LoadedMap, bo
         // Constants for disabled attributes are context state, not VAO state.
         gl.vertexAttrib3f(1,0,1,0); gl.vertexAttrib4f(3,1,1,1,1); gl.vertexAttrib4f(4,0,0,0,0); gl.vertexAttrib4f(5,1,0,0,0);
         constantModel.fill(NaN); setConstantModel(IDENTITY); constantRow = -1;
+        // LW-ALLOC (a browser adaptation; the same draws in the same order): `submit` made once a frame, reading the
+        // current batch from these, set before each batch's draws.
+        let sDraw = batches[0]?.draw as (typeof batches)[number]['draw'], sSkinning = false, sLinked: Linked = staticProgram, sInstanced = false, sIndexCount = 0, sIndexOffset = 0, sCount = 0;
+        const submit = (actor: SceneFrame['body'] | null, held?: Float32Array, object?: Float32Array) => {
+          const draw = sDraw, linked = sLinked;
+          let model = object ? actorScratch.fromArray(object) : actor ? bodyModel(actor, actorScratch) : draw.model;
+          if (actor && sSkinning) { const row = boneRows.get(actor) ?? 0; if (row !== constantRow) { constantRow = row; gl.vertexAttrib1f(10, row); } }
+          if (draw.fitting && actor) model = modelScratch.copy(model).multiply(boneScratch.fromArray(actor.world[draw.fitting.bone]!)).multiply(draw.fitting.offset);
+          if (held) model = modelScratch.copy(model).multiply(boneScratch.fromArray(held));
+          // An instanced batch keeps its own model uniform; a lone draw's matrix is the attribute constant.
+          if (sInstanced) uModel(linked, model.toArray(matrixFloats));
+          else { uModel(linked, IDENTITY); setConstantModel(model.toArray(matrixFloats)); }
+          if (sInstanced) gl.drawElementsInstanced(gl.TRIANGLES,sIndexCount,gl.UNSIGNED_INT,sIndexOffset,sCount);
+          else gl.drawElements(gl.TRIANGLES,sIndexCount,gl.UNSIGNED_INT,sIndexOffset);
+          stats.drawCalls++; stats.triangles += sIndexCount / 3 * sCount;
+        };
         for (const { draw, hasNormals, bounds, vao, texture, count, instanced, indexCount, indexOffset, opacity, fade, facing, world } of batches) {
           if (facing && !facing.frame(camera.position)) { stats.collapsedFacades++; continue; }
           if (opacity <= 0) { stats.lodHiddenBatches++; continue; }
@@ -361,25 +396,16 @@ export async function rawPrototype(canvas: HTMLCanvasElement, map: LoadedMap, bo
           u2f(linked, 'scrollOffset', ((draw.scroll?.[0] ?? 0) * (frame.seconds ?? 0)) % 1 + (world?.uv[0] ?? 0),
             ((draw.scroll?.[1] ?? 0) * (frame.seconds ?? 0)) % 1 + (world?.uv[1] ?? 0));
           u1f(linked, 'opacity', opacity);
-          u1i(linked, 'fadeMode', fading ? ({ solid: 1, alpha: 2, carrier: 3 }[fade.mode]) : 0);
+          u1i(linked, 'fadeMode', fading ? FADE_MODES[fade.mode] : 0);
           gl.depthMask(state.depthWrite);
           if (draw.spec.cull) { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); } else gl.disable(gl.CULL_FACE);
           if (state.factors) { gl.enable(gl.BLEND); gl.blendFuncSeparate(factor(state.factors.src),factor(state.factors.dst),gl.ZERO,gl.ONE); }
           else gl.disable(gl.BLEND);
-          const submit = (actor: SceneFrame['body'] | null, held?: Float32Array, object?: Float32Array) => {
-            let model = object ? actorScratch.fromArray(object) : actor ? bodyModel(actor, actorScratch) : draw.model;
-            if (actor && skinning) { const row = boneRows.get(actor) ?? 0; if (row !== constantRow) { constantRow = row; gl.vertexAttrib1f(10, row); } }
-            if (draw.fitting && actor) model = modelScratch.copy(model).multiply(boneScratch.fromArray(actor.world[draw.fitting.bone]!)).multiply(draw.fitting.offset);
-            if (held) model = modelScratch.copy(model).multiply(boneScratch.fromArray(held));
-            // An instanced batch keeps its own model uniform; a lone draw's matrix is the attribute constant.
-            if (instanced) uModel(linked, model.toArray(matrixFloats));
-            else { uModel(linked, IDENTITY); setConstantModel(model.toArray(matrixFloats)); }
-            if (instanced) gl.drawElementsInstanced(gl.TRIANGLES,indexCount,gl.UNSIGNED_INT,indexOffset,count);
-            else gl.drawElements(gl.TRIANGLES,indexCount,gl.UNSIGNED_INT,indexOffset);
-            stats.drawCalls++; stats.triangles += indexCount / 3 * count;
-          };
-          if (draw.weapon) { for (const actor of actors) for (const held of actor.held ?? []) if (held.name === draw.weapon) submit(actor, held.matrix); }
-          else if (draw.objectModel) { for (const object of frame.objects ?? []) if (object.model === draw.objectModel) submit(null, undefined, object.matrix); }
+          // LW-ALLOC: the batch this frame's one `submit` draws (was: a closure made for every batch, every frame).
+          sDraw = draw; sSkinning = skinning; sLinked = linked; sInstanced = instanced; sIndexCount = indexCount; sIndexOffset = indexOffset; sCount = count;
+          // R610 / R618 (3): a banded weapon part drawn for an actor only while its band says so, at that actor's held matrix.
+          if (draw.weapon) { const hb = draw.heldBand; for (const actor of actors) { const helds = actor.held; if (helds) for (const held of helds) if (held.name === draw.weapon && (!hb || heldBandDrawnFrom(hb, held.matrix, camera.position, frame.magnification ?? 1))) submit(actor, held.matrix); } }
+          else if (draw.objectModel) { const objects = frame.objects; if (objects) for (const object of objects) if (object.model === draw.objectModel) submit(null, undefined, object.matrix); }
           else if (draw.actor) { for (const actor of actors) if (actor.modelIndex === draw.modelIndex && (!draw.fitting || gearVisible(draw.fitting.name, actor.gear))) submit(actor); }
           else submit(null);
         }
@@ -405,14 +431,18 @@ export async function rawPrototype(canvas: HTMLCanvasElement, map: LoadedMap, bo
         // The flashbang's glow over the world's frame, before the HUD (`../flash`'s reading of where it falls).
         if (frame.glow && frame.glow.passes > 0) { glowPass.draw(canvas.width, canvas.height, frame.glow.passes, frame.glow.fix); stats.glowPasses = glowPass.stats.passes; stats.drawCalls += glowPass.stats.passes; }
         else stats.glowPasses = 0;
+        const fence0 = performance.now();
         if (inFlight) gl.deleteSync(inFlight);
         inFlight = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
+        // The fence and the flush alone (inside cpuHudMs's span, as before): the frame's commands handed to the GPU process.
+        stats.cpuFenceMs += performance.now() - fence0;
         if (hud) {
           if (frame.reticle) drawnReticleSet = reticleDrawSet(frame.reticle.set, drawnReticleSet, hud.sizes());
           const sight = frame.reticle ? { ...frame.reticle, set: drawnReticleSet } : undefined;
           hud.render(canvas.width, canvas.height, frame.realDeltaSeconds ?? frame.deltaSeconds ?? 0,
             reticleQuads({ width: canvas.width, height: canvas.height }, sight, hud.sizes()));
         }
+        stats.hudDrawCalls += hud?.stats.drawCalls ?? 0;
         stats.drawCalls += hud?.stats.drawCalls ?? 0; stats.triangles += (hud?.stats.vertices ?? 0) / 3;
         stats.gpuPayloadBytes = budget.current;
         const t4 = performance.now(); stats.cpuHudMs += t4 - t3;

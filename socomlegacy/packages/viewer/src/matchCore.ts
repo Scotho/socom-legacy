@@ -1,5 +1,5 @@
 import type { Scene } from 'three';
-import { itemClass, spawnsFor, type Loadout, type Side, type SpawnSlot, type Spawns } from '@s2u/scene';
+import { itemClass, missionNameOf, spawnsFor, type Loadout, type Side, type SpawnSlot, type Spawns } from '@s2u/scene';
 import { applyFog, ELF_DEFAULT_FOGCOL, type FogSettings } from './fog';
 import type { Input } from './gamepad';
 import { brightenOf, type Lighting } from './lighting';
@@ -7,6 +7,7 @@ import type { LoadedMap } from './loadMap';
 import { BAKED_LOADOUT, kitRecords, slotModel, typeLoadout, wireKit } from './loadout';
 import type { Team } from './net/protocol';
 import type { HeldRef, RemotePlayers } from './remotePlayers';
+import { REGION_GATE_READING } from './regionCull';
 import { openingStand } from './stand';
 import { centre, type WorldView } from './world';
 
@@ -166,17 +167,308 @@ export function mapFog(fog: FogSettings, map: LoadedMap): boolean {
 }
 
 /**
- * The fog on the scene and behind it. The brighten pass multiplies the whole frame, the fog colour and the cleared
- * background with it, so both are lifted by the same factor; with the goggles on, the camera's colour is the lens's
- * times the fog's (`FUN_005c1800`, `cam+0xd0`): `lens`, null without them.
+ * LATER 1669 MP62-FOG-ZERO (atlas lead L96; research 456 s4; reading, pending review): r0004's twin of
+ * `zdb::CCamera::RestoreParams` (r0004 0x00292980; r0001 `FUN_002915f0`, which puts the saved colour +0x200..+0x20c back
+ * into the fog colour +0xd0..+0xdc unconditionally, D:L137535-137538) writes 0,0,0,0 there instead (D4:L145337-145359)
+ * when all four terms hold: the region gate -- `DAT_004093c8` (r0001 0x003de208, `zdb::CCamera::m_do_region_test`) clear,
+ * or mask 4 of the world camera's +0x2a0 (the shown body's floor region, `./regionCull` `RegionCull.floor`; the same test
+ * as `FUN_00291ec0(cam, 4)`, D4:L144889) -- the mission name (r4 0x00442f0c, non-null, D4:L145344) holding '6' and '2' at
+ * characters 2 and 3, the local body (r4 `FUN_002b4f90` = r0001 `ftsGetPlayer` `FUN_002b3580`) present, and its +0x24
+ * below 1535.0. Otherwise it restores the saved colour, as r0001 does.
  */
-export function liftFog(scene: Scene, fog: FogSettings, lighting: Lighting, lens: readonly number[] | null, setClearColor: ((rgb: [number, number, number]) => void) | null | undefined): void {
+export const MP62_FOG_ZERO_BELOW = 1535.0;
+/** The camera +0x2a0 mask the gate tests (mask 4, bit 2; D4:L145337, D4:L144889). */
+export const MP62_FOG_REGION_MASK = 4;
+
+/**
+ * MP62_FOG_AXIS_READING (research 456 s4): which of the port's feet components is the body's +0x24. The body's position
+ * is +0x1c, +0x20, +0x24 (`CZSealBody`; research 366's `pos.x/y/z`, `FUN_0054e8f0` D:L416877-416880 adding the root
+ * height to +0x20; `CZSealBody::InStateClimbLadder` `FUN_00584240` D:L443762 testing +0x20 as the height), and the port's
+ * `feet()` is that point (`./throwAim` `ThrowAimBody.feet`), so +0x24 is `feet[2]`, the position's third component --
+ * not its height, which the atlas rows call it. Settles it: a capture of r0004 on mp62 reading +0xd0 while walking across
+ * +0x24 = 1535.0.
+ */
+export const MP62_FOG_AXIS_READING = 2;
+
+// The per-frame gate is retired (MP62-LENS-FOG fold 3; research 456 s3): r0004's RestoreParams (0x00292980) has ONE caller,
+// the end of a camera script's 69 with flag bit 1 (D4:L145687-145689), so nothing in the original evaluates it each frame.
+
+/**
+ * Whether r0004's RestoreParams zeroes the fog colour (`MP62_FOG_ZERO_BELOW`'s four terms): `mission` the mission name
+ * (`@s2u/scene` `missionNameOf`, `MISSION_NAME_READING`; lower-cased here), `feet` the local body's position (null: no
+ * body), `region` the camera's +0x2a0, `regionTest` `m_do_region_test` (the port's `REGION_GATE_READING`), `hasCamera`
+ * whether the map has a camera key (`map.camera`): without one `mapFog` put no colour and no site acts (fable review N4;
+ * the pages pass `!!map.camera`, pinned by `test/mp62CallSites.test.ts`; true by default for the pure-gate tests).
+ */
+export function mp62FogZero(mission: string, feet: readonly number[] | null, region: number, regionTest: number = REGION_GATE_READING, hasCamera = true): boolean {
+  if (!hasCamera) return false;
+  if (regionTest !== 0 && ((region >>> 0) & MP62_FOG_REGION_MASK) === 0) return false;
+  const name = missionNameOf(mission);
+  if (name.charAt(2) !== '6' || name.charAt(3) !== '2') return false;
+  if (!feet) return false;
+  return feet[MP62_FOG_AXIS_READING]! < MP62_FOG_ZERO_BELOW;
+}
+
+/**
+ * MP62_LENS_BODY_READING (research 456 s4): whose +0x24 the lens site tests. r0004's `CZKit::Apply_LensEffects`
+ * (0x005c8660, D4:L518578-518585) reads the kit's body (kit +0x830, set by `CZKit::SetBody` r4 0x005c4bd0), where
+ * RestoreParams (D4:L145337-145347) reads `ftsGetPlayer`'s; the field is the same, +0x24 the position's third component
+ * (`MP62_FOG_AXIS_READING`; atlas-parity's v0.4.35 read of every site, reading, pending review). The port's goggles are
+ * the walk body's, so both sites take `walk.feet()`: the same body while the local player is alive and shown (inferred);
+ * spectating or dead may differ (unread). Settles it: a capture of r0004 on mp62 toggling night vision while spectating.
+ */
+export const MP62_LENS_BODY_READING = 'the walk body' as const;
+
+/**
+ * MP62_INDOORS_ELSE_COLOUR_READING (research 456 s3, s4; fable review N1, the Codex review's finding 1): which colour the
+ * port puts on for CAMERA_INDOORS's base-colour write. r0004's tick (0x00294b10, D4:L146402-146433, re-read 2026-11-29)
+ * writes, on mp62 only (the mission name test, D4:L146403-146404), from its FINAL indoors answer -- the camera's +0x2b8
+ * (D4:L146402), forced true under the four terms (D4:L146405-146414) -- the base colour r4 0x004b82f0 into +0xd0..+0xdc
+ * when that answer is false (D4:L146415-146423) and 0,0,0,0 when it is true (D4:L146425-146430); the branch is settled
+ * (`mp62IndoorsFog`). The base colour is the map's camera colour, by source: 0x4b82f0 is filled at the map's load from
+ * the camera block just read from the map's camera record (D4:L238271-238277), its only other writer an initialiser to
+ * 1.0 (D4:L364732-364735), and the lens site takes it as its base (D4:L518594-518597, D4:L518609-518614). The port writes
+ * the store's base (`CameraFog.base`: `mapFog`'s colour at the load, or a product adaptation's through `setBase`). Open:
+ * the 69 that mp62's script runs right after 66 in both branches writes +0xd0 from its fog-colour track when it has one
+ * (r4 0x00292d10, D4:L145540-145583), so the colour seen may be 69's (`MP62_PARAMS_TRACK_READING`). Settles it: that
+ * track read off the disc, and a capture of 0x4b82f0 and +0xd0 on mp62 outside the lab (for proven).
+ */
+export const MP62_INDOORS_ELSE_COLOUR_READING = 'the map colour, untinted' as const;
+
+/**
+ * MP62_SCRIPT_UNDER_LENS_READING (research 456 s3, s5; the design read's D3; re-levelled by MP62-LENS-FOG's carry,
+ * 2026-12-04: a reading, pending review): whether set 0's 66 still ticks while the goggles are on. It does not: the
+ * goggles' view state 3 starts `to_nvg_lens_fx` (r0004 D4:L57988-58010; r0001 D:L53022-53041), whose activation-1 `NA`
+ * sequence on mp62's `MZANIM.ZAR` stops `fog_color_indoors_mp62` (STOP_ANIMATION 46), as `to_thermal_lens_fx`'s does
+ * (research 202:439-440), and every other lens animation of the set calls it again (CALL_ANIMATION 45) -- read through the
+ * port's reader on both discs (`test/mp62FogScriptDisc.devdisc.test.ts`). The port runs those commands
+ * (`./effects` `Effects.lensAnimation` at a view-state change, `LENS_ANIM_COMMANDS_READING`): under the goggles no 66
+ * writes, the lens's tint stays outdoors, and the lab keeps the last write. Open: whether a 66 already waiting writes once
+ * more before the stop (`LENS_ANIM_COMMANDS_READING`). Settles it for proven: a capture outdoors on mp62 with the goggles on.
+ */
+export const MP62_SCRIPT_UNDER_LENS_READING = 'the lens animations stop and restart it' as const;
+
+/**
+ * LATER 1669's CAMERA_INDOORS colour (atlas lead L96; research 456 s4; reading, pending review): the write r0004's tick for
+ * set 0's 66 (0x00294b10) makes at each execution, from `indoors` its FINAL answer (`Effects.setCameraIndoors`' `write`).
+ * On mp62 only (the mission name's '6','2' at characters 2 and 3, D4:L146403-146404): indoors, 0,0,0 (`zero`,
+ * D4:L146425-146430); else the base colour (D4:L146415-146423; `MP62_INDOORS_ELSE_COLOUR_READING`). Off mp62, or a map with
+ * no camera key (fable review N4), null: no write. The page's store takes it (`CameraFog.indoors`).
+ */
+export function mp62IndoorsFog(mission: string, indoors: boolean, hasCamera = true): { zero: boolean } | null {
+  if (!hasCamera) return null;
+  const name = missionNameOf(mission);
+  if (name.charAt(2) !== '6' || name.charAt(3) !== '2') return null;
+  return { zero: indoors };
+}
+
+/**
+ * MP62_PARAMS_TRACK_READING (research 456 s3, the design read's D1): command 69 CAMERA_PARAMS's tick (r4 0x00292d10, r1
+ * `FUN_002918b0`; registered D4:L146512) writes +0xd0..+0xd8 from a fog-colour track when the command carries one (its
+ * offset +0x18, its count +0x1a; keys of time, r, g, b), the interpolated key (D4:L145570-145573) or the last
+ * (D4:L145577-145581), the fourth word 0, with no mp62 test; its end with flag bit 1 calls RestoreParams
+ * (D4:L145687-145689). mp62's `fog_color_indoors_mp62` runs a 69 right after 66 in both branches. The port runs no 69: the
+ * track write is not built, and `CameraFog.restoreParams` is called from no site. Settles it: mp62's two 69s (flag +4,
+ * duration +8, the track +0x18 / +0x1a in `RUN\MP\MP62\MZANIM.ZAR` through the zanim reader), then a capture of +0xd0 on
+ * mp62 outside the lab.
+ */
+export const MP62_PARAMS_TRACK_READING = 'not built' as const;
+
+/**
+ * CAMERA_PARAMS_SAVE_READING (research 456 s3, the design read's D2): what the saved colour +0x200..+0x20c is. It is filled
+ * only by CmdBeginParams (r4 0x00293700, r1 0x002922a0; no body in either export, the atlas's label from the matched
+ * source) with flag bit 0; neither the load nor the constructor fills it. `CameraFog.saveParams` copies the store there,
+ * as that label reads, and is called from no site (the port runs no 69); before any save the port's saved colour is the
+ * page's starting colour (unread in the original). Settles it: a disassembly of 0x00293700..0x00293870 and a +0x200 trace
+ * across a goggles toggle (research 202's init_lens_fx flag-1 save, restore_lensfx flag-2).
+ */
+export const CAMERA_PARAMS_SAVE_READING = 'called from no site' as const;
+
+/**
+ * NO_CAMERA_KEY_READING (research 456 s3, the design read's D8): a map with no camera section. The load writes +0xc0..
+ * +0x14f and the base only inside its "cameras section found" branch (D4:L238263-238278), so the store and the base keep
+ * what they held (`CameraFog.load` answers false and writes nothing). What the camera holds on a first load with none
+ * (its constructor's 0.4, 0, 0, 1.0, D4:L146580-146583; the base's initialiser 1.0, D4:L364732-364735) is not modelled:
+ * the port's store starts at the page's own starting colour. Settles it: a map with no camera key loaded on the
+ * original, +0xd0 and 0x4b82f0 read (no shipped MP map lacks one: the port's camera reader).
+ */
+export const NO_CAMERA_KEY_READING = 'the store and the base unchanged' as const;
+
+/**
+ * The camera's fog colour, +0xd0..+0xd8 of the world camera `*(DAT_0045f750 + 0x128)` (MP62-LENS-FOG fold 3, the design
+ * read's (B); research 456 s4; reading, pending review): ONE stored colour that each writer overwrites or leaves, read
+ * by the renderer (`CPipe::RenderWorld` r4 `FUN_00357370`, D4:L257935-257944: the colour x 255 to the GS fog colour, and
+ * the same words to the frame's clear colour, D4:L257945 -> `FUN_003d28b0` D4:L330567-330572, no fog-enable test),
+ * beside the base r4 0x004b82f0 (written only by the load) and the saved colour +0x200 (written only by a 69 begin with
+ * the save flag). No slot, no composition: a tint is multiplied into the store when it is written. The fourth word
+ * (+0xdc) is dropped (research 456 s4 M8; RenderWorld sends the first three words only, D4:L257936-257945). The writers:
+ * - `load` W2, the load (`zdb::CSaveLoad::Load` r4 `FUN_00336340`, D4:L238271-238277): store = base = the map's colour.
+ * - `lens` W3 / W4 / W5, the lens site (`CZKit::Apply_LensEffects` r4 `FUN_005c8660`) off (D4:L518593-518601) or on with a
+ *   tint (D4:L518606-518617, tint x base), and SeeFarther off (r4 `FUN_002d2060`, D4:L181901-181909, base): each skipped
+ *   under the four terms (`mp62LensFog` answers null: no write).
+ * - `indoors` W6, command 66 (r4 `FUN_00294b10`): on mp62 0,0,0 or the base (`mp62IndoorsFog`); off mp62 no write.
+ * - `restoreParams` W7 (r4 `FUN_00292980`, D4:L145337-145359): 0,0,0 under the four terms, else the saved colour; and
+ *   `saveParams` (CmdBeginParams, `CAMERA_PARAMS_SAVE_READING`): built, called from no site (`MP62_PARAMS_TRACK_READING`).
+ * - `roundEnd` W9 (`_OnMissionComplete` r4 `FUN_002ac270`, D4:L159790-159797): store = base, ungated.
+ * - `setBase`: a PRODUCT-TRACK ADAPTATION (labelled; no game value): the test room's fog colour slider and the forge's
+ *   time of day put their colour in the page's fog, the base and the store at once -- re-applying the goggles' tint
+ *   when the store holds one (fold 3b, X2: the fog keeps its tint across a slider move, as the lit colours do).
+ * Each writer answers whether the store's colour changed (a refresh owed); `load` answers whether the map had a camera key.
+ */
+export class CameraFog {
+  private store: [number, number, number];
+  private baseColour: [number, number, number];
+  private savedColour: [number, number, number];
+  /** The tint of the lens write the store holds, null when another writer replaced it (`setBase`'s adaptation only). */
+  private tint: readonly number[] | null = null;
+  /** The store's last writer was 66's 0,0,0 (W6; `setBase`'s adaptation only: a slider move keeps it black; fold 3b, Y2). */
+  private zeroBy66 = false;
+
+  /** `start`: the page's starting fog colour, before any load (`NO_CAMERA_KEY_READING`; `CAMERA_PARAMS_SAVE_READING`). */
+  constructor(start: readonly number[]) {
+    this.store = rgb(start);
+    this.baseColour = rgb(start);
+    this.savedColour = rgb(start);
+  }
+
+  /** The stored colour, +0xd0..+0xd8. */
+  colour(): readonly [number, number, number] { return this.store; }
+  /** The base, r4 0x004b82f0. */
+  base(): readonly [number, number, number] { return this.baseColour; }
+  /** The saved colour, +0x200..+0x208. */
+  saved(): readonly [number, number, number] { return this.savedColour; }
+
+  /**
+   * `fog` with the stored colour, for `liftFog`; the page's own settings untouched. `tint`: the lens write's tint the store
+   * holds, for the rooms' fog-off grey only (`liftFog`, not following; a product adaptation, as landed at 6c830ba6b0).
+   */
+  on(fog: FogSettings): LensFog {
+    const { tint: _drop, ...own } = fog as LensFog;
+    return this.tint ? { ...own, color: [...this.store], tint: [...this.tint] } : { ...own, color: [...this.store] };
+  }
+
+  /**
+   * W2, the load (D4:L238262-238281): the map's fog onto `fog` (`mapFog`), then store = base = its colour, whatever the
+   * record's enable bit (the whole camera block is copied, D4:L238271). Answers whether the map had a camera key (the
+   * page resets its fog panel on true; fold 3b, X1), not whether the colour changed. A map with no camera key writes
+   * nothing and answers false (`NO_CAMERA_KEY_READING`).
+   */
+  load(fog: FogSettings, map: LoadedMap): boolean {
+    if (!mapFog(fog, map)) return false;
+    this.baseColour = rgb(fog.color);
+    this.put(this.baseColour);
+    return true;
+  }
+
+  /**
+   * PRODUCT-TRACK ADAPTATION (the slider, the forge's time of day): `colour` into the page's fog, the base and the store;
+   * when the store holds a lens write's tint, the tint times the new base (fold 3b, X2; no game value). When the store's
+   * last writer was 66's 0,0,0 (W6) only the base moves and the store stays black until a writer replaces it (fold 3b, Y2:
+   * the lab on mp62 stays as 66 left it across a slider move; also an adaptation, no game value).
+   */
+  setBase(fog: FogSettings, colour: readonly number[]): boolean {
+    fog.color = rgb(colour);
+    this.baseColour = rgb(colour);
+    if (this.zeroBy66) return false;
+    return this.put(this.tinted(this.tint), this.tint);
+  }
+
+  /** W3 / W4 / W5 (`mp62LensFog`'s answer): null no write; `lens` null the base; else the tint times the base, at the write. */
+  lens(write: { lens: readonly number[] | null } | null): boolean {
+    if (!write) return false;
+    return this.put(this.tinted(write.lens), write.lens);
+  }
+
+  private tinted(t: readonly number[] | null): readonly number[] {
+    const b = this.baseColour;
+    return t ? [t[0]! * b[0], t[1]! * b[1], t[2]! * b[2]] : b;
+  }
+
+  /** W6, command 66 (`mp62IndoorsFog`'s answer): null no write; 0,0,0 or the base. */
+  indoors(write: { zero: boolean } | null): boolean {
+    if (!write) return false;
+    const changed = this.put(write.zero ? [0, 0, 0] : this.baseColour);
+    this.zeroBy66 = write.zero;
+    return changed;
+  }
+
+  /** W7, RestoreParams (D4:L145337-145359): 0,0,0 under the four terms (`zero`, `mp62FogZero`), else the saved colour. */
+  restoreParams(zero: boolean): boolean {
+    return this.put(zero ? [0, 0, 0] : this.savedColour);
+  }
+
+  /** CmdBeginParams with the save flag (`CAMERA_PARAMS_SAVE_READING`): saved = store. */
+  saveParams(): void { this.savedColour = rgb(this.store); }
+
+  /** W9, the round end (D4:L159790-159797): store = base, ungated. */
+  roundEnd(): boolean { return this.put(this.baseColour); }
+
+  private put(c: readonly number[], tint: readonly number[] | null = null): boolean {
+    const was = this.store, wasTint = this.tint;
+    this.store = rgb(c);
+    this.tint = tint ? [...tint] : null;   // a copy: the caller's array is not kept (fold 3b, Y3)
+    this.zeroBy66 = false;
+    // A tint change alone owes a refresh too: the rooms' fog-off grey shows it (`liftFog`), as next re-ran it at each step.
+    const tintMoved = [0, 1, 2].some((i) => wasTint?.[i] !== this.tint?.[i]);
+    return tintMoved || was[0] !== this.store[0] || was[1] !== this.store[1] || was[2] !== this.store[2];
+  }
+}
+
+/** `CameraFog.on`'s fog: `tint` the store's lens tint, when it holds one (the rooms' fog-off grey; `liftFog`). */
+export type LensFog = FogSettings & { tint?: readonly number[] };
+
+/** The first three words of a colour (the fourth, +0xdc, dropped: research 456 s4 M8). */
+function rgb(c: readonly number[]): [number, number, number] { return [c[0]!, c[1]!, c[2]!]; }
+
+/**
+ * MP62_LENS_TRIGGER_READING (research 456 s4; fable review N2): when the lens write runs. r0001's zoom tick (`FUN_001f0750`,
+ * from `FUN_001f0490` D:L52768) runs its lens block on a view-state change, `DAT_003dc358 == 0`, or `DAT_00408cd0 == 0 &&
+ * DAT_00408cf0 == 0` (D:L52911-52912): lens off at D:L52997 / D:L53163, on at D:L53024 / D:L53089 (whether case 3 writes
+ * at all is unresolved: `FUN_005c1800(iVar10, 1)`'s third argument is dropped). The port writes only at the goggles step
+ * (`matchFirearm.ts` ~:1382); the round end is its own writer (W9, `CameraFog.roundEnd`), so the store holds the last
+ * write until the lens write next runs, where r0001 re-runs it at every view-state change. Settles it: the zoom tick's
+ * callers and a capture of +0xd0 across a view-state change on mp62.
+ */
+export const MP62_LENS_TRIGGER_READING = 'at the goggles step' as const;
+
+/**
+ * LATER 1669's night-vision part (atlas lead L96; research 456 s4; reading, pending review): the write the goggles' lens
+ * makes to the page's store (`CameraFog.lens`). r0001's `CZKit::Apply_LensEffects` `FUN_005c1800` always writes the
+ * camera's fog colour +0xd0..+0xdc: the plain fog colour with the lens off (D:L476781-476787), the lens times it with
+ * the lens on (D:L476794-476802). r0004's twin (0x005c8660) skips both writes (D4:L518578-518585, :518593, :518606) under
+ * RestoreParams' terms -- the one shared predicate `mp62FogZero`, its body `MP62_LENS_BODY_READING` -- answered here as
+ * null: NO write, the store left as it is. Otherwise `{ lens }`: null the lens off (the base), else the tint.
+ */
+export function mp62LensFog(lens: readonly number[] | null, mission: string, feet: readonly number[] | null, region: number, regionTest: number = REGION_GATE_READING, hasCamera = true): { lens: readonly number[] | null } | null {
+  return mp62FogZero(mission, feet, region, regionTest, hasCamera) ? null : { lens };
+}
+
+/**
+ * The fog on the scene and behind it. The brighten pass multiplies the whole frame, the fog colour and the cleared
+ * background with it, so both are lifted by the same factor. `fog.color` is the camera's stored colour (the page's
+ * `CameraFog.on(fog)`), any tint already in it: no lens here (MP62-LENS-FOG fold 3).
+ *
+ * `followsFog` (the match page; research 456 s6; reading, pending review): the clear colour is that stored colour
+ * whatever `fog.enabled`, as the original's (fold 3b, X-D9). `CPipe::RenderWorld` (r4 `FUN_00357370`) sends the store's
+ * +0xd0..+0xd8 x 255 to FOGCOL and to `FUN_003d28b0` (D4:L257936-257945), which packs them into the clear packet's RGBAQ
+ * word through `zvid_clearColor` 0x004a7c04 (D4:L330567-330572; set to 0x0040bc70 in the clear packet, D4:L330883;
+ * kicked each tick, D4:L330866-330873 from D4:L55625), with no fog-enable test, and the load writes the store from the
+ * record whatever its enable bit (D4:L238264-238278): on a fog-disabled record (MP51, MP81: `@s2u/scene`
+ * `parseCameraParams`) the background is the record's colour. Left false (the test room, whose fog toggle is an
+ * adaptation; the Forge's editor and Play through `liftForgeFog` except where its time of day replaced the colour, and
+ * its Play with lighting "Original" by the mount's `forgeMount`): fog off clears to the ELF default,
+ * `ELF_DEFAULT_FOGCOL`, lifted (the landed ruling, R542 (1); LATER 2053), times the store's lens tint (`fog.tint`,
+ * `CameraFog.on`) under the goggles, as landed at 6c830ba6b0 (a product adaptation's grey; the controller's ruling on the
+ * MP62 merge, 2026-12-04). Only there: the store's colour is already lens x base, never tinted twice.
+ */
+export function liftFog(scene: Scene, fog: LensFog, lighting: Lighting, setClearColor: ((rgb: [number, number, number]) => void) | null | undefined, followsFog = false): void {
   const gain = brightenOf(lighting);
-  const l = lens ?? [1, 1, 1];
-  const lift = (rgb: [number, number, number]): [number, number, number] =>
-    [Math.min(255, rgb[0] * l[0]! * gain), Math.min(255, rgb[1] * l[1]! * gain), Math.min(255, rgb[2] * l[2]! * gain)];
-  applyFog(scene, { ...fog, color: lift(fog.color) });
-  setClearColor?.(lift(fog.enabled ? fog.color : ELF_DEFAULT_FOGCOL));
+  const lift = (c: readonly number[]): [number, number, number] =>
+    [Math.min(255, c[0]! * gain), Math.min(255, c[1]! * gain), Math.min(255, c[2]! * gain)];
+  const { tint, ...own } = fog;
+  applyFog(scene, { ...own, color: lift(fog.color) });
+  const t = tint ?? [1, 1, 1];
+  setClearColor?.(lift(fog.enabled || followsFog ? fog.color : ELF_DEFAULT_FOGCOL.map((v, i) => v * t[i]!)));
 }
 
 /** Where the camera opens on a map (`from`, looking at `to`) and the feet the walk stands on there (null: under the camera). */
@@ -219,15 +511,17 @@ export function standOf(map: LoadedMap, view: Pick<WorldView, 'box'>, side: Side
 /**
  * The free walk's spawn (`WalkMode.setGround`'s second argument). A BROWSER ADAPTATION (FP.R13 item 5: the test room
  * walks an authored map; product track, no original): where `standOf` found no measured stand (`feet` null) on an
- * authored content map, the map's first side-0 (team A) slot standing on its floor, else the first slot of any side on
- * its floor, else null. A disc map, or any map with a measured stand, gets `feet` itself, untouched -- the slots are
+ * authored content map, the map's first slot of the walk's side (side 0, team A, for a SEAL; side 1 for the test room's
+ * `?side=terrorist`, TESTROOM-SIDE, an adaptation) standing on its floor, else the first slot of any side on its floor,
+ * else null. A disc map, or any map with a measured stand, gets `feet` itself, untouched -- the slots are
  * not read (W1.R9: which slot a player gets is game logic; the offline room's own spawn selection is not this).
  */
 export function freeWalkSpawn(
-  feet: MapStand['feet'], slots: readonly SpawnSlot[] | undefined, authored: boolean,
+  feet: MapStand['feet'], slots: readonly SpawnSlot[] | undefined, authored: boolean, side: Side = 'seal',
 ): [number, number, number] | null {
   if (feet !== null || !authored || !slots) return feet;
-  const slot = slots.find((s) => s.side === 0 && s.onFloor) ?? slots.find((s) => s.onFloor);
+  const want = side === 'terrorist' ? 1 : 0;
+  const slot = slots.find((s) => s.side === want && s.onFloor) ?? slots.find((s) => s.onFloor);
   return slot ? [slot.position[0], slot.position[1], slot.position[2]] : null;
 }
 

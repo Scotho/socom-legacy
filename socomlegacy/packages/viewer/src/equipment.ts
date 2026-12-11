@@ -3,7 +3,8 @@ import {
   aimPickBlocks, backblastLaunch, inCone, itemClass, probeWater, segmentHits, surfaceMaterial, surfaceWord, type Grid, type KitTable, type Loadout,
   type MotionClip, type SurfaceMaterial, type ThrowableRecord, type V3, type WorldPoly,
 } from '@s2u/scene';
-import { aimHitKept, aimQueryAdmits } from './net/aimQuery';
+import { aimHitKept } from './net/aimQuery';
+import { isCameraClassSurface } from './mover';
 import { ACTION_RANGE_DEFAULT, actionForNode, type MapAction } from './mapActions';
 import type { MotionTable } from './motionTable';
 import { oneShotSeconds } from './locomotion';
@@ -292,9 +293,31 @@ export interface ActionRayDetail {
 }
 
 /**
- * `actionRayPick` with the reason. `action` — the use volume is strictly nearer than the opaque hit. `tied` — the
- * same distance, and a strict `<` keeps the earlier opaque hit (research 179: no tolerance). `behind` — an action
- * hit exists and is farther. `opaque` — no action hit. `no-hit` — the ray met nothing the eye query admits.
+ * LATER 2002 (reading, pending review; research 92 s4 (a), s7): the order in which `actionRayDetail` walks the eye
+ * query's list. The original walks `FUN_002d2890`'s list in the order `FUN_002d4780`'s node walk meets the models
+ * (`FUN_005aa6e0` D:L464129-464199), unread; the order decides only an exact tie between an action hit and a kept hit
+ * (or two kept hits). The port's stand-in is `segmentHits`' order: owners ranked by their nearest admitted front face (an
+ * exact tie in the grid's cell and atom visit order), each carrying its surface-order-first front face -- so the face
+ * compared may lie farther than the face that placed its owner. Settled by reading `FUN_002d4780`'s
+ * walk, or by the capture research 92 s4 (a) names (Frostfire's `wdoor_2` edge).
+ */
+export const ACTION_RAY_LIST_ORDER_READING = 'segmentHits';
+
+/**
+ * `actionRayPick` with the reason. `action` — the action record survived the walk (below): the use volume is strictly
+ * nearer than every kept hit, or at the same distance as a kept hit met after it. `tied` — the nearest action hit is
+ * at the opaque record's distance and was met after a kept hit at that distance, so the strict `<` refused it (research
+ * 179: no tolerance). `behind` — an action hit exists and is farther. `opaque` — no action hit. `no-hit` — the ray met
+ * nothing the eye query admits.
+ *
+ * LATER 2002 (reading, pending review): the original's ordered record walk. `FUN_005aa6e0` walks the list once, in its
+ * order, with an ordinary record and an action record. A kept hit replaces the ordinary record when it is the first or
+ * strictly nearer, and then clears the action record only when strictly nearer than the nearest record so far
+ * (D:L464165-464169; r0004 `FUN_005b0370` D4:L505228-505232); a looked-through hit on an action node becomes the action
+ * record only when strictly nearer than that (D:L464186-464193; D4:L505250-505257). So at one distance the order
+ * decides: an action met first survives an equal kept hit met after it, and one met after an equal kept hit is refused.
+ * The list's own order (`FUN_002d4780`'s node walk) is unread: the port walks `ACTION_RAY_LIST_ORDER_READING`'s
+ * stand-in, `segmentHits`' order (research 92 s4 (a), s7).
  *
  * The list is the hull collider's, not every crossing. `FUN_00316e30`, the node constructor, sets `+0x80` bit 0 and
  * clears bit 1 by default (D:L215827-215828; research 230 §3.4, reading pending review: whether the model loader
@@ -303,9 +326,20 @@ export interface ActionRayDetail {
  * D:L174890; research 230 §3.4). A nearer face later in the same model, and a face met from behind, are not in the
  * list `FUN_005aa6e0` walks. `segmentHits` still returns every crossing: shots stay on `aimPick`; C4 takes the
  * opaque hit (`c4AimPick`).
+ *
+ * LATER 2002 (reading, pending review): the eye query's admission is `FUN_002d2890`'s with `DAT_0044d758` 1 (set around
+ * `FUN_005aa6e0`'s call, D:L464117, D:L464125) -- the side bit, bit 19 clear, and the material's VOLUMETRIC bit (`+0x3c`
+ * bit 0) clear, the polygon's byte taken straight into the engine's table (D:L174845-174862; r0004 `FUN_002ef7a0`
+ * D4:L195336-195353): `./mover` `isCameraClassSurface`, the reader the camera's casts use. A VOLUMETRIC surface is dropped
+ * there, before the front-face test and the model's first-face stop, so it is never a record and never hides a later
+ * face of its model. `aimHitKept`'s own VOLUMETRIC term can still meet one: the keep test takes the material through
+ * `FUN_002dc1d0`, which looks byte 0 up as the map's `DefaultMaterial` (D:L464139), while the admission reads entry 0
+ * itself, so a byte-0 polygon on a map whose default soil is VOLUMETRIC is admitted and then not kept (`materialOf` as
+ * `./doors` passes it). The door pick (`./doors` `pickDoor`) is this function's record, the doors counted among the
+ * actions.
  */
 export function actionRayDetail(
-  grid: Grid, eye: readonly number[], far: readonly number[], actions: readonly MapAction[],
+  grid: Grid, eye: readonly number[], far: readonly number[], actions: readonly Pick<MapAction, 'path'>[],
   materialOf: ((material: number) => SurfaceMaterial | null | undefined) | null = null,
 ): ActionRayDetail {
   const from: [number, number, number] = [eye[0]!, eye[1]!, eye[2]!];
@@ -314,7 +348,7 @@ export function actionRayDetail(
   // `accept` runs in each owner's surface order, misses included. The index is that order.
   const order = new Map<WorldPoly, number>();
   const hits = segmentHits(grid, from, to, (p) => {
-    if (!aimQueryAdmits(p, 'eye')) return false;
+    if (!isCameraClassSurface(p)) return false;
     order.set(p, order.size);
     return true;
   });
@@ -337,19 +371,34 @@ export function actionRayDetail(
       material: named ?? surfaceMaterial(hit.poly.material, '').name, poly: hit.poly,
     };
   };
+  // The original's ordered record walk (D:L464165-464169, D:L464186-464193; D4:L505228-505232, D4:L505250-505257), in
+  // `ACTION_RAY_LIST_ORDER_READING`'s order: `first` holds each owner at the place of its nearest admitted front face
+  // in `segmentHits`' list (nearest first; an exact tie in the grid's cell and atom visit order). `nearestD` is the
+  // walk's shared bound (`fVar20`): the nearest record so far, kept or action.
   let opaque: (typeof hits)[number] | null = null, opaqueD = Infinity;
-  let action: (typeof hits)[number] | null = null, actionD = Infinity;
+  let action: (typeof hits)[number] | null = null, nearestD = Infinity;
+  // The dev log's only: the nearest action hit met, whether or not it stayed the record.
+  let seen: (typeof hits)[number] | null = null, seenD = Infinity;
   for (const h of first.values()) {
     const dist = d2(h.point);
-    if (aimHitKept(h.poly, materialOf)) { if (dist < opaqueD) { opaque = h; opaqueD = dist; } }
-    else if (dist < actionD && actionForNode(actions, h.owner.path)) { action = h; actionD = dist; }
+    if (aimHitKept(h.poly, materialOf)) {
+      if (!opaque || dist < opaqueD) {
+        opaque = h; opaqueD = dist;
+        if (dist < nearestD) { nearestD = dist; action = null; }
+      }
+    // `actionForNode` reads only the path (`FUN_005aa470`'s parent walk); a door's spec stands in as one (`pickDoor`).
+    } else if (actionForNode(actions as readonly MapAction[], h.owner.path)) {
+      if (dist < seenD) { seen = h; seenD = dist; }
+      if (dist < nearestD) { action = h; nearestD = dist; }
+    }
   }
-  const actionPath = action?.owner.path ?? null;
+  const actionPath = (action ?? seen)?.owner.path ?? null;
   const opaquePath = opaque?.owner.path ?? null;
   const opaquePick = opaque ? asPick(opaque) : null;
-  if (action && actionD < opaqueD) return { pick: asPick(action), why: 'action', actionPath, opaquePath, opaque: opaquePick };
+  // `FUN_005aa240`: the action record is taken first, never a fallback.
+  if (action) return { pick: asPick(action), why: 'action', actionPath, opaquePath, opaque: opaquePick };
   if (!opaquePick) return { pick: null, why: 'no-hit', actionPath, opaquePath, opaque: null };
-  const why: ActionRayWhy = action ? (actionD === opaqueD ? 'tied' : 'behind') : 'opaque';
+  const why: ActionRayWhy = seen ? (seenD === opaqueD ? 'tied' : 'behind') : 'opaque';
   return { pick: opaquePick, why, actionPath, opaquePath, opaque: opaquePick };
 }
 
@@ -381,10 +430,12 @@ export function c4AimPick(
 /**
  * The action button's ray (`FUN_005aa6e0` then `FUN_005aa240`; research 179 §11.18, 84 §19, 92 §1, 209 §3). Each
  * owner contributes its first face the eye query admits and the ray meets from the front, in that owner's surface
- * order (`actionRayDetail`). The nearest of those kept hits — not `m_cameratype` 1, and not a material the aim looks
- * through — by squared distance, a strict `<`, so an exact tie keeps the earlier hit. A hit that is not kept, whose
- * node is an action or under one, and which is strictly nearer than that opaque hit, is the action record (`+0x3e0`).
- * This returns that hit when it wins, otherwise the opaque hit, and never falls back: the action record is taken first.
+ * order (`actionRayDetail`), walked once in one list order (`ACTION_RAY_LIST_ORDER_READING`, the original's order
+ * unread). A kept hit — not `m_cameratype` 1, and not a material the aim looks through — replaces the opaque record when
+ * it is the first or strictly nearer (squared distance, a strict `<`), and clears the action record only when strictly
+ * nearer than it. A hit that is not kept, whose node is an action or under one, becomes the action record (`+0x3e0`)
+ * only when strictly nearer than the opaque record so far: so at an exact tie the hit met first in the list stands.
+ * This returns the action record when it survives, otherwise the opaque hit, and never falls back.
  * Reach is the record's ground-plane range at the hit (`actionAtPick`). There is no aim cone.
  * `materialOf` null keeps every material (a page with no table); a cameratype-1 surface is still not an opaque hit.
  */
@@ -481,11 +532,20 @@ export class C4Settle {
 }
 
 /**
- * The room's check of the page's struck point (PF.R18; as `startRefused` keeps a round's start on the head's side): the
- * line from the head to `surface.point`, run `C4_SURFACE_SLACK_PLACEHOLDER` past it, meets nothing before the named
- * node, and meets that node within the slack of the point -- its material the polygon's there (`surfaceMaterial`). The
- * movement's skip surfaces (bit 18) are passed over. `walled`: something else first; `missed`: the node is not at the
- * point.
+ * The room's check of the page's struck point: the line from the head to `surface.point`, run
+ * `C4_SURFACE_SLACK_PLACEHOLDER` past it, meets the named node within the slack of the point -- its material the
+ * polygon's there (`surfaceMaterial`). The movement's skip surfaces (bit 18) are passed over. `missed`: the node is not
+ * at the point.
+ *
+ * LATER 2063 (R611; research 440): NO WALL REFUSAL. Two captures of the original (r0004, MP6; IQ-261 through the
+ * target's own wall, crate05, and C4-THROUGH-WALL-OTHER through a different object's wall, crate07's west wall to
+ * crate_small) plant in every run with the head's line blocked. In the room a plant is bounded by the target
+ * (`c4TargetAt`), the hip gate (`c4InReach`) and `missed` below, not by a line of sight from the head (`plantPickFrom` is the
+ * bomb's, not C4's). So a face of another node before the point is passed
+ * over (never `walled`), and the named face's material is read from the named face itself. Was: PF.R18's `walled` (as
+ * `startRefused` keeps a round's start on the head's side), an invented rule. `actionLine` (the SWITCH press) keeps its
+ * walls. Limits (the note): the head height from geometry, not a read bone; whether r0004's own test counts
+ * `INVISIBLE_DI` untested.
  *
  * C4-GLASS (research 440 section 5): a face the aim's material rule looks through (`materialThrough`) is neither a wall
  * nor the aimed face; every other face is judged as before (LATER 1139: the reach is the hip gate's, `c4InReach`, whatever
@@ -510,7 +570,7 @@ export function c4Line(
   eyes: readonly (readonly number[])[] = [],
   slack = C4_SURFACE_SLACK_PLACEHOLDER,
 ): SurfaceLine {
-  return surfaceLine(grid, head, surface, defaultMaterial, eyes, slack, true);
+  return surfaceLine(grid, head, surface, defaultMaterial, eyes, slack, true, false);   // LATER 2063: walls passed
 }
 
 /**
@@ -524,10 +584,10 @@ export function actionLine(
   eyes: readonly (readonly number[])[] = [],
   slack = C4_SURFACE_SLACK_PLACEHOLDER,
 ): SurfaceLine {
-  return surfaceLine(grid, head, surface, defaultMaterial, eyes, slack, false);
+  return surfaceLine(grid, head, surface, defaultMaterial, eyes, slack, false, true);
 }
 
-/** `c4Line`'s and `actionLine`'s answer: clear with the named face's material, or why not. */
+/** `c4Line`'s and `actionLine`'s answer: clear with the named face's material, or why not (`walled`: `actionLine` only, LATER 2063). */
 export type SurfaceLine = { clear: true; material: string } | { clear: false; why: 'walled' | 'missed' };
 
 /**
@@ -549,7 +609,7 @@ function refusedByName(q: WorldPoly, defaultMaterial: string): boolean {
 
 function surfaceLine(
   grid: Grid, head: readonly number[], surface: { path: string; point: readonly number[] }, defaultMaterial: string,
-  eyes: readonly (readonly number[])[], slack: number, opaque: boolean,
+  eyes: readonly (readonly number[])[], slack: number, opaque: boolean, walls: boolean,
 ): SurfaceLine {
   const a: V3 = [head[0]!, head[1]!, head[2]!], p = surface.point;
   const d = [p[0]! - a[0], p[1]! - a[1], p[2]! - a[2]];
@@ -575,7 +635,7 @@ function surfaceLine(
       }
       continue;                                                     // the node's own other face: no wall
     }
-    if (at < len - slack) return { clear: false, why: 'walled' };
+    if (walls && at < len - slack) return { clear: false, why: 'walled' };   // LATER 2063: never for C4 (`c4Line`)
   }
   if (!found) found = byName;
   if (!found) return { clear: false, why: 'missed' };

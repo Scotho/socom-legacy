@@ -58,9 +58,16 @@ export const OBJECTIVE_POINTS = {
   rescue: 3,
 } as const;
 
-/** `FUN_00545530`: an action's points are its record's (`points`, 0 when the record gives none). */
+/**
+ * `FUN_00545530`: an action's points are its record's (`points`, 0 when the record gives none) -- r0001's, passed raw
+ * (D:L160645). LATER 1038 (r0004; reading, pending review; atlas-parity's W14 batch 2 rank 45, LEADS L88): before the
+ * score call r0004 turns an award of EXACTLY 2 into 1, any other value as is, at the host's two callers and the receive
+ * path (`FUN_002bd230` NetSendActionMessage D4:L169427-169431; D4:L169343-169347; D4:L169455-169459). Every multiplayer
+ * action record that carries points carries 2 (`actionPointsDisc.devdisc.test.ts`), so every action objective scores 1.
+ * LATER 1038's captures (Q18 (a) / (b) / (b2): every case one point under the port's 2) bear it out.
+ */
 export function actionPoints(record: Pick<MapAction, 'points'>): number {
-  return record.points;
+  return record.points === 2 ? 1 : record.points;
 }
 
 /** The points an objective event scores its actor, by the game's type (`OBJECTIVE_POINTS`, `actionPoints`). */
@@ -86,11 +93,15 @@ export function teamCarry<T>(scorerTeam: T, players: Iterable<{ team: T; alive: 
 }
 
 /**
- * OBJECTIVE_STAT_KIND_READING (PF.R34; research 214 s5, 192 s3.6): which YOUR STATS line an event feeds. The detonation
- * writes +0x1a and +0x32 and BREACH's defuse +0x32 (read as the primary objective, +0x576 on the screen); the plant
- * (+0x38), DEMOLITION's defuse (+0x36) and an action's points (no stat traced in `FUN_00545530`) are read as bonus
- * objectives (+0x578). Which round-block offsets the screen's +0x576 / +0x578 total is not traced; owed a GAME COMPLETE
- * frame after a Crossroads match (capture B item 9).
+ * OBJECTIVE_STAT_KIND_READING (PF.R34; research 214 s5, 192 s3.6; LATER 2082): which YOUR STATS line an event feeds.
+ * The detonation writes +0x1a and +0x32 and BREACH's defuse +0x32 (the primary objective, +0x576 on the screen); an
+ * action's points round +0x3a, which GetRoundResult folds into the bonus objectives (`FUN_00224d10` D:L76575, +0x578).
+ * LATER 2082 (reading, pending review): the plant writes only +0x38 (`FUN_005455d0` D:L411612) and a defuse off BREACH
+ * only +0x36 (`FUN_00545650` D:L411642); the round's end folds them into +0x57c / +0x57a (`FUN_00223970`
+ * D:L76057-76058, the career's bombs planted / defused D:L76617-76618), and YOUR STATS prints +0x576 and +0x578 only
+ * (`FUN_00225a00` D:L76917, D:L76919): neither line ('none'). r0004 the same (`FUN_00549ff0` D4:L451775, `FUN_0054a070`
+ * D4:L451805-451807, `FUN_00223970` D4:L82177-82180, `FUN_00225a00` D4:L83062-83080). Was: both read as bonus. Owed
+ * as proof: a GAME COMPLETE frame after a Crossroads match with a plant and a switch (capture B item 9).
  */
 export const OBJECTIVE_STAT_KIND_READING = 'detonate-and-breach-defuse-primary' as const;
 
@@ -202,12 +213,13 @@ export const TEAM_SCORE_READING = 'per-round' as const;
 /**
  * The YOUR STATS kind of an event (`OBJECTIVE_STAT_KIND_READING`): primary or bonus; HX-5's rescue and hostage kill are
  * neither (`'none'`) -- they write the round block's +0x1c (brought out) and +0x18 (escortees killed), which the room
- * counts apart (`hostagesRescued`, `escorteesKilled`), not +0x576 / +0x578.
+ * counts apart (`hostagesRescued`, `escorteesKilled`), not +0x576 / +0x578 -- nor, LATER 2082, are the plant and a
+ * defuse off BREACH (+0x38 / +0x36, the room's `bombsPlanted` / `bombsDefused`).
  */
 export function statKind(event: ObjectiveEvent, gameType: number): 'primary' | 'bonus' | 'none' {
-  if (event.kind === 'rescue' || event.kind === 'hostageKill') return 'none';
+  if (event.kind === 'rescue' || event.kind === 'hostageKill' || event.kind === 'plant') return 'none';
   if (event.kind === 'detonate') return 'primary';
-  if (event.kind === 'defuse' && gameType === BREACH) return 'primary';
+  if (event.kind === 'defuse') return gameType === BREACH ? 'primary' : 'none';
   return 'bonus';
 }
 

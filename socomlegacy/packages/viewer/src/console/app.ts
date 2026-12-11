@@ -8,9 +8,10 @@ import { fit, NARROW_PX } from './fit';
 import { githubOnRow } from './discord';
 import { ConsoleController, type Host } from './grammar';
 import { attachInput, type InputFrame } from './input';
-import { pageRows, renderFrame } from './render/frame';
-import { keepRailCentred, retireRail } from './render/home';
-import { anchorSourceMenu } from './render/legend';
+import { notePressScrolled, pageRows, refitInView, renderFrame } from './render/frame';
+import { scrollServerCard } from './render/server';
+import { fitDropup, fitHomeList, keepRailCentred, retireRail } from './render/home';
+import { anchorSourceMenu, fitLegend } from './render/legend';
 import { attachMapStillFallback } from './render/replays';
 import { launcherNav, loadoutHistoryBlocked, type LauncherNav } from './history';
 import { createState, startReady, type Adapters, type ConsoleMode, type ConsolePageReads } from './state';
@@ -60,8 +61,68 @@ export function bootConsole(doc: Document, win: Window, adapters: Adapters, opts
   // The GitHub link beside it (the owner, 2026-11-12) the same across `./discord` GITHUB_ROW_PX: Home's row up to it,
   // the header's icon above it.
   let githubSide = githubOnRow(win, win.innerWidth <= NARROW_PX);
+  // LUI-2 (the real render at f31f580234: 1920 to 1280 with no press left the long Settings column at its old height, its
+  // foot under the legend): any resize re-fits the long page list and the theme list's room, once a frame.
+  let refitQueued = false;
+  const refitLists = (): void => {
+    if (refitQueued) return;
+    refitQueued = true;
+    const next = win.requestAnimationFrame ? (f: () => void) => { win.requestAnimationFrame(() => f()); } : (f: () => void) => { win.setTimeout(f, 16); };
+    // LATER 2350 (1): after the fit, the pad's focused row and the open theme list's option are brought back into view by
+    // the draw's own steps (`./render/frame` refitInView; `fitDropup`'s refit), with no press. The one place every
+    // re-fit runs: a resize, the fonts' load, a stage size change (below); a new fitter joins it here.
+    next(() => {
+      refitQueued = false;
+      if (frozen || stopped) return;
+      fitHomeList(doc);
+      fitDropup(doc, doc.documentElement.dataset['input'] === 'pad');
+      fitLegend(doc);                                                // HINT-BAR-FIT: the bar's room anew
+      refitInView(doc);
+    });
+  };
+  // LATER 2350 (2) (the Settings rail, OT.R232): a re-fit when the fonts finish loading -- a late web font re-lays the
+  // header, the rail and the legend with no resize -- where the document has a font set (`document.fonts`, absent in an
+  // old engine or a test DOM).
+  const fonts = (doc as Document & { fonts?: FontFaceSet }).fonts;
+  const onFonts = (): void => { refitLists(); };
+  if (fonts) {
+    void fonts.ready?.then(onFonts, () => undefined);
+    fonts.addEventListener?.('loadingdone', onFonts);
+  }
+  // LATER 2350 (2): and when the stage's box changes size with no window resize (the header or the legend grown or shrunk:
+  // a wrapped hint, a late font), by a ResizeObserver on `#stage`, where the engine has one. It cannot loop: the stage is
+  // the middle row of the page's fixed grid (`.cx-app`: position fixed, inset 0, rows auto / minmax(0, 1fr) / auto,
+  // shared/ds components.css), so its size is the window's less the header and the legend, never its content's -- what a
+  // re-fit writes (the list's `data-long`, `--cx-list-room`, `--cx-dropup-max`, a list's scrollTop) lies inside it and
+  // cannot change it; a notice of a size already seen runs nothing; and the re-fits are folded to one a frame.
+  // HINT-BAR-FIT in it: `fitLegend` (also run after each draw) writes only `hidden` on the legend's prompts, from a pure
+  // measure of the bar's room and their widths, so the draw's call and the re-fit's reach the same answer and never
+  // fight; a hidden prompt that changes the legend's height (and so the stage's) brings one more re-fit at most, which
+  // measures the same and writes the same. The legend is its own grid row, outside `#stage`: a change of its width
+  // alone (the START label, the disc chip) comes with a draw, whose own `fitLegend` covers it.
+  type Observer = { observe(el: Element): void; disconnect(): void };
+  type ObserverCtor = new (cb: (entries: readonly { target: Element; contentRect: { width: number; height: number } }[]) => void) => Observer;
+  const RO = (win as unknown as { ResizeObserver?: ObserverCtor }).ResizeObserver
+    ?? (globalThis as unknown as { ResizeObserver?: ObserverCtor }).ResizeObserver;
+  const stageSeen = new WeakMap<Element, string>();
+  let stageWatch: Observer | null = null;
+  const stageEl = doc.getElementById('stage');
+  if (typeof RO === 'function' && stageEl) {
+    stageWatch = new RO((entries) => {
+      let changed = false;
+      for (const e of entries) {
+        const at = `${Math.round(e.contentRect.width)}x${Math.round(e.contentRect.height)}`;
+        if (stageSeen.get(e.target) === at) continue;
+        stageSeen.set(e.target, at);
+        changed = true;
+      }
+      if (changed) refitLists();
+    });
+    stageWatch.observe(stageEl);
+  }
   const onResize = () => {
     refit();
+    refitLists();
     const side = win.innerWidth <= NARROW_PX;
     const gh = githubOnRow(win, side);
     if (gh !== githubSide) { githubSide = gh; if (side === narrowSide) { ctl?.render(); return; } }
@@ -86,6 +147,7 @@ export function bootConsole(doc: Document, win: Window, adapters: Adapters, opts
     renderFrame(doc, ctl.S, ctl.A);
     donations?.render();
     anchorSourceMenu(doc);                                           // LR-27: one anchor for the disc menu, whichever way it opened
+    fitLegend(doc);                                                  // HINT-BAR-FIT: a hint whole or not drawn, in the room the bar has
     const ed = ctl.S.screen === 'loadout' ? ctl.A.loadouts?.editor() : undefined;
     markUnsaved((ed?.kind === 'ok' && ed.dirty) || ctl.S.overlay === 'field');   // the joint review's F2: an open field too
     invite?.check();
@@ -128,6 +190,12 @@ export function bootConsole(doc: Document, win: Window, adapters: Adapters, opts
       const step = Math.max(1, Math.floor(dialog.clientHeight * 0.75));
       dialog.scrollTop = Math.max(0, Math.min(dialog.scrollHeight - dialog.clientHeight, dialog.scrollTop + direction * step));
     },
+    // LUI-6: a long announcement, read by pad. LATER 2350's close finding: every press the card takes is its reading and is
+    // noted for the draw that follows (`./render/frame` notePressScrolled), so the press rule forces no keep after it --
+    // a step that scrolled, and one at the end that moved nothing (the 844x390 render: that one's keep put the readout's
+    // top back at the body's, the body 1 px off its end, and the next Down had room again: 105, 104, 105). A press that
+    // ends the reading moves the focus (Up at both tops), and focus arriving keeps the new row in view as before.
+    scrollCard: (direction) => { const moved = scrollServerCard(doc, direction); notePressScrolled(doc); return moved; },
     ...(opts.close ? { close: opts.close } : {}),
   };
   ctl = new ConsoleController(S, adapters, host);
@@ -156,6 +224,12 @@ export function bootConsole(doc: Document, win: Window, adapters: Adapters, opts
   const streamerOff = onStreamerChange(() => { if (!stopped && !frozen) c.render(); });
   // REPLAY-STILLS (a browser adaptation): a replay drawer's map still that fails to load is drawn as the text from then on.
   const stillsOff = attachMapStillFallback(doc, () => { if (!stopped && !frozen) c.render(); });
+  /** LATER 2057 (d): a page restored from the back-forward cache (`persisted`) tries its quick sign-in again. */
+  function onPageShow(e: PageTransitionEvent): void {
+    if (!e.persisted || stopped) return;
+    // Codex's FAIL: after any attempt still under way has ended (`restored` waits for it), never skipped
+    void Promise.resolve(c.A.session.restored?.()).then(() => { if (!stopped) c.quickSignIn(); }, () => undefined);
+  }
   const stop = (): void => {
     stopped = true;
     donations?.dispose(); donations = null;
@@ -164,6 +238,9 @@ export function bootConsole(doc: Document, win: Window, adapters: Adapters, opts
     detach?.();
     detach = null;
     win.removeEventListener('resize', onResize);
+    fonts?.removeEventListener?.('loadingdone', onFonts);           // LATER 2350 (2): the re-fit's triggers end with the page
+    stageWatch?.disconnect(); stageWatch = null;
+    win.removeEventListener('pageshow', onPageShow);
     unsubscribe?.();
     streamerKey?.(); streamerKey = null;
     streamerOff();
@@ -205,6 +282,9 @@ export function bootConsole(doc: Document, win: Window, adapters: Adapters, opts
   refit();
   c.render();
   c.quickSignIn();                                                   // PERSONA-PERSIST (a) (OT.R61): the launcher's load only
+  // LATER 2057 (d) (R603 (4)): the browser's Back restoring this page from its back-forward cache is a load the boot above
+  // never sees, and the session was closed at `pagehide`: the remembered persona is tried again, as a load would.
+  win.addEventListener('pageshow', onPageShow);
   return {
     ctl: c,
     render: () => { c.render(); },

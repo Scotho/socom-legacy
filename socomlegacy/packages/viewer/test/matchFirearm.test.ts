@@ -12,6 +12,7 @@ import { WeaponPose } from '../src/weaponPose';
 import { Accuracy, perturb, RADIUS_FACTOR, tangentPerPixel } from '../src/accuracy';
 import { ShotCone, type AimMover } from '../src/net/shotCone';
 import { Button, type Command } from '../src/net/protocol';
+import { HOSTAGE_PART_MAX } from '../src/net/damage';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import { FlyCamera } from '../src/camera';
 import { Fire, type FireEvent, type FireSource, type FireWeapon, type ReloadEndReason } from '../src/fire';
@@ -28,7 +29,7 @@ import { packGround, WalkMode, type GroundData } from '../src/walk';
 import { Zoom } from '../src/zoom';
 import { GrenadeThrower } from '../src/grenade';
 import { mountThrowables } from '../src/matchThrow';
-import { meterPower, meterTint } from '../src/reticle';
+import { meterPower, meterTint, PIP_SCOPED_REACH } from '../src/reticle';
 import type { PlaySnapshot } from '../src/walk';
 import { ScopePulse } from '../src/rumble';
 import type { LoadedMap } from '../src/loadMap';
@@ -909,7 +910,7 @@ describe('NU-2: aimReticle draws the hand\'s set and the throw meter', () => {
     g.pull();
     // LATER 1027 re-pin: the power after n updates of 1/60 s is the chase's exact per-second law, 1 - (1 - 3G)^(n / 60G)
     // (was the 60 Hz Euler step's 1 - 0.95^n).
-    for (let n = 1; n <= 30; n++) expect(frame()).toBeCloseTo(32 * (1 - (1 - 3 * GAME_FRAME_DT) ** (n / 60 / GAME_FRAME_DT)), 9);
+    for (let n = 1; n <= 30; n++) expect(frame()).toBeCloseTo(32 * (1 - (1 - 3 * GAME_FRAME_DT) ** Math.max(0, n / 60 / GAME_FRAME_DT - 2))   /* LATER 1302: two dead game frames */, 9);
     const atRelease = g.stats().power;
     g.release();
     let held = 0;
@@ -1551,6 +1552,50 @@ describe('NU-3b C5: aimReticle greys a blocked muzzle and a climb, blacks an emp
     expect(firearm.reticle.state().colour).not.toBe('blocked');
     expect(block).not.toHaveBeenCalled();
   });
+
+  // SCOPE-PIP (a playtest, 2026-11-30: a scoped sniper round met a beam the eye cleared, and no mark showed). CheckDIShoot
+  // (`FUN_005aa6e0`, D:L464315-464373; seal_env.cpp's matched CZSealBody::CheckDIShoot) casts the muzzle's line with no
+  // zoom test -- the raise's weight and the weapon state (1, or 0x12 lowering) are its only gates -- and the HUD draws
+  // the pip in a scope, pulled in to 200.032 of the centre while IsUsingScope (`FUN_00215250` D:L69706-69770); only the
+  // binoculars fade it (`!IsUsingBinocs`, the same test). `FUN_00215c10`'s grey and the hidden name take a blocked muzzle
+  // under every set. Was: the page cast the pip's ray only below zoom 4 (`!zoom.scoped()`, from the pip's first commit).
+  const blockedAt = (zoomState: number, ndc: [number, number]) => {
+    const r = setUp();
+    const { firearm, play, fly, walk } = r;
+    fly.camera.updateMatrixWorld();
+    const centre = new Vector3(0, 0, 0.5).unproject(fly.camera), hit = new Vector3(ndc[0], ndc[1], 0.5).unproject(fly.camera);
+    vi.spyOn(walk, 'aim').mockReturnValue([centre.x, centre.y, centre.z]);
+    vi.spyOn(firearm.accuracy, 'state').mockReturnValue({ ...firearm.accuracy.state(), size: 26 });
+    vi.spyOn(play, 'weaponStats').mockReturnValue({ ...play.weaponStats(), raise: { ...play.weaponStats().raise, weight: 1 } });
+    const block = vi.spyOn(firearm.fire, 'blockedMuzzle').mockReturnValue([hit.x, hit.y, hit.z]);
+    firearm.zoom.set(zoomState);
+    firearm.reticle.render({ autoClear: true, getDrawingBufferSize: (v: Vector2) => v.set(640, 448), render: () => {} });
+    return { ...r, block };
+  };
+
+  it('SCOPE-PIP: scoped (zoom 5), a blocked muzzle up and to the right shows the pip there, pulled in to 200.032, and greys', () => {
+    const { firearm, block } = blockedAt(5, [0.9, 0.5]);            // (288, -112) PS2 pixels from the centre, 309 out
+    firearm.aimReticle(GAME_FRAME_DT);
+    expect(block, 'RED before: the muzzle not cast in a scope').toHaveBeenCalled();
+    const pip = firearm.reticle.state().pip;
+    expect(pip.offset, 'RED before: no pip in a scope').not.toBeNull();
+    expect(Math.hypot(...pip.offset!)).toBeCloseTo(PIP_SCOPED_REACH, 3);
+    expect(pip.offset![0] / -pip.offset![1]).toBeCloseTo(288 / 112, 3);  // along the blocked point's own direction
+    expect(pip.alpha).toBeGreaterThan(0);
+    expect(firearm.reticle.state().colour).toBe('blocked');
+    block.mockReturnValue(null);
+    for (let i = 0; i < 4; i++) firearm.aimReticle(GAME_FRAME_DT);     // clear: 32 a game frame back to none
+    expect(firearm.reticle.state().pip.offset).toBeNull();
+    expect(firearm.reticle.state().colour).not.toBe('blocked');
+  });
+
+  it('SCOPE-PIP: the binoculars (zoom 4), a blocked muzzle shows no pip (!IsUsingBinocs) but greys -- the name hidden', () => {
+    const { firearm, block } = blockedAt(4, [0.5, 0]);               // 160 right: past the size, inside the reach
+    firearm.aimReticle(GAME_FRAME_DT);
+    expect(block, 'RED before: the muzzle not cast at zoom 4').toHaveBeenCalled();
+    expect(firearm.reticle.state().pip).toEqual({ alpha: 0, offset: null });
+    expect(firearm.reticle.state().colour).toBe('blocked');
+  });
 });
 
 /**
@@ -1597,7 +1642,7 @@ describe('AD-3: aimReticle reads the perception\'s mark and the special actors',
   // SIGHT-POINTS (LATER 793): the fixture's bodies are posed -- the page's own `head` node (`Play.nodeWorld`, the sight's
   // start, slot +0x34) at `head`, (0, 60, 0) by default, the camera's eye; each other's `neck` (`RemotePlayers.neckAt`,
   // the sight's end and the cone's point, slot +0x38) at `neck` off his feet, 15.4 over them by default (a standing body).
-  function setUp(o: { team?: 'seal' | 'terrorist'; gameType?: number | null; hostages?: Map<number, { id: number; name: string; alive?: boolean }>; at?: [number, number, number]; screenUp?: () => boolean; head?: [number, number, number] | null; neck?: [number, number, number] } = {}) {
+  function setUp(o: { team?: 'seal' | 'terrorist'; gameType?: number | null; hostages?: Map<number, { id: number; name: string; alive?: boolean }>; at?: [number, number, number]; screenUp?: () => boolean; head?: [number, number, number] | null; neck?: [number, number, number]; healthOf?: (id: number, max?: readonly number[]) => number | null } = {}) {
     let under: { id: number; distance: number } | null = null;
     let grid: Grid | null = null;
     let necks = true;
@@ -1614,7 +1659,7 @@ describe('AD-3: aimReticle reads the perception\'s mark and the special actors',
     };
     const rows = [{ id: 3, alive: true }, { id: 9, alive: true, clan: '' }];
     const net = {
-      client: { id: 3, role: 'player', team: o.team ?? 'seal', healthOf: () => null },
+      client: { id: 3, role: 'player', team: o.team ?? 'seal', healthOf: o.healthOf ?? (() => null) },
       nameOf: (id: number) => (id === 9 ? 'ECHO' : `Player${id}`),
       rows,
       hostages: () => o.hostages ?? new Map(),
@@ -1781,6 +1826,29 @@ describe('AD-3: aimReticle reads the perception\'s mark and the special actors',
       expect([team, gameType, s.colour]).toEqual([team, gameType, colour]);
       expect(s.target).toEqual({ name: 'Hostage2', pen: [336, 208], bar: null });
     }
+  });
+
+  // HOSTAGE-VIP-HEALTH-BAR (LATER 1622; research 321 s7.11): the special actor's bar is its own health (`+0x1044`,
+  // D:L70213-70219), which another console makes over the body's OWN maxima (`FUN_005a5790` D:L461441-461464,
+  // `FUN_005a56d0` D:L461416-461437) -- so the page asks the room's bytes over the escortee's maxima, not a seat's. The
+  // original shows it on a hostage and on the VIP (the capture HOSTAGE-BAR-r0004 2880d3de, proven).
+  it("HOSTAGE-VIP-HEALTH-BAR: a hostage's bar is the room's bytes read over the hostage's maxima; a seat's over a seat's", () => {
+    const asked: Array<[number, readonly number[] | undefined]> = [];
+    const healthOf = (id: number, max?: readonly number[]): number | null => { asked.push([id, max]); return id === 240 ? 0.625 : null; };
+    const hostages = new Map([[240, { id: 240, name: 'VIP2', alive: true }]]);
+    const { frame, aimAt } = setUp({ team: 'terrorist', gameType: 3, hostages, healthOf });
+    aimAt(240);
+    const s = frame();
+    expect(s.colour).toBe('hostile');
+    expect(s.target).toMatchObject({ name: 'VIP2', pen: [336, 208], bar: { health: 0.625, rect: { width: 60, height: 5 } } });   // the 60 x 5 bar
+    expect(HOSTAGE_PART_MAX).toEqual([8, 10, 10, 40, 15, 15]);
+    expect(asked.filter(([id]) => id === 240).every(([, max]) => max !== undefined && max === HOSTAGE_PART_MAX)).toBe(true);
+    expect(asked.some(([id]) => id === 240)).toBe(true);
+    asked.length = 0;
+    const mate = setUp({ team: 'terrorist', healthOf });
+    mate.aimAt(9);
+    mate.frame();
+    expect(asked.filter(([id]) => id === 9).every(([, max]) => max === undefined)).toBe(true);
   });
 
   // ENEMY-RAISE ER-1 (SCOPE.md s3.4 test 7; reading, pending review): the raise's feed carries the count of marked, active
@@ -2144,7 +2212,7 @@ describe.skipIf(ZWEAPON === null)(`TURRET-CONE P1: the turret reticle blooms per
     }
   });
 
-  it("TURRET-CONE: the mounted cone is the turret record's -- the radius size x ty x 0.707 (PKM at rest 0.0252636, after a round 0.0387376), the offsets 0 at 'stand' once a carried knock has returned and after the round (FUN_005bd100 D:L474254-474271)", () => {
+  it("TURRET-CONE: the mounted cone is the turret record's -- the radius size x ty x 0.707 (PKM at rest 0.0252614, after a round 0.0387342 (hfov 35 deg exact, LATER 1765)), the offsets 0 at 'stand' once a carried knock has returned and after the round (FUN_005bd100 D:L474254-474271)", () => {
     const { w, on, record, acc } = mounted(205);
     for (let i = 0; i < 6; i++) acc.round(0, 'stand');                // a carried knock to return
     on.mounted = true;
@@ -2153,13 +2221,13 @@ describe.skipIf(ZWEAPON === null)(`TURRET-CONE P1: the turret reticle blooms per
     const ty = tangentPerPixel().y;
     const rest = w.firearm.accuracy.cone(w.firearm.zoom.state(), w.firearm.zoom.magnification());
     expect(rest.radius).toBeCloseTo(15 * ty * RADIUS_FACTOR, 12);
-    expect(rest.radius).toBeCloseTo(0.0252636, 6);
+    expect(rest.radius).toBeCloseTo(0.0252614, 6);
     expect(Math.hypot(rest.offsetX, rest.offsetY)).toBe(0);
     w.firearm.trigger(true);                                           // the turret's pull: kit+0x818 from 0 (no burst scalar)
     w.firearm.turretRound(record, [5, 20, -2], line, null, 1);
     const after = acc.cone(w.firearm.zoom.state(), w.firearm.zoom.magnification());
     expect(after.radius).toBeCloseTo(23 * ty * RADIUS_FACTOR, 12);
-    expect(after.radius).toBeCloseTo(0.0387376, 6);
+    expect(after.radius).toBeCloseTo(0.0387342, 6);
     expect(Math.hypot(after.offsetX, after.offsetY)).toBe(0);
   });
 
@@ -2190,7 +2258,7 @@ describe.skipIf(ZWEAPON === null)(`TURRET-CONE P1: the turret reticle blooms per
   // original rolls it at `+0x74` (D:L475601) before the round's step (D:L475604), so `turretCone()` asked before
   // `turretRound` is the rest cone and asked after it the bloomed one -- the caller (`./matchActions` `sendTurretRound`,
   // `TurretPage.round` first) holds the order.
-  it("TURRET-CONE P2: turretCone() is the turret record's cone -- PKM 0.0252636 at rest, 0.0387376 after a round; LMG 0.0101054, MGL 0.0033685 at rest -- asked before the round's bloom (D:L475601 before D:L475604)", () => {
+  it("TURRET-CONE P2: turretCone() is the turret record's cone -- PKM 0.0252614 at rest, 0.0387342 after a round; LMG 0.0101045, MGL 0.0033682 (LATER 1765) at rest -- asked before the round's bloom (D:L475601 before D:L475604)", () => {
     const ty = tangentPerPixel().y;
     for (const [weapon, min, dilate] of [[205, 15, 8], [207, 6, 4], [230, 2, 0]] as const) {
       const { w, on, record } = mounted(weapon);
@@ -2209,9 +2277,9 @@ describe.skipIf(ZWEAPON === null)(`TURRET-CONE P1: the turret reticle blooms per
       w.frame();
       expect([weapon, w.firearm.turretCone().radius]).toEqual([weapon, expect.closeTo((min + dilate) * ty * RADIUS_FACTOR, 12)]);
     }
-    expect(15 * ty * RADIUS_FACTOR).toBeCloseTo(0.0252636, 6);
-    expect(6 * ty * RADIUS_FACTOR).toBeCloseTo(0.0101054, 6);
-    expect(2 * ty * RADIUS_FACTOR).toBeCloseTo(0.0033685, 6);
+    expect(15 * ty * RADIUS_FACTOR).toBeCloseTo(0.0252614, 6);
+    expect(6 * ty * RADIUS_FACTOR).toBeCloseTo(0.0101045, 6);
+    expect(2 * ty * RADIUS_FACTOR).toBeCloseTo(0.0033682, 6);
   });
 
   // SWAPFIRE-CONE-ORDER's review F2 (research 321 s3.1): the mounted round is the same path in the original -- the kit's

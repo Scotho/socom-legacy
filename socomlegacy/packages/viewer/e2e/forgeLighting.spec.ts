@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openSaves, panel, placingTool, showPanel } from './forgeBase';
+import { closeMenu, openMenu, openSaves, panel, pressPlacingTool, showPanel } from './forgeBase';
 import { forgeStoredList } from './forgeStore';
 
 /** Product adaptation: normal saved Forge controls, no prototype query or overlay.
@@ -23,17 +23,20 @@ test('normal Settings saves Night, reloads it, and passes it to Play; Original r
    * The World tab shown and its Environment panel open: the lighting's controls on the screen. FC2-4 (EDITOR-MAP D2, D6):
    * his dock has no World tab -- World's panels, the Light rig (`environment`) with them, are under his Map tab.
    */
+  // PR #6 (crispy's import, OT.R112): the Night to day slider is a row of the Map tab's Settings panel now
+  // (`../src/forge/panels/settingsPanel.ts` `timeOfDay`, a `range` row), no longer the Light rig's (`environment`); its
+  // readout is that row's own value.
   const showLighting = async () => {
-    const env = await showPanel(page, 'environment');
-    if (!(await env.evaluate(d => (d as HTMLDetailsElement).open))) await env.locator(':scope > summary').click();
+    const set = await showPanel(page, 'settings');
+    if (!(await set.evaluate(d => (d as HTMLDetailsElement).open))) await set.locator(':scope > summary').click();
   };
-  const lightValue = () => panel(page, 'environment').locator('.fx-setting-value').first();
+  const lightValue = () => panel(page, 'settings').locator('.fx-prop-row', { has: page.getByLabel('Night to day', { exact: true }) }).locator('.fx-setting-value');
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto('/forge?floor');
   await expect(page.locator('.fx-status-msg')).toHaveText(/layout open/, { timeout: 60_000 });
   await expect(page.locator('.fx-loading')).toBeHidden();
   // Left-click remains an ordinary placement action.
-  await placingTool(page, 'Spawn SEAL').click();                  // OT.R112: the tools row's label (`./forgeBase`)
+  await pressPlacingTool(page, 'Spawn SEAL');                  // LATER 2218: Spawn's list, then its tool (`./forgeBase`)
   await page.locator('.fx-input').click();
   await expect(page.locator('.fx-outliner')).toContainText('Spawn A');
   await showLighting();
@@ -63,7 +66,12 @@ test('normal Settings saves Night, reloads it, and passes it to Play; Original r
   await expect(page.locator('.fx-match canvas').first()).toBeVisible();
   await page.locator('.fx-match-back').click();
   await showLighting();
-  await page.getByTitle('Restore original lighting', { exact: true }).click();
+  // PR #6 (the Forge's owner, 2026-11-25: "remove the inline resets"): no Original beside the slider; on a blank floor the
+  // person's Original is the forge menu's Night / day row (`settingsPanel.ts` `menuAct: 'original'`), as the unit test
+  // `forgeAgentPage.test.ts` presses it.
+  const menu = await openMenu(page);
+  await menu.locator('li[data-forge-menu-row="setting-timeOfDay"]').click();
+  await closeMenu(page);
   // Original is an edit (`resetLighting`) to the base's own time: a blank floor's full day, saved as 1.
   await expect(lightValue()).toHaveText('100%');
   await expect.poll(async () => JSON.parse((await forgeStoredList(page, 'autosave')) || '{}').settings?.timeOfDay ?? null).toBe(1);

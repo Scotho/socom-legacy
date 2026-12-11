@@ -59,11 +59,14 @@ describe('fetchCreateGameOffer: <base>/maps read once, the offer\'s map numbers 
 });
 
 const MISSIONS: MissionRecord[] = [
-  { number: 51, name: 'VIGILANCE', type: 5, multiplayer: true }, { number: 64, name: 'SHADOW FALLS', type: 5, multiplayer: true }, { number: 71, name: 'FISH HOOK', type: 4, multiplayer: true },
-  { number: 72, name: 'CROSSROADS', type: 2, multiplayer: true }, { number: 1, name: 'BLIZZARD', type: 2, multiplayer: true },
+  { number: 51, name: 'VIGILANCE', type: 5, multiplayer: true }, { number: 52, name: 'THE MIXER', type: 3, multiplayer: true }, { number: 53, name: 'FOXHUNT', type: 3, multiplayer: true },
+  { number: 64, name: 'SHADOW FALLS', type: 5, multiplayer: true }, { number: 71, name: 'FISH HOOK', type: 4, multiplayer: true },
+  { number: 72, name: 'CROSSROADS', type: 2, multiplayer: true }, { number: 81, name: 'CHAIN REACTION', type: 5, multiplayer: true },
+  { number: 83, name: 'REQUIEM', type: 2, multiplayer: true },
+  { number: 1, name: 'BLIZZARD', type: 2, multiplayer: true },
   { number: 2, name: 'FROSTFIRE', type: 5, multiplayer: true }, { number: 5, name: 'ABANDONED', type: 5, multiplayer: true }, { number: 6, name: 'DESERT GLORY', type: 4, multiplayer: true },
   { number: 7, name: 'NIGHT STALKER', type: 2, multiplayer: true }, { number: 10, name: 'BLOOD LAKE', type: 4, multiplayer: true },
-  { number: 12, name: 'THE RUINS', type: 2, multiplayer: true },
+  { number: 11, name: 'DEATH TRAP', type: 4, multiplayer: true }, { number: 12, name: 'THE RUINS', type: 2, multiplayer: true },
 ];
 const disc = (): FrontEndDisc => ({ dialog: () => null, sets: [], faces: [], captions: null, loader: {}, missing: [] });
 const cmd = (fn: string, arg: string): ZAnimUiCommand => ({ anim: 'init_cg_screen', sequence: 'NA', nodeIndex: 0, node: null, opcodeByte: 0, fn, arg, loc: 0, bytes: new Uint8Array(16) });
@@ -74,13 +77,13 @@ describe('the session hands the offer to CREATE GAME (FrontEndSession option cre
     return playListNumbers(s.uiVars.find('NB7_ROWS')?.value);
   };
 
-  it('the eight (V13-2, V13-3, DF-14) the server\'s offer names, read at each GetAvailableMPMissions; none (null or absent): the eight; the whole offer only on the server\'s all-maps word (BAM.R4)', () => {
+  it('the release\'s maps (V13-2, V13-3, DF-14; R41: THE MIXER, FOXHUNT; OT.R193: REQUIEM; R993: CHAIN REACTION; DT: DEATH TRAP) the server\'s offer names, read at each GetAvailableMPMissions; none (null or absent): the release\'s; the whole offer only on the server\'s all-maps word (BAM.R4)', () => {
     let offer: readonly number[] | null = null;
     const s = new FrontEndSession({ disc: disc(), startDialog: 'dlgMenu.rdr', missions: () => MISSIONS, createGameOffer: () => offer });
-    expect(rows(s)).toEqual([51, 64, 71, 72, 1, 2, 5, 5, 6, 7, 12]);                 // DAY-4 (DAY.R7): ABANDONED (DAY), the accepted variant, after its map
+    expect(rows(s)).toEqual([51, 52, 53, 64, 71, 72, 81, 83, 1, 2, 5, 5, 6, 7, 11, 12]); // DAY-4 (DAY.R7): ABANDONED (DAY), the accepted variant, after its map; R41: 52, 53; OT.R193: 83; R993: 81; DT: 11
     offer = [72, 2, 10];
-    expect(rows(s)).toEqual([72, 2]);                         // OT.R58: MP10 (outside the ten) never listed, whatever the offer
-    expect(rows(new FrontEndSession({ disc: disc(), startDialog: 'dlgMenu.rdr', missions: () => MISSIONS }))).toEqual([51, 64, 71, 72, 1, 2, 5, 5, 6, 7, 12]);
+    expect(rows(s)).toEqual([72, 2]);                         // OT.R58: MP10 (outside the release's) never listed, whatever the offer
+    expect(rows(new FrontEndSession({ disc: disc(), startDialog: 'dlgMenu.rdr', missions: () => MISSIONS }))).toEqual([51, 52, 53, 64, 71, 72, 81, 83, 1, 2, 5, 5, 6, 7, 11, 12]);
     // BAM.R4 / P537-L2: the server's CREATE_GAME_ALL_MAPS word (`allBotGames`, `CreateGameOfferRead.allMaps`) lists it whole.
     let all = false;
     const t = new FrontEndSession({ disc: disc(), startDialog: 'dlgMenu.rdr', missions: () => MISSIONS, createGameOffer: () => offer, allBotGames: () => all });

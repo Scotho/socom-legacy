@@ -193,6 +193,42 @@ describe('the get-up leaves the SEAL standing (review 2, m-1: FUN_00589aa0 L4466
     }
   });
 
+  // LATER 2072 (a capture of r0004 running: record BATCH-B-r0004, KNOCKLAND-PARITY2 run K1, a crouched HE knock on MP6; a
+  // second reader re-read it and the source, FUN_005805b0 D:L442042 on and the get-up's push in state 0 D:L446670 on): the
+  // posture word reads crouch through the fall AND the landing, and reads stand on the get-up's FIRST update -- not at its
+  // end (the capture's edge is one update; the port's old edge was the whole get-up clip, 1.70-1.86 s, later).
+  it('a crouched SEAL knocked down stays crouched through the fall and the landing, and stands as the get-up STARTS', () => {
+    for (const [velocity, fall, landing, getUp] of [
+      [PUSH.velocity, 'fallForward', 'landDeath', 'getUp'],
+      [[-5, 40, 0], 'fallBackwards', 'landBackwards', 'getUpBackwards'],
+    ] as const) {
+      const w = flat();
+      w.stance = 'crouch';
+      w.knock(velocity, fall);
+      const read: Record<string, Set<string>> = {};
+      let firstGetUp: { stance: string; posture: string } | null = null;
+      for (let i = 0; i < 6 * 60 && (w.action !== null || i === 0); i++) {
+        w.tick(still);
+        const name = w.action?.name;
+        if (!name) break;
+        (read[name] ??= new Set()).add(`${w.stance}/${w.posture}`);
+        if (name === getUp && !firstGetUp) firstGetUp = { stance: w.stance, posture: w.posture };
+      }
+      expect([...read[fall]!], `${fall}: the fall`).toEqual(['crouch/crouch']);
+      expect([...read[landing]!], `${fall}: the landing`).toEqual(['crouch/crouch']);
+      expect(firstGetUp, `${fall}: the get-up's first update`).toEqual({ stance: 'stand', posture: 'stand' });
+      expect([...read[getUp]!], `${fall}: the whole get-up`).toEqual(['stand/stand']);
+    }
+  });
+
+  it('a standing SEAL knocked down reads stand throughout (the get-up start writes nothing new)', () => {
+    const w = flat();
+    w.knock(PUSH.velocity, PUSH.fall);
+    const read = new Set<string>();
+    for (let i = 0; i < 6 * 60; i++) { w.tick(still); read.add(`${w.stance}/${w.posture}`); }
+    expect([...read]).toEqual(['stand/stand']);
+  });
+
   it('a get-up cut by the stick stands the SEAL too', () => {
     const w = flat();
     w.stance = 'crouch';

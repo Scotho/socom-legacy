@@ -88,6 +88,28 @@ describe('R7-2: the mounted Forge composes the extension host and hands it to a 
     expect(host!.status()).toEqual([]);
   }, 90_000);
 
+  // PR #6's import review (the controller, 2026-12-02): his legend's device switch listens on the window for a key and a
+  // pointer press (`usingKeysMouse`; `keyboardGate.test.ts` lists it as no game input); the page's teardown takes it off,
+  // so no listener of the Forge's outlives the page.
+  it('the page\'s teardown removes the legend\'s device-switch listeners (keydown, pointerdown)', async () => {
+    const added: [string, string][] = [], removed: [string, string][] = [];
+    const add = globalThis.addEventListener.bind(globalThis), rem = globalThis.removeEventListener.bind(globalThis);
+    vi.spyOn(globalThis, 'addEventListener').mockImplementation(((t: string, f: EventListenerOrEventListenerObject, o?: boolean | AddEventListenerOptions) => {
+      if (typeof f === 'function') added.push([t, f.name]);
+      return add(t, f, o);
+    }) as typeof globalThis.addEventListener);
+    vi.spyOn(globalThis, 'removeEventListener').mockImplementation(((t: string, f: EventListenerOrEventListenerObject, o?: boolean | EventListenerOptions) => {
+      if (typeof f === 'function') removed.push([t, f.name]);
+      return rem(t, f, o);
+    }) as typeof globalThis.removeEventListener);
+    try {
+      await mount();
+      expect(added).toEqual(expect.arrayContaining([['keydown', 'usingKeysMouse'], ['pointerdown', 'usingKeysMouse']]));
+      window.dispatchEvent(new PageTransitionEvent('pagehide'));
+      expect(removed).toEqual(expect.arrayContaining([['keydown', 'usingKeysMouse'], ['pointerdown', 'usingKeysMouse']]));
+    } finally { vi.restoreAllMocks(); }
+  }, 90_000);
+
   it('the page\'s teardown disposes the host: every later call answers HOST_DISPOSED', async () => {
     const ctx = await mount();
     const host = ctx.host!;

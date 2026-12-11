@@ -23,6 +23,7 @@ import { liveProfile } from './profile';
 import { noteServerDetail } from '../../modern/report/serverDetail';
 import { liveRemap } from './remap';
 import { liveReplays } from './replays';
+import { liveMatchReport } from './matchReport';                   // LUI-19
 import { liveCustomMatches } from './lobbies';
 import { lobbyBase, liveRooms } from './rooms';
 import { liveServer } from './server';
@@ -68,6 +69,8 @@ export function liveAdapters(doc: Document, win: Window): Adapters & { dispose()
   const signIn = liveSession(notify, {
     session, card: cardProfileEdits(),
     here: () => (buildMultiplayerEnabled() ? readUniverseHost(fetchUniverseService(universeServiceBase(win.location.search, win.location))) : Promise.resolve(null)),
+    // LATER 2057 (b): `here` follows the address's `server=`; a same-tab leave and its way back (`/online`) do not
+    leavesServer: () => new URLSearchParams(win.location.search).has('server'),
   });
   // CX-LOBBIES: the lists' failure detail for the Report, as the retired section noted it.
   const rooms = liveRooms(doc, notify, { session, noteDetail: (d) => { noteServerDetail(doc, 'lobby', d); } });
@@ -114,8 +117,11 @@ export function liveAdapters(doc: Document, win: Window): Adapters & { dispose()
   const shareOff = discShare.onChange(notify);
   // B206 ML-2: the MODS screen, through the one pack registry (loaded at the screen's first open).
   const mods = liveMods(doc, notify);
+  // LUI-19: the match report, a stored match read from central's stats route (the overlay's adapters take none).
+  const matchReport = liveMatchReport(notify, { session });
   return {
     data: 'live', disc, pad, mic, card, session: signIn, rooms, server, replays, options, launch, controls, invite, remap, loadouts, profile, custom, discShare, mods,
+    matchReport,
     cue: sounds.cue,
     onChange(cb) { subs.add(cb); return () => { subs.delete(cb); }; },
     dispose(): void {
@@ -123,6 +129,7 @@ export function liveAdapters(doc: Document, win: Window): Adapters & { dispose()
       shareOff();
       discShare.dispose();
       for (const d of [disc, signIn, rooms, server, replays, options, loadouts, profile, custom, sounds, mods]) d.dispose();
+      matchReport.dispose();
       remap.close();
     },
   };
@@ -174,7 +181,9 @@ export function overlayAdapters(innerDoc: Document, pageWin: Window, deps: Overl
   const server: Adapters['server'] = deps.report
     ? { ...live, pages: () => [...live.pages(), { name: 'Report a problem', sub: 'Save a problem report file to send us (nothing is sent from here)', icon: 'alert', verb: 'Report', act: 'report' }] }
     : live;
-  const replays = liveReplays(notify, { session, doc: innerDoc, disc: () => disc.state() });
+  // LUI-8: the overlay keeps the account's own list (`/replays?mine=1`, no cookie sent from inside a match); the
+  // profiles saved in this browser are the console page's (`liveAdapters`)
+  const replays = liveReplays(notify, { session, doc: innerDoc, disc: () => disc.state(), savedProfiles: false });
   const padKeys = (): { key: string; name: string }[] => {
     try {
       return connectedPads(deps.pads).map((p) => ({ key: `${p.index}:${p.id}`, name: p.id }));

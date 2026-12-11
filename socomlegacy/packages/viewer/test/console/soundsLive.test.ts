@@ -26,9 +26,9 @@ function options() {
 }
 
 describe('CX-52: the launcher sounds in Settings > Appearance (LR-5 moved them from Audio)', () => {
-  it('two rows on the Appearance tab: on by default, the volume at 70%', () => {
+  it('two rows on the Audio tab (LUI-2): on by default, the volume at 70%', () => {
     const o = options();
-    const audio = o.categories().find((c) => c.id === 'appearance')!;
+    const audio = o.categories().find((c) => c.id === 'audio')!;   // LUI-2: the Audio tab (LR-5 had moved them to Appearance)
     const ids = audio.rows.map((r) => r.id);
     expect(ids).toContain('sounds');
     expect(ids).toContain('soundVolume');

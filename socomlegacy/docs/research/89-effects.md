@@ -114,8 +114,9 @@ seat-kill's, pilot/kill/keyjob-later1426-wait-read.md -- and research 106's of r
 - **Consequences:** the lever's slide moves from room tick 51 to 50 (0.833 s, inside the capture LEVER-1381-PC3b's
   0.817-0.834 s; research 174 s5); a timed command after a WAIT begins with the leftover (MP62 `on_lablights`).
 - **Out of this row:** the dt <= 0 rule (the timeless bit, header bit 17: a reader change); WAIT flags 2 and 4 (on no
-  disc command); the 63 of the 80 looping WAIT sequences that never repeat in the port (a conditional WHILE taken as
-  false: LATER 1435); the runners that are not this one (the menus' runtime already has the form; `uiScript.ts`, the
+  disc command); the 63 of the 80 looping WAIT sequences that never repeat in the port (LATER 1435; since LATER 2025 (2)
+  a conditional WHILE enters while its condition holds, `FUN_0025e630`, and the 63 stand because their hosts answer every
+  test false); the runners that are not this one (the menus' runtime already has the form; `uiScript.ts`, the
   round's cues, the sound delays).
 
 **The context** (`FUN_00272bb0`, typed arguments; `FUN_00272720` reads them):
@@ -458,7 +459,14 @@ The flash they open with (`fire_flash`: `firepuff`, `explosion2.tif`) is additiv
   `tracer_enemy_anim`; whether a followed source's particles scale with its object's 7.5 is unread.
 - Whether a mark's or a footprint's 100.0 lifetime is ever counted down.
 - The body (skinned) under a light's pass; the lit visuals' own gate (visual flags 0x4000 and 0x10).
-- A `WHILE` with conditions (only the endless form is on the effects' path).
+- Closed 2026-12-04 (LATER 1347 / 2025 (2); reading, pending review): a `WHILE` with conditions. The shared runner
+  tests a disc program's as a Forge script's (`effectRunner.ts`): `FUN_0025e630` D:L108131-108146 (r0004 `FUN_0025f1a0`
+  D4:L114560-114575, the same text) evaluates its tokens with the IF's evaluator and tests no kind of program; PR #5
+  B1's Forge-only gate is gone. The census (pilot/reads/while-census-2026-12-04, reviewed once): on the 22 MP maps it
+  changes MP81's `sound_hook_1/2/3` alone (`objectives` is run by no `EffectRun`; the camera-state scripts' operand is
+  unread on the world's host and stays false); no released map changes. Still open beside it: the stepper's dt <= 0
+  rule (`ZANIM_TIMELESS_STEP_READING`, §16; `FUN_00269da0` D:L114884-114891), seven campaign WHILEs whose token list ends
+  on an operator, and `BREAK` undecoded (campaign `objectives` only).
 - Why the owner's 2026-10-07 Desert Glory session drew its particles without their bitmaps (§17): not reproduced.
 - A source with neither texture flag (A 0x4000000, 0x8000000): whether its particle holds the first bitmap at the
   spawn or asks `FUN_00328a50` each frame (the viewer keeps the first).
@@ -871,6 +879,7 @@ the defect: `tools/sweepHeading.ts` now picks the nearest first strikable surfac
 | `LIGHT_MAP_RECEIVER_ROW_READING` (`effectLights.ts`; LATER 1544, 2026-11-24, §10; reading, pending review) | `'skinnedBodyOnly'` | which receivers VuLightMap folds through lens row 2: a `CMesh` (visual type 1, `FUN_003b54e0` D:L307483-307488; `FUN_003b9760` D:L309959). The SEAL's skinned body is the model node's `vtype` 1 visual (research 78 s2.5); the held weapon and the gear are taken as not one (row 0), the weapon models' own `vtype` not read. Equal rows under the goggles, so nothing changes there. Settled by reading the `vtype` key of `WEAP_GEO`'s visuals off the disc |
 | `SCORCH_PARTIAL_ORDER_READING` (`grenade.ts` `scorchClipped`) | the clipper's candidate order | a scorch that only partly fits the permanent pool keeps its first triangles in the viewer's order (oversized list, then the cell walk), not the game's visual walk (`FUN_003b3800` 306401-306417) |
 | `WAIT_EQUALITY_HOLD_READING` (`effectRunner.ts`; LATER 1426, 2026-11-23, §1.1; reading, pending review) | 1e-9 | a timed WAIT's hold: a compensated sum in double held while elapsed + dt <= seconds + it, so a sum within rounding of the seconds counts as the original's equality (r0004 0x25f810-0x25f864). The original's dt is its game frame and never meets a disc wait's seconds; on the room's 1/60 grid it does, and this margin decides it as exact arithmetic would (256 of 256 plain sequences). Settled by a capture of a whole-sixtieth wait's end against a 60 Hz grid |
+| `ZANIM_TIMELESS_STEP_READING` (`effectRunner.ts`; the while-census review's finding 2, 2026-12-04, §8; reading, pending review) | `'every command runs at dt 0'` | the stepper `FUN_00269da0` D:L114884-114891 (r0004 0x26a970) runs a command with no dt left only when its header carries the timeless bit (bit 17, `ZAnimCommand.timeless`) and ends the tick before one without it; the menus' runtime models it, this runner does not (the op carries no bit). MP81's `track_sound` commands all carry it (`sceneSoundMp81.devdisc.test.ts`), so the crane's start / stop cadence stands; `crane_onoff_N`'s valve writes do not. Settled by carrying the bit on the op and a census of what moves |
 | `COUNTED_WAIT_FRAME_READING` (`effectRunner.ts`; LATER 1426, 2026-11-23, §1.1; reading, pending review) | the port's tick | a counted WAIT (flag 0x10) counts the runner's ticks -- 1/60 s in the room, the display's frame on the page -- where the original counts its game frame (525/15734 s). Whether MISSION R8 makes a frame count the game frame is the owner's (H494) |
 | `ZANIM_UNREAD_OPERAND_PLACEHOLDER` (`effectRunner.ts`; LATER 310, ruling R2 as narrowed by the review's F1, 2026-10-22; narrowed by INV-RAIN F3, 2026-11-07, §21) | `'decidedElseFalse'` | an IF / ELSEIF holding an operand the reader keeps undecoded (`EffectCondition` `other`) and no host answers is folded with every answer of those operands: one result stands (the sourced operands decide it); a result the unread answer turns keeps the pre-fold false. Unread now: set 0 command 70, set 1's command 1, set 2's; set 0's 66 (`CAMERA_INDOORS`) and 72 (`PLAYER_INDOORS`) are answered from the floor since INV-RAIN F3 (§21) by the effect runner's host only (`EffectHost.answersIndoors`, `effects.ts`); on the world's display runs (`worldState.ts`), the doors' and the gates' hosts, which do not answer them, they stay unread (FIX-SOUND, 2026-11-07: asked there, the hosts' false took Frostfire's camera-state scripts' outdoor branch every pass, beside the audio's own layers). Their ticks' own acts are not modelled: settled by reading command 70's registering module and tick, and sets 1 and 2 (§18) |
 | `STREAK_TICK_READING` (`particles.ts`; INV-RAIN F2, 2026-11-07, §21; reading, pending review) | `'oneGameTickBack'` | a streaked particle (type 3) is drawn from its place one game tick ago (`+0x10`) to its place now (`+0x20`): `FUN_00326350` projects both (D:L224670-224699), `FUN_00327cd0` writes the spawn place to `+0x10` (D:L225673); the step that copies the old place to `+0x10` is `FUN_003282b0` (0x3282b0), outside the decompilation, so "one tick" (`GAME_FRAME_DT`) is read from the two ends. The port's tail is one `GAME_FRAME_DT` of its own step back (`tickBack`), never past the spawn. Settled by a memory trace of `+0x10` / `+0x20` over two ticks, or a read of 0x3282b0 in the ELF |
@@ -1583,3 +1592,22 @@ colour buffer (`ParticleGeometry`). RED at 74bbf94a75 (6 of 8, the step an ident
 **Open.** `PARTICLE_LENS_ROW_READING` (§16). No capture compared (Q-245's particle colours read under the goggles and
 in a wash would prove the fold). The effect models (`buildEffectModel`: the muzzle flash's mesh) are model packets, not
 particles, and are not touched here.
+
+### The r0004 twins the crane sound's code cites (LATER 2025 (2); added at its landing, 2026-12-05)
+
+Reading, pending review. These three addresses are cited in the code's comments beside the functions above and were in
+no note; the lines are the code's own citations, gathered here by the merge seat and NOT re-read at the source by it --
+the crane sound's reviewers re-read them.
+
+- r0004 `FUN_00266530` D4:L118755-118949: the twin of `FUN_002659c0` (D:L112489-112509), the same text -- it acts on its
+  name slot: the held slot's voice stopped or faded and the slot's voice word zeroed (scene `effects.ts`, viewer
+  `worldState.ts`).
+- r0004 `FUN_00270c20` D4:L125047-125095: the twin of `FUN_0026fd20` (D:L118430-118478) -- the animation's end, which
+  stops the program's held slots before its cleanup sequence (viewer `effectRunner.ts`, `worldState.ts`
+  `EffectHost.ended`).
+- r0001 `FUN_0026a870` D:L115229-115237 (NOT an r0004 twin; reworded 2026-12-05 on seat-door's re-read): sets the pc to an
+  offset from the sequence's head; WHILE (`FUN_0025e630`) calls it with its u16 at +6, its END_WHILE's offset, when its
+  condition is false, and the step moves past it (research 106 s3).
+
+seat-door re-read all three at the decompilation on 2026-12-05: the two r0004 twins' line ranges are exact (the stop
+tail and the whole end function match r0001's); the third bullet's words were wrong and are corrected above.

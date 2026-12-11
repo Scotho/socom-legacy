@@ -308,6 +308,45 @@ const COLINEAR_COS = Math.cos((5 * Math.PI) / 180);
 const COPLANAR_DOT = 1 - 0.01;
 
 /**
+ * Why a dissolve left edges (a browser adaptation, FG.R2: the editor's own report): `angle` -- the two faces not in one
+ * plane (within `COPLANAR_DOT`; Face mode only); `flipped` -- the two faces wound opposite ways (one faces the other
+ * way: their shared edge runs the same direction in both); `shape` -- joined they would not make one simple face;
+ * `open` -- an edge with one face (a border); `many` -- an edge of three faces or more; `unwelded` -- two open edges
+ * lying on each other, the faces touching without sharing their points; `bent` -- joined they would not lie flat
+ * (`isBent`), which every edit splits back into triangles at once, so the join is not made.
+ */
+export interface FacesStayed { angle: number; flipped: number; shape: number; open: number; many: number; unwelded: number; bent: number }
+
+/** A fresh report: nothing stayed. */
+export const noneStayed = (): FacesStayed => ({ angle: 0, flipped: 0, shape: 0, open: 0, many: 0, unwelded: 0, bent: 0 });
+
+/** How near (world units) two open sides must lie to count as lying along each other: a browser adaptation, FG.R2. */
+const ALONG_ADAPTATION = 1e-3;
+
+/** Whether two segments lie on one line and overlap over a length (not only at an end). */
+function alongEachOther(p: { a: Vec3; b: Vec3 }, q: { a: Vec3; b: Vec3 }): boolean {
+  const d = sub(p.b, p.a);
+  const len = Math.hypot(d[0], d[1], d[2]);
+  if (len < ALONG_ADAPTATION) return false;
+  const u: Vec3 = [d[0] / len, d[1] / len, d[2] / len];
+  const off = (x: Vec3): { t: number; far: number } => {
+    const w = sub(x, p.a);
+    const t = dot(w, u);
+    return { t, far: Math.hypot(w[0] - u[0] * t, w[1] - u[1] * t, w[2] - u[2] * t) };
+  };
+  const qa = off(q.a), qb = off(q.b);
+  if (qa.far > ALONG_ADAPTATION || qb.far > ALONG_ADAPTATION) return false;
+  const lo = Math.max(0, Math.min(qa.t, qb.t)), hi = Math.min(len, Math.max(qa.t, qb.t));
+  return hi - lo > ALONG_ADAPTATION;
+}
+
+/** Whether faces `f` and `g` both run their shared edge a -> b the same way (wound opposite ways). */
+function sameWay(T: Topo, f: number, g: number, a: number, b: number): boolean {
+  const runs = (h: number): boolean => { const r = T.ring(h); const i = r.indexOf(a); return i >= 0 && r[(i + 1) % r.length] === b; };
+  return runs(f) === runs(g);
+}
+
+/**
  * A point left with two edges taken out of its faces when a level editor's rule says:
  * `colinear` -- its two edges in a line (within 5 degrees); `interiorOrColinear` -- that, or its edges inside the
  * surface (not a border). A point in a triangle stays (taking it out would leave two points). Returns whether it went.
@@ -331,18 +370,23 @@ function removeTwoEdgePoint(T: Topo, v: number, rule: 'colinear' | 'interiorOrCo
  * `planar`, only where its two faces lie in one plane -- then each end point left with two edges taken out by `rule`,
  * and the joined faces' co-linear points after it.
  */
-function dissolveIn(T: Topo, list: readonly (readonly [number, number])[], planar: boolean, rule: 'colinear' | 'interiorOrColinear'): { faces: number[]; kept: number } {
+function dissolveIn(T: Topo, list: readonly (readonly [number, number])[], planar: boolean, rule: 'colinear' | 'interiorOrColinear', stayed?: FacesStayed): { faces: number[]; kept: number } {
   const merged = new Set<number>();
   const ends: number[] = [];
   let kept = 0;
   for (const [a, b] of list) {
     const fs = T.facesOn(a, b);
     if (!fs.length) continue;                        // gone already: an earlier join took it inside its face
-    if (fs.length !== 2) { kept++; continue; }
+    if (fs.length !== 2) { kept++; if (stayed) stayed[fs.length === 1 ? 'open' : 'many']++; continue; }
     const [f, g] = fs as [number, number];
-    if (planar && dot(T.normal(f), T.normal(g)) < COPLANAR_DOT) { kept++; continue; }
-    const into = T.joinFaces(f, g) ?? T.joinFaces(g, f);
-    if (into === null) { kept++; continue; }
+    const flipped = sameWay(T, f, g, a, b);
+    if (planar && !flipped && dot(T.normal(f), T.normal(g)) < COPLANAR_DOT) { kept++; if (stayed) stayed.angle++; continue; }
+    const mark = T.savepoint();
+    const into = flipped ? null : T.joinFaces(f, g) ?? T.joinFaces(g, f);
+    if (into === null) { kept++; if (stayed) stayed[flipped ? 'flipped' : 'shape']++; continue; }
+    // A join that would not lie flat is not made (the Forge's owner (OT.R112), 2026-12-04: "I don't get any messages"): every edit
+    // splits a bent face back into triangles (`splitBentFaces`, the 2026-11-19 rule), so the join came undone unseen.
+    if (isBent(T.m, into)) { T.undoTo(mark); kept++; if (stayed) stayed.bent++; continue; }
     merged.delete(into === f ? g : f);
     merged.add(into);
     ends.push(a, b);
@@ -359,9 +403,18 @@ function dissolveIn(T: Topo, list: readonly (readonly [number, number])[], plana
  * more, has nothing to join and stays; so does one whose faces would not make one simple face (they meet along two
  * runs: a ring). Returns the joined faces and how many edges stayed.
  */
-export function dissolveEdges(m: EditMesh, edges: Iterable<[number, number]>): { faces: number[]; kept: number } {
+export function dissolveEdges(m: EditMesh, edges: Iterable<[number, number]>, stayed?: FacesStayed): { faces: number[]; kept: number } {
   const list = [...edges];
-  return transact(m, {}, { faces: [], kept: list.length }, (T) => dissolveIn(T, list, false, 'interiorOrColinear'));
+  return transact(m, {}, { faces: [], kept: list.length }, (T) => {
+    if (stayed) {
+      // Open edges lying on each other: faces touching without sharing their points (as `dissolveFaces` counts them).
+      const at = (v: number): string => T.pos(v).map((x) => x.toFixed(3)).join(',');
+      const open = new Map<string, number>();
+      for (const [a, b] of list) if (T.facesOn(a, b).length === 1) { const k = [at(a), at(b)].sort().join('|'); open.set(k, (open.get(k) ?? 0) + 1); }
+      for (const n of open.values()) if (n > 1) stayed.unwelded++;
+    }
+    return dissolveIn(T, list, false, 'interiorOrColinear', stayed);
+  });
 }
 
 /**
@@ -407,11 +460,14 @@ export function dissolveVerts(m: EditMesh, verts: Iterable<number>): { faces: nu
  * one plane joined away, then the co-linear points left on the combined faces' sides taken out. Faces at an angle stay
  * apart -- a box's six faces selected stay six -- and a ring of faces round a hole stays two. Returns the faces left.
  */
-export function dissolveFaces(m: EditMesh, faces: readonly number[]): number[] {
+export function dissolveFaces(m: EditMesh, faces: readonly number[], stayed?: FacesStayed): number[] {
   return transact(m, {}, faces.filter((f) => m.faces[f]), (T) => {
     const mine = new Set(faces.filter((f) => T.live(f)));
     const edges: [number, number][] = [];
     const seen = new Set<string>();
+    // Open sides of the selected faces: two of different faces lying along each other are faces that touch without
+    // sharing an edge (unwelded points, or a point on one side only -- a T-junction), which no join can take away.
+    const open: { f: number; a: Vec3; b: Vec3 }[] = [];
     for (const f of mine) {
       const vs = T.ring(f);
       vs.forEach((a, i) => {
@@ -421,9 +477,15 @@ export function dissolveFaces(m: EditMesh, faces: readonly number[]): number[] {
         seen.add(k);
         const on = T.facesOn(a, b);
         if (on.length === 2 && on.every((g) => mine.has(g))) edges.push([a, b]);
+        else if (!stayed) return;
+        else if (on.length === 1) open.push({ f, a: T.pos(a), b: T.pos(b) });
+        else if (on.length > 2 && on.filter((g) => mine.has(g)).length > 1) stayed.many++;
       });
     }
-    dissolveIn(T, edges, true, 'colinear');
+    if (stayed) for (let i = 0; i < open.length; i++) for (let j = i + 1; j < open.length; j++) {
+      if (open[i]!.f !== open[j]!.f && alongEachOther(open[i]!, open[j]!)) stayed.unwelded++;
+    }
+    dissolveIn(T, edges, true, 'colinear', stayed);
     return [...mine].filter((f) => T.live(f));
   });
 }

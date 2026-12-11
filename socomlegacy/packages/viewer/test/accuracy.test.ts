@@ -8,7 +8,7 @@ import { groundGrid, packGround, Walker } from '../src/mover';
 import {
   Accuracy, burstScalar, DEFAULT_FIRE_MODE_FULL_AUTO_ADAPTATION, defaultFireMode, enterRaises, fireInterval, kickStarts, kickTicks, lookRates, LOOK_JUMP_READING, MAP_FOV, movementSize, nextFireMode,
   originalSpawnFireMode, penetrate, perturb, RADIUS_FACTOR, roundsPerPull, SWAP_KNOCK_READING, tangentPerPixel, TICK, type AccuracyInput,
-  AIR_BODY_VELOCITY_READING, airBloomFeed, CARRIED_FALL_Y_READING, SCOPED_SECOND_ROUND_CAP_SCALE_READING,
+  AIR_BODY_VELOCITY_READING, airBloomFeed, CARRIED_FALL_Y_READING, SCOPED_SECOND_ROUND_CAP_SCALE_READING, WORLD_HALF_HFOV, worldFov,
 } from '../src/accuracy';
 
 /**
@@ -308,9 +308,9 @@ describe("the look rates the bloom reads (LOOK_JUMP_READING: the page's and the 
 describe('the cone (FUN_005bd100, FUN_00592260)', () => {
   it('turns pixels to tangents as the game does: tan(tan(hfov)) over the half frame', () => {
     const t = tangentPerPixel(MAP_FOV);
-    expect(t.x).toBeCloseTo(Math.tan(Math.tan(0.6109)) / 320, 12);
-    expect(t.y).toBeCloseTo(Math.tan(Math.tan(0.6109) * 448 / 640) / 224, 12);
-    expect(t.y).toBeCloseTo(0.0023818, 6);
+    expect(t.x).toBeCloseTo(Math.tan(Math.tan(WORLD_HALF_HFOV)) / 320, 12);
+    expect(t.y).toBeCloseTo(Math.tan(Math.tan(WORLD_HALF_HFOV) * 448 / 640) / 224, 12);
+    expect(t.y).toBeCloseTo(0.0023820, 6);
     const a = new Accuracy(HELD_RIFLE);
     a.round(0, 'stand');                                             // size 8, knock -4.8
     const c = a.cone(0, 1);
@@ -765,5 +765,33 @@ describe('the view effects of a tick replayed at a switch', () => {
     if (r.replayed) a.undoViewTick();
     a.applyViewPath(r.path);
     expect(a.state().exertion).toBeCloseTo(Math.min(1, before.exertion + 0.5), 12);
+  });
+});
+
+/**
+ * HFOV-EXACT-35 (LATER 1765; research 84 s5; reading, pending review): the world loader overwrites the camera record's
+ * hfov. r0004 `FUN_00336340` (zdb::CSaveLoad::Load; r0001 `FUN_00318da0`) copies the `cameras/camera` record in, then calls
+ * `FUN_00292820` (SetHalfHorizontalFOVRadians; r0001 `FUN_00291490`) with the literal f32 0x3f1c61aa, 35 deg exact
+ * (D4:L238279; r0001 D:L217205), on every map. The cone (`FUN_005c3cb0`, D4:L515905) reads the +0x290 that call sets.
+ * The disc's 0.6109 (0x3f1c63f1; MP8 0x3f1374bc, 33 deg) is read and discarded.
+ */
+describe('HFOV-EXACT-35 (LATER 1765): the world loader\'s 35 deg', () => {
+  const f32 = (hex: number): number => { const v = new DataView(new ArrayBuffer(4)); v.setUint32(0, hex); return v.getFloat32(0); };
+
+  it('the world runs hfov 35 deg exact, f32 0x3f1c61aa, not the record\'s 0.6109', () => {
+    expect(WORLD_HALF_HFOV).toBe(f32(0x3f1c61aa));
+    expect(MAP_FOV.hfov).toBe(WORLD_HALF_HFOV);
+    expect(MAP_FOV.hfov).not.toBe(0.6109);
+  });
+
+  it('the cone factor is the capture fit\'s 0.0016840952 (RIFLE-RANGE-A-r0004), not the record\'s 0.0016842424', () => {
+    const factor = tangentPerPixel().y * RADIUS_FACTOR;
+    expect(factor).toBeCloseTo(0.0016840952, 9);
+    expect(Math.abs(factor - 0.0016842424)).toBeGreaterThan(1e-7);
+  });
+
+  it('a map record\'s hfov is overridden, its vfov kept (MP8\'s 33 deg record)', () => {
+    expect(worldFov({ hfov: f32(0x3f1374bc), vfov: 0.4276 })).toEqual({ hfov: WORLD_HALF_HFOV, vfov: 0.4276 });
+    expect(worldFov({ hfov: 0.6109, vfov: 0.4276 })).toEqual(MAP_FOV);
   });
 });

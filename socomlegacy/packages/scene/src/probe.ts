@@ -48,8 +48,23 @@ export interface Hit {
   owner: CollisionOwner;
 }
 
-/** The record's layer mask when the actor has no last hit: every layer (research 23 section 1.3, `+0x44`). */
+/**
+ * The record's layer mask (`+0x44`, research 23 section 1.3) when it takes every layer: the constructor's default
+ * (r0004 D4:L201046), and `SetMask` over `GetRegion` when the actor has no last polygon (`FUN_002f91a0`
+ * D4:L200803-200813 returns all-ones with none; `FUN_002f9650` D4:L200995-201004; LATER 1005, `regionMask`).
+ */
 export const ALL_LAYERS = 0xffffffff;
+/**
+ * LATER 1005 (reading, pending review; research 382 s10): a record's layer mask from a stood-on polygon's region word --
+ * `DiIntersect::SetMask` (`FUN_002f9650`, r0004 D4:L200995-201004; r0001 `FUN_002dc660` D:L180480-180490) over
+ * `IntersectStruct::GetRegion` (`FUN_002f91a0`, D4:L200803-200813; r0001 `FUN_002dc1b0` D:L180286-180300): no polygon or
+ * a word of 0 is every layer, any other word or-ed with 1. The walker's record takes it from the last altitude pick's
+ * polygon (`FUN_005b6620` D4:L508510-508511); the batch walk tests each model's `1 << m_region_shift` against it
+ * (`modelGate`; `FUN_002eff40` D4:L195585-195587, `TestMask` `FUN_002f9610` D4:L200983-200990).
+ */
+export function regionMask(region: number | null | undefined): number {
+  return !region ? ALL_LAYERS : (region | 1) >>> 0;
+}
 /** The probe origin over the feet (research 24 section 2; research 23 section 1.2 reads +4.7 and +5.5). */
 export const PROBE_LIFT = 5;
 /** A candidate this far over the origin still counts as under it (`FUN_005b5d40`, research 23 section 1.1). */

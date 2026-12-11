@@ -37,6 +37,13 @@ export interface LaneParts {
   /** Cross's edges and the d-pad's sides (`/testroom`'s: the action lifecycle, the traversal); absent, none. */
   action?(before: Input, after: Input, dt: number): void;
   /**
+   * COD Modern (a browser adaptation, `./controllerModern`): the action button has something to act on now (a door, a
+   * switch, the bomb, a pickup, a climb -- `./matchActions` `pick() !== null`). Its one press is reload/use, and the
+   * original's common gate refuses every offer under a reload (`WalkMode.actionGateShut`), so the paired press is the
+   * use alone then; absent, never.
+   */
+  useOffered?(): boolean;
+  /**
    * PAR-22: the saved fire-mode setting (`DAT_0044d500`, `./fireModeInput` `fireModeSetting`; research 254 s3) -- the
    * menu match's off the session's OPTIONS; absent (`/testroom`, no OPTIONS), DEFAULT, the global never stored.
    */
@@ -75,7 +82,10 @@ export function playerLanes(l: LaneParts, before: Input, after: Input, dt: numbe
   const fireModeSwitch = fireModeInputFor(l).step(after.fireMode, dt, { setting: l.fireModeSetting?.() ?? 'default', consumer: !o.menu && walk.mode() === 'walk' });
   if (fireModeSwitch) firearm.switchFireMode();
   // R3 the reload, as R is (the owner's ruling, 2026-09-29; the game's controller.rdr Default binds R3 to Reload).
-  if (pressed.includes('reload') && walk.mode() === 'walk' && !walk.isDead()) firearm.fire.reload();
+  // COD Modern's paired press with a use on offer is the use alone (`LaneParts.useOffered`); an original layout's
+  // Reload, on its own button, is never asked.
+  const useOnly = pressed.includes('reload') && after.pairedReload === true && after.action && (l.useOffered?.() ?? false);
+  if (pressed.includes('reload') && !useOnly && walk.mode() === 'walk' && !walk.isDead()) firearm.fire.reload();
   if (o.menu) return;
   // W2.6: the crouch on the release (docs/PLAYTEST.md step 8; `playActions`), the stance button's tap and hold, the view.
   const walking = walk.mode() === 'walk';

@@ -1,4 +1,5 @@
 import { rayNearest, rayRecords, type HitBody, type RecordSink } from '../net/hitVolumes';
+import type { PickBody } from '../net/hostageOrder';
 
 interface Target { alive: boolean; body: HitBody; node(name: string): [number, number, number] | null }
 /** Raw renderer adapter for RemotePlayers' numeric aim path: the same posed bone
@@ -33,6 +34,16 @@ export function prototypeTargets() {
         before = distance;
       }
       records.length = kept; return records;
+    },
+    /** XBOX-HOSTAGES: `../remotePlayers` `aimBodies` -- every living drawn body the ray meets within `reach`, by id, for the hostage order's pick. */
+    bodies(eye: [number, number, number], direction: [number, number, number], reach: number): PickBody[] {
+      const out: PickBody[] = [];
+      for (const [id, target] of targets) {
+        if (!target.alive) continue;
+        const distance = rayNearest(eye, direction, reach, target.body);
+        if (distance !== null) out.push({ id, distance });
+      }
+      return out;
     },
     alive(id: number) { return targets.get(id)?.alive ?? false; },
     ids() { return targets.keys(); },

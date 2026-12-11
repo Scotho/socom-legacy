@@ -8,7 +8,7 @@ import type { WalkMode } from '../walk';
 import { WalkSounds } from '../walkSounds';
 import type { FireEvent } from '../fireCore';
 import { RoundAudioHost } from '../roundAudioHost';
-import { workerRenderer, type OffThreadRenderer, type RenderWorker } from '../offThreadRender';
+import { startRenderWorker, type OffThreadRenderer } from '../offThreadRender';
 
 export type WalkingSound = Pick<MatchSound, 'audio' | 'frame' | 'playEvent' | 'remoteStep' | 'setData' | 'setLoops' | 'dispose' | 'sceneSound' | 'ladderSlide' | 'ladderLand'> & {
   readonly roundAudio: RoundAudioHost;
@@ -31,8 +31,7 @@ export type WalkingSound = Pick<MatchSound, 'audio' | 'frame' | 'playEvent' | 'r
  * tests) or it cannot start: the plays then render at their call, as on every other page.
  */
 function renderWorker(): OffThreadRenderer | null {
-  if (typeof Worker !== 'function') return null;
-  try { return workerRenderer(new Worker(new URL('../soundRenderWorker.ts', import.meta.url), { type: 'module' }) as unknown as RenderWorker); } catch { return null; }
+  return startRenderWorker();   // SOUND-WORKER: the one starter every page shares (`../offThreadRender`)
 }
 
 export function walkingSound(audio: GameAudio, walk: WalkMode, fly: FlyCamera, renderer: OffThreadRenderer | null = renderWorker()): WalkingSound {

@@ -528,7 +528,7 @@ export function createSplitViews(o: SplitViewsOptions): SplitViews {
         if (e.button !== 0) return;
         e.preventDefault();
         e.stopPropagation();
-        el.setPointerCapture(e.pointerId);
+        try { el.setPointerCapture(e.pointerId); } catch { return; /* the pointer is gone: no drag begins, as when the call threw (no release would come) */ }
         const box = viewport.getBoundingClientRect();
         const move = (ev: PointerEvent): void => {
           const q = [...ratiosOf(layout)];

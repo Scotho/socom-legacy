@@ -217,11 +217,12 @@ the frame it runs out sets the next sub-state and runs its case at once. `FUN_00
 | 5 | the watch (§2.3) | D:L511865-511894 |
 | 6 | crouch with the default delay; 10 s -> 5 | D:L511896-511899 |
 
-So a spawned hostage stands, after 2 s (60 game frames) enters sub-state 2 and asks the crouch, which lands after the
-default stance delay -- 0.25 + U(0, 0.95) s (`FUN_00563100` D:L427285-427300), counted down by the post-tick
+So a spawned hostage stands, after 2 s (60 game frames) enters sub-state 2 and asks the crouch, which falls due after
+the default stance delay -- 0.25 + U(0, 0.95) s (`FUN_00563100` D:L427285-427300), counted down by the post-tick
 `FUN_0056f970` (D:L432948-432953: dt subtracted while the asked stance differs, applied below 0) -- and 5 s (150
-frames) later enters sub-state 5 for good. HOLD (§2.5) re-enters sub-state 2, so a held hostage crouches and watches
-again.
+frames) later enters sub-state 5 for good. HOLD (§2.5) re-enters sub-state 2, so a held hostage asks the crouch again
+and watches again. *[2026-11-26, HOSTAGE-START-POSE, §9: the crouch is asked, but the body's stance gate refuses it on
+the escortee's `No_weapon anim set` -- the hostage stays standing, as the original's do.]*
 
 ### 2.3 The watch (sub-state 5)
 
@@ -367,6 +368,11 @@ character from HX-1's welcome list and `hostageState`.
 | `HOSTAGE_HIDDEN_READING` | inactive at 0: unpicked, unhit, unseen | D:L422203-422212; `FUN_002d6260` D:L176893, `FUN_002d61b0` D:L176837 | reading (HX-2) |
 | `HOSTAGE_HANDS_PLACEHOLDER` | ignored | byte 0x7e -> `FUN_005dfe30` untraced (199 §12.10) | placeholder (HX-2); C2 settles it |
 | `HOSTAGE_HEALTH_READING` | `mp_hostage_extract`: 8 / 40 / 10 / 10 / 15 / 15, armour 0 | `character.rdr` through `healthOf`; 189 §2, §14.11 | reading (HX-2: the read, not a literal) |
+| `STANCE_GATE_SETS_READING` | match `hostageStanceGate.ts` | seven of the 18 sets' `Crouch` / `Pistol crouch` / `Prone`, include lists and entry counts (§9; checked against the fixture by `hostageStanceGateDisc.test.ts`): `RUN/READERC.ZAR` `animset.rdr` through `@s2u/archive`; reading, pending review (HOSTAGE-START-POSE) |
+| `ESCORTEE_ANIM_SET_READING` | match `hostageStanceGate.ts` | `No_weapon anim set` (+ `GLOBAL`), `character.rdr` `mp_hostage_extract`'s `anim_set` (§1); reading, pending review (HOSTAGE-START-POSE) |
+| `STANCE_GATE_ACTIONS_READING` | match `hostageStanceGate.ts` | 0x12 `Crouch`, 0x54 `Pistol crouch`, 0x1a `Prone`: the r0001 image's action-type name table at 0x661060 (§9); reading, pending review (HOSTAGE-START-POSE) |
+| `CAN_CROUCH_WATER_READING` | match `hostageStanceGate.ts` | 8.5: CanCrouch refuses in water deeper (`FUN_0058ae10` D4:L484996-485022); the room passes no depth for a hostage (its set fails first); reading, pending review (HOSTAGE-START-POSE) |
+| `STANCE_GATE_PRONE_READING` | match `hostageStanceGate.ts` | `'kept without Prone'`: a prone on a set with no `Prone` keeps the held stance -- SealAnim's re-stance from the top play (D4:L485776-485777); inferred, the second mechanism (§9); reading, pending review (HOSTAGE-START-POSE) |
 
 ## 6. The wiring owed
 
@@ -438,3 +444,80 @@ Tests: `packages/viewer/test/effects.test.ts` ("RANGE_TEST: 0x40 <, ...", the co
 particles with the camera 30 or 129 from the hit, the far set's 19 at 131 or 200). Evidence kinds apart: unit test,
 dev-disc test, source inspection (the decomp, the disc's programs), a rendered headless browser run (the page's own
 room, SwiftShader; before and after pictures kept out of git). Not measured: the original's blood on a capture.
+
+## 9. The body's stance gate: the escortee stays standing (HOSTAGE-START-POSE, 2026-11-26)
+
+- Status: **reading, pending review** (simulation track). Sources: atlas-waves' read `hostage-start-pose-READ.md`
+  (2026-11-26; its §1 citation table, §6 of `hostage-follow-offer.md`, §4's `animset.rdr` read) and seat-shadow's
+  capture **FISHHOOK-L2-E8-r0004** (PC 3, r0004, MP71), `runs/SPAWN4-untouched.csv`: 4 round spawns x 3 hostages,
+  40,000 consecutive frames, 1 missed -- the posture `H+0x174` stays 0. The forced request (`C+0x279` = 1, `+0x280` =
+  0.25: `H+0x374` reads 1 for one frame, then copied back) is seat-shadow's PC 3 MP71 memory reads (the read's §6), not
+  SPAWN4.
+  `D4:L` is the r0004 decompilation, `D:L` r0001's.
+- **The request is made** and kept: sub-state 2's `FUN_00568440(-1.0, ctrl, 1)` (r0004 D4:L554610 in `FUN_00609110`,
+  D4:L554607-554612; r0001 D:L511820-511825), the writer `FUN_00568440` (D4:L466425-466440; r0001 `FUN_00563100`
+  D:L427285-427300, identical) -- the port's `setStance`. The post-tick (`FUN_00574cf0` D4:L473451-473456; r0001
+  `FUN_0056f970` D:L432944-432953) counts its delay and calls `FUN_00567eb0` (D4:L466243-466275; r0001 `FUN_00562b70`
+  D:L427105-427140), which clears the controller's request (`+0x279` none, `+0x280` 0) and writes the body's (`+0x374`).
+- **The body refuses it.** CanChangeStance (r0004 `FUN_00558080` D4:L457618-457770; r0001 `FUN_00552ec0`
+  D:L418914-419016, changed) asks, for a crouch from standing on a local body, CanCrouch (r0004 `FUN_0058ae10`
+  D4:L484996-485022; r0001 `FUN_005857e0` D:L444332-444360): true for the launcher set (`DAT_0044d408`); otherwise
+  action 0x12 `Crouch` and 0x54 `Pistol crouch` must resolve in the body's set (own entries and its `include`), and no
+  water deeper than 8.5. Refused online with the body at 0 or 2, r0004 copies the request back (`+0x374` = `+0x174`,
+  D4:L457722-457726); r0001 returned 0 there (D:L418973-418974). The next post-tick re-syncs `+0x278` from the body
+  (`FUN_00604110`; r0001 `FUN_005fc910` D:L509267-509278): the stance kept, the request gone.
+- **The disc** (`RUN/READERC.ZAR` `animset.rdr`, through `@s2u/archive`'s `Zar` and `parseRdr`; ids from the r0001
+  image's action-type name table at 0x661060: 0x12 `Crouch`, 0x54 `Pistol crouch`, 0x1a `Prone`). The file holds 18
+  sets; the transcription (`STANCE_GATE_SETS_READING`) covers seven of them -- the escortee's, its include, the two
+  controls with their second include `SOLDIER`, the Restrained and launcher sets -- and
+  `packages/match/test/hostageStanceGateDisc.test.ts` checks each against the fixture (include list, entry count, the
+  three actions). The other eleven (the POW, Torturer, Guard idle, defusebomb, turret, computer and Surrender sets, each
+  `include GLOBAL`) are not transcribed: no AI hostage is built on them.
+
+  | set | include | entries | `Crouch` | `Pistol crouch` | `Prone` | CanCrouch |
+  |---|---|---|---|---|---|---|
+  | `GLOBAL` | -- | 110 | no | no | no | -- |
+  | `SOLDIER` | -- | 108 | no | no | no | -- |
+  | `No_weapon anim set` (the escortee's) | GLOBAL | 10 | yes | no | no | fails |
+  | `Seal anim set` | GLOBAL, SOLDIER | 84 | yes | yes | yes | passes |
+  | `Guard anim set` | GLOBAL, SOLDIER | 105 | yes | yes | yes | passes |
+  | `Restrained anim set` | GLOBAL | 15 | yes | no | yes | fails |
+  | `launcher anim set` | GLOBAL | 7 | yes | no | no | passes (the launcher rule) |
+
+  *[Fold 1 of review 1, 2026-11-26: the Seal and Guard sets include `GLOBAL` and `SOLDIER`, not `GLOBAL` alone; the
+  include is a list in the transcription. No answer changes: neither include names any of the three actions.]*
+
+- **Prone, the second mechanism (inferred).** The prone gate (r0004 `FUN_0058a240`, D4:L457683-457687; r0001
+  `FUN_00584c10` D:L444020-444032) is not refused here: it refuses only with the body's water flag set and a depth
+  over 2.0 -- water only. Before the body is reached, the controller's writer `FUN_00562b70` (r0001 D:L427119-427126)
+  asks `FUN_00562c80` for any request that differs from the held stance (D:L427119-427120) and, for a prone request
+  only, uses its answer: when it answers 0, it writes a crouch to the body instead -- which
+  CanCrouch then refuses on the escortee's set, so the stance is kept either way; `FUN_00562c80` itself is not read
+  here, and the port does not model the downgrade (no answer changes on `No_weapon`; on another set it could, if
+  `FUN_00562c80` answers 0 -- no AI hostage the room makes is on one). The grenade dive (Virtual14, r0004 `FUN_00561670`;
+  atlas-waves' second read `hostage-prone-second-read.md`, quoted in the read's §6) takes prone ungated, outside this
+  path; not re-read here, not built. But SealAnim re-stances `+0x174` from the top play every Tick (D4:L485776-485777;
+  atlas-waves' `hostage-prone-stack.md`), so a body whose set names no `Prone` keeps the stance its play shows:
+  standing, for the escortee. The port keeps the held stance (`STANCE_GATE_PRONE_READING`).
+- **Built.** `packages/match/src/hostageStanceGate.ts` (new: `StanceAnimSet`, `hasAction`, `canCrouch`, `gateStance`,
+  the readings of §5); `packages/match/src/hostageAi.ts`: the due request and `setStanceNow` go through `applyStance`
+  (the gate; the request cleared to the stance held, the delay 0); `HostageAiOptions.animSet`, default
+  `ESCORTEE_ANIM_SET_READING`. Every path that writes the request reaches it: sub-states 1, 2, 6 and 3, the follow's
+  copy of the leader's posture (state 9, `setStance(-1, motion.stance)`; CAiSFollow::Tick D4:L551301-551309), 0x1b's
+  asks (subs 0, 3, 7, 8) and 0x13's exit. Not built: the blend gate, `IsCurrentBlend(body, 0x19)` and the clearance
+  probe (D4:L457633-457714; the probe is ruled out as the systematic cause by the read). The set's names are a
+  transcription (`STANCE_GATE_SETS_READING`), not loaded from the disc at run time: the room holds no set's type names.
+- **Open.** `AnimSet::AnimId` (`FUN_005e3e80`, r0001 D:L495932-495953) is a flat per-set table lookup by id (bounds
+  check, then the table's slot, 0xffff for an empty one) with no include walk at lookup time; how an include fills that
+  table when the set loads is not read. It cannot change these results: neither include (`GLOBAL`, `SOLDIER`) names
+  `Crouch`, `Pistol crouch` or `Prone`, so every set answers from its own entries whether or not the include is merged.
+  The follow's posture copy is taken to use the same writer as `setStance`; `FUN_00562c80` (the prone downgrade's test)
+  is not read.
+- Tests: `packages/match/test/hostageStartPose.test.ts` (new); updated `hostageAi`, `hostageCower`, `hostageShotAt`
+  (the escortee stands; the 0x13 exit's re-ask measured on the Seal set); `hitboxTrace` and central
+  `roomHostageOrderEye` force the kneel as a test instrument (their subject is the pick on a kneeling body).
+  `hitboxTraceOutputs`' two hashes RE-PINNED (f9a137f1d3; base fde26bd205 vs the branch printed on Shadow PC 5, a PC run):
+  off = on on both rooms; MP6's order now lands at the shallow pitches -15..-27 (a standing, taller hostage); on the flat
+  floor rounds 1-2 at feet + 9.5 now kill hostage 1 (3254 trace lines, was 3304) -- inferred: the placeholder body's part
+  struck changes with the posture (the near arm crouched, the body standing; `viewer/src/net/hitVolumes.ts` placeholder
+  volumes, HIT_VOLUMES_PLACEHOLDER), not traced part by part.

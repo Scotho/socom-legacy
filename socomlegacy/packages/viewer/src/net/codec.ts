@@ -145,13 +145,30 @@ export const dqSway = (q: number): number => q * VIEW_SWAY_STEP_ADAPTATION;
  */
 export const viewState = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= 12 ? v : 0);
 
+/**
+ * D23 / LATER 1582 (`Command.repitch`): bit 7 of a command's view byte -- the view switch's re-pitch rides that command.
+ * The view is the byte's low seven bits (`viewState`: 0-12 itself, past 12 no view); an older room read the whole byte, so
+ * a command with the bit read as view 0 there for its one tick (its watchers' relayed view of that player flickering to
+ * third person for the tick) -- the page and its room ship together (no protocol change).
+ */
+export const REPITCH_BIT = 0x80;
+
+/**
+ * AUTO-STEP-UP-SETTING (`Command.manualStepUp`; the owner's setting, 2026-12-05): bit 6 of a command's view byte -- set,
+ * the player turned the automatic step-up off. The view is the byte's low bits (`viewState`, 0-12 in bits 0-3), so the
+ * bit is masked out before the view is read and changes no view; a command without it writes the byte as before. An
+ * older room read the whole byte past 12 as view 0, so a command with the bit read as view 0 there (its watchers' view of
+ * that player third person) -- the page and its room ship together (no protocol change).
+ */
+export const MANUAL_STEP_UP_BIT = 0x40;
+
 /** Seconds to milliseconds, 0..65534; 65535 is none. */
 const qSeconds = (s: number | null): number => (s === null || !Number.isFinite(s) || s < 0 ? 0xffff : Math.min(0xfffe, Math.round(s * 1000)));
 const dqSeconds = (q: number): number => (q === 0xffff ? -1 : q / 1000);
 
 /** A command as the server will read it: the quantisers applied (the client predicts with this, not the raw input). */
 export function quantiseCommand(c: Command): Command {
-  const { raised, ...rest } = c;
+  const { raised, manualStepUp, ...rest } = c;
   return {
     ...rest,
     forward: dqStick(qStick(c.forward)), right: dqStick(qStick(c.right)),
@@ -159,6 +176,8 @@ export function quantiseCommand(c: Command): Command {
     separate: c.separate === true,                               // SEP-POP: the wire's bit, always read back
     ...(raised ? { raised: true } : {}),                         // ER-2: the wire's bit, read back only when set
     view: viewState(c.view), swayX: dqSway(qSway(c.swayX ?? 0)), swayY: dqSway(qSway(c.swayY ?? 0)),   // WIRE-16: always read back
+    ...(c.repitch === true ? { repitch: true as const } : {}),     // D23: the view byte's bit 7, read back only when set
+    ...(manualStepUp === true ? { manualStepUp: true as const } : {}),   // AUTO-STEP-UP-SETTING: bit 6, read back only when set
   };
 }
 
@@ -184,7 +203,8 @@ export function encodeCommands(batch: CommandBatch): Uint8Array {
     w.u16(qYaw(c.yaw)); w.i16(qPitch(c.pitch)); w.i16(qTurn(c.turn));
     w.u16(c.buttons & 0xffff);
     w.u8((c.stance & 0x07) | (c.separate ? 0x08 : 0) | ((c.weapon & 0x07) << 4) | (c.raised ? 0x80 : 0));
-    w.u8(viewState(c.view)); w.i8(qSway(c.swayX ?? 0)); w.i8(qSway(c.swayY ?? 0));   // protocol 16: the view's tail
+    w.u8(viewState(c.view) | (c.repitch === true ? REPITCH_BIT : 0) | (c.manualStepUp === true ? MANUAL_STEP_UP_BIT : 0));   // protocol 16: the view; D23 its bit 7; AUTO-STEP-UP-SETTING its bit 6
+    w.i8(qSway(c.swayX ?? 0)); w.i8(qSway(c.swayY ?? 0));
   }
   return w.bytes();
 }
@@ -198,11 +218,12 @@ export function decodeCommands(bytes: Uint8Array): CommandBatch {
   for (let i = 0; i < n; i++) {
     const seq = r.u32(), forward = dqStick(r.i8()), right = dqStick(r.i8()), yaw = dqYaw(r.u16()), pitch = dqPitch(r.i16());
     const turn = dqTurn(r.i16()), buttons = r.u16(), sw = r.u8();
-    const view = viewState(r.u8()), swayX = dqSway(r.i8()), swayY = dqSway(r.i8());   // protocol 16: a byte past 12 is no view
+    const vb = r.u8(), view = viewState(vb & ~(REPITCH_BIT | MANUAL_STEP_UP_BIT) & 0xff), swayX = dqSway(r.i8()), swayY = dqSway(r.i8());   // protocol 16: past 12 is no view; D23 bit 7; bit 6
     commands.push({
       seq, forward, right, yaw, pitch, turn, buttons, stance: sw & 0x07, weapon: (sw >> 4) & 0x07, separate: (sw & 0x08) !== 0,
       ...((sw & 0x80) !== 0 ? { raised: true } : {}),          // ER-2 (protocol 14): only when set, as a command without it
-      view, swayX, swayY,
+      view, swayX, swayY, ...((vb & REPITCH_BIT) !== 0 ? { repitch: true as const } : {}),
+      ...((vb & MANUAL_STEP_UP_BIT) !== 0 ? { manualStepUp: true as const } : {}),   // AUTO-STEP-UP-SETTING: only when set
     });
   }
   return { viewTick, commands };

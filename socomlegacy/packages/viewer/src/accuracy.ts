@@ -169,7 +169,7 @@ export const SWAP_KNOCK_READING = 'carried' as const;
 /**
  * AS-34 L77 (reading, pending review; research 84 s8): the camera scale `cam+0x474` a scoped pull's second round is
  * clamped by. The only stores to `cam+0x474` in r0004 are five camera functions (0x295010, 0x2967f0, 0x296c70, 0x297a80,
- * 0x29c650), each from the running magnification; the drop 0x5492c0's two camera calls (0x292930, 0x2928e0) write
+ * 0x29c7f0), each from the running magnification; the drop 0x5492c0's two camera calls (0x292930, 0x2928e0) write
  * `+0x480` / `+0x484` only (not chased below its direct callees), so at the round's Recoil the scale is the scope's.
  * Settled by Q-256 step (3): `cam+0x474` read beside `+0x200` on the first unscoped frame of a scoped burst.
  */
@@ -208,8 +208,25 @@ export interface Cone { offsetX: number; offsetY: number; radius: number }
 
 /** The frame's field of view the tangents are taken from: the map camera's half-angles, radians. */
 export interface Fov { hfov: number; vfov: number }
-/** Every map's `cameras/camera fov (0.6109 0.4276)` (research 72; `camera.ts`). */
-export const MAP_FOV: Fov = { hfov: 0.6109, vfov: 0.4276 };
+/**
+ * HFOV-EXACT-35 (LATER 1765; research 84 s5; reading, pending review): the world's horizontal half-angle, 35 deg exact (f32
+ * 0x3f1c61aa). The world loader r0004 `FUN_00336340` (zdb::CSaveLoad::Load; r0001 `FUN_00318da0`) copies the map's
+ * `cameras/camera` record in, then calls `FUN_00292820` (SetHalfHorizontalFOVRadians; r0001 `FUN_00291490`) with this
+ * literal (D4:L238279; r0001 D:L217205) on every map, MP8's 33-deg record included; the cone (`FUN_005c3cb0` D4:L515905)
+ * reads the +0x290 it sets. The record's own hfov is read and discarded.
+ */
+export const WORLD_HALF_HFOV = Math.fround((35 * Math.PI) / 180);
+
+/**
+ * The world camera's half-angles: the loader's hfov (`WORLD_HALF_HFOV`, LATER 1765) by every map's record vfov 0.4276
+ * (`cameras/camera fov (0.6109 0.4276)`, research 72; its 0.6109 hfov is overwritten at load). The vertical is LATER 1293's.
+ */
+export const MAP_FOV: Fov = { hfov: WORLD_HALF_HFOV, vfov: 0.4276 };
+
+/** A map's camera record as the world runs it (LATER 1765): its hfov overwritten by the loader's 35 deg (read and discarded), its vfov kept. */
+export function worldFov(record: Fov): Fov {
+  return { hfov: WORLD_HALF_HFOV, vfov: record.vfov };
+}
 
 /**
  * `FUN_005bd100`'s pixel-to-tangent factors. `camera+0x290` is `(W/2) / tan(hfov)` (`FUN_002915f0`), so `W / it` is
@@ -247,8 +264,10 @@ export const CARRIED_FALL_Y_READING = 0;
 
 /**
  * AS-34 L78 (reading, pending review): the body's own velocity `+0x2c..+0x34` (the base term) in the air. Zero after a
- * running jump's launch (r0004 0x5838a0 zeroes it at 0x583a08-0x583a10; IQ-158 B13-BLOOM-PC2 saw 0 on every airborne
- * frame). On any other flight the port keeps the mover's own velocity (its fall's y included) -- a departure (the fresh
+ * jump's launch at 15 u/s or more, walking or running (r0004 FUN_00552790 zeroes +0x2c / +0x34 and sets +0x30 to
+ * -(+0x1340) while action 8 / 9 or the dive is on the stack, D4:L455096-455109; was cited as 0x5838a0 at
+ * 0x583a08-0x583a10, which is the dive's start, DiveToProne -- atlas-waves' WALKJUMP-AIRBODY read; IQ-158 B13-BLOOM-PC2
+ * saw 0 on every airborne frame, RIFLE-RANGE-T's T1walk rows 0 on all 66). On any other flight the port keeps the mover's own velocity (its fall's y included) -- a departure (the fresh
  * review's F5): in the fall's blends 8 and 9 the original's is (0, minus the fall speed `+0x1340`, 0) (r0004
  * 0x552a98-0x552af8; r0001 D:L416500-416513). The fix is queued, not built (research 84 s3 item 3).
  */

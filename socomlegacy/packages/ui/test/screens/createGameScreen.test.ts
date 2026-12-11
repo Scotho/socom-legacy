@@ -41,14 +41,24 @@ async function named(r: Rig, name: string): Promise<void> {
 // accepted MP5 day): ABANDONED (DAY), [5, 'ABANDONED (DAY)'], right after ABANDONED. RN-1 (2026-11-24): RAT'S NEST (MP8, its
 // 18th record) after NIGHT STALKER -- twelve rows, THE RUINS shifted to row 11. OT.R158 (the owner accepted Rat's Nest
 // (Day), 2026-11-25): RAT'S NEST (DAY), [8, "RAT'S NEST (DAY)"], right after RAT'S NEST -- thirteen rows, THE RUINS at row 12.
-const VIGILANCE = 0, SHADOW_FALLS = 1, FISH_HOOK = 2, CROSSROADS = 3, BLIZZARD = 4, FROSTFIRE = 5, ABANDONED = 6, ABANDONED_DAY = 7,
-  DESERT_GLORY = 8, NIGHT_STALKER = 9, RATS_NEST = 10, RATS_NEST_DAY = 11, THE_RUINS = 12;
+// R41 (the owner's word of 2026-11-29: "yes on mixer and foxhunt tuesday"): THE MIXER (MP52) and FOXHUNT (MP53), the 2nd
+// and 3rd records, right after VIGILANCE -- fifteen rows, every row after VIGILANCE shifted by two, THE RUINS at row 14.
+// OT.R193 (the owner, 2026-12-04, the main controller's R518; R529 / R532: MP83 alone for v0.4.40): REQUIEM (MP83, its 12th
+// record) right after CROSSROADS -- sixteen rows, every row from BLIZZARD on shifted by one, THE RUINS at row 15.
+// R993 (the owner's word of 2026-12-06 in the main controller's seat: "ship it as a possible known issue, ill check later"):
+// CHAIN REACTION (MP81, its 10th record) right after CROSSROADS -- seventeen rows, every row from REQUIEM on shifted by one,
+// THE RUINS at row 16.
+// DT (lane DT; the owner's word of 2026-12-09: "Let's bite off death trap and sujo, death trap planned for thursday and sujo
+// planned for sunday"): DEATH TRAP (MP11, its 21st record) right after RAT'S NEST (DAY) -- eighteen rows, THE RUINS at row 17.
+const VIGILANCE = 0, THE_MIXER = 1, FOXHUNT = 2, SHADOW_FALLS = 3, FISH_HOOK = 4, CROSSROADS = 5, CHAIN_REACTION = 6, REQUIEM = 7,
+  BLIZZARD = 8, FROSTFIRE = 9, ABANDONED = 10, ABANDONED_DAY = 11, DESERT_GLORY = 12, NIGHT_STALKER = 13, RATS_NEST = 14,
+  RATS_NEST_DAY = 15, DEATH_TRAP = 16, THE_RUINS = 17;
 /** AVAILABLE MAPS' focus moved to row `i` (LEFT first when the selected list holds it), each step one press. */
 function at(r: Rig, i: number): void {
   if (r.focused() !== 'AVAILABLE_MISSIONS') r.press('LEFT', 8);
   expect(r.focused()).toBe('AVAILABLE_MISSIONS');
-  for (let k = 0; k < 12 && r.list('AVAILABLE_MISSIONS').focus < i; k++) r.press('DOWN', 3);
-  for (let k = 0; k < 12 && r.list('AVAILABLE_MISSIONS').focus > i; k++) r.press('UP', 3);
+  for (let k = 0; k < 18 && r.list('AVAILABLE_MISSIONS').focus < i; k++) r.press('DOWN', 3);
+  for (let k = 0; k < 18 && r.list('AVAILABLE_MISSIONS').focus > i; k++) r.press('UP', 3);
   expect(r.list('AVAILABLE_MISSIONS').focus).toBe(i);
 }
 /** The play list made: SelectGames' CROSS, then CROSS on each row index given, then SQUARE (accept_play_list). */
@@ -75,12 +85,16 @@ describe.skipIf(!HAVE)(`CREATE GAME over the machine${HAVE ? '' : ' (no disc and
     expect(r.text('bar_title')).toBe('CREATE GAME');
   });
 
-  it('init_cg_screen\'s first arrival: 16 players, 6 minutes, 11 rounds, no password, respawn off, friendly fire as global_valves leaves it (0)', async () => {
+  // OT.R230 (the owner, 2026-12-09: "the default for creating rooms set to 4 minute rounds and friendly fire enabled"): the
+  // first arrival starts at 4 minutes and friendly fire on (createGameDefaults.test.ts). Was: "init_cg_screen's first
+  // arrival: 16 players, 6 minutes, 11 rounds, no password, respawn off, friendly fire as global_valves leaves it (0)" --
+  // the original's, kept as CREATE_GAME_ROUND_MINUTES_READING and CREATE_GAME_FRIENDLY_FIRE_READING.
+  it('the first arrival: 16 players, 4 minutes and friendly fire on (OT.R230), 11 rounds, no password, respawn off', async () => {
     const r = await screen();
-    expect([r.valve('MaxPlayersValve'), r.valve('RTimeValve'), r.valve('RCountValve'), r.valve('PasswordValve'), r.valve('mp_allow_respawn')]).toEqual([16, 6, 11, 0, 0]);
-    expect([r.valve('mp_max_round_time'), r.valve('mp_max_rounds'), r.valve('MaxSpectatorsValve'), r.valve('mp_persistent')]).toEqual([360, 11, 8, 1]);
-    expect([r.text('NumPlayCountVal'), r.text('RoundTimeVal'), r.text('RoundCountVal'), r.text('passwd_toggle_val')]).toEqual(['16', '6 minutes', '11', 'NO']);
-    expect([r.text('respawn_type_val'), r.text('FF_type_val'), r.text('EQ_limitsDesc')]).toEqual(['Respawn is disabled.', 'Friendly Fire is disabled.', 'No limitations']);
+    expect([r.valve('MaxPlayersValve'), r.valve('RTimeValve'), r.valve('RCountValve'), r.valve('PasswordValve'), r.valve('mp_allow_respawn')]).toEqual([16, 4, 11, 0, 0]);
+    expect([r.valve('mp_max_round_time'), r.valve('mp_max_rounds'), r.valve('MaxSpectatorsValve'), r.valve('mp_persistent'), r.valve('mp_friendly_fire')]).toEqual([240, 11, 8, 1, 1]);
+    expect([r.text('NumPlayCountVal'), r.text('RoundTimeVal'), r.text('RoundCountVal'), r.text('passwd_toggle_val')]).toEqual(['16', '4 minutes', '11', 'NO']);
+    expect([r.text('respawn_type_val'), r.text('FF_type_val'), r.text('EQ_limitsDesc')]).toEqual(['Respawn is disabled.', 'Friendly Fire is enabled.', 'No limitations']);
     expect(r.focused()).toBe('gamename_btn');
     expect(r.text('DescriptionText')).toBe('¦ Enter the name of your game.');
   });
@@ -99,7 +113,9 @@ describe.skipIf(!HAVE)(`CREATE GAME over the machine${HAVE ? '' : ' (no disc and
     r.go('RoundTime_btn');
     const seen: [string, number | undefined][] = [];
     for (let i = 0; i < 7; i++) { r.press('CROSS', 4); seen.push([r.text('RoundTimeVal'), r.valve('mp_max_round_time')]); }
-    expect(seen).toEqual([['7 minutes', 420], ['8 minutes', 480], ['9 minutes', 540], ['10 minutes', 600], ['4 minutes', 240], ['5 minutes', 300], ['6 minutes', 360]]);
+    // OT.R230: the walk starts at the owner's 4 minutes (was 6, the original's: 7, 8, 9, 10, 4, 5, 6); the cycle and its
+    // wrap are the disc's SetRT_valve, unchanged.
+    expect(seen).toEqual([['5 minutes', 300], ['6 minutes', 360], ['7 minutes', 420], ['8 minutes', 480], ['9 minutes', 540], ['10 minutes', 600], ['4 minutes', 240]]);
   });
 
   it('ROUND COUNT: 3, 5, 7, 9, 11, 11 wraps to 3 (SetNR_valve)', async () => {
@@ -114,10 +130,11 @@ describe.skipIf(!HAVE)(`CREATE GAME over the machine${HAVE ? '' : ' (no disc and
   it('FRIENDLY FIRE toggles 0 and 1 with its two captions (set_FF_valve)', async () => {
     const r = await screen();
     r.go('FF_btn');
-    r.press('CROSS', 4);
-    expect([r.valve('mp_friendly_fire'), r.text('FF_type_val')]).toEqual([1, 'Friendly Fire is enabled.']);
+    // OT.R230: the row starts on (was off, the original's first arrival), so the first press turns it off.
     r.press('CROSS', 4);
     expect([r.valve('mp_friendly_fire'), r.text('FF_type_val')]).toEqual([0, 'Friendly Fire is disabled.']);
+    r.press('CROSS', 4);
+    expect([r.valve('mp_friendly_fire'), r.text('FF_type_val')]).toEqual([1, 'Friendly Fire is enabled.']);
   });
 
   // OT.R71: RESPAWN is the original's own row again -- offered, in the ring, off at the first arrival (research 163 R163.2).
@@ -146,15 +163,16 @@ describe.skipIf(!HAVE)(`CREATE GAME over the machine${HAVE ? '' : ' (no disc and
     expect([r.valve('PasswordValve'), r.str('PlayerGamePassword'), r.text('passwd_toggle_val')]).toEqual([0, '', 'NO']);
   });
 
-  it('the PLAY LIST popup lists only Vigilance, Shadow Falls, Fish Hook, Crossroads, Blizzard, Frostfire, Abandoned, Desert Glory, Night Stalker, Rat\'s Nest and The Ruins, in missionlist.rdr order, every row taken; no Medley, no Random (OT.R16, OT.R45, R164.3, V13-2, V13-3, DF-14, B5, RN-1, OT.R158)', async () => {
+  it('the PLAY LIST popup lists only Vigilance, The Mixer, Foxhunt, Shadow Falls, Fish Hook, Crossroads, Chain Reaction, Requiem, Blizzard, Frostfire, Abandoned, Desert Glory, Night Stalker, Rat\'s Nest, Death Trap and The Ruins, in missionlist.rdr order, every row taken; no Medley, no Random (OT.R16, OT.R45, R164.3, V13-2, V13-3, DF-14, B5, RN-1, OT.R158, R41, OT.R193, R993, DT)', async () => {
     const r = await screen();
     r.go('SelectGames');
     r.press('CROSS', 10);
     expect(r.node('pop_missionBack')!.visible).toBe(true);
     expect(r.focused()).toBe('AVAILABLE_MISSIONS');
     expect(rows(r, 'AVAILABLE_MISSIONS')).toEqual([
-      '51 VIGILANCE', '64 SHADOW FALLS', '71 FISH HOOK', '72 CROSSROADS', '1 BLIZZARD', '2 FROSTFIRE', '5 ABANDONED', '5 ABANDONED (DAY)', '6 DESERT GLORY',
-      '7 NIGHT STALKER', "8 RAT'S NEST", "8 RAT'S NEST (DAY)", '12 THE RUINS',
+      '51 VIGILANCE', '52 THE MIXER', '53 FOXHUNT', '64 SHADOW FALLS', '71 FISH HOOK', '72 CROSSROADS', '81 CHAIN REACTION', '83 REQUIEM',
+      '1 BLIZZARD', '2 FROSTFIRE', '5 ABANDONED', '5 ABANDONED (DAY)', '6 DESERT GLORY', '7 NIGHT STALKER', "8 RAT'S NEST", "8 RAT'S NEST (DAY)",
+      '11 DEATH TRAP', '12 THE RUINS',
     ]);
     const items = r.list('AVAILABLE_MISSIONS').items;
     expect([...new Set(items.map((it) => Number(it.captions[0])))].sort((a, b) => a - b)).toEqual([...FIRST_RELEASE_MAPS].sort((a, b) => a - b));
@@ -170,10 +188,11 @@ describe.skipIf(!HAVE)(`CREATE GAME over the machine${HAVE ? '' : ' (no disc and
     const pictures = (): string[] => [...r.node('CGBack')!.parent!.children].filter((n) => /^CG(Back|Pic\d+|SS\d+)$/.test(n.name) && n.visible).map((n) => n.name);
     const file = (name: string): string | null => { const c = r.node(name)?.content; return c?.kind === 'sprite' ? c.sprite.texture : null; };
     for (const [index, n] of [
-      [VIGILANCE, 51], [SHADOW_FALLS, 64], [FISH_HOOK, 71], [CROSSROADS, 72], [BLIZZARD, 1], [FROSTFIRE, 2], [ABANDONED, 5], [ABANDONED_DAY, 5],
-      [DESERT_GLORY, 6], [NIGHT_STALKER, 7], [RATS_NEST, 8], [RATS_NEST_DAY, 8], [THE_RUINS, 12],
-      [RATS_NEST_DAY, 8], [RATS_NEST, 8], [NIGHT_STALKER, 7], [DESERT_GLORY, 6], [ABANDONED_DAY, 5], [ABANDONED, 5], [FROSTFIRE, 2], [BLIZZARD, 1], [CROSSROADS, 72], [FISH_HOOK, 71], [SHADOW_FALLS, 64],
-      [VIGILANCE, 51],
+      [VIGILANCE, 51], [THE_MIXER, 52], [FOXHUNT, 53], [SHADOW_FALLS, 64], [FISH_HOOK, 71], [CROSSROADS, 72], [CHAIN_REACTION, 81], [REQUIEM, 83], [BLIZZARD, 1],
+      [FROSTFIRE, 2], [ABANDONED, 5], [ABANDONED_DAY, 5], [DESERT_GLORY, 6], [NIGHT_STALKER, 7], [RATS_NEST, 8], [RATS_NEST_DAY, 8], [DEATH_TRAP, 11], [THE_RUINS, 12],
+      [DEATH_TRAP, 11], [RATS_NEST_DAY, 8], [RATS_NEST, 8], [NIGHT_STALKER, 7], [DESERT_GLORY, 6], [ABANDONED_DAY, 5], [ABANDONED, 5], [FROSTFIRE, 2], [BLIZZARD, 1], [REQUIEM, 83], [CHAIN_REACTION, 81],
+      [CROSSROADS, 72], [FISH_HOOK, 71], [SHADOW_FALLS, 64],
+      [FOXHUNT, 53], [THE_MIXER, 52], [VIGILANCE, 51],
     ] as const) {
       at(r, index);
       expect(r.list('AVAILABLE_MISSIONS').items[index]!.captions[0]).toBe(String(n));
@@ -185,7 +204,7 @@ describe.skipIf(!HAVE)(`CREATE GAME over the machine${HAVE ? '' : ' (no disc and
   });
 
   it('SQUARE accepts the play list on one press from any row (accept_play_list): the popup closed, PLAY LIST showing it', async () => {
-    for (const row of [VIGILANCE, SHADOW_FALLS, FISH_HOOK, CROSSROADS, BLIZZARD, FROSTFIRE, ABANDONED, ABANDONED_DAY, DESERT_GLORY, NIGHT_STALKER, RATS_NEST, RATS_NEST_DAY, THE_RUINS]) {
+    for (const row of [VIGILANCE, THE_MIXER, FOXHUNT, SHADOW_FALLS, FISH_HOOK, CROSSROADS, CHAIN_REACTION, REQUIEM, BLIZZARD, FROSTFIRE, ABANDONED, ABANDONED_DAY, DESERT_GLORY, NIGHT_STALKER, RATS_NEST, RATS_NEST_DAY, DEATH_TRAP, THE_RUINS]) {
       const r = await screen();
       r.go('SelectGames');
       r.press('CROSS', 10);
@@ -196,10 +215,10 @@ describe.skipIf(!HAVE)(`CREATE GAME over the machine${HAVE ? '' : ' (no disc and
       expect([row, r.node('pop_missionBack')!.visible, r.focused()]).toEqual([row, false, 'SelectGames']);
       expect(rows(r, 'PLAYLIST_MAIN')).toEqual(['72 CROSSROADS']);
     }
-  }, 30_000); // thirteen fresh screens, one per row (RN-1 + DAY-4 + OT.R158; twelve were ~3.9 s alone), past vitest's 5 s default beside other files (as REVIEW-DF-14-1 F1)
+  }, 30_000); // eighteen fresh screens, one per row (DT; seventeen with R993; sixteen with OT.R193; fifteen with R41; thirteen with RN-1 + DAY-4 + OT.R158; twelve were ~3.9 s alone), past vitest's 5 s default beside other files (as REVIEW-DF-14-1 F1)
 
   it('TRIANGLE and RIGHT answer on every row: RIGHT moves to the selected list (missiondel_activate), TRIANGLE asks #811 (Back_out_from_play_list)', async () => {
-    for (const row of [VIGILANCE, SHADOW_FALLS, FISH_HOOK, CROSSROADS, BLIZZARD, FROSTFIRE, ABANDONED, ABANDONED_DAY, DESERT_GLORY, NIGHT_STALKER, RATS_NEST, RATS_NEST_DAY, THE_RUINS]) {
+    for (const row of [VIGILANCE, THE_MIXER, FOXHUNT, SHADOW_FALLS, FISH_HOOK, CROSSROADS, CHAIN_REACTION, REQUIEM, BLIZZARD, FROSTFIRE, ABANDONED, ABANDONED_DAY, DESERT_GLORY, NIGHT_STALKER, RATS_NEST, RATS_NEST_DAY, DEATH_TRAP, THE_RUINS]) {
       const r = await screen();
       r.go('SelectGames');
       r.press('CROSS', 10);
@@ -213,9 +232,9 @@ describe.skipIf(!HAVE)(`CREATE GAME over the machine${HAVE ? '' : ' (no disc and
       expect([row, r.shown()]).toEqual([row, true]);
       expect(r.popupText()).toContain('clear out your selected games');
     }
-  }, 30_000); // thirteen fresh screens, one per row (RN-1 + DAY-4 + OT.R158; twelve were ~4.4 s alone), past vitest's 5 s default beside other files (as REVIEW-DF-14-1 F1)
+  }, 30_000); // eighteen fresh screens, one per row (DT; seventeen with R993; sixteen with OT.R193; fifteen with R41; thirteen with RN-1 + DAY-4 + OT.R158; twelve were ~4.4 s alone), past vitest's 5 s default beside other files (as REVIEW-DF-14-1 F1)
 
-  it('Crossroads, Vigilance, Shadow Falls, Fish Hook, Blizzard, Frostfire, Abandoned, Desert Glory, Night Stalker, Rat\'s Nest and The Ruins are added in any order (add_a_mission): row 0 is a map, not Medley, and adds beside the rest', async () => {
+  it('Crossroads, Vigilance, The Mixer, Foxhunt, Shadow Falls, Fish Hook, Chain Reaction, Requiem, Blizzard, Frostfire, Abandoned, Desert Glory, Night Stalker, Rat\'s Nest, Death Trap and The Ruins are added in any order (add_a_mission): row 0 is a map, not Medley, and adds beside the rest', async () => {
     const orders = [
       [CROSSROADS, VIGILANCE, FROSTFIRE], [VIGILANCE, CROSSROADS, FROSTFIRE], [FROSTFIRE, CROSSROADS, VIGILANCE],
       [VIGILANCE, FROSTFIRE, CROSSROADS], [CROSSROADS, FROSTFIRE, VIGILANCE], [FROSTFIRE, VIGILANCE, CROSSROADS],
@@ -225,12 +244,17 @@ describe.skipIf(!HAVE)(`CREATE GAME over the machine${HAVE ? '' : ' (no disc and
       [ABANDONED, SHADOW_FALLS, VIGILANCE], [SHADOW_FALLS, THE_RUINS, ABANDONED, FROSTFIRE],                  // B5
       [RATS_NEST, ABANDONED, VIGILANCE], [THE_RUINS, RATS_NEST, NIGHT_STALKER],                                // RN-1
       [RATS_NEST_DAY, RATS_NEST, VIGILANCE],                                                                   // OT.R158
+      [FOXHUNT, THE_MIXER, VIGILANCE], [THE_RUINS, THE_MIXER, CROSSROADS, FOXHUNT],                            // R41
+      [REQUIEM, CROSSROADS, VIGILANCE], [THE_RUINS, REQUIEM, BLIZZARD],                                        // OT.R193
+      [CHAIN_REACTION, CROSSROADS, VIGILANCE], [THE_RUINS, CHAIN_REACTION, REQUIEM],                           // R993
+      [DEATH_TRAP, CROSSROADS, VIGILANCE], [THE_RUINS, DEATH_TRAP, RATS_NEST_DAY],                             // DT
     ];
     const NAME = [
-      '51 VIGILANCE', '64 SHADOW FALLS', '71 FISH HOOK', '72 CROSSROADS', '1 BLIZZARD', '2 FROSTFIRE', '5 ABANDONED', '5 ABANDONED (DAY)',
-      '6 DESERT GLORY', '7 NIGHT STALKER', "8 RAT'S NEST", "8 RAT'S NEST (DAY)", '12 THE RUINS',
+      '51 VIGILANCE', '52 THE MIXER', '53 FOXHUNT', '64 SHADOW FALLS', '71 FISH HOOK', '72 CROSSROADS', '81 CHAIN REACTION', '83 REQUIEM',
+      '1 BLIZZARD', '2 FROSTFIRE', '5 ABANDONED', '5 ABANDONED (DAY)', '6 DESERT GLORY', '7 NIGHT STALKER', "8 RAT'S NEST", "8 RAT'S NEST (DAY)",
+      '11 DEATH TRAP', '12 THE RUINS',
     ];
-    const NUMBER = [51, 64, 71, 72, 1, 2, 5, 5, 6, 7, 8, 8, 12];
+    const NUMBER = [51, 52, 53, 64, 71, 72, 81, 83, 1, 2, 5, 5, 6, 7, 8, 8, 11, 12];
     for (const order of orders) {
       const r = await screen();
       r.go('SelectGames');
@@ -247,7 +271,7 @@ describe.skipIf(!HAVE)(`CREATE GAME over the machine${HAVE ? '' : ' (no disc and
       const v = r.uiVars.find('PLAYLISTVAR')!.value;
       expect(v.type === 'array' ? v.value.map((e) => (e.type === 'array' && e.value[0]!.type === 'int' ? e.value[0]!.value : -1)) : []).toEqual(order.map((i) => NUMBER[i]));
     }
-  }, 30_000); // seventeen orders over thirteen-row walks (OT.R158; sixteen over twelve with RN-1 + DAY-4; B5's fourteen over ten, twelve over eight were ~3.4 s alone), past vitest's 5 s default beside other files (REVIEW-DF-14-1 F1)
+  }, 30_000); // twenty-five orders over eighteen-row walks (DT; twenty-three over seventeen with R993; twenty-one over sixteen with OT.R193; nineteen over fifteen with R41; seventeen over thirteen with OT.R158; sixteen over twelve with RN-1 + DAY-4; B5's fourteen over ten, twelve over eight were ~3.4 s alone), past vitest's 5 s default beside other files (REVIEW-DF-14-1 F1)
 
   it('CROSS on Vigilance and Frostfire adds them, a repeat too; SQUARE writes PLAYLISTVAR as [number, name] rows and PLAY LIST shows it', async () => {
     const r = await screen();

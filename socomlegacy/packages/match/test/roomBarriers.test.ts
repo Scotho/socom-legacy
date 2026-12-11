@@ -974,7 +974,13 @@ describe('C4-GLASS: the room takes a plant through what the aim looks through (r
   });
   it('through a GLASS pane (0.99): planted (was refused, c4 walled)', () => { expect(plantThrough(GLASS)).toBe(3); });
   it('through a CHAINLINK_FENCE (0.98): planted', () => { expect(plantThrough(CHAINLINK_FENCE)).toBe(3); });
-  it('behind a GLASS_THICK pane (0): refused, the charge kept (c4 walled)', () => { expect(plantThrough(GLASS_THICK)).toBe(4); });
+  // LATER 2063 (R611; re-pointed): a page naming the barrier behind a GLASS_THICK pane is no longer refused by the head's
+  // line (the original plants through a wall); an honest page never names it -- its aim keeps the pane
+  // (viewer/test/c4GlassPick.test.ts KEPT). Was: refused, the charge kept (c4 walled).
+  it('behind a GLASS_THICK pane (0): planted (LATER 2063; was refused, c4 walled)', () => {
+    expect(plantThrough(GLASS_THICK)).toBe(3);
+    expect(lastDrops).toBeNull();
+  });
   // LATER 1139 (research 440 s8): one hip gate for every plant, through a face or not -- |point - hip|^2 < 396
   // (FUN_005be9a0 D:L475400-475405; proven on r0004 by the capture agent-mail/evidence/later1139-c4reach, 2026-11-18). The
   // same distances as the page's table (viewer/test/c4GlassPick.test.ts THROUGH_CASES); the gate's own table is
@@ -987,13 +993,14 @@ describe('C4-GLASS: the room takes a plant through what the aim looks through (r
     expect(lastDrops).toEqual({ 'throw: c4 reach': 1 });
   });
   it('through a CHAINLINK_FENCE at 21 u: refused (c4 reach)', () => { expect(plantThrough(CHAINLINK_FENCE, 21)).toBe(4); });
-  // The main controller's cure A: only the material rule marks a plant through. A ground face (no side bit) the head's
-  // line crosses is a wall exactly as before C4-GLASS ('c4 walled', c4Line's filter passes bit 18 only); one the line
-  // passes above is no matter. LATER 1139: staged at 15 u (was 25), inside the hip gate, so the line alone decides.
+  // The main controller's cure A: only the material rule marks a plant through. LATER 2063 (R611): no face the head's line
+  // crosses refuses a plant now (was: a ground face it crossed was a wall, 'c4 walled'); the hip gate and the pick bound
+  // it. LATER 1139: staged at 15 u (was 25), inside the hip gate.
   const STONE = SOILS.findIndex((m) => m.name === 'STONE') + 2;
-  it('cure A: a ground face (no side bit) the head line crosses at 15 u: refused c4 walled, as before C4-GLASS', () => {
-    expect(plantThrough(STONE, 15, { paneDitype: 1 })).toBe(4);
-    expect(lastDrops).toEqual({ 'throw: c4 walled': 1 });
+  // LATER 2063 (R611; re-pointed): no face the head's line crosses refuses a plant any more. Was: refused c4 walled.
+  it('cure A: a ground face (no side bit) the head line crosses at 15 u: planted (LATER 2063; was refused c4 walled)', () => {
+    expect(plantThrough(STONE, 15, { paneDitype: 1 })).toBe(3);
+    expect(lastDrops).toBeNull();
   });
   it('cure A: an ordinary plant at 15 u over a ground face (2 high, under the head line): planted', () => {
     expect(plantThrough(STONE, 15, { paneDitype: 1, paneTop: 2 })).toBe(3);

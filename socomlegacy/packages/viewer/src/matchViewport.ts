@@ -40,6 +40,70 @@ export const RATIO_FRAME_MAX_MS_ADAPTATION = 1000;
  * in the smoothed average cost a healthy page a step after a single stall.
  */
 export const RATIO_STEP_FRAME_MAX_MS_ADAPTATION = 100;
+/**
+ * RENDER-SCALE-RETURN (a browser adaptation, product track; no original: the console drew one fixed frame and had no hidden
+ * page): how long, ms, `AdaptiveRatio` holds its steps, down and up, after the page is shown again (`pageShown`) or after
+ * a stall (a frame at `RATIO_FRAME_MAX_MS_ADAPTATION`), its counts begun again and its smoothed time re-seeded from the
+ * first frame after it. The value is `ADAPT_EVERY_MS_ADAPTATION`, the least time the trade already leaves between two
+ * changes of its own: a return is waited out as a change is. A waking page's first frames (the page composited again, its
+ * GPU resources restored, a collection) are not its rate, and players saw the ratio walk to its floor on them and stay.
+ */
+export const RENDER_SCALE_RETURN_HOLD_MS_ADAPTATION = ADAPT_EVERY_MS_ADAPTATION;
+/**
+ * RENDER-SCALE-CLIMB (a browser adaptation, product track; the owner, 2026-12-09, "yes please"; no original: the console drew
+ * one fixed frame at a fixed rate): how many of the last unheld frames `AdaptiveRatio` estimates the display's frame
+ * interval from (`displayIntervalMs`: their median, step-clamped as the smoothed time reads them). 32 is half a second at
+ * 60 Hz and a quarter at 120: long enough that dropped frames under half the window cannot move the median, short enough
+ * to follow a window moved to another display within a second. It trades a slower estimate for one no burst moves.
+ */
+export const DISPLAY_INTERVAL_FRAMES_ADAPTATION = 32;
+/**
+ * RENDER-SCALE-CLIMB: the shortest interval the estimate accepts, ms -- a 360 Hz display's, the fastest sold. A shorter
+ * median is no display's (a page not paced by its display, a clock's error) and gives no estimate, so no probe.
+ */
+export const DISPLAY_INTERVAL_MIN_MS_ADAPTATION = 1000 / 360;
+/**
+ * RENDER-SCALE-CLIMB: the longest interval the estimate accepts, a share of the interval aimed at (the target): 60 / 45, so
+ * 45 Hz at the default 16.7 ms (22.27 ms) and 44.4 ms under a 30 fps cap. It trades: no display slower than 45 Hz is served
+ * (none is sold for play), and a page whose steady frame is slower than that is read as slow, not as paced by its display,
+ * and keeps today's rules -- a page between this line and the step down's edge (22.3 to 24.05 ms at 60 Hz) stays where it
+ * is, as before. The value is the slowest display the owner's brief names; it is under `downShare` (1.44), never above the
+ * step down's line.
+ */
+export const DISPLAY_INTERVAL_MAX_SHARE_ADAPTATION = 60 / 45;
+/**
+ * RENDER-SCALE-CLIMB: "keeping up with its display" -- the smoothed frame at most this share over the estimated interval.
+ * A page paced by its display smooths to the interval itself; one dropping one frame in twenty sits 5 % over it (one frame
+ * of two intervals in twenty). It trades: a wider margin would let a page that is falling behind probe up; a narrower
+ * one would refuse a page that drops a frame now and then, which the field's pages at the floor do.
+ */
+export const KEEP_UP_MARGIN_ADAPTATION = 0.05;
+/**
+ * RENDER-SCALE-CLIMB: how long, ms, a page may be out of keeping up and still keep its dwell (and a probe still pass its
+ * trial): an isolated spike is forgiven, a run longer than this is a page behind its display. One dropped frame lifts the
+ * smoothed time 20 % and it is back inside the margin in about seven frames -- 117 ms at 60 Hz, 233 ms at 30 Hz -- so
+ * 500 ms forgives one or two dropped frames in a row at any display the probe serves, and no more. It is the reason a
+ * single dropped frame no longer restarts the wait, as it restarts the existing climb's.
+ */
+export const SPIKE_GRACE_MS_ADAPTATION = 500;
+/**
+ * RENDER-SCALE-CLIMB: a probe's trial, ms. A step up is watched this long, and stepped back at once (without the 2 s gap)
+ * if the page falls behind its display past the spike grace inside it; after it the probe is kept and the ordinary rules
+ * judge it (the step down, and the doubled wait of a step down within 10 s of a climb). Twice `ADAPT_EVERY_MS_ADAPTATION`:
+ * one gap for the smoothed time to settle at the new size (and a GPU's clocks to answer it), one to watch it.
+ */
+export const PROBE_TRIAL_MS_ADAPTATION = 2 * ADAPT_EVERY_MS_ADAPTATION;
+/**
+ * RENDER-SCALE-CLIMB, B (a browser adaptation, product track; LATER 907): how long, ms, a "pixels" verdict stands -- counted
+ * at or below the floor it was taken at, held frames not counted -- before the side test may run again from there. Each
+ * further "pixels" doubles it, to `PIXELS_RETEST_MAX_MS_ADAPTATION`. Two minutes, the top of the owner's "every minute or
+ * two": a re-test returns a page the pixels DO bind to the cap for a few seconds (four times the pixels at a floor of
+ * half the cap: a visible hitch), so it waits longer than the first 'not-pixels' retry (`sideRetryMs`, one minute), whose
+ * page the cap costs nothing; and the existing cases of a pixel-bound page (judged once in their 120 s) still hold.
+ */
+export const PIXELS_RETEST_MS_ADAPTATION = 120_000;
+/** RENDER-SCALE-CLIMB, B: the "pixels" interval's ceiling, ms -- the 'not-pixels' retry's own (`sideRetryMaxMs`, 8 minutes), so a page truly bound by its pixels is re-tested at most every 8 minutes. */
+export const PIXELS_RETEST_MAX_MS_ADAPTATION = 480_000;
 /** A touch dock changes the canvas box without a browser viewport change. */
 export const PICTURE_RESIZE_EVENT = 's2u-picture-resize';
 
@@ -169,6 +233,50 @@ export const ADAPTIVE_V2_ADAPTATION: Readonly<AdaptiveOptions> = {
 /** AQ-8: what the side test has found of a match's trade (`AdaptiveRatio.bound`). */
 export type RatioBound = 'unknown' | 'pixels' | 'not-pixels';
 
+/**
+ * RENDER-SCALE-LINE (a browser adaptation and playtest instrument, product track; no original): what moved the ratio last --
+ * the ordinary step down (`slow`), the panic's two steps (`panic`), the climb (`climb`), the side test's return
+ * (`side-test`) or a moved cap met (`cap`). RENDER-SCALE-CLIMB: a probe out of the dead band and its step back (`probe`).
+ */
+export type RatioStepCause = 'slow' | 'panic' | 'climb' | 'side-test' | 'cap' | 'probe';
+/** RENDER-SCALE-LINE: one change of the ratio -- its direction, its size in steps of the cap's grid (signed), its cause, when (the governor's clock: `frame`'s `now`), from and to. */
+export interface RatioStep { direction: 'down' | 'up'; steps: number; cause: RatioStepCause; at: number; from: number; to: number }
+/**
+ * RENDER-SCALE-LINE: `AdaptiveRatio.snapshot` -- read-only, for the HD pack report's render-scale line. `ratio`: the ratio
+ * last chosen (null before `start`); `startedAt`: the first frame's `now` after `start`; `now`: the last frame's.
+ */
+export interface RatioSnapshot {
+  ratio: number | null; cap: number; floor: number; lastStep: RatioStep | null; side: RatioBound;
+  startedAt: number | null; now: number | null;
+  /** RENDER-SCALE-RETURN: the frame the last `pageShown` began at, and the end of the last return hold (null: none this match). */
+  shownAt: number | null; holdUntil: number | null;
+  /** RENDER-SCALE-CLIMB: the Dynamic resolution switch as the governor holds it (false: the cap held, no trade). */
+  dynamic: boolean;
+}
+
+/**
+ * RENDER-SCALE-CLIMB, C (a browser adaptation, product track): Options > Video's read-only line outside a match -- the
+ * scale is the match's governor's, and no governor runs outside one.
+ */
+export const RENDER_SCALE_READOUT_NO_MATCH = 'The scale applies in a match';
+
+/**
+ * RENDER-SCALE-CLIMB, C (a browser adaptation, product track; no original): Options > Video's "Rendering at" line from the
+ * running match's facts (`./packs/packReport` `PackReport.renderScaleFacts`: the governor's snapshot and the drawing
+ * buffer's size) -- the ratio as a percent of the cap and the buffer's size, e.g. "Rendering at 75% (1440 x 810)"; with
+ * ", lowered automatically to keep the frame rate" while the governor has traded below the cap, ", fixed" with the switch
+ * Off; `RENDER_SCALE_READOUT_NO_MATCH` with no match (or no ratio yet). Pure; it reads, it changes nothing.
+ */
+export function renderingAtWords(f: { scale: RatioSnapshot; width: number | null; height: number | null } | null): string {
+  if (!f || f.scale.ratio === null || !(f.scale.cap > 0)) return RENDER_SCALE_READOUT_NO_MATCH;
+  const pct = Math.round((f.scale.ratio / f.scale.cap) * 100);
+  const w = f.width, h = f.height;
+  const size = typeof w === 'number' && typeof h === 'number' && w > 0 && h > 0 ? ` (${Math.round(w)} x ${Math.round(h)})` : '';
+  const base = `Rendering at ${pct}%${size}`;
+  if (!f.scale.dynamic) return `${base}, fixed`;
+  return f.scale.ratio < f.scale.cap - GRID_EPSILON ? `${base}, lowered automatically to keep the frame rate` : base;
+}
+
 /** AQ-8: the frames whose median is the side test's "frame time now" (the smoothing lags a panic's six; one long frame is not the page's rate). */
 const RECENT_FRAMES = 8;
 
@@ -196,8 +304,8 @@ const GRID_EPSILON = 1e-9;
  * meanwhile) and no step down is taken while the cap is read. A place's frame time is always the LOWEST median of the
  * last eight frames read there over a window of `sideWindowMs` (2 s), so neither one long frame nor a burst that falls
  * on the moment of a check counts as the page's rate. The cap slower than the floor by `sideGain` (15 %) of it: the
- * trade stands ('pixels') and is not judged again that match -- the ordinary steps take the ratio back down and it
- * stays. Not: fewer pixels bought nothing ('not-pixels'), and the ratio stays at the cap. It is judged at the floor and
+ * trade stands ('pixels') -- the ordinary steps take the ratio back down and it stays (RENDER-SCALE-CLIMB, B: until the
+ * verdict has stood `PIXELS_RETEST_MS_ADAPTATION` at the floor, doubling, when the side test runs again from there). Not: fewer pixels bought nothing ('not-pixels'), and the ratio stays at the cap. It is judged at the floor and
  * not on the way: under vsync a page the pixels do help shows nothing until its cost crosses a refresh. The cap is read
  * after the floor for EVERY descent (fold 4, 2026-11-11): a reading taken on the way down is taken because frames are
  * slow -- the hub's run of that day read it at a re-test's first ordinary step, inside a burst, and kept a CPU-bound
@@ -213,6 +321,21 @@ const GRID_EPSILON = 1e-9;
  * It went to the new cap: a page the pixels bind, standing at its floor with the trade found to help, took a cap raised
  * 0.75 -> 1.5 as one change from 0.375 to 1.5, sixteen times the pixels (the field row of that day: the context lost
  * seconds later). A step down from that ratio marks a descent as leaving the cap does, so its re-test is judged too.
+ *
+ * RENDER-SCALE-CLIMB (the owner, 2026-12-09, "yes please"; a browser adaptation, no original): **the probe**. The field's
+ * reports at the floor ran a steady 60 fps (median p50 frame 16.7 ms): the climb asks for a smoothed frame at or under the
+ * target for its wait, and a page between that line and the step down's edge (a dead band of about 42-59 fps), or one
+ * whose 60 Hz frames jitter or drop one now and then (each restarts the wait), never climbed. Now the display's frame
+ * interval is ESTIMATED from the page's own frames (`displayIntervalMs`: the median of the last
+ * `DISPLAY_INTERVAL_FRAMES_ADAPTATION` unheld frames, read at each tick and accepted between
+ * `DISPLAY_INTERVAL_MIN_MS_ADAPTATION` and `DISPLAY_INTERVAL_MAX_SHARE_ADAPTATION` x the target), and a page whose smoothed
+ * frame is within `KEEP_UP_MARGIN_ADAPTATION` of it is keeping up -- a lapse shorter than `SPIKE_GRACE_MS_ADAPTATION` (a
+ * dropped frame) forgiven. Below the cap, keeping up for the climb's own wait (`improveEveryMs`, doubled by its back-off),
+ * and NOT served by the existing climb (its smoothed frame over the climb's line now, or its climb's count restarted by a
+ * spike the probe forgave), the ratio PROBES one step up. A probe that falls behind its display past the grace within
+ * `PROBE_TRIAL_MS_ADAPTATION` steps back at once and doubles the climb's wait (the existing back-off, to 64 s); one that
+ * holds is kept, and the next may follow after the 2 s gap and the wait. The estimate is frozen while a probe is on
+ * trial. The step down, the panic, the side test and the return hold are unchanged and come first.
  */
 export class AdaptiveRatio {
   private readonly opts: Readonly<AdaptiveOptions>;
@@ -261,8 +384,45 @@ export class AdaptiveRatio {
   private sideSince = 0;
   /** AQ-8: the side test's finding for this match. */
   private verdict: RatioBound = 'unknown';
-  /** AQ-8: a verdict was taken back: the trade is not judged again this match. */
+  /** AQ-8: a verdict was taken back: the trade is not judged again (RENDER-SCALE-CLIMB, B: until a "pixels" verdict's interval is up). */
   private sideDone = false;
+  /** RENDER-SCALE-LINE (an instrument): the ratio last chosen, the last change, the first frame's and the last frame's `now`. */
+  private ratioNow: number | null = null;
+  private lastStep: RatioStep | null = null;
+  private startedAt: number | null = null;
+  private lastNow: number | null = null;
+  /** RENDER-SCALE-RETURN: the page shown again, met at the next frame; that frame's `now`; the return hold's end (null: none). */
+  private shownPending = false;
+  private shownAt: number | null = null;
+  private holdUntil: number | null = null;
+  /** RENDER-SCALE-RETURN: the last frame was a stall (a run of stalls holds once, at its first). */
+  private stalled = false;
+  /** RENDER-SCALE-RETURN: the smoothed time is set from the first frame after the hold, not averaged into it. */
+  private reseed = false;
+  /** RENDER-SCALE-CLIMB: the last unheld frames, ms (a ring), how many are in it, and its sorted scratch (no allocation a tick). */
+  private readonly intervals = new Float64Array(DISPLAY_INTERVAL_FRAMES_ADAPTATION);
+  private intervalAt = 0;
+  private intervalCount = 0;
+  private readonly intervalsSorted = new Float64Array(DISPLAY_INTERVAL_FRAMES_ADAPTATION);
+  /** RENDER-SCALE-CLIMB: the display's frame interval as estimated at the last tick, ms (null: none). */
+  private interval: number | null = null;
+  /** RENDER-SCALE-CLIMB: since when the page has kept up with its display (null: it has not), and since when it has been out of it within the grace (null: it is in it). */
+  private keepSince: number | null = null;
+  private keepLapse: number | null = null;
+  /** RENDER-SCALE-CLIMB: a probe on trial -- the ratio it left (null: none), the trial's end, and since when the page has been behind its display in it. */
+  private probeFrom: number | null = null;
+  private probeUntil = 0;
+  private probeLapse: number | null = null;
+  /**
+   * RENDER-SCALE-CLIMB, B: the "pixels" verdict's interval now (0: none taken), the time counted toward it at or below the
+   * floor it was taken at (`pixelsLevel`), and the tick it was last counted from (null: not counting).
+   */
+  private pixelsWait = 0;
+  private pixelsDwell = 0;
+  private pixelsSeen: number | null = null;
+  private pixelsLevel = 0;
+  /** RENDER-SCALE-CLIMB, C: the Dynamic resolution switch (`setDynamic`): false holds the cap and trades nothing. */
+  private dynamic = true;
 
   constructor(private cap: number, opts: Readonly<AdaptiveOptions> = ADAPTIVE_V2_ADAPTATION) {
     this.opts = opts;
@@ -288,8 +448,51 @@ export class AdaptiveRatio {
     this.cap = cap;
   }
 
+  /**
+   * RENDER-SCALE-CLIMB, C (Options > Video's "Dynamic resolution", a browser adaptation): Off holds the cap -- a ratio the
+   * trade had lowered goes back to the cap at the next tick (named 'cap'), a moved cap is still followed, and nothing
+   * trades, down or up (no step, panic, climb, probe or side test). On (the default) trades as before, its counts begun
+   * afresh. The frame cap and every other setting are not this switch's.
+   */
+  setDynamic(on: boolean): void {
+    if (on === this.dynamic) return;
+    this.dynamic = on;
+    this.probeFrom = null;
+    this.probeLapse = null;
+    this.restart();
+  }
+
   /** AQ-8: what the side test has found of this match's trade: nothing yet, the pixels help, or they do not. */
   bound(): RatioBound { return this.verdict; }
+
+  /** RENDER-SCALE-LINE (a playtest instrument): where the ratio stands and what moved it last; reading it changes nothing. */
+  snapshot(): RatioSnapshot {
+    return {
+      ratio: this.ratioNow, cap: this.cap, floor: this.cap * this.opts.floorShare, lastStep: this.lastStep ? { ...this.lastStep } : null,
+      side: this.verdict, startedAt: this.startedAt, now: this.lastNow, shownAt: this.shownAt, holdUntil: this.holdUntil,
+      dynamic: this.dynamic,
+    };
+  }
+
+  /**
+   * RENDER-SCALE-RETURN: the page was shown again (`visibilitychange` to visible; `./matchMount` tells it, so the class
+   * stays free of the page). Met at the next frame, on its clock: the counts begin again and the steps hold for
+   * `RENDER_SCALE_RETURN_HOLD_MS_ADAPTATION`; the ratio stays where it was.
+   */
+  pageShown(): void { this.shownPending = true; }
+
+  /** RENDER-SCALE-RETURN: the return's hold from `now` -- the counts and the side test's ring begun again, the smoothing re-seeded after it. */
+  private returnHold(now: number): void {
+    this.holdUntil = now + RENDER_SCALE_RETURN_HOLD_MS_ADAPTATION;
+    this.reseed = true;
+  }
+
+  /** RENDER-SCALE-LINE: a change of the ratio put on the target and kept for the snapshot (its size in steps of the cap's grid). */
+  private chose(target: RatioTarget, from: number, to: number, cause: RatioStepCause, now: number): void {
+    target.setPixelRatio(to);
+    this.ratioNow = to;
+    this.lastStep = { direction: to < from ? 'down' : 'up', steps: Math.round((to - from) / (this.cap * this.opts.stepShare)), cause, at: now, from, to };
+  }
 
   /** AQ-8: the side test begun afresh (a start; a raised cap, which keeps a descent on its way). */
   private sideReset(keepDescent = false): void {
@@ -298,6 +501,9 @@ export class AdaptiveRatio {
     this.sideDone = false;
     this.sideWait = 0;
     this.sideLow = null;
+    this.pixelsWait = 0;                               // RENDER-SCALE-CLIMB, B: the "pixels" interval begun afresh too
+    this.pixelsDwell = 0;
+    this.pixelsSeen = null;
     if (!keepDescent) this.descending = false;
   }
 
@@ -313,6 +519,13 @@ export class AdaptiveRatio {
   /** The smoothed frame time, ms (`main.ts`'s frame counter reads it). */
   smoothedMs(): number { return this.smoothed; }
 
+  /**
+   * RENDER-SCALE-CLIMB: the display's frame interval as the governor estimates it, ms -- the median of the last
+   * `DISPLAY_INTERVAL_FRAMES_ADAPTATION` unheld frames, read at each tick (frozen while a probe is on trial); null before
+   * the window is full, while held, or when the median is outside the bounds (the class comment).
+   */
+  displayIntervalMs(): number | null { return this.interval; }
+
   /** The renderer at the cap (`main.ts`: `created.setPixelRatio(RATIO_CAP)` once the renderer is up). */
   start(target: RatioTarget): void {
     this.capWas = null;
@@ -322,6 +535,20 @@ export class AdaptiveRatio {
     this.recentCount = 0;
     this.recentAt = 0;
     target.setPixelRatio(this.cap);
+    this.ratioNow = this.cap;                          // RENDER-SCALE-LINE: the start is not a step; the clock begins at the next frame
+    this.lastStep = null;
+    this.startedAt = null;
+    this.lastNow = null;
+    this.shownPending = false;                         // RENDER-SCALE-RETURN: a start begins its counts afresh anyway
+    this.shownAt = null;
+    this.holdUntil = null;
+    this.stalled = false;
+    this.reseed = false;
+    this.intervalCount = 0;                            // RENDER-SCALE-CLIMB: the estimate and any probe begun afresh
+    this.intervalAt = 0;
+    this.interval = null;
+    this.probeFrom = null;
+    this.probeLapse = null;
   }
 
   /**
@@ -333,13 +560,32 @@ export class AdaptiveRatio {
    * page the pixels do help to the cap (the rendered runs of 2026-11-11). Its fold: only the side test's reading (the
    * ring of the last frames, `recentMedian`) takes the real time, up to `RATIO_FRAME_MAX_MS_ADAPTATION`; the smoothed
    * time, the step's edge and the panic read it up to `RATIO_STEP_FRAME_MAX_MS_ADAPTATION`, as they did in v0.4.19.
+   *
+   * RENDER-SCALE-RETURN: the page shown again (`pageShown`, met here) and a stall -- a frame whose real time reaches
+   * `RATIO_FRAME_MAX_MS_ADAPTATION`, the first of a run of them (a page whose every frame is over a second is a rate, and
+   * a hold at each would never let it trade) -- hold the steps for `RENDER_SCALE_RETURN_HOLD_MS_ADAPTATION` as the page's
+   * own hold does (the counts and the side test's ring begun again each frame, `adapt` skipped; a moved cap is still met),
+   * and the first frame after the hold sets the smoothed time instead of joining its average. The stall's own frame is
+   * smoothed as before (the frame counter reads it), and the ratio is not touched.
    */
   frame(dt: number, now: number, target: RatioTarget | null, hold: boolean): boolean {
     if (!(dt > 0)) return false;
     const real = Math.min(dt * 1000, RATIO_FRAME_MAX_MS_ADAPTATION), ms = Math.min(real, RATIO_STEP_FRAME_MAX_MS_ADAPTATION), o = this.opts;
-    this.smoothed += (ms - this.smoothed) * o.ewma;
-    if (hold) { this.restart(); this.recentCount = 0; this.recentAt = 0; }
-    else {
+    this.startedAt ??= now;                            // RENDER-SCALE-LINE: the governor's clock, for the snapshot
+    this.lastNow = now;
+    if (this.shownPending) { this.shownPending = false; this.shownAt = now; this.returnHold(now); }   // RENDER-SCALE-RETURN: the page shown again
+    const stall = real >= RATIO_FRAME_MAX_MS_ADAPTATION;
+    if (stall && !this.stalled) this.returnHold(now);  // RENDER-SCALE-RETURN: a stall, the first of its run
+    this.stalled = stall;
+    const back = this.holdUntil !== null && now < this.holdUntil;
+    if (this.reseed && !back) { this.smoothed = ms; this.reseed = false; }   // RENDER-SCALE-RETURN: the first frame after the hold
+    else this.smoothed += (ms - this.smoothed) * o.ewma;
+    const held = hold || back;
+    if (held) {
+      this.restart(); this.recentCount = 0; this.recentAt = 0;
+      this.intervalCount = 0; this.intervalAt = 0; this.interval = null;   // RENDER-SCALE-CLIMB: the estimate begun again after a hold
+      if (this.probeFrom !== null) { this.probeUntil = Math.max(this.probeUntil, now + PROBE_TRIAL_MS_ADAPTATION); this.probeLapse = null; }   // a trial judges unheld frames
+    } else {
       this.recent[this.recentAt] = real;               // AQ-8: the last frames, the side test's reading (AQ-17: their real time)
       this.recentAt = (this.recentAt + 1) % RECENT_FRAMES;
       if (this.recentCount < RECENT_FRAMES) this.recentCount++;
@@ -348,46 +594,146 @@ export class AdaptiveRatio {
       this.above = this.smoothed > this.target * o.downShare ? this.above + 1 : 0;
       if (this.smoothed <= this.target * (1 + o.climbSlack)) this.underSince ??= now;
       else this.underSince = null;
-      if (target && this.over >= o.panicFrames && this.settled >= o.settleFrames) this.step(now, target, -2);
+      this.intervals[this.intervalAt] = ms;            // RENDER-SCALE-CLIMB: the display interval's window, and keeping up with it
+      this.intervalAt = (this.intervalAt + 1) % DISPLAY_INTERVAL_FRAMES_ADAPTATION;
+      if (this.intervalCount < DISPLAY_INTERVAL_FRAMES_ADAPTATION) this.intervalCount++;
+      this.keepUp(now);
+      if (target && this.dynamic && this.over >= o.panicFrames && this.settled >= o.settleFrames) this.step(now, target, -2, 'panic');
     }
     if (now - this.lastTick <= RATIO_TICK_MS_ADAPTATION) return false;
     this.lastTick = now;
-    if (target && !this.meetCap(now, target)) this.adapt(now, target, hold);
+    if (!held && this.probeFrom === null) this.interval = this.displayEstimate();   // RENDER-SCALE-CLIMB: frozen on a trial
+    if (target && !this.meetCap(now, target)) this.adapt(now, target, held);
     return true;
   }
 
-  /** The counts begun again: a hold, a change, a start (AQ-8: and the side test's window, which reads one place). */
-  private restart(): void { this.settled = 0; this.over = 0; this.above = 0; this.underSince = null; this.sideLow = null; }
+  /**
+   * The counts begun again: a hold, a change, a start (AQ-8: and the side test's window, which reads one place;
+   * RENDER-SCALE-CLIMB: and the probe's dwell).
+   */
+  private restart(): void { this.settled = 0; this.over = 0; this.above = 0; this.underSince = null; this.sideLow = null; this.keepSince = null; this.keepLapse = null; }
+
+  /**
+   * RENDER-SCALE-CLIMB: one unheld frame of keeping up -- the smoothed frame within `KEEP_UP_MARGIN_ADAPTATION` of the
+   * estimated interval. A lapse keeps the dwell until it has lasted `SPIKE_GRACE_MS_ADAPTATION`, then ends it; a probe on
+   * trial notes since when the page has been behind.
+   */
+  private keepUp(now: number): void {
+    const keeping = this.interval !== null && this.smoothed <= this.interval * (1 + KEEP_UP_MARGIN_ADAPTATION);
+    if (keeping) { this.keepLapse = null; this.keepSince ??= now; }
+    else if (this.keepSince !== null) {
+      this.keepLapse ??= now;
+      if (now - this.keepLapse > SPIKE_GRACE_MS_ADAPTATION) { this.keepSince = null; this.keepLapse = null; }
+    }
+    if (this.probeFrom !== null) this.probeLapse = keeping ? null : (this.probeLapse ?? now);
+  }
+
+  /**
+   * RENDER-SCALE-CLIMB: the display interval's estimate from the window -- its median (the mean of the middle two of an
+   * even count), or null with the window not full or the median outside `DISPLAY_INTERVAL_MIN_MS_ADAPTATION` .. the
+   * target x min(`DISPLAY_INTERVAL_MAX_SHARE_ADAPTATION`, `downShare`).
+   */
+  private displayEstimate(): number | null {
+    const n = this.intervalCount, s = this.intervalsSorted;
+    if (n < DISPLAY_INTERVAL_FRAMES_ADAPTATION) return null;
+    for (let i = 0; i < n; i++) {                      // an insertion sort of 32, once a tick
+      const v = this.intervals[i]!;
+      let j = i;
+      while (j > 0 && s[j - 1]! > v) { s[j] = s[j - 1]!; j--; }
+      s[j] = v;
+    }
+    const m = n % 2 ? s[n >> 1]! : (s[(n >> 1) - 1]! + s[n >> 1]!) / 2;
+    const max = this.target * Math.min(DISPLAY_INTERVAL_MAX_SHARE_ADAPTATION, this.opts.downShare);
+    return m >= DISPLAY_INTERVAL_MIN_MS_ADAPTATION && m <= max ? m : null;
+  }
+
+  /**
+   * RENDER-SCALE-CLIMB: a probe may go up now -- below the cap, no probe on trial, an estimate, keeping up (no lapse open)
+   * for the climb's wait, and the existing climb not serving the page: its smoothed frame over the climb's line, or its
+   * count restarted after the dwell began by more than the grace (a spike the probe forgave).
+   */
+  private probeReady(now: number, target: RatioTarget): boolean {
+    const k = this.keepSince;
+    if (k === null || this.keepLapse !== null || this.interval === null || this.probeFrom !== null) return false;
+    if (!(target.pixelRatio() < this.cap - GRID_EPSILON) || now - k < this.climbWait) return false;
+    return this.underSince === null || this.underSince > k + SPIKE_GRACE_MS_ADAPTATION;
+  }
+
+  /**
+   * RENDER-SCALE-CLIMB, B: one tick of the "pixels" verdict's clock -- the time since the last tick counted while the
+   * verdict stands, the page is not held and the ratio is at or below the floor it was taken at; anything else stops it.
+   */
+  private pixelsClock(now: number, ratio: number, hold: boolean): void {
+    if (!this.sideDone || this.verdict !== 'pixels' || hold || ratio > this.pixelsLevel + GRID_EPSILON) { this.pixelsSeen = null; return; }
+    if (this.pixelsSeen !== null) this.pixelsDwell += now - this.pixelsSeen;
+    this.pixelsSeen = now;
+  }
+
+  /** RENDER-SCALE-CLIMB, B: the "pixels" verdict has stood its interval at the floor, and the page is at the floor now: the side test may run again. */
+  private pixelsDue(target: RatioTarget): boolean {
+    return this.sideDone && this.verdict === 'pixels' && this.pixelsWait > 0 && this.pixelsDwell >= this.pixelsWait && this.opts.sideTest !== false
+      && target.pixelRatio() <= this.cap * this.opts.floorShare + GRID_EPSILON;
+  }
+
+  /** RENDER-SCALE-CLIMB: a probe that fell behind its display goes back to the ratio it left, at once, and doubles the climb's wait (a bounce). */
+  private probeBack(now: number, target: RatioTarget): void {
+    const from = this.probeFrom!, ratio = target.pixelRatio();
+    this.probeFrom = null;
+    this.probeLapse = null;
+    this.chose(target, ratio, Math.min(from, this.cap), 'probe', now);
+    this.climbWait = Math.min(this.opts.improveMaxMs, this.climbWait * 2);
+    this.bouncedFrom = ratio;
+    this.lastClimb = null;
+    this.lastChange = now;
+    this.restart();
+  }
 
   /** CPS-4a: the ratio put under a moved cap (`setCap`); true when it changed it (the trade waits its 2 s from here). */
   private meetCap(now: number, target: RatioTarget): boolean {
     const was = this.capWas, ratio = target.pixelRatio();
     this.capWas = null;
     if (!(ratio > this.cap) && !(was !== null && ratio < this.cap && ratio >= was)) return false;
-    target.setPixelRatio(this.cap);
+    this.chose(target, ratio, this.cap, 'cap', now);
     this.lastChange = now;
+    this.probeFrom = null;                             // RENDER-SCALE-CLIMB: a moved cap ends a trial
     this.restart();
     return true;
   }
 
   private adapt(now: number, target: RatioTarget, hold: boolean): void {
     const o = this.opts;
+    if (!this.dynamic) {                               // RENDER-SCALE-CLIMB, C: the switch Off -- the cap held, no trade
+      const ratio = target.pixelRatio();
+      if (Math.abs(ratio - this.cap) > GRID_EPSILON) { this.chose(target, ratio, this.cap, 'cap', now); this.lastChange = now; this.restart(); }
+      return;
+    }
     if (this.lastClimb !== null && now - this.lastClimb >= o.holdResetMs) {
       if (this.bouncedFrom === null || this.climbedTo >= Math.min(this.bouncedFrom, this.cap) - GRID_EPSILON) { this.climbWait = o.improveEveryMs; this.bouncedFrom = null; }
       this.lastClimb = null;
     }
+    if (this.probeFrom !== null && !hold) {            // RENDER-SCALE-CLIMB: the probe's trial -- back at once if behind past the grace
+      if (this.probeLapse !== null && now - this.probeLapse > SPIKE_GRACE_MS_ADAPTATION) { this.probeBack(now, target); return; }
+      if (now >= this.probeUntil) this.probeFrom = null;   // held its trial: kept
+    }
+    this.pixelsClock(now, target.pixelRatio(), hold);   // RENDER-SCALE-CLIMB, B: the "pixels" verdict's time at its floor
     if (hold || now - this.lastChange < ADAPT_EVERY_MS_ADAPTATION || this.settled < o.settleFrames) return;
+    if (this.pixelsDue(target)) { this.sideDone = false; this.descending = true; this.pixelsSeen = null; this.sideLow = null; }   // B: the side test again, from the floor
     if (this.side(now, target)) return;
-    if (this.above >= o.settleFrames) this.step(now, target, -1);
-    else if (this.underSince !== null && now - this.underSince >= this.climbWait) this.step(now, target, 1);
+    if (this.above >= o.settleFrames) this.step(now, target, -1, 'slow');
+    else if (this.underSince !== null && now - this.underSince >= this.climbWait) this.step(now, target, 1, 'climb');
+    else if (this.probeReady(now, target)) {           // RENDER-SCALE-CLIMB: the dead band's path up
+      const from = target.pixelRatio();
+      this.step(now, target, 1, 'probe');
+      if (target.pixelRatio() > from) { this.probeFrom = from; this.probeUntil = now + PROBE_TRIAL_MS_ADAPTATION; this.probeLapse = null; }
+    }
   }
 
   /**
    * AQ-8, the side test, on a settled tick (the class comment). True when it changed the ratio.
    * - A descent from the cap with no climb, now settled at the floor: the floor's reading is kept, the ratio returns to
    *   the cap ('not-pixels' meanwhile) and the check at the cap decides -- for every descent (fold 4).
-   * - That check: the cap slower than the floor was, by the bar, turns the verdict to 'pixels' (never judged again this
-   *   match) and the trade resumes at this tick; not, 'not-pixels' stands, with its wait.
+   * - That check: the cap slower than the floor was, by the bar, turns the verdict to 'pixels' (judged again only after
+   *   its interval at the floor, RENDER-SCALE-CLIMB B) and the trade resumes at this tick; not, 'not-pixels' stands, with its wait.
    * Each is read over `sideWindowMs` first (`sideRead`): the lowest median in the window is the place's frame time.
    * AQ-18: never with `sideTest` false -- the verdict stays 'unknown' and the steps alone move the ratio.
    */
@@ -399,7 +745,14 @@ export class AdaptiveRatio {
       if (capNow === null) return false;
       const floorMs = this.msAtFloor;
       this.msAtFloor = null;
-      if (capNow * (1 - o.sideGain) > floorMs) { this.verdict = 'pixels'; this.sideDone = true; }
+      if (capNow * (1 - o.sideGain) > floorMs) {
+        this.verdict = 'pixels'; this.sideDone = true;
+        // RENDER-SCALE-CLIMB, B: not final -- re-tested after its interval at or below this floor, doubled at each "pixels"
+        this.pixelsWait = this.pixelsWait === 0 ? PIXELS_RETEST_MS_ADAPTATION : Math.min(PIXELS_RETEST_MAX_MS_ADAPTATION, this.pixelsWait * 2);
+        this.pixelsDwell = 0;
+        this.pixelsSeen = null;
+        this.pixelsLevel = this.cap * o.floorShare;
+      }
       return false;
     }
     if (!this.descending || this.sideDone || target.pixelRatio() > this.cap * o.floorShare + GRID_EPSILON) { this.sideLow = null; return false; }
@@ -410,7 +763,8 @@ export class AdaptiveRatio {
     this.msAtFloor = nowMs;
     this.verdictAt = now;
     this.sideWait = this.sideWait === 0 ? o.sideRetryMs : Math.min(o.sideRetryMaxMs, this.sideWait * 2);
-    target.setPixelRatio(this.sideTop());              // AQ-19: the ratio the descent left -- the cap, unless raised since
+    this.chose(target, target.pixelRatio(), this.sideTop(), 'side-test', now);   // AQ-19: the ratio the descent left -- the cap, unless raised since
+    this.probeFrom = null;                             // RENDER-SCALE-CLIMB: no trial survives the return
     this.lastChange = now;
     this.lastClimb = null;
     this.bouncedFrom = null;
@@ -462,7 +816,7 @@ export class AdaptiveRatio {
    * climb doubles the climb's wait (at most `improveMaxMs`) and records the ratio it fell from; a climb is remembered
    * for that and for the reset.
    */
-  private step(now: number, target: RatioTarget, steps: number): void {
+  private step(now: number, target: RatioTarget, steps: number, cause: RatioStepCause): void {
     const ratio = target.pixelRatio(), cap = this.cap, size = cap * this.opts.stepShare, floor = cap * this.opts.floorShare;
     if (steps < 0 && this.verdict === 'not-pixels') {
       // AQ-8: fewer pixels bought nothing -- no step down until the wait is up; then the test opens again.
@@ -481,7 +835,9 @@ export class AdaptiveRatio {
     let next = cap - Math.max(0, k) * size;
     if (next < floor + GRID_EPSILON) next = floor;
     if (next > cap - GRID_EPSILON) next = cap;
-    target.setPixelRatio(next);
+    this.chose(target, ratio, next, cause, now);
+    this.probeFrom = null;                             // RENDER-SCALE-CLIMB: any change ends a trial (a probe sets its own after)
+    this.probeLapse = null;
     if (steps > 0) { this.lastClimb = now; this.climbedTo = next; }
     else {
       if (this.lastClimb !== null && now - this.lastClimb <= this.opts.bounceWindowMs) {

@@ -34,6 +34,7 @@ export * from './text/index';
 export * from './text/ownNameDisplay';   // IQ-183: the page's own-name rule (a browser adaptation)
 export * from './compositor/index';
 export * from './screens/index';
+export * from './screens/moderationWords';   // MODERATION-CORE (LATER 1682): a moderation act's words
 export * from './routes/index';
 export * from './widgets/index';
 export * from './popup/index';

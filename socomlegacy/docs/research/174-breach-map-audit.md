@@ -369,8 +369,9 @@ use of it; Death Trap's two gates are research 175 §5.3's and share this sectio
   `viewer/test/gateLever.devdisc.test.ts` (dev disc). **Wired (LATER 307, fb098f7749):** `ActionPage`'s `gateLever` reaches `GatePage.present` in
   `main.ts`, `matchMount.ts` and `matchActions.ts`, so the handles turn on the lever's action (presentation). **Owed:**
   the Xbox mount (`xboxPrototype/walkingObjectives.ts`) is not wired, so there the sounds play and the handles stay
-  still; the handle is not put back at the round's reset (the page's gates hear no round); MP11's `~FENCE_GATE` stop at
-  the slide's end (flags 0x100, no new play) is not heard (the world's run drops a stop, and its slide moves nothing).
+  still; the handle is not put back at the round's reset (the page's gates hear no round). MP11's `~FENCE_GATE` stop at
+  the slide's end (flags 0x100, no new play), owed here at first, is heard since LATER 1382 ("The leaf's loop stops at
+  the slide's end", below).
 - **The slide after the handle's turn** (LATER 1381, 2026-11-23; reading, pending review). Every lever branch on the disc
   (MP11 `gate_openclose1/2`, MP62 `gate_openclose1/2`, both branches) runs the presser's `ai::ANIMATE` (type 281, waits
   0 / 0), the valve write(s), `WAIT` 0.24, `.SWITCH_SMALL`, `gatehand`'s `OBJECT_MOTION_FROM_TO` (flags 96, 0.5 s), then
@@ -395,6 +396,27 @@ use of it; Death Trap's two gates are research 175 §5.3's and share this sectio
   second tick it stood at before (0.850 s, tick 51; the lever free one tick later) was the shared runner's `WAIT`, which
   accrued from the tick after its begin and dropped its rest; it now takes the original's form. Pinned by `match/test/roomLeverTiming.test.ts`,
   `viewer/test/gatePage.test.ts` (synthetic) and `viewer/test/gateLever.devdisc.test.ts` (dev disc).
+- **The leaf's loop stops at the slide's end** (LATER 1382, 2026-12-08; reading, pending review). MP11's `gateopen` and
+  `gateclose` are `~FENCE_GATE` (flags 0x82: a new play at the leaf), the leaf's slide (flags 9, 3 s), `~FENCE_GATE`
+  (0x102: the stop, no new play) -- the disc through the readers, pinned in `gateLever.devdisc.test.ts`. The program
+  carries no `WAIT` after the slide: the slide's own command holds the sequence. `FUN_0025f9b0` answers done at once only
+  when its node is not found (D:L108905-108908); with the node found it answers not done while dt plus the elapsed time
+  is at or under +0x34 and then done with the tick's rest written back (D:L108910-108918), and it returns that answer
+  (D:L109030) whatever the command moves -- rotation, translation or both. The world's presentation run of a gate lever's
+  program held on the handle's turn only (`leverHold` answers a translation at once), so the stop ran in the tick of the
+  start (with a held-slot hook) or, through a one-shot hook, the loop played to `MAX_RENDER_SECONDS_PLACEHOLDER`. Now
+  the world holds every from-to of a gate lever's program on a placed node for its seconds (`viewer/src/gates.ts`
+  `fromToHold`; `leverHold` keeps to the lever's own turn; the room's run already held its slide in `GateSet`'s host),
+  moving nothing, so the loop's slot stops 3 s after it starts and the page world's run ends within a tick of the room's.
+  Enowapi's leaf sounds (`.WOOD_DR_SLD_OP` / `_CL`) are one-shots: no lever program there holds a slot, and for a LONE
+  pull its sounds are unchanged. On both maps a second pull whose event reaches the page while the page's run of the
+  first still holds (about 3.85 s now; 0.83 s before this fix) is refused there as busy and its sounds are not played,
+  though the room's valve advances: a network-jitter cost, not a parity claim (LATER 2320). What cuts the loop, pinned as it stands: the access destructible's death mid-slide does not (the
+  destroy programs never name the lever's program, above); the round's reset does, at once (WORLD_RESET_DROPS_SLOTS_ADAPTATION).
+  Every other UNSUPPORTED, non-profile program's from-to in the world still ends at once
+  (SCENE_NODE_TRANSFORM_PLACEHOLDER; profile strokes already hold), though the source's tick holds any whose node is
+  found. Pinned by `viewer/test/gateSlideHold.test.ts` (synthetic) and
+  `viewer/test/gateLever.devdisc.test.ts` (dev disc).
 - **The dev instruments** (browser adaptations, no original; they change nothing the game does). `Room.devKill`,
   behind the page's `__viewer.kill` (`?devmode` only), ends the local seat so the round's reset can be checked. No
   `ClientEvent` reaches it: `roomGates.test.ts` pins that the room's wire members (`text`, `binary`) and its other

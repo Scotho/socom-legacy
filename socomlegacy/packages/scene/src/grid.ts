@@ -54,6 +54,13 @@ export interface CollisionOwner {
    */
   switchedOff?: true;
   /**
+   * LATER 1712: the node's stop-at-first-hit byte (`+0x80` bit 0) cleared -- GetIntersect's collector then takes every
+   * crossing of this collider, not only its first in polygon order (r0004 `FUN_002ef7a0` D4:L195332, D4:L195381). The
+   * constructor sets it on every node (r0004 `FUN_003343d0` D4:L236898-236899); r0004 clears it on five MP1 nodes
+   * (`FUN_002dcdc0` D4:L186515-186531; `SceneNode.stopAtFirstHit`). Absent: set.
+   */
+  stopAtFirstHit?: false;
+  /**
    * DOORS (`socomlegacy/docs/research/92-doors.md`): the ground-plane box a moving node's polygons can reach -- a door leaf's
    * whole swing. The grid links the owner into every cell it covers and keeps it as the object's footprint, so the
    * polygons can be turned in place (their points rewritten) without relinking; the mover re-reads such an owner's
@@ -345,7 +352,7 @@ export function collisionOwners(models: SceneNode[], rootName = 'worldmodel'): C
     if (count === 0) continue;
     const nodes = walkChain(skipRoot && above.length > 1 ? above.slice(1) : above);
     out.push({
-      modelName: f.modelName, path: f.path, first, count, flags: f.flags, ...((f.flags & 1) === 0 ? { switchedOff: true as const } : {}), ...(uprightFrame(f.world) ? {} : { frame: f.world }),
+      modelName: f.modelName, path: f.path, first, count, flags: f.flags, ...((f.flags & 1) === 0 ? { switchedOff: true as const } : {}), ...(f.node.stopAtFirstHit === false ? { stopAtFirstHit: false as const } : {}), ...(uprightFrame(f.world) ? {} : { frame: f.world }),
       ...(nodes.length > 0 ? { nodes, filed: worldFootprint(nodes[0]!.bbox, nodes[0]!.world) } : {}),
     });
     first += count;

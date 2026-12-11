@@ -32,13 +32,15 @@ import { animation, sound, uiFn } from '../screens/zanimAsm';
  */
 
 const MARKS = ['goA', 'goB', 'goC', 'actA', 'actB', 'actC', 'back', 'down', 'pick'];
-const NAMES = ['NA', 'SuspendMenuInput', 'ActivateButton', '0.15', 'B', ...MARKS.map((m) => `.${m}`), 'AreYouSure'];
+const NAMES = ['NA', 'SuspendMenuInput', 'ActivateButton', '0.15', 'B', ...MARKS.map((m) => `.${m}`), 'AreYouSure', 'EnableButton', 'L', '.open'];
 const SETS: ZAnimRtSet[] = [{
   name: 't.rdr',
   anims: [
     ...MARKS.filter((m) => m !== 'down').map((m) => animation(m, NAMES, [], [sound(NAMES, `.${m}`)])),
     // dlgMenu's OnMenuBtnDown in miniature (research 116 §4.4): SuspendMenuInput(0.15), then the next button by name.
     animation('down', NAMES, [], [uiFn(NAMES, 'SuspendMenuInput', '0.15'), uiFn(NAMES, 'ActivateButton', 'B'), sound(NAMES, '.down')]),
+    // dlgMPBriefingRoom's OnJoinBtnPress in miniature (JOIN GAME's CROSS): ActivateButton(GAMELIST), EnableButton(GAMELIST).
+    animation('open', NAMES, [], [uiFn(NAMES, 'ActivateButton', 'L'), uiFn(NAMES, 'EnableButton', 'L'), sound(NAMES, '.open')]),
   ],
 }];
 
@@ -572,6 +574,251 @@ describe('touch (MENU_TOUCH_READING) and the enabled bit a control is built with
   });
 });
 
+// LISTBOX_ROW_TAP_ADAPTATION (a browser adaptation for the pointer; the owner's report: clicking a server in SELECT
+// UNIVERSE joined the one focused): a tap on a drawn row of a list focuses that row, then CROSS as the pad's -- so the row
+// clicked is the row confirmed. Before it the whole list image was one box, and the CROSS fell on the row focused.
+describe('a tap on a list\'s row (LISTBOX_ROW_TAP_ADAPTATION)', () => {
+  /** Three rows, each CROSS-bound to `pick` with its USERDATA; at (100, 50), 200 x 100, SPACING 20, no margins. */
+  const pickList = (...more: (string | RdrNode)[]) => rec('L', 'LISTBOX', 100, 50, r(
+    'FILENAME', 'list.tif', 'XSIZE', '200', 'YSIZE', '100', 'SPACING', '20', 'SCALE', '1',
+    'OPTIONS', [0, 1, 2].map((i) => r('CAPTION', [`i${i}`], 'BUTTON', 'CROSS', 'ANIMATION', 'pick', 'USERDATA', `u${i}`)),
+    ...more,
+  ));
+  /**
+   * A frame point `dy` below the list node's place, 50 right of it (the node's place as `controlAt` walks it). Row k's box
+   * (the highlight's: int(k x 20 + y - 0.75 x 20), 20 tall) is y - 15 + 20k to y + 5 + 20k: row 0 shows from y to y + 5,
+   * row 1 is centred on y + 15, row 2 on y + 35; below y + 45 the image holds no row.
+   */
+  const listAt = (t: ReturnType<typeof rig>, dy: number): [number, number] => {
+    let x = 0, y = 0, a = 1, d = 1;
+    const chain: UiNode[] = [];
+    for (let n: UiNode | null = findNode(t.m.shell()!.screen.root, 'L'); n; n = n.parent) chain.unshift(n);
+    for (const n of chain) { x += a * n.x; y += d * n.y; a *= n.scale[0]; d *= n.scale[1]; }
+    return [x + 50, y + dy];
+  };
+  const ROW_1 = 15, ROW_2 = 35, OFF_ROWS = 70;
+  /** The arguments the `pick` binding is started with (the widget host's `animation`, wrapped). */
+  const picks = (t: ReturnType<typeof rig>): (string | null)[] => {
+    const got: (string | null)[] = [];
+    const wh = t.parts.current!.widgetHost;
+    const start = wh.animation.bind(wh);
+    wh.animation = (name, arg) => { if (name === 'pick') got.push(arg); return start(name, arg); };
+    return got;
+  };
+  const listOf = (t: ReturnType<typeof rig>) => t.parts.current!.widgets.get('L') as ListboxWidget;
+
+  it('a tap on row 2 of three focuses row 2 and its CROSS binding receives row 2\'s USERDATA (it was row 1\'s)', () => {
+    // B's binding is what makes the dialog's scripts tick (`DAT_0049eaa0`: set only by a control with a non-empty
+    // ANIMATIONS list, dialogScreen.ts `widgetSetsFlag`; the list's item bindings are not that list) -- without it the
+    // shell never ticks A3 (menuShell.ts `hasEvents`) and the started `pick` never plays its `.pick`.
+    const t = rig(screen([pickList(), button('B', 400, 300, r('BUTTON', 'CROSS', 'ANIMATION', 'goB'))]));
+    const got = picks(t), l = listOf(t);
+    expect([t.focus(), l.focus]).toEqual(['L', 0]);
+    t.take();
+    expect(t.input.tap(...listAt(t, ROW_1))).toBe('L');
+    t.run(2);
+    expect([t.focus(), l.focus, got]).toEqual(['L', 1, ['u1']]);
+    expect(t.take()).toEqual(['SELECTION', '.pick']);              // the row's one SELECTION, then the binding's script
+  });
+
+  it('a tap on a row of a list the ring is not on steps the ring to it, focuses the row, then CROSS', () => {
+    const t = rig(screen([button('A', 400, 300), pickList()]));
+    const got = picks(t), l = listOf(t);
+    expect(t.focus()).toBe('A');
+    t.take();
+    expect(t.input.tap(...listAt(t, ROW_2))).toBe('L');
+    t.run(2);
+    expect([t.focus(), l.focus, got]).toEqual(['L', 2, ['u2']]);
+    expect(t.take().filter((s) => s === 'SELECTION')).toEqual(['SELECTION', 'SELECTION']);   // the ring's step, the row's
+  });
+
+  it('NOSELECT: unchanged -- the tap is CROSS on the row focused', () => {
+    const t = rig(screen([pickList('NOSELECT', []), button('B', 400, 300)]));
+    const got = picks(t), l = listOf(t);
+    expect(t.input.tap(...listAt(t, ROW_1))).toBe('L');
+    t.run(2);
+    expect([t.focus(), l.focus, got]).toEqual(['L', 0, ['u0']]);
+  });
+
+  // The controller's product ruling (the review's should-fix): a tap inside a list's image on no row confirms nothing --
+  // on a two-server SELECT UNIVERSE a click on the empty space below the rows joined the focused server.
+  it('a tap inside the list off every row confirms nothing: the ring steps to the list, no CROSS', () => {
+    const t = rig(screen([button('A', 400, 300, r('BUTTON', 'CROSS', 'ANIMATION', 'goA')), pickList()]));
+    const got = picks(t), l = listOf(t);
+    expect(t.focus()).toBe('A');
+    t.take();
+    expect(t.input.tap(...listAt(t, OFF_ROWS))).toBe('L');
+    t.run(2);
+    expect([t.focus(), l.focus, got]).toEqual(['L', 0, []]);
+    expect(t.take()).toEqual(['SELECTION']);                       // the ring's step alone: no CROSS on A or on row 1
+    t.input.tap(...listAt(t, OFF_ROWS));                           // on the list now: nothing at all
+    t.run(2);
+    expect([t.focus(), l.focus, got, t.take()]).toEqual(['L', 0, [], []]);
+  });
+
+  it('a pointer press and release inside the list off every row confirms nothing either', () => {
+    const t = rig(screen([button('A', 400, 300, r('BUTTON', 'CROSS', 'ANIMATION', 'goA')), pickList()]));
+    const got = picks(t), l = listOf(t);
+    t.take();
+    expect(t.input.pointerDown(...listAt(t, OFF_ROWS))).toBe('L');
+    t.input.pointerUp();
+    t.run(2);
+    expect([t.focus(), l.focus, got]).toEqual(['L', 0, []]);
+    expect(t.take()).toEqual(['SELECTION']);
+    t.input.pointerDown(...listAt(t, OFF_ROWS));
+    t.run(2);
+    t.input.pointerUp();
+    t.run(2);
+    expect([t.focus(), l.focus, got, t.take()]).toEqual(['L', 0, [], []]);
+  });
+
+  it('a pointer press confirms at its release; a press whose rows moved before the release focuses the pressed row and confirms nothing', () => {
+    const t = rig(screen([pickList(), button('B', 400, 300)]));
+    const got = picks(t), l = listOf(t);
+    expect(t.input.pointerDown(...listAt(t, ROW_1))).toBe('L');
+    t.run(2);
+    expect([l.focus, got]).toEqual([0, []]);                       // held: nothing yet
+    t.input.pointerUp();
+    t.run(2);
+    expect([l.focus, got]).toEqual([1, ['u1']]);                   // released on the same row: row 2, confirmed
+    expect(t.input.pointerDown(...listAt(t, ROW_2))).toBe('L');    // row 3 pressed ...
+    l.scroll = -20;                                                 // ... and the rows move up one before the release
+    t.input.pointerUp();
+    t.run(2);
+    expect([t.focus(), l.focus, got]).toEqual(['L', 2, ['u1']]);  // the pressed row focused; no CROSS
+  });
+
+  // cand2 mend 2 (review p4, finding 2): a press the page cancels (pointercancel, lost capture, the window's blur) is
+  // dropped by `pointerCancel` -- no CROSS, nothing pending; only `pointerUp` (a finished click) confirms.
+  it('a pointer press cancelled (pointerCancel) confirms nothing, and a later release finds nothing pending', () => {
+    const t = rig(screen([pickList(), button('B', 400, 300)]));
+    const got = picks(t), l = listOf(t);
+    expect(t.input.pointerDown(...listAt(t, ROW_1))).toBe('L');
+    t.input.pointerCancel();
+    t.run(2);
+    expect([t.focus(), l.focus, got]).toEqual(['L', 0, []]);       // no row focused, no CROSS
+    t.input.pointerUp();                                            // a stray release after the cancel: nothing pending
+    t.run(2);
+    expect([t.focus(), l.focus, got]).toEqual(['L', 0, []]);
+    expect(t.input.pointerDown(...listAt(t, ROW_2))).toBe('L');    // a finished click still confirms, once
+    t.input.pointerUp();
+    t.input.pointerCancel();                                        // the lost capture that follows a release: nothing
+    t.run(2);
+    expect([l.focus, got]).toEqual([2, ['u2']]);
+    t.run(2);
+    expect(got).toEqual(['u2']);
+  });
+
+  // LATER 2217 (the owner's known issue of v0.4.40: a click selects a server or a room, not a game): the briefing room
+  // draws GAMELIST disabled under JOIN GAME (OnBriefingRoomstart's DisableButton(GAMELIST)) until JOIN GAME's CROSS
+  // (OnJoinBtnPress) activates and enables it -- so a click on a game row fell on a disabled control and was lost. A
+  // click on a drawn row of a disabled list whose entry button enables it is now that entry's CROSS, then the row as on
+  // an enabled list: the two CROSSes the pad takes. In miniature: E is JOIN GAME (its CROSS starts `open`:
+  // ActivateButton(L), EnableButton(L)), L the games list.
+  describe('a disabled list its entry button enables (the games list under JOIN GAME)', () => {
+    const entry = () => button('E', 400, 300, r('BUTTON', 'CROSS', 'ANIMATION', 'open'));
+    const enabled = (t: ReturnType<typeof rig>): boolean => { const p = t.parts.current!; return p.widgets.enabled(p.widgets.specOf('L')!); };
+    const disabledRig = (controls: RdrNode[][]) => {
+      const t = rig(screen(controls));
+      t.m.queue.disableButton('L');
+      t.run(2);
+      return t;
+    };
+    /** Six rows, each CROSS-bound to `pick` with its USERDATA (`pickList` with six). */
+    const sixList = () => rec('L', 'LISTBOX', 100, 50, r(
+      'FILENAME', 'list.tif', 'XSIZE', '200', 'YSIZE', '100', 'SPACING', '20', 'SCALE', '1',
+      'OPTIONS', [0, 1, 2, 3, 4, 5].map((i) => r('CAPTION', [`i${i}`], 'BUTTON', 'CROSS', 'ANIMATION', 'pick', 'USERDATA', `u${i}`)),
+    ));
+
+    it('a click on a game row: the entry CROSS, then that row focused and confirmed -- one click, as on a server or a room row', () => {
+      const t = disabledRig([entry(), pickList()]);
+      const got = picks(t), l = listOf(t);
+      expect([t.focus(), enabled(t), l.focus]).toEqual(['E', false, 0]);
+      t.take();
+      expect(t.input.tap(...listAt(t, ROW_2))).toBe('E');
+      t.run(10);
+      expect([t.focus(), enabled(t), l.focus, got]).toEqual(['L', true, 2, ['u2']]);
+      expect(t.take()).toContain('.open');
+      t.run(10);
+      expect(got).toEqual(['u2']);                                   // once
+    });
+
+    it('a scrolled list: a click on the third drawn row of a list scrolled one row joins the fourth game, not the third', () => {
+      const t = disabledRig([entry(), sixList()]);
+      const got = picks(t), l = listOf(t);
+      Object.assign(l, { focus: 4, top: 1, focusOffset: 60, scroll: -20 });   // four DOWNs: one row scrolled off the top
+      t.run(2);
+      expect([l.top, l.scroll]).toEqual([1, -20]);
+      t.take();
+      expect(t.input.tap(...listAt(t, ROW_2))).toBe('E');           // y + 35: rows 1, 2, 3 drawn from the top
+      t.run(10);
+      expect([t.focus(), l.focus, got]).toEqual(['L', 3, ['u3']]);
+    });
+
+    it('below the last row, on the header band above the first row, and on an empty list: nothing -- no entry CROSS, no join', () => {
+      const nothing = (controls: RdrNode[][], dy: number): void => {
+        const t = disabledRig(controls);
+        const got = picks(t);
+        t.take();
+        expect(t.input.tap(...listAt(t, dy))).toBeNull();
+        t.run(10);
+        expect([t.focus(), enabled(t), got]).toEqual(['E', false, []]);
+        expect(t.take()).not.toContain('.open');
+      };
+      nothing([entry(), pickList()], OFF_ROWS);
+      nothing([entry(), pickList('TOP_MARGIN', '40')], 10);          // the rows start 40 down: the band above row 0
+      nothing([entry(), list(0)], ROW_1);
+    });
+
+    it('with another control focused, the click steps to the entry first, as a click on JOIN GAME does, then joins', () => {
+      const t = disabledRig([button('A', 400, 250, r('BUTTON', 'CROSS', 'ANIMATION', 'goA')), entry(), pickList()]);
+      const got = picks(t), l = listOf(t);
+      expect(t.focus()).toBe('A');
+      t.take();
+      expect(t.input.tap(...listAt(t, ROW_1))).toBe('E');
+      t.run(10);
+      expect([t.focus(), l.focus, got]).toEqual(['L', 1, ['u1']]);
+      const heard = t.take();
+      expect(heard).toContain('.open');
+      expect(heard).not.toContain('.goA');
+    });
+
+    it('a disabled list no control enables: the click is lost, as on any disabled control', () => {
+      const t = disabledRig([button('A', 400, 300, r('BUTTON', 'CROSS', 'ANIMATION', 'goA')), pickList()]);
+      const got = picks(t);
+      t.take();
+      expect(t.input.tap(...listAt(t, ROW_1))).toBeNull();
+      t.run(10);
+      expect([t.focus(), enabled(t), got]).toEqual(['A', false, []]);
+      expect(t.take()).toEqual([]);
+    });
+
+    it('a pointer press on a game row confirms at its release: nothing at the press, the entry CROSS and the join at the release', () => {
+      const t = disabledRig([entry(), pickList()]);
+      const got = picks(t), l = listOf(t);
+      t.take();
+      expect(t.input.pointerDown(...listAt(t, ROW_2))).toBe('E');
+      t.run(4);
+      expect([t.focus(), enabled(t), got]).toEqual(['E', false, []]);
+      expect(t.take()).toEqual([]);
+      t.input.pointerUp();
+      t.run(10);
+      expect([t.focus(), l.focus, got]).toEqual(['L', 2, ['u2']]);
+    });
+
+    it('a pointer press cancelled confirms nothing: no entry CROSS', () => {
+      const t = disabledRig([entry(), pickList()]);
+      const got = picks(t);
+      t.take();
+      t.input.pointerDown(...listAt(t, ROW_2));
+      t.input.pointerCancel();
+      t.input.pointerUp();
+      t.run(10);
+      expect([t.focus(), enabled(t), got]).toEqual(['E', false, []]);
+      expect(t.take()).not.toContain('.open');
+    });
+  });
+});
 
 describe('native slider pointer adaptation', () => {
   const slider = () => rec('Volume', 'SLIDERBAR', 100, 200, r(
@@ -609,5 +856,14 @@ describe('native slider pointer adaptation', () => {
     expect(bar.position).toBeCloseTo(0.25);
     expect(t.input.tap(280, 204)).toBeNull(); t.run(2);
     expect(bar.position).toBeCloseTo(0.25);
+  });
+});
+
+describe("pointerDown reads the machine only where a press needs it (box-stg24b: the viewer's page input presses with no machine up)", () => {
+  it("a press whose tap landed on nothing, and its release, read no machine", () => {
+    const input = new MenuInput({ machine: () => { throw new Error("the machine was read"); }, parts: { current: null } as never });
+    input.tap = () => null;
+    expect(() => input.pointerDown(10, 10)).not.toThrow();
+    expect(() => input.pointerUp()).not.toThrow();
   });
 });

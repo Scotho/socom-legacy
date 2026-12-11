@@ -448,6 +448,26 @@ export const MATCH_ENDING_READY_LINE = 'Match ending -- READY opens when the lob
 export const LOBBY_AFTER_MATCH_FREE_OWNER = 'OT.R129: from a match\'s return until the next launch, the lobby\'s waits laid aside on the page; the countdown lock and the clan team lock stay' as const;
 
 /**
+ * LOBBY_CHAT_CLEAR_AT_LAUNCH_READING (OT.R181 as amended by the controller's R271; the owner's choice of EDGE where the
+ * original's is unsettled, to be re-ruled when the capture below is in). His words: "please clear lobby chat after a
+ * match starts so when they come back to the lobby it doesnt show text from the past"; his choice "Clear when the match
+ * starts". The game lobby's chat list (BCHATLISTVAR, `GAME_LOBBY_CHAT_VAR`) is emptied at the launch (`start`, the
+ * lobby -> load edge: round 1's launch for the lobby, a late seat's READY for that seat) and NOT at the return (a line
+ * heard after the launch stays). The evidence, three facts, none settling the edge:
+ * - a capture of r0004 RUNNING shows the returned lobby's chat EMPTY -- ONE trial, unreviewed, a LAN game on PCSX2
+ *   (LATER 1325; agent-mail/evidence/weekend-mega-2026-11-14/rig/I1-I2-PC3/I1-I2-summary.md:41-46); a capture outranks
+ *   a reading (the truth rule), so nothing here says the original keeps the list;
+ * - the ONLINE read of the code finds the list's one clear in `CZNetGame::Initialize` (r0004 `FUN_002a8e80`
+ *   D4:L157822-157827; r0001 `FUN_002a76d0` D:L149534-149539), run at a game's join or create -- the connect's clear
+ *   (kept, `ConnectToGameServer` below) -- and no clear at the launch or the return (reading);
+ * - the EDGE (launch versus return) and online versus LAN are UNSETTLED: the capture's line was typed before the match.
+ * Settles it: LATER 1325's two-console capture, a line sent DURING the round, then the return (online if possible).
+ * A narrow path (the fresh review's F4): the clear runs before the hand-off, so a hand-off the page refuses (no client
+ * or ticket, a load already under way) has emptied the list without a match.
+ */
+export const LOBBY_CHAT_CLEAR_AT_LAUNCH_READING = true;
+
+/**
  * EIGHTY_READY_SERVER_ADAPTATION: the master raises MP_EIGHTY_READY (`FUN_002c40c0` D:L165503-165507), which its
  * `launch_10sec_anim` answers with `ForceMPLaunch`, the countdown. The server is the master here (SVC-07a's `PreMatch`
  * starts that countdown itself), so no page raises the event: the countdown reaches every seat in `gameLobby`. The
@@ -542,8 +562,10 @@ export const GAME_SEAT_PASS_ADAPTATION = 'a placed game\'s door and token, both 
  * (`FUN_002f4860`, `./briefingRoomChat`). The relay's lines are `FUN_002ba9d0`'s (`chatLine`). The panel -- `ChatText`
  * (#343; #351 for a late joiner, `SetupLateJoiner`) over `B_CHATLIST` on BCHATLISTVAR, its last 21 lines
  * (`appendGameLobbyChat`), emptied by `ConnectToGameServer` (D:L126462 -> `FUN_002a9f00` -> `FUN_002a76d0`
- * D:L149534-149539) and nothing else on the path: PERMANENT, it keeps its lines across SWITCH TEAMS, the ARMORY and the
- * launch (ONL-16, research 266 §2.2-2.3) -- scrolls on L1 / L2 (`B_CHATLIST.op5` / `op4`).
+ * D:L149534-149539) and nothing else on the path in the code read (the port also empties it at the launch,
+ * `LOBBY_CHAT_CLEAR_AT_LAUNCH_READING`: a one-trial r0004 capture shows the returned lobby empty, LATER 1325): PERMANENT,
+ * it keeps its lines across SWITCH TEAMS and the ARMORY (in the code read, the launch too; the port empties it
+ * there, above, OT.R181) (ONL-16, research 266 §2.2-2.3) -- scrolls on L1 / L2 (`B_CHATLIST.op5` / `op4`).
  * The voice bar runs beside it (ONL-16b, research 227 §1): CIRCLE's three animations as the disc has them, over
  * `VCButton` and the `can_talk` valve and `PLAYERTACOVAR` that `CheckForcedLaunch` writes (below).
  */
@@ -691,7 +713,12 @@ export interface GameLobbySeat {
  * a match came back to and has not launched since (match `PreMatchView.returned`), so a page entering it fresh lays its
  * waits aside (`gameLobby`); absent otherwise.
  */
-export interface GameLobbyView { seats: readonly GameLobbySeat[]; countdown: number | null; launched: boolean; refused?: string; botSettings?: BotSettings; nextMap?: string; returned?: true }
+/**
+ * `loneStart`: RESPAWN-LONE-START (the owner's order, 2026-12-05; a departure from the original on his word, match
+ * `gameLobby.ts` `RESPAWN_LONE_START_ADAPTATION`) -- the room's word that one seat launches this respawn game, so the
+ * "both teams" valve reads 0 (`gameLobby`); absent from an older server and in a classic game.
+ */
+export interface GameLobbyView { seats: readonly GameLobbySeat[]; countdown: number | null; launched: boolean; refused?: string; botSettings?: BotSettings; nextMap?: string; returned?: true; loneStart?: true }
 
 /**
  * A game the lobby is entered for -- `enterGameLobby`'s argument: the record a listed game's join found (the briefing
@@ -729,6 +756,11 @@ export type GameLobbyLobby = Pick<LobbyClient, 'up' | 'state' | 'queueState' | '
 export interface GameLobbyCommandsOptions {
   /** Server-view recovery of the current native lobby only (browser adaptation; ./lobbyRecovery). */
   recoverLobby?: (state: LobbyControlRecovery) => boolean;
+  /**
+   * PSR-6 (R4P.R11; product track, a browser adaptation with no original): the page's profanity filter on another
+   * seat's chat text (`chatLine`; the viewer's `censorIfOn`), never its name or the page's own line. Absent, none.
+   */
+  censor?: (text: string) => string;
   uiVars: UiVarManager;
   valves: () => ValveStore;
   lobby?: GameLobbyLobby | null;
@@ -768,6 +800,12 @@ export interface GameLobbyCommandsOptions {
    * player setting or a lobby option.
    */
   allBotGames?: () => boolean;
+  /**
+   * DGR A3 (product track, an adaptation; OT.R137): whether a respawn game on mission `n` may offer BOTS besides
+   * Frostfire's and Vigilance's -- the page answers from the room's own list (`match/src/botGates.ts` `BOT_MAPS`, so
+   * Desert Glory, 6); absent, those two alone. Never widens past a respawn game.
+   */
+  botMissionAlso?: (n: number) => boolean;
   /**
    * AS-17 / L98: `FUN_001f3bb0` over g_menuState (r4 0x434eb8 = r0001 0x408538): the menu shell's input-suspend timer
    * (`MenuShell.suspendInput`, G+0x900), as the `SuspendMenuInput` row writes it; absent, nothing is suspended.
@@ -1257,14 +1295,16 @@ export class GameLobbyCommands {
    * (`match/src/roomBots.ts` `RoomBots.for`): GAME LOBBY offers its BOTS buttons (`./lobbyBots`) only for the game held
    * -- a respawn game (RulesSet bit 1) whose play list starts on Frostfire ("mp2", 'D'[8] 2) or, since the owner's word of
    * 2026-10-29 ("respawn bots on vigilance can work, just like ff - not normal games"), Vigilance ("mp51", 51), as
-   * `match/src/botGates.ts` `BOT_MAPS`. Held by the join or the
+   * `match/src/botGates.ts` `BOT_MAPS`; DGR A3: a respawn game on another map the page's `botMissionAlso` names (Desert
+   * Glory, OT.R137). Held by the join or the
    * create (`hold`) before the dialog builds, so it is known before the first `gameLobby` message. P537-L2: on a server
    * that says it runs `CREATE_GAME_ALL_MAPS=1` (`GameLobbyCommandsOptions.allBotGames`), any game held whose play list
    * starts on a mission ("mp<n>"), either rules -- the room's own gate (`RoomBots.for`) still decides whether they work.
    */
   botsOffered(): boolean {
     if (this.entry !== null && this.o.allBotGames?.() === true) return /^mp\d{1,2}$/.test(this.mission);   // P537-L2 (Fuse's 82aa02c14): any disc map, either rules
-    return this.entry !== null && (this.entry.rulesSet & 2) !== 0 && (this.mission === 'mp2' || this.mission === 'mp51');
+    return this.entry !== null && (this.entry.rulesSet & 2) !== 0 && (this.mission === 'mp2' || this.mission === 'mp51'
+      || (/^mp\d{1,2}$/.test(this.mission) && this.o.botMissionAlso?.(Number(this.mission.slice(2))) === true));   // DGR A3: BOT_MAPS (MP6)
   }
 
   /** FBA-2: only an advertised-capable room's connected host may configure bots before its countdown. */
@@ -1717,7 +1757,8 @@ export class GameLobbyCommands {
     }
     this.countdownAt = view.countdown === null ? null : now + view.countdown * 1000;
     const sides = view.seats.some((s) => s.team === 'seal') && view.seats.some((s) => s.team === 'terrorist');
-    this.setValve('mp_team_unbalance', sides || view.countdown !== null ? 0 : 1);
+    // RESPAWN-LONE-START (the owner's departure, match `RESPAWN_LONE_START_ADAPTATION`): the room's `loneStart` lets it go
+    this.setValve('mp_team_unbalance', sides || view.countdown !== null || view.loneStart === true ? 0 : 1);
     if (first) {
       this.lateJoiner = view.launched;
       this.setValve('late_joiner', view.launched ? 1 : 0);
@@ -1854,6 +1895,8 @@ export class GameLobbyCommands {
     this.lateDefaultType();                                              // WM.R21: one still owed (the ARMORY), its type written
     this.afterMatch = false; this.rearmPending = false; this.switchAsked = false; this.lateRearm = false;   // OT.R129 ends at the launch
     this.setValve('mp_major_game_state', MAJOR_LAUNCHED);
+    // LOBBY_CHAT_CLEAR_AT_LAUNCH_READING (OT.R181 as amended, R271): the game lobby's chat emptied at the launch.
+    if (LOBBY_CHAT_CLEAR_AT_LAUNCH_READING) this.o.uiVars.set(this.o.uiVars.add(GAME_LOBBY_CHAT_VAR, null, 2), { type: 'array', value: [] });
     this.o.matchStart?.({ mediusWorldId: this.entry.mediusWorldId, gameName: this.entry.gameName, mission: this.mission, lateJoiner: this.lateJoiner });
   }
 
@@ -1966,7 +2009,9 @@ export class GameLobbyCommands {
     if (!own && !chatShows('lobby', { name: line.name })) { noteHiddenGameLobbyChat(this.o.uiVars); return; }
     // IQ-183 (a browser adaptation, `../text/ownNameDisplay`): the own line's name as the page draws it.
     const name = line.name === '' ? null : own ? ownNameDrawn(line.name) : line.name;
-    appendGameLobbyChat(this.o.uiVars, gameLobbyChatLine(name, line.text, line.team === true));
+    // PSR-6 (R4P.R11, a browser adaptation): another seat's text through the page's filter; the own line as typed.
+    const text = this.o.censor && !own ? this.o.censor(line.text) : line.text;
+    appendGameLobbyChat(this.o.uiVars, gameLobbyChatLine(name, text, line.team === true));
   }
 
   /**

@@ -16,10 +16,11 @@ import { remoteBodyAction } from '../../viewer/src/remotePlayers';
 import { parseRdr, rdrGet, Zar, type RdrNode } from '@s2u/archive';
 import { fixture } from '../../archive/test/fixtures';
 import { DROP_SAME_TICK_READING, PICKUP_MOTION_GATE_READING, PICKUP_REACH_READING, PICKUP_SPEED_READING } from '../../viewer/src/net/pickupRules';
-import type { DropWire, JoinWire } from '../../viewer/src/net/protocol';
+import type { DropWire, JoinWire, Team } from '../../viewer/src/net/protocol';
 import { DROP_PLACEMENT_PLACEHOLDER, DROP_RESPAWN_RULE_READING, WEAPON_DROP_AMMO_READING } from '../src/pickups';
 import { DROP_LIFETIME_READING, DROP_OWNER_DEPARTURE_PLACEHOLDER, DROP_SETTLE_ADAPTATION, DROP_SWEEP_AT_RESULT_READING, PICKUP_LAUNCHER_CLIP_GATE_PLACEHOLDER, type DropSeat, type WorldDrops } from '../src/worldDrops';
 import { ENGINE_READ_S, FINAL_ROUND_S, GAME_COMPLETE_S, Room, type Conn } from '../src/room';
+import { originalSeating } from './helpers/originalSeating';
 
 /**
  * PF-34 in the room (ruling PF.R54; web research 234 s1-s4, 194 s2): a classic death lays its weapons and one bundle of
@@ -83,10 +84,11 @@ function setup(opts: Partial<ConstructorParameters<typeof Room>[2]> = {}, clips:
   let now = 0;
   const room = new Room(flatMap(), clips, { now: () => now, random: () => 0.5, launchCountdownS: 0, rules: 'classic', ...opts }, null, k);
   const clients = new Map<number, Client>();
-  const join = (id: number): Client => {
+  // `side`: a forced side, only where given (the original's seating under JOIN_TIE_SIDE_ADAPTATION).
+  const join = (id: number, side?: Team): Client => {
     const c = new Client();
     clients.set(id, c);
-    room.hello(id, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${id}`, map: 'MP99' }, `10.0.0.${id}`);
+    room.hello(id, c, { type: 'hello', version: PROTOCOL_VERSION, name: `P${id}`, map: 'MP99' }, `10.0.0.${id}`, side ? { side } : {});
     return c;
   };
   const step = (n = 1): void => { for (let i = 0; i < n; i++) { now += 1000 / TICK_HZ; room.step(); } };
@@ -116,7 +118,8 @@ function setup(opts: Partial<ConstructorParameters<typeof Room>[2]> = {}, clips:
 }
 
 /**
- * A classic round in play with four seats (1, 4 Terrorists; 2, 3 SEALs: the room's seating), each driven so its commands have frames: seat 1
+ * A classic round in play with four seats (1, 4 Terrorists; 2, 3 SEALs: the original's join rule, forced -- `originalSeating`;
+ * the port's own ties to the Terrorists, JOIN_TIE_SIDE_ADAPTATION / `placeJoiner`), each driven so its commands have frames: seat 1
  * at the origin (the body to be), seat 2 ten units off it, seats 3 and 4 far (out of every bundle's reach).
  */
 /**
@@ -131,7 +134,8 @@ const writable = (room: Room, id: number): WritableSeat => room.player(id)! as u
 
 function fourInRound(opts: Partial<ConstructorParameters<typeof Room>[2]> = {}, clips: SimClips | null = null, k: SimKits = kits()) {
   const s = setup(opts, clips, k);
-  const c = [1, 2, 3, 4].map((id) => s.join(id));
+  const sides = originalSeating(4);                             // the original's join rule, forced (JOIN_TIE_SIDE_ADAPTATION)
+  const c = [1, 2, 3, 4].map((id, i) => s.join(id, sides[i]));
   s.step();
   for (let i = 0; i < 10 * TICK_HZ && c[0]!.of('roundStart').length === 0; i++) s.step();
   expect(c[0]!.of('roundStart')).toHaveLength(1);
@@ -507,7 +511,7 @@ describe('PF-34: death drops and in-round pickup in the room (PF.R54; research 2
     g.place(3, [-300, 0, 300]);
     g.kill(1);
     const told = g.b.of('drop').map(({ type: _t, ...d }) => d);
-    const joiner = g.join(9);
+    const joiner = g.join(9, 'seal');                             // a SEAL at 2/2, the original's tie (forced: JOIN_TIE_SIDE_ADAPTATION)
     const w = joiner.of('welcome')[0]! as unknown as { join: JoinWire };
     expect(w.join.drops).toEqual(told);
     expect(g.room.joinWire().drops).toEqual(told);
@@ -653,12 +657,14 @@ describe('NU-4 D1: the drops swept ENGINE_READ_S after the round\'s result (rese
     const sweeps = counted(g.room);
     g.step(ENGINE_READ_S * TICK_HZ - 1);
     expect(g.room.joinWire().drops?.map((d) => d.did)).toEqual(laid);   // one tick short of the 3 s: still lying
-    expect(welcomeDrops(g.join(8)).map((d) => d.did)).toEqual(laid);
+    // The joiners 8 and 9 seated as the original's rule seats them (8 a SEAL at 2/2, 9 a Terrorist at 2/3), forced:
+    // the port's tie would swap them (JOIN_TIE_SIDE_ADAPTATION).
+    expect(welcomeDrops(g.join(8, 'seal')).map((d) => d.did)).toEqual(laid);
     expect(sweeps.n).toBe(0);
     g.step();
     expect(sweeps.n).toBe(1);
     expect(g.room.joinWire().drops).toBeUndefined();             // swept: the room's set empty
-    expect(welcomeDrops(g.join(9))).toEqual([]);                 // a joiner told none
+    expect(welcomeDrops(g.join(9, 'terrorist'))).toEqual([]);    // a joiner told none
     // A claim after the sweep finds no drop: refused, the kit unchanged, nothing taken.
     g.room.takeDrops();
     const kit = [...g.room.player(2)!.loadout];
@@ -687,7 +693,9 @@ describe('NU-4 D1: the drops swept ENGINE_READ_S after the round\'s result (rese
   it("the sweep runs once a result: not on the later ticks of FINAL ROUND and GAME COMPLETE, nor in the lobby a held room's full game returns to (returnToLobby clears lastResult); the next match's result sweeps again", () => {
     let returned = 0;
     const g = setup({ heldLaunch: true, maxRounds: 1, onMatchReturn: () => { returned++; } });
-    const a = g.join(1); [2, 3, 4].forEach((id) => g.join(id));
+    // 1, 4 Terrorists and 2, 3 SEALs (the original's join rule, forced: JOIN_TIE_SIDE_ADAPTATION), so killing 1 and 4 decides.
+    const sides = originalSeating(4);
+    const a = g.join(1, sides[0]); [2, 3, 4].forEach((id) => g.join(id, sides[id - 1]));
     g.step();
     const sweeps = counted(g.room);
     const match = (): void => {

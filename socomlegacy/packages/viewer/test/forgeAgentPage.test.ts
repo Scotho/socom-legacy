@@ -6,7 +6,7 @@ import { FORGE_LAYOUT_KEY, FORGE_VIEW_KEY, pageSettings } from '../src/pageStore
 import { saveNamed } from '../src/forge/saves';
 import { freshSavesDb, readStoredList, writeStoredSaves } from './forge/fakeSaves';
 import type { LoadedMap } from '../src/loadMap';
-import { pressSaves, pressForgeMenu, pressMenubar } from './forge/helpers/editor';   // FC2-4: his editor's ways in (EDITOR-MAP.md)
+import { menuRow, openMenu, pressSaves, pressForgeMenu, pressMenubar } from './forge/helpers/editor';   // FC2-4: his editor's ways in (EDITOR-MAP.md)
 
 const archiveLoad = vi.hoisted(() => vi.fn<(stem: string) => Promise<LoadedMap>>());
 const archiveEntries = vi.hoisted(() => [] as { stem: string; path: string; label: string; campaign: boolean }[]);
@@ -47,7 +47,9 @@ describe('mounted Forge agent facade', () => {
     await mountForge(document, { onAgentReady: target => { api = target; } });
     expect(document.querySelector('[aria-label="Lighting experiment"]')).toBeNull();
     const slider = document.querySelector<HTMLInputElement>('[aria-label="Night to day"]')!;
-    const reset = document.querySelector<HTMLButtonElement>('[title="Restore original lighting"]')!;
+    // PR #6 (the Forge's owner, 2026-11-25: "remove the inline resets"): no Original beside the slider; on a blank floor
+    // (no map's Lighting group, so no group Reset) the person's Original is START's Night / day row (`menuAct: 'original'`).
+    const pressOriginal = (): void => { openMenu(document); menuRow(document, 'setting-timeOfDay').click(); };
     // A new blank floor opens at its Original: full day (the owner, 2026-11-06).
     expect(api.read().layout!.settings?.timeOfDay).toBe(1);
     expect(api.read().canUndo).toBe(false);
@@ -78,10 +80,9 @@ describe('mounted Forge agent facade', () => {
     expect(api.read().layout!.settings?.timeOfDay).toBe(1);
     expect(await api.execute('settings.set', { settings: { timeOfDay: null, light: 0.4 } }, api.read().revision)).toMatchObject({ ok: true });
     // Original: the legacy dimmer cleared, and on a blank floor full day again.
-    reset.click();
+    pressOriginal();
     expect(api.read().layout!.settings).toMatchObject({ timeOfDay: 1 });
     expect(api.read().layout!.settings?.light ?? 1).toBe(1);
-    expect(reset.disabled).toBe(true);
   }, 90_000);
   it('left drag stays with the active tool and does not turn the camera; a placing tool spawns at once, a click after it places nothing', async () => {
     document.body.replaceChildren();
@@ -146,13 +147,16 @@ describe('mounted Forge agent facade', () => {
     expect((await api.execute('layout.import', { layout: { v: 2, pieces: [] } }, beforeInvalid.revision)).ok).toBe(false);
     expect(api.read().layout).toEqual(beforeInvalid.layout);
     expect(api.read().canUndo).toBe(beforeInvalid.canUndo);
-    // A real human field edit shares revision accounting; a queued agent edit cannot overwrite it.
+    // A real human field edit shares revision accounting; a queued agent edit cannot overwrite it. (PR #6 made the
+    // layout's name a label, renamed by File > Save as's prompt alone: the person's edit is the time-of-day slider's.)
+    const namedBefore = api.read().layout!.name;
     const pending = api.execute('layout.name', { name: 'Agent name' }, api.read().revision);
     await Promise.resolve();
-    const field = document.querySelector<HTMLInputElement>('[aria-label="Layout name"]')!;
-    field.value = 'Human name'; field.dispatchEvent(new Event('change'));
+    const field = document.querySelector<HTMLInputElement>('[aria-label="Night to day"]')!;
+    field.value = '0.5'; field.dispatchEvent(new Event('input')); field.dispatchEvent(new Event('change'));
     expect((await pending).code).toBe('STALE_REVISION');
-    expect(api.read().layout!.name).toBe('Human name');
+    expect(api.read().layout!.name).toBe(namedBefore);
+    expect(api.read().layout!.settings?.timeOfDay).toBe(0.5);
     expect(await api.execute('spawn.place', { team: 'A', at: [10, 0, 20] }, api.read().revision)).toMatchObject({ ok: true });
     for (const [operation, args] of [
       ['camera.pose', { x: 100, y: 200, z: 300, yaw: 0.2, pitch: 0.1 }],
@@ -317,10 +321,12 @@ describe('mounted Forge agent facade', () => {
     const pending = api.execute('starters.apply', { id: 'static-mood' }, before.revision, undefined, { signal: controller.signal });
     const timer = setTimeout(() => {
       if (transition === 'cancel') controller.abort();
-      else { const input = document.querySelector<HTMLInputElement>('[aria-label="Layout name"]')!; input.value = 'Human work'; input.dispatchEvent(new Event('change')); }
+      // PR #6: the layout's name is a label now; the person's edit is the time-of-day slider's.
+      else { const input = document.querySelector<HTMLInputElement>('[aria-label="Night to day"]')!; input.value = '0.5'; input.dispatchEvent(new Event('input')); input.dispatchEvent(new Event('change')); }
     }, 0);
     expect(await pending).toMatchObject({ ok: false, code: transition === 'cancel' ? 'CANCELLED' : 'STALE_REVISION' }); clearTimeout(timer);
-    expect(api.read().layout).toEqual(transition === 'cancel' ? before.layout : { ...before.layout, name: 'Human work' });
+    // The person's one change and nothing else: the starter's stale apply touched no other setting (Codex cx-forge-pr6 P3).
+    expect(api.read().layout).toEqual(transition === 'cancel' ? before.layout : { ...before.layout, settings: { ...before.layout!.settings, timeOfDay: 0.5 } });
     if (transition === 'cancel') expect(api.read().canUndo).toBe(before.canUndo);
   }, 90_000);
   it.each(['layout.base', 'layout.import', 'saves.load'])('commits first cold %s at its original expected revision', async (operation) => {
@@ -586,8 +592,14 @@ describe('mounted Forge agent facade', () => {
     const titled = (root: Element, t: string) => [...root.querySelectorAll('button')].some((b) => b.title.startsWith(t));
     // PR #5 (OT.R112, place mode removed): the Place tool is gone from his toolbar; Select stays.
     expect([titled(top, 'Select'), titled(top, 'Place: the object chosen')]).toEqual([true, false]);
+    // PR #6 (the Forge's owner, OT.R112), 2026-12-06: each section's tools in a dropdown (page.ts modeMenuSection, ./toolMenu):
+    // its menu button on a tools row, its list a body-level popup; a placing tool is in the list of a menu a row holds.
+    const menus = [...document.querySelectorAll<HTMLElement>('.fx-tools-row [data-command-menu]')];
+    expect(menus.length).toBeGreaterThan(0);
+    const inRowMenu = (t: string): boolean => [...document.querySelectorAll<HTMLElement>('.fx-tool-menu-list')]
+      .some((list) => titled(list, t) && menus.some((b) => b.dataset['commandMenu'] !== undefined && (b.textContent ?? '').includes(list.getAttribute('aria-label') || 'no label')));
     for (const t of ['Place a door', 'Place a gate', 'Place a damage trigger', 'Place a ladder', 'Place a turret', 'Place a hostage', 'Place a team A spawn']) {
-      expect(titled(row, t), t).toBe(true);
+      expect(inRowMenu(t), t).toBe(true);
       expect(titled(top, t), t).toBe(false);
     }
   }, 90_000);

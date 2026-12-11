@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { BufferGeometry, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial } from 'three';
 import { Zar, parseZdb, zdbMember } from '@s2u/archive';
 import { FsAssetSource } from '@s2u/archive/node';
-import { DEFAULT_GRID_PARAMS, flattenScene, IDENTITY, NODE_GENERIC, NODE_INSTANCE, NODE_MODEL, parseAnimSets, parseSceneGraph, segmentHit, type CollisionOwner, type GridParams, type ModelEntry, type SceneNode, type SpawnSlot, type WorldPoly } from '@s2u/scene';
+import { decodeEffectProgram, DEFAULT_GRID_PARAMS, flattenScene, IDENTITY, NODE_GENERIC, NODE_INSTANCE, NODE_MODEL, parseAnimSets, parseSceneGraph, segmentHit, type CollisionOwner, type GridParams, type ModelEntry, type SceneNode, type SpawnSlot, type WorldPoly } from '@s2u/scene';
 import { Room, type Conn } from '../../match/src/room';
 import { craneScene } from '../src/craneHook';
 import { CranePage } from '../src/cranePage';
@@ -108,11 +108,12 @@ describe('Chain Reaction hook motion (research 176 §9.2)', () => {
     expect(craneDisc()).toEqual({
       flags: 0x9, flag8: 0x8, repeat: 'while forever', swingNode: 'swingplate', axis: 'local x',
       valve: 0, moving: 1, mesh: 'go_on_switch shown at load; go_off_now hidden; resume go_on_switch; pause go_off_now',
-      panel: 'epan and hcont take the hook translation; swing stays on swingplate',
+      control: 'epan and hcont stay at their disc rest; translate_hook moves hookN only',
     });
-    expect(craneUnresolved()).toEqual({
-      ride: 'not carried', crush: 'no damage', sound: 'not played', onoff: 'set 2 cmd 16, 20, 5',
-    });
+    // LATER 2025 (2): `CRANE_SOUND_PLACEHOLDER` retired -- `~CRANE` is `sound_hook_N`'s, run on the page's world on
+    // `hookN_moving` (`./cranePage`; the crane-sound read). The control carries that valve's name.
+    expect(craneUnresolved()).toEqual({ ride: 'not carried', crush: 'no damage', onoff: 'set 2 cmd 16, 20, 5' });
+    expect(chainReactionCraneSpecs().map((s) => s.control.moving)).toEqual(['hook1_moving', 'hook2_moving', 'hook3_moving']);
   });
 
   it('reset puts every hook back at rest and moving', () => {
@@ -161,7 +162,7 @@ describe('Chain Reaction hook collision', () => {
   });
 });
 
-describe('Chain Reaction panels ride the hook (research 176 §9.2)', () => {
+describe('Chain Reaction controls stay at rest (CRANE_CONTROL_AT_REST_READING; research 176 §9.2, LATER 2025 (1))', () => {
   const params: GridParams = { atomCount: 8192, posts: 16, cellDim: 64, cellsX: 16, cellsZ: 16, originX: -64, originZ: -64 };
   const sweep = { minX: -2, maxX: 2, minZ: -2, maxZ: 280 };
   const quad = (z: number): WorldPoly => ({
@@ -169,21 +170,35 @@ describe('Chain Reaction panels ride the hook (research 176 §9.2)', () => {
     points: Float32Array.from([-1, 0, z, 1, 0, z, 1, 4, z, -1, 4, z]),
   });
 
+  // The read's reproduction 1 (crane-levers-mp81-2026-12-04 §3). The hook's owners are the ones `readCranes` gives it,
+  // the polygons under `worldmodel/hook1` only (the dev-disc test below pins that no `epan_N` owner is among them): the
+  // original's `translate_hook_N` writes `hookN` alone (`FUN_0025fe70` D:L109093, `FUN_0025f9b0` D:L108977 / D:L108999).
   function hull() {
     const owners: CollisionOwner[] = [
       { modelName: 'worldmodel', path: 'worldmodel/hook1', first: 0, count: 1, flags: 0x1001, sweep },
-      { modelName: 'worldmodel', path: 'worldmodel/epan_1', first: 1, count: 1, flags: 0x1001, sweep },
-      { modelName: 'worldmodel', path: 'worldmodel/hcont_1', first: 2, count: 1, flags: 0x1001, sweep },
+      { modelName: 'worldmodel', path: 'worldmodel/epan_1', first: 1, count: 1, flags: 0x1001 },
+      { modelName: 'worldmodel', path: 'worldmodel/hcont_1', first: 2, count: 1, flags: 0x1001 },
     ];
     const ground = packGround(params, [quad(0), quad(12), quad(40)], owners);
-    const set = new CraneSet(chainReactionCraneSpecs([[0, 1, 2]]), ground);
+    const set = new CraneSet(chainReactionCraneSpecs([[0]]), ground);
     return { set, grid: groundGrid(ground) };
   }
 
   const through = (grid: ReturnType<typeof hull>['grid'], z: number) =>
     segmentHit(grid, [0, 2, z - 2], [0, 2, z + 2]);
 
-  it('epan and hcont slide with hook1, a pause holds them, and a late joiner gets the same offset', () => {
+  it('the table names no control as moved: epan_N and hcont_N are not carried by the hook', () => {
+    const first = chainReactionCraneSpecs()[0]!;
+    expect('panels' in first).toBe(false);
+    expect(craneRides(first, 'worldmodel/epan_1')).toBe(false);
+    expect(craneRides(first, 'worldmodel/hcont_1')).toBe(false);
+    expect(craneRides(first, 'worldmodel/hcont_1/control_switch=control_switch/static_control')).toBe(false);
+  });
+
+  // Not a regression guard by itself: this hull hands CraneSet the hook's own owners, so it is green on the carried code
+  // too (review-crane-stay-fable.md F3). The hull side is held by the dev-disc tests below and match
+  // craneControlsRest.devdisc.test.ts; the page side by the CranePage move test without a disc.
+  it('epan and hcont stay while hook1 travels, a pause holds the hook only, and a late joiner gets the hook offset and the controls at rest', () => {
     const { set, grid } = hull();
     expect(through(grid, 0)?.owner.path).toBe('worldmodel/hook1');
     expect(through(grid, 12)?.owner.path).toBe('worldmodel/epan_1');
@@ -191,25 +206,30 @@ describe('Chain Reaction panels ride the hook (research 176 §9.2)', () => {
     let n = 0;
     while (set.state(0).leg === 0 && n < 2000) { set.step(DT); n++; }
     expect(through(grid, 0)).toBeNull();
-    expect(through(grid, 12)).toBeNull();
     expect(through(grid, 230)?.owner.path).toBe('worldmodel/hook1');
-    expect(through(grid, 242)?.owner.path).toBe('worldmodel/epan_1');
-    expect(through(grid, 270)?.owner.path).toBe('worldmodel/hcont_1');
+    expect(through(grid, 12)?.owner.path).toBe('worldmodel/epan_1');
+    expect(through(grid, 12)?.point[2]).toBeCloseTo(12, 4);
+    expect(through(grid, 40)?.owner.path).toBe('worldmodel/hcont_1');
+    expect(through(grid, 242)).toBeNull();
+    expect(through(grid, 270)).toBeNull();
     set.toggle(0);
     const held = set.state(0).offset[2];
     expect(held).toBeCloseTo(230, 1);
     steps(set, 60);
     expect(set.state(0).offset[2]).toBeCloseTo(held, 4);
-    expect(through(grid, 242)?.point[2]).toBeCloseTo(242, 1);
-    expect(through(grid, 270)?.point[2]).toBeCloseTo(270, 1);
+    expect(through(grid, 230)?.owner.path).toBe('worldmodel/hook1');
+    expect(through(grid, 12)?.point[2]).toBeCloseTo(12, 4);
+    expect(through(grid, 40)?.point[2]).toBeCloseTo(40, 4);
     const wire = set.wire();
     const joined = hull();
     joined.set.applyWire(wire);
     expect(joined.set.state(0).paused).toBe(true);
     expect(joined.set.state(0).offset[2]).toBeCloseTo(held, 2);
-    expect(through(joined.grid, 242)?.owner.path).toBe('worldmodel/epan_1');
-    expect(through(joined.grid, 270)?.owner.path).toBe('worldmodel/hcont_1');
-    expect(through(joined.grid, 12)).toBeNull();
+    expect(through(joined.grid, 230)?.owner.path).toBe('worldmodel/hook1');
+    expect(through(joined.grid, 12)?.owner.path).toBe('worldmodel/epan_1');
+    expect(through(joined.grid, 40)?.owner.path).toBe('worldmodel/hcont_1');
+    expect(through(joined.grid, 242)).toBeNull();
+    expect(through(joined.grid, 270)).toBeNull();
   });
 });
 
@@ -279,6 +299,9 @@ describe('the room runs the hooks and the switch toggles them', () => {
     points: Float32Array.from([-1, 0, 0, 1, 0, 0, 1, 4, 0, -1, 4, 0]),
   };
 
+  // `hookOwners` [1, 2] hands the hook the `epan_1` polygon (owner 2) so the press tests below judge a press on a MOVING
+  // face: a synthetic case of CRANE_PRESS_SLACK_ADAPTATION's own. On the disc no crane moves its press polygon since
+  // LATER 2025 (1) (CRANE_CONTROL_AT_REST_READING; `readCranes` gives each hook its own polygons only).
   function map(hookOwners: readonly number[] = [1], floor: WorldPoly = FLOOR, panel: WorldPoly = PANEL): SimMap {
     const owners: CollisionOwner[] = [
       { modelName: 'worldmodel', path: 'worldmodel/floor', first: 0, count: 1, flags: 0x1001 },
@@ -780,15 +803,14 @@ describe('the control meshes live under hcont and the page seeds crane_vN', () =
       'worldmodel/hcont_3/control_switch=control_switch/go_off_now',
     ]);
     expect(specs.map((s) => s.mesh)).toEqual(['on', 'on', 'on']);
-    expect(specs.map((s) => s.panels)).toEqual([
-      ['worldmodel/epan_1', 'worldmodel/hcont_1'],
-      ['worldmodel/epan_2', 'worldmodel/hcont_2'],
-      ['worldmodel/epan_3', 'worldmodel/hcont_3'],
-    ]);
+    expect(specs.every((s) => !('panels' in s))).toBe(true);
     const first = specs[0]!;
+    // Its own draw: the hook's subtree (moved) and the two switch meshes (shown or hidden per crane); not the rest of hcont.
     expect(craneRides(first, 'worldmodel/hook1/swingplate/bolt')).toBe(true);
-    expect(craneRides(first, 'worldmodel/epan_1')).toBe(true);
+    expect(craneRides(first, 'worldmodel/epan_1')).toBe(false);
     expect(craneRides(first, 'worldmodel/hcont_1/control_switch=control_switch/go_on_switch')).toBe(true);
+    expect(craneRides(first, 'worldmodel/hcont_1/control_switch=control_switch/go_off_now')).toBe(true);
+    expect(craneRides(first, 'worldmodel/hcont_1/control_switch=control_switch/static_control')).toBe(false);
     expect(craneRides(first, 'worldmodel/floor')).toBe(false);
     expect(craneRides(first, 'worldmodel/hook2')).toBe(false);
   });
@@ -805,7 +827,10 @@ describe('the control meshes live under hcont and the page seeds crane_vN', () =
       valve: (name, value) => { valves.set(name, value); },
     });
     page.setMap(chainReactionCraneSpecs(), undefined);
-    expect([...valves.entries()]).toEqual([['crane_v1', 0], ['crane_v2', 0], ['crane_v3', 0]]);
+    // LATER 2025 (2): each hook's `hookN_moving` beside its `crane_vN` (1: moving), for `sound_hook_N` (`./cranePage`).
+    expect([...valves.entries()]).toEqual([
+      ['crane_v1', 0], ['hook1_moving', 1], ['crane_v2', 0], ['hook2_moving', 1], ['crane_v3', 0], ['hook3_moving', 1],
+    ]);
     expect(shown.filter((s) => s.on).map((s) => s.path)).toEqual(chainReactionCraneSpecs().map((s) => s.onMesh));
     expect(shown.filter((s) => !s.on).map((s) => s.path)).toEqual(chainReactionCraneSpecs().map((s) => s.offMesh));
     wire = [
@@ -816,11 +841,12 @@ describe('the control meshes live under hcont and the page seeds crane_vN', () =
     page.frame(DT);
     expect(valves.get('crane_v1')).toBe(1);
     expect(valves.get('crane_v2')).toBe(0);
+    expect(valves.get('hook1_moving')).toBe(0);                      // the snapshot's paused hook: its sound stops
     expect(shown.at(-6)).toEqual({ path: 'worldmodel/hcont_1/control_switch=control_switch/go_on_switch', on: false });
     expect(shown.at(-5)).toEqual({ path: 'worldmodel/hcont_1/control_switch=control_switch/go_off_now', on: true });
   });
 
-  it('the page moves epan and hcont with the hook, and the swing stays on swingplate', () => {
+  it('the page moves the hook only -- epan and hcont stay at rest (CRANE_CONTROL_AT_REST_READING) -- and the swing stays on swingplate', () => {
     const moves: { path: string; z: number }[] = [];
     const spins: string[] = [];
     let wire: CraneWire[] | undefined;
@@ -833,8 +859,6 @@ describe('the control meshes live under hcont and the page seeds crane_vN', () =
     page.setMap(chainReactionCraneSpecs(), undefined);
     const last = (path: string): number => moves.filter((m) => m.path === path).at(-1)!.z;
     expect(last('worldmodel/hook1')).toBe(0);
-    expect(last('worldmodel/epan_1')).toBe(0);
-    expect(last('worldmodel/hcont_1')).toBe(0);
     expect(spins.filter((p) => p.startsWith('worldmodel/hook1'))).toEqual(['worldmodel/hook1/swingplate']);
     expect(spins.some((p) => p.includes('epan') || p.includes('hcont'))).toBe(false);
     wire = [
@@ -844,12 +868,9 @@ describe('the control meshes live under hcont and the page seeds crane_vN', () =
     ];
     page.frame(1);
     expect(last('worldmodel/hook1')).toBeCloseTo(115, 1);
-    expect(last('worldmodel/epan_1')).toBeCloseTo(115, 1);
-    expect(last('worldmodel/hcont_1')).toBeCloseTo(115, 1);
-    const held = last('worldmodel/epan_1');
+    const held = last('worldmodel/hook1');
     page.frame(1);
     expect(last('worldmodel/hook1')).toBeCloseTo(held, 4);
-    expect(last('worldmodel/hcont_1')).toBeCloseTo(held, 4);
     expect(Math.abs(last('worldmodel/hook2'))).toBeGreaterThan(10);
     const late: { path: string; z: number }[] = [];
     const joiner = new CranePage({
@@ -862,8 +883,9 @@ describe('the control meshes live under hcont and the page seeds crane_vN', () =
     joiner.frame(0);
     const joined = (path: string): number => late.filter((m) => m.path === path).at(-1)!.z;
     expect(joined('worldmodel/hook1')).toBeCloseTo(115, 1);
-    expect(joined('worldmodel/epan_1')).toBeCloseTo(115, 1);
-    expect(joined('worldmodel/hcont_1')).toBeCloseTo(115, 1);
+    // Every recorded move is a hook's own root (the read's reproduction 2): nothing moves epan_N or hcont_N.
+    const roots = new Set(['worldmodel/hook1', 'worldmodel/hook2', 'worldmodel/hook3']);
+    expect([...new Set([...moves, ...late].map((m) => m.path))].filter((p) => !roots.has(p))).toEqual([]);
   });
 
   it('pauses locally only when there is no match', () => {
@@ -879,8 +901,8 @@ describe('the control meshes live under hcont and the page seeds crane_vN', () =
     expect(page.hookState()[0]).toMatchObject({ paused: true, valve: 1, mesh: 'off' });
     page.frame(1);
     expect(zOf.get('worldmodel/hook1')).toBeCloseTo(0, 4);
-    expect(zOf.get('worldmodel/epan_1')).toBeCloseTo(0, 4);
-    expect(zOf.get('worldmodel/hcont_1')).toBeCloseTo(0, 4);
+    expect(zOf.has('worldmodel/epan_1')).toBe(false);
+    expect(zOf.has('worldmodel/hcont_1')).toBe(false);
     const matched = new CranePage({
       move: (path, delta) => { zOf.set(path, delta[14]!); },
       spin() { /* not watched */ },
@@ -893,11 +915,11 @@ describe('the control meshes live under hcont and the page seeds crane_vN', () =
     // A match with no hook snapshot yet must not step: the offline room forks this hull, and a moved pose would be its rest.
     matched.frame(1);
     expect(zOf.get('worldmodel/hook1')).toBeCloseTo(0, 4);
-    expect(zOf.get('worldmodel/epan_1')).toBeCloseTo(0, 4);
+    expect(zOf.has('worldmodel/epan_1')).toBe(false);
   });
 });
 
-describe('crane panels are their own meshes, and a press allows one frame of travel', () => {
+describe('crane switch meshes are their own draws, and a press allows one frame of travel', () => {
   const on = 'worldmodel/hcont_1/control_switch=control_switch/go_on_switch';
   const off = 'worldmodel/hcont_1/control_switch=control_switch/go_off_now';
 
@@ -953,13 +975,13 @@ describe('crane panels are their own meshes, and a press allows one frame of tra
     group.add(hidden);
     const [view] = craneScene(group, [{
       index: 0, paused: true, valve: 1, mesh: 'off', offset: [0, 0, 12],
-      hook: 'worldmodel/hook1', panels: ['worldmodel/epan_1', 'worldmodel/hcont_1'],
-      onMesh: on, offMesh: off, swingPath: 'worldmodel/hook1/swingplate',
+      hook: 'worldmodel/hook1', onMesh: on, offMesh: off, swingPath: 'worldmodel/hook1/swingplate',
     }]);
     expect(view).toMatchObject({ paused: true, valve: 1, mesh: 'off', offset: [0, 0, 12] });
     const piece = (path: string) => view!.pieces.find((p) => p.path === path);
-    expect(piece('worldmodel/epan_1')).toMatchObject({ drawn: false, position: null });
-    expect(piece('worldmodel/epan_1/skin')).toMatchObject({ drawn: true, visible: true, position: [9, 8, 7] });
+    // The controls are not the read's roots (CRANE_CONTROL_AT_REST_READING): only the hook, its swing and the two meshes.
+    expect(piece('worldmodel/epan_1')).toBeUndefined();
+    expect(piece('worldmodel/epan_1/skin')).toBeUndefined();
     expect(piece(on)).toMatchObject({ drawn: true, visible: true, position: [4, 5, 6] });
     expect(piece(off)).toMatchObject({ drawn: true, visible: false });
     expect(piece('worldmodel/hook1')).toMatchObject({ drawn: false });
@@ -1039,7 +1061,7 @@ describe('crane panels are their own meshes, and a press allows one frame of tra
     expect(clone.world[0]!.positions[8]).toBe(8);
   });
 
-  it('a realised epan prototype child moves with the hook translation', () => {
+  it('a realised epan prototype child stays where the map placed it while the page moves the hook (CRANE_CONTROL_AT_REST_READING)', () => {
     const part = (): LoadedMesh => ({
       positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), uvs: new Float32Array(6),
       colors: new Float32Array(12).fill(1), normals: null, faceNormals: null, indices: new Uint32Array([0, 1, 2]),
@@ -1061,24 +1083,19 @@ describe('crane panels are their own meshes, and a press allows one frame of tra
     } as LoadedMap;
     const view = buildWorld(map);
     for (const task of view.revealProps) task();
-    const mesh = view.group.children.find((c) => c.userData.nodePath === skin);
+    // Not a crane's own draw any more (`craneRides`), so it carries no `nodePath`: found by its model's name.
+    const mesh = view.group.children.find((c) => c.userData.nodePath === skin || c.name.startsWith('epanel'));
     expect(mesh).toBeTruthy();
-    expect(mesh!.frustumCulled).toBe(false);
-    const delta = new Float32Array(16);
-    delta[0] = delta[5] = delta[10] = delta[15] = 1;
-    delta[14] = 10;
-    expect(view.moveNode('worldmodel/epan_1', delta)).toBeGreaterThan(0);
-    expect(mesh!.position.z).toBeCloseTo(13, 4);
-    const [drawn] = craneScene(view.group, [{
-      index: 0, paused: false, valve: 0, mesh: 'on', offset: [0, 0, 10],
-      hook: 'worldmodel/hook1', panels: ['worldmodel/epan_1', 'worldmodel/hcont_1'],
-      onMesh: 'worldmodel/hcont_1/control_switch=control_switch/go_on_switch',
-      offMesh: 'worldmodel/hcont_1/control_switch=control_switch/go_off_now',
-      swingPath: 'worldmodel/hook1/swingplate',
-    }]);
-    expect(drawn!.pieces.find((p) => p.path === 'worldmodel/epan_1')).toMatchObject({ drawn: false, position: null });
-    expect(drawn!.pieces.find((p) => p.path === skin)).toMatchObject({ drawn: true, visible: true });
-    expect(drawn!.pieces.find((p) => p.path === skin)!.position![2]).toBeCloseTo(13, 4);
+    const page = new CranePage({
+      move: (path, delta) => { view.moveNode(path, delta); },
+      spin() { /* the swing is not this test */ },
+      active() { /* the meshes neither */ },
+      net: () => null,
+    });
+    page.setMap(map.cranes, undefined);
+    page.frame(7.5);
+    expect(page.hookState()[0]!.offset[2]).toBeCloseTo(115, 1);
+    expect(mesh!.position.z).toBeCloseTo(3, 4);
     view.dispose();
   });
 });
@@ -1100,7 +1117,14 @@ describe.skipIf(!HAVE_MP81)(`MP81's control meshes on the disc${HAVE_MP81 ? '' :
     expect(map.cranes!.map((c) => c.onMesh)).toEqual(table.map((c) => c.onMesh));
     expect(map.cranes!.map((c) => c.offMesh)).toEqual(table.map((c) => c.offMesh));
     expect(map.cranes!.map((c) => c.mesh)).toEqual(['on', 'on', 'on']);
-    expect(map.cranes!.map((c) => c.panels)).toEqual(table.map((c) => c.panels));
+    // The read's reproduction 3 (CRANE_CONTROL_AT_REST_READING): no control is carried, and no epan_N / hcont_N
+    // polygon is the hook's to move (was: `panels` both roots, and owners 393 / 394 / 395 under `worldmodel/epan_N`).
+    expect(map.cranes!.every((c) => !('panels' in c))).toBe(true);
+    map.cranes!.forEach((c, i) => {
+      const control = c.owners.filter((k) => /^worldmodel\/(?:epan|hcont)_\d/.test(map.ground!.owners[k]!.path)).map((k) => `${k} ${map.ground!.owners[k]!.path}`);
+      expect(control, `hook${i + 1}`).toEqual([]);
+      expect(c.owners.every((k) => map.ground!.owners[k]!.path.startsWith(`${c.path}/`) || map.ground!.owners[k]!.path === c.path), `hook${i + 1}`).toBe(true);
+    });
     expect(map.notes.filter((n) => n.startsWith('cranes:') && /missing|not rooted|no deactivate/.test(n))).toEqual([]);
     const meta = map.meta;
     if (!meta) throw new Error('MP81 has no map meta');
@@ -1125,6 +1149,12 @@ describe.skipIf(!HAVE_MP81)(`MP81's control meshes on the disc${HAVE_MP81 ? '' :
       const off = rooted.flatMap((a) => a.nodeRefs).find((r) => r.name.toLowerCase() === 'go_off_now' && (r.init.deactivate || r.init.saveActive));
       expect(off?.init).toMatchObject({ deactivate: true, saveActive: true });
     }
+  }, 120_000);
+
+  it("LATER 2025 (2): each hook's `hookN_moving` is read off the disc -- `sound_hook_N`'s VALVE, the one `crane_onoff_N` writes too", () => {
+    const map = simMapFromBytes(new Uint8Array(readFileSync(MP81)), 'RUN/MP81.ZDB');
+    expect(map.cranes!.map((c) => c.control.moving)).toEqual(['hook1_moving', 'hook2_moving', 'hook3_moving']);
+    expect(map.notes.filter((n) => n.startsWith('cranes:') && /moving/.test(n))).toEqual([]);
   }, 120_000);
 
   it("#337 takeover, point 4: each crane's SWITCH record on the disc, its valve and the points it scores once a round", () => {
@@ -1178,18 +1208,51 @@ describe.skipIf(!HAVE_MP81)(`MP81's control meshes on the disc${HAVE_MP81 ? '' :
       expect(cranes).toHaveLength(3);
       const scene = craneScene(view.group, cranes.map((c, index) => ({
         index, paused: false, valve: 0, mesh: c.mesh, offset: [0, 0, 0] as [number, number, number],
-        hook: c.path, panels: [...c.panels], onMesh: c.onMesh, offMesh: c.offMesh, swingPath: c.swing,
+        hook: c.path, onMesh: c.onMesh, offMesh: c.offMesh, swingPath: c.swing,
       })));
+      const drawnPaths: string[] = [];
+      view.group.traverse((o) => {
+        const one = o.userData['nodePath'] as string | undefined;
+        if (one) drawnPaths.push(one);
+        for (const p of (o.userData['nodePaths'] as string[] | undefined) ?? []) drawnPaths.push(p);
+      });
       scene.forEach((drawn, i) => {
-        const root = cranes[i]!.panels[0]!;
-        const child = drawn.pieces.find((p) => p.drawn && p.path !== root && (p.path.startsWith(`${root}/`) || p.path.startsWith(`${root}=`)));
-        expect(child, `${root} pieces ${drawn.pieces.map((p) => `${p.path}:${p.drawn}`).join(', ')}`).toBeUndefined();
-        expect(drawn.pieces.find((p) => p.path === root)).toMatchObject({ drawn: false, position: null });
+        const root = `worldmodel/epan_${i + 1}`;
+        const child = drawnPaths.find((p) => p === root || p.startsWith(`${root}/`) || p.startsWith(`${root}=`));
+        expect(child, `${root}: nothing is drawn under it`).toBeUndefined();
         expect(drawn.pieces.find((p) => p.path === cranes[i]!.onMesh), cranes[i]!.onMesh).toMatchObject({ drawn: true });
       });
     } finally {
       view.dispose();
     }
+  }, 120_000);
+
+  it('the read\'s reproduction 4 (CRANE_CONTROL_AT_REST_READING): translate_hook_N names NA and hookN only, both fromTo ops address hookN, and epan_N / hcont_N are siblings of hookN', () => {
+    const bytes = new Uint8Array(readFileSync(MP81));
+    const toc = parseZdb(bytes);
+    const anims = parseAnimSets(Zar.parse(zdbMember(bytes, toc, 'MZANIM.ZAR'))).sets.flatMap((s) => s.anims);
+    const models = parseSceneGraph(Zar.parse(zdbMember(bytes, toc, 'MP81_GEO.ZED')));
+    const flat = flattenScene(models, 'worldmodel');
+    for (let n = 1; n <= 3; n++) {
+      const anim = anims.find((a) => a.name.toLowerCase() === `translate_hook_${n}`);
+      expect(anim, `translate_hook_${n}`).toBeTruthy();
+      expect(anim!.nodeRefs.map((r) => r.name.toLowerCase()), `translate_hook_${n} node references`).toEqual(['na', `hook${n}`]);
+      const program = decodeEffectProgram(anim!);
+      const moves = program.sequences.flatMap((q) => q.ops).filter((op) => op.op === 'fromTo');
+      expect(moves, `translate_hook_${n} fromTo ops`).toHaveLength(2);
+      for (const op of moves) expect(op.node, `translate_hook_${n} fromTo node byte`).toBe(1);
+      const hook = flat.find((f) => f.node.name.toLowerCase() === `hook${n}`)!.path;
+      expect(hook).toBe(`worldmodel/hook${n}`);
+      for (const name of [`epan_${n}`, `hcont_${n}`]) {
+        const placed = flat.filter((f) => f.node.name.toLowerCase() === name).map((f) => f.path);
+        expect(placed, name).toEqual([`worldmodel/${name}`]);
+        expect(placed[0]!.startsWith(`${hook}/`), `${name} not under ${hook}`).toBe(false);
+      }
+    }
+    // No program on the map names epan_N or hcont_N in a moving command: the only animations whose references name
+    // hcont are control_pause_N / control_resume_N (active-state only), and none names epan.
+    const naming = anims.filter((a) => a.nodeRefs.some((r) => /^(?:epan|hcont)_\d$/i.test(r.name))).map((a) => a.name.toLowerCase()).sort();
+    expect(naming).toEqual(['control_pause_1', 'control_pause_2', 'control_pause_3', 'control_resume_1', 'control_resume_2', 'control_resume_3']);
   }, 120_000);
 });
 

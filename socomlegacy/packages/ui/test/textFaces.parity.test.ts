@@ -62,11 +62,14 @@ describe('fonts.rdr\'s faces from their golden pin (no game data)', () => {
     expect(run.quads.every((q) => !q.shadow && q.texture === 'font_special_01.tif' && q.rgba.join() === '150,150,150,100')).toBe(true);
   });
 
-  it('every letter A-Z is in both faces, so an unknown code draws the letter \'A\' + code % 26 and never the last resort (R111.6)', () => {
+  // LATER 1783 (r0004; reading, pending review): an unknown code draws the face's '?' (D4:L277155); was the letter
+  // 'A' + code % 26 (r0001, D:L255755). Both disc faces hold '?', so the last resort stays unreachable.
+  it("RED (LATER 1783): both faces hold '?', so an unknown code draws '?' and never the last resort (R111.6)", () => {
     for (const f of faces()) {
-      for (let c = 0x41; c <= 0x5a; c++) expect(f.glyphs.has(c), `${f.name} ${c}`).toBe(true);
+      expect(f.glyphs.has(0x3f), `${f.name} '?'`).toBe(true);
       const unknown = [...Array(0x400).keys()].find((c) => c > 0x20 && !f.glyphs.has(c) && c !== 0x0d)!;
-      expect(lookupGlyph(f, unknown), f.name).toEqual({ glyph: f.glyphs.get(0x41 + (unknown % 26)), fallback: 'letter' });
+      expect(lookupGlyph(f, unknown), f.name).toEqual({ glyph: f.glyphs.get(0x3f), fallback: 'question' });
+      expect(lookupGlyph(f, 0xb2), `${f.name} 0xb2 stays C's alias`).toEqual({ glyph: f.glyphs.get(0xb2), fallback: 'none' });
       expect(lookupGlyph(f, 0x0d)).toEqual({ glyph: null, fallback: 'none' });
     }
   });

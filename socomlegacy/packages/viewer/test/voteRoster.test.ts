@@ -13,6 +13,7 @@ import { BodyFlag, PROTOCOL_VERSION, type ScoreRow, type ServerEvent, type Team 
 import { NetPage, type NetPageDeps } from '../src/netPage';
 import type { RemotePlayers } from '../src/remotePlayers';
 import type { SpectatorBody, SpectatorSeat } from '../src/spectatorView';
+import { SPECTATOR_VOTE_ANY_VIEW_OWNER } from '../src/spectatorVote';
 import type { WalkMode } from '../src/walk';
 
 /**
@@ -223,9 +224,12 @@ describe('HOTFIX vote-roster: the vote and the TEAMMATES rows are one roster aft
       seat.say(score(row(1, 'seal'), row(2, 'seal'), row(3, 'terrorist')));
       expect(net.toggleVote(3)).toBe(false);
       expect(info).toHaveBeenLastCalledWith('[vote] refused: target not a teammate');
+      // SPECTATOR_VOTE_ANY_VIEW_OWNER (OT.R168): following a teammate is no longer 'row closed' (the original's refusal,
+      // VOTE_ROWS_CAMERA_GATE_READING); the vote goes, no refusal line.
       (net.spectator as unknown as { watchingNow: number | null }).watchingNow = 2;
-      expect(net.toggleVote(2)).toBe(false);
-      expect(info).toHaveBeenLastCalledWith('[vote] refused: row closed');
+      info.mockClear();
+      expect(net.toggleVote(2)).toBe(SPECTATOR_VOTE_ANY_VIEW_OWNER);
+      expect(info).not.toHaveBeenCalled();
       (net.spectator as unknown as { watchingNow: number | null }).watchingNow = null;
       net.close();
       expect(net.toggleVote(2)).toBe(false);

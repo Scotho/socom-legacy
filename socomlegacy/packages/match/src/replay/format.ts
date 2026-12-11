@@ -102,6 +102,21 @@ export interface ReplayRefusal {
   eye: number[]; aim: number[];
   locus: number[] | null; distance: number | null; lens: boolean;
   feet: number[]; groundNormalY: number; airborne: boolean; stance: string;
+  /**
+   * LATER 1652 W8 (2) (optional; absent in a file written before them, which reads as before -- no format change, the
+   * record's JSON takes the keys as they come): the claim's direction as judged (`dir`, normalised), its muzzle point
+   * (`from`) and its aim point (`at`, null when the round named none), and the room's own aim point for it (`roomAt`,
+   * `ShotCone.aimPoint`; null with no `at`).
+   */
+  dir?: number[]; from?: number[]; at?: number[] | null; roomAt?: number[] | null;
+  /**
+   * LATER 1767 (optional, as W8 (2)'s): the look the round was judged on (the frame's yaw / pitch, degrees) and, on a
+   * traded round, its own command's gated look (LATER 1650's `Player.tradeLook`). `tradeLook` is null on a living round
+   * AND on a traded round with no gated entry (a death inside the shooter's own run of a command, research 223 s4); `why`'s
+   * `fire: trade: ` prefix tells the two apart. So a live replay can count the trade refusals the law's reach made against
+   * those the death frame's look made.
+   */
+  look?: { yaw: number; pitch: number }; tradeLook?: { yaw: number; pitch: number } | null;
 }
 /**
  * FIRE-LAYER FL-2 (REPLAY_ADAPTATION; an instrument, it changes nothing the room does): one body record a judged
@@ -178,6 +193,13 @@ const DECODERS: ReadonlyMap<number, WireDecoders> = new Map<number, WireDecoders
   // (`aim` the bare look, `at` added) alone, no frame: an 18 recording's bytes read exactly as a 19 one's (match
   // `test/replayFormat.test.ts`, the protocol-18 case).
   [18, { snapshot: decodeSnapshot, commands: decodeCommands }],
+  // Protocol 19: 20 (LATER 1805) appended the library parts' instance ids alone, no frame: a 19 recording's env ids are
+  // own ids, the same on a 20 page, and its bytes read exactly as a 20 one's.
+  [19, { snapshot: decodeSnapshot, commands: decodeCommands }],
+  // Protocol 20: 21 (GUARD-ANIM-SET, PR #1033, research 460) appended traversal code 25 and posed a Terrorist on the Guard
+  // set for hits, no frame's layout moved: a 20 recording never holds code 25, and its bytes read exactly as a 21 one's
+  // (match `test/replayFormat.test.ts`, the protocol-20 case).
+  [20, { snapshot: decodeSnapshot, commands: decodeCommands }],
   [PROTOCOL_VERSION, { snapshot: decodeSnapshot, commands: decodeCommands }],
 ]);
 /** The protocols whose recordings this build plays, oldest first. */

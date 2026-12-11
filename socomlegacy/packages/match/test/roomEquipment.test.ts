@@ -4,7 +4,7 @@ import {
   type SpawnSlot, type ThrowableRecord, type WorldPoly,
 } from '@s2u/scene';
 import {
-  BodyFlag, Button, centreClaim, encodeCommands, EYE_HEIGHT, launcherRaiseSeconds, groundGrid, packGround, PROTOCOL_VERSION, TICK_HZ, type ClientEvent, type Command, type MapMeta, type ServerEvent, type SimKits, type SimMap,
+  BodyFlag, Button, centreClaim, encodeCommands, EYE_HEIGHT, holdBits, launcherRaiseSeconds, groundGrid, packGround, PROTOCOL_VERSION, TICK_HZ, type ClientEvent, type Command, type MapMeta, type ServerEvent, type SimKits, type SimMap,
 } from '../../viewer/src/sim';
 import { MAX_PITCH_RATE } from '../../viewer/src/look';
 import { climbOffered, Traversal } from '../../viewer/src/traversal';
@@ -731,7 +731,7 @@ describe('the placed charges on the server (research 94 §C5, research 85 §9.7)
     s.room.takeDrops();
     s.send(2, 'Claymore', [606, 0, z], [1, 0, 0]);                         // behind the wall
     expect(s.a.of('grenade')).toHaveLength(0);
-    expect(s.room.takeDrops()).toEqual({ 'throw: hand walled': 1 });
+    expect(s.room.takeDrops()).toEqual({ 'throw: charge walled': 1 });
     s.send(2, 'Claymore', [x + 3, 0.1, z], [1, 0, 0]);                       // on the body's side, under the eye
     expect(s.a.of('grenade')).toHaveLength(1);
   });
@@ -761,7 +761,7 @@ describe('the placed charges on the server (research 94 §C5, research 85 §9.7)
     s.room.takeDrops();
     s.send(2, 'Claymore', [-494, 0, z - 3], [0, 0, -1]);                  // outside the right wall
     expect(s.a.of('grenade')).toHaveLength(0);
-    expect(s.room.takeDrops()).toEqual({ 'throw: hand walled': 1 });
+    expect(s.room.takeDrops()).toEqual({ 'throw: charge walled': 1 });
     s.send(2, 'Claymore', [-499, 0, z - 3], [0, 0, -1]);                  // in the corridor, ahead
     expect(s.a.of('grenade')).toHaveLength(1);
   });
@@ -1581,12 +1581,14 @@ describe('the placed charges on the server (research 94 §C5, research 85 §9.7)
     far.plant(2, [0, 0.1, 300], [0, 0, 1], 0, face);
     expect(far.room.player(2)!.grenades.C4).toBe(4);
     expect(far.room.takeDrops()).toEqual({ 'throw: c4 reach': 1 });
-    // A wall between the head and the point (a pillar across z 320): refused, as startRefused refuses a round.
+    // LATER 2063 (R611; re-pointed): a wall between the head and the point (a pillar across z 320) is no refusal -- the
+    // original plants through a wall (research 440, the two MP6 captures); the reach and the target still bound it. Was:
+    // refused 'c4 walled', as startRefused refuses a round.
     const pillar: WorldPoly = { ...FLOOR, path: 'worldmodel/pillar', ditype: 2, points: Float32Array.from([-10, 0, 320, 10, 0, 320, 10, 60, 320, -10, 60, 320]) };
     const walled = at(undefined, [pillar]);
     walled.plant(2, [0, 0.1, 318], [0, 0, 1], 0, face);
-    expect(walled.room.player(2)!.grenades.C4).toBe(4);
-    expect(walled.room.takeDrops()).toEqual({ 'throw: c4 walled': 1 });
+    expect(walled.room.player(2)!.grenades.C4).toBe(3);
+    expect(walled.room.takeDrops()).toBeNull();
   });
 
   // C4-TOLD (an online adaptation, product track; the original has no server refusal -- its planter's console decides alone): a C4
@@ -1670,10 +1672,10 @@ describe('the combat report on the charges (a playtest instrument, off by defaul
     s.send(2, 'Claymore', [8, 0, 0], [0, 0, 0]);                          // no facing
     s.send(2, 'Claymore', [500, 0, 0], [1, 0, 0]);                        // out of the hand's reach
     expect(s.b.of('combat').map((e) => [e.status, e.request, e.reason])).toEqual([
-      ['rejected', 'throw', 'ground'], ['rejected', 'throw', 'facing'], ['rejected', 'throw', 'hand far'],
+      ['rejected', 'throw', 'ground'], ['rejected', 'throw', 'facing'], ['rejected', 'throw', 'charge far'],
     ]);
     expect(s.a.of('combat')).toEqual([]);
-    expect(s.room.takeDrops()).toEqual({ 'throw: ground': 1, 'throw: facing': 1, 'throw: hand far': 1 });
+    expect(s.room.takeDrops()).toEqual({ 'throw: ground': 1, 'throw: facing': 1, 'throw: charge far': 1 });
     const off = setup(kit(62, 15, 121, 126, 255), kit(62, 15, 153, 153, 158), [300, 0, 300], [0, 0, 0]);
     off.send(2, 'Claymore', [8, 5, 0], [1, 0, 0]);
     expect(off.b.of('combat')).toEqual([]);
@@ -1745,7 +1747,7 @@ describe('SVC-23b measure 5 (b): a rocket and a charge start at the body', () =>
     s.send(2, 'Claymore', [0, 0, 10], [0, 0, 1]);                         // 10 across, the wall at 5 between
     expect(s.a.of('grenade')).toHaveLength(0);
     expect(s.room.player(2)!.grenades.Claymore).toBe(8);
-    expect(s.room.takeDrops()).toEqual({ 'throw: hand walled': 1 });
+    expect(s.room.takeDrops()).toEqual({ 'throw: charge walled': 1 });
   });
 
   it('a claymore set on the floor just past a ledge\'s edge from the ledge is taken (the review of 2026-10-04, (e))', () => {
@@ -1771,20 +1773,20 @@ describe('SVC-23b measure 5 (b): a rocket and a charge start at the body', () =>
     s.send(2, 'Claymore', [0, 0, 12], [0, 0, 1]);
     expect(s.a.of('grenade')).toHaveLength(0);
     expect(s.room.player(2)!.grenades.Claymore).toBe(8);
-    expect(s.room.takeDrops()).toEqual({ 'throw: hand walled': 1 });
+    expect(s.room.takeDrops()).toEqual({ 'throw: charge walled': 1 });
   });
 
   // LATER 929 (H2 of the mines investigation of 2026-11-12): a placed charge the room refuses after the page set it down
-  // and spent it -- here 'hand walled' -- is told to the placer (`stale`, request 'throw', its seq), as a rocket's
+  // and spent it -- here 'charge walled' (HAND-WALLED-KEYS; was 'hand walled') -- is told to the placer (`stale`, request 'throw', its seq), as a rocket's
   // refusals are (LATER 503), so the page takes its drawn copy back and gives the charge back. Product track: the telling
   // only; the refusals' own rules are unchanged.
-  it("RED: LATER 929 -- a claymore refused 'hand walled' is told to the placer (stale, request 'throw', its seq)", () => {
+  it("RED: LATER 929 -- a claymore refused 'charge walled' is told to the placer (stale, request 'throw', its seq)", () => {
     const wall = { ...FLOOR, path: 'worldmodel/lowwall', ditype: 2, points: Float32Array.from([-50, 0, 9, 50, 0, 9, 50, 15, 9, -50, 15, 9]) };
     const s = setup(kit(62, 15, 121, 126, 255), kit(62, 15, 153, 153, 158), [300, 0, 300], [0, 0, 0], map(false, [wall]));
     s.room.takeDrops();
     const seq = s.room.player(2)!.sim.seq;
     s.send(2, 'Claymore', [0, 0, 12], [0, 0, 1]);
-    expect(s.room.takeDrops()).toEqual({ 'throw: hand walled': 1 });
+    expect(s.room.takeDrops()).toEqual({ 'throw: charge walled': 1 });
     expect(s.b.of('stale')).toEqual([expect.objectContaining({ request: 'throw', seq })]);   // today: not told
   });
 
@@ -1810,7 +1812,7 @@ describe('SVC-23b measure 5 (b): a rocket and a charge start at the body', () =>
     s.room.takeDrops();
     s.send(2, 'Claymore', [-550, 0, 601], [0, 0, 1]);
     expect(s.a.of('grenade')).toHaveLength(0);
-    expect(s.room.takeDrops()).toEqual({ 'throw: hand walled': 1 });
+    expect(s.room.takeDrops()).toEqual({ 'throw: charge walled': 1 });
   });
 
   it('a claymore under a low table, the hand reaching in under its edge, is taken (the re-review of 2026-10-04)', () => {
@@ -2462,7 +2464,11 @@ describe.skipIf(!LEAN_DISC)(`LATER 1178 (ii) under r0004: a leaning throw is cas
   // at the launch clamp's bound at every aim past it to the cone (`throwRelease`), and a zero velocity matches a power-0
   // toss at every aim, 55 degrees included -- a near-vertical 25 u ray that meets no wall. Only the body's own aim tells
   // this lean apart; the capture's leg T (no toss faces a wall at 10-10.5 u) and leg T2 (a standing tap refused at 9.0, 10.25 and 12 u, 3/5/3 times; SUMMARY.md) bears on the toss window. Assertions unchanged.
-  it.fails('GAP (LATER 1294): leaning, the wall 8 ahead and the throw from 4 ahead: REFUSED as `unclear` -- r0004 casts the lean (r0001 exempted it)', () => {
+  // LATER 1791 settles this case (was an EXPECTED FAIL under LATER 1294): the room tries a pair at every aim up to the
+  // cone's top, and a zero-velocity throw matches a power-0 toss at any aim. With the 85-degree stand-in a near-vertical
+  // 25 u ray met no wall and the throw was taken; with dynamics.rdr's 60-degree top the steepest aim tried still enters
+  // the wall 8 u ahead, so it is refused `unclear`, as r0004 does. LATER 1294 stays open (the upright case below).
+  it('LATER 1294 (settled by LATER 1791): leaning, the wall 8 ahead and the throw from 4 ahead: REFUSED as `unclear` -- r0004 casts the lean (r0001 exempted it)', () => {
     const r = run(Button.LeanRight, 4, 0, 8);
     expect(r.peek).not.toBe(0);
     expect(r.drops).toEqual({ 'throw: unclear': 1 });
@@ -2472,9 +2478,9 @@ describe.skipIf(!LEAN_DISC)(`LATER 1178 (ii) under r0004: a leaning throw is cas
   // EXPECTED FAIL, LATER 1294: this describe's ORIGINAL expectation (before B-06), restored (the main controller's ruling:
   // an old expectation is not given up on a reading). The zero-velocity throw matches a toss the room cannot rule out
   // without the body's own aim; the capture's leg T (no toss faces a wall at 10-10.5 u) and leg T2 (a standing tap refused at 9.0, 10.25 and 12 u, 3/5/3 times; SUMMARY.md) is the nearest evidence.
-  it.fails('GAP (LATER 1294): upright: the same throw is still refused as `hand walled` (the SVC-23b guard kept)', () => {
+  it.fails('GAP (LATER 1294): upright: the same throw is still refused as `hand untied` (the SVC-23b guard kept)', () => {
     const r = run(0, 8);
-    expect(r.drops).toEqual({ 'throw: hand walled': 1 });
+    expect(r.drops).toEqual({ 'throw: hand untied': 1 });
     expect(r.thrown).toBe(0);
   });
 
@@ -2488,7 +2494,7 @@ describe.skipIf(!LEAN_DISC)(`LATER 1178 (ii) under r0004: a leaning throw is cas
   it.fails('GAP (LATER 1294): the review F1: just after the lean is let go (the camera’s peek still easing back) the walls are asked again', () => {
     const r = run(Button.LeanRight, 8, 4);
     expect(r.peek).not.toBe(0);                                  // the eased value is still off 0 ...
-    expect(r.drops).toEqual({ 'throw: hand walled': 1 });         // ... but the body no longer leans: the original's state
+    expect(r.drops).toEqual({ 'throw: hand untied': 1 });         // ... but the body no longer leans: the original's state
     expect(r.thrown).toBe(0);
   });
 
@@ -2564,7 +2570,7 @@ describe('LANE-KILL item 1 (B-06): a standing throw square to a wall at the righ
   it("the start-tie: the same throw from the TABLE hand (`GetThrowAnim`'s point, a page with no posed body) is taken", () => {
     squareThrow([...throwAnim(0.895, 0, 'stand').offset], false);  // 3.34 right: short of the wall
   });
-  it('the start-tie: a forged start within reach past a wall the body faces (12 ahead; the start 15 ahead) is refused as `hand walled`', () => {
+  it('the start-tie: a forged start within reach past a wall the body faces (12 ahead; the start 15 ahead) is refused as `hand untied`', () => {
     const world = map(false, [wallAhead(12)]);
     const { s } = stage(world);
     const feet = s.feet(2), yaw = s.room.player(2)!.sim.walker.state.yaw;
@@ -2576,7 +2582,7 @@ describe('LANE-KILL item 1 (B-06): a standing throw square to a wall at the righ
     const velocity = actorToWorldDir(yaw, throwVelocity(0.895, 0, hand, maxThrowDistance('stand')).velocity);
     s.room.takeDrops();
     s.send(2, 'M67', from, velocity);
-    expect(s.room.takeDrops()).toEqual({ 'throw: hand walled': 1 });
+    expect(s.room.takeDrops()).toEqual({ 'throw: hand untied': 1 });
     expect(s.a.of('grenade')).toHaveLength(0);
   });
 
@@ -2603,7 +2609,7 @@ describe('LANE-KILL item 1 (B-06): a standing throw square to a wall at the righ
     const velocity = actorToWorldDir(yaw, throwVelocity(power, aimSin, POSED_STAND_THROW_HAND, maxThrowDistance('stand')).velocity);
     s.room.takeDrops();
     s.send(2, 'M67', from, velocity);
-    expect(s.room.takeDrops()).toBeNull();                         // today: { 'throw: hand walled': 1 }
+    expect(s.room.takeDrops()).toBeNull();                         // today: { 'throw: hand untied': 1 }
     expect(s.a.of('grenade')).toHaveLength(1);
   });
 
@@ -2800,8 +2806,15 @@ describe('LANE-KILL item 1 (B-06): a standing throw square to a wall at the righ
   // poses, and the cast's own margin was not measured. (ii) Selected CROUCHED, then stood (8.76, near the old fit's
   // height but with no 0.453 ahead): the page lets seven go and refuses three (40 tall at 5.5, 60 and 200 tall at 4.5);
   // the room TAKES all ten when sent (0 drops), so no throw the page lets go is dropped by the room.
-  const STAND_LATCH_PAGE_CLEARS: ReadonlySet<string> = new Set(['35@3.6']);
-  const CROUCH_LATCH_PAGE_REFUSES: ReadonlySet<string> = new Set(['40@5.5', '60@4.5', '200@4.5']);
+  // LATER 1791 (the main controller's OK, 2026-11-29): the cone is dynamics.rdr's aim limits (THROW_AIM_CONE_READING:
+  // standing up 60, was the constructor's 85). Every grid aim over 60 (65.8-73.7 here) is now held at 60, where the
+  // 25 u request / hand-open cast enters the wall's face: the stand latch clears none of the ten (was 35@3.6), the
+  // crouch latch only 35@5.5 (was seven). These grid points are UNCAPTURED MODEL POSES (a reading): KILL-LATCH-PC2
+  // captured the 20 u default-look pose only. And the room, whose release check reads the same cone, now drops the
+  // throws the page refuses (`throw: unclear`), where it took all ten: the page-cleared one is still taken, 0 drops,
+  // so no throw an honest page lets go is dropped by the room.
+  const STAND_LATCH_PAGE_CLEARS: ReadonlySet<string> = new Set([]);
+  const CROUCH_LATCH_PAGE_REFUSES: ReadonlySet<string> = new Set(['35@3.6', '35@4.5', '40@3.6', '40@4.5', '40@5.5', '60@3.6', '60@4.5', '200@3.6', '200@4.5']);
   for (const [height, ahead] of GRID) {
     const clears = STAND_LATCH_PAGE_CLEARS.has(`${height}@${ahead}`);
     it(`B1 (i), the stand latch: pressed to a wall ${height} u tall, ${ahead} u ahead, the page's honest throw at rest ${clears ? 'clears, so the room TAKES it' : 'is REFUSED by the page itself: the latch model at an uncaptured pose (a reading; KILL-LATCH captured the 20 u default-look pose)'}`, () => {
@@ -2823,8 +2836,9 @@ describe('LANE-KILL item 1 (B-06): a standing throw square to a wall at the righ
       console.log(`B1 (ii) crouch latch, wall ${height} at ${ahead}: aim ${r.elevation.toFixed(1)} deg, page clears ${r.pageClears}, drops ${JSON.stringify(r.drops)}, thrown ${r.thrown}`);
       expect(r.pageClears, crouchClears ? 'the page lets it go (request and hand-open)'
         : 'the page refuses it: the crouch latch (KILL-LATCH-PC2 s1), this pose not captured').toBe(crouchClears);
-      expect(r.drops).toBeNull();
-      expect(r.thrown).toBe(1);
+      // LATER 1791: the room takes each throw the page lets go, and drops a page-refused one as `unclear` (was: took all).
+      expect(r.drops).toEqual(crouchClears ? null : { 'throw: unclear': 1 });
+      expect(r.thrown).toBe(crouchClears ? 1 : 0);
     });
   }
 
@@ -2876,8 +2890,10 @@ describe('LANE-KILL item 1 (B-06): a standing throw square to a wall at the righ
     expect(throwAimFloor(0, 'crouch'), 'crouched, pitch 0').toBeCloseTo(Math.asin(0 - m), 12);
     expect(throwAimFloor(-60, 'stand'), 'standing, pitch -60').toBeCloseTo(Math.asin(Math.sin(rad(-60)) - m), 12);
     expect(throwAimFloor(-60, 'crouch'), 'crouched, pitch -60').toBeCloseTo(Math.asin(Math.sin(rad(-60)) - m), 12);
+    // LATER 1791's review F1: the prone cone is never held on the way down (its down threshold is sin -20 < 0 <= h), so
+    // its effective down bound is 90 (`throwConeLimits`) and prone's margin 2 takes the floor to straight down. Was: -20.
     for (const pitch of [-20, 0, 25]) {
-      expect(Math.sin(throwAimFloor(pitch, 'prone')), `prone, pitch ${pitch}: the cone's -20 degrees`).toBeCloseTo(Math.sin(rad(-20)), 12);
+      expect(Math.sin(throwAimFloor(pitch, 'prone')), `prone, pitch ${pitch}: straight down (the cone's effective down bound)`).toBeCloseTo(-1, 12);
     }
     for (const posture of ['stand', 'crouch'] as const) {   // prone's margin 2 never reaches 0: always the cone
       expect(throwAimFloor(10, posture), `${posture}: above 0 -> no aim below 0`).toBe(0);
@@ -2963,5 +2979,80 @@ describe('R4P-243: the room refuses the climb offer with the Detonator in hand a
     s.drive(2, 0.2);
     answers.push(t.handRefusesClimb!());                                  // the Detonator, a claymore down
     expect(answers).toEqual([false, true, false]);
+  });
+});
+
+/**
+ * LATER 1707 (the parity half; reading, pending review; atlas-parity w-frag-50u): r0004's hit (FUN_005ab3a0
+ * D4:L502504-502583) still writes on a dead body, and the blast's fragment loop does not stop at death
+ * (D4:L500264-500285). The kill is the first lethal fragment's: ONE kill, the thrower's, its weapon -- the after-death
+ * fragments change only the parts and armour the death leaves.
+ */
+describe('LATER 1707: fragments landing after the kill (FUN_005ab3a0)', () => {
+  it("an M67 at 10 u: one kill, the thrower's, the M67's; the corpse dead (HEAD or BODY at 0); no second kill (a guard)", () => {
+    const s = setup(kit(62, 15, 121, 126, 255), kit(62, 15, 121, 126, 255), [10, 0, 0], [0, 0, 0]);
+    s.drive(2, 0.5);
+    s.send(2, 'M67', [10, 0.1, 0], [0, 0, 0]);
+    s.room.player(2)!.sim.walker.place(0, 20, -400);                       // the thrower well out of reach
+    s.run(3.6);
+    expect(s.a.of('blast')).toHaveLength(1);
+    const kills = s.a.of('kill').filter((k) => k.victim === 1);
+    expect(kills).toHaveLength(1);
+    expect(kills[0]).toMatchObject({ killer: 2, victim: 1, weapon: 'M67' });
+    expect(s.room.player(1)!.alive).toBe(false);
+    const hp = (s.room.player(1)! as unknown as { health: { hp: number[] } }).health.hp;
+    expect(hp[0]! <= 0 || hp[3]! <= 0).toBe(true);                         // dead: HEAD or BODY at 0
+    s.run(1);
+    expect(s.a.of('kill').filter((k) => k.victim === 1)).toHaveLength(1);  // no second kill later
+  });
+});
+
+/**
+ * The CanStartAction fix, (b) (research 392 s3; reading, pending review): r0004 asks its action gate 0 before the
+ * claymore's and the PMN's push (r4 0x5c5780-0x5c578c, 0x5c58b8-0x5c58c4). Its prelude refuses a knock-down's fall and
+ * landing among others (D:L469320-469335; `../../viewer/src/net/placeGate`). The room asks it where its mover lays the
+ * hold's `Place claymore` (`MoverSim`); a charge that follows with no placing hold since the refusal is refused 'action
+ * gate', told to the placer, the charge given back (an online ADAPTATION over the original's silent skip: the page
+ * refuses first, silently, and an honest page never sends it).
+ */
+describe('the CanStartAction fix (research 392 s3): the room asks action gate 0 at the placing hold', () => {
+  const press = (s: ReturnType<typeof setup>, id: number, buttons: number): void => {
+    const p = s.room.player(id)!;
+    const c: Command = { seq: p.sim.seq + 1, forward: 0, right: 0, yaw: p.sim.walker.state.yaw, pitch: 0, turn: 0, buttons, stance: 0, weapon: 0 };
+    s.room.binary(id, encodeCommands({ viewTick: s.room.tick, commands: [c] }));
+    s.room.step();
+  };
+
+  it("under a knock-down's Land forward: no hold laid; the claymore that follows is refused 'action gate' and told; standing again, placed", () => {
+    const s = setup(kit(62, 15, 121, 126, 255), kit(62, 15, 121, 153, 255), [300, 0, 300], [0, 0, 0]);
+    const p = s.room.player(2)!, w = p.sim.walker;
+    s.drive(2, 0.5);
+    expect(w.knock([0, 60, 0], 'fallForward')).toBe(true);
+    for (let i = 0; i < 600 && w.action?.name !== 'landDeath'; i++) press(s, 2, 0);
+    expect(w.action?.name, 'the knock-down landed').toBe('landDeath');
+    const starts = w.holdStarts;
+    press(s, 2, holdBits('seal_place_claymore'));
+    expect(w.holdStarts, 'no Place claymore laid').toBe(starts);
+    expect(p.sim.placeRefusals).toBe(1);
+    s.room.takeDrops();
+    const told = s.b.events.length;
+    s.send(2, 'Claymore', [8, 0, 0], [1, 0, 0]);
+    expect(s.a.of('grenade')).toHaveLength(0);
+    expect(s.b.events.slice(told)).toContainEqual(expect.objectContaining({ type: 'stale', request: 'throw' }));
+    expect(s.room.takeDrops()).toMatchObject({ 'throw: action gate': 1 });
+    expect(p.grenades.Claymore).toBe(4);                                     // nothing spent
+    // standing again, the gate is open: the hold is laid and the charge set down
+    for (let i = 0; i < 600 && w.action !== null; i++) press(s, 2, 0);
+    expect(w.action).toBeNull();
+    press(s, 2, holdBits('seal_place_claymore'));
+    expect(w.holdStarts).toBe(starts + 1);
+    s.send(2, 'Claymore', [8, 0, 0], [1, 0, 0]);
+    expect(s.a.of('grenade')).toHaveLength(1);
+  });
+
+  it('a charge with no hold and no refusal is judged as before (the honest page, an older page, a dropped command)', () => {
+    const s = setup(kit(62, 15, 121, 126, 255), kit(62, 15, 121, 153, 255), [300, 0, 300], [0, 0, 0]);
+    s.send(2, 'Claymore', [8, 0, 0], [1, 0, 0]);
+    expect(s.a.of('grenade')).toHaveLength(1);
   });
 });

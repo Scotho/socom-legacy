@@ -1,6 +1,7 @@
 import type { StreamPlay } from './audio';
 import type { DecidedWire, EscortLine, Team } from './net/protocol';
 import type { BombCueKind, BombStep, CueStep, HostageCueKind, RoundCues, TeamCode } from './roundCues';
+import { ownerRespawnRoom } from './net/rules';
 
 /**
  * The round's streamed audio (socomlegacy/docs/research/124 §6; an interim slice of PLAT-22): the team intro, the
@@ -322,6 +323,9 @@ export class RoundAudio {
 
   /** `start`'s cue for the local team, `start2`'s in a respawn room (the classic one where a map has no start2). */
   private intro(c: RoundCues, team: Team | null, respawn: boolean): readonly CueStep[] | undefined {
+    // DGR A2 (OT.R137, DESERT_GLORY_RESPAWN_ADAPTATION): Desert Glory's script has no start2 (`introRespawn: null`) and
+    // its `start` is EXTRACTION's -- in the owner's respawn room no intro is invented and none is played.
+    if (respawn && !c.introRespawn && ownerRespawnRoom(c.map, 'respawn')) return undefined;
     return (respawn ? c.introRespawn ?? c.intro : c.intro)[code(team)];
   }
 

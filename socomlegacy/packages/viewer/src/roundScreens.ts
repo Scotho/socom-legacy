@@ -5,6 +5,7 @@ import { ASSISTS_NONE, type ScoreRowInfo } from './scoreboard';
 import type { MatchStats } from './net/protocol';
 import type { HudBitmaps } from './hudAssets';
 import type { Rgba } from '@s2u/gs';
+import { eeSub, f32 } from '@s2u/scene';
 
 /**
  * The round's end screens, drawn in the HUD's own pass with its font (PF.R19): ROUND COMPLETE (`dlgMultiplayerRound.rdr`),
@@ -380,15 +381,10 @@ export function revealedRows(elapsed: number): number {
   return Math.floor((elapsed - ROW_REVEAL.delay) / ROW_REVEAL.interval + 1e-9) + 1;
 }
 
-/** `x` to single precision rounded toward zero, as the EE's FPU (`packages/ui/src/text/f32.ts` `f32`, transcribed). */
-const BOX = new Float32Array(1), BITS = new Uint32Array(BOX.buffer);
-function f32(x: number): number {
-  const r = Math.fround(x);
-  if (!Number.isFinite(x) || r === x || Math.abs(r) <= Math.abs(x)) return r;
-  BOX[0] = r;
-  BITS[0] = BITS[0]! - 1;
-  return BOX[0]!;
-}
+/*
+ * LATER 1857 phase 1: the EE's float32 steps are `@s2u/scene`'s `eeFloat.ts` -- `f32` toward zero and `eeSub`, the
+ * no-guard subtraction (`EE_ADD_SUB_NO_GUARD_READING`), as `packages/ui/src/widgets/counter.ts`' `fsub`.
+ */
 
 /**
  * C2DCounter's number (`packages/ui/src/widgets/counter.ts` `tick`, `FUN_0037b5c0` D:L274186-274245; research 117 s7),
@@ -398,7 +394,7 @@ function f32(x: number): number {
 export function counterShown(target: number, elapsed: number, start: number, end: number): number | null {
   if (!(start <= elapsed)) return null;
   if (!(elapsed < end)) return target;
-  return Math.trunc(f32(f32(target) * f32(f32(elapsed - start) / f32(end - start))));
+  return Math.trunc(f32(f32(target) * f32(eeSub(elapsed, start) / eeSub(end, start))));
 }
 
 /** YOUR STATS' fourth row: `(int)(+0x588 x 100 + 0.5)`, +0x588 = hits +0x548 / shots +0x54c (`FUN_00223970` D:L76064-76069); 0 with no shot. */

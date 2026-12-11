@@ -30,8 +30,9 @@ function recording(): { source: AssetSource; reads: string[] } {
 }
 
 describe.skipIf(!HAVE)('the character libraries, only for a map that can have bots (H314)', () => {
-  it('names Frostfire alone', () => {
-    expect(CHARACTER_LIBRARY_MAPS).toEqual(['MP2', 'MP51']);
+  // DGR A3 (OT.R137): Desert Glory (MP6) joins `BOT_MAPS`, so its load reads the bots' character libraries too
+  it('names Frostfire, Vigilance and Desert Glory', () => {
+    expect(CHARACTER_LIBRARY_MAPS).toEqual(['MP2', 'MP51', 'MP6']);
   });
 
   it('MP7 reads no character inventory and carries no regional catalogue; MP2 asks for it', async () => {
@@ -61,8 +62,8 @@ describe.skipIf(!HAVE)('the character libraries, only for a map that can have bo
 // P537-L2: Fuse's `hasCharacterLibraries` (82aa02c14), every disc map's stem only when told -- the match server passes
 // `CREATE_GAME_ALL_MAPS=1` (`allMapsSwitch`, a developer's test server); unset, and on every page, main's list alone.
 describe('hasCharacterLibraries: main\'s list by default, every disc map\'s stem under the switch (P537-L2)', () => {
-  it('default: Frostfire and Vigilance alone', () => {
-    for (const stem of ['MP2', 'MP51']) expect(hasCharacterLibraries(stem), stem).toBe(true);
+  it('default: Frostfire, Vigilance and Desert Glory (DGR A3) alone', () => {
+    for (const stem of ['MP2', 'MP51', 'MP6']) expect(hasCharacterLibraries(stem), stem).toBe(true);
     for (const stem of ['MP1', 'MP7', 'MP72', 'MP83', '', 'mp2']) expect(hasCharacterLibraries(stem), stem).toBe(false);
   });
 

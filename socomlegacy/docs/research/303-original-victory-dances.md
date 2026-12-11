@@ -148,6 +148,40 @@ None is added; ordinary game ambience remains. `test/victoryDisc.test.ts` reads 
   Weapon swap is refused through the common NoFire gate (`0x005a8cd8`, `FUN_005a7de0`).
   Accepted stationary reload clears the stack (`0x005a86b4`, `FUN_0058a4d0`); a refused
   reload does not. Common actions/mounting are also gated while the dance is active.
+- LATER 1773 (2026-11-29, seat-movement, agent/dance-reload; reading, pending review -- atlas-parity's read, ATLAS
+  v0435-reads/later1773-reload-pop-addendum.md sha256 fa61bc7c...; NW-A's b-notwin/1-005a86b4-reload-pop.md): the
+  "stationary" is the whole rule. CZSealBody::Reload (r0001 `FUN_005a82e0`, r0004 `FUN_005ae000`, masked-unchanged) pops
+  to the base (`FUN_0058a4d0`; r0004's twin `FUN_0058fad0`, D4:L503998-503999; r0001 D:L462925-462926) only when STILL --
+  the speed squared over x, y and z at most 400.0, not strict (D4:L503894-503896; D:L462821-462823; the port's
+  `reloadMoving`) -- AND SETTLED: the actor state `+0x174` equal to PeekBaseState's answer (r0001 `FUN_0057dc20`
+  D:L440538-440557, r0004 `FUN_00582e00` D4:L481062-481081; the compare D4:L503906-503907, D:L462833-462834), the `+0x2b`
+  posture of the topmost play that is not 3. R9's read (ATLAS v0435-reads/later1773-dance-posture.md sha256
+  dc30de4d...; source and a disc read, no capture): the dance's push stores `+0x174` as its entry's posture (r0004
+  `FUN_00582ea0` D4:L481110-481112, the twin of `FUN_0057dcc0`; r0001 D:L440586-440588), so a dance started at 0 or 1 is
+  settled. Posture 3 is the LEAN: r0004 `FUN_005829f0` pushes the lean's clips at 3 and sets `+0x174` = 3
+  (D4:L481001-481031), and r0004's offer (`FUN_00582fd0` D4:L481172-481173) refuses 2 and 6, not 3. So the pop FAILS in
+  two cases: (1) a lean held under the dance (no pop; the reload plays over it); (2) the RODEO's root, 20.05-20.74 u/s over
+  key steps 22-36 (about 0.67-1.13 s of 4.7 s; the other six dances peak at 0.44-10.99), over the still test, a thin
+  margin resting on `+0x2c..+0x34` being the unscaled root velocity. A stick past 0.1 cuts the dance first, so no
+  stick-driven reload reaches it. BUILT for (2): the room's accepted reload stops the dance only when still
+  (match `roomReloadDanceStop.test.ts`, the disc's rodeo at 0.2 s and 0.8 s), and on the page the same (R28, the
+  controller's, from the Codex second read: the page stopped its dance on every reload): `VictoryPage.reloaded` stops
+  the body's clip and the mover's dance only when the page's mover is still, and a reload kept for a request in flight is
+  decided by the replay at its own command (`WalkMode` `stopDanceAt`, the kept state's velocity) -- viewer
+  `victoryReloadRodeo.test.ts` (a synthetic rodeo on the loopback rig; no disc). R39 (the Codex re-read of that fix): a
+  reload taken while the run under the dance waits for a pressed tick is decided in that run (`WalkMode.reloadDance`),
+  not on the pre-dance mover; every reload kept in flight is decided in order at its own command, so a moving first one
+  no longer drops a still later one (that case pinned on the page alone: the rig's room takes no second reload inside
+  one dance). (1) is NOT reachable in the port: it starts
+  no lean under a dance (`Traversal.step` returns before `leanTick` while `victoryMotion` plays), where r0004 does
+  (`FUN_005ad790` tests only reload clips) -- a separate gap, named here. The form `0x005a86b4` is an instruction inside
+  `FUN_005a82e0`, not a function. Pending capture: the rodeo reload at 0.8 s / 0.2 s, and a lean then the dance then a
+  reload (R9's note). NOT RUNNABLE on a lone host (atlas-maps' capture worker, 2026-11-29 22:24-22:36Z, emulator run + source
+  inspection; D:/s2u-records/L1773-DANCE-NOT-RUNNABLE-r0004/x/l1773-dance-r0004/RECORD.md sha256 b44213f3..., its
+  SHA256SUMS): on MP52 three r0004 round ends offered no dance (offers bit 0x200000 never set, clip 196 never on the stack);
+  the worker's reading, pending review: r0004 offers the dance only beside a dead enemy body (D4:L493213-493251; the nearest
+  dead body r4 `FUN_005998c0` D4:L493490-493552; r4 `FUN_00582fd0` refuses a same-team body) -- as the port's offer
+  (`victoryEligibility`, s3 above). The cells wait on a two-instance rig (the controller's call).
 - Accepted stance transitions discard the dance (`0x00581b68`, `0x00581728`, `0x00581e10`).
   The controller's acceptance gates during a dance remain unresolved; do not infer that
   every stance-button press is accepted or refused.

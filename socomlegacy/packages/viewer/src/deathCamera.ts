@@ -1,5 +1,5 @@
 import { SEAL_TUNING } from '@s2u/scene';
-import type { Vec3 } from './cameraRig';
+import { CAM_BACK, type Vec3 } from './cameraRig';
 import { SOLO_IS_NETWORK_READING } from './net/loopback';
 
 /**
@@ -29,9 +29,11 @@ import { SOLO_IS_NETWORK_READING } from './net/loopback';
  * the camera's local eye, in the actor's space, before the actor's matrix (`FUN_003083c0(m, (pitch, yaw, 0))`, then
  * the eye through it, 141253-141275), and on the look's far point (140987-141028).
  *
- * OT.R104 (an owner's ruling against the original, 2026-11-05; `DEATH_KILLER_FOLLOW_S_ADAPTATION`): mode 3 lasts 5 s
- * from the camera's reset, then the camera goes on as mode 6 about the body -- which, by OT.R116 (2026-11-09,
- * `DEATH_CAM_SPIN_ADAPTATION`), holds still until the stick takes over.
+ * `DEATH_KILLER_FOLLOW_S_ADAPTATION` (an adaptation against the original): mode 3 lasts that long from the camera's
+ * reset, then the camera goes on as mode 6 about the body -- which, by OT.R116 (2026-11-09, `DEATH_CAM_SPIN_ADAPTATION`),
+ * holds still until the stick takes over. OT.R104 (2026-11-05) made it 5 s; DEATH-TO-TEAMMATE (RULED: OT.R183, 2026-12-01,
+ * superseding OT.R104; an intentional departure, the original's path the tested off case) makes it 0 -- the killer is
+ * never followed -- and moves a dead player's view to a living teammate (`./spectatorView` DEATH_TO_TEAMMATE_ADAPTATION).
  *
  * DEATH_ORBIT_EULER_READING: `FUN_003083c0`'s order is not read; the tilt is taken about x first, then the turn about
  * y (the actor space's own yaw, `./cameraRig` `toWorld`). With the turn so, the game's mode-3 formula brings the eye
@@ -48,7 +50,8 @@ export const DEATH_ORBIT_RATE = 0.8725;
  * spinning cam while vieweing your own dead body. it starts spinning but then when you click your stick it stops and
  * you take control"; and "Keep the killer follow". The original turns the lone death's orbit at DEATH_ORBIT_RATE,
  * 0.8725 rad a second, every frame with no input (`FUN_00297a30` D:L141216-141218); setting this to DEATH_ORBIT_RATE
- * restores it. Mode 3's turn toward the killer (OT.R104's 5 s) and mode 7's stick are the original's, untouched.
+ * restores it. Mode 3's turn toward the killer (for DEATH_KILLER_FOLLOW_S_ADAPTATION: OT.R104's 5 s then, 0 by
+ * OT.R183) and mode 7's stick are the original's, untouched.
  */
 export const DEATH_CAM_SPIN_ADAPTATION: number = 0;
 /** Mode 3: the gain on the killer's side's sine, rad a second (141214). */
@@ -63,19 +66,61 @@ export const DEATH_EYE_REACH = 56;
 export const DEATH_EYE_PUSH = 1.05;
 
 /**
- * DEATH_KILLER_FOLLOW_S_ADAPTATION (an adaptation: the owner's ruling OT.R104, MISSION, 2026-11-05: "5 seconds is
- * acceptable before the camera stops following"): how long, in seconds from the camera's reset (`newDeathCamera`: the
- * death, or the killer named by `WalkMode.setDeathKiller`), mode 3 reads the killer's place. The original has no such
- * limit: online state 3 reads the killer's place (+0x154) every frame for as long as the player is dead (`FUN_00297a30`
- * D:L141145-141215; `FUN_002980d0` D:L141369-141376; research 314 §5.4 item 4). At the limit the killer is dropped
- * for the rest of this death and the camera goes on as mode 6, the lone death's own orbit (0.8725 rad a second,
- * D:L141216-141218), from the yaw mode 3 left: the turn `yaw` is one field both modes step, so the first mode-6 tick
- * adds dt x 0.8725 to it and nothing else. With the killer gone, mode 3's height ease and reach push and the look's
- * blend toward the killer (`deathFar`) stop as they do for a death with no killer: the eye and the look are mode 6's.
+ * DEATH_KILLER_FOLLOW_S_ADAPTATION (an intentional departure from the original; DEATH-TO-TEAMMATE, RULED:
+ * OT.R183, 2026-12-01; the original's path is the tested off case): how long, in seconds from the camera's reset (`newDeathCamera`: the death, or the killer
+ * named by `WalkMode.setDeathKiller`), mode 3 reads the killer's place -- 0: never. Players' request, relayed by a
+ * developer on 2026-11-30: no killer cam, so the camera no longer turns to and tracks the killer for a dead player (to
+ * call his place to living teammates over voice chat); he can still cycle back to his own body and orbit the corpse by
+ * hand (state 7), as in the original. Its partner, the move to a living teammate (`./spectatorView`
+ * DEATH_TO_TEAMMATE_ADAPTATION), is its own switch: either is taken alone (H511, answered "both"). OT.R104 (MISSION,
+ * 2026-11-05: "5 seconds is acceptable before the camera stops following") ruled 5; OT.R183 (MISSION, 2026-12-01, the
+ * owner's "both") supersedes it with this 0. Infinity is the original, which has no limit -- online
+ * state 3 reads the killer's place (+0x154) every frame for as long as the player is dead (`FUN_00297a30`
+ * D:L141145-141215, r0004 `FUN_00298fc0` D4:L149031-149106; `FUN_002980d0` D:L141369-141376, r0004 `FUN_00299660`
+ * D4:L149228-149261; research 314 §5.4 item 4). Each camera carries its own (`DeathCamera.follow`) and the page hands
+ * its own (`NetPageDeps.deathFollowS`), so the tests hold OT.R104's and the original's mode 3 beside the page's 0.
+ * Shared: the frozen Xbox fork reaches it too, through `WalkMode.setDeathKiller`'s default.
+ *
+ * At the limit the killer is dropped for the rest of this death and the camera goes on as mode 6, the lone death's own
+ * orbit (still by OT.R116; the original's 0.8725 rad a second, D:L141216-141218), from the yaw mode 3 left: the turn
+ * `yaw` is one field both modes step. With the killer gone, mode 3's height ease and reach push and the look's blend
+ * toward the killer (`deathFar`) stop as they do for a death with no killer: the eye and the look are mode 6's. At 0 the
+ * camera's first tick drops it before the killer's place is read: the camera is a lone death's from the start.
  */
-export const DEATH_KILLER_FOLLOW_S_ADAPTATION = 5;
+export const DEATH_KILLER_FOLLOW_S_ADAPTATION: number = 0;
 /** The tick sum's float slack: 300 ticks of 1/60 s land a hair under 5. */
 const FOLLOW_SLACK = 1e-9;
+
+/**
+ * DEATH_LOOK_DOWN_ADAPTATION (an intentional departure from the original, RULED BY THE OWNER 2026-12-05 as a known divergence, MISSION OT.R202;
+ * DEATHCAM-LOOK-DOWN): the page's own death in a classic room keeps the death camera on the body, locked -- the stick
+ * never takes it (`DeathCamera.locked`: no state 7, no orbit by hand) -- while the death animation plays; at its end
+ * (DEATH-TO-TEAMMATE's due, OT.R183 R316 / R317: `./spectatorView` `deathToTeammateDueS`) the view moves to a living
+ * teammate as OT.R183 rules (`./spectatorView` DEATH_TO_TEAMMATE_ADAPTATION, kept on) and the own body's camera is made
+ * straight down over it (`startLookDown`, `lookDownView`), so the cycle back lands there at once; with no teammate
+ * living the view stays and pans up over the body to it. It stays there for the rest of the death. A late joiner's
+ * ghost seat is straight down over its place at once. The developer's request (2026-12-05): "keep the death animation
+ * timer and then straight to pan camera straight down ... (locked there after swapping back too)", "they cant look
+ * around"; then "When you join a game and you are at your ghost spot straight down is appropriate. Also i think you can
+ * leave the swap to teammate actually"; the stick locked from the death and classic rooms only, the developer's answers.
+ * Respawn rooms keep the death camera as it was (the stick's state 7, OT.R116).
+ *
+ * The original has none of it: its death camera orbits the body, by itself (state 6 at DEATH_ORBIT_RATE, state 3 toward
+ * the killer, `FUN_00297a30` D:L141143-141218) and then by the stick (state 7, `FUN_002980d0` D:L141595-141627,
+ * `FUN_00297a30` D:L141219-141221), its tilt held to [-1, -0.2] rad (D:L141242-141252) -- never overhead. False restores
+ * the page's death camera as OT.R116 / OT.R183 left it (with DEATH_TO_TEAMMATE_ADAPTATION true, OT.R183's move too).
+ */
+export const DEATH_LOOK_DOWN_ADAPTATION: boolean = true;
+/**
+ * DEATH_LOOK_DOWN_PAN_S_ADAPTATION: the pan's length, seconds of game ticks (DEATH_LOOK_DOWN_ADAPTATION's parameter, not
+ * the original's; ruled with it, OT.R202). The eye climbs round the body at the death camera's own distance, eased in and out.
+ */
+export const DEATH_LOOK_DOWN_PAN_S_ADAPTATION = 1;
+/**
+ * The look-down's eye leans this far off the vertical (rad), toward the side the pan rose from: a look exactly along the
+ * world's up leaves the view (three's `lookAt`) no up of its own; so the screen's up stays the death camera's forward.
+ */
+const LOOK_DOWN_LEAN = 1e-3;
 
 /** Mode 7's takeover: either controller channel at |v| >= 0.01 (`FUN_002980d0` D:L141612-141613; `FUN_001b3620` is fabs). */
 export const DEATH_STICK_TAKEOVER = 0.01;
@@ -130,33 +175,121 @@ export interface DeathCamera {
   killer: (() => Vec3 | null) | null;
   /** The killer's origin as last seen. */
   lastKiller: Vec3 | null;
-  /** Seconds since the reset (OT.R104, `DEATH_KILLER_FOLLOW_S_ADAPTATION`): mode 3 ends at the limit. */
+  /** Seconds since the reset: mode 3 ends when it reaches `follow`. */
   age: number;
+  /** The seconds mode 3 reads the killer (`DEATH_KILLER_FOLLOW_S_ADAPTATION` unless the camera was made with another). */
+  follow: number;
   /** Mode 2 (`DAT_0045a0c1` clear, 141363-141369): the orbit does not turn. Optional: absent is a network camera. */
   still?: boolean;
   /** Mode 7 (`+0x144 == 7`): the stick has taken over for the rest of this death (D:L141619; only the reset clears it). */
   manual: boolean;
+  /** DEATH_LOOK_DOWN_ADAPTATION: the stick never takes this camera (`lockDeathCamera`). Absent: false, the original's. */
+  locked?: boolean;
+  /** DEATH_LOOK_DOWN_ADAPTATION: seconds into the pan to straight down (`startLookDown`); absent or null before it. */
+  down?: number | null;
+  /**
+   * DEATH_LOOK_DOWN_ADAPTATION: the pan's start, taken on its first tick (`lookDownView`) and held for the rest of the
+   * death: the death camera's eye from the look-down's centre, and its look (unit). Absent or null before that tick.
+   */
+  downFrom?: { off: Vec3; look: Vec3 } | null;
 }
 
 /**
  * The camera at the death (`FUN_00299150`'s reset: every angle and the blend 0): mode 6 until a killer is named. `network`
  * is `DAT_0045a0c1` (`FUN_002980d0` 141363): the page's matches, online and its single-player one, run the network
  * branch (SOLO_IS_NETWORK_READING); false is the game's mode 2 (141363-141369: no orbit turn, `FUN_00297a30` having no
- * mode-2 branch at 141143-141221; the tilt clamp still applies), which the page never builds.
+ * mode-2 branch at 141143-141221; the tilt clamp still applies), which the page never builds. `follow` is how long mode
+ * 3 reads the killer: the page's `DEATH_KILLER_FOLLOW_S_ADAPTATION` (0); 5 is OT.R104's, Infinity the original's.
  */
-export function newDeathCamera(killer: (() => Vec3 | null) | null = null, network = SOLO_IS_NETWORK_READING): DeathCamera {
-  return { yaw: 0, tilt: 0, blend: 0, age: 0, killer: network ? killer : null, lastKiller: null, still: !network, manual: false };
+export function newDeathCamera(killer: (() => Vec3 | null) | null = null, network = SOLO_IS_NETWORK_READING, follow = DEATH_KILLER_FOLLOW_S_ADAPTATION): DeathCamera {
+  return { yaw: 0, tilt: 0, blend: 0, age: 0, follow, killer: network ? killer : null, lastKiller: null, still: !network, manual: false };
 }
 
 /**
  * Mode 7 now (`FUN_002980d0` D:L141619): the stick's takeover, or the own body bound again after a dead player's cycle
  * (D:L141378-141389). The killer is dropped for the rest of the death (state 3 alone reads it, D:L141145-141215), and
- * with it OT.R104's clock.
+ * with it the follow's clock (DEATH_KILLER_FOLLOW_S_ADAPTATION).
  */
 export function takeDeathControl(cam: DeathCamera): void {
-  cam.manual = true;
+  if (!cam.locked) cam.manual = true;              // DEATH_LOOK_DOWN_ADAPTATION: a locked camera never goes to 7
   cam.killer = null;
   cam.lastKiller = null;
+}
+
+/** DEATH_LOOK_DOWN_ADAPTATION: the stick never takes this camera for the rest of the death (no state 7). */
+export function lockDeathCamera(cam: DeathCamera): void {
+  cam.locked = true;
+  cam.manual = false;
+}
+
+/**
+ * LAST-DEATH-CAMERA (the owner, 2026-12-09, in the main controller's seat; amends OT.R202): the lock released -- the
+ * page's own death was its side's last and ended the round, so DEATH_LOOK_DOWN_ADAPTATION's forced look is not applied
+ * to it. The camera is then the one OT.R116 / OT.R183 left (still on the body, the stick's state 7 free), which is the
+ * original's on this point: its network death camera forces no look and reads no round state (`FUN_00297410`
+ * D:L140893-140954, `FUN_002980d0` D:L141342-141387), and its round's end online writes no camera (`FUN_002a9b30`
+ * D:L150613-150668; the reset `FUN_00299150` there only offline, D:L150604) -- a reading, pending review. Refused (false)
+ * once the look-down has begun: the view is never jumped back off the pan.
+ */
+export function unlockDeathCamera(cam: DeathCamera): boolean {
+  if (cam.down !== undefined && cam.down !== null) return false;
+  cam.locked = false;
+  return true;
+}
+
+/**
+ * DEATH_LOOK_DOWN_ADAPTATION: the pan to straight down over the body starts (locking the camera), or -- `done`, the view
+ * off the own body -- is made at once. A pan under way is not restarted.
+ */
+export function startLookDown(cam: DeathCamera, done = false): void {
+  lockDeathCamera(cam);
+  if (done) cam.down = DEATH_LOOK_DOWN_PAN_S_ADAPTATION;
+  else cam.down ??= 0;
+}
+
+const unit3 = (v: readonly number[]): Vec3 => {
+  const l = Math.hypot(v[0]!, v[1]!, v[2]!);
+  return l > 0 ? [v[0]! / l, v[1]! / l, v[2]! / l] : [0, -1, 0];
+};
+
+/**
+ * DEATH_LOOK_DOWN_ADAPTATION: the look-down's height over the body, CAM_BACK -- the third-person camera's own distance
+ * (`FUN_0029a950`'s `v = (shift, 0, 28)`, `./cameraRig`), taken as it stands; not the original's for this view (it has
+ * none).
+ */
+export const DEATH_LOOK_DOWN_REACH = CAM_BACK;
+
+/**
+ * DEATH_LOOK_DOWN_ADAPTATION: one tick of the look-down on the death camera's eye and look point (world): with no pan
+ * started both are handed back. Else the pan steps on by `dt`, and the eye climbs round `center` (the body lying at its
+ * feet) from where the death camera had it on the pan's first tick (`DeathCamera.downFrom`, held: the body's posed height
+ * and an idle's bob move it no more) to DEATH_LOOK_DOWN_REACH straight over it (LOOK_DOWN_LEAN off the vertical, on the
+ * side it rose from), eased in and out over DEATH_LOOK_DOWN_PAN_S_ADAPTATION; the look turns from the death camera's to
+ * the body. Only `center` moves it after that first tick: the body carries the view. `reach` is how far along the look
+ * the camera's target can stand: never past the body. `up` is the view's own up while the look-down runs: from the
+ * world's to the death camera's level forward (the side the pan rose from, turned about) -- a look along the world's
+ * up has no level right, so drawn against the world's up the least turn of it (the map's camera sway, `./cameraEffects`:
+ * +-0.00045 rad) spun the picture about its own axis.
+ */
+export function lookDownView(cam: DeathCamera, eye: Vec3, far: Vec3, center: readonly number[], dt: number): { eye: Vec3; far: Vec3; reach: number; up?: Vec3 } {
+  if (cam.down === undefined || cam.down === null) return { eye, far, reach: Infinity };
+  cam.down = Math.min(DEATH_LOOK_DOWN_PAN_S_ADAPTATION, cam.down + dt);
+  const u = DEATH_LOOK_DOWN_PAN_S_ADAPTATION > 0 ? cam.down / DEATH_LOOK_DOWN_PAN_S_ADAPTATION : 1;
+  const s = u * u * (3 - 2 * u);
+  cam.downFrom ??= {
+    off: [eye[0] - center[0]!, eye[1] - center[1]!, eye[2] - center[2]!],
+    look: unit3([far[0] - eye[0], far[1] - eye[1], far[2] - eye[2]]),
+  };
+  const { off, look } = cam.downFrom;
+  const across = Math.hypot(off[0], off[2]), r0 = Math.hypot(across, off[1]);
+  const bx = across > 0 ? off[0] / across : 0, bz = across > 0 ? off[2] / across : 1;
+  const from = r0 > 0 ? Math.atan2(off[1], across) : Math.PI / 2, to = Math.PI / 2 - LOOK_DOWN_LEAN;
+  const a = from + (to - from) * s, r = r0 + (DEATH_LOOK_DOWN_REACH - r0) * s;
+  const e: Vec3 = [center[0]! + bx * r * Math.cos(a), center[1]! + r * Math.sin(a), center[2]! + bz * r * Math.cos(a)];
+  const d1 = unit3([center[0]! - e[0], center[1]! - e[1], center[2]! - e[2]]);
+  const d = unit3([look[0] + (d1[0] - look[0]) * s, look[1] + (d1[1] - look[1]) * s, look[2] + (d1[2] - look[2]) * s]);
+  const span = Math.hypot(far[0] - eye[0], far[1] - eye[1], far[2] - eye[2]);
+  return { eye: e, far: [e[0] + d[0] * span, e[1] + d[1] * span, e[2] + d[2] * span], reach: r, up: unit3([-bx * s, 1 - s, -bz * s]) };
 }
 
 const turnY = (v: readonly number[], a: number): Vec3 => {
@@ -190,17 +323,19 @@ function killerAt(cam: DeathCamera): Vec3 | null {
 
 /**
  * One tick of `FUN_00297a30` on the camera's local eye (actor space: `+z` behind): the orbit turned (mode 3 toward the
- * killer's far side, mode 6 at DEATH_CAM_SPIN_ADAPTATION (OT.R116), mode 7 by the stick; mode 3 for
- * DEATH_KILLER_FOLLOW_S_ADAPTATION, OT.R104), tilted, and laid on the eye; mode 3's height and reach. `feet` and
+ * killer's far side, mode 6 at DEATH_CAM_SPIN_ADAPTATION (OT.R116), mode 7 by the stick; mode 3 for the camera's
+ * `follow`, DEATH_KILLER_FOLLOW_S_ADAPTATION), tilted, and laid on the eye; mode 3's height and reach. `feet` and
  * `yawDegrees` are the dead actor's (its matrix); `stick` is the dead actor's controller this tick (`deathStickOf`).
  */
 export function deathEye(cam: DeathCamera, eyeL: readonly number[], feet: readonly number[], yawDegrees: number, dt: number, stick: DeathStick = NO_STICK): Vec3 {
+  // DEATH_LOOK_DOWN_ADAPTATION: a locked camera reads no stick at all.
+  if (cam.locked) stick = NO_STICK;
   // D:L141126 -> `FUN_002980d0` D:L141595-141627: the takeover first, so the push's own tick is mode 7's.
   if (!cam.manual && (Math.abs(stick.turn) >= DEATH_STICK_TAKEOVER || Math.abs(stick.tilt) >= DEATH_STICK_TAKEOVER)) takeDeathControl(cam);
-  // OT.R104 (DEATH_KILLER_FOLLOW_S_ADAPTATION): the tick that reaches the limit is mode 6's; the killer is dropped for
-  // this death, so `deathFar` (after this in the tick, `./playerCamera`) gives the aim.
+  // DEATH_KILLER_FOLLOW_S_ADAPTATION (the camera's `follow`): the tick that reaches the limit is mode 6's -- at 0 the
+  // first -- and the killer is dropped for this death, so `deathFar` (after this in the tick, `./playerCamera`) gives the aim.
   cam.age += dt;
-  if (cam.killer && cam.age >= DEATH_KILLER_FOLLOW_S_ADAPTATION - FOLLOW_SLACK) { cam.killer = null; cam.lastKiller = null; }
+  if (cam.killer && cam.age >= cam.follow - FOLLOW_SLACK) { cam.killer = null; cam.lastKiller = null; }
   const killer = killerAt(cam);
   if (cam.manual) {
     // D:L141219-141221: the turn and the tilt move only while the stick is held.

@@ -249,11 +249,11 @@ describe('the smoke and the flash going off', () => {
     const { g } = thrower({ grid: () => grid, snapshot: () => snap({ yaw }) });
     g.on('explode', (e) => seen.push(e.flash));
     g.select('Mark141');
-    // A weak lob: it lands a few units ahead and lies there. Four ticks' hold, the weakest the release request takes
-    // (PAR-20 D10: a power under .15 throws nothing, `FUN_005be9a0` D:L475497).
-    g.throwNow(4 / 60);
+    // A weak lob: it lands a few units ahead and lies there. Four game frames' hold (0.19 after LATER 1302's two dead
+    // frames), the weakest the release request takes (PAR-20 D10: a power under .15 throws nothing, `FUN_005be9a0` D:L475497).
+    g.throwNow(4 * GAME_FRAME_DT);
     run(g, 1.6);
-    g.throwNow(4 / 60);
+    g.throwNow(4 * GAME_FRAME_DT);
     yaw = 180;                                                // turned round once it has left the hand
     run(g, 1.6);
     expect(seen).toEqual([3, 1]);
@@ -263,7 +263,7 @@ describe('the smoke and the flash going off', () => {
     const net = thrower({ grid: () => grid, snapshot: () => snap({ yaw: 0 }), online: () => true }).g;
     net.on('explode', (e) => online.push(e.flash));
     net.select('Mark141');
-    net.throwNow(4 / 60);
+    net.throwNow(4 * GAME_FRAME_DT);                           // LATER 1302: four game frames, 0.19
     run(net, 1.6);
     expect(online).toEqual([null]);
     // The blind (PF-07b, research 202 §3.9 and V7 §8.2; `../src/flash`, `flash.test.ts`): the wash from the flash,
@@ -1608,6 +1608,33 @@ describe('PAR-41: the world bomb as the dev read sees it (GrenadeThrower.worldBo
 });
 
 /**
+ * LATER 1302 (LATER 1619's findings, research 458 row 15): the page's hold counts the original's two dead game frames
+ * from the press before the chase steps -- IQ-160 3A (r0004, unscored): the power at release after N held game frames is
+ * 1 - 0.9^(N-2) (`THROW_POWER_DEAD_FRAMES_READING`), at any page rate (LATER 1027's law over the frames after the two).
+ */
+describe("LATER 1302: the hold's two dead game frames (IQ-160 3A, an unscored capture of r0004)", () => {
+  it("N game frames held give 1 - 0.9^(N-2) on the page's hold, stepped a game frame or half a one at a time", () => {
+    for (const [n, original] of [[2, 0], [4, 0.19], [8, 0.4686], [12, 0.6513]] as const) {
+      for (const split of [1, 2]) {
+        const { g } = thrower();
+        g.select('M67'); g.pull();
+        for (let i = 0; i < n * split; i++) g.update(GAME_FRAME_DT / split, GAME_FRAME_DT / split);
+        expect(Math.abs(g.stats().power - original), `N = ${n}, split ${split}`).toBeLessThanOrEqual(0.001);
+      }
+    }
+  });
+
+  it("a press again during the wind-up keeps its count: the dead frames are the fresh press's alone", () => {
+    const { g } = thrower();
+    g.select('M67'); g.pull();
+    for (let i = 0; i < 4; i++) g.update(GAME_FRAME_DT, GAME_FRAME_DT);
+    g.pull();                                                       // pressed again while holding: the wind-up goes on
+    for (let i = 0; i < 2; i++) g.update(GAME_FRAME_DT, GAME_FRAME_DT);
+    expect(g.stats().power).toBeCloseTo(1 - 0.9 ** 4, 3);
+  });
+});
+
+/**
  * PAR-20 (research 256): the explosives' commit rules as the original's. D10 (s1): `FUN_005be9a0`'s hand-grenade branch
  * refuses a release whose power is under the dynamics block's `+0x198` (`FUN_002ce1a0` D:L171508: 0x3e19999a) before any
  * throw is pushed (D:L475497-475498): `FUN_00592d40` zeroes the power (D:L451964) and nothing is spent (the count falls
@@ -1626,7 +1653,8 @@ describe('PAR-20 D10: the release under the threshold is refused before the comm
     // The port model's digital taps at 60 Hz (research 230 s2.2): 0, 1, 3 ticks under it; 4 ticks over it. LATER 1027
     // re-pin: the taps' power is the chase's own (`heldPower`, 1 - exp(-3.16099 t): 0, 0.0513, 0.146, 0.190), was
     // the 60 Hz Euler step's 1 - 0.95^ticks (0, 0.05, 0.143, 0.185).
-    for (const [ticks, clears] of [[0, false], [1, false], [3, false], [4, true]] as const) expect(releasePowerClears(heldPower(ticks / 60))).toBe(clears);
+    // LATER 1302 re-pin: the first two game frames (4.0 page ticks) add nothing, so 7 ticks are under it, 8 over.
+    for (const [ticks, clears] of [[0, false], [1, false], [3, false], [7, false], [8, true]] as const) expect(releasePowerClears(heldPower(ticks / 60))).toBe(clears);
   });
 
   it('a tap under the threshold starts no throw and spends nothing: no throwStart, no throw, the grenade still up, the power zeroed; the next hold throws', () => {
@@ -1645,7 +1673,7 @@ describe('PAR-20 D10: the release under the threshold is refused before the comm
       expect(g.stats().leftByItem).toEqual(left);
       expect(g.stats()).toMatchObject({ phase: 'ready', equipped: true, held: 'M67', power: 0, thrown: 0 });
       g.pull();
-      for (let i = 0; i < 4; i++) g.update(1 / 60);
+      for (let i = 0; i < 8; i++) g.update(1 / 60);                 // LATER 1302: 8 ticks clear the threshold (was 4)
       g.release();
       for (let i = 0; i < 120; i++) g.update(1 / 60);
       expect(starts).toHaveLength(1);
@@ -1668,14 +1696,14 @@ describe('PAR-20 D10: the release under the threshold is refused before the comm
     }
   });
 
-  it("the hook's throw obeys it too: throwNow(0) is refused and spends nothing; four ticks' hold throws", () => {
+  it("the hook's throw obeys it too: throwNow(0) is refused and spends nothing; four game frames' hold throws", () => {
     const { g } = thrower();
     g.select('M67');
     const left = g.stats().left;
     expect(g.throwNow(0)).toBeNull();
     expect(g.stats().left).toBe(left);
     expect(g.phase()).toBe('ready');
-    expect(g.throwNow(4 / 60)).not.toBeNull();
+    expect(g.throwNow(4 * GAME_FRAME_DT)).not.toBeNull();     // LATER 1302: 0.19 after the two dead frames
     expect(g.stats().left).toBe(left - 1);
   });
 });
@@ -1716,7 +1744,7 @@ describe('PAR-20 D11: the hand-open reads the body as it is then (research 256 s
     expect(t.thrown[0]!.launch.pitch).toBeCloseTo(Math.PI / 4 + throwElevation(t.power), 12);
     // A light throw aimed low at the release is GetThrowAnim's toss (power < .6, sine < .3); raised before the hand
     // opens, it is still the toss, launched at the raised aim.
-    const toss = late({ pitch: 0 }, { pitch: 45 }, 6);
+    const toss = late({ pitch: 0 }, { pitch: 45 }, 10);           // LATER 1302: 10 ticks (0.271) for the old 6
     expect(toss.started.map((a) => a.clip)).toEqual(['seal_tossgrenade']);
     expect(toss.thrown[0]!.anim).toBe(THROW_ANIMS.standToss);
     expect(toss.thrown[0]!.launch.pitch).toBeCloseTo(Math.PI / 4 + throwElevation(toss.power), 12);
@@ -2331,7 +2359,7 @@ describe.skipIf(!MP2_ZDB)(`PAR-20 D12 on Frostfire's hull: the container west of
   it("yaw 90: the standing throw's ray meets container_blue01's side west of A -- a movement surface of a static world node, a blocker -- and the clearance refuses", async () => {
     const g = await grid();
     const s = at(90), aimSin = releaseAimSin(s);
-    expect(FULL).toBeCloseTo(1 - (1 - 3 * GAME_FRAME_DT) ** (1 / GAME_FRAME_DT), 9);   // LATER 1027 re-pin: 0.9576, was 1 - 0.95^60
+    expect(FULL).toBeCloseTo(1 - (1 - 3 * GAME_FRAME_DT) ** (1 / GAME_FRAME_DT - 2), 9);   // LATER 1302 re-pin: 0.9477 (two dead frames), was 0.9576
     const seg = throwClearanceSegment(s, FULL, aimSin);
     // The throw (not the toss): hand (3.344, 19.348, 3.914) behind the feet; 25 along the aim (sine -0.1593), both
     // turned by yaw 90 (the actor's -z is the world's -x, its +x the world's -z).

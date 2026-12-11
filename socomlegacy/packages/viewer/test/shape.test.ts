@@ -126,22 +126,22 @@ describe('VIDEO-SHAPE: ceilingWords -- VIDEO-SETTINGS.md\'s "How 4:3 fits the re
   it('the table: Fill on a 16:9 window and 4:3, each ceiling', () => {
     const rows = ([720, 1080, 1440, 0] as const).map((c) => [ceilingWords(c, 'fill', screen, 1), ceilingWords(c, '4:3', screen, 1)]);
     expect(rows).toEqual([
-      ['720p (1280 x 720)', '720p (960 x 720)'],
-      ['1080p (1920 x 1080)', '1080p (1440 x 1080)'],
-      ['1440p (2560 x 1440)', '1440p (1920 x 1440)'],
-      ['Native (2560 x 1440)', 'Native (1920 x 1440)'],
+      ['Up to 720p (drawing 1280 x 720)', 'Up to 720p (drawing 960 x 720)'],
+      ['Up to 1080p (drawing 1920 x 1080)', 'Up to 1080p (drawing 1440 x 1080)'],
+      ['Up to 1440p (drawing 2560 x 1440)', 'Up to 1440p (drawing 1920 x 1440)'],
+      ['Native (drawing 2560 x 1440)', 'Native (drawing 1920 x 1440)'],
     ]);
   });
   it('4:3 stretched draws the 4:3 size; the window\'s device height caps a taller ceiling; Native is uncapped', () => {
-    expect(ceilingWords(1440, '4:3-stretched', screen, 1)).toBe('1440p (1920 x 1440)');
-    expect(ceilingWords(1440, 'fill', { width: 1920, height: 1080 }, 1)).toBe('1440p (1920 x 1080)');
+    expect(ceilingWords(1440, '4:3-stretched', screen, 1)).toBe('Up to 1440p (drawing 1920 x 1440)');
+    expect(ceilingWords(1440, 'fill', { width: 1920, height: 1080 }, 1)).toBe('Up to 1440p (drawing 1920 x 1080)');
     // The batch review's F1: the words are what the match draws (`./videoSettings` `renderCapForV2` at 100 %): under a height
     // ceiling the ratio is at most 1, so a ratio-2 window smaller than the ceiling draws its own CSS size.
-    expect(ceilingWords(1080, 'fill', { width: 1280, height: 720 }, 2)).toBe('1080p (1280 x 720)');
-    expect(ceilingWords(1080, 'fill', { width: 1440, height: 900 }, 2)).toBe('1080p (1440 x 900)');
+    expect(ceilingWords(1080, 'fill', { width: 1280, height: 720 }, 2)).toBe('Up to 1080p (drawing 1280 x 720)');
+    expect(ceilingWords(1080, 'fill', { width: 1440, height: 900 }, 2)).toBe('Up to 1080p (drawing 1440 x 900)');
     // Native: the device's ratio, at most 2 on a desktop and 1.5 on a touch device (`./matchViewport` `pixelRatioCap`).
-    expect(ceilingWords(0, 'fill', { width: 390, height: 844 }, 3, true)).toBe('Native (585 x 1266)');
-    expect(ceilingWords(0, 'fill', { width: 1280, height: 720 }, 3)).toBe('Native (2560 x 1440)');
-    expect(ceilingWords(0, '4:3', { width: 1280, height: 720 }, 2)).toBe('Native (1920 x 1440)');
+    expect(ceilingWords(0, 'fill', { width: 390, height: 844 }, 3, true)).toBe('Native (drawing 585 x 1266)');
+    expect(ceilingWords(0, 'fill', { width: 1280, height: 720 }, 3)).toBe('Native (drawing 2560 x 1440)');
+    expect(ceilingWords(0, '4:3', { width: 1280, height: 720 }, 2)).toBe('Native (drawing 1920 x 1440)');
   });
 });

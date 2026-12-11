@@ -53,7 +53,7 @@ describe('LATER 1442: the pistol pair only for the bit-1 types (the two peek tos
   });
 
   it('GrenadeCore with the sidearm: the standing toss plays `Toss grenade` (the reading; the bit is not set)', () => {
-    expect(played(0.1)).toEqual(['Toss grenade']);
+    expect(played(0.2)).toEqual(['Toss grenade']);            // LATER 1302: 0.2 s, was 0.1 (now under the abort)
   });
 
   it('GrenadeCore with the sidearm: crouched-moving takes the standing type, `Throw grenade` (ZOOMF1B-PC2 49)', () => {

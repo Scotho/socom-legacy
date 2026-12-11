@@ -1,13 +1,16 @@
 import { Zar, zdbMember, type ZdbEntry } from '@s2u/archive';
 import {
-  decodeEffectProgram, flattenScene, GAME_FRAME_DT, NODE_CALLER, NODE_ROOT, parseAnimSets, segmentHits, SURFACE_SKIP, surfaceWord,
-  THROW_POWER_FALL, THROW_POWER_RISE,
-  type CollisionOwner, type EffectCondition, type EffectOp, type EffectProgram, type Footprint, type Grid, type SceneNode,
+  aiCellIndex, decodeEffectProgram, flattenScene, GAME_FRAME_DT, NODE_CALLER, NODE_ROOT, parseAiMaps, parseAnimSets,
+  surfaceMaterial, THROW_POWER_FALL, THROW_POWER_RISE, type SurfaceMaterial,
+  type AiGrid, type AiLoc, type AiMaps, type CollisionOwner, type EffectCondition, type EffectOp, type EffectProgram, type Footprint, type Grid, type SceneNode,
 } from '@s2u/scene';
 import { EffectRun, type EffectHost, type OpTick } from './effectRunner';
 import { apply4, invertAffine, matrixOfQuat, mul4, quatMul, quatOfMatrix, quatSlerp, type Quat } from './doorMath';
 import { groundPolygons, type GroundData } from './mover';
-import { ACTION_TYPE_CODES, readActionRecords, VALVE_LOCKED } from './mapActions';
+import { aiCellPoint, bindDoorMarkers } from './doorMarkers';
+import { locateAiCell } from '../../match/src/hostagePath';
+import { ACTION_TYPE_CODES, readActionRecords, VALVE_LOCKED, type MapAction } from './mapActions';
+import { actionRayDetail } from './equipment';
 import { under } from './mapMeta';
 import type { DoorWire } from './net/protocol';
 
@@ -57,7 +60,70 @@ export interface DoorSpec {
   owners: number[];
   /** The ground-plane box the leaf can reach: the square round the hinge through the leaf's farthest point. */
   sweep: Footprint;
+  /**
+   * H345 / LATER 362c: the first AI-map marker the load binds to this door's action (`./doorMarkers` `bindDoorMarkers`,
+   * the lookup `FUN_0052daa0` D:L397139 makes for the kick): its cell, its word +4 and +8 as the disc holds them (the id in
+   * bits 4-19 still the disc's 0xffff; the action's load index the binding gave it is `action`), and its
+   * sub-map's grid (its record; the presser's cell is its +0xe8, `kickPresserCell`, the x and z alone compared: the review
+   * F3). Absent: none binds it -- never kicked.
+   */
+  marker?: DoorKickMarker;
+  /**
+   * LATER 2001 (#1017; a port fix, no original behaviour): the leaf's polygons as the load placed them (`ownersAtRest`),
+   * the rest a door set poses from and stands in the hull (`restInHull`). Kept here, not taken from the hull, because the
+   * front end hands the same decoded map to every mount of a mission and a last match's door set leaves its leaves
+   * posed in that hull. Absent (a spec built without the load): the hull's points as they stand, as before.
+   */
+  rest?: OwnerRest[];
 }
+
+/**
+ * LATER 2001: one hull owner's polygons as the load placed them: its path (to find it again in a hull repacked or
+ * remapped, `forge/hide.ts` `ownersAfter`) and each polygon's points, world space, plain numbers (the float32 values).
+ */
+export interface OwnerRest { path: string; points: number[][] }
+
+/** LATER 2001: the owners `mine` (indices into `owners`, polygons in `polys`) as they stand at the load. */
+export function ownersAtRest(
+  owners: readonly { path: string; first: number; count: number }[], polys: readonly { points: Float32Array }[], mine: readonly number[],
+): OwnerRest[] {
+  return mine.map((i) => {
+    const o = owners[i]!;
+    return { path: o.path, points: polys.slice(o.first, o.first + o.count).map((p) => Array.from(p.points)) };
+  });
+}
+
+/**
+ * LATER 2001: a moving leaf's rest for a door set (a door's, a gate's, a hook's): each polygon of the owners `ownerIndices`
+ * in `ground` with its offset in the hull's points, at the load's points when `kept` holds its owner (same path, same
+ * polygon and point counts) -- and the hull written back to them, so the new set's collision stands where the drawing is
+ * rebuilt -- else at the hull's points as they stand. `polys` is `groundPolygons(ground)`.
+ */
+export function restInHull(
+  ground: GroundData | null, polys: readonly { points: Float32Array }[], ownerIndices: readonly number[], kept: readonly OwnerRest[] | undefined,
+): { offset: number; points: Float32Array }[] {
+  const out: { offset: number; points: Float32Array }[] = [];
+  if (!ground) return out;
+  const base = ground.points.byteOffset;
+  const used = new Set<number>();
+  for (const o of ownerIndices) {
+    const owner = ground.owners[o];
+    if (!owner) continue;
+    const mine = polys.slice(owner.first, owner.first + owner.count);
+    const k = kept?.findIndex((r, j) => !used.has(j) && r.path === owner.path && r.points.length === mine.length
+      && r.points.every((pts, n) => pts.length === mine[n]!.points.length)) ?? -1;
+    if (k >= 0) used.add(k);
+    mine.forEach((p, n) => {
+      const points = Float32Array.from(k >= 0 ? kept![k]!.points[n]! : p.points);
+      if (k >= 0) p.points.set(points);
+      out.push({ offset: (p.points.byteOffset - base) / 4, points });
+    });
+  }
+  return out;
+}
+
+/** A door's bound marker as the kick reads it (`DoorSpec.marker`): plain data. */
+export interface DoorKickMarker { loc: AiLoc; word: number; flags: number; grid: AiGrid; action: number }
 
 /** The valve value that locks a door (`FUN_002b46f0`, `FUN_005aa240`: `*(short *)(valve + 4) != 99`): `./mapActions`'. */
 export { VALVE_LOCKED };
@@ -85,6 +151,7 @@ export function readDoors(
     diagnostics.push(`doors: MZANIM.ZAR: ${e instanceof Error ? e.message : String(e)}`);
   }
   const flat = flattenScene(models, 'worldmodel');
+  const markers = kickMarkers(bytes, toc, records, flat, diagnostics);
   const doors: DoorSpec[] = [];
   for (const r of doorRecords) {
     const node = r.node;
@@ -124,10 +191,45 @@ export function readDoors(
       range: r.range, elevation: r.elevation,
       programs: anims.filter((p): p is EffectProgram => p !== undefined),
       local: Array.from(at.node.matrix), parent: Array.from(mul4(invertAffine(at.node.matrix), at.world)),
-      owners: mine, sweep,
+      owners: mine, sweep, rest: ownersAtRest(owners, polys, mine),   // LATER 2001: the leaf as the load placed it
+      ...(markers.has(records.indexOf(r)) ? { marker: markers.get(records.indexOf(r))! } : {}),
     });
   }
   return { doors, diagnostics };
+}
+
+/**
+ * H345 / LATER 362c: each action's first bound marker, by the action's load index (its place in `records`, D:L157310) --
+ * the markers bound at load (`bindDoorMarkers`, every record in load order at its node's first placement,
+ * `MARKER_BIND_POSITION_READING`) and the first in the file's order taken for each action, as `FUN_0052daa0`'s lookup
+ * (D:L397139) walks them. A map with no `AIMAPS.MPS`, or one that will not read or bind, binds none: a diagnostic.
+ */
+function kickMarkers(
+  bytes: Uint8Array, toc: ZdbEntry[], records: readonly { node: string }[], flat: ReturnType<typeof flattenScene>, diagnostics: string[],
+): Map<number, DoorKickMarker> {
+  const out = new Map<number, DoorKickMarker>();
+  if (!toc.some((e) => e.name.toLowerCase().endsWith('aimaps.mps'))) return out;   // `zdbMember`'s own match
+  try {
+    const ai = parseAiMaps(zdbMember(bytes, toc, 'AIMAPS.MPS'));
+    const where = new Map<string, [number, number, number]>();
+    for (const f of flat) {
+      const name = f.node.name.toLowerCase();
+      if (!where.has(name)) { const p = apply4(f.world, 0, 0, 0); where.set(name, [p[0]!, p[1]!, p[2]!]); }
+    }
+    const bound = bindDoorMarkers(ai, records.map((r) => ({ node: r.node, at: where.get(r.node.toLowerCase()) ?? null })), (l) => aiCellPoint(ai, l));
+    for (const m of bound.values()) {
+      if (out.has(m.action)) continue;
+      const sub = ai.maps[m.loc.map]!;
+      out.set(m.action, {
+        loc: { ...m.loc }, word: m.word ?? 0, flags: m.flags ?? 0, action: m.action,
+        grid: { index: sub.index, min: [...sub.min], cellsX: sub.cellsX, cellsZ: sub.cellsZ, cellSize: [...sub.cellSize] },
+      });
+    }
+  } catch (e) {
+    diagnostics.push(`doors: AIMAPS.MPS: ${e instanceof Error ? e.message : String(e)} -- no door is bound to a marker, none kicks`);
+    out.clear();
+  }
+  return out;
 }
 
 /** `FUN_00353fd0`'s tests (the `VALVE` condition). */
@@ -294,13 +396,91 @@ export const KICK_DOOR_TYPE_READING = 284;
  */
 export const KICK_PRESS = 0.5;
 
+// H345 / LATER 362c (2026-11-28): the kick's side placeholder ('allow': a kick from any side, in any state, on a door no
+// marker binds) is retired by the side rule below (`doorPick`), read in r0004 and matched by the capture
+// DOOR-KICK-SIDE-r0004 (research 92 section 6, "The kick's side, settled"; its row in section 7).
+
 /**
- * LATER 362 (research 92 section 6): `FUN_005ec4e0` kicks only from the side its navigation record faces -- the door's
- * record in the graph at 0x66a1b0 (`FUN_0052daa0` D:L397139) of kind 1, the actor within an octant of its direction
- * (`FUN_00518ae0` D:L386202, `FUN_00519080` D:L386449 > 0). The port reads no navigation graph off the disc yet, so the
- * side is allowed from anywhere: a kick from the wrong side is the divergence until LATER 362c reads those records.
+ * H345 / LATER 362c (reading, pending review; the capture DOOR-KICK-SIDE-r0004 agrees, measured on one console): the kick's
+ * marker gate. r0004 `FUN_005f3cb0` (D4:L542792-542819; r0001 `FUN_005ec4e0` D:L500537-500560) takes the first marker
+ * bound to the action (`DoorSpec.marker`) and goes on only when its +8 bit 0x10 is clear (else its type reads 0), its type
+ * -- the short at +6's bits 7-11, the word's 23-27 -- is `type` (1), and its state -- the byte at +6's bits 4-6, the word's
+ * 20-22 -- is `state` (0: the door shut). The state is the door's valve's low three bits, `valve`: r0004 `FUN_002b71d0`
+ * (D4:L166230-166246) REPLACES the marker's state bits with `valve & 7` -- nothing of the disc's bits survives (the review
+ * F2; the capture's R7, 0x00800072 shut -> 0x00900072 open on four MP73 doors, is that write at valve 1).
  */
-export const KICK_SIDE_PLACEHOLDER = 'allow' as const;
+export const KICK_MARKER_GATE = { mask: 0x10, type: 1, state: 0, valve: 7 } as const;
+
+// H345 review F2 (2026-11-28): KICK_MARKER_STATE_READING ('bit 20 of the marker word set while the door valve is non-zero',
+// ORed into the disc's bits) is retired by the writer read, `FUN_002b71d0` D4:L166230-166246 (`KICK_MARKER_GATE.valve`).
+
+/**
+ * KICK_PRESSER_CELL_READING (H345; the review F3): the presser's AI cell is its body's +0xe8, which `FUN_00518da0` (r0001
+ * `FUN_00518ae0` D:L386202-386214) reads x and z of, its sub-map bits ignored -- the last located cell `CAiMap::IsTraversable`
+ * (r0004 `FUN_0052c910`, r0001 `FUN_0052a090` D:L394982-395013) accepts, written by `CZSealBody::UpdateAiMapLoc` (r0004
+ * `FUN_005be100` D4:L512716-512763; r0001 `FUN_005b7ba0` D:L471278-471318): `kickPresserCell`. Not carried: the original
+ * runs it every body frame, the room once a tick after the tick's commands (match `room.ts` `Player.kickCell`) and the page
+ * once a frame (`./doorPage`); and its forced rewrite on +0x1061 bit 6 (D:L471309). The capture's thirteen cited presser
+ * cells on MP73 are the cell located there (`doorKickSide.devdisc.test.ts`). Settles: a capture of a press made the
+ * frame the presser steps off a blocked cell.
+ */
+export const KICK_PRESSER_CELL_READING = 'the last traversable located cell, updated once a room tick' as const;
+
+/**
+ * The presser's +0xe8 after one `UpdateAiMapLoc` (`KICK_PRESSER_CELL_READING`) from `prev`: the cell under `feet` located
+ * as the planner locates it (match `hostagePath.ts` `locateAiCell`, `FUN_0052dc70` D:L397225-397428) and taken when its
+ * soil is traversable (`FUN_0052a090`: not 0, 8, 9 or 10) and its x or z differs from `prev`'s (D:L471284-471286; the
+ * sub-map bits not compared); else `prev` held -- a failed locate (D:L471279-471281) or a blocked cell (D:L471288-471306)
+ * writes none. No AI maps, no cell.
+ */
+export function kickPresserCell(ai: AiMaps | undefined, feet: readonly number[] | null, prev: AiLoc | null): AiLoc | null {
+  if (!ai || !feet) return ai ? prev : null;
+  const loc = locateAiCell(ai, [feet[0]!, feet[1]!, feet[2]!]);
+  if (!loc) return prev;
+  const sub = ai.maps[loc.map], index = sub ? aiCellIndex(sub, loc.x, loc.z) : -1;
+  const word = sub && index >= 0 ? sub.cells[index] : undefined;
+  if (word === undefined || [0, 8, 9, 10].includes(word & 31)) return prev;
+  return prev && prev.x === loc.x && prev.z === loc.z ? prev : loc;
+}
+
+/** `FUN_00519130`'s diagonal per axis, `DAT_0065ab38` (captured; match `hostagePath.ts` `DIAGONAL_AXIS`). */
+const KICK_DIAGONAL = 0.7071067690849304;
+/** The octants' steps (`FUN_00519130` D:L386473-386531: 0 -z, 1 +x-z, 2 +x, ... 7 -x-z). */
+const KICK_DIR = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]] as const;
+
+/**
+ * The octant from AI cell `from` to cell `to` -- r0004 `FUN_00518da0` (r0001 `FUN_00518ae0` D:L386202-386214): the cells'
+ * x and z differences as a flat vector, normalized (`FUN_00309110`: a zero vector stays zero), then `FUN_00518b60`
+ * (D:L386241-386308): the hemisphere scan -- 6, 7, 0, 1, 2 when the vector's dot with octant 0 is not negative, else
+ * 2..6 -- each candidate `1 - dot` replacing the best only when strictly lower, the best starting at 1 on the scan's
+ * first (the same transcription as match `hostagePath.ts` `octantOf`).
+ */
+export function kickOctant(from: { x: number; z: number }, to: { x: number; z: number }): number {
+  let dx = to.x - from.x, dz = to.z - from.z;
+  const len = Math.hypot(dx, dz);
+  if (len !== 0) { dx /= len; dz /= len; }
+  const first = -dz >= 0 ? 6 : 2;
+  let selected = first, score = 1;
+  for (let i = first; i < first + 5; i++) {
+    const n = i & 7, d = KICK_DIR[n]!, axis = n & 1 ? KICK_DIAGONAL : 1;
+    const candidate = 1 - (dx * d[0] * axis + dz * d[1] * axis);
+    if (candidate < score) { score = candidate; selected = n; }
+  }
+  return selected;
+}
+
+/**
+ * r0004 `FUN_00519340` (r0001 `FUN_00519080` D:L386449-386470): an octant scored against a direction by their difference
+ * (the low bytes, no wrap): 0 -> 1, +-1 -> `DAT_0065ab38`, +-2 -> 0, +-3 -> -`DAT_0065ab38`, else -1.
+ */
+export function kickScore(octant: number, direction: number): number {
+  const d = (octant & 0xff) - (direction & 0xff);
+  if (d === 0) return 1;
+  if (d === 1 || d === -1) return KICK_DIAGONAL;
+  if (d === 2 || d === -2) return 0;
+  if (d === 3 || d === -3) return -KICK_DIAGONAL;
+  return -1;
+}
 
 /**
  * LATER 362 (research 92 section 6; the original's rule, its input an adaptation): the action button's pressure chased
@@ -318,15 +498,25 @@ export function chaseActionPress(v: number, held: boolean, dt: number): number {
 }
 
 /**
- * LATER 362: the animation `FUN_002b44e0` runs for a use with the chased `press` -- `FUN_005ec4e0` (D:L500521-500567):
- * 1, the record's second (the kick), when it holds two (+8 >= 2), it is a door (+0x24 == 0: every `DoorSpec`), the
- * press is at least `KICK_PRESS` and the side allows it (`KICK_SIDE_PLACEHOLDER`); else 0, the first. (The controller's
- * own gate, its `vtbl+0x2c`, is the prompt's: a player's answers.)
+ * LATER 362, H345 / LATER 362c: the animation `FUN_002b44e0` runs for a use with the chased `press` -- r0004 `FUN_005f3cb0`
+ * (D4:L542792-542819; r0001 `FUN_005ec4e0` D:L500521-500567): 1, the record's second (the kick), when it holds two (+8 >=
+ * 2), it is a door (+0x24 == 0: every `DoorSpec`), the press is at least `KICK_PRESS`, the presser is a player (its
+ * controller's `vtbl+0x2c` answers: every presser this is asked for -- the hostage's use picks 0 without asking,
+ * `HOSTAGE_DOOR_ACTION_READING`), the bound marker passes `KICK_MARKER_GATE` with the door's `valve & 7` as its state
+ * (`FUN_002b71d0`), and the octant from the presser's accepted cell (`cell`, its +0xe8: `kickPresserCell`,
+ * `KICK_PRESSER_CELL_READING`) to the
+ * marker's scores above 0 against the marker's direction (word bits 0-3; `kickOctant`, `kickScore`): within one octant
+ * of it. Else 0, the first. The side is the presser's place, not its facing.
  */
 // (LATER 362b's review F1: `spec.programs` is the record's +8 -- the loader appends only the animations the map's
 // `MZANIM.ZAR` holds, D:L157381-157400 -- so Chain Reaction's doors, whose kicks are missing, count one.)
-export function doorPick(spec: DoorSpec, press: number): 0 | 1 {
-  return spec.programs.length >= 2 && press >= KICK_PRESS && KICK_SIDE_PLACEHOLDER === 'allow' ? 1 : 0;
+export function doorPick(spec: DoorSpec, press: number, cell: { x: number; z: number } | null, valve: number): 0 | 1 {
+  if (spec.programs.length < 2 || !(press >= KICK_PRESS)) return 0;
+  const m = spec.marker;
+  if (!m || (m.flags & KICK_MARKER_GATE.mask) !== 0) return 0;
+  if (((m.word >>> 23) & 0x1f) !== KICK_MARKER_GATE.type) return 0;
+  if ((valve & KICK_MARKER_GATE.valve) !== KICK_MARKER_GATE.state || !cell) return 0;   // review F2: the state replaced
+  return kickScore(kickOctant(cell, m.loc), m.word & 0xf) > 0 ? 1 : 0;
 }
 
 /**
@@ -427,18 +617,12 @@ export class DoorSet {
    */
   constructor(readonly specs: readonly DoorSpec[], ground: GroundData | null, private readonly hooks: DoorHooks = {}) {
     // Each polygon's points are a view on the packed hull (`groundPolygons`): where it starts is its offset there.
+    // LATER 2001: the rest is the load's (`DoorSpec.rest`), written back into the hull -- a kept map's hull may hold
+    // a last mount's door poses -- not the hull's points as they stand.
     const polys = ground ? groundPolygons(ground) : [];
-    const base = ground ? ground.points.byteOffset : 0;
     this.doors = specs.map((spec) => {
       const world0 = mul4(spec.local, spec.parent);
-      const rest: Door['rest'] = [];
-      for (const o of spec.owners) {
-        const owner = ground?.owners[o];
-        if (!owner) continue;
-        for (const p of polys.slice(owner.first, owner.first + owner.count)) {
-          rest.push({ offset: (p.points.byteOffset - base) / 4, points: Float32Array.from(p.points) });
-        }
-      }
+      const rest: Door['rest'] = restInHull(ground, polys, spec.owners, spec.rest);
       return { spec, q: quatOfMatrix(spec.local), world0, inv0: invertAffine(world0), rest, run: null, swing: null, quiet: false, seen: null, actor: 'self' };
     });
     this.hull = ground?.points ?? null;
@@ -807,36 +991,47 @@ function eulerQuat([x, y, z]: readonly [number, number, number]): Quat {
 }
 
 /**
- * Units along the view within which a door's polygon ties with the nearest hit (`pickDoor`) [reading: a leaf flush with
- * its frame's wall meets the view at the same point as the wall's edge -- Frostfire's `wdoor_2` and `warehouse/wintdi`
- * both at 20.0 along -- so the tie goes to the door; the reticle pick's own tie rule is not traced (research 92 section 7)].
- */
-export const PICK_TIE_READING = 0.05;
-
-/**
  * The door the reticle is on (`FUN_005aa240`, and `FUN_002b46f0`'s gate: none while it swings or when locked): the
- * first polygon along the view from `eye` to `far` -- the movement's
- * skip surfaces (bit 18) passed over [reading: the reticle pick's own surface test is not traced] -- belongs to a door,
- * and `feet` is within the door's `range` of that point on the ground plane (`dx^2 + dz^2 < range^2`) and, when the
- * door has one, inside its `elevation` in height. The door's index, or null.
+ * node of the eye query's action record, else of its ordinary record (`FUN_005aa6e0`), when that node is a door's --
+ * and `feet` within the door's `range` of that record's point on the ground plane (`dx^2 + dz^2 < range^2`) and, when
+ * the door has one, inside its `elevation` in height. The door's index, or null.
+ *
+ * LATER 2002 (research 92 section 4 "Pick"; reading, pending review): the two records are the action ray's,
+ * `./equipment` `actionRayDetail`, with the doors' paths counted among the map's actions (`actions`, `MapAction` paths;
+ * a door is an action record of the map, `FUN_001821d0` / `FUN_005aa470`). That function walks the eye query's list as
+ * `FUN_002d2890` makes it (r0004 `FUN_002ef7a0`): the side bit, bit 19 clear, no VOLUMETRIC surface
+ * (D:L174845-174862; D4:L195336-195353), a face met from the front only, and a model's first such face in surface order
+ * (D:L174831-174837, D:L174890; D4:L195322-195328, D4:L195381). A hit is kept unless its material is VOLUMETRIC, LIQUID
+ * or of PENETRATION >= 0.98 without PICKUP, or its surface is `m_cameratype` 1 (D:L464145-464160; D4:L505208-505223;
+ * `aimHitKept`, byte 0 the map's default soil). The list is walked once, in its order: a kept hit first or strictly
+ * nearer than the ordinary record replaces it, and clears the action record only when strictly nearer than the nearest
+ * record so far (D:L464162-464169; D4:L505225-505232); a hit not kept on an action's node strictly nearer than that is
+ * the action record (D:L464171-464194; D4:L505234-505258). `FUN_005aa240` takes the action record's node before the ordinary one's and
+ * measures the reach from that record's point (D:L463856-463859, D:L463884-463887; D4:L504917-504919,
+ * D4:L504945-504947); a record on no door's node gives none, with no fallback. So a kept wall any distance in front of a
+ * kept leaf takes the pick (no tie allowance), a leaf met only from behind is not in the list, and a looked-through
+ * switch in front of a door takes the pick from it. An exact tie between an action hit and a kept one goes by the
+ * list's order -- a looked-through leaf met before an equal kept wall is the pick, one met after it is refused
+ * (`actionRayDetail`'s `tied`) -- and that order, the original's node walk, is unread: the port walks
+ * `ACTION_RAY_LIST_ORDER_READING`'s stand-in (research 92 section 4 (a)).
  */
-export function pickDoor(doors: DoorSet, grid: Grid, eye: readonly number[], far: readonly number[], feet: readonly number[]): number | null {
+export function pickDoor(
+  doors: DoorSet, grid: Grid, eye: readonly number[], far: readonly number[], feet: readonly number[],
+  actions: readonly Pick<MapAction, 'path'>[] = [],
+): number | null {
   if (doors.count === 0) return null;
-  // No door's swing within its range of the feet: no pick can take one, and the view's segment is not cast.
+  // No door's swing within its range of the feet: no record on a leaf can be in reach, and the view is not cast.
   const near = doors.specs.some((d) => {
     const s = d.sweep, r = d.range;
     return feet[0]! >= s.minX - r && feet[0]! <= s.maxX + r && feet[2]! >= s.minZ - r && feet[2]! <= s.maxZ + r;
   });
   if (!near) return null;
-  const hits = segmentHits(grid, [eye[0]!, eye[1]!, eye[2]!], [far[0]!, far[1]!, far[2]!], (p) => (surfaceWord(p) & SURFACE_SKIP) === 0);
-  const first = hits[0];
-  if (!first) return null;
-  // A leaf flush with its frame's wall meets the view at the same point as the wall's edge (Frostfire's wdoor_2 and
-  // `warehouse/wintdi`, both at 20.0 along): a tie within `PICK_TIE_READING` units goes to the door.
-  const length = Math.hypot(far[0]! - eye[0]!, far[1]! - eye[1]!, far[2]! - eye[2]!);
-  const hit = hits.find((h) => (h.t - first.t) * length <= PICK_TIE_READING && doors.doorOf(h.owner.path) >= 0);
+  const soil = grid.defaultMaterial ?? 0;
+  const materialOf = (m: number): SurfaceMaterial => surfaceMaterial(m === 0 ? soil : m);
+  const hit = actionRayDetail(grid, eye, far, [...actions, ...doors.specs.map((d) => ({ path: d.path }))], materialOf).pick;
   if (!hit) return null;
-  const i = doors.doorOf(hit.owner.path);
+  const i = doors.doorOf(hit.path);
+  if (i < 0) return null;
   // `FUN_002b46f0`: offered only with no animation of it running and the valve not locked.
   if (doors.state(i).busy || doors.valve(i) === VALVE_LOCKED) return null;
   const spec = doors.specs[i]!;

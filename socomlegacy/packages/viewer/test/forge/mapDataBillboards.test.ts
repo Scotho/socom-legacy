@@ -51,7 +51,8 @@ describe('billboardSpecs', () => {
   it('a switch a kind, the map\'s and the user\'s marks of it under one, each mark kind under exactly one (a spawn\'s two sides under one)', () => {
     const covered = MAP_DATA_KIND_TOGGLES.flatMap((t) => t.kinds);
     expect(new Set(covered).size).toBe(covered.length);
-    expect(new Set(covered)).toEqual(new Set(Object.keys(MAP_DATA_MARKS)));
+    // PR #6 (the Forge's owner, OT.R112), 2026-12-06: cranes have no switch (no billboard, mapDataBillboards.ts ~:203); every other kind one.
+    expect(new Set(covered)).toEqual(new Set(Object.keys(MAP_DATA_MARKS).filter((k) => k !== 'cranes')));
     expect(MAP_DATA_KIND_TOGGLES.find((t) => t.id === 'slots')!.kinds).toEqual(['slotA', 'slotB', 'userSpawnA', 'userSpawnB']);
     expect(MAP_DATA_KIND_TOGGLES.find((t) => t.id === 'doors')!.kinds).toEqual(['doors', 'userDoors']);
     // Only user data's split: the user's own kinds by their name.
@@ -108,6 +109,11 @@ describe('billboardSpecs', () => {
     expect(userMarkKind({})).toBeNull();
   });
 
+  it('a crane draws no billboard (the owner, 2026-12-02: "Remove cranes from the overlays completely")', () => {
+    const specs = billboardSpecs([{ key: 'cranes', label: 'Cranes', rows: [{ key: 'crane:0', label: 'hook', title: '', at: [1, 2, 3] }] }], []);
+    expect(specs).toEqual([]);
+  });
+
   it('nothing on the map: no billboards', () => {
     expect(billboardSpecs([], [])).toEqual([]);
   });
@@ -119,6 +125,9 @@ describe('billboardSpecs', () => {
     expect([...ids].sort()).toEqual(MAP_DATA_KIND_TOGGLES.map((t) => t.id).sort());
     expect(rows.filter((r) => 'heading' in r).map((r) => ('heading' in r ? r.heading : ''))).toEqual(['Spawn', 'Objects', 'Demolition \u00b7 Breach', 'Escort \u00b7 Extraction', 'Info', 'Other']);
     expect(ids.indexOf('damage')).toBe(ids.indexOf('flares') + 1);         // Objects, beside the Triggers dropdown
-    expect(ids.slice(-3)).toEqual(['cranes', 'ambients', 'userNpcs']);
+    // Emitters with the objects, no cranes (the Forge's owner (OT.R112), 2026-12-02); Other holds the NPCs alone.
+    expect(ids.indexOf('ambients')).toBe(ids.indexOf('damage') + 1);
+    expect(ids).not.toContain('cranes');
+    expect(ids.slice(-1)).toEqual(['userNpcs']);
   });
 });

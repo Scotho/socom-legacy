@@ -15,6 +15,7 @@ const ATMOSPHERE: Atmosphere = {
     ambient: [0.3, 0.3, 0.3],
   },
   sky: 'MP6',
+  clouds: 1,
   fog: { on: true, colour: [10, 20, 30], near: 100, far: 5000, height: { on: false, top: 50, bottom: 0 } },
   night: { mission: true, lens: [0.2, 0.898, 0.2, 0.24] },   // the disc's LensFX_NVG, 0..1 (research 84 s14)
   shadow: [0, -2, 0.0001],
@@ -24,17 +25,85 @@ function editor(over: Partial<LightRigHooks> = {}) {
   let now = structuredClone(ATMOSPHERE);
   const hooks: LightRigHooks = {
     get: () => now, own: () => false, from: () => 'MP2',
+    skyScrolls: () => true,
     skyChoices: () => [['MP6', 'Crossroads · MP6'], ['MP51', 'Desert · MP51']],
-    flares: () => 3, preview: vi.fn(), commit: vi.fn((a: Atmosphere) => { now = a; }), reset: vi.fn(), preset: vi.fn(), ...over,
+    preview: vi.fn(), commit: vi.fn((a: Atmosphere) => { now = a; }), reset: vi.fn(), preset: vi.fn(), ...over,
   };
   const e = buildLightRigEditor(document, hooks);
-  document.body.replaceChildren(e.top, e.body);
+  document.body.replaceChildren(e.body);
   e.draw(true);
   const field = (label: string): HTMLInputElement => e.body.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
   return { e, hooks, field };
 }
 
+describe("LATER 1978: the Sky list starts the every-map census only when it is opened, never at a draw", () => {
+  it("a draw (the page's boot, every redraw) does not call skyOpened; opening the Sky list does, by pointer or by focus", () => {
+    const skyOpened = vi.fn();
+    const { e, field } = editor({ skyOpened });
+    e.draw(); e.draw(true);
+    expect(skyOpened, 'drawing the list asks nothing').not.toHaveBeenCalled();
+    const sky = field('Sky') as unknown as HTMLSelectElement;
+    sky.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(skyOpened).toHaveBeenCalledTimes(1);
+    sky.dispatchEvent(new Event('focus'));
+    expect(skyOpened).toHaveBeenCalledTimes(2);
+  });
+
+  it('a page with no skyOpened hook still draws and opens the list', () => {
+    const { e, field } = editor();
+    e.draw();
+    expect(() => field('Sky').dispatchEvent(new Event('pointerdown', { bubbles: true }))).not.toThrow();
+  });
+});
+
 describe('the light rig editor (lightRigEditor)', () => {
+  it('a colour picked keeps the intensity: every move of the picker previewed and redrawn, as the page does', () => {
+    // The Forge's owner (OT.R112), 2026-12-01: "when I change the color, the light 1 intensity gets reset to 0 or some low number".
+    let now = structuredClone(ATMOSPHERE);
+    const hooks: LightRigHooks = {
+      get: () => now, own: () => false, from: () => 'MP2', skyScrolls: () => true, skyChoices: () => [],
+      preview: (a: Atmosphere) => { now = a; e.draw(); }, commit: (a: Atmosphere) => { now = a; e.draw(); }, reset: vi.fn(), preset: vi.fn(),
+    };
+    const e = buildLightRigEditor(document, hooks);
+    document.body.replaceChildren(e.body);
+    e.draw(true);
+    const colour = e.body.querySelector<HTMLInputElement>('[aria-label="Light 1 colour"]')!;
+    const intensity = e.body.querySelector<HTMLInputElement>('[aria-label="Light 1 intensity"]')!;
+    intensity.value = '2';
+    intensity.dispatchEvent(new Event('change'));
+    // A drag through the picker: darker and darker colours, each an input, then the change.
+    for (const hex of ['#c08040', '#806020', '#403010', '#ffcc80']) { colour.value = hex; colour.dispatchEvent(new Event('input')); }
+    colour.dispatchEvent(new Event('change'));
+    expect(intensity.value).toBe('2');
+    expect(colour.value).toBe('#ffcc80');
+    expect(now.rig.colours[0]![0]).toBeCloseTo(2, 6);
+    expect(now.rig.colours[0]![1]).toBeCloseTo(2 * 0xcc / 255, 6);
+    // A dark colour picked stays dark at the same intensity (its darkness not moved into the number).
+    colour.value = '#404040';
+    colour.dispatchEvent(new Event('input'));
+    expect(intensity.value).toBe('2');
+    expect(colour.value).toBe('#404040');
+    // A preset or a reset (force) still draws the stored rig's own split.
+    e.draw(true);
+    expect(colour.value).toBe('#ffffff');
+    expect(Number(intensity.value)).toBeCloseTo(0.5, 2);
+  });
+
+  it('names its number boxes in full, inline: each word just before its box, one row a light', () => {
+    const { field } = editor();
+    const before = (aria: string): string | null | undefined => field(aria).previousElementSibling?.textContent;
+    expect(before('Light 1 intensity')).toBe('Intensity');
+    expect(before('Light 2 heading (°)')).toBe('Heading °');
+    expect(before('Light 3 elevation (°)')).toBe('Elevation °');
+    expect(before('Ambient intensity')).toBe('Intensity');
+    expect(before('Shadows fall toward (heading °)')).toBe('Fall toward °');
+    expect(before('Shadows fall this steeply (° down)')).toBe('Steepness °');
+    expect(before('Night vision lens alpha')).toBe('Strength');
+    // One row a light: its colour, intensity, heading and elevation together.
+    expect(field('Light 1 intensity').closest('.fx-prop-row')).toBe(field('Light 1 elevation (°)').closest('.fx-prop-row'));
+    expect(field('Light 1 colour').closest('.fx-prop-row')).toBe(field('Light 1 intensity').closest('.fx-prop-row'));
+  });
+
   it('headingOf / directionOf and colourOf / rgbOf are each other\'s inverse', () => {
     for (const [h, el] of [[0, 45], [90, 10], [270, -30], [359, 80]] as const) {
       const back = headingOf(directionOf(h, el));
@@ -64,10 +133,12 @@ describe('the light rig editor (lightRigEditor)', () => {
     expect(field('Night vision lens colour').value).toBe('#33e533');           // the disc's 0..1, shown as a colour
     expect(field('Night vision lens alpha').value).toBe('0.24');
     expect(field('Shadows fall this steeply (° down)').value).toBe('90');
-    expect(e.body.textContent).toContain('3 placed · the Flare tool places them');
-    // Not its own yet: Reset hidden, the note names the built-from map.
-    expect(e.top.querySelector<HTMLButtonElement>('.fx-setting-reset:not([title^="Copy"])')!.hidden).toBe(true);
-    expect(e.top.textContent).toContain("MP2's environment");
+    // Two groups (the Forge's owner (crispy, OT.R112), 2026-11-25): Lighting and Sky & fog, no Reflections or Flares.
+    expect([...e.body.querySelectorAll('.fx-subfold-title')].map((t) => t.textContent)).toEqual(['Lighting', 'Sky & fog']);
+    // Not its own yet: each Reset not pressable, named for the built-from map.
+    const resets = [...e.body.querySelectorAll<HTMLButtonElement>('[data-rig-reset]')];
+    expect(resets.map((b) => b.disabled)).toEqual([true, true]);
+    expect(resets[0]!.title).toContain("MP2's own");
   });
 
   it('a field moved previews, a field set commits, the whole environment each time', () => {
@@ -93,12 +164,13 @@ describe('the light rig editor (lightRigEditor)', () => {
   });
 
   it('Reset and Preset are the hooks\'; Reset shows once the map holds its own', () => {
-    const { e, hooks } = editor({ own: () => true });
-    const [preset, reset] = [...e.top.querySelectorAll<HTMLButtonElement>('.fx-setting-reset')];
-    expect(reset!.hidden).toBe(false);
-    reset!.click();
-    preset!.click();
-    expect(hooks.reset).toHaveBeenCalledTimes(1);
-    expect(hooks.preset).toHaveBeenCalledTimes(1);
+    // Each group's own (the Forge's owner (crispy, OT.R112), 2026-11-25): a Reset pressable only where that group holds its own values.
+    const { e, hooks } = editor({ own: (part) => part === 'skyFog' });
+    const q = (sel: string): HTMLButtonElement => e.body.querySelector<HTMLButtonElement>(sel)!;
+    expect([q('[data-rig-reset="lighting"]').disabled, q('[data-rig-reset="skyFog"]').disabled]).toEqual([true, false]);
+    q('[data-rig-reset="skyFog"]').click();
+    q('[data-rig-preset="lighting"]').click();
+    expect(hooks.reset).toHaveBeenCalledWith('skyFog');
+    expect(hooks.preset).toHaveBeenCalledWith('lighting');
   });
 });

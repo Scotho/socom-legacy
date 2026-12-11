@@ -192,3 +192,17 @@ describe('PLAYER RANKING\'s tint: the case-sensitive compare (FUN_002eb900 D:L18
     expect(page.map((r) => (r[1]?.type === 'string' ? r[1].value : 'tinted'))).toEqual(['p01', 'SocomC', 'p03']);
   });
 });
+
+/**
+ * LATER 1782 CLAN-MEDAL-POSITION-0 (reading, pending review): the page's medal is the same rule as central's `medalOf`
+ * -- r0004 scores an unranked position (0) at a board of 12 or more ENSIGN (1), not ADMIRAL (5) (r4 0x00307e80,
+ * D4:L209615-209617). A position of -1 still takes my own first (D:L188943-188945).
+ */
+describe('LATER 1782: the page scores an unranked position (0) at 12 or more as ENSIGN', () => {
+  it('RED: (0, 12) -> 1; (0, 11) -> 5; (1, 12) -> 5; -1 with my position 0 at 12 -> 1', () => {
+    expect(ladderMedal(0, 12)).toBe(1);
+    expect(ladderMedal(0, 11)).toBe(5);
+    expect(ladderMedal(1, 12)).toBe(5);
+    expect(ladderMedal(-1, 12, 0)).toBe(1);
+  });
+});

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GAME_FRAME_DT, PRESSURE_SCALE, THROW_POWER_FALL, THROW_POWER_RISE, THROW_RELEASE_FRACTION } from '@s2u/scene';
+import { GAME_FRAME_DT, PRESSURE_SCALE, THROW_POWER_DEAD_FRAMES_READING, THROW_POWER_FALL, THROW_POWER_RISE, THROW_RELEASE_FRACTION } from '@s2u/scene';
 import { GrenadeCore, type GrenadeSource } from '../src/grenadeCore';
 import { ControllerInput, THROW_PRESSURE_BUTTONS_READING } from '../src/controllerInput';
 import type { PadLike, PadMap } from '../src/gamepad';
@@ -41,12 +41,18 @@ function holdThenRelease(g: GrenadeCore, dt: number, held: number, after = 3): s
   return out;
 }
 
-/** Today's digital hold-then-release at GAME_FRAME_DT, pinned from the code before PAD-DS3 part 5 (origin/agent/next 0ae64e7b5e). */
+/**
+ * Today's digital hold-then-release at GAME_FRAME_DT, pinned from the code before PAD-DS3 part 5 (origin/agent/next
+ * 0ae64e7b5e). LATER 1302 re-pin: the first two game frames from the press add nothing
+ * (`THROW_POWER_DEAD_FRAMES_READING`; IQ-160 3A), so the chase's steps start on the third -- was 0.1001 on the first.
+ */
 const DIGITAL_AT_GAME_FRAME = [
-  'holding:0.10010169060633026', 'holding:0.19018303275041504', 'holding:0.2712470802537897', 'holding:0.3441964795546847',
-  'holding:0.4098435206568438', 'holding:0.4689191819613736', 'holding:0.522081269695633', 'holding:0.5699217425715309',
-  'throwing:0.5699217425715309', 'throwing:0.5699217425715309', 'throwing:0.5699217425715309',
+  'holding:0', 'holding:0', 'holding:0.10010169060633026', 'holding:0.19018303275041504', 'holding:0.2712470802537897',
+  'holding:0.3441964795546847', 'holding:0.4098435206568438', 'holding:0.4689191819613736',
+  'throwing:0.4689191819613736', 'throwing:0.4689191819613736', 'throwing:0.4689191819613736',
 ];
+/** LATER 1302: the game frames from the press in which the chase adds nothing. */
+const DEAD = THROW_POWER_DEAD_FRAMES_READING;
 
 /** One game frame's chase step as the re-read states it (`FUN_00594cf0` D:L453508-453517), for the expected sequences. */
 const chase = (p: number, t: number): number => {
@@ -99,7 +105,7 @@ describe('PAD-DS3 part 5: R1\'s pressure drives the power', () => {
     let p = 0;
     for (let i = 0; i < 60; i++) {
       g.update(GAME_FRAME_DT);
-      p = chase(p, t);
+      if (i >= DEAD) p = chase(p, t);                    // LATER 1302: the dead frames first
       expect(g.stats().phase).toBe('holding');
       expect(g.stats().power).toBeCloseTo(p, 12);
     }
@@ -119,7 +125,7 @@ describe('PAD-DS3 part 5: R1\'s pressure drives the power', () => {
     const g = thrower(() => t);
     g.pull();
     let p = 0;
-    for (let i = 0; i < 20; i++) { g.update(GAME_FRAME_DT); p = chase(p, t); }
+    for (let i = 0; i < 20; i++) { g.update(GAME_FRAME_DT); if (i >= DEAD) p = chase(p, t); }   // LATER 1302: the dead frames first
     expect(g.stats().power).toBeCloseTo(p, 12);
     const peak = p;
     // ease off: a falling pressure above 15% of the power -- the DOWN rate, no release
@@ -222,9 +228,10 @@ describe('PAD-DS3 part 5: R1\'s pressure drives the power', () => {
         g.update(1 / hz);
         if (g.stats().power !== before) seen.push(g.stats().power);
       }
-      expect(Math.abs(seen.length - 12)).toBeLessThanOrEqual(1);   // one step a game frame of the page's time
-      expect(seen).toEqual(at30.slice(0, seen.length));
-      expect(samples).toBe(seen.length);
+      // one step a game frame of the page's time, past the press's dead frames (LATER 1302), each sampled
+      expect(Math.abs(seen.length - (12 - DEAD))).toBeLessThanOrEqual(1);
+      expect(seen).toEqual(at30.slice(DEAD, DEAD + seen.length));
+      expect(samples).toBe(seen.length + DEAD);
     }
   });
 });

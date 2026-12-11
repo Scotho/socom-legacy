@@ -9,6 +9,7 @@ import { streamerChatShows } from './streamerMode';
 import { MESSAGE_SCALE } from './hudLayout';
 import type { BannerLine, Hud } from './hud';
 import { messageLine } from './matchMessages';
+import { censorIfOn } from './profanityFilter';
 
 /**
  * SVC-19 (web research 266 §3): the round's text lines on the HUD's message window. Pure but for the HUD it posts on.
@@ -78,6 +79,22 @@ export interface RoundChatDeps {
   external(): boolean;
   /** The round's actors' names (`ROUND_ACTOR_NAMES_READING`). */
   names(): readonly string[];
+  /**
+   * PSR-6 (R4P.R11, a browser adaptation): the profanity filter on a received line's message; absent, this browser's
+   * (`./profanityFilter` `censorIfOn`, read at each line).
+   */
+  censor?: (text: string) => string;
+}
+
+/**
+ * PSR-6: a queued line with its message masked. The lobby's line is `"%s: %s"` of the sender's name and the message
+ * (`BriefingRoomChat.received`), so only what follows `name: ` is masked -- never the name; the page's own line
+ * (`own`) and a line with no sender (a reply, a system line) are left as they are.
+ */
+function censoredQueueLine(l: RoundQueueLine, censor: (text: string) => string): RoundQueueLine {
+  const head = `${l.name}: `;
+  if (l.own || l.name === '' || !l.text.startsWith(head)) return l;
+  return { ...l, text: head + censor(l.text.slice(head.length)) };
 }
 
 /** The round's drain on a match's HUD: `line` is what the front end's lobby chat hands a round (`BriefingRoomChat`'s `round`). */
@@ -86,9 +103,10 @@ export function mountRoundChat(d: RoundChatDeps): { line(l: RoundQueueLine): voi
     const n = name.toLowerCase();
     return d.names().some((m) => m.toLowerCase() === n);
   };
+  const censor = d.censor ?? censorIfOn;
   return {
     line: (l) => {
-      const drawn = roundQueueLine(l, { external: d.external(), inRound });
+      const drawn = roundQueueLine(censoredQueueLine(l, censor), { external: d.external(), inRound });
       if (drawn) d.hud.postMessage([drawn]);
     },
   };

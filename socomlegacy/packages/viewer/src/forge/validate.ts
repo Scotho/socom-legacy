@@ -400,7 +400,7 @@ export function checkMap(
         [site.at[0], site.at[1], site.at[2]]);
     }
     for (const h of layout.hostages ?? []) unused(`Hostage ${h.name ?? ''}`.trim(), OBJECTIVE_TYPES.hostage, [h.p[0], h.p[1], h.p[2]]);
-    for (const z of layout.extractionZones ?? []) unused(`Zone ${z.name}`, OBJECTIVE_TYPES.zone, [z.at[0], z.at[1], z.at[2]]);
+    for (const z of layout.extractionZones ?? []) unused(`Extraction Zone ${z.name}`, OBJECTIVE_TYPES.zone, [z.at[0], z.at[1], z.at[2]]);
   }
 
   for (const p of pieces) {

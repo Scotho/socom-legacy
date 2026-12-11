@@ -28,7 +28,7 @@ a measurement or a console frame.
 | Browser tests | Playwright (`packages/viewer/e2e/`), against real maps from your own disc | the picture, the HUD, the walk and multiplayer checked in a real browser |
 | Server | Node, `ws` (WebSocket), bundled with esbuild | one authoritative process, one room per map |
 | Deploy | a Docker image (non-root, health-checked), Compose with Caddy for HTTPS/WSS, a systemd unit for hosts without Docker, `deploy.sh` | [`../deploy/README.md`](../deploy/README.md) |
-| The gate | `bash workflow/gate.sh`, run locally: the typecheck, the three suites, the build, the guards' tests, the leak check and gitleaks, with a record a pull request quotes; there is no CI (OT.R15) | `--no-data` reproduces a host without game data, where the fixture-backed tests that need the whole disc skip. `--e2e-per-file` runs the browser specs one file to a Playwright run and browser (about 4-4.5 GB a run, issue #117) in place of `--e2e`'s one run. Every step has a hard limit (`STEP_LIMIT_S`, overridden per host by `S2U_GATE_STEP_LIMIT_S=<name>=<seconds>,...`), past which its process tree is stopped and the step is recorded as a red `TIMEOUT` |
+| The gate | `bash workflow/gate.sh`, run locally: the typecheck, the three suites, the build, the guards' tests, the staged leak (central's release staged and leak-checked, LATER 386), the leak check and gitleaks, with a record a pull request quotes; there is no CI (OT.R15) | `--no-data` reproduces a host without game data, where the fixture-backed tests that need the whole disc skip. `--e2e-per-file` runs the browser specs one file to a Playwright run and browser (about 4-4.5 GB a run, issue #117) in place of `--e2e`'s one run. Every step has a hard limit (`STEP_LIMIT_S`, overridden per host by `S2U_GATE_STEP_LIMIT_S=<name>=<seconds>,...`), past which its process tree is stopped and the step is recorded as a red `TIMEOUT` |
 
 ## Ground truth
 
@@ -101,9 +101,15 @@ What each level takes and the test that pins it:
   is Chris's (`chris/browser-beta-integration` d578f347, `integrations/browser-beta-v5/INTEGRATION-HANDOFF.md`,
   "Evidence ledger"); every handoff carries it ([`COLLABORATION.md`](COLLABORATION.md), "The handoff").
 
+**A practice of the controller's, for the owner to confirm (2026-12-04, HUMAN_TASKS H517).** A behaviour change on the
+simulation track that rests on a code reading alone is not offered as a release candidate until a capture of the
+original shows it, or a reader has traced the condition that GATES the value and not only the value. Its case: two
+readers read the bomb hold's timer as pausing off the plant spot; the flag that gates the timer makes it reset, which
+the port already did, and the branch written on the reading was stopped unmerged.
+
 ## Research notes as evidence
 
-Every non-obvious behaviour has a numbered note in [`research/`](research/) (71-457 for the web project, 160-167, 220 and 221 on `agent/online` until it lands; 300 records the Weapon Exchange audit, 301 the original taunts audit, 302 the original Options and the Chat menu's other branches, 303 the original victory dances and 304 the original gameplay audio, in Chris's range (300+); the PC project's
+Every non-obvious behaviour has a numbered note in [`research/`](research/) (71-460 for the web project, 160-167, 220 and 221 on `agent/online` until it lands; 300 records the Weapon Exchange audit, 301 the original taunts audit, 302 the original Options and the Chat menu's other branches, 303 the original victory dances and 304 the original gameplay audio, in Chris's range (300+); the PC project's
 notes are in `desktop@be557831:docs/research/`, the `ref/desktop` submodule). A note opens with its answers, then shows the work: the
 file offsets, the counts over all 22 maps, the functions and lines read, what is settled, what is not and what would
 settle it, and the placeholders by name. Code comments cite the note and section (`research 84 §3`) and the function

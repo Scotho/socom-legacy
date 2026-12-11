@@ -485,7 +485,7 @@ round, the fold, the earlier rounds). Per account and per field:
 |---|---|---|---|
 | the rating | the match's first round's before-value | the rating less the match's own changes (its rounds rated above 0), floored at `RATING_FLOOR` (200, `FUN_002397f0` D:L86052-86055) | `restored` / `subtracted`, `ratingFloored` |
 | the twelve summed counters, the games | the fold's before-values | the current values less the fold's amounts (exact: they are sums) | `restored` / `subtracted` |
-| the bonus objectives | the fold's before-value | kept: a later fold replaced them (D:L76635-76636), or the before-value holds the older match's fold the earlier void took out | `notRestored`, with the later result or the void |
+| the bonus objectives | the fold's before-value | the current value less the fold's amount (after - before), masked to the field's 10 bits, never clamped: LATER 1776 (2026-12-07), the fold a 10-bit sum since r0004 (`r0004:0x002d19c0` D4:L181710-181712); the mask our adaptation, voiding being ours. Was: kept, while r0001's fold replaced them (D:L76635-76636) | `restored` / `subtracted` |
 | the hit percentage | the fold's before-value | kept: a running mean a later fold rounded over the voided match's (D:L76637-76641), or one whose before-value holds the older match's fold | `notRestored`, with the later result or the void |
 | the rated-once flag | when the match rated the account: kept while a round of a match neither this one nor voided rated it, else unset; a void never sets it | the same | `ratedOnce` from / to |
 | the record's bytes | a record that was blank before the match (`blank`) and restores to the default record gets its zero blob | -- | -- |

@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
-  MAP_TABLE, MAP_TYPE_WORDS, MAP_VARIANTS, isMapStem, mapDisplayName, mapLabel, mapRow, mapVariant, titleCase, variantName, variantTitle,
+  MAP_TABLE, MAP_TYPE_WORDS, MAP_VARIANTS, isMapStem, mapDisplayName, mapLabel, mapRow, mapVariant, mapVariantLabel, titleCase, variantName, variantTitle,
 } from '../src/mapNames';
 
 /**
@@ -135,5 +135,23 @@ describe('the map variants (DAY-1, DAY.R2)', () => {
     expect(mapVariant(5.5, 'day')).toBeUndefined();
     expect(variantName(5, 'night')).toBeUndefined();
     expect(variantTitle('MP2', 'day')).toBeUndefined();
+  });
+});
+
+/** REPLAY-MAP-VARIANT (LATER 1799; product track): the one name for a (map, variant) pair, every public surface's. */
+describe('REPLAY-MAP-VARIANT: mapVariantLabel names a Day match as Day and a Night match as the night map', () => {
+  it.each([
+    ['MP8', 'day', "Rat's Nest (Day)"], ['MP8', 'night', "Rat's Nest"], ['MP8', undefined, "Rat's Nest"],
+    ['MP5', 'day', 'Abandoned (Day)'], ['MP5', 'night', 'Abandoned'], ['MP5', undefined, 'Abandoned'],
+    ['MP6', 'night', 'Desert Glory (Night)'], ['MP6', 'day', 'Desert Glory'],
+    ['MP2', 'day', 'Frostfire'], ['MP2', 'bogus', 'Frostfire'], ['MP99', 'day', 'Unknown map'],
+  ] as const)('%s + %s -> %s', (stem, variant, want) => {
+    expect(mapVariantLabel(stem, variant)).toBe(want);
+  });
+  it('a night match is never named Day, a Day match never plain', () => {
+    for (const stem of ['MP5', 'MP8']) {
+      expect(mapVariantLabel(stem, 'night')).not.toMatch(/Day/);
+      expect(mapVariantLabel(stem, 'day')).toMatch(/\(Day\)$/);
+    }
   });
 });

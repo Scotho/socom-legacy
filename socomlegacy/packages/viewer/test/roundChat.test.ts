@@ -76,6 +76,32 @@ describe('the round\'s queue drain (FUN_001f7ff0 D:L56708-56719): the HUD\'s mes
   });
 });
 
+describe('PSR-6 the profanity filter on the queue\'s lines in a round (R4P.R11, a browser adaptation)', () => {
+  const darn = (t: string): string => t.replace(/\bdarn\b/gi, (w) => '*'.repeat(w.length));
+  const rig = (censor?: (t: string) => string) => {
+    const posted: string[] = [];
+    const round = mountRoundChat({
+      hud: { postMessage: (lines) => { posted.push(typeof lines === 'string' ? lines : lines.map((l) => l.text).join('/')); } },
+      external: () => true, names: () => [], ...(censor ? { censor } : {}),
+    });
+    return { posted, round };
+  };
+  it('on: a received line\'s message masked after "name: ", the name never; the own line and a line with no name untouched', () => {
+    const r = rig(darn);
+    r.round.line({ text: 'darn: darn it, DARN', name: 'darn', kind: 1 });
+    r.round.line({ text: 'darn it', name: 'me', kind: 5, own: true });
+    r.round.line({ text: 'darn server', name: '', kind: 1, own: true });
+    r.round.line({ text: 'darn no name', name: '', kind: 1 });
+    expect(r.posted).toEqual(['darn: ****' + ' it, ****', 'darn it', 'darn server', 'darn no name']);
+  });
+  it('off (a censor passing the line, or none): the line as queued', () => {
+    for (const r of [rig((t) => t), rig()]) {
+      r.round.line({ text: 'carol: darn it', name: 'carol', kind: 1 });
+      expect(r.posted).toEqual(['carol: darn it']);
+    }
+  });
+});
+
 describe('KEYBOARD-WHISPER: the game state own line (FUN_002f4ba0 -> FUN_001ecc40 D:L51076-51099), not the queue', () => {
   it('posted in its colour whatever EXTERNAL WHISPERS says and whoever is in the round', () => {
     expect(roundQueueLine({ text: 'yo', name: 'watcher', kind: ROUND_LINE_KIND.whisper, own: true }, { external: false, inRound: () => false }))

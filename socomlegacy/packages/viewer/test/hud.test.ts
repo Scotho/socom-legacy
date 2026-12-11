@@ -1805,6 +1805,14 @@ describe('NU-9 (c) T3: the HUD draws the over-head tags (research 329 §5 T3)', 
     expect(of(quads, 'teamTalk')).toEqual([]);                   // no talker, no sprites
   });
 
+  it('a browser adaptation\'s tag carrying its own colour (`TeamTagPoint.rgb`) is drawn in it; one without stays white', () => {
+    const red = [224 / 255, 80 / 255, 60 / 255] as const;
+    const coloured: TeamTagsView = { points: [{ id: 2, text: 'RED', alpha: 100, u: 0.3, y: 200, rgb: red }, { id: 3, text: 'WHITE', alpha: 100, u: 0.7, y: 300 }], holder: null, self: null };
+    const ink = glyphs(drawn({ teamTags: coloured })).filter((q) => q.rgba[0] > 0);
+    expect(ink.slice(0, 3).map((q) => q.rgba)).toEqual(Array(3).fill([red[0], red[1], red[2], 100 / 128]));
+    expect(ink.slice(3).every((q) => q.rgba[0] === 1 && q.rgba[1] === 1 && q.rgba[2] === 1)).toBe(true);
+  });
+
   it('NAME-TAGS-AT-HEAD (a browser adaptation): an atHead view draws its tags back to front -- the nearest last, so a dimmed farther name never paints over it', () => {
     // The points come nearest first (`./hudTags`); the farther name, covered by the nearer one, is dimmed by the layout.
     const near: TeamTagsView = { points: [{ id: 2, text: 'NEAR', alpha: 100, u: 0.5, y: 200 }, { id: 3, text: 'FAR', alpha: 60, u: 0.5, y: 200 }], holder: null, self: 1, atHead: true };
@@ -1900,6 +1908,33 @@ describe('NU-9 (c) T3: the HUD draws the over-head tags (research 329 §5 T3)', 
     expect(hud.state().model.teammateNames).toBe(false);          // read once at the mount: a round start keeps it
     hud.setTeamTags(null);
     expect(hud.state().model.teamTags).toBeNull();
+  });
+
+  it('Hud: setTeamTags copies a browser adaptation\'s own cap and cover rule (`max`, `dimCovered: false`); a view without them carries neither', () => {
+    const hud = new Hud();
+    const view: TeamTagsView = { points: [{ id: 2, text: 'BRAVO', alpha: 100, u: 0.5, y: 200 }], holder: null, self: null, atHead: true };
+    hud.setTeamTags({ ...view, max: 32, dimCovered: false });
+    expect(hud.state().model.teamTags).toMatchObject({ atHead: true, max: 32, dimCovered: false });
+    hud.setTeamTags(view);
+    expect(hud.state().model.teamTags!.max).toBeUndefined();
+    expect(hud.state().model.teamTags!.dimCovered).toBeUndefined();
+  });
+
+  // REPLAY-NAMES (a browser adaptation; the owner, 2026-12-08: "no replay setting should bleed outside replays"): the
+  // replay's Names tags carry their own switch, so they are shown without turning the card's TEAMMATE NAMES on.
+  it('a view with its own switch (`ownSwitch`, the replay Names tags) draws its texts whatever TEAMMATE NAMES says, and leaves the option as set', () => {
+    const own: TeamTagsView = { ...quiet, ownSwitch: true };
+    expect(glyphs(drawn({ teamTags: own, teammateNames: false })).length).toBeGreaterThan(0);
+    expect(glyphs(drawn({ teamTags: quiet, teammateNames: false }))).toEqual([]);              // the teammates' view keeps the option's gate
+    expect(glyphs(drawn({ teamTags: own, teammateNames: false, commandMenu: true }))).toEqual([]);   // the Chat menu still hides the texts
+    const hud = new Hud();
+    hud.setTeammateNames(false);
+    hud.setTeamTags(own);
+    expect(hud.state().model.teamTags!.ownSwitch).toBe(true);
+    expect(hud.teammateNamesOn()).toBe(false);                    // the reticle's valve untouched
+    hud.setTeamTags(quiet);
+    expect(hud.state().model.teamTags!.ownSwitch).toBeUndefined();
+    expect(hud.teammateNamesOn()).toBe(false);
   });
 
   it('T4: teammateNamesOn() is the one valve the reticle reads too (the part\'s +0x5e4 is the reticle\'s +0x17b64, research 329 §4.3): on by default', () => {

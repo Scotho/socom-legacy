@@ -3,7 +3,7 @@ import { mapLabel } from '@s2u/archive/mapNames';
 import { accountServiceBase } from '../../connectHost';
 import { launcherState, type LauncherState } from '../../modern/launcherState';
 import {
-  fetchLobbySource, lobbyGameDetails, serverFailureWords, LobbyLoadError,
+  fetchLobbySource, gameMapName, lobbyGameDetails, serverFailureWords, LobbyLoadError,
   type LobbyFailure, type LobbyGame, type LobbySource, type LobbyView, type PublicRoom,
 } from '../../modern/lobbies/data';
 import { keeps } from '../lobbyFilters';
@@ -142,7 +142,7 @@ export function liveRooms(doc: Document, notify: () => void, deps: RoomsDeps = {
   };
   const gameRow = (g: LobbyGame, view: LobbyView): Room => {
     const d = lobbyGameDetails(g, missions);
-    const map = d.mission?.mapName ? mapLabel(d.mission.mapName) : mapName(g.map);
+    const map = gameMapName(g, d.mission?.mapName ? mapLabel(d.mission.mapName) : mapName(g.map));   // LATER 1799 (b): a Day room's name keeps its variant
     // CX-LOBBIES review F5: the type word in the section's case, as the game's screen draws it (`./lobbies` `sentence`).
     const typeWord = d.mission?.typeWord;
     const mode = typeWord != null ? sentence(typeWord) : missions ? 'Unknown' : 'Needs disc';

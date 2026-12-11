@@ -238,3 +238,68 @@ describe('a panel\'s ui: notify, toast, accepted, refused and its status chips (
     expect(() => bare.ui.registerStatusChip({ id: 'x', order: 1, text: () => 'x', tone: () => 'ready' }).update()).not.toThrow();
   });
 });
+
+/**
+ * LATER 1978 FORGE-STATUS-PROGRESS-OUTLIVES-LOAD (R449, the owner's word; product track, a browser adaptation): a load's
+ * progress line ("MP10: Decoding the textures 98%") wrote over the lasting word ("All: 120 props from 30 maps") and
+ * nothing put it back -- the e2e Props test read the stale 98 % (R436 / R437). A progress line now names its load, and
+ * when that load settles the lasting word comes back.
+ */
+describe('LATER 1978: a progress line never outlives its load', () => {
+  beforeEach(() => { vi.useFakeTimers(); document.body.replaceChildren(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('the lasting word comes back when the load whose progress holds the line settles', () => {
+    const r = rig();
+    r.n.say('All: 120 props from 30 maps');
+    r.n.notify('MP10: Decoding the textures 98%', { progress: true, load: 'MP10' });
+    expect(r.status.textContent).toBe('MP10: Decoding the textures 98%');
+    r.n.settled('MP10');
+    expect(r.status.textContent).toBe('All: 120 props from 30 maps');
+    expect(r.status.dataset['kind']).toBe('status');
+  });
+
+  it('another load settling leaves the line as it is', () => {
+    const r = rig();
+    r.n.say('All: 120 props from 30 maps');
+    r.n.notify('MP10: Decoding the textures 40%', { progress: true, load: 'MP10' });
+    r.n.settled('MP5');
+    expect(r.status.textContent).toBe('MP10: Decoding the textures 40%');
+  });
+
+  it('a lasting word said during the load is the one that comes back', () => {
+    const r = rig();
+    r.n.say('Layout open');
+    r.n.notify('MP5: Decoding the geometry 10%', { progress: true, load: 'MP5' });
+    r.n.say('All: 13 props from 1 maps');
+    r.n.notify('MP5: Decoding the textures 98%', { progress: true, load: 'MP5' });
+    r.n.settled('MP5');
+    expect(r.status.textContent).toBe('All: 13 props from 1 maps');
+  });
+
+  it('a lasting error comes back marked as one', () => {
+    const r = rig();
+    r.n.say('Could not save', true);
+    r.n.notify('MP10: Reading the archive 5%', { progress: true, load: 'MP10' });
+    expect(r.status.classList.contains('is-bad')).toBe(false);
+    r.n.settled('MP10');
+    expect(r.status.textContent).toBe('Could not save');
+    expect(r.status.classList.contains('is-bad')).toBe(true);
+  });
+
+  it('with no lasting word before the load, the line clears when it settles', () => {
+    const r = rig();
+    r.n.notify('MP10: Opening the archive 50%', { progress: true, load: 'MP10' });
+    r.n.settled('MP10');
+    expect(r.status.textContent).toBe('');
+  });
+
+  it('a lasting word dismissed by its handle is not brought back', () => {
+    const r = rig();
+    const h = r.n.notify('Simulating the lobby');
+    h.dismiss();
+    r.n.notify('MP10: Opening the archive 50%', { progress: true, load: 'MP10' });
+    r.n.settled('MP10');
+    expect(r.status.textContent).toBe('');
+  });
+});

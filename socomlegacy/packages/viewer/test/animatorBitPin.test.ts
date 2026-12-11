@@ -238,7 +238,14 @@ describe.skipIf(!MP2 || !PACK || !READERC)(`HIT-ALLOC pin: the Animator's output
     // SEAL's and were not in the set this pin was taken on; ten clips a segment, so four more would regroup every later
     // segment (43, not 42) while no clip's output moves -- the A/B, 2026-11-19: with them left out the 42 segments equal
     // `GOLDEN` bit for bit. Their own playback is `hostageCowerPage.test.ts`'s.
-    const motion = { ...seal!.motion!, clips: seal!.motion!.clips.filter((c) => pinned.has(c.name) && !/flashbang_cower/.test(c.name)) };
+    // GUARD-ANIM-SET (PR #1033, LATER 1024): the Guard set's three clips the pull request added to the pinned lists --
+    // `guard_dive2prone` (`TRAVERSAL_CLIP.guardDive`, in `TRAVERSAL_CLIPS`) and the Guard set's Walk and Jog, `seal_walk`
+    // and `seal_jog` (`GUARD_SETS.forward`, in `MOTION_CLIPS` and so `PLAY_CLIPS`; their pistol rows were in already) --
+    // are not the SEAL's set's and were not in the set this pin was taken on; ten clips a segment, so more would regroup
+    // every later segment (43, not 42) while no clip's output moves. Left out as 1188's were; their own playback is
+    // `guardAnimSet.test.ts`'s. (Written blind, R589: the 42 segments equalling `GOLDEN` is a box's to confirm.)
+    const guardSet = new Set(['guard_dive2prone', 'seal_walk', 'seal_jog']);
+    const motion = { ...seal!.motion!, clips: seal!.motion!.clips.filter((c) => pinned.has(c.name) && !/flashbang_cower/.test(c.name) && !guardSet.has(c.name)) };
     expect(motion.clips.length).toBeGreaterThan(100);
     const segs = script(motion.clips);
     const run = drive(motion, seal!.skeleton, segs);

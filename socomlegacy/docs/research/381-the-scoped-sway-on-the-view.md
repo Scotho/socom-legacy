@@ -62,7 +62,7 @@ shift goes through the projection, the round's through `FUN_005bd100`'s `tan(tan
 port's `tangentPerPixel`: "the cone is ~1.2x the reticle"), so at the maps' `hfov` 0.6109 the round sits 1.20 x the
 sway's angle off the axis while the cross sits at 1.00 x -- 0.2 x the sway apart (4 pixels at the SD's 20) in the
 original. That factor, and `fVar9`'s aim-to-muzzle depth ratio taken as 1 (research 84 §17), are research 84's readings,
-not changed here.
+not changed here. *(Superseded, W5 B3 2026-11-28: the `fVar9` reading is settled by s7 and LATER 1141.)*
 
 *Corrected 2026-11-02 (the review of `agent/scope-sway`, F1):* **the port's x residual is larger, about 0.39 x the sway
 (about 7.7 PS2 pixels at the SD's 20), not 0.2 x.** The port's camera spans the picture's width at `tan(hfov)` (aspect
@@ -70,7 +70,7 @@ not changed here.
 `(4/3) x 448/640` = 0.933 page pixel per PS2 pixel across (a 4:3 frame's), so a PS2 pixel of offset is
 `0.933 x tan(vfov)/224` = 0.00190 in tangent where the original's projection gives `tan(hfov)/320` = 0.00219, and the
 round's `tan(tan(hfov))/320` = 0.00263 is 1.39 x the port's shift. In y the same arithmetic gives the port 1.17 x
-(`tan(tan(hfov) x 448/640)/224` over `tan(vfov)/224`); the original's own y factor is not derived here. The 0.933 is
+(`tan(tan(hfov) x 448/640)/224` over `tan(vfov)/224`); the original's own y factor is not derived here *(superseded, W5 B3 2026-11-28: s7 and LATER 1141 derive it)*. The 0.933 is
 older than this task (the shake and the bob ride it too) and is LATER 621.
 
 *Corrected 2026-11-10 (LATER 621, `agent/scope-sway-x`; reading, pending review):* **the port's x factor is the
@@ -157,7 +157,7 @@ twice without a capture.
 
 ## 6. Leaving the scope: the aim stays where the cross was (the owner's intentional divergence)
 
-**2026-11-22, simulation track; SCOPE-EXIT-AIM** (Kill's caption 5; the owner's ruling relayed by the main controller
+**2026-11-22, simulation track; SCOPE-EXIT-AIM** (a tester's caption 5; the owner's ruling relayed by the main controller
 2026-11-22T05:02:55Z after the deciding capture; branch `agent/scope-exit-aim`, the claim pending with seat-merge). The
 port departs from the original **on purpose**, by the owner's word -- the owner's intentional divergence, MISSION
 OT.R136: `SCOPE_EXIT_AIM_CARRY_ADAPTATION` (`packages/viewer/src/scopeCarry.ts`; named `*_ADAPTATION`, as

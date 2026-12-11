@@ -1,6 +1,6 @@
 import { Group } from 'three';
-import { SEAL_TUNING, tracerRound, type Loadout, type TracerKind } from '@s2u/scene';
-import { Accuracy, defaultFireMode, itemReticleOf, fireInterval, kickStarts, kickTicks, lookRates, nextFireMode, perturb, roundsPerPull } from '../accuracy';
+import { SEAL_TUNING, surfaceMaterial, tracerRound, type Loadout, type TracerKind } from '@s2u/scene';
+import { Accuracy, defaultFireMode, worldFov, itemReticleOf, fireInterval, kickStarts, kickTicks, lookRates, nextFireMode, perturb, roundsPerPull } from '../accuracy';
 import type { FlyCamera } from '../camera';
 import { FireCore, cameraAimCap, reloadEndOfBody, type FireEvent } from '../fireCore';
 import { Kit, pressShoulder, SWAP_HELD_EDGE_READING, type Firearm } from '../kit';
@@ -53,7 +53,8 @@ export function prototypeCombat(d: {
   let lastRejection: string | null = null;
   const accuracy = new Accuracy(record()), zoom = new Zoom(record());
   const baseFov = d.map.camera ? 2 * d.map.camera.vfov * 180 / Math.PI : 49;
-  if (d.map.camera) accuracy.setFov({ hfov: d.map.camera.hfov, vfov: d.map.camera.vfov });
+  // LATER 1765: the room's cone (the loader's 35 deg hfov); the record's hfov here would judge this page by a different rule (PLAN-2 s4).
+  if (d.map.camera) accuracy.setFov(worldFov(d.map.camera));
   zoom.setNight(!!d.map.night?.mission);
   let zoomTicks = -1, lastFov = baseFov;
   fly.setFov(baseFov);
@@ -91,8 +92,11 @@ export function prototypeCombat(d: {
     raiseRefused: () => play.weaponStats().raise.weight < 1,
     inHand: () => true, itemUp: () => false, launcherUp: () => false,
     flinching: () => walk.flinching() || walk.knockCovered(), climbHolds: () => walk.climbHolds(),
-    reloadCut: () => play.takeReloadCut(),
+    reloadCut: () => play.takeReloadCut(), reloadCounted: family => play.reloadCounted(family),
   }, record());
+  // LATER 2021 (R529): the room's own material lookup (match `room.ts` `fireAt`), for the round's PENETRATION and the eye's aim
+  // ray (`FUN_005aa6e0`); byte 0 the map's `DefaultMaterial` (`FUN_002dc1d0`). `../matchFirearm` `clearMap` takes the same.
+  fire.setMaterials(byte => surfaceMaterial(byte ?? 0, d.map.defaultMaterial ?? ''));
   // EFFECTS (`../matchFirearm`): every fourth round of a tracer weapon, drawn by the effects when the map holds its animation.
   if (d.drawsTracer) { fire.setTracerRule(tracerRound); fire.setTracerModel(kind => d.drawsTracer!(kind)); }
   fire.setGun({
@@ -133,6 +137,7 @@ export function prototypeCombat(d: {
   };
   play.setWeaponInput(() => ({ trigger: fire.triggerHeld(), aiming: walk.view() === 'scope', enemies: d.enemies?.() ?? 0, gated: !d.enabled() }));
   walk.setRaiseSource(() => play.raisedUp()); walk.setReloadLock(command => fire.reloadLocked(command));
+  walk.setReloadingLock(command => fire.isReloading(command));   // L50: the lean's gate asks IsReloading (`../matchFirearm`)
   walk.setStillClip(stillReload); walk.setLookContext(weapon => lookContextOf(records[weapon]));
   const offs = [
     fire.subscribe(event => {

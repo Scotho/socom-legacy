@@ -3,14 +3,15 @@ import VIEWER_STYLE from './styles.css?url';
 import MOBILE_STYLE from './mobileControls.css?url';
 import { swallowNextClick } from './touchClick';
 import EDITOR_STYLE from './mobileLayoutEditor.css?inline';
-import { TOUCH_LAYER_MARKUP } from './touchMarkup';
-import { FULLSCREEN_BUTTON_MARKUP } from './mobileFullscreen';
+import { TOUCH_LAYER_MARKUP, TOUCH_MENU_MARKUP } from './touchMarkup';
+import MENU_STYLE from './modern/overlay/overlay.css?url';
+import { FULLSCREEN_BUTTON_MARKUP, isIPhone } from './mobileFullscreen';
 import { applyMobileLayout, fromPosition, layoutOrientation, mobileBounds, MOBILE_TARGETS, readMobileLayout, saveMobileLayout, type MobileTarget, type Position } from './mobileLayout';
 
 export interface MobileLayoutEditor { dispose(): void }
 /**
  * A toolbar button's action (the touch layout editor's Save, Cancel and Reset): touch browsers may suppress a
- * compatibility click after a captured drag, so a touch release inside the button acts at once and the later
+ * compatibility click after a captured drag, so a touch release inside the button schedules the action and the later
  * compatibility click is consumed; mouse and keyboard keep native click activation. `alive` false: the editor closed.
  * Issue #307: a touch release that closed the editor (Save, Cancel) swallows the compatibility click that follows, which
  * would land on the console under it (its header's account control, top right: a phantom sign-in). Exported for its test.
@@ -24,8 +25,13 @@ export function bindTouchAction(button: HTMLElement, run: () => void, alive: () 
     const r = button.getBoundingClientRect();
     e.preventDefault();
     if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom && alive()) {
-      run();
-      if (!alive()) swallowNextClick(win);                       // issue #307: the editor gone from under the click
+      // WebKit can crash if the callback removes this iframe during its pointerup dispatch.
+      // Run in the next task; the compatibility click is still consumed before or after removal.
+      (win ?? globalThis).setTimeout(() => {
+        if (!alive()) return;
+        run();
+        if (!alive()) swallowNextClick(win);                     // issue #307: the editor gone from under the click
+      }, 0);
     }
   });
   button.addEventListener('click', (e) => { if (alive() && !(touchHandled && e.detail > 0)) run(); });
@@ -87,6 +93,8 @@ export function openMobileLayoutEditor(doc: Document, closed: () => void): Mobil
     const root = d.body;
     const status = d.getElementById('layout-status');
     if (!status) return;                                             // the frame's markup not there (no srcdoc load): nothing to wire
+    const inventory = d.getElementById('tw-weapons');
+    if (inventory) inventory.hidden = false; // preview the control normally shown after death/while spectating
     const draft = readMobileLayout();
     let orientation = layoutOrientation(win.innerWidth, win.innerHeight);
     let drag: { id: number; target: MobileTarget; el: HTMLElement; dx: number; dy: number; before: Position | undefined } | null = null;
@@ -124,7 +132,7 @@ export function openMobileLayoutEditor(doc: Document, closed: () => void): Mobil
         draft[orientation][id] = fromPosition(r.x, r.y, r.width, r.height, mobileBounds(d));
         draw(); // move out of the centre row's transformed parent before acquiring pointer capture
         el.classList.add('is-layout-dragging');
-        el.setPointerCapture(e.pointerId);
+        try { el.setPointerCapture(e.pointerId); } catch { /* not captured: the drag ends at its own release */ }
       });
       el.addEventListener('pointermove', (e) => {
         if (!drag || drag.id !== e.pointerId || drag.el !== el) return;
@@ -145,7 +153,7 @@ export function openMobileLayoutEditor(doc: Document, closed: () => void): Mobil
       });
     }
     // Touch browsers may suppress a compatibility click after a captured drag. Act on a touch release inside the
-    // toolbar button; consume a later compatibility click. Mouse and keyboard keep native click activation.
+    // toolbar button after dispatch; consume a later compatibility click. Mouse and keyboard keep native click activation.
     const action = (id: string, run: () => void): void => { bindTouchAction(d.getElementById(id)!, run, () => alive, doc.defaultView); };
     action('layout-save', () => {
       endDrag(false);
@@ -166,7 +174,8 @@ export function openMobileLayoutEditor(doc: Document, closed: () => void): Mobil
   // URLs are build-owned, never player-supplied. The frame uses the game's styles at the device's actual viewport size.
   const href = (url: string): string => new URL(url, globalThis.location.href).href.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
   const sheets = [...doc.head.querySelectorAll('link[rel="stylesheet"], style')].map((el) => el.tagName === 'LINK' ? `<link rel="stylesheet" href="${href((el as HTMLLinkElement).href)}">` : el.outerHTML).join('');
-  frame.srcdoc = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">${sheets}<link rel="stylesheet" href="${href(VIEWER_STYLE)}"><link rel="stylesheet" href="${href(MOBILE_STYLE)}"><style>${EDITOR_STYLE}</style></head><body class="touch is-walking mobile-layout-editor"><header class="layout-toolbar"><span id="layout-status" role="status"></span><div><button id="layout-reset" type="button">Reset</button><button id="layout-cancel" type="button">Cancel</button><button id="layout-save" type="button">Save</button></div></header>${TOUCH_LAYER_MARKUP}${FULLSCREEN_BUTTON_MARKUP}</body></html>`;
+  const fullscreenMarkup = isIPhone(doc.defaultView?.navigator) ? '' : FULLSCREEN_BUTTON_MARKUP;
+  frame.srcdoc = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">${sheets}<link rel="stylesheet" href="${href(VIEWER_STYLE)}"><link rel="stylesheet" href="${href(MOBILE_STYLE)}"><link rel="stylesheet" href="${href(MENU_STYLE)}"><style>${EDITOR_STYLE}</style></head><body class="touch is-walking mobile-layout-editor"><header class="layout-toolbar"><span id="layout-status" role="status"></span><div><button id="layout-reset" type="button">Reset</button><button id="layout-cancel" type="button">Cancel</button><button id="layout-save" type="button">Save</button></div></header>${TOUCH_LAYER_MARKUP}${TOUCH_MENU_MARKUP}${fullscreenMarkup}</body></html>`;
   doc.body.append(dialog);
   dialog.showModal();
   padRaf = win?.requestAnimationFrame(padPoll) ?? 0;                 // B61 F3: Circle / B is Cancel

@@ -13,7 +13,7 @@ import { createSession, type SessionOptions } from '../../src/modern/session';
 
 const BASE = 'https://lobby.test';
 const T = Date.UTC(2026, 10, 15, 2, 30);
-const TAIL = 'To ask about it, contact the staff on the SOCOM II Legacy Discord.';
+const TAIL = 'Any questions or concerns? Open a ticket on the SOCOM II Legacy Discord.';
 const gen = (stem: string): string => `${stem}${Math.random().toString(36).slice(2, 8)}`;
 type Answer = { http?: number; body?: unknown };
 
@@ -59,24 +59,24 @@ describe("OPS-A3: the modern sign-in says a banned account is banned", () => {
   it("the zone is the browser's own when none is handed in (asked at the ban's end)", async () => {
     const s = createSession(fetchAccountService(BASE, fakeFetch({ '/account/login': [{ body: { status: -972, ban: { until: T } } }] })), clock());
     await s.signIn({ name: gen('n'), password: gen('p') });
-    expect(s.error()?.message).toContain('UTC). To ask about it');
+    expect(s.error()?.message).toContain('UTC). Any questions or concerns?');
   });
 
-  it("a public reason: its own line, as text -- <b> and & come out as they are; none: no reason line", async () => {
+  it("a public reason: its own line, as text, before the contact line -- <b> and & come out as they are; none: no reason line", async () => {
     expect((await refused({ status: -972, ban: { until: null, reason: 'invented <b>x</b> & y' } })).s.error()?.message)
-      .toBe(`${BANNED_PERMANENT_ADAPTATION}\nReason: invented <b>x</b> & y`);
+      .toBe(`This account is banned.\nReason: invented <b>x</b> & y\n${TAIL}`);
     expect((await refused({ status: -972, ban: { until: null } })).s.error()?.message).not.toContain('Reason');
   });
 
   it("a reason holding #C1, #B, <b>, &amp; and a newline comes out literally, as text, on one line of its own", async () => {
     const msg = (await refused({ status: -972, ban: { until: null, reason: 'aim #C1 bot #B\n<b>x</b> &amp; y' } })).s.error()?.message ?? '';
-    expect(msg).toBe(`${BANNED_PERMANENT_ADAPTATION}\nReason: aim #C1 bot #B <b>x</b> &amp; y`);
-    expect(msg.split('\n')).toHaveLength(2);                            // the sentence and the reason: no third, fake line
+    expect(msg).toBe(`This account is banned.\nReason: aim #C1 bot #B <b>x</b> &amp; y\n${TAIL}`);
+    expect(msg.split('\n')).toHaveLength(3);                            // the sentence, the reason, the contact line (LATER 2017): no fake line
   });
 
   it("a reason past 500 characters is cut at 500", async () => {
     const msg = (await refused({ status: -972, ban: { until: null, reason: 'z'.repeat(700) } })).s.error()?.message ?? '';
-    expect(msg).toBe(`${BANNED_PERMANENT_ADAPTATION}\nReason: ${'z'.repeat(500)}`);
+    expect(msg).toBe(`This account is banned.\nReason: ${'z'.repeat(500)}\n${TAIL}`);
   });
 
   it("-972 with no ban field (an older central), or one out of shape: the permanent sentence", async () => {

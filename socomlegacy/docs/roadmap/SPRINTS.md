@@ -155,6 +155,12 @@ Craig's seat, After none, its tasks SL-00..SL-09 of
 no roadmap ids, no points; none of its tasks counts toward the backlog's totals. No other sprint and no After line
 changed. Every table below states the same 181 tasks and 513 points, Craig's lane 177 tasks and 497 points.
 
+**Revised 2026-12-09 for the address ban's two halves** (the owner, verbatim: "B and c for sunday high prio"; the main
+controller's R1477; [the mega sprint's Log](../plans/2026-11-21-mega-sprint.md)): the release of 2026-12-13 opens with lane
+I's P-B (the saved logs imported through the running central, LATER 2239) and P-C (the hosts' live address report, which
+also records play time, LATER 2238), ahead of Sujo's menu. They are service work outside the 2026-10-01 backlog: no task
+or point total above changes.
+
 ## How the sprints are sized
 
 The yardstick is sprint 4 and sprint 5: sprint 4 ran ten milestones (M0-M10) in one cloud day with up to three Opus

@@ -161,12 +161,12 @@ describe('LR-21 (c) P10: the Settings tabs without the filled slabs', () => {
     const options = liveOptions(() => { page?.render(); }, { launcher, signedIn: () => false, pads: () => [], touch: () => false, install: () => 'chromium' });
     const sample = sampleAdapters();
     const p = boot({ ...sample, data: 'live', states: undefined, options } as Adapters);
-    p.ctl.doAct('opt:display');
+    p.ctl.doAct('opt:video');
     p.render();
     const tabs = [...document.querySelectorAll('#stage .cx-tab')];
-    expect(tabs.length).toBe(3);
+    expect(tabs.length).toBe(7);   // LUI-2: the rail, no touch
     for (const t of tabs) expect(t.querySelector('.cx-tab__label')?.textContent?.trim()).toBe(t.textContent?.trim());
-    expect(document.querySelector('#stage .cx-tab.is-current .cx-tab__label')?.textContent).toBe('Display');
+    expect(document.querySelector('#stage .cx-tab.is-current .cx-tab__label')?.textContent).toBe('Video');
   });
 });
 

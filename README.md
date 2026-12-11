@@ -228,6 +228,7 @@ SOCOM Legacy is a community project, built and supported by a growing team of pa
 - **[@imbennyhim](https://github.com/imbennyhim)**: co-founder, outreach & moderation, core contributor.
 - **[@devoptic88](https://github.com/devoptic88)** (Fuse): core contributor and founder of [HyperNode](https://hypernode.gg).
 - **[@himynameisphil](https://github.com/himynameisphil)**: core contributor, and the SOCOM Legacy brand and artwork.
+- **[@msmitdev](https://github.com/msmitdev)** (Lightspeed): core contributor.
 - **[@firehuge](https://github.com/firehuge)**: server funding, setup, maintenance, monitoring and networking.
 - **Acidragon**: Community Moderator.
 - **Machete**: Competitive Scene Moderator.

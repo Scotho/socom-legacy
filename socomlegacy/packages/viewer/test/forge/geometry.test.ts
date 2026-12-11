@@ -3,11 +3,11 @@ import type { LoadedMesh } from '../../src/loadMap';
 import { packGround } from '../../src/mover';
 import { importCollision, packCollision, hullOfMesh } from '../../src/forge/geometry/collision';
 import { displacementGrid, makeDisplacement, sculpt } from '../../src/forge/geometry/displacement';
-import { edgeMap, faceNormal, facePoints, faceVerts, liveFaces, polygonNormal, triangulate, vertPos } from '../../src/forge/geometry/editMesh';
-import { cutFace, dissolveEdges, dissolveFaces, dissolveVerts, extrudeFaces, mergeFaces, splitEdge, transformVerts, translation, weldVerts } from '../../src/forge/geometry/ops';
-import { box, cylinder, plane, sphere, type PrimitiveOptions } from '../../src/forge/geometry/primitives';
+import { addCorner, addFace, addVert, edgeMap, faceNormal, facePoints, faceVerts, liveFaces, polygonNormal, triangulate, vertPos } from '../../src/forge/geometry/editMesh';
+import { cutFace, dissolveEdges, dissolveFaces, dissolveVerts, extrudeFaces, noneStayed, mergeFaces, splitEdge, transformVerts, translation, weldVerts } from '../../src/forge/geometry/ops';
+import { box, cylinder, NEW_GEOMETRY_COLOR_ADAPTATION, plane, sphere, UNTEXTURED_NEW_GEOMETRY_COLOR_ADAPTATION, type PrimitiveOptions } from '../../src/forge/geometry/primitives';
 import { convertSelection, emptySelection, pick, pickFace, selectionVerts } from '../../src/forge/geometry/selection';
-import { adjustMapping, alignToView, applyTexture, fitMapping, justify, lockMapping, mappedUv, mappingRotation, resetMapping, textureState, textureTexelScales, worldAligned } from '../../src/forge/geometry/texturing';
+import { adjustMapping, alignToView, applyTexture, faceUvs, fitMapping, fitToRect, justify, moveUvs, transformUvs, lockMapping,mappedUv, mappingRotation, resetMapping, textureState, textureTexelScales, worldAligned } from '../../src/forge/geometry/texturing';
 import { addObject, buildHull, compileDraws, compileGeometry, geometryOfMap, markReshaped, objectFaces, separateFaces, transformObject, type WorldGeometry } from '../../src/forge/geometry/world';
 import { compileMesh, importWorld } from '../../src/forge/geometry/worldMesh';
 
@@ -251,6 +251,48 @@ describe('texturing (as a level editor does it)', () => {
     }
   });
 
+  // The UV Editor (the Forge's owner (OT.R112), 2026-12-01: "a mini 2d uv editor ... a fast texture tool"): a rectangle dragged on the texture.
+  it('fit to a rectangle: the faces fill exactly that part of the texture, together or each on its own', () => {
+    const m = plane([0, 0, 0], 10, 10, 2, OPTS);
+    const span = (fs: number[], k: 0 | 1): [number, number] => {
+      const xs = fs.flatMap((f) => m.faces[f]!.corners.map((c) => m.cUv[c * 2 + k]!));
+      return [Math.min(...xs), Math.max(...xs)];
+    };
+    fitToRect(m, [0, 1, 2, 3], SIZE, 1, [0.25, 0.5, 0.75, 1], true);
+    const [u0, u1] = span([0, 1, 2, 3], 0), [v0, v1] = span([0, 1, 2, 3], 1);
+    expect(u0).toBeCloseTo(0.25); expect(u1).toBeCloseTo(0.75);
+    expect(v0).toBeCloseTo(0.5); expect(v1).toBeCloseTo(1);
+    fitToRect(m, [0, 1, 2, 3], SIZE, 1, [0, 0, 0.5, 0.5], false);
+    for (const f of [0, 1, 2, 3]) {
+      const [a, b] = span([f], 0), [c, d] = span([f], 1);
+      expect(a).toBeCloseTo(0); expect(b).toBeCloseTo(0.5); expect(c).toBeCloseTo(0); expect(d).toBeCloseTo(0.5);
+    }
+    // A rectangle dragged backwards is the same rectangle.
+    fitToRect(m, [0], SIZE, 1, [0.5, 0.5, 0, 0], true);
+    expect(span([0], 0)[0]).toBeCloseTo(0); expect(span([0], 0)[1]).toBeCloseTo(0.5);
+  });
+
+  it('move UVs: the faces slide across the texture by that much, their size kept', () => {
+    const m = plane([0, 0, 0], 10, 10, 1, OPTS);
+    justify(m, [0], 'fit', SIZE);
+    const before = faceUvs(m, 0);
+    moveUvs(m, [0], SIZE, 1, 0.25, -0.5);
+    faceUvs(m, 0).forEach(([u, v], k) => { expect(u).toBeCloseTo(before[k]![0] + 0.25); expect(v).toBeCloseTo(before[k]![1] - 0.5); });
+  });
+
+  it('transform UVs: every corner takes the 2D transform, so a scale about a corner and a quarter turn land where drawn', () => {
+    const m = plane([0, 0, 0], 10, 10, 1, OPTS);
+    justify(m, [0], 'fit', SIZE);
+    const before = faceUvs(m, 0);
+    // Twice as wide, about u = 0.5: u' = 2u - 0.5.
+    transformUvs(m, [0], SIZE, 1, [2, 0, 0, 1], [-0.5, 0]);
+    faceUvs(m, 0).forEach(([u, v], k) => { expect(u).toBeCloseTo(2 * before[k]![0] - 0.5); expect(v).toBeCloseTo(before[k]![1]); });
+    // A quarter turn about the origin: (u, v) -> (-v, u).
+    const mid = faceUvs(m, 0);
+    transformUvs(m, [0], SIZE, 1, [0, -1, 1, 0], [0, 0]);
+    faceUvs(m, 0).forEach(([u, v], k) => { expect(u).toBeCloseTo(-mid[k]![1]); expect(v).toBeCloseTo(mid[k]![0]); });
+  });
+
   it('align to view: the texture upright as the camera looks at a wall', () => {
     const m = box([0, 0, 0], [8, 8, 8], OPTS);
     const wall = liveFaces(m).find((f) => faceNormal(m, f)[2] > 0.9)!;
@@ -423,6 +465,26 @@ describe('Build: the hull from the edited geometry', () => {
     expect(Array.from(built.points)).toEqual(Array.from(m.ground.points));
   });
 
+  it('a hidden node (its m_active off at the load, the Outliner’s eye): its owner’s flag bit 0 clear, its polygons kept, the other node’s owner as read', () => {
+    const m = map();
+    const g = geometryOfMap(m);
+    g.objects[0]!.hidden = true;
+    const built = buildHull(g)!;
+    expect(Array.from(built.points)).toEqual(Array.from(m.ground.points));
+    expect((built.owners[0]!.flags ?? 0) & 1).toBe(0);
+    expect(built.owners[1]!.flags).toBe(m.ground.owners[1]!.flags);
+    expect(compileDraws(g).reduce((n, d) => n + d.indices.length, 0)).toBeLessThan(compileDraws(geometryOfMap(m)).reduce((n, d) => n + d.indices.length, 0));
+  });
+
+  it('a hidden made solid builds no hull of its own', () => {
+    const g = geometryOfMap(map());
+    const before = buildHull(g)!.fields.length;
+    const o = addObject(g, { name: 'Box', kind: 'box', mesh: box([0, 0, 0], [1, 1, 1], OPTS), solid: [3, 0, 0, 0, 0] });
+    expect(buildHull(g)!.fields.length).toBeGreaterThan(before);
+    o.hidden = true;
+    expect(buildHull(g)!.fields.length).toBe(before);
+  });
+
   it('a node moved whole carries its own hull, the other node’s left', () => {
     const g = geometryOfMap(map());
     transformObject(g.objects[0]!, translation([10, 0, 0]));
@@ -477,14 +539,15 @@ describe("dissolve (a level editor's Backspace; Delete leaves a hole)", () => {
   const corners = (m: ReturnType<typeof box>): number[] => liveFaces(m).map((f) => m.faces[f]!.corners.length);
   const closed = (m: ReturnType<typeof box>): boolean => [...edgeMap(m).values()].every((e) => e.faces.length === 2);
 
-  it('an edge of a box: its two faces become one, the two points left with two edges taken out (the box closed)', () => {
+  it('an edge of a box stays: its two faces joined would not lie flat (a bent join is refused), the box closed', () => {
+    // PR #6 (the Forge's owner, OT.R112), 2026-12-06: his dissolve refuses a join that would not lie flat (ops.ts dissolveIn's
+    // `isBent` check, counted `bent`): every edit splits a bent face back into triangles, so the join came undone unseen.
+    // Was: the two faces joined into one four-cornered face, the side faces triangles ([3, 3, 4, 4, 4]).
     const m = box([0, 0, 0], [4, 4, 4], OPTS);
     const top = liveFaces(m).find((f) => faceNormal(m, f)[1] > 0.9)!;
     const [a, b] = faceVerts(m, top);
-    expect(dissolveEdges(m, [[a!, b!]])).toEqual({ faces: [expect.any(Number)], kept: 0 });
-    // The edge's two ends had three edges each, two once it went, both inside the surface: taken out of their faces --
-    // the joined face four-cornered, the two side faces beside it triangles.
-    expect(corners(m).sort()).toEqual([3, 3, 4, 4, 4]);
+    expect(dissolveEdges(m, [[a!, b!]])).toEqual({ faces: [], kept: 1 });
+    expect(corners(m).sort()).toEqual([4, 4, 4, 4, 4, 4]);
     expect(closed(m)).toBe(true);
   });
 
@@ -531,7 +594,65 @@ describe("dissolve (a level editor's Backspace; Delete leaves a hole)", () => {
 
   it('faces at an angle are never combined: a box\'s six stay six', () => {
     const m = box([0, 0, 0], [4, 4, 4], OPTS);
-    dissolveFaces(m, liveFaces(m));
+    const stayed = noneStayed();
+    dissolveFaces(m, liveFaces(m), stayed);
     expect(liveFaces(m)).toHaveLength(6);
+    expect(stayed).toEqual({ ...noneStayed(), angle: 12 });
+  });
+
+  it('a join that would not lie flat is not made (every edit splits a bent face back), and the reason is named (the owner, 2026-12-04)', () => {
+    const m = plane([0, 0, 0], 8, 8, 2, OPTS);
+    // One outer corner lifted a little: within the coplanar tolerance, off the bent test's.
+    const corner = [...Array(m.verts.length / 3).keys()].find((v) => vertPos(m, v)[0] > 3.9 && vertPos(m, v)[2] > 3.9)!;
+    m.verts[corner * 3 + 1] = 0.05;
+    const stayed = noneStayed();
+    const left = dissolveFaces(m, liveFaces(m), stayed);
+    expect(stayed.bent).toBeGreaterThan(0);
+    expect(left.length).toBeGreaterThan(1);
+  });
+
+  it('faces that touch without sharing their points stay apart, and the reason is named (the owner, 2026-12-04)', () => {
+    const m = plane([0, 0, 0], 4, 4, 1, OPTS);
+    const [f] = liveFaces(m);
+    // A copy of the quad moved one quad over, on points of its own: its left side lies on the first's right side.
+    const corners2 = m.faces[f!]!.corners.map((c) => {
+      const p = vertPos(m, m.cVert[c]!);
+      return addCorner(m, addVert(m, [p[0] + 4, p[1], p[2]]), { uv: [0, 0], color: [1, 1, 1, 1], normal: [0, 1, 0] });
+    });
+    addFace(m, corners2, m.faces[f!]!.style);
+    const stayed = noneStayed();
+    expect(dissolveFaces(m, liveFaces(m), stayed)).toHaveLength(2);
+    expect(stayed).toEqual({ ...noneStayed(), unwelded: 1 });
+  });
+});
+
+describe('new geometry with no texture (the owner, 2026-12-01: "it should be blank gray")', () => {
+  const colours = (m: ReturnType<typeof box>): number[][] => {
+    const out: number[][] = [];
+    for (let c = 0; c * 4 < m.cColor.length; c++) out.push(m.cColor.slice(c * 4, c * 4 + 4));
+    return out;
+  };
+
+  it('is drawn the untextured grey, every corner', () => {
+    const m = box([0, 0, 0], [2, 2, 2], { ...OPTS, textureName: null });
+    expect(colours(m).length).toBeGreaterThan(0);
+    for (const c of colours(m)) expect(c).toEqual([...UNTEXTURED_NEW_GEOMETRY_COLOR_ADAPTATION]);
+  });
+
+  it('a grey, not white or black, opaque', () => {
+    const [r, g, b, a] = UNTEXTURED_NEW_GEOMETRY_COLOR_ADAPTATION;
+    expect(r).toBe(g); expect(g).toBe(b);
+    expect(r).toBeGreaterThan(0.2); expect(r).toBeLessThan(0.8);
+    expect(a).toBe(1);
+  });
+
+  it('a textured shape keeps unity, the texture as it is', () => {
+    for (const c of colours(box([0, 0, 0], [2, 2, 2], OPTS))) expect(c).toEqual([...NEW_GEOMETRY_COLOR_ADAPTATION]);
+  });
+
+  it('a texture laid on the grey shape puts its corners back to unity', () => {
+    const m = box([0, 0, 0], [2, 2, 2], { ...OPTS, textureName: null });
+    applyTexture(m, [0, 1, 2, 3, 4, 5], 'brick', SIZE);
+    for (const c of colours(m)) expect(c).toEqual([...NEW_GEOMETRY_COLOR_ADAPTATION]);
   });
 });

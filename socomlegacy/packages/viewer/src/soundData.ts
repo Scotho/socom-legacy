@@ -1,6 +1,6 @@
 import { isRanged, looseMemberOverride, parseRdr, rdrGet, readZarMembers, readZdbMember, Zar, ZAR_HEAD, zarIndexLength, type AssetSource, type RdrNode } from '@s2u/archive';
 import {
-  applyR0004MapPatch, flattenScene, mapLocArchive, parseAnimSets, parseCharacterTable, parseSceneGraph, parseWorldRoot, readLocArchive, spawnsFor, teamCharacter, UNITS_PER_METRE, worldCollision,
+  applyR0004MapPatch, decodeEffectProgram, flattenScene, mapLocArchive, parseAnimSets, parseCharacterTable, parseSceneGraph, parseWorldRoot, readLocArchive, spawnsFor, teamCharacter, UNITS_PER_METRE, worldCollision,
   type CharacterTable, type SceneNode, type ZAnimArchive,
 } from '@s2u/scene';
 import {
@@ -10,6 +10,7 @@ import {
   type SoundParams, type SoundSet, type WeaponSounds, type ZAnimPayload,
   decodeVagStreamPcm16, decodeVpkPcm16, floatStream, missionSoundBlocks, parseStreamEntries, streamFile, streamFor, vagStreamGroup, type StreamEntry, type StoredStream, type Pcm16Stream,
 } from '@s2u/sound';
+import { heldSlotLoops } from './heldSlots';
 import { cueNames, needsTexts, roundCuesFromArchive, withObjectiveTexts, type RoundCues } from './roundCues';
 import { readTauntData, type TauntData } from './tauntData';
 import {readTacticalSoundGroups,type TacticalGroupDefinition} from './tacticalSounds';
@@ -77,9 +78,16 @@ const tight = (a: Int16Array): Int16Array => (a.byteOffset === 0 && a.byteLength
 /**
  * LATER 1229: a decoded stream as stored -- PCM16 under the cap (each channel its own tight buffer, mono's one shared), else
  * expanded to floats now (`floatStream`).
+ *
+ * LW-MUSIC-PCM16 (the Xbox lightweight fork; a browser memory adaptation, product track -- no sample, gain or timing
+ * rule changed): `compact` keeps a stream over the cap as PCM16 too. The lightweight match asks for it
+ * (`./matchMount` `askSound`): its page lives under the console's 1,024 MiB app limit, and a map's round music held as
+ * floats is 27.6-43.9 MiB (MP2, MP8, MP6, MP72), half that as PCM16. Series X, a 38 s 32 kHz pair into a new
+ * AudioBuffer: 9-12 ms expanded from PCM16 at its start against 6.5-8 ms copied from floats (the buffer's own
+ * allocation is most of either).
  */
-export function storedStreamOf(s: Pcm16Stream): StoredStream {
-  if (s.left.length >= STREAM_PCM16_MAX_SAMPLES) return floatStream(s);
+export function storedStreamOf(s: Pcm16Stream, compact = false): StoredStream {
+  if (!compact && s.left.length >= STREAM_PCM16_MAX_SAMPLES) return floatStream(s);
   const left = tight(s.left), right = s.right === s.left ? left : tight(s.right);
   return left === s.left && right === s.right ? s : { ...s, left, right };
 }
@@ -148,6 +156,12 @@ export interface SoundData {
   layers?: AmbienceLayers;
   /** The emitters: a looping sound at a world position, at its command's volume (absent: 1.0). */
   emitters: SoundEmitter[];
+  /**
+   * LATER 2025 (2) (the crane review's F1): the scene programs' held-slot loops (`./heldSlots` `heldSlotLoops`), each at
+   * the volume its start plays it -- MP81's `~CRANE`, MP52 / MP53's choppers -- for the worker to render (`ambienceLoops`).
+   * Absent in data made before them: none.
+   */
+  heldLoops?: { name: string; volume: number }[];
   /**
    * The reverb: the preset's 32 registers (null without `LIBSD.IRX`), the depth zones (depth 0..1, ramp seconds), and
    * the preset's response, computed in the worker (`renderReverb`) so the page's unlock does no arithmetic.
@@ -395,7 +409,7 @@ function silent(archive: string, missing: string[]): SoundData {
  * surfaces' are, so one the map's banks lack is borrowed as any missing sound is (`borrowMissing`). The original's map
  * has only its own surfaces; a layout made of another's would be silent on it.
  */
-export async function soundFromDisc(source: AssetSource, mapPath: string, archive: string, cuesFrom?: { path: string; archive: string }, lend: readonly SoundLend[] = [], surfacesIn?: LayoutSurfaces): Promise<SoundData> {
+export async function soundFromDisc(source: AssetSource, mapPath: string, archive: string, cuesFrom?: { path: string; archive: string }, lend: readonly SoundLend[] = [], surfacesIn?: LayoutSurfaces, compactStreams = false, ambienceFrom?: { path: string; archive: string }): Promise<SoundData> {
   const cues = cuesFrom ?? { path: mapPath, archive };
   const files = [...SOUND_BANK_KINDS.map((k) => `${archive}_${k}.bnk`), ...SOUND_GLOBAL_BANKS];
   let found: Map<string, Uint8Array>;
@@ -469,6 +483,7 @@ export async function soundFromDisc(source: AssetSource, mapPath: string, archiv
   const beds = { outside: [] as string[], inside: [] as string[] };
   let layers: AmbienceLayers = { outside: [], inside: [] };
   let emitters: SoundData['emitters'] = [];
+  let heldLoops: { name: string; volume: number }[] = [];
   let roundCues: RoundCues | null = null;
   const casingSounds = new Set<string>();
   try {
@@ -511,9 +526,14 @@ export async function soundFromDisc(source: AssetSource, mapPath: string, archiv
     }
     // The camera-state scripts' start/stop walk (research 81 §10): the beds and the replayed one-shots of each side.
     layers = ambienceLayers(archives, payload);
+    if (ambienceFrom && ambienceFrom.archive !== archive) layers = await lentAmbience(source, ambienceFrom, banks, layers, missing);
     for (const side of ['outside', 'inside'] as const) {
       for (const l of layers[side]) if (l.kind === 'loop' && !beds[side].includes(l.sound)) beds[side].push(l.sound);
     }
+    // LATER 2025 (2): the held-slot loops of every program of the sets (a program the decoder refuses holds none).
+    heldLoops = heldSlotLoops(archives.flatMap((a) => a.sets.flatMap((set) => set.anims.flatMap((anim) => {
+      try { return [decodeEffectProgram(anim)]; } catch { return []; }
+    }))));
     const wanted = zanimEmitters(infos);
     if (wanted.length > 0 && models) {
       const at = new Map<string, number[]>();
@@ -664,20 +684,20 @@ export async function soundFromDisc(source: AssetSource, mapPath: string, archiv
   if (sets) for (const name of streamNames) { const p = soundParams(sets, missionSoundBlocks(archive), name); if (p) params.push([name, p]); }
   // The round's streams out of the cues' own map's blocks (a donor's lines are its blocks', not this map's).
   const streams = !streamEntries ? []
-    : cues.archive === archive ? await readSoundStreams(source, streamEntries, archive, [...roundNames.flatMap(membersOf), ...streamNames], missing)
-    : [...await readSoundStreams(source, streamEntries, cues.archive, roundNames, missing), ...await readSoundStreams(source, streamEntries, archive, streamNames, missing)];
+    : cues.archive === archive ? await readSoundStreams(source, streamEntries, archive, [...roundNames.flatMap(membersOf), ...streamNames], missing, compactStreams)
+    : [...await readSoundStreams(source, streamEntries, cues.archive, roundNames, missing, compactStreams), ...await readSoundStreams(source, streamEntries, archive, streamNames, missing, compactStreams)];
 
   // A forge switch's streams (`lend`), out of the blocks of the map each was chosen from, with their params.
   const lentStreams: string[] = [];
   if (streamEntries) for (const l of streamLend) {
-    const got = await readSoundStreams(source, streamEntries, l.from, l.names, missing);
+    const got = await readSoundStreams(source, streamEntries, l.from, l.names, missing, compactStreams);
     for (const s of got) if (!streams.some((x) => x.name === s.name)) { streams.push(s); lentStreams.push(s.name); }
     if (sets) for (const s of got) { const p = soundParams(sets, missionSoundBlocks(l.from), s.name); if (p) params.push([s.name, p]); }
   }
 
   return {
     ...(lentStreams.length ? { lentStreams } : {}),
-    archive, banks, materials, params, weapons, callbacks, callbackVolumes, callbackDelays, fireDistances, defaultMaterial, beds, layers, emitters,
+    archive, banks, materials, params, weapons, callbacks, callbackVolumes, callbackDelays, fireDistances, defaultMaterial, beds, layers, emitters, heldLoops,
     reverb, ...(characterVoices ? { characterVoices } : {}), ...(escorteeVoices ? { escorteeVoices } : {}), missing, elevation, standHeight, streams, roundCues, taunts, tacticalGroups,
   };
 }
@@ -690,7 +710,7 @@ export async function soundFromDisc(source: AssetSource, mapPath: string, archiv
  * refused: the whole-archive fallback would read 577 MB. Whatever cannot be had is named in `missing`, never thrown.
  */
 export async function readSoundStreams(
-  source: AssetSource, entries: ReadonlyMap<string, ReadonlyMap<number, StreamEntry>>, archive: string, names: readonly string[], missing: string[],
+  source: AssetSource, entries: ReadonlyMap<string, ReadonlyMap<number, StreamEntry>>, archive: string, names: readonly string[], missing: string[], compact = false,
 ): Promise<{ name: string; file: string; sound: StoredStream; group: number }[]> {
   if (names.length === 0) return [];
   if (!isRanged(source)) { missing.push(`${SOUND_STREAMS_PATH}: not read by range; the round's streams are left out`); return []; }
@@ -718,7 +738,7 @@ export async function readSoundStreams(
     try {
       const bytes = replaced ?? await source.readRange(SOUND_STREAMS_PATH, zar.dataOffset + key!.offset, key!.size);
       // Browser storage adaptation: retain exact decoder PCM, expand only into the playback buffer.
-      out.push({ name: w.name, file: w.file, sound: storedStreamOf(w.music ? decodeVpkPcm16(bytes) : decodeVagStreamPcm16(bytes)), group: w.group });
+      out.push({ name: w.name, file: w.file, sound: storedStreamOf(w.music ? decodeVpkPcm16(bytes) : decodeVagStreamPcm16(bytes), compact), group: w.group });
     } catch (e) { missing.push(`${w.file}: ${why(e)}`); }
   }
   return out;
@@ -763,11 +783,76 @@ export interface SoundEmitter { anim: string; sound: string; node: string; posit
 /** Sounds a forge switch plays from a map (`soundFromDisc` `lend`): the map's archive stem and the names. */
 export interface SoundLend { from: string; names: readonly string[] }
 
+/**
+ * `ambienceFrom` (the Forge's owner (crispy, OT.R112), 2026-11-25: "add the ambient sound"; a browser adaptation, FG.R2 -- `LayoutSettings.ambience`):
+ * another disc map's ambience -- its camera-state scripts' layers (`ambienceLayers` over its `CZANIM.ZAR` and
+ * `MZANIM.ZAR`), their sounds out of its own banks, put ahead of the map's (`banks`: the first bank holding a name is the
+ * one played, `GameAudio`'s lookup and `renderAmbienceLoops` alike), since every map names its beds alike
+ * (`~OUTDOOR_AMB`, `~INDOOR_AMB`). The map's own layers back where the donor's will not read, or name none (`missing`).
+ */
+async function lentAmbience(source: AssetSource, from: { path: string; archive: string }, banks: SoundData['banks'], own: AmbienceLayers, missing: string[]): Promise<AmbienceLayers> {
+  const zars: Zar[] = [];
+  const archives: ZAnimArchive[] = [];
+  for (const member of ['CZANIM.ZAR', 'MZANIM.ZAR'] as const) {
+    try {
+      const zar = Zar.parse(await readZdbMember(source, from.path, member));
+      archives.push(parseAnimSets(zar));
+      zars.push(zar);
+    } catch (e) { missing.push(`${from.path} ${member} (the ambience): ${why(e)}`); }
+  }
+  const payload: ZAnimPayload = (set, anim, offset, length) => {
+    for (const z of zars) {
+      const key = z.find(`Anim_Sets/${set}/Animation_List/${anim}/Seq_Data`);
+      if (key && offset + length <= key.size) return z.data(key).subarray(offset, offset + length);
+    }
+    return null;
+  };
+  const layers = archives.length ? ambienceLayers(archives, payload) : { outside: [], inside: [] };
+  const names = [...new Set([...layers.outside, ...layers.inside].map((l) => l.sound))];
+  if (!names.length) { missing.push(`${from.archive}: no ambience to lend`); return own; }
+  const files = mapBankFiles(from.archive);
+  let read: Map<string, Uint8Array>;
+  try { read = await readZarMembers(source, SOUND_BANKS_PATH, files); } catch (e) { missing.push(`${from.archive} banks (the ambience): ${why(e)}`); return own; }
+  const lent: SoundData['banks'] = [];
+  const left = new Set(names);
+  for (const file of files) {
+    const bytes = read.get(file);
+    if (!bytes || !left.size) continue;
+    let held: string[] = [];
+    try { held = [...parseBankFile(bytes).names.keys()].filter((n) => left.has(n) || left.has(n.trim())); } catch { continue; }
+    if (!held.length) continue;
+    for (const n of held) left.delete(n.trim());
+    lent.push({ file, bytes: bytes.slice(), only: held });
+  }
+  if (!lent.length) { missing.push(`${from.archive}: its ambience's sounds are in none of its banks`); return own; }
+  for (const n of left) missing.push(`${from.archive} ambience: no ${n}`);
+  banks.unshift(...lent);
+  return layers;
+}
+
 /** A forge layout's surfaces by SOILS name (`soundFromDisc` `surfacesIn`): its floors', and every polygon's. */
 export interface LayoutSurfaces { floors: readonly string[]; all: readonly string[] }
 
 /** The sound banks of map `archive` (`SOUND_BANK_KINDS`): `MP72_am.bnk`, `MP72_fx.bnk`, `MP72_vc.bnk`. */
 export const mapBankFiles = (archive: string): string[] => SOUND_BANK_KINDS.map((k) => `${archive}_${k}.bnk`);
+
+/** A map's bank a sound is in: `am` its ambience's, `fx` its effects', `vc` its voices' (`SOUND_BANK_KINDS`). */
+export type SoundBankKind = (typeof SOUND_BANK_KINDS)[number];
+/**
+ * Each sound of a map's three banks with the bank it is in, the first in the lookup's order (`SOUND_BANK_KINDS`): the
+ * asset browser's Sounds category (the Forge's owner (OT.R112), 2026-12-01: "split it like textures").
+ */
+export async function bankSoundKinds(source: AssetSource, archive: string): Promise<Record<string, SoundBankKind>> {
+  const files = mapBankFiles(archive);
+  const found = await readZarMembers(source, SOUND_BANKS_PATH, files);
+  const out: Record<string, SoundBankKind> = {};
+  files.forEach((file, i) => {
+    const bytes = found.get(file);
+    if (!bytes) return;
+    try { for (const n of parseBankFile(bytes).names.keys()) out[n.trim()] ??= SOUND_BANK_KINDS[i]!; } catch { /* a bank that will not parse lends nothing */ }
+  });
+  return out;
+}
 
 /**
  * Every sound name map `archive`'s banks hold (the forge's Sound choice, `./forge/scriptAssets`): each once, trailing
@@ -920,6 +1005,7 @@ export function ambienceLoops(data: SoundData): { key: string; name: string; vol
   if (data.layers) { for (const l of [...data.layers.outside, ...data.layers.inside]) if (l.kind === 'loop') add(l.sound, l.volume); }
   else for (const n of [...data.beds.outside, ...data.beds.inside]) add(n, 1);
   for (const e of data.emitters) add(e.sound, e.volume ?? 1);
+  for (const l of data.heldLoops ?? []) add(l.name, l.volume);   // LATER 2025 (2): the held slots' (the crane review's F1)
   add(LADDER_SLIDE_SOUND, 1);   // FUN_00550ef0's placed play at volume 1.0 (0x3f800000, D:L418417-418418)
   return out;
 }

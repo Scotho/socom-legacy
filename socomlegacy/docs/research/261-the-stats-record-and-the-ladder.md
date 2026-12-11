@@ -38,7 +38,7 @@ on 2026-10-09:
 | +0x28 VIPs killed | ESCORT as a Terrorist: += block +0x18 | D:L76621-76625 | as 155 |
 | +0x24 hostages rescued | any other type, **either side**: += block +0x1c | D:L76631-76632 | as 155 ("any type but ESCORT"); the side is not tested |
 | +0x32 head shots | += block +0x00 | D:L76634 | as 155 |
-| +0x20 bits 22-31 bonus objectives | **replaced** by block +0x34's low 10 bits | D:L76635-76636; ELF 0x2251d4-0x2251e8 (`lhu`, `andi 0x3ff`, `sll 6`) | as 155; the 10-bit cut made explicit |
+| +0x20 bits 22-31 bonus objectives | **summed** (LATER 1776, 2026-12-07; reading, pending review): (old + block +0x34) in 10 bits -- r0004's fold `r0004:0x002d19c0`, called in r0001's place (D4:L181710-181712; the r0004 ELF 0x2d1b24-0x2d1b44: the old field's bits, `lhu` +0x34, `addu`, `andi 0x3ff`, `sll 6`; atlas L136). Was: **replaced** by block +0x34's low 10 bits, r0001's | r0001 D:L76635-76636; ELF 0x2251d4-0x2251e8 (`lhu`, `andi 0x3ff`, `sll 6`) | as 155, corrected for r0004; the 10-bit cut made explicit |
 | +0x01 bits 0-6 hit percentage | `(int)((old x games + pct) / (games + 1) + 0.5) & 0x7f`, `games` the 22-bit count before this match, `pct = (int)(ratio x 100.0 + 0.5)`, `ratio` = +0x588 = hits +0x04 / shots +0x08 (0.0 with no shot, `FUN_00223970` D:L76064-76070); bit 7 kept | D:L76637-76641; ELF 0x2251ec-0x2252bc | as 155's `round(...)`, made exact: single precision (`mul.s`, `add.s`, `div.s`, two roundings, no `madd.s`), the sum an unsigned 32-bit (`mult` then `addu`, the `bltz` path converting it unsigned), truncation (`cvt.w.s`), the result **masked to 7 bits** |
 | +0x10 seconds played, int32 | += `(uint)(game +0xf0 x 0.001)`, the clock total in ms converted unsigned to single, times 0.001f (0x3a83126f), truncated; at 2^31 and above the high bit is restored after subtracting 2^31 | D:L76642-76649; ELF 0x2252c4-0x225340 | as 155's "/ 1000", made exact |
 | +0x14 rounds won, int32 | += my side's round wins: game +0x120 (SEALs, `mp_score00`) or +0x124 (Terrorists, `mp_score08`), research 91 §18 | D:L76650; `FUN_00223970` D:L76009-76011, D:L76073-76076 | as 155 |
@@ -411,7 +411,10 @@ function computes the round. What `FUN_002253c0` (D:L76661-76768) reads, and the
    `0.5 + (score x (W - n x 0.5)) / S` (D:L86096-86097), `n` the side's players.
 9. `FUN_001b3620` on the shares' sum less the pot (D:L86263): a fabs (D:L32990-32996, the sign bit cleared), its result
    unused -- an assertion's remains; no stand-in.
-10. `K = 3 x N` (D:L86266; ELF 0x239f80-0x239f88).
+10. `K = 3 x N` (D:L86266; ELF 0x239f80-0x239f88) -- what the port posts (v0.4.34 live; LATER 1781 (a)'s r0004 keying
+    reverted on v0.4.35's next, OT.R182). r0004's K keyed on the winner's wins (`(int)((float)N x g + 0.5)`, g 2.5 / 2.0 /
+    1.5 / 1.0 / else 3.0, D4:L183186-183203) and its factor keyed the same way (D4:L183153-183175) are r0004's END-OF-MATCH
+    keying: read, and NOT BUILT (OT.R182). r0004's posting chain after the calculator: s8.7.
 11. Each side's expectation `E = 1 / (1 + 10^((other M - own M) / 400))`: the difference and the division by 400.0 in
     single precision (ELF 0x239824-0x239828), the power, the add and the divide in double by the soft-float helpers, the
     result converted to single (D:L86040-86044; `RATING_EXPECTATION_SOFTFLOAT_READING`); the winners' against the
@@ -486,6 +489,55 @@ wins, winner and scores -- the arithmetic past round 1, the compounding over a m
 and, with an unequal pair and an unequal-score round in it, the expectation's helpers and the rounding at once; a join
 in progress and a spectator in it would settle `JOIN_IN_PROGRESS_READING` and `RATING_SPECTATOR_OUT_PLACEHOLDER`. That is
 the proven level of this section; nothing here is above a reading.
+
+**8.7 r0004's posting chain after the calculator (LATER 1781 (b); reading, reviewed by a fresh Fable reader, a static
+read of the r0004 image whose sha256 is the decompilation's PROVENANCE, beside its export; not traced; 2026-11-30).**
+The read: `pilot/reads/1781b-rating-adjust-r0004.md` (agent-mail); its review: `pilot/review-1781b-read-fable.md` (PASS
+WITH FINDINGS, high; every claim re-read from the bytes). r0001 has NONE of what follows (D:L76661-76768,
+D:L86179-86196): the port, which follows r0001 here, posts the calculator's result every round with the 200.0 floor only.
+- **A match-only gate.** `FUN_002d4790` (GetNewRating; r0001 twin `FUN_00239ca0` without it) passes the calculator's
+  result on only when the match is over -- net state 6, or state 1 with a non-ghost local player (0x2d47c0-0x2d4818); at
+  an ordinary round's leave (states 3 / 5, a reading of the exit state's tick D4:L82036-82060) the result stays 0
+  (0x2d4520) and `FUN_002d48a0`'s output is unread. So **r0004 posts a rating once per match, not once per round** --
+  a reading, not traced (what state 1 is at the leave is the first open item below).
+- **A match ante, +/-15, integer.** `FUN_002d4690` (GetMatchRatingAdjustment, new in r0004; called once, 0x2d4300, with
+  -15 loaded at 0x2d4304) answers -15 at the end of a player's first round of a match (not joined in progress and rounds
+  played 1, or the join mark equal to rounds played - 1), +15 at the match's end (unless the join mark equals rounds
+  played - 1), else 0. It reads no result: not a win / loss term.
+- **The order** (`FUN_002d4280`, ComputeNewRating; r0001 `FUN_002253c0`, whose old copy nothing reaches in r0004): the
+  calculator `FUN_002d48a0` (§8.2, single precision, the 200.0 floor of `FUN_002397f0` 0x2398f4 / 0x23991c, byte-identical
+  to r0001) -> the gate -> `(int)(0.5 + new)` (`cvt.w.s` 0x2d453c; integer from here on) -> the join-in-progress half ->
+  if the ante is non-zero, a zero result takes the record's rating, then + the ante (`addu` 0x2d4600) -> the floor -> the
+  cap -> returned; the caller posts it when > 0 (D4:L81921-81927).
+- **The floor** acts on that final integer, only when it is non-zero: an ante > 0 lifts a result below 100 to 100, an
+  ante of 0 or -15 lifts one below 85 to 85 (strict `slti` 85 at 0x2d4614, `slti` 100 at 0x2d462c). A record of exactly
+  15 at a first round's end comes to 0 at 0x2d4608 and is NOT posted: the rating stays 15 (the review's F3).
+- **The cap**: 999,999,999 on the same integer (`slt` against 1,000,000,000 at 0x2d4640-0x2d4648, then 0x3b9ac9ff at
+  0x2d4650-0x2d4654); 999,999,985 + 15 comes to 999,999,999.
+- **At the match-over leave** the calculator's winner is still the last round's (game +0x12c), so the key of §8.2 is
+  that side's wins (an inference the review accepts; the read's tests set the winner that way). The 1118.0 / 982.0 calls
+  are at D4:L182956-182957.
+- **Not settled** (each named as a `*_READING` constant when step (b) is built, with what settles it): which net state
+  the exit state is left in, and so state 1's meaning at the leave (research 159 / 203 / 315 for the states); whether the
+  round counters still hold at that leave; what death cause 6 (+0xfb0) is (leads D4:L499680, D4:L481158, D4:L90037); the
+  join mark's value at the leave -- `FUN_002c2290` (D4:L171953-171958) writes -1, or game +0x120 when game +0xd1 is set,
+  and `FUN_0027dc00` ("SetMenuState") writes the mark -1 at D4:L132646 BEFORE it sets state 1 at D4:L132653 on the master,
+  so on the master the mark is already -1 at a state-1 leave (the half skipped, the +15 paid); the order on a client is
+  unread (the review's F1). Settled by a trace of the original posting a rating across a whole match (ONL-32, §8.6).
+- **NOT BUILT: AN INTENTIONAL DEPARTURE (OT.R182; the owner, 2026-12-01T00:56:09Z, verbatim: "we are going to make an
+  intentional divergence. ranking is computer per round as it is now, and that portion of r0004 that changes it to end
+  of match is intentionally left out").** v0.4.35 posts a ranked rating EVERY ROUND exactly as v0.4.34 does (r0001's rule,
+  s8.1-s8.2; LATER 1781 (a)'s r0004 keying of the factor and K reverted). r0004's end-of-match rating -- the match-only
+  gate, its winner's-wins keying, the +/-15 ante, the 85 / 100 floor and the cap, the late-join mark -- is read here
+  (reading, reviewed) and NOT BUILT. PLANNED, NOT BUILT (the owner, 2026-12-01T03:08:53Z, "Option 2 your defaults"): the
+  ante, floor and cap ON the per-round posting, late joiners 'kept', the +15 returned only to a seat that paid the -15 in that match (the owner, 2026-12-01T04:39:24Z,
+  verbatim: "only for players who paid the -15 in that match (recommended)"; r0004 returns it to every seat at the end), with labelled choices of ours (the -15 repaid on an
+  abandoned emptied match; an older host's report rated as live); built and reviewed on `agent/rating-ante` (e5bee4840a:
+  a fresh Fable PASS WITH FINDINGS; the third Codex verdict FAIL on central's per-match memory) and held for a later
+  release (LATER 1781). The end-of-match build is kept, unmerged, on `agent/rating-adjust-b` (522ec1784a). The open
+  questions of the original only (no constant in code until a build): the net state at the leave
+  (`RATING_MATCH_OVER_STATE_READING`), the round counters at the leave (`RATING_LEAVE_COUNTERS_READING`), death cause 6
+  (`RATING_DEATH_CAUSE6_READING`), the join mark's reset order (`RATING_JOIN_MARK_READING`, 'kept' / 'reset').
 
 ## 9. The ladder (SVC-13)
 

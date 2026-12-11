@@ -138,7 +138,7 @@ describe('NU-6 R1 + P3: the room\'s raise and still lower drawn on another page,
     remote.setMap({ body: {} } as LoadedMap, DEFAULT_LIGHTING, kitOf);
     remote.setClips({ clips: [], table: null } as unknown as PlayClips);
     remote.setKit(2, KIT);                                       // the spawn's kit (protocol 7)
-    let seq = 0, held: number | null = null;
+    let seq = 0, held: number | null = null, spawns: number | undefined;
     /** One command run by the room's mover, the body over the wire, the page's frame: what it drew. */
     const tick = (buttons = 0, weapon: 0 | 1 = sim.weapon) => {
       const cmd: Command = { seq: ++seq, forward: 0, right: 0, yaw: 0, pitch: 0, turn: 0, buttons, stance: 0, weapon };
@@ -147,7 +147,7 @@ describe('NU-6 R1 + P3: the room\'s raise and still lower drawn on another page,
         tick: seq, own: null,
         bodies: [bodyOf(2, sim.body(), { alive: true, weapon: sim.weapon, item: held ?? KIT[sim.weapon]!, aiming: false, trigger: false, boost: false })],
       })).bodies[0]!;
-      remote.frame(1 / 60, [wire], camera);
+      remote.frame(1 / 60, [spawns === undefined ? wire : { ...wire, spawns }], camera);
       const play = output.plays.at(-1)!;
       return {
         action: output.snapshots.at(-1)!.action, inHand: play.hand.children.map((o) => o.name),
@@ -157,7 +157,9 @@ describe('NU-6 R1 + P3: the room\'s raise and still lower drawn on another page,
     /** `room.ts` `raiseLauncher` / `launcherDown` on the event after command `seq`: the item, then the clip. */
     const raise = (): void => { held = 145; sim.launcherClips.keep({ name: sim.weapon === 1 ? 'pistolToLauncher' : 'rifleToLauncher', reversed: false, at: seq + 1 }); };
     const lower = (): void => { held = null; sim.launcherClips.keep({ name: sim.weapon === 1 ? 'pistolToLauncher' : 'rifleToLauncher', reversed: true, at: seq + 1 }); };
-    return { tick, raise, lower, remote, sim, walker };
+    /** The seat's spawn counted (`SpawnedBodyState.spawns`): the copy rebuilt on the next frame (REMOTE_RESPAWN_REBUILD_READING). */
+    const respawn = (): void => { spawns = (spawns ?? 0) + 1; };
+    return { tick, raise, lower, respawn, remote, sim, walker };
   }
 
   /** Runs the raise, a held second, the still lower and a settle, checking each frame as it goes. */
@@ -229,6 +231,88 @@ describe('NU-6 R1 + P3: the room\'s raise and still lower drawn on another page,
 
   it('REMOTE_LAUNCHER_HAND_READING names the rule', () => {
     expect((remotePlayers as unknown as Record<string, unknown>).REMOTE_LAUNCHER_HAND_READING).toBe('the item, and through the still lower');
+  });
+
+  /**
+   * LATER 1668 (W1 item 4; reading, pending review): r0004's `FUN_005a64c0` twin (`r0004:0x005ac050`) adds one guard on
+   * the new-item == 4 (launcher) path -- a REMOTE copy (`IsRemote`, vtable +0x34) whose anim set is the turret set
+   * (`DAT_004507a0`) returns 0 with no raise (D4:L502916-502929, the triage's lines, not re-read here); r0001's has none
+   * (D:L461878-461886 goes straight to `FUN_005a6d30`). The raise tick calls the selector once per change and drops its
+   * answer (r0001 `FUN_005c1660` D:L476708, D:L476734-476736, D:L476747-476748), so the refused raise is not tried again while the
+   * item stands (`REMOTE_LAUNCHER_TURRET_READING`). The page's "on the turret set" is the drawn turret pose
+   * (`setMountPose`'s answer: the mount clip, the hold, the release).
+   */
+  describe('LATER 1668: a remote body on the turret set gets no launcher raise (r0004 0x005ac050)', () => {
+    const POSE = { clip: 'turret_mount', frame: 0, loop: false, rootY: null };
+
+    it('the item a launcher while on the turret pose: not in the hand, carried on the back, the firearm not stowed, the kit kept', () => {
+      const b = bridge();
+      let mounted = true;
+      b.remote.setMountPose((id) => (id === 2 && mounted ? POSE : null));
+      for (let i = 0; i < 5; i++) b.tick();
+      const hangs = output.weapons.length;
+      const LAUNCHER_CLIPS: readonly string[] = ['rifleToLauncher', 'pistolToLauncher'];
+      b.raise();
+      for (let i = 0; i < 30; i++) {
+        const d = b.tick();
+        // The review's R1: a refused copy pushes no raise (r0001 D:L462113-462116 the push the guard skips): no clip played.
+        expect(LAUNCHER_CLIPS.includes(d.action?.name ?? ''), `no raise clip, mounted ${i}`).toBe(false);
+        expect(d.inHand, `mounted ${i}`).toEqual([]);           // no raise: the launcher never re-parented to the hand
+        expect(d.carried).toEqual(['model145']);                 // still on spinehi
+        expect(d.stowed).toBe(false);
+      }
+      // Off the turret, the item unchanged: the refused raise is not run again (REMOTE_LAUNCHER_TURRET_READING).
+      mounted = false;
+      for (let i = 0; i < 30; i++) {
+        const d = b.tick();
+        expect(LAUNCHER_CLIPS.includes(d.action?.name ?? ''), `no raise clip, after ${i}`).toBe(false);
+        expect(d.inHand, `after ${i}`).toEqual([]);
+        expect(d.carried).toEqual(['model145']);
+      }
+      expect(b.remote.playerKit(2)).toEqual(KIT);                // the launcher never written into a firearm slot
+      expect(output.weapons).toHaveLength(hangs);                // and no firearm hung again
+      // The item changes back: no reversed clip -- the copy never raised, so the change back to the firearm pushes no
+      // lower (r0001 `FUN_005c50b0` D:L479006-479010; the review's R1).
+      b.lower();
+      for (let i = 0; i < 150; i++) {
+        const d = b.tick();
+        expect(LAUNCHER_CLIPS.includes(d.action?.name ?? ''), `no lower clip ${i}`).toBe(false);
+        expect(d.inHand, `lower ${i}`).toEqual([]);
+      }
+      // Then a raise off the turret: raised as before, its clip played (the control).
+      b.raise();
+      let raising = 0;
+      for (let i = 0; i < 10; i++) if (b.tick().action?.name === 'rifleToLauncher') raising++;
+      const d = b.tick();
+      expect(raising, 'the next raise off the turret played').toBeGreaterThan(5);
+      expect(d.inHand).toEqual(['model145']);
+      expect(d.stowed).toBe(true);
+    });
+
+    it("the review's R3: the copy's rebuild (its seat's spawn) drops the refusal -- the rebuilt copy is a new one, its veto gone", () => {
+      const b = bridge();
+      let mounted = true;
+      b.remote.setMountPose((id) => (id === 2 && mounted ? POSE : null));
+      b.respawn();
+      for (let i = 0; i < 5; i++) b.tick();
+      b.raise();
+      for (let i = 0; i < 10; i++) expect(b.tick().inHand).toEqual([]);   // refused on the turret pose
+      mounted = false;
+      expect(b.tick().inHand, 'the refusal stands while the item does').toEqual([]);
+      b.respawn();
+      expect(b.tick().inHand, 'rebuilt: the refusal not carried into the new copy').toEqual(['model145']);
+    });
+
+    it('off the turret the raise is unchanged (the R1 + P3 path)', () => {
+      const b = bridge();
+      b.remote.setMountPose(() => null);
+      for (let i = 0; i < 5; i++) b.tick();
+      raiseAndLower(b, 'rifleToLauncher');
+    });
+
+    it('REMOTE_LAUNCHER_TURRET_READING names the rule', () => {
+      expect((remotePlayers as unknown as Record<string, unknown>).REMOTE_LAUNCHER_TURRET_READING).toBe('no raise on the turret set, until the item changes');
+    });
   });
 });
 

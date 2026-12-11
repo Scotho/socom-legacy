@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { ServerEvent } from '../../viewer/src/sim';
 import { PROTOCOL_VERSION, SNAPSHOT_HZ, TICK_HZ } from '../../viewer/src/net/protocol';
-import type { Room } from '../src/room';
+import { DAMAGE_REPORT_SHOTS_CAP, type Room } from '../src/room';
 import { decodeRecords, REPLAY_FORMAT_VERSION, type ReplayHeader } from '../src/replay/format';
 import { FileRecorder } from '../src/replay/recorder';
 import { NetClient, type NetWalk, type WebSocketLike } from '../../viewer/src/net/client';
-import { Client, damageScript, isReport, isReportFrame, seatedRoom, six, tallies, type DamageReport, type Run } from './helpers/damageReportRoom';
+import { Client, damageScript, isReport, isReportFrame, seatedRoom, six, tallies, withoutShots, type DamageReport, type Run } from './helpers/damageReportRoom';
 import { dmgTrack } from './helpers/dmgTrack';
 
 /** Intake item 2 (C): the DMG points of a wound of `raw` off an arm (every hand-made hit here: a limb, never a kill). */
@@ -125,16 +125,26 @@ describe('WM-DATA task 3b: the life report at a death in a respawn room (DAMAGE_
     expect(norm(lifeReports(on, 3)[0]!)).toEqual(expected(on, 3, 1, r2, kill3));
   });
 
-  it('exact keys: type, round, life, taken and dealt; life is true; each entry only its id, hits and health', () => {
+  it('exact keys: type, round, life, taken and dealt; life is true; each entry only its id, hits, health and shots', () => {
     const { on } = runs();
-    const all = [...lifeReports(on, 2), ...lifeReports(on, 3)];
+    const raw = (id: number): DamageReport[] => on.cs[id - 1]!.rawEvents().filter(isLife);   // shots and all
+    const all = [...raw(2), ...raw(3)];
     expect(all).toHaveLength(3);
     for (const r of all) {
       expect(Object.keys(r).sort()).toEqual(['dealt', 'life', 'round', 'taken', 'type']);
       expect(r.life).toBe(true);
-      for (const e of r.taken) expect(Object.keys(e).sort()).toEqual(['from', 'health', 'hits']);
-      for (const e of r.dealt) expect(Object.keys(e).sort()).toEqual(['health', 'hits', 'to']);
-      for (const e of [...r.taken, ...r.dealt]) for (const v of Object.values(e)) expect(typeof v).toBe('number');
+      for (const e of r.taken) expect(Object.keys(e).sort()).toEqual(['from', 'health', 'hits', 'shots']);
+      for (const e of r.dealt) expect(Object.keys(e).sort()).toEqual(['health', 'hits', 'shots', 'to']);
+      for (const e of [...r.taken, ...r.dealt]) {
+        for (const [k, v] of Object.entries(e)) if (k !== 'shots') expect(typeof v).toBe('number');
+        // W11 task 1: the hits one by one -- part, DMG points, weapon; under the cap they are every hit and sum to the health
+        expect(e.shots!.length).toBe(Math.min(e.hits, DAMAGE_REPORT_SHOTS_CAP));
+        for (const s of e.shots!) {
+          expect(Object.keys(s).sort()).toEqual(['dmg', 'part', 'weapon']);
+          expect([typeof s.dmg, typeof s.weapon, s.part === null || Number.isInteger(s.part)]).toEqual(['number', 'string', true]);
+        }
+        if (e.hits <= DAMAGE_REPORT_SHOTS_CAP) expect(e.shots!.reduce((t, s) => t + s.dmg, 0)).toBeCloseTo(e.health, 9);
+      }
     }
   });
 });
@@ -153,7 +163,7 @@ function bare(): { room: Room; cs: Client[]; watcher: Client; hit: (a: number, t
   const log: [number, ServerEvent][] = [];
   const r = room as unknown as { send(id: number, ev: ServerEvent): void };
   const send = r.send.bind(room);
-  r.send = (id, ev) => { log.push([id, ev]); send(id, ev); };
+  r.send = (id, ev) => { log.push([id, withoutShots(ev)]); send(id, ev); };
   return { room, cs, watcher, hit, kill, sent: () => log };
 }
 
@@ -388,7 +398,7 @@ describe('WM-DATA task 3b: the departed id on the wire (protocol 17, no version 
     const got = heard[0] as DamageReport;
     expect(got.taken.some((t) => t.from < 0)).toBe(true);
     expect(JSON.stringify(got)).toBe(frame);                                 // byte for byte
-    expect(PROTOCOL_VERSION).toBe(19);                                       // rides protocol 17; 18 (LATER 1147) changed no frame; 19 (LATER 1141) the fire event's `at` only
+    expect(PROTOCOL_VERSION).toBe(21);                                       // 21 GUARD-ANIM-SET's (PR #1033: traversal code 25, a Terrorist posed on the Guard set; no frame change); 20 LATER 1805's (library instance ids appended; no frame change); rides protocol 17; 18 (LATER 1147) changed no frame; 19 (LATER 1141) the fire event's `at` only
   });
 
   it('(c) the departed counter resets with the ledger: back to -1 at the next round\'s start', () => {

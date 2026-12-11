@@ -218,11 +218,16 @@ export function acctFromRecord(r: PersonaRecord): AcctRecord {
 
 /**
  * An account record as the card takes it (`FUN_002fc440` D:L199263-199266): the form's fields, SAVEPASSWORD, and under
- * YES the password -- typed, or a saved one's stand-in -- whose length alone `personaFromLogin` keeps; under NO none.
+ * YES the password -- a saved one's stand-in, or an empty one -- whose length alone `personaFromLogin` keeps; under NO
+ * none. LATER 2232 F2 (product track, the card's adaptation, OT.R61): a typed password no login has proven yet (not a
+ * stand-in: `savedAtSuccess` makes one only at a Success) is handed as null, so the card keeps the length the record
+ * held -- none for a record never logged in -- and a name never registered never comes back with a saved password.
+ * *Was: a typed password's own length, at any save (the CONNECT's save comes before the login's answer).*
  */
 export function loginFromAcct(r: AcctRecord): PersonaLogin {
   const save = r.savePassword !== 0;
-  return { host: r.host, port: r.port, name: r.name, town: r.hometown, gender: r.gender, savePassword: save, password: save ? r.password : null };
+  const password = !save ? null : r.password !== '' && !isSavedPasswordStandIn(r.password) ? null : r.password;
+  return { host: r.host, port: r.port, name: r.name, town: r.hometown, gender: r.gender, savePassword: save, password };
 }
 
 /**
@@ -235,6 +240,11 @@ export function loginFromAcct(r: AcctRecord): PersonaLogin {
  * the adaptation narrowed to typed passwords.)
  */
 export class PageAcctDb extends AcctDb {
+  /**
+   * LATER 2232 F2 (the review, W2): told each record `savedAtSuccess` just made a stand-in, so the card can keep its
+   * length at once (`connectPersona`); null, nothing told.
+   */
+  succeeded: ((r: AcctRecord) => void) | null = null;
   override forgetPasswords(): void {
     this.replace(this.records().map((r) => ({ ...r, password: isSavedPasswordStandIn(r.password) ? r.password : '' })));
   }
@@ -254,9 +264,16 @@ export class PageAcctDb extends AcctDb {
  */
 export function savedAtSuccess(db: AcctDb, at: { host: string; port: number } | null, name: string): void {
   if (at === null) return;
-  db.replace(db.records().map((r) => (r.host === at.host && r.port === at.port && r.name === name
-    && r.savePassword !== 0 && r.password !== '' && !isSavedPasswordStandIn(r.password)
-    ? { ...r, password: savedPasswordStandIn(Array.from(r.password).length) } : r)));
+  const made: AcctRecord[] = [];
+  db.replace(db.records().map((r) => {
+    if (!(r.host === at.host && r.port === at.port && r.name === name
+      && r.savePassword !== 0 && r.password !== '' && !isSavedPasswordStandIn(r.password))) return r;
+    const next = { ...r, password: savedPasswordStandIn(Array.from(r.password).length) };
+    made.push(next);
+    return next;
+  }));
+  // LATER 2232 F2 (the review, W2): the card keeps the length now that a login with it succeeded (`connectPersona`).
+  if (db instanceof PageAcctDb && db.succeeded) for (const r of made) db.succeeded(r);
 }
 
 /**
@@ -308,6 +325,23 @@ export function connectPersona(host: UiCommandHost, o: PersonaHostOptions): Pers
     db.replace((card?.personas() ?? []).map(acctFromRecord));
   };
   if (card) adopt(loaded?.malformed);
+  /**
+   * LATER 2232 F2 (the review, W2; product track, the card's adaptation, OT.R61): a login that succeeded under SAVE
+   * PASSWORD: YES writes its record's length to the card at once -- `loginFromAcct` hands a typed, unproven password as
+   * no length, and the CONNECT's save comes before the answer, so a new account's card would otherwise wait for a later
+   * SaveConfig. Only a record the card already holds (HOST, PORT, NAME: the player saved it, #831's YES): a persona never
+   * saved to the card makes no file. The file as the card holds it, that one record's length changed (`saveLogin`); a
+   * failed write or a malformed load is said and changes nothing.
+   */
+  db.succeeded = (r) => {
+    if (!card || !card.personas().some((p) => p.HOST === r.host && p.PORT === r.port && p.NAME === r.name)) return;
+    try {
+      const w = card.saveLogin(loginFromAcct(r));
+      if (w.result < 0) log(`[persona] the saved password's length could not be written to the card (${w.result})`);
+    } catch (e) {
+      log(`[persona] the saved password's length was not written to the card: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
   // MP_NAME_MIGRATION_ADAPTATION: the old MP name read once into the loaded slot's ext; the form takes it (`seedName`).
   const slots = o.slots === undefined ? pageCard : o.slots;
   const legacy = o.legacy === undefined ? pageSettings : o.legacy;

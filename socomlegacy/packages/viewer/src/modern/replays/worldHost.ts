@@ -98,7 +98,34 @@ export interface ReplayWorldHost {
    * (`../../scoreboard` `servedRoomDetails`). Absent: the room's stand-ins, as before.
    */
   details?(): { region: string | null; lobbyName: string | null };
+  /**
+   * The private build's replay extra's state (optional, additive; a browser adaptation, `./extra` `ReplayExtraState.id`),
+   * read by the test room once a frame -- a state naming sides, the extra's tags for them in place of the teammates'
+   * (`./extra` `extraSides`). Absent (the public edition has no extra): none.
+   */
+  extra?(): string;
+  /**
+   * LUI-15 (RB-21; optional, additive; a browser adaptation): the viewer's page holds the pad now -- the console walks the
+   * viewer's controls with the same pad the test room polls -- so the test room reads it at rest (`./worldSteer`
+   * `replayPadGate`, `../../main.ts`'s replay world only), asked once a frame. Absent: the frame reads its pad as before.
+   */
+  padHeld?(): boolean;
+  /**
+   * LUI-17 (RB.R9; optional, additive; a browser adaptation): while the page holds the pad (`padHeld`), what of it the
+   * world still reads -- the standard mapping's button indices and stick axes the page's pad map never reads itself
+   * (`./worldSteer` `replayPadGate`); null shares nothing (the replay menu open). Absent: nothing shared, as LUI-15 left it.
+   */
+  padShared?(): ReplayPadShare | null;
+  /**
+   * LUI-17 mend (the coordinator's Circle ladder; optional, additive; a browser adaptation): the button indices the world
+   * never reads, held by the page or not -- Circle, the page's way out of the world and of the viewer. A masked button
+   * held when the world takes the pad back stays up until it is let go. Absent: none masked.
+   */
+  padMasked?(): readonly number[];
 }
+
+/** LUI-17: the buttons (standard mapping indices) and the stick axes a held pad still hands the world. */
+export interface ReplayPadShare { readonly buttons: readonly number[]; readonly axes: readonly number[] }
 
 /**
  * RVK-B (LATER 966, V21.R7; the owner, 2026-11-12: "The replay mode should be fully navigable with keyboard and mouse.
@@ -176,6 +203,9 @@ export function replayWorldHost(win: { frameElement: Element | null } | undefine
     if (!host || typeof host.disc !== 'function' || typeof host.client !== 'function' || typeof host.attached !== 'function' || typeof host.failed !== 'function') return null;
     if (host.ready !== undefined && typeof host.ready !== 'function') return null;     // RV2-03: optional, but a function when there
     if (host.details !== undefined && typeof host.details !== 'function') return null; // E17: the same
+    if (host.padHeld !== undefined && typeof host.padHeld !== 'function') return null; // LUI-15: the same
+    if (host.padShared !== undefined && typeof host.padShared !== 'function') return null; // LUI-17: the same
+    if (host.padMasked !== undefined && typeof host.padMasked !== 'function') return null; // LUI-17 mend: the same
     return host as ReplayWorldHost;
   } catch {
     return null;

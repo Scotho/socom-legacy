@@ -35,7 +35,7 @@ type Kit = { kept: 'primary' | 'secondary' | 'item'; hasPrimary: boolean; hasSec
  * `pressRead`: review 2 F1's old wiring -- the release's hand read from the live kit at the press (`releaseHand`), which
  * the fix no longer asks; given here so the red shows the press's reading losing to the take's.
  */
-function page(hand: 0 | 1, kit?: () => Kit, pressRead?: () => 0 | 1, seq: { n: number } = { n: 1 }) {
+function page(hand: 0 | 1, kit?: () => Kit, pressRead?: () => 0 | 1, seq: { n: number } = { n: 1 }, drawn?: (slot?: 'primary' | 'secondary' | 'saved') => void) {
   let now = 0;
   const sent: unknown[] = [];
   const p = new TurretPage({
@@ -49,6 +49,7 @@ function page(hand: 0 | 1, kit?: () => Kit, pressRead?: () => 0 | 1, seq: { n: n
     hand: () => hand,
     ...(kit !== undefined ? { kit } : {}),
     ...(pressRead !== undefined ? { releaseHand: pressRead } : {}),
+    ...(drawn !== undefined ? { drawn } : {}),
     // The mount clip's shape for the own travel (`ReleaseTravel`): a still root over the clip's 26 keys, its run.
     mountShape: (h: 0 | 1) => ({ clip: h === 1 ? 'seal_p_stand2turret' : 'seal_stand2turret', refPt: [0, 0, 0] as [number, number, number], root: new Float32Array(78), keys: 26, seconds: 0.3 * (25 / 26) ** 2 }),
     now: () => now,
@@ -146,6 +147,42 @@ describe('R4P-R2 review F1: every page draws the release by the room choice', ()
     seq.n += 60;
     r.p.holdTick(w);
     expect(r.p.releaseTravelling(), 'the travel run').toBe(false);
+  });
+
+  /*
+   * LATER 1678 (DISMOUNT_FIREARM_UNDER_ITEM_READING 'primary'; triage B3-25, reading, pending review): the room's release
+   * confirmed, the page is told the slot r0004's release chose over the kit its take kept (0x54a900, D4:L452157-452169;
+   * `dismountSlot`), so the caller lays that firearm in the hand -- the primary under an item over the pistol.
+   */
+  it('the own release confirmed: the page told the chosen slot -- the primary for an item over the pistol, the secondary for the bare pistol', () => {
+    for (const [kept, want] of [['item', 'primary'], ['secondary', 'secondary']] as const) {
+      const told: (string | undefined)[] = [];
+      const r = page(1, () => ({ kept, hasPrimary: true, hasSecondary: true }), undefined, { n: 1 }, (slot) => { told.push(slot); });
+      pressAfter(r, () => undefined);
+      expect(told, 'nothing drawn before the room confirms').toEqual([]);
+      r.p.event({ type: 'turret', id: 0, occupant: null, ammo: 750 });
+      expect(told, kept).toEqual([want]);
+    }
+  });
+
+  /*
+   * The Fable review's H1 (LATER 1678): a release this page did not predict -- the room's knock (`layKnock` ->
+   * `releaseTurret`, the original's `FUN_00545ee0(actor, 1)` from the knock, D:L411941-412032; r0004's 0x54a900 the same
+   * for every release) or a death -- reaches the page as its held turret's occupant freed. The page is told the slot the
+   * release chose over the kit its take kept, as for a confirmed press: the primary under an item over the pistol (was: no
+   * slot, so the caller kept the pistol while the room's mover took the rifle).
+   */
+  it('an unpredicted release of the held turret (a knock): the page told the chosen slot -- the primary for an item over the pistol, the secondary for the bare pistol', () => {
+    for (const [kept, want] of [['item', 'primary'], ['secondary', 'secondary']] as const) {
+      const told: (string | undefined)[] = [];
+      const r = page(1, () => ({ kept, hasPrimary: true, hasSecondary: true }), undefined, { n: 1 }, (slot) => { told.push(slot); });
+      r.p.event({ type: 'turret', id: 0, occupant: 1, ammo: 750 });
+      expect(r.p.mounted(), 'the own mount held').toBe(0);
+      r.advance(1);
+      r.p.event({ type: 'turret', id: 0, occupant: null, ammo: 750, releaseHand: 0 } as unknown as ServerEvent);
+      expect(r.p.mounted(), 'the hold released').toBeNull();
+      expect(told, kept).toEqual([want]);
+    }
   });
 });
 

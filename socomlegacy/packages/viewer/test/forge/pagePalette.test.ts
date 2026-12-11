@@ -226,7 +226,8 @@ describe('R6: the page\'s palette seam, the left dock, the Starters route and th
     expect(list.style.getPropertyValue('--fx-asset-tile-size')).toBe('160px');
     // FC2-4: dropped -- the size's word beside the slider: his slider stands alone, `sizeValue` off the page (page.ts:1121).
     expect(document.querySelector('.fx-asset-size-value')?.isConnected ?? false).toBe(false);
-    expect(JSON.parse(pageSettings.get('s2u-forge-assets-browser') ?? '{}')).toEqual({ mode: 'grid', size: 160 });
+    // PR #6 (the Forge's owner, OT.R112), 2026-12-06: the kept setting also holds his tabs' filters (`tabs`); the mode and size held as before.
+    expect(JSON.parse(pageSettings.get('s2u-forge-assets-browser') ?? '{}')).toMatchObject({ mode: 'grid', size: 160 });
     listButton.click();
     expect(list.dataset['view']).toBe('list');
     expect(list.querySelectorAll('img[data-asset-thumbnail]')).toHaveLength(2);

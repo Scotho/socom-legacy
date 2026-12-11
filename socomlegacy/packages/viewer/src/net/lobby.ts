@@ -7,7 +7,8 @@ import { MAX_PLAYERS, MAX_SPECTATORS, type Role, type Team } from './protocol';
  *
  * - Teams (research 91 section 7, `FUN_002bc620` L161359-161395): 8 a team; a joiner goes to the Terrorists if
  *   Terrorists < SEALs, or the SEALs are full, or both are empty; else to the SEALs (ties to the SEALs); refused when the
- *   chosen side is full (`assignTeam`). The game has no in-round auto-balance: each joiner is placed once.
+ *   chosen side is full (`assignTeam`). The game has no in-round auto-balance: each joiner is placed once. The port
+ *   departs on the tie by the owner's order (`JOIN_TIE_SIDE_ADAPTATION`, `placeJoiner`: a tie to the Terrorists).
  * - The queue (W3.R11, the owner's 16 players; the queue is the server's guard, not the game's): a join past the
  *   players' room waits in a FIFO of spectators, and a freed player slot promotes the head, placed by the same team rule.
  * - Watchers (the map viewer's Online setting, 2026-09-29): a join asking to watch is a spectator outside the queue --
@@ -40,7 +41,12 @@ export interface Member {
 
 /** What a `join` / `leave` / `rename` did to the roster, in a deterministic order. */
 export type LobbyChange =
-  | { kind: 'joined'; id: number; role: Role; team: Team | null }
+  /**
+   * `from` (JOIN-LEAVE-LINE, a browser adaptation): the id this member had before `rekey` handed its place to `id` (a
+   * session takeover) -- the room tells it on its `joined` so a page can tell a takeover from a fresh join. Absent from
+   * every other join.
+   */
+  | { kind: 'joined'; id: number; role: Role; team: Team | null; from?: number }
   | { kind: 'left'; id: number }
   /** `claim` (SEAT_CLAIM_ADAPTATION): the seat is a watcher's claim's (`confirm`), not a playing joiner's turn in the queue. */
   | { kind: 'promoted'; id: number; team: Team; claim?: true }
@@ -61,6 +67,29 @@ export function assignTeam(seal: number, terrorist: number, teamSize: number = T
   const terror = terrorist < seal || seal >= teamSize || (seal === 0 && terrorist === 0);
   if (terror) return terrorist >= teamSize ? null : 'terrorist';
   return seal >= teamSize ? null : 'seal';
+}
+
+/**
+ * JOIN_TIE_SIDE_ADAPTATION -- the owner's intentional divergence from the original (his order, 2026-12-05: "we're going
+ * to add a new divergence to how players are placed when joining a match in all the ways that is relevant to the below
+ * suggestion, assuming it's assumptions are correct", quoting the suggestion "the tiebreaker is seals. so if its 5-5 a
+ * guy comes in its 6 seals vs 5 terr. be cool the other way"). The original sends a joiner into two even, non-empty
+ * teams to the SEALs (research 91 section 7, `FUN_002bc620` L161359-161395, `assignTeam` above: "ties to the SEALs", a
+ * reading); here an automatically placed player on a tie goes to this side. It binds every automatic placement --
+ * `Lobby.join` (a lobby, a match in progress, the dedicated room), the queue's promotion (`drain`: a leave, an idle
+ * kick's demote, a watcher's seat claim), the 24/7 lobby's human balance and a CPU yielding to a queued human (match
+ * `roomBots.ts`) -- and nothing chosen: the host's side, a forced clan side, SWITCH TEAMS, the swap queue, a resume, a
+ * takeover and the rotation's retained side are as before. `assignTeam` stays the original's rule, cited.
+ */
+export const JOIN_TIE_SIDE_ADAPTATION: Team = 'terrorist';
+
+/**
+ * The port's joiner rule under JOIN_TIE_SIDE_ADAPTATION: the side with fewer players; on a tie (0/0 included) the
+ * constant's side; null when the side chosen is full (`teamSize`) -- on a tie that is both sides full.
+ */
+export function placeJoiner(seal: number, terrorist: number, teamSize: number = TEAM_SIZE): Team | null {
+  const side: Team = terrorist < seal ? 'terrorist' : seal < terrorist ? 'seal' : JOIN_TIE_SIDE_ADAPTATION;
+  return (side === 'seal' ? seal : terrorist) >= teamSize ? null : side;
 }
 
 /**
@@ -135,7 +164,7 @@ export class Lobby {
    * D:L161355-161395) -- taken while it has fewer than `teamSize`; full, no seat (null: the host refuses the join with
    * reason 3, "Too many players", D:L161357-161388), never the other side. A watch takes no side. Not held for a queued
    * joiner: with the players' total full but the forced side short of `teamSize` the joiner is queued and later promoted
-   * by the balance (`assignTeam`), not the clan rule -- the older deviation research 308 §9a records (the lobby server's
+   * by the balance (`placeJoiner`), not the clan rule -- the older deviation research 308 §9a records (the lobby server's
    * `joinGame` refuses WorldIsFull before the hello, so the bridge rarely reaches it). FBA's authored bot extension
    * reserves CPU replacements per side; a queued clan join in a bot-filled room keeps its required side.
    */
@@ -148,7 +177,7 @@ export class Lobby {
     // `host`: the game's host takes its side outright (SEALs; TERRORISTS in a clan game of affiliation 1: `FUN_002c5450`
     // D:L166238-166262), not by the joiner's rule.
     const team = watch || forcedFull ? null : counts.seal + counts.terrorist < this.maxPlayers
-      ? (forced ?? (host && counts[host] < this.teamSize ? host : assignTeam(counts.seal, counts.terrorist, this.teamSize))) : null;
+      ? (forced ?? (host && counts[host] < this.teamSize ? host : placeJoiner(counts.seal, counts.terrorist, this.teamSize))) : null;
     // FBA.R4: queued humans replacing bots do not consume the room's watcher allocation.
     const queued = this.queue.length + (team === null && !watch ? 1 : 0);
     const watchers = this.watchers.size + (team === null && watch ? 1 : 0);
@@ -275,7 +304,7 @@ export class Lobby {
       const forced = this.queuedSides.get(headId);
       const required = this.queuedSideCounts();
       const team = forced ? counts[forced] < this.teamSize ? forced : null
-        : assignTeam(counts.seal + required.seal, counts.terrorist + required.terrorist, this.teamSize);
+        : placeJoiner(counts.seal + required.seal, counts.terrorist + required.terrorist, this.teamSize);
       const head = this.byId.get(headId);
       if (team === null || !head) break;
       this.queue.shift();
@@ -313,7 +342,7 @@ export class Lobby {
     if (this.enlistedIds.delete(from)) this.enlistedIds.add(to);
     const held = this.reservedIds.get(from);
     if (held) { this.reservedIds.delete(from); this.reservedIds.set(to, held); }
-    return [{ kind: 'left', id: from }, { kind: 'joined', id: to, role: m.role, team: m.team }];
+    return [{ kind: 'left', id: from }, { kind: 'joined', id: to, role: m.role, team: m.team, from }];
   }
 
   /**

@@ -2,12 +2,14 @@ import type { Side, Loadout } from '@s2u/scene';
 import {
   MenuStick, NO_PAD, STICK, VALVE_TYPE, type ArmoryProfileCommands, type PadSlotName, type PadSnapshot, type UiDrawItem, type UiModelGeometry, type ValveStore,
 } from '@s2u/ui';
-import { Armory, type ArmoryCue } from './armory';
+import { Armory, type ArmoryCue, type ArmoryQuickButton } from './armory';
 import type { ArmoryData } from './armoryData';
 import { ARMORY_WHITE, WHITE_TEXEL } from './armoryLayout';
 import { armorySend, type ArmorySend } from './armorySend';
 import { armoryDrawList, armoryTextures } from './armoryRaster';
 import { charSetOf, uiOf, type ArmoryExit, type ArmoryInput, type ArmorySound } from './armoryState';
+import type { TipStore } from './mobileTip';
+import { pageQuickStore } from './quickSlotsStore';
 import type { UiTextures } from './uiCompositorView';
 
 /**
@@ -85,6 +87,27 @@ const PAD_INPUT: Partial<Record<PadSlotName, ArmoryInput>> = {
   UP: 'up', DOWN: 'down', LEFT: 'left', RIGHT: 'right', CROSS: 'cross', CIRCLE: 'circle', SQUARE: 'square', TRIANGLE: 'triangle',
 };
 
+/**
+ * LOBBY_QUICK_PAD_ADAPTATION (QSP.R1, `./inventoryMenu` `QUICK_SLOTS_PRESET_ADAPTATION`; the test room's
+ * `ARMORY_QUICK_PAD_ADAPTATION`): the menus' L1 / L2 slots on the shared screen, the quick slots' buttons. The front end's
+ * keys reach them as PageUp / PageDown (`./menuInput` `MENU_KEYS_READING`). No binding of the dialog's reads them
+ * (`PAD_INPUT`), and the lobby's machine reads no pad while the screen is up (`./frontEnd` `menuFrame`), so they collide
+ * with nothing (VC-9). A press of one is no press of the screen's own: it leaves the stick's flick as it was
+ * (`ARMORY_STICK_SAME_FRAME_READING`), so with the switch off the screen reads as before.
+ */
+export const LOBBY_QUICK_PAD_ADAPTATION: Readonly<Partial<Record<PadSlotName, ArmoryQuickButton>>> = { TRIGGER_L1: 'l1', TRIGGER_L2: 'l2' };
+
+/**
+ * The map's stem the quick slots' pair is stored under (QSP.R7, `./quickSlotsStore`) for a mission: the stem of the
+ * archive the match loads for it (`./lobbyMatch` `missionMapPath`: `mp<n>` -> `RUN/MP<n>.ZDB`), cut as the match's
+ * part cuts it (`./matchArmory` `world`), which reads the pair at the seat's first spawn. Another name is upper-cased.
+ */
+export function lobbyQuickMap(mission: string): string {
+  const m = /^mp(\d{1,3})$/i.exec(mission);
+  const path = m ? `RUN/MP${Number(m[1])}.ZDB` : mission;
+  return path.replace(/^.*\//, '').replace(/\.ZDB$/i, '').toUpperCase();
+}
+
 /** `FUN_0036a060`'s answer (`STICK`) to the d-pad press it stands for at a BUTTON control (`FUN_00377040` D:L271900-271915). */
 const STICK_INPUT: Readonly<Record<number, ArmoryInput>> = { [STICK.UP]: 'up', [STICK.DOWN]: 'down', [STICK.LEFT]: 'left', [STICK.RIGHT]: 'right' };
 
@@ -160,6 +183,13 @@ export interface LobbyArmoryPorts {
   loadout?(side: Side, choice: { char: number; picks: readonly { slot: number; id: number }[] }): void;
   /** WM.R25: the screen stays live under popup 47 (`ARMORY_PULLOUT_LIVE_OWNER`, the default); false is the original's modal popup. */
   pulloutLive?: boolean;
+  /**
+   * QSP.R7: the quick slots' pair's store -- this browser's own key (`./quickSlotsStore`), never the account's records
+   * (SVC-24); absent, the page's `localStorage` (`pageQuickStore`).
+   */
+  quickStore?: TipStore;
+  /** The switch (`QUICK_SLOTS_PRESET_ADAPTATION`); absent, the constant's (the tests' seam). */
+  quickOn?: boolean;
 }
 
 /**
@@ -228,6 +258,10 @@ export class LobbyArmory {
       names: () => ({ game: o.uiVar('GAMENAMEVAR') ?? '', room: o.uiVar('MEDIUS_LOBBY_NAME') ?? '' }),
       device: () => 'pad',
       modelParts: (m) => o.model(m)?.parts.map((p) => p.node) ?? null,
+      // QSP.R7: the quick slots' pair in this browser's key; no body in the lobby, so none set live (the match's first
+      // spawn takes it, `InventoryMenu.firstSpawn`).
+      quickStore: o.quickStore ?? pageQuickStore,
+      ...(o.quickOn === undefined ? {} : { quickOn: o.quickOn }),
     });
     this.textures = armoryTextures(this.bitmaps, o.modelTextures);
     this.send = armorySend((c) => { o.loadout?.(c.side, { char: c.exit.type, picks: c.exit.picks }); });
@@ -317,7 +351,8 @@ export class LobbyArmory {
     this.sizes = { [ARMORY_WHITE]: { width: WHITE_TEXEL.width, height: WHITE_TEXEL.height } };
     for (const [n, rgba] of this.bitmaps) this.sizes[n] = { width: rgba.width, height: rgba.height };
     this.armory.setData(data);
-    this.armory.setWorld({ arsenal: data.world.arsenal, valves: data.world.valves, side, map: mission, archive: data.archive, eqLimit: this.valve('EQlimit') ?? 0 });
+    // The map named as the match names it (`lobbyQuickMap`: `mp2` -> MP2, the quick slots' key the first spawn reads).
+    this.armory.setWorld({ arsenal: data.world.arsenal, valves: data.world.valves, side, map: lobbyQuickMap(this.o.mission()), archive: data.archive, eqLimit: this.valve('EQlimit') ?? 0 });
     this.pulled = false;
     this.opening = true;
     const held = this.held.get(`${mission}:${side}`) ?? null;
@@ -378,6 +413,8 @@ export class LobbyArmory {
     for (const b of snap.down) {
       const input = PAD_INPUT[b];
       if (input && !was.has(b)) { pressed = true; this.armory.input(input); }
+      const quick = LOBBY_QUICK_PAD_ADAPTATION[b];
+      if (quick && !was.has(b)) this.armory.input(quick);              // QSP.R1: the quick slots', no press of the screen's
     }
     if (flick && !pressed) this.armory.input(flick);
   }

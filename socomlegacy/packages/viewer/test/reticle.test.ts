@@ -19,7 +19,7 @@ import {
   PERCEPTION_SEEN_RATE_PLACEHOLDER, PERCEPTION_SIGHT_READING, PERCEPTION_VETO_PLACEHOLDER, type PerceptionLook,
   PERCEPTION_RECORD_LIFE_READING,
   TARGET_NAME_LOOK_READING, TARGET_NAME_SCALE, TARGET_RANGE, TEAMMATE_NAMES_OPTION_READING, type ReticleTarget,
-  EMPTY_RETICLE_COLOUR_READING, CLIMB_GREY_CLIPS, reticleClimbing, reticleGameColour,
+  EMPTY_RETICLE_COLOUR_READING, CLIMB_GREY_CLIPS, reticleClimbing, reticleGameColour, PIP_RENDER_ORDER,
 } from '../src/reticle';
 import { ENEMY_COUNT_FILTER_READING, enemyCount, escorteeWord, SEAT_WORD, seatWord } from '../src/reticle';
 import { TRAVERSAL_CLIP } from '../src/traversal';
@@ -305,6 +305,173 @@ const drawn = (width: number, height: number, mode: ReticleMode, night = false):
   (scene as Scene | null)?.traverse((o) => { if (o instanceof Mesh && o.visible) out.push(o); });
   return out;
 };
+
+/**
+ * SCOPE-PIP, the fresh review's F1 (2026-11-30): the pip (`m_miss_x`, `hud+0x1f0`) is the last of the reticle's first
+ * list, after the ring `+0x70` (`FUN_002178c0` D:L70964-70988, r0001; s2d src/Apps/FTS/hud_bitmapreticule.cpp:1189-1196),
+ * so it is drawn before the second list's scope quads and tube (D:L70992-70998; s2d 1200-1201) and the third's arms
+ * (D:L71001-71003; s2d 1204) -- the lists made in order (D:L70789-70797; s2d 1118-1120) and each walked front to back
+ * (`C2D::Draw`, `FUN_00364e70` D:L262104-262117; s2d src/gamez/ztwod/ztwod.cpp:77-85). A scoped pip lies under the tube
+ * and the glass; an unscoped one under the arms.
+ */
+describe('SCOPE-PIP: the pip is drawn in the first list -- after the ring, under the scope\'s quads and the arms', () => {
+  const rgba = (w: number, h: number, a = 255) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4).fill(a) });
+  const drawn = (mode: ReticleMode, scoped: boolean): Mesh[] => {
+    const r = new Reticle();
+    r.setBitmaps({
+      fixed: rgba(64, 64), floating: rgba(32, 32), accuracy: rgba(16, 16),
+      sets: { 'ret_rifle_01.tif': rgba(64, 64), 'ret_rifle_02.tif': rgba(32, 32), 'ret_scope_01.tif': rgba(128, 128), 'ret_scope_02.tif': rgba(128, 128) },
+    });
+    r.setVisible(true);
+    r.setMode(mode);
+    r.setPip([60, 0], scoped);
+    const out: Mesh[] = [];
+    r.render({ autoClear: true, getDrawingBufferSize: (v: Vector2) => v.set(640, 448), render: (s) => { s.traverse((o) => { if (o instanceof Mesh && o.visible) out.push(o); }); } });
+    return out;
+  };
+  const pipOf = (meshes: Mesh[]): Mesh => meshes.find((m) => m.renderOrder === PIP_RENDER_ORDER)!;
+
+  it('in a scope: the pip shown, the tube and the glass drawn after it (RED before: the pip last, order 3)', () => {
+    const meshes = drawn('scope', true), pip = pipOf(meshes);
+    expect(pip, 'the pip is drawn in a scope').toBeDefined();
+    const scope = meshes.filter((m) => m.userData.bitmap === 'ret_scope_01.tif' || m.userData.bitmap === 'ret_scope_02.tif');
+    expect(scope.map((m) => m.userData.bitmap).sort()).toEqual([...Array(4).fill('ret_scope_01.tif'), ...Array(4).fill('ret_scope_02.tif')]);
+    for (const m of scope) expect(m.renderOrder, String(m.userData.bitmap)).toBeGreaterThan(pip.renderOrder);
+  });
+
+  it('unscoped: after the ring (0), before the arms (1)', () => {
+    const meshes = drawn('reticle', false), pip = pipOf(meshes);
+    expect(pip, 'the pip is drawn').toBeDefined();
+    const others = meshes.filter((m) => m !== pip);
+    expect(others.filter((m) => m.renderOrder === 0)).toHaveLength(1);         // the ring, under the pip
+    expect(pip.renderOrder).toBeGreaterThan(0);
+    const arms = others.filter((m) => m.renderOrder === 1);
+    expect(arms).toHaveLength(4);                                               // the four arms, over the pip
+    for (const m of arms) expect(m.renderOrder).toBeGreaterThan(pip.renderOrder);
+  });
+
+  // The re-check's G1: set 3's big sight is the SAME second-list quads, `m_scopepoly[0..3]` laid with the rocket's bitmap
+  // (`FUN_00213e20` D:L69595-69640, r0001; s2d hud_bitmapreticule.cpp:1746-1758), so it too is drawn over the pip and
+  // under the third list's corners. Both are on the frame when a pip already shown meets a launcher: under set 3 it
+  // holds while the muzzle stays blocked (D7).
+  it('set 3: a pip held from the rifle lies under the launcher\'s sight, the sight under the corners (RED before: the sight 0)', () => {
+    const r = new Reticle();
+    r.setBitmaps({
+      fixed: rgba(64, 64), floating: rgba(32, 32), accuracy: rgba(16, 16),
+      sets: { 'ret_rocket_01.tif': rgba(64, 64), 'ret_rocket_02.tif': rgba(64, 64), 'ret_rifle_01.tif': rgba(64, 64), 'ret_rifle_02.tif': rgba(32, 32) },
+    });
+    r.setVisible(true);
+    r.setMode('reticle');
+    for (let i = 0; i < 4; i++) r.setPip([60, 0], false);                       // the rifle's: 32 a game frame to 128
+    expect(r.setSet(3)).toBe(true);
+    r.setPip([60, 0], false);                                                   // still blocked: held, 96
+    expect(r.state().pip.alpha).toBe(96);
+    const meshes: Mesh[] = [];
+    r.render({ autoClear: true, getDrawingBufferSize: (v: Vector2) => v.set(640, 448), render: (s) => { s.traverse((o) => { if (o instanceof Mesh && o.visible) meshes.push(o); }); } });
+    const pip = pipOf(meshes), sight = meshes.filter((m) => m.userData.sight === true);
+    expect(pip, 'the held pip is drawn').toBeDefined();
+    expect(sight).toHaveLength(4);
+    const corners = meshes.filter((m) => m !== pip && m.userData.sight !== true);
+    expect(corners).toHaveLength(4);
+    for (const m of sight) {
+      expect(m.renderOrder).toBeGreaterThan(pip.renderOrder);
+      for (const c of corners) expect(m.renderOrder).toBeLessThan(c.renderOrder);
+    }
+  });
+
+  // #982 review B1 (r0001): under the binoculars `FUN_00215250` lowers a shown pip's alpha 32 a frame and hides it only at
+  // zero (the fade arm, `FUN_005b90f0` IsUsingBinocs among its tests, D:L69738-69750); `ChangeReticule` type 7
+  // (`FUN_00213e20` D:L69510-69571) hides the ring, the name, the bar, the arms and the threat marks, never the pip
+  // (`+0x1f0`). Its binocular quads (`+0xa30`..`+0x1000`) are second-list members, so drawn over it.
+  it('binoculars raised over a shown pip: it fades 32 a game frame, drawn, under the mask (RED before: hidden at once)', () => {
+    const r = new Reticle();
+    r.setBitmaps({
+      fixed: rgba(64, 64), floating: rgba(32, 32), accuracy: rgba(16, 16),
+      sets: { 'ret_rifle_01.tif': rgba(64, 64), 'ret_rifle_02.tif': rgba(32, 32), 'ret_binocs.tif': rgba(128, 128), 'ret_binocs2.tif': rgba(128, 128) },
+    });
+    r.setVisible(true);
+    r.setMode('reticle');
+    for (let i = 0; i < 4; i++) r.setPip([60, 0], false);                       // 32 a game frame to 128
+    expect(r.state().pip.alpha).toBe(128);
+    r.setMode('binoculars');
+    const frame = (): Mesh[] => {
+      const out: Mesh[] = [];
+      r.render({ autoClear: true, getDrawingBufferSize: (v: Vector2) => v.set(640, 448), render: (s) => { s.traverse((o) => { if (o instanceof Mesh && o.visible) out.push(o); }); } });
+      return out;
+    };
+    for (const alpha of [96, 64, 32]) {
+      r.setPip([60, 0], false);                                                 // still blocked: the binoculars fade it
+      expect(r.state().pip.alpha).toBe(alpha);
+      const meshes = frame(), pip = pipOf(meshes);
+      expect(pip, `the fading pip is drawn at ${alpha}`).toBeDefined();
+      expect((pip.material as MeshBasicMaterial).opacity).toBeCloseTo(alpha / 128, 9);
+      const mask = meshes.filter((m) => m.userData.bitmap === 'ret_binocs.tif' || m.userData.bitmap === 'ret_binocs2.tif');
+      expect(mask).toHaveLength(4);
+      for (const m of mask) expect(m.renderOrder).toBeGreaterThan(pip.renderOrder);
+    }
+    r.setPip([60, 0], false);
+    expect(r.state().pip.alpha).toBe(0);
+    expect(pipOf(frame()), 'at zero it is hidden').toBeUndefined();
+  });
+
+  // #982 review G2 (r0001; r0004 the same): view state 4 gives set 7 whatever is in the hand (`FUN_005be300`
+  // D:L474912-474915), `ChangeReticule` writes it as the drawn set (`+0x44b8`, D:L69280), and the frame's second -32 runs
+  // only under sets 4, 10 and 3 (`FUN_00216770` D:L70435-70445; D4:L76482-76490). A pip held at 96 under a launcher's set 3
+  // then fades under the binoculars by `FUN_00215250`'s 32 alone: 64, 32, 0.
+  it("binoculars raised over a pip held under set 3: 32 a game frame, not set 3's 64 (RED before: 32, 0)", () => {
+    const r = new Reticle();
+    r.setBitmaps({
+      fixed: rgba(64, 64), floating: rgba(32, 32), accuracy: rgba(16, 16),
+      sets: { 'ret_rocket_01.tif': rgba(64, 64), 'ret_rocket_02.tif': rgba(64, 64), 'ret_rifle_01.tif': rgba(64, 64), 'ret_rifle_02.tif': rgba(32, 32), 'ret_binocs.tif': rgba(128, 128), 'ret_binocs2.tif': rgba(128, 128) },
+    });
+    r.setVisible(true);
+    r.setMode('reticle');
+    for (let i = 0; i < 4; i++) r.setPip([60, 0], false);                       // the rifle's: 32 a game frame to 128
+    expect(r.setSet(3)).toBe(true);
+    r.setPip([60, 0], false);                                                   // still blocked: held, 96
+    expect(r.state().pip.alpha).toBe(96);
+    r.setMode('binoculars');
+    r.setSet(7);                                                                // as the page asks it (matchFirearm): refused, the drawn set kept
+    const seen: number[] = [];
+    for (let i = 0; i < 3; i++) { r.setPip([60, 0], false); seen.push(r.state().pip.alpha); }
+    expect(seen).toEqual([64, 32, 0]);
+  });
+
+  // #982 review B2 (r0001): the first list is appended in the order ring `+0x70`, the meter's fill `+0x270`, `+0x460` and
+  // frame `+0x650`, `+0x840`, then the pip `+0x1f0` last (`FUN_002178c0` D:L70964-70988; each `FUN_001feae0` an append
+  // before the list's sentinel, D:L59340-59368; drawn front to back, `FUN_00364e70` D:L262104-262117). Under set 4 the
+  // pip only fades (`FUN_00216770` D:L70435-70445), and while it does it is drawn over the meter's frame and fill.
+  it('set 4: a fading pip is drawn over the meter\'s fill and frame, the meter over the ring (RED before: the frame at 1)', () => {
+    const r = new Reticle();
+    r.setBitmaps({
+      fixed: rgba(64, 64), floating: rgba(32, 32), accuracy: rgba(16, 16),
+      sets: { 'ret_grenade_02.tif': rgba(64, 64), 'ret_grenade_01.tif': rgba(64, 64), 'ret_rifle_01.tif': rgba(64, 64), 'ret_rifle_02.tif': rgba(32, 32), 'ret_scope_01.tif': rgba(128, 128) },
+    });
+    r.setVisible(true);
+    r.setMode('reticle');
+    for (let i = 0; i < 4; i++) r.setPip([60, 0], false);                       // the rifle's: 32 a game frame to 128
+    expect(r.state().pip.alpha).toBe(128);
+    expect(r.setSet(4)).toBe(true);
+    r.setMeter(0.5);
+    r.setPip([60, 0], false);                                                   // set 4: fading whatever the aim, 96
+    expect(r.state().pip.alpha).toBe(96);
+    const meshes: Mesh[] = [];
+    r.render({ autoClear: true, getDrawingBufferSize: (v: Vector2) => v.set(640, 448), render: (s) => { s.traverse((o) => { if (o instanceof Mesh) meshes.push(o); }); } });
+    const pip = meshes.find((m) => m.renderOrder === PIP_RENDER_ORDER && m.visible)!;
+    expect(pip, 'the fading pip is drawn').toBeDefined();
+    const fill = meshes.filter((m) => m.userData.meter === 'fill'), frame = meshes.filter((m) => m.userData.meter === 'frame');
+    expect(fill.filter((m) => m.visible)).toHaveLength(2);
+    expect(frame.filter((m) => m.visible)).toHaveLength(2);
+    const ring = meshes.find((m) => m.renderOrder === 0 && m.userData.meter === undefined)!;
+    for (const f of fill) {
+      expect(f.renderOrder).toBeGreaterThan(ring.renderOrder);
+      for (const g of frame) expect(g.renderOrder).toBeGreaterThan(f.renderOrder);
+    }
+    for (const g of frame) expect(pip.renderOrder).toBeGreaterThan(g.renderOrder);
+    // and the pip still under the second list's tube (the ordering #982 set against the ring and the scope)
+    for (const t of meshes.filter((m) => m.userData.bitmap === 'ret_scope_01.tif')) expect(t.renderOrder).toBeGreaterThan(pip.renderOrder);
+  });
+});
 
 /**
  * LATER 164 (research 321 s2.5): set 0 laid in view state 2 -- a THERMAL turret's -- shows the scope's tube `ret_scope_01`
@@ -921,7 +1088,7 @@ describe('NU-2 G3: the power fed each frame; no size, no knock, no move under se
     for (let n = 1; n <= 30; n++) fills.push(frame());
     // LATER 1027 re-pin: the power after n updates of 1/60 s is the chase's exact per-second law, 1 - (1 - 3G)^(n / 60G)
     // (was the 60 Hz Euler step's 1 - 0.95^n).
-    fills.forEach((f, i) => expect(f).toBeCloseTo(32 * (1 - (1 - 3 * GAME_FRAME_DT) ** ((i + 1) / 60 / GAME_FRAME_DT)), 9));
+    fills.forEach((f, i) => expect(f).toBeCloseTo(32 * (1 - (1 - 3 * GAME_FRAME_DT) ** Math.max(0, (i + 1) / 60 / GAME_FRAME_DT - 2))   /* LATER 1302: two dead game frames */, 9));
     const atRelease = g.stats().power;
     g.release();
     let held = 0;

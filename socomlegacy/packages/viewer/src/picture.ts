@@ -1,7 +1,7 @@
 import { VIDEO_PICTURE_DEFAULT, VIDEO_PICTURES, type VideoPicture } from '@s2u/ui';
 import { CLASS_PICTURE_ADAPTATION } from './autoQuality';
 import { pageDeviceClass, type DeviceClass } from './deviceClass';
-import { EXPERIMENTAL_DEFAULTS, type ExperimentalSettings } from './experimentalGraphics';
+import { EXPERIMENTAL_DEFAULTS, MODS_PACK_SETTINGS, type ExperimentalSettings } from './experimentalGraphics';
 import { GRAPHICS_BACKEND_KEY } from './graphicsBackend';
 import { readPreference, savePreference } from './startupSettings';
 import { litePictureLaid, VIDEO_SETTINGS_KEY_V2, videoSettingsKeeperV2, type VideoSettingsV2 } from './videoSettings';
@@ -94,6 +94,25 @@ export { VIDEO_PICTURE_DEFAULT, type VideoPicture };
  * is the MODS choice's, `./packs/pagePacks`).
  */
 export const MATCH_EXPERIMENTAL_OFF: ExperimentalSettings = { ...EXPERIMENTAL_DEFAULTS, enabled: false };
+
+/**
+ * LATER 1899 PICTURE-SATURATION-SETTING (a browser adaptation, `./pictureSaturation` `PICTURE_SATURATION_ADAPTATION`): what
+ * the front end's match hands the renderer for the launcher's Saturation. At exactly 1.00 (its default, the game's own
+ * picture) the off settings themselves, so the renderer's experiment stays off and its graph is the original's; any other
+ * value turns the experiment on with the test room's colour grade alone -- exposure 0 and contrast 1 (neutral), the
+ * saturation -- and every other group of `ExperimentalSettings` off (no sharpening, bloom, FXAA, resolve filter, render
+ * scale, colour group, asset adjustment, world or UI sampling, texture pack).
+ */
+export function matchExperimentalOf(saturation: number): ExperimentalSettings {
+  if (saturation === 1) return MATCH_EXPERIMENTAL_OFF;
+  return {
+    ...EXPERIMENTAL_DEFAULTS, ...MODS_PACK_SETTINGS,
+    worldAnisotropy: false, worldTrilinear: false, worldLodBias: false, fxaa: false, resolveFiltering: false,
+    sharpen: false, renderScale: 1, hudSampling: false, menuSampling: false, bloom: false, textureBias: false,
+    detailAdjust: false, characterLight: false, highlightRollOff: false, whiteBalance: false, toneBalance: false, bloomTint: false,
+    enabled: true, grade: true, exposure: 0, contrast: 1, saturation,
+  };
+}
 
 /** A stored picture; anything else -- a stored `experimental` (the HD picture ML-6 removed), `480p`, nothing -- reads MODERN. */
 export function parsePicture(raw: string | null): VideoPicture {

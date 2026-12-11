@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import type { CollisionOwner, EffectOp, EffectProgram, GridParams, WorldPoly } from '@s2u/scene';
+import type { CollisionOwner, EffectCondition, EffectOp, EffectProgram, GridParams, WorldPoly } from '@s2u/scene';
 import { groundGrid, packGround, type GroundData } from '../src/mover';
 import type { MapMeta } from '../src/mapMeta';
 import { SCENE_SOUND_CAMERA_NODE_PLACEHOLDER, SCENE_SOUND_MOVING_NODE_PLACEHOLDER, WorldState } from '../src/worldState';
@@ -92,9 +92,9 @@ describe("a scene program's SOUND on the page's world", () => {
   });
 
   it("a `~` sound in a program an autostart calls that is not itself an autostart reaches the sound hook: no emitter holds it", () => {
-    // MP81's shape: `swing_hook_N` calls `sound_hook_N` (`~CRANE`). `zanimEmitters` takes only the activation-1 programs'
-    // own sounds, so the world no longer suppresses a callee's `~`. Whether the crane's sound is played at all stays
-    // `CRANE_SOUND_PLACEHOLDER`'s open question (`./cranes`, research 176 §9.1); this checks the world's skip only.
+    // `zanimEmitters` takes only the activation-1 programs' own sounds, so the world does not suppress a callee's `~`.
+    // A bare new play with no later re-place or stop of its name in the program keeps the one-shot path (`sound`); MP81's
+    // real `sound_hook_N`, which re-places and stops its voice, holds a slot instead (the describe below).
     const soundHook: EffectProgram = { name: 'sound_hook_1', root: 1, flags: 0x20, nodes: ['NA', 'dog1'], sequences: [{ name: 'NA', activation: 1, ops: [sound('~CRANE', 1, 0x82)] }] };
     const { world: w, heard } = world(meta([autostart('swing_hook_1', 'dog1', [{ op: 'call', anim: 'sound_hook_1' }]), soundHook]));
     w.step(0.1);
@@ -180,7 +180,7 @@ describe("a scene program's SOUND on the page's world", () => {
     expect(heard.map((h) => h.at)).toEqual([[840, 0, 1320]]);
   });
 
-  it('a moving node (a gate, a crane hook) plays at its rest origin: SCENE_SOUND_MOVING_NODE_PLACEHOLDER', () => {
+  it("a gate's moving node plays at its rest origin: SCENE_SOUND_MOVING_NODE_PLACEHOLDER (the crane hook's moves now reach the world)", () => {
     expect(SCENE_SOUND_MOVING_NODE_PLACEHOLDER).toBe('restOrigin');
   });
 
@@ -191,5 +191,181 @@ describe("a scene program's SOUND on the page's world", () => {
     w.nodeMoved('worldmodel/battle', at(0, 0, 100));                  // the parent moved 100 along z, from rest
     w.step(1.0); w.step(0.1);                                      // past the wait; the loop comes round on the next tick
     expect(heard.at(-1)!.at).toEqual([50, 0, 100]);
+  });
+});
+
+/**
+ * LATER 2025 (2) / 895 / 1347 (the crane-sound read s1-s4): MP81's `sound_hook_1` as the disc holds it, run by the page's
+ * world. `swing_hook_1` (an autostart) calls it; `callbeast` writes `hook1_moving := 1` (dropped on a presentation run,
+ * PF.R26: the page writes the valve, `./cranePage`) and starts `track_sound`: a forever WHILE around `IF hook1_moving == 1`
+ * -> SOUND 0x0282 (a new play placed at the root, stop-on-exit), `WHILE hook1_moving == 1` around SOUND 0x0002 (a re-place)
+ * -> ELSE SOUND 0x0102 (re-place, then stop), `WHILE hook1_moving == 0` (a wait). The host keeps one slot per run and
+ * name (`FUN_0026e7c0` D:L117649-117695), as `FUN_002659c0` D:L112317-112511 acts on it: 0x80 stops the slot's voice and
+ * starts one (D:L112451-112462), no 0x80 re-places it only while it holds one (D:L112365-112409), 0x100 stops it at once
+ * (D:L112489-112509), 0x200 marks it stopped at the animation's end (D:L112360-112362, `FUN_0026fd20`).
+ */
+describe("MP81's `sound_hook_1` on the page's world: one held `~CRANE`, re-placed each tick, stopped and started by `hook1_moving`", () => {
+  const HOOK = 'worldmodel/hook1';
+  const moving = (operand: number): EffectCondition[] => [{ kind: 'valve', valve: 'hook1_moving', operation: 2, operand }];
+  const crane = (flags: number): EffectOp => sound('~CRANE', -7, flags);
+  const soundHook: EffectProgram = {
+    name: 'sound_hook_1', root: 1, flags: 34, nodes: ['NA', 'hook1'], sequences: [
+      { name: 'callbeast', activation: 1, ops: [{ op: 'valve', valve: 'hook1_moving', operation: 11, operand: 1 }, { op: 'callSequence', sequence: 'track_sound' }] },
+      { name: 'track_sound', activation: 2, ops: [
+        { op: 'while', forever: true },
+        { op: 'if', conditions: moving(1) },
+        crane(0x0282),
+        { op: 'while', forever: false, conditions: moving(1) },
+        crane(0x0002),
+        { op: 'endWhile' },
+        { op: 'else' },
+        crane(0x0102),
+        { op: 'while', forever: false, conditions: moving(0) },
+        { op: 'endWhile' },
+        { op: 'endif' },
+        { op: 'endWhile' },
+      ] },
+    ],
+  };
+  const swingHook = autostart('swing_hook_1', 'hook1', [{ op: 'call', anim: 'sound_hook_1' }]);
+  type Slot = { key: string; verb: 'start' | 'place' | 'stop'; name: string; at: [number, number, number] | null; volume: number };
+
+  function craneWorld(valve: number): { w: WorldState; slots: Slot[]; heard: Heard[] } {
+    const ground = hull();
+    const slots: Slot[] = [], heard: Heard[] = [];
+    const worlds = new Map(WORLDS);
+    worlds.set(HOOK, at(1286.347, 130.5, 1877.293));                  // hook1's rest (research 176 s9.2)
+    const m = meta([swingHook, soundHook], { worlds });
+    m.instances.push({ id: m.instances.length, path: HOOK, node: 'hook1', modelName: 'worldmodel', root: HOOK } as MapMeta['instances'][number]);
+    m.instanceByPath.set(HOOK, m.instances.length - 1);
+    const w = new WorldState(m, ground, groundGrid(ground), {
+      sound: (name, path, volume, where?: [number, number, number] | null) => { heard.push({ name, path, volume, at: where ?? null }); },
+      soundSlot: (key, verb, name, where, volume) => { slots.push({ key, verb, name, at: where, volume }); },
+    });
+    w.runAutostartPrograms = true;
+    w.autostartRandom = () => 0.5;
+    w.setValve('hook1_moving', valve);                                // the page's write (`./cranePage` syncValves)
+    w.applyInitial();
+    return { w, slots, heard };
+  }
+  const verbs = (slots: readonly Slot[]): string[] => slots.map((s) => s.verb);
+
+  it('(a) the valve at 1 over ten steps: one start at the hook, then one re-place a tick -- never a second play', () => {
+    const { w, slots, heard } = craneWorld(1);
+    for (let i = 0; i < 10; i++) w.step(1 / 60);
+    expect(heard).toEqual([]);                                        // no one-shot `sound`: the slot holds the voice
+    expect(verbs(slots).filter((v) => v === 'start')).toHaveLength(1);
+    expect(verbs(slots)).toEqual(['start', ...new Array(11).fill('place')]);   // the start's tick re-places too (the inner WHILE)
+    expect(slots[0]).toMatchObject({ name: '~CRANE', at: [1286.347, 130.5, 1877.293], volume: 1 });
+    expect(new Set(slots.map((s) => s.key)).size).toBe(1);            // one slot: the run's `~CRANE`
+  });
+
+  it("(b) after `nodeMoved(hook, +Z)` the next re-place is the hook's rest origin plus that move (the hook, not the swing)", () => {
+    const { w, slots } = craneWorld(1);
+    w.step(1 / 60);
+    w.nodeMoved(HOOK, at(0, 0, 115));                                 // half of hook1's 230 leg
+    w.step(1 / 60);
+    expect(slots.at(-1)).toMatchObject({ verb: 'place', at: [1286.347, 130.5, 1877.293 + 115] });
+  });
+
+  it('(c) the valve to 0: one stop on the second step after, and no start while it stays 0', () => {
+    const { w, slots } = craneWorld(1);
+    w.step(1 / 60);
+    const before = slots.length;
+    w.setValve('hook1_moving', 0);
+    w.step(1 / 60);                                                   // the inner WHILE fails; on past ENDIF to the outer END_WHILE
+    expect(verbs(slots.slice(before))).toEqual([]);
+    w.step(1 / 60);                                                   // IF false -> ELSE: 0x0102, re-place then stop
+    expect(verbs(slots.slice(before))).toEqual(['place', 'stop']);
+    for (let i = 0; i < 10; i++) w.step(1 / 60);
+    expect(verbs(slots.slice(before))).toEqual(['place', 'stop']);   // parked in `WHILE hook1_moving == 0`
+  });
+
+  it('(d) the valve back to 1: one start at the hook on the second step after, then a re-place a tick', () => {
+    const { w, slots } = craneWorld(1);
+    w.step(1 / 60);
+    w.setValve('hook1_moving', 0);
+    w.step(1 / 60); w.step(1 / 60);
+    const before = slots.length;
+    w.nodeMoved(HOOK, at(0, 0, 50));
+    w.setValve('hook1_moving', 1);
+    w.step(1 / 60);                                                   // leaves the wait loop; the outer END_WHILE ends the tick
+    expect(verbs(slots.slice(before))).toEqual([]);
+    w.step(1 / 60);
+    expect(slots.slice(before)).toMatchObject([
+      { verb: 'start', at: [1286.347, 130.5, 1877.293 + 50] }, { verb: 'place', at: [1286.347, 130.5, 1877.293 + 50] },
+    ]);
+    w.step(1 / 60);
+    expect(verbs(slots.slice(before))).toEqual(['start', 'place', 'place']);
+  });
+
+  it("(e) the round's reset stops the slot (0x200: `FUN_0026fd20` at the animation's end), and the restarted set starts it again", () => {
+    const { w, slots } = craneWorld(1);
+    w.step(1 / 60);
+    const key = slots[0]!.key;
+    const before = slots.length;
+    w.reset();                                                        // the valves cleared: the page writes it on its next frame
+    expect(slots.slice(before, before + 1)).toEqual([{ key, verb: 'stop', name: '~CRANE', at: null, volume: 1 }]);
+    w.setValve('hook1_moving', 1);
+    w.step(1 / 60); w.step(1 / 60);
+    expect(verbs(slots.slice(before + 1))).toContain('start');
+    expect(slots.slice(before + 1).find((s) => s.verb === 'start')!.key).not.toBe(key);   // a new run, a new slot
+  });
+
+  it('R617 (2), WORLD_RESET_DROPS_SLOTS_ADAPTATION: a held loop with no 0x200 (a chopper\'s blades) is stopped by the reset, so the restarted run\'s is the one voice', () => {
+    const blades: EffectProgram = {
+      name: 'chopper_blades', root: 1, flags: 34, nodes: ['NA', 'hook1'], sequences: [
+        { name: 'spin', activation: 1, ops: [crane(0x0082), { op: 'while', forever: true }, crane(0x0002), { op: 'endWhile' }] },
+      ],
+    };
+    const ground = hull();
+    const slots: Slot[] = [];
+    const worlds = new Map(WORLDS);
+    worlds.set(HOOK, at(1286.347, 130.5, 1877.293));
+    const m = meta([autostart('fly', 'hook1', [{ op: 'call', anim: 'chopper_blades' }]), blades], { worlds });
+    m.instances.push({ id: m.instances.length, path: HOOK, node: 'hook1', modelName: 'worldmodel', root: HOOK } as MapMeta['instances'][number]);
+    m.instanceByPath.set(HOOK, m.instances.length - 1);
+    const w = new WorldState(m, ground, groundGrid(ground), {
+      sound: () => {}, soundSlot: (key, verb, name, where, volume) => { slots.push({ key, verb, name, at: where, volume }); },
+    });
+    w.runAutostartPrograms = true;
+    w.autostartRandom = () => 0.5;
+    w.applyInitial();
+    for (let i = 0; i < 3; i++) w.step(1 / 60);
+    const first = slots.find((s) => s.verb === 'start')!.key;
+    w.reset();                                                        // the port's second world of a join (or a round's reset)
+    for (let i = 0; i < 3; i++) w.step(1 / 60);
+    const live = new Set<string>();
+    for (const s of slots) { if (s.verb === 'start') live.add(s.key); else if (s.verb === 'stop') live.delete(s.key); }
+    expect(live.has(first)).toBe(false);                              // the last run's voice dropped
+    expect(live.size).toBe(1);                                        // one chopper voice
+  });
+
+  it('HELD_SLOT_ONE_SHOT_ADAPTATION: a hook lending no slot hears the start once as the one-shot it heard before, and no place or stop', () => {
+    const ground = hull();
+    const heard: Heard[] = [];
+    const worlds = new Map(WORLDS);
+    worlds.set(HOOK, at(1286.347, 130.5, 1877.293));
+    const m = meta([swingHook, soundHook], { worlds });
+    m.instances.push({ id: m.instances.length, path: HOOK, node: 'hook1', modelName: 'worldmodel', root: HOOK } as MapMeta['instances'][number]);
+    m.instanceByPath.set(HOOK, m.instances.length - 1);
+    const w = new WorldState(m, ground, groundGrid(ground), {
+      sound: (name, path, volume, where?: [number, number, number] | null) => { heard.push({ name, path, volume, at: where ?? null }); },
+    });
+    w.runAutostartPrograms = true;
+    w.autostartRandom = () => 0.5;
+    w.setValve('hook1_moving', 1);
+    w.applyInitial();
+    for (let i = 0; i < 10; i++) w.step(1 / 60);
+    w.setValve('hook1_moving', 0);
+    for (let i = 0; i < 4; i++) w.step(1 / 60);
+    expect(heard).toEqual([{ name: '~CRANE', path: HOOK, volume: 1, at: [1286.347, 130.5, 1877.293] }]);
+  });
+
+  it('with the valve never written (0): silent -- no start, no one-shot, nothing a tick (the port before the valve)', () => {
+    const { w, slots, heard } = craneWorld(0);
+    for (let i = 0; i < 10; i++) w.step(1 / 60);
+    expect(slots).toEqual([]);
+    expect(heard).toEqual([]);
   });
 });

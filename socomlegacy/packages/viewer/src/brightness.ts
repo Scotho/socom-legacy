@@ -69,8 +69,36 @@ export function brightnessOfVars(vars: { find(name: string): { value: unknown } 
   return (v.type === 'real' || v.type === 'int') && typeof v.value === 'number' ? v.value : 0;
 }
 
+/**
+ * The original slider's top: b = 1 gives A = trunc(204.8 x 0.5) = 102, the picture Cd x (1 + 102/128) = 1.796875
+ * (research 358 s3). LATER 1666's per-map value never lifts the composed picture past it (the owner, Craig, his Decision
+ * Desk 2026-11-29, relayed by the main controller R79(c), verbatim: "Cap at the original's maximum").
+ */
+export const BRIGHTNESS_MAX_FACTOR = brightnessFactor(1);
+
+/**
+ * LATER 1666 BRIGHTNESS-PER-MAP (product track, a browser adaptation; `./mapBrightness`): the picture's factor with the
+ * map in play's own value over it -- the original's factor (`brightnessFactor`) times `mapScale`. A `mapScale` of 1, or
+ * one that is not a positive finite number, is neutral: the original's factor, and `brightnessFilter`'s own string. The
+ * product tops out at `BRIGHTNESS_MAX_FACTOR`, the original's brightest picture; the bottom is not capped.
+ */
+export function composedBrightnessFactor(b: number, mapScale: number): number {
+  const k = brightnessFactor(b);
+  return Number.isFinite(mapScale) && mapScale > 0 && mapScale !== 1 ? Math.min(k * mapScale, BRIGHTNESS_MAX_FACTOR) : k;
+}
+
+/** The composed factor as a CSS filter: at neutral exactly `brightnessFilter(b)`; `brightness(k)` otherwise. */
+export function composedBrightnessFilter(b: number, mapScale: number): string {
+  const k = composedBrightnessFactor(b, mapScale);
+  if (k === brightnessFactor(b)) return brightnessFilter(b);
+  return k === 1 ? 'none' : `brightness(${Math.round(k * 1e6) / 1e6})`;
+}
+
 const screens = new Set<HTMLElement>();
 let filter = 'none';
+/** The last BRIGHTNESS told (`setBrightness`) and the map in play's value (`setMapBrightnessScale`; LATER 1666). */
+let held = BRIGHTNESS_DEFAULT;
+let mapScale = 1;
 /** VS-5 (VS.R6, `./colourFilter`, a browser adaptation): a screen's own term after the brightness, composed, never replacing it. */
 const tails = new WeakMap<HTMLElement, string>();
 
@@ -99,7 +127,18 @@ export function frameCanvas(el: HTMLElement): void {
 
 /** The page's brightness: every registered screen still in its document takes the new filter; a removed one is dropped. */
 export function setBrightness(b: number): void {
-  filter = brightnessFilter(b);
+  held = b;
+  relay();
+}
+
+/** LATER 1666 (a browser adaptation, `./mapBrightness`): the map in play's value over the held BRIGHTNESS; 1 is neutral. */
+export function setMapBrightnessScale(scale: number): void {
+  mapScale = scale;
+  relay();
+}
+
+function relay(): void {
+  filter = composedBrightnessFilter(held, mapScale);
   for (const el of [...screens]) {
     if (!el.isConnected) { screens.delete(el); continue; }
     apply(el, filter);

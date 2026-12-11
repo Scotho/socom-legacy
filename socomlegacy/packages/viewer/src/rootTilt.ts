@@ -281,12 +281,12 @@ export function oneShotPhase(progress: number, frames: number, reversed: boolean
 }
 
 /**
- * A traversal move's phase as the rule needs it: the dive's key over `DIVE_KEYS` (its span 0.5 / 0.9 asks the
- * phase itself); any other move's clip is windowless or bare (`TILT_WINDOWS`: the prone leans), which asks only whether
- * the phase is past 0 -- its first key 0, else `GROUND_PLAY_PHASE`.
+ * A traversal move's phase as the rule needs it: the dive's key over its clip's keys (`DIVE_KEYS_OF`; its span 0.5 /
+ * 0.9 asks the phase itself); any other move's clip is windowless or bare (`TILT_WINDOWS`: the prone leans), which asks
+ * only whether the phase is past 0 -- its first key 0, else `GROUND_PLAY_PHASE`.
  */
-export function traversalPhase(frame: number, diving: boolean): number {
-  return diving ? frame / DIVE_KEYS : frame > 0 ? GROUND_PLAY_PHASE : 0;
+export function traversalPhase(frame: number, diving: boolean, clip: string = SEAL_ANIMS_DIVE): number {
+  return diving ? frame / (DIVE_KEYS_OF[clip] ?? DIVE_KEYS) : frame > 0 ? GROUND_PLAY_PHASE : 0;   // GUARD-ANIM-SET: the drawn dive's own keys
 }
 
 /**
@@ -318,6 +318,16 @@ export const DIVE_KEYS = 16;
 /** The dive's clip name (`./traversal` `TRAVERSAL_CLIP.dive`, not imported here: `./traversal` imports `./mover`). */
 export const SEAL_ANIMS_DIVE = 'seal_dive2prone';
 
+/**
+ * GUARD-ANIM-SET (LATER 1024): each anim set's dive clip and its key count -- the Seal set's `seal_dive2prone` (16) and the
+ * Guard set's `guard_dive2prone` (22, a Terrorist's; `MOTION_P.ZAR`, `./traversal` `FALLBACK`, pinned against the pack by
+ * `guardAnimSet.test.ts`). Both play the one action, `dive_to_prone` (`DAT_003def08`), which the tilt's dive branch asks;
+ * a dive's phase is its drawn key over its own clip's keys.
+ */
+export const DIVE_KEYS_OF: Readonly<Record<string, number>> = Object.freeze({ [SEAL_ANIMS_DIVE]: DIVE_KEYS, guard_dive2prone: 22 });
+/** GUARD-ANIM-SET: the move clips that are a dive, whichever set drew it. */
+export const DIVE_CLIPS: ReadonlySet<string> = new Set(Object.keys(DIVE_KEYS_OF));
+
 /** What `tiltTopOfSnapshot` reads of a body's snapshot (`./mover` `PlaySnapshot`, the wire's or the page's own). */
 export interface TiltSnapshot {
   stance: Stance;
@@ -336,8 +346,8 @@ export interface TiltSnapshot {
 export function tiltTopOfSnapshot(snap: TiltSnapshot, frames: (action: string) => number, seconds?: (action: string) => number): TiltTop {
   const tr = snap.traversal;
   if (tr) {
-    const diving = tr.clip === SEAL_ANIMS_DIVE;
-    return { clip: tr.clip, phase: traversalPhase(tr.frame, diving), diving, proneTransition: false };
+    const diving = DIVE_CLIPS.has(tr.clip);                      // GUARD-ANIM-SET: either set's dive
+    return { clip: tr.clip, phase: traversalPhase(tr.frame, diving, tr.clip), diving, proneTransition: false };
   }
   if (snap.hold) return { clip: snap.hold, phase: GROUND_PLAY_PHASE, diving: false, proneTransition: false };
   const a = snap.action;

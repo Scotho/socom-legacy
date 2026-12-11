@@ -125,7 +125,7 @@ describe('RB-39: in the launcher', () => {
     const options = liveOptions(() => { page?.render(); }, { launcher: launcher(), signedIn: () => false, pads: () => [], touch: () => false, install: () => install });
     const sample = sampleAdapters();
     page = bootConsole(document, window, { ...sample, data: 'live', states: undefined, options, session: { ...sample.session, signedIn: () => false } } as Adapters, { keymap: true });
-    page.ctl.doAct('opt:app'); page.render();
+    page.ctl.doAct('opt:system'); page.render();   // LUI-2: System (was the tab id app)
     page.ctl.press('cross');
     return page.ctl;
   }

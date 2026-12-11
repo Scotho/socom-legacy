@@ -12,6 +12,7 @@ import {
 import { DETAIL_DISTANCE_KEY, detailDistanceKeeper } from '../src/detailDistance';
 import { GRAPHICS_BACKEND_KEY } from '../src/graphicsBackend';
 import { GRAPHICS_DEMOTED_KEY, readGraphicsDemoted } from '../src/graphicsDemotion';
+import { exportSettings, importSettings } from '../src/settingsTransfer';
 
 /**
  * CPS-4a (CPS.R7, a browser adaptation; the owner, Craig, 2026-11-02: "Start building out new video settings with
@@ -482,5 +483,79 @@ describe('LATER 1275: a saved Xbox pick survives a change of another row', () =>
   it('an explicit renderer choice still moves the key off the pick', () => {
     picked().set({ graphics: 'webgpu' });
     expect(localStorage.getItem(GRAPHICS_BACKEND_KEY)).toBe('webgpu');
+  });
+});
+
+/**
+ * RENDER-SCALE-CLIMB, C (the owner, 2026-12-09; a browser adaptation, product track): "Dynamic resolution", On by default
+ * (the trade as before) or Off (the governor holds the cap). Kept in the v2 value under `VIDEO_SETTINGS_KEY_V2` as
+ * `dynamicResolution: false` while Off (absent while On, so every value saved before reads On); no preset changes it;
+ * Restore defaults turns it On; the settings file carries it with the v2 value.
+ */
+describe('RENDER-SCALE-CLIMB: the Dynamic resolution switch in the v2 value', () => {
+  const stored = (): Record<string, unknown> => JSON.parse(localStorage.getItem(VIDEO_SETTINGS_KEY_V2) ?? '{}') as Record<string, unknown>;
+
+  it('On with nothing stored, and with a value saved before the switch existed', () => {
+    expect(videoSettingsKeeperV2().dynamicResolution()).toBe(true);
+    localStorage.setItem(VIDEO_SETTINGS_KEY_V2, JSON.stringify({ preset: 'balanced', overlay: 'fps' }));
+    expect(videoSettingsKeeperV2().dynamicResolution()).toBe(true);
+    localStorage.setItem(VIDEO_SETTINGS_KEY_V2, JSON.stringify({ preset: 'balanced', overlay: 'fps', dynamicResolution: 'garbage' }));
+    expect(videoSettingsKeeperV2().dynamicResolution()).toBe(true);
+  });
+
+  it('Off is stored as false and read back by a later load; On removes the field; the other rows are kept', () => {
+    const k = videoSettingsKeeperV2();
+    k.set({ preset: 'quality' });
+    k.setDynamicResolution(false);
+    expect(stored()).toMatchObject({ preset: 'quality', dynamicResolution: false });
+    expect(videoSettingsKeeperV2().dynamicResolution()).toBe(false);
+    expect(videoSettingsKeeperV2().get().preset).toBe('quality');
+    k.setDynamicResolution(true);
+    expect('dynamicResolution' in stored()).toBe(false);
+    expect(videoSettingsKeeperV2().dynamicResolution()).toBe(true);
+  });
+
+  it('under Automatic too, and the observers hear the change; a set to the value held writes nothing', () => {
+    const k = videoSettingsKeeperV2();
+    const heard: boolean[] = [];
+    const off = k.observe(() => { heard.push(k.dynamicResolution()); });
+    k.setDynamicResolution(false);
+    expect(stored()).toMatchObject({ preset: 'auto', dynamicResolution: false });
+    expect(k.get().preset).toBe('auto');
+    k.setDynamicResolution(false);
+    expect(heard).toEqual([false]);
+    off();
+  });
+
+  it('no preset changes it, and it never makes Custom', () => {
+    const k = videoSettingsKeeperV2();
+    k.setDynamicResolution(false);
+    for (const p of ['performance', 'balanced', 'quality', 'lite', 'auto'] as const) {
+      k.set({ preset: p });
+      expect([k.get().preset, k.dynamicResolution(), isCustom(k.get())], p).toEqual([p, false, false]);
+    }
+  });
+
+  it('Restore defaults turns it On', () => {
+    const k = videoSettingsKeeperV2();
+    k.setDynamicResolution(false);
+    k.restoreDefaults();
+    expect(k.dynamicResolution()).toBe(true);
+    expect('dynamicResolution' in stored()).toBe(false);
+  });
+
+  it('the settings file carries it with the v2 value, out and back in', () => {
+    const k = videoSettingsKeeperV2();
+    k.set({ preset: 'balanced' });
+    k.setDynamicResolution(false);
+    const data = new Map<string, string>([[VIDEO_SETTINGS_KEY_V2, localStorage.getItem(VIDEO_SETTINGS_KEY_V2)!]]);
+    const settings = { get: (key: string) => data.get(key) ?? null, set: (key: string, v: string) => { data.set(key, v); return { ok: true } as never; } };
+    const file = exportSettings({ settings, keys: () => [...data.keys()], card: null }, ['display'], new Date('2026-12-09T00:00:00Z'));
+    expect(file.categories.display?.browser?.[VIDEO_SETTINGS_KEY_V2]).toMatchObject({ preset: 'balanced', dynamicResolution: false });
+    data.clear();
+    const report = importSettings({ settings, keys: () => [...data.keys()], card: null }, file, ['display']);
+    expect(report.written).toContain(VIDEO_SETTINGS_KEY_V2);
+    expect(readVideoSettingsV2((key) => data.get(key) ?? null).preset).toBe('balanced');
+    expect(JSON.parse(data.get(VIDEO_SETTINGS_KEY_V2)!)).toMatchObject({ dynamicResolution: false });
   });
 });

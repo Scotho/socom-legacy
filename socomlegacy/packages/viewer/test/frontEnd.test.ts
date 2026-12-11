@@ -338,7 +338,9 @@ describe("devBuild: ACCOUNT_SERVICE_OWN_ORIGIN_ADAPTATION's gate (review N1's pr
     const src = readFileSync(resolve(fileURLToPath(import.meta.url), '../../src/frontEnd.ts'), 'utf8');
     // LOBBY-INVITE: the service is handed through the invite's login guard (`./inviteHost` `guardInviteLogin`), devBuild() still its own.
     // SAVE-PASSWORD (OT.R61): the service is `pageLoginService`, both of whose halves are `pageAccountService`'s.
-    expect(src).toMatch(/account: (guardInviteLogin\()?pageLoginService\(search, win\.location, devBuild\(\)\)/);
+    // MODERATION-CORE (LATER 1682): phase 1 hands pageLoginService the sign-in's moderation hook as its seventh argument
+    // (`(list) => { modTold?.(list); }`); devBuild() stays its third. The box on 41ac335608 caught the old text.
+    expect(src).toMatch(/account: (guardInviteLogin\()?pageLoginService\(search, win\.location, devBuild\(\), undefined, undefined, undefined, \(list\) => \{ modTold\?\.\(list\); \}\)/);
   });
 });
 

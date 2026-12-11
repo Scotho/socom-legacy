@@ -2,7 +2,7 @@ import { Box3, Vector3, type Object3D } from 'three';
 import { probeGround, type Grid } from '@s2u/scene';
 import { groundGrid, type GroundData } from '../mover';
 import { centreOf, type Quat, type Vec3 } from './group';
-import { floorGround, layoutGround, type ContentPiece, type ContentResolver, type PieceHull } from './ground';
+import { floorGround, layoutGround, type ClutterPieceHull, type ContentPiece, type ContentResolver, type PieceHull } from './ground';
 
 /**
  * FORGE placement aids (FG-5's ghost, FG-49; a browser adaptation, no original). The maths of placing: the grid and
@@ -119,7 +119,7 @@ export function restingPoint(point: PlacePoint, probeYs: (x: number, z: number) 
  * A click on a placed container's top then stacks; the map's ground alone would drop the new piece to the floor inside it.
  * R6 (3): a creator pack's piece (`ContentPiece`) through `resolveContent`, as `layoutGround` composes it.
  */
-export function placementGridOf(base: GroundData, pieces: readonly (PieceHull | ContentPiece)[], resolveContent: ContentResolver | null = null): Grid {
+export function placementGridOf(base: GroundData, pieces: readonly (PieceHull | ContentPiece | ClutterPieceHull)[], resolveContent: ContentResolver | null = null): Grid {
   return groundGrid(layoutGround(base, pieces, resolveContent));
 }
 

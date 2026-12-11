@@ -152,7 +152,7 @@ corpus); no browser, no GPU.
   not traced -- the transparent overlay's divide, P22, which magnifies a 1 in the alpha, is a guess, not a finding). The large |Δ| are all inside model
   boxes: **finding 1** below.
 - **Finding 1 -- the software's depth tie is per pixel, not "the first drawn wins".** The software stores `invW` as f32
-  and tests the next triangle's f64 `invW` against it (`uiCompositorView.ts:437`). dlgMenu's roller draws each label's
+  and tests the next triangle's f64 `invW` against it (`uiCompositorView.ts:445`). dlgMenu's roller draws each label's
   `_on` and `_off` faces on one geometry, additive; where the f32 store rounded down the second face draws again (the
   pixel doubles), where it rounded up it does not -- a speckle (dlgMenu.rdr frame 2 at 1x: 2,103 differing pixels, up to
   |Δ| 84). The ARMORY's worst frames (the corpus's worst at 1x and 2x/4x `exact`) are inside model boxes too; whether
@@ -314,7 +314,7 @@ scale 1 every quad takes the programmable path anyway (GM.R6, `exact`); the coun
 | dlgControllerPresetsRG.rdr | 60 | 174 | 0 .. 128 | 0 | fade 1 | 286720 / 1146880 / 4587520 | 0 | 0 | -- | 0 |
 | dlgControllerSelection.rdr | 60 | 518 | 0 .. 128 | 0 | fade 1 | 286720 / 1146880 / 4587520 | 0 | 0 | -- | 0 |
 | dlgCreateClan.rdr | 60 | 972 | 0 .. 128 | 0 | fade 1 | 286720 / 1146880 / 4587520 | 0 | 0 | -- | 0 |
-| dlgCreateGame.rdr | 60 | 700 | 0 .. 128 | 0 | fade 1 | 286720 / 1146880 / 4587520 | 0 | 0 | -- | 0 |
+| dlgCreateGame.rdr | 60 | 698 | 0 .. 128 | 0 | fade 1 | 286720 / 1146880 / 4587520 | 0 | 0 | -- | 0 |
 | dlgCredits.rdr | 60 | 292 | 0 .. 128 | 0 | fade 1 | 286720 / 1146880 / 4587520 | 0 | 0 | -- | 0 |
 | dlgDebriefing.rdr | 60 | 95 | 0 .. 128 | 0 | fade 1 | 286720 / 1146880 / 4587520 | 0 | 0 | -- | 0 |
 | dlgDownloadPatch.rdr | 60 | 496 | 0 .. 128 | 0 | fade 1 | 286720 / 1146880 / 4587520 | 0 | 0 | -- | 0 |
@@ -406,13 +406,31 @@ scale 1 every quad takes the programmable path anyway (GM.R6, `exact`); the coun
 | UiParams.rdr | 60 | 0 | 0 .. 0 | 0 | 0 | 0 / 0 / 0 | 0 | 0 | -- | 0 |
 | uisounds.rdr | 60 | 0 | 0 .. 0 | 0 | 0 | 0 / 0 / 0 | 0 | 0 | -- | 0 |
 | dlgMenu + MENULOOP (300 frames) | 300 | 250 | 0 .. 254 | 0 | fade 1 | 286720 / 1146880 / 4587520 | 12 | 0 | 128 | 0 |
-| CREATE GAME (PLAY LIST, four maps) | 121 | 1134 | 0 .. 128 | 0 | fade 1 | 286720 / 1146880 / 4587520 | 0 | 0 | -- | 0 |
+| CREATE GAME (PLAY LIST, four maps) | 121 | 1140 | 0 .. 128 | 0 | fade 1 | 286720 / 1146880 / 4587520 | 0 | 0 | -- | 0 |
 | ARMORY (MP51, seal) | 270 | 703 | 12.800000190734863 .. 128 | 172260 | 0 | 0 / 0 / 0 | 228 | 0 | 128 | 0 |
 | ARMORY (MP51, terrorist) | 270 | 657 | 12.800000190734863 .. 128 | 166793 | 0 | 0 / 0 / 0 | 198 | 0 | 128 | 0 |
 | Settings overlay (in match) | 184 | 568 | 25 .. 128 | 0 | 0 | 0 / 0 / 0 | 0 | 0 | -- | 0 |
 | Loader screens (the sequence) | 96 | 2 | 0.5019607843137255 .. 128 | 19 | fade 1 | 286720 / 1146880 / 4587520 | 0 | 0 | -- | 0 |
 
 <!-- GM-04 tally: end -->
+
+*Re-filed 2026-12-06 (dev disc; the main controller's R1053 / R1054; R993, the owner's word: MP81 Chain Reaction offered): CREATE
+GAME's quads 1128 -> 1142, the only cell that moved -- `FIRST_RELEASE_MAPS` gained 81 (the drawn list as `createGameCommands.ts`
+has it at `agent/cand3` 3d85ba752f, fifteen maps); why the frame's quads move by 14 is NOT TRACED (the last re-file's -2 is untraced too; no cause is guessed). The 1142 is MEASURED by
+the gate's data view on a Shadow PC (a cloud PC, Windows 11, its own disc) at `agent/cand3` 3d85ba752f, where `uiGpuTally.disc` computed it against the filed 1128;
+the writer's run there (`GM04_TALLY_WRITE=1`, 2026-12-06 14:17:46Z to 14:18:40Z) wrote this same row (one hunk, one line) and the plain run after it passed. Every other row unchanged.*
+
+*Re-filed 2026-12-04 (dev disc, `GM04_TALLY_WRITE=1`; LATER 2024 (4), the owner's R518: MP83 Requiem offered): CREATE
+GAME's quads 1130 -> 1128, the only cell that moved -- `FIRST_RELEASE_MAPS` gained 83 (`missionlist.rdr` index 11 of the
+multiplayer records; the drawn list 51, 52, 53, 64, 71, 72, 83, 1, ...); why the frame's quads move by 2 is not traced. The 1128 is MEASURED by
+the writer's run (commit 2dfcce6912), not derived from the names; `uiGpuTally.disc` passes at it (box-w83q). Every other row
+unchanged.*
+
+*Re-filed 2026-11-30 (dev disc, `GM04_TALLY_WRITE=1`; SEAT-MAPS item 8, the owner's R41: MP52 The Mixer and MP53 Foxhunt offered): CREATE GAME's quads 1134 -> 1130,
+the only cell that moved -- `FIRST_RELEASE_MAPS` gained 52 and 53, the 2nd and 3rd rows in `missionlist.rdr`'s order, so the PLAY
+LIST's first window holds Vigilance, The Mixer, Foxhunt and Shadow Falls. The 1130 is MEASURED by the writer's run, not
+derived from the names (a glyph count from the names gives -3, not -4; the frame's other quads move with the window). Every
+other row unchanged.*
 
 *Re-filed 2026-11-21 (dev disc, `GM04_TALLY_WRITE=1`; MAPS-MP5-MP64, the owner's B5/S9): CREATE GAME's quads 1142 -> 1134,
 the only cell that moved -- `FIRST_RELEASE_MAPS` gained MP5 and MP64, so the PLAY LIST's first window holds other rows
@@ -913,3 +931,9 @@ software for each (GM.R14); each correction is its own simulation-track task, so
 | `GS_SPRITE_COVERAGE_READING` (compositor L109-114) | float corners, ceil | corners truncated to 1/16 (`vftoi4`) before the fill rule |
 
 Each is a LATER row (the plan's LATER list), one task each.
+
+*GM-04 tally (section 3) re-filed 2026-12-10 (dev disc, `GM04_TALLY_WRITE=1`, measured on a Shadow PC at `agent/next`
+a70c8e4c25; the main controller's R1583 / R1591; LATER 2222 (2)): `dlgCreateGame.rdr`'s quads 700 -> 698 and CREATE GAME
+(PLAY LIST, four maps) 1142 -> 1140. Both cells are MEASURED; why each draws two quads fewer is NOT TRACED and no cause is
+guessed: this release changed CREATE GAME's defaults (OT.R230) and added MP11 to the offered maps. No other cell moved.
+This line sits at the end of the file so that no section before it moves.*

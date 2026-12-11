@@ -19,6 +19,9 @@ import {
  * the replay page when the match has one (LCM-RP) and Copy link, the awards, the scoreboard, the rounds, the kill feed, weapons and hit locations; LIVE while the match
  * runs, polled; an old unranked match whose events are gone says so. LCM-16: the page is built as DOM (`textContent`)
  * inside the project site's shell, every state designed. Names and data invented.
+ * LATER 1798 stage 2c (the owner, 2026-11-29: "make sure the subpages match the theme, and we lean towards less wordyness
+ * and a clean visual display"): the page left the shell for the board's console look (`.sp`, `src/site/statsPage.css`):
+ * the sky, the board's header, the scoreboard as rows, the awards, rounds and events as cards, one short line a state.
  */
 
 const DAY = 86_400_000;
@@ -69,7 +72,7 @@ function page(d: MatchPageData, now = STARTED + DAY): HTMLElement {
   return renderMatchPage(d, { now });
 }
 const text = (el: Element | null | undefined): string => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
-const headings = (el: HTMLElement): string[] => [...el.querySelectorAll('.project-section-heading h2')].map((h) => h.textContent ?? '');
+const headings = (el: HTMLElement): string[] => [...el.querySelectorAll('h2.sp-sec')].map((h) => h.textContent ?? '');
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 const answer = (d: unknown): PageResponse => ({ ok: true, status: 200, json: async () => d });
 /** The same match a moment later: Kestrel has one kill more (the scoreboard's numbers change, the map does not). */
@@ -97,38 +100,40 @@ describe('LCM-8: the address', () => {
 });
 
 describe('LCM-8 / LCM-16: the page renders each section from the stats route\'s JSON, as DOM', () => {
-  it('the breadcrumb, the title (the map) and the head\'s facts -- the region, never the host\'s name', () => {
+  it('the way back (Play, Leaderboard), the title (the map) and the head\'s facts -- the region, never the host\'s name', () => {
     const el = page(fixture());
-    expect([...el.querySelectorAll('.project-crumbs li')].map((li) => text(li))).toEqual(['Home', 'Leaderboard', 'Frostfire']);
+    expect([...el.querySelectorAll('.sp-crumbs li')].map((li) => text(li))).toEqual(['Play', 'Leaderboard', 'Frostfire']);
+    expect(el.querySelector('.sp-crumbs a[href="/leaderboard"]')).not.toBeNull();
+    expect(el.querySelector('h1 .sp-trim')?.getAttribute('aria-hidden')).toBe('true');
     expect(el.querySelector('h1')?.textContent).toBe('Frostfire');
-    expect(el.querySelector('.project-match-mode')?.textContent).toBe('DEMOLITION · Ranked');
-    expect(el.querySelector('.project-match-result')?.textContent).toBe('SEALs win');
-    expect(text(el.querySelector('.project-match-scoreline')).replace(/\s+/g, '')).toBe('2–1');
-    const facts = [...el.querySelectorAll('.project-match-facts li')].map((f) => text(f));
+    expect(el.querySelector('.sp-mode')?.textContent).toBe('DEMOLITION · Ranked');
+    expect(el.querySelector('.sp-result')?.textContent).toBe('SEALs win');
+    expect(text(el.querySelector('.sp-scoreline')).replace(/\s+/g, '')).toBe('2–1');
+    const facts = [...el.querySelectorAll('.sp-facts li')].map((f) => text(f));
     expect(facts).toContain('US central');                                    // sentence case; the capitals by CSS
     expect(facts).toContain('31 min');
     expect(facts).toContain('5 players');
     expect(facts).toContain('“Friday Night Scrims”');
     expect(facts[0]).toMatch(/^Nov 8, 2026, 8:41 PM ET$/);
     expect(el.outerHTML).not.toContain('HostNamePersona');
-    expect(el.querySelector<HTMLImageElement>('img.project-hero-still')?.getAttribute('src')).toBe('/api/maps/MP2/still.png');
-    expect(el.querySelector('.project-badge[data-tone="live"]')).toBeNull();
+    expect(el.querySelector<HTMLImageElement>('img.sp-hero-still')?.getAttribute('src')).toBe('/api/maps/MP2/still.png');
+    expect(el.querySelector('.sp-badge[data-tone="live"]')).toBeNull();
   });
 
   it('LCM-RP (LCM.R20 overturned): ▶ Watch replay beside Copy link, to the replay page /replay/<id>?match=<matchId> -- never the raw /replays/ fetch', () => {
     expect(MATCH_PAGE_WATCH_REPLAY_ADAPTATION).toMatch(/\/replay\/<id>\?match=<matchId>/);
     const el = page(fixture());
-    const watch = el.querySelector<HTMLAnchorElement>('.project-match-actions a.s2u-action');
+    const watch = el.querySelector<HTMLAnchorElement>('.sp-actions a.sp-btn');
     expect(watch).not.toBeNull();
     expect(text(watch)).toBe('▶ Watch replay');
     expect(watch!.getAttribute('href')).toBe('/replay/abcdef0123456789?match=41-3-1762652460000');
-    expect(watch!.classList.contains('s2u-action--primary')).toBe(true);
+    expect(watch!.classList.contains('sp-btn--ghost')).toBe(false);
     // it sits before Copy link, in the hero's actions
-    const actions = [...el.querySelectorAll('.project-match-actions > *')];
-    expect(actions.indexOf(watch!)).toBeLessThan(actions.indexOf(el.querySelector('button.project-match-copy')!));
+    const actions = [...el.querySelectorAll('.sp-actions > *')];
+    expect(actions.indexOf(watch!)).toBeLessThan(actions.indexOf(el.querySelector('button.sp-copy')!));
     expect([...el.querySelectorAll('a')].some((a) => (a.getAttribute('href') ?? '').includes('/replays/'))).toBe(false);
-    const copy = el.querySelector<HTMLButtonElement>('button.project-match-copy')!;
-    expect(copy.classList.contains('s2u-action--tertiary')).toBe(true);
+    const copy = el.querySelector<HTMLButtonElement>('button.sp-copy')!;
+    expect(copy.classList.contains('sp-btn--ghost')).toBe(true);
     expect(text(copy)).toBe('Copy link');
   });
 
@@ -137,30 +142,31 @@ describe('LCM-8 / LCM-16: the page renders each section from the stats route\'s 
       { replayPage: 'https://elsewhere.test/replay/abcdef0123456789?match=x' }, { replayPage: '/replay/ABC?match=x' }, { replayPage: '/replay/abcdef0123456789' }]) {
       const el = page(fixture(over as Partial<MatchPageData['match']>));
       expect(el.textContent, JSON.stringify(over)).not.toMatch(/Watch replay/);
-      expect(el.querySelector('.project-match-actions a'), JSON.stringify(over)).toBeNull();
+      expect(el.querySelector('.sp-actions a'), JSON.stringify(over)).toBeNull();
     }
   });
 
   it('LCM-RP: the match id in the replay page\'s link is the match\'s own, encoded', () => {
     const el = page(fixture({ id: 'MP2/classic-3-1', replayPage: '/replay/abcdef0123456789?match=MP2%2Fclassic-3-1' }));
-    expect(el.querySelector('.project-match-actions a')!.getAttribute('href')).toBe('/replay/abcdef0123456789?match=MP2%2Fclassic-3-1');
+    expect(el.querySelector('.sp-actions a')!.getAttribute('href')).toBe('/replay/abcdef0123456789?match=MP2%2Fclassic-3-1');
   });
 
   it('the sections, in order, each under the house section heading', () => {
     // WM-DATA-EV (the owner's approved call 9): the sections under four tabs, the EVENTS list in place of the kill feed
-    expect(headings(page(fixture()))).toEqual(['Awards', 'Scoreboard', 'Rounds', 'Events', 'Weapons']);
+    // LATER 1798 2c: the Weapons tab is two sheets of bars, each under its own label
+    expect(headings(page(fixture()))).toEqual(['Awards', 'Scoreboard', 'Rounds', 'Events', 'Kills by weapon', 'Hit location · kills']);
   });
 
   it('the awards: MVP, top fragger, sharpshooter, most assists, first blood, best round -- each with its identity', () => {
-    const tiles = [...page(fixture()).querySelectorAll('.project-award')];
-    expect(tiles.map((t) => t.querySelector('.project-award-label')?.textContent)).toEqual(['MVP', 'Top fragger', 'Sharpshooter', 'Most assists', 'First blood', 'Best round · R1']);
-    expect(tiles[2]!.querySelector('.project-award-value')?.textContent).toBe('43% HS');
+    const tiles = [...page(fixture()).querySelectorAll('.sp-award')];
+    expect(tiles.map((t) => t.querySelector('.sp-award-label')?.textContent)).toEqual(['MVP', 'Top fragger', 'Sharpshooter', 'Most assists', 'First blood', 'Best round · R1']);
+    expect(tiles[2]!.querySelector('.sp-award-value')?.textContent).toBe('43% HS');
     expect(text(tiles[0]!.querySelector('.project-ident-name'))).toBe('Ghostline');
   });
 
   it('the render fold: Best round counts a kill in the singular and kills in the plural', () => {
-    const value = (d: ReturnType<typeof fixture>): string | null | undefined => [...page(d).querySelectorAll('.project-award')]
-      .find((t) => t.querySelector('.project-award-label')?.textContent?.startsWith('Best round'))?.querySelector('.project-award-value')?.textContent;
+    const value = (d: ReturnType<typeof fixture>): string | null | undefined => [...page(d).querySelectorAll('.sp-award')]
+      .find((t) => t.querySelector('.sp-award-label')?.textContent?.startsWith('Best round'))?.querySelector('.sp-award-value')?.textContent;
     // LCM batch 1 (the shoot, merged into v0419): the round rides the label ("Best round · R3"), the value the kills alone
     const one = fixture();
     one.awards = { ...one.awards, bestRound: { name: 'Cinder', value: 1, round: 3 } };
@@ -174,18 +180,18 @@ describe('LCM-8 / LCM-16: the page renders each section from the stats route\'s 
     const d = fixture();
     d.awards = { ...d.awards, mvp: { name: 'Harrow<b>&"', value: 24 } };              // Harrow has no medal
     const el = page(d);
-    const mvp = el.querySelector('.project-award')!.querySelector('.project-ident')!;
+    const mvp = el.querySelector('.sp-award')!.querySelector('.project-ident')!;
     expect(mvp.querySelector('.project-ident-medal')).toBeNull();
     expect(mvp.classList.contains('project-ident--no-medal')).toBe(true);
-    const ghost = [...el.querySelectorAll('.project-award')][1]!.querySelector('.project-ident')!;   // Ghostline has a medal
+    const ghost = [...el.querySelectorAll('.sp-award')][1]!.querySelector('.project-ident')!;   // Ghostline has a medal
     expect(ghost.querySelector('.project-ident-medal img')?.getAttribute('src')).toBe('/api/medals/5.png');
-    const harrowRow = [...el.querySelectorAll('table.project-stat-table tbody tr')].find((r) => text(r).includes('Harrow'))!;
+    const harrowRow = [...el.querySelectorAll('table.sp-board tbody tr')].find((r) => text(r).includes('Harrow'))!;
     expect(harrowRow.querySelector('.project-ident-medal')).not.toBeNull();
   });
 
   it('the scoreboard: one table per side under its caption, header cells scoped and spelled out, the identity block, a late joiner marked', () => {
     const el = page(fixture());
-    const sides = [...el.querySelectorAll('table.project-stat-table')];
+    const sides = [...el.querySelectorAll('table.sp-board')];
     expect(sides).toHaveLength(2);
     expect(text(sides[0]!.querySelector('caption'))).toBe('SEALs · Won');
     expect(text(sides[1]!.querySelector('caption'))).toBe('Terrorists');
@@ -213,7 +219,7 @@ describe('LCM-8 / LCM-16: the page renders each section from the stats route\'s 
   it('K/D is two decimals on every page, a deathless player too', () => {
     const d = fixture();
     d.players[0] = { ...d.players[0]!, deaths: 0 };
-    const row = page(d).querySelector('table.project-stat-table tbody tr')!;
+    const row = page(d).querySelector('table.sp-board tbody tr')!;
     expect([...row.querySelectorAll('td')].map((c) => text(c))).toContain('14.00');
   });
 
@@ -239,16 +245,16 @@ describe('LCM-8 / LCM-16: the page renders each section from the stats route\'s 
   });
 
   it('the rounds: winner, how it ended, length, first blood -- in sentence case, capitals by CSS', () => {
-    const rounds = [...page(fixture()).querySelectorAll('.project-round')];
+    const rounds = [...page(fixture()).querySelectorAll('.sp-round')];
     expect(rounds).toHaveLength(3);
     expect(text(rounds[0]!)).toContain('Round 1 · SEALs');
     expect(text(rounds[0]!)).toContain('Bomb detonated');
-    expect(text(rounds[0]!.querySelector('.project-round-foot'))).toBe('4:12 · first blood Kestrel');
+    expect(text(rounds[0]!.querySelector('.sp-round-foot'))).toBe('4:12 · first blood Kestrel');
     expect(rounds[1]!.getAttribute('data-side')).toBe('1');
   });
 
-  it('LCM-20: "SEALs" keeps its lowercase s wherever a side is named -- no uppercase rule of site.css reaches it', () => {
-    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/projectSite/site.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  it('LCM-20: "SEALs" keeps its lowercase s wherever a side is named -- no uppercase rule of the stats stylesheet reaches it', () => {
+    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/site/statsPage.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1]!.trim(), t: /text-transform:\s*([a-z-]+)/.exec(m[2]!)?.[1] ?? null }))
       .filter((r) => r.t !== null && !r.sel.startsWith('@'));
     /** The text-transform the stylesheet sets on `el` itself: none wins over uppercase (the side-name rule), null when no rule sets one. */
@@ -272,15 +278,15 @@ describe('LCM-8 / LCM-16: the page renders each section from the stats route\'s 
     }
     expect(seen).toBeGreaterThanOrEqual(4);                                          // the result, two captions' worth, the rounds
     const el = page(fixture());
-    expect(el.querySelector('table[data-side="0"] caption .project-side-name')?.textContent).toBe('SEALs');
-    expect(el.querySelector('.project-round[data-side="0"] .project-round-head .project-side-name')?.textContent).toBe('SEALs');
-    expect(el.querySelector('.project-match-result .project-side-name')?.textContent).toBe('SEALs');
+    expect(el.querySelector('table[data-side="0"] caption .sp-side-name')?.textContent).toBe('SEALs');
+    expect(el.querySelector('.sp-round[data-side="0"] .sp-round-head .sp-side-name')?.textContent).toBe('SEALs');
+    expect(el.querySelector('.sp-result .sp-side-name')?.textContent).toBe('SEALs');
   });
 
   it('WM-DATA-EV: the EVENTS tab lists every event (round, clock, killer, weapon, victim, head shot, objectives) under labelled filter chips', () => {
     const el = page(fixture());
-    expect(el.querySelector('.project-match-feed')).toBeNull();                       // the kill feed's section is gone
-    const lists = [...el.querySelectorAll<HTMLElement>('.project-match-events .project-feed')];
+    expect(el.querySelector('.sp-feed-sec')).toBeNull();                       // the kill feed's section is gone
+    const lists = [...el.querySelectorAll<HTMLElement>('.sp-events .sp-feed')];
     expect(lists).toHaveLength(1);
     const rows = [...lists[0]!.querySelectorAll('li')].map((l) => text(l));
     expect(rows).toHaveLength(4);
@@ -290,8 +296,8 @@ describe('LCM-8 / LCM-16: the page renders each section from the stats route\'s 
     expect(rows[0]).toMatch(/Kestrel .*M4A1.* Cinder/);
     expect(rows[0]).toMatch(/Head shot/);
     expect(rows[2]).toContain('Planted');
-    for (const glyph of lists[0]!.querySelectorAll('.project-feed-glyph')) expect(glyph.getAttribute('aria-hidden')).toBe('true');
-    const group = el.querySelector<HTMLElement>('.project-match-events [role="group"]')!;
+    for (const glyph of lists[0]!.querySelectorAll('.sp-feed-glyph')) expect(glyph.getAttribute('aria-hidden')).toBe('true');
+    const group = el.querySelector<HTMLElement>('.sp-events [role="group"]')!;
     expect(el.querySelector(`#${group.getAttribute('aria-labelledby')!}`)?.textContent).toBe('Round');
     expect([...group.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['All', 'R1', 'R2']);
     // a kind chip only for a kind the served events carry (no damage events are served today: no Damage chip)
@@ -300,53 +306,53 @@ describe('LCM-8 / LCM-16: the page renders each section from the stats route\'s 
 
   it('kills by weapon and by hit location, in ds panels', () => {
     const el = page(fixture());
-    const weapons = [...el.querySelectorAll('.project-match-weapons .project-bar')].map((w) => text(w));
+    const weapons = [...el.querySelectorAll('.sp-weapons .sp-bar')].map((w) => text(w));
     expect(weapons).toEqual(['AK-47 2', 'M4A1 1']);
-    expect(el.querySelectorAll('.project-match-cols > .s2u-panel')).toHaveLength(2);
+    expect(el.querySelectorAll('.sp-cols > .sp-sheet')).toHaveLength(2);
   });
 
   it('LCM batch 1 (the shoot): the best round names its round on the label line, its value the kills alone -- no wrap in a sixth-wide card', () => {
     const best = (bestRound: MatchPageData['awards']['bestRound']): [string, string] => {
       const d = fixture();
       d.awards = { ...d.awards, bestRound };
-      const tile = [...page(d).querySelectorAll('.project-award')].at(-1)!;
-      return [text(tile.querySelector('.project-award-label')), text(tile.querySelector('.project-award-value'))];
+      const tile = [...page(d).querySelectorAll('.sp-award')].at(-1)!;
+      return [text(tile.querySelector('.sp-award-label')), text(tile.querySelector('.sp-award-value'))];
     };
     expect(best({ name: 'Cinder', value: 5, round: 5 })).toEqual(['Best round · R5', '5 kills']);
     expect(best({ name: 'Cinder', value: 1, round: 2 })).toEqual(['Best round · R2', '1 kill']);
     expect(best({ name: 'Cinder', value: 3 })).toEqual(['Best round', '3 kills']);         // no round told: no "R"
-    for (const v of [...page(fixture()).querySelectorAll('.project-award-value')]) expect(v.textContent).not.toMatch(/·/);
+    for (const v of [...page(fixture()).querySelectorAll('.sp-award-value')]) expect(v.textContent).not.toMatch(/·/);
   });
 
   it('LCM-20: the award list carries its count, so a wide row holds every card (no orphan)', () => {
     const el = page(fixture());
-    const list = el.querySelector('.project-awards') as HTMLElement;
-    expect(list.style.getPropertyValue('--project-awards-n')).toBe(String(list.children.length));
+    const list = el.querySelector('.sp-awards') as HTMLElement;
+    expect(list.style.getPropertyValue('--sp-awards-n')).toBe(String(list.children.length));
   });
 
   it('LCM-20: hit location is the same bar list as kills by weapon -- a label, its share, a meter drawn and not read', () => {
     const el = page(fixture());
-    const panel = el.querySelector('.project-match-hits')!;
-    expect(panel.querySelector('.project-match-parts')).toBeNull();                 // no bare text line
-    const rows = [...panel.querySelectorAll('ul.project-bars > li.project-bar')];
+    const panel = el.querySelector('.sp-hits')!;
+    expect(panel.querySelector('.sp-parts')).toBeNull();                 // no bare text line
+    const rows = [...panel.querySelectorAll('ul.sp-bars > li.sp-bar')];
     expect(rows.map((r) => text(r))).toEqual(['Head 33%', 'Leg 33%', 'Torso 33%']);
     for (const r of rows) {
-      expect(r.querySelector('.project-bar-label')).not.toBeNull();
-      expect(r.querySelector('.project-bar-value')?.textContent).toMatch(/^\d+%$/);
-      expect(r.querySelector('.project-bar-meter')?.getAttribute('aria-hidden')).toBe('true');
+      expect(r.querySelector('.sp-bar-l')).not.toBeNull();
+      expect(r.querySelector('.sp-bar-v')?.textContent).toMatch(/^\d+%$/);
+      expect(r.querySelector('.sp-bar-m')?.getAttribute('aria-hidden')).toBe('true');
       // the bar measures what its number says: the share of all kills (33% -> a third of the track), not the most common part
-      expect((r.querySelector('.project-bar-meter') as HTMLElement).style.getPropertyValue('--project-bar-w')).toBe('33%');
+      expect((r.querySelector('.sp-bar-m') as HTMLElement).style.getPropertyValue('--sp-bar-w')).toBe('33%');
     }
   });
 
   it('LIVE while the match runs: the ds badge and the round it is in, an updated line, no result word, the score of the ended rounds', () => {
     const el = page(fixture({ live: true, ended: null, endedAt: null, replay: null }));
-    const live = el.querySelector('.project-badge[data-tone="live"]')!;
+    const live = el.querySelector('.sp-badge[data-tone="live"]')!;
     expect(text(live)).toBe('Live · Round 4');
-    expect(el.querySelector('.project-match-live-status')?.getAttribute('role')).toBe('status');
-    expect(el.querySelector('.project-match-updated')?.textContent).toMatch(/^Updated /);
-    expect(el.querySelector('.project-match-result')?.textContent).toBe('Score');
-    expect(text(el.querySelector('.project-match-scoreline')).replace(/\s+/g, '')).toBe('2–1');
+    expect(el.querySelector('.sp-live-status')?.getAttribute('role')).toBe('status');
+    expect(el.querySelector('.sp-updated')?.textContent).toMatch(/^Updated /);
+    expect(el.querySelector('.sp-result')?.textContent).toBe('Score');
+    expect(text(el.querySelector('.sp-scoreline')).replace(/\s+/g, '')).toBe('2–1');
   });
 
   it('an old unranked match without events: the head, the awards that need none and the scoreboard, and the rounds\' gap as a section', () => {
@@ -354,10 +360,10 @@ describe('LCM-8 / LCM-16: the page renders each section from the stats route\'s 
     d.awards = { ...d.awards, firstBlood: null, bestRound: null };
     const el = page(d, STARTED + (MATCH_PAGE_EVENTS_KEPT_DAYS_ADAPTATION + 1) * DAY);
     expect(headings(el)).toEqual(['Awards', 'Scoreboard', 'Rounds']);
-    expect(text(el.querySelector('.project-empty h2'))).toBe('Round detail is no longer kept');
-    expect(text(el.querySelector('.project-empty p'))).toBe('Unranked matches keep their rounds for 30 days.');
-    expect(el.querySelectorAll('table.project-stat-table')).toHaveLength(2);
-    expect(el.querySelector('.project-match-mode')?.textContent).toBe('DEMOLITION · Unranked');
+    expect(text(el.querySelector('.sp-state h3'))).toBe('Rounds not kept');
+    expect(text(el.querySelector('.sp-state p'))).toBe('Unranked: 30 days');
+    expect(el.querySelectorAll('table.sp-board')).toHaveLength(2);
+    expect(el.querySelector('.sp-mode')?.textContent).toBe('DEMOLITION · Unranked');
   });
 
   it('the title: "<Map>: <Side> win <a>–<b> · SOCOM II Legacy"; live "LIVE · <Map>: SEALs <s>–<t> Terrorists · ..."; a draw', () => {
@@ -372,7 +378,7 @@ describe('LCM-8 / LCM-16: loading, polling, failure, not found', () => {
     mountMatchPage(document, window, '41-3-5', { fetch: () => new Promise(() => {}), setTimer: () => {}, now: () => STARTED });
     expect(document.querySelector('[data-state="loading"]')).not.toBeNull();
     expect(document.querySelectorAll('h1')).toHaveLength(1);
-    expect(text(document.querySelector('[role="status"].project-state'))).toBe('Loading the match…');
+    expect(text(document.querySelector('[role="status"].sp-load'))).toBe('Loading…');
     expect(document.title).toBe('Match · SOCOM II Legacy');
   });
 
@@ -388,13 +394,13 @@ describe('LCM-8 / LCM-16: loading, polling, failure, not found', () => {
     });
     await tick();
     expect(asked).toEqual(['/api/stats/match/41-3-1762652460000']);
-    expect(document.querySelector('.project-badge[data-tone="live"]')).not.toBeNull();
+    expect(document.querySelector('.sp-badge[data-tone="live"]')).not.toBeNull();
     expect(document.getElementById('stage')).toBeNull();
     expect(timers.map((t) => t.ms)).toEqual([MATCH_PAGE_POLL_MS_ADAPTATION]);
     timers.shift()!.fn();
     await tick();
     expect(asked).toHaveLength(2);
-    expect(document.querySelector('.project-badge[data-tone="live"]')).toBeNull();
+    expect(document.querySelector('.sp-badge[data-tone="live"]')).toBeNull();
     expect(timers).toEqual([]);
   });
 
@@ -403,7 +409,7 @@ describe('LCM-8 / LCM-16: loading, polling, failure, not found', () => {
     const timers: (() => void)[] = [];
     mountMatchPage(document, window, '41-3-5', { fetch: async () => answer(answers.shift()!), setTimer: (fn) => { timers.push(fn); }, now: () => STARTED + DAY });
     await tick();
-    const link = document.querySelector<HTMLAnchorElement>('table.project-stat-table a[href="/player/Kestrel"]')!;
+    const link = document.querySelector<HTMLAnchorElement>('table.sp-board a[href="/player/Kestrel"]')!;
     link.focus();
     document.querySelector<HTMLButtonElement>('button[data-filter="round"][data-value="2"]')!.click();
     link.focus();
@@ -413,10 +419,10 @@ describe('LCM-8 / LCM-16: loading, polling, failure, not found', () => {
     const now = document.activeElement as HTMLAnchorElement;
     expect(now.tagName).toBe('A');
     expect(now.getAttribute('href')).toBe('/player/Kestrel');
-    expect(now.closest('table.project-stat-table')).not.toBeNull();
+    expect(now.closest('table.sp-board')).not.toBeNull();
     expect(document.querySelector('button[data-filter="round"][data-value="2"]')!.getAttribute('aria-pressed')).toBe('true');
-    expect(document.querySelector<HTMLElement>('.project-match-events li[data-round="2"]')!.hidden).toBe(false);
-    expect(document.querySelector<HTMLElement>('.project-match-events li[data-round="1"]')!.hidden).toBe(true);
+    expect(document.querySelector<HTMLElement>('.sp-events li[data-round="2"]')!.hidden).toBe(false);
+    expect(document.querySelector<HTMLElement>('.sp-events li[data-round="1"]')!.hidden).toBe(true);
   });
 
   it('a failed read while live (thrown, 429, 5xx) keeps the page and reads again, backing off (LCM-18d); it stops once the match has ended', async () => {
@@ -440,12 +446,12 @@ describe('LCM-8 / LCM-16: loading, polling, failure, not found', () => {
       expect(timers.map((t) => t.ms)).toEqual([waits[i]]);
       timers.shift()!.fn();
       await tick();
-      expect(document.querySelector('.project-badge[data-tone="live"]')).not.toBeNull();   // the last live scoreboard stays drawn
+      expect(document.querySelector('.sp-badge[data-tone="live"]')).not.toBeNull();   // the last live scoreboard stays drawn
     }
     expect(timers.map((t) => t.ms)).toEqual([60_000]);
     timers.shift()!.fn();
     await tick();
-    expect(document.querySelector('.project-badge[data-tone="live"]')).toBeNull();
+    expect(document.querySelector('.sp-badge[data-tone="live"]')).toBeNull();
     expect(timers).toEqual([]);
   });
 
@@ -460,10 +466,10 @@ describe('LCM-8 / LCM-16: loading, polling, failure, not found', () => {
     });
     await tick();
     expect(document.querySelector('[data-state="error"]')).not.toBeNull();
-    expect(text(document.querySelector('.project-failure p'))).toBe('The match did not load. Try again in a minute.');
+    expect(text(document.querySelector('.sp-state--error h2'))).toBe('Match did not load');
     expect(document.body.textContent).not.toContain('not found');
-    const retry = document.querySelector<HTMLButtonElement>('.project-failure button')!;
-    expect(retry.classList.contains('s2u-action')).toBe(true);
+    const retry = document.querySelector<HTMLButtonElement>('.sp-state--error button')!;
+    expect(retry.classList.contains('sp-btn')).toBe(true);
     expect(text(retry)).toBe('Try again');
     expect(timers).toEqual([]);
     fail = false;
@@ -488,6 +494,8 @@ describe('LCM-8 / LCM-16: loading, polling, failure, not found', () => {
     await tick();
     expect(document.querySelector('[data-state="missing"]')).not.toBeNull();
     expect(text(document.querySelector('h1'))).toBe('Match not found');
+    // LATER 1796: a private match is served live and ended as any other, so a 404 is only a match not recorded.
+    expect(text(document.querySelector('main p.project-lede'))).toBe('This match is not recorded.');
     expect(document.querySelector<HTMLAnchorElement>('main a.s2u-action[href="/leaderboard"]')).not.toBeNull();
     expect(document.title).toBe('Match not found · SOCOM II Legacy');
     expect(timers).toEqual([]);
@@ -505,19 +513,19 @@ describe('LCM-8 / LCM-16: loading, polling, failure, not found', () => {
     const copied: string[] = [];
     mountMatchPage(document, window, '41-3-5', { fetch: async () => answer(fixture()), setTimer: () => {}, now: () => STARTED, copy: async (t) => { copied.push(t); } });
     await tick();
-    const copy = document.querySelector<HTMLButtonElement>('button.project-match-copy')!;
+    const copy = document.querySelector<HTMLButtonElement>('button.sp-copy')!;
     copy.click();
     await tick();
     expect(copied).toEqual([window.location.href]);
     expect(text(copy)).toBe('Link copied');
-    expect(text(document.querySelector('.project-match-copied'))).toBe('Link copied');
-    expect(document.querySelector('.project-match-copied')?.getAttribute('role')).toBe('status');
+    expect(text(document.querySelector('.sp-copied'))).toBe('Link copied');
+    expect(document.querySelector('.sp-copied')?.getAttribute('role')).toBe('status');
     document.body.replaceChildren();
     mountMatchPage(document, window, '41-3-5', { fetch: async () => answer(fixture()), setTimer: () => {}, now: () => STARTED, copy: async () => { throw new Error('denied'); } });
     await tick();
-    document.querySelector<HTMLButtonElement>('button.project-match-copy')!.click();
+    document.querySelector<HTMLButtonElement>('button.sp-copy')!.click();
     await tick();
-    expect(text(document.querySelector('.project-match-copied'))).toBe('Copy failed. Copy the address from the address bar.');
+    expect(text(document.querySelector('.sp-copied'))).toBe('Copy failed');
   });
 });
 
@@ -528,16 +536,16 @@ describe('LCM-16 review fold: the live updates', () => {
     let t = STARTED + DAY;
     mountMatchPage(document, window, '41-3-5', { fetch: async () => answer(answers.shift()!), setTimer: (fn) => { timers.push(fn); }, now: () => t });
     await tick();
-    const status = document.querySelector<HTMLElement>('.project-match-live-status[role="status"]')!;
+    const status = document.querySelector<HTMLElement>('.sp-live-status[role="status"]')!;
     expect(status.textContent).toMatch(/^Updated /);
     const first = status.textContent;
-    expect(document.querySelector('.project-match-updated')?.getAttribute('role')).toBeNull();
-    expect(document.querySelector('.project-match-updated')?.getAttribute('aria-hidden')).toBe('true');
+    expect(document.querySelector('.sp-updated')?.getAttribute('role')).toBeNull();
+    expect(document.querySelector('.sp-updated')?.getAttribute('aria-hidden')).toBe('true');
     t += 60_000;
     timers.shift()!();
     await tick();
     expect(status.isConnected).toBe(true);
-    expect(document.querySelectorAll('.project-match-live-status')).toHaveLength(1);
+    expect(document.querySelectorAll('.sp-live-status')).toHaveLength(1);
     expect(status.textContent).toMatch(/^Updated /);
     expect(status.textContent).not.toBe(first);
   });
@@ -547,7 +555,7 @@ describe('LCM-16 review fold: the live updates', () => {
     const timers: (() => void)[] = [];
     mountMatchPage(document, window, '41-3-5', { fetch: async () => answer(answers.shift()!), setTimer: (fn) => { timers.push(fn); }, now: () => STARTED + DAY });
     await tick();
-    const region = document.querySelectorAll<HTMLElement>('.project-stat-wrap[role="region"]')[1]!;
+    const region = document.querySelectorAll<HTMLElement>('.sp-board-wrap[role="region"]')[1]!;
     const label = region.getAttribute('aria-label');
     region.focus();
     timers.shift()!();
@@ -566,18 +574,18 @@ describe('LCM-18d: a live re-read patches the page in place', () => {
     let t = STARTED + DAY;
     mountMatchPage(document, window, '41-3-5', { fetch: async () => answer(answers.shift()!), setTimer: (fn) => { timers.push(fn); }, now: () => t });
     await tick();
-    const still = document.querySelector('img.project-hero-still')!;
-    const board = document.querySelector('.project-match-board')!;
+    const still = document.querySelector('img.sp-hero-still')!;
+    const board = document.querySelector('.sp-board-sec')!;
     const tabs = document.querySelector('[role="tablist"]')!;
-    const updated = text(document.querySelector('.project-match-updated'));
+    const updated = text(document.querySelector('.sp-updated'));
     t += 60_000;
     timers.shift()!();
     await tick();
-    expect(document.querySelector('img.project-hero-still')).toBe(still);
-    expect(document.querySelector('.project-match-board')).toBe(board);
+    expect(document.querySelector('img.sp-hero-still')).toBe(still);
+    expect(document.querySelector('.sp-board-sec')).toBe(board);
     expect(document.querySelector('[role="tablist"]')).toBe(tabs);
-    expect(text(document.querySelector('.project-match-updated'))).not.toBe(updated);
-    expect(document.querySelectorAll('img.project-hero-still')).toHaveLength(1);
+    expect(text(document.querySelector('.sp-updated'))).not.toBe(updated);
+    expect(document.querySelectorAll('img.sp-hero-still')).toHaveLength(1);
   });
 
   it('a changed answer with the same map keeps the still element (no new image to load), and draws the new numbers', async () => {
@@ -585,15 +593,15 @@ describe('LCM-18d: a live re-read patches the page in place', () => {
     const timers: (() => void)[] = [];
     mountMatchPage(document, window, '41-3-5', { fetch: async () => answer(answers.shift()!), setTimer: (fn) => { timers.push(fn); }, now: () => STARTED + DAY });
     await tick();
-    const still = document.querySelector('img.project-hero-still')!;
-    const board = document.querySelector('.project-match-board')!;
+    const still = document.querySelector('img.sp-hero-still')!;
+    const board = document.querySelector('.sp-board-sec')!;
     timers.shift()!();
     await tick();
-    expect(document.querySelector('img.project-hero-still')).toBe(still);
-    expect(document.querySelector('.project-match-board')).not.toBe(board);
-    const kestrel = [...document.querySelectorAll('table.project-stat-table tbody tr')].find((tr) => tr.textContent?.includes('Kestrel'))!;
+    expect(document.querySelector('img.sp-hero-still')).toBe(still);
+    expect(document.querySelector('.sp-board-sec')).not.toBe(board);
+    const kestrel = [...document.querySelectorAll('table.sp-board tbody tr')].find((tr) => tr.textContent?.includes('Kestrel'))!;
     expect(kestrel.querySelectorAll('td')[1]!.textContent).toBe('12');
-    expect(document.querySelectorAll('.project-match-board')).toHaveLength(1);
+    expect(document.querySelectorAll('.sp-board-sec')).toHaveLength(1);
   });
 
   it('another map\'s still replaces the old one', async () => {
@@ -603,7 +611,7 @@ describe('LCM-18d: a live re-read patches the page in place', () => {
     await tick();
     timers.shift()!();
     await tick();
-    const imgs = document.querySelectorAll<HTMLImageElement>('img.project-hero-still');
+    const imgs = document.querySelectorAll<HTMLImageElement>('img.sp-hero-still');
     expect(imgs).toHaveLength(1);
     expect(imgs[0]!.getAttribute('src')).toBe('/api/maps/MP3/still.png');
   });
@@ -613,12 +621,12 @@ describe('LCM-18d: a live re-read patches the page in place', () => {
     const timers: (() => void)[] = [];
     mountMatchPage(document, window, '41-3-5', { fetch: async () => answer(answers.shift()!), setTimer: (fn) => { timers.push(fn); }, now: () => STARTED + DAY });
     await tick();
-    const [seals, terrorists] = [...document.querySelectorAll<HTMLElement>('.project-stat-wrap')];
+    const [seals, terrorists] = [...document.querySelectorAll<HTMLElement>('.sp-board-wrap')];
     seals!.scrollLeft = 120;
     terrorists!.scrollLeft = 48;
     timers.shift()!();
     await tick();
-    const after = [...document.querySelectorAll<HTMLElement>('.project-stat-wrap')];
+    const after = [...document.querySelectorAll<HTMLElement>('.sp-board-wrap')];
     expect(after[0]).not.toBe(seals);
     expect(after.map((w) => w.scrollLeft)).toEqual([120, 48]);
   });
@@ -631,7 +639,7 @@ describe('LCM-18d: a live re-read patches the page in place', () => {
     const tab = (k: string): HTMLButtonElement => document.querySelector<HTMLButtonElement>(`[role="tab"][data-tab="${k}"]`)!;
     const panel = (k: string): HTMLElement => document.querySelector<HTMLElement>(`[role="tabpanel"][data-tab="${k}"]`)!;
     const chip = (v: string): HTMLButtonElement => document.querySelector<HTMLButtonElement>(`button[data-filter="round"][data-value="${v}"]`)!;
-    const row = (n: number): HTMLElement => document.querySelector<HTMLElement>(`.project-match-events li[data-round="${n}"]`)!;
+    const row = (n: number): HTMLElement => document.querySelector<HTMLElement>(`.sp-events li[data-round="${n}"]`)!;
     tab('events').click();
     chip('2').click();
     timers.shift()!();
@@ -688,7 +696,7 @@ describe('LCM-18d: a live re-read patches the page in place', () => {
     await tick();
     timers.shift()!();
     await tick();
-    document.querySelector<HTMLButtonElement>('button.project-match-copy')!.click();
+    document.querySelector<HTMLButtonElement>('button.sp-copy')!.click();
     await tick();
     expect(copied).toHaveLength(1);
   });
@@ -730,21 +738,21 @@ describe('LCM-18d: the poll pauses while hidden and backs off on failure (fake t
     });
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(MATCH_PAGE_POLL_MS_ADAPTATION);        // read 2 fails
-    expect(text(document.querySelector('.project-match-live-status'))).toMatch(/^Could not update/);
-    expect(text(document.querySelector('.project-match-updated'))).toMatch(/Could not update/);
+    expect(text(document.querySelector('.sp-live-status'))).toMatch(/^Could not update/);
+    expect(text(document.querySelector('.sp-updated'))).toMatch(/Could not update/);
     await vi.advanceTimersByTimeAsync(15_000 + 30_000 + 60_000 + 60_000);
     await vi.advanceTimersByTimeAsync(MATCH_PAGE_POLL_MS_ADAPTATION);
     const gaps = at.slice(1).map((t, i) => t - at[i]!);
     expect(gaps).toEqual([MATCH_PAGE_POLL_MS_ADAPTATION, 15_000, 30_000, 60_000, 60_000, MATCH_PAGE_POLL_MS_ADAPTATION]);
-    expect(text(document.querySelector('.project-match-live-status'))).toMatch(/^Updated /);
+    expect(text(document.querySelector('.sp-live-status'))).toMatch(/^Updated /);
   });
 });
 
 describe('LCM-18d: the head\'s words', () => {
   it('one player is "1 player"; two are "2 players"', () => {
     const one = fixture({}, { players: [player({ name: 'Ghostline', side: 0 })] });
-    expect([...page(one).querySelectorAll('.project-match-facts li')].map((li) => li.textContent)).toContain('1 player');
-    expect([...page(fixture()).querySelectorAll('.project-match-facts li')].map((li) => li.textContent)).toContain('5 players');
+    expect([...page(one).querySelectorAll('.sp-facts li')].map((li) => li.textContent)).toContain('1 player');
+    expect([...page(fixture()).querySelectorAll('.sp-facts li')].map((li) => li.textContent)).toContain('5 players');
   });
 });
 
@@ -752,10 +760,63 @@ describe('LCM-18d: the head\'s words', () => {
 // variant (the stats route's `variant`, DAY-VARIANT-STATS) at `/api/maps/<STEM>/<variant>/still.png`; a plain match the
 // stem's route as before; a word off the route's form is never put in the path (central falls back to night for any other).
 describe("DAY-STILLS-2: the match page asks the match's variant's still", () => {
-  const still = (el: HTMLElement): string | null => el.querySelector<HTMLImageElement>('img.project-hero-still')?.getAttribute('src') ?? null;
+  const still = (el: HTMLElement): string | null => el.querySelector<HTMLImageElement>('img.sp-hero-still')?.getAttribute('src') ?? null;
   it("a Day match its Day still; a plain match the stem's; a malformed variant the stem's", () => {
     expect(still(page(fixture({ map: 'MP5', mapName: 'Abandoned (Day)', variant: 'day' } as Partial<MatchPageData['match']>)))).toBe('/api/maps/MP5/day/still.png');
     expect(still(page(fixture({ map: 'MP5', mapName: 'Abandoned' })))).toBe('/api/maps/MP5/still.png');
     expect(still(page(fixture({ map: 'MP5', mapName: 'Abandoned', variant: '../x' } as Partial<MatchPageData['match']>)))).toBe('/api/maps/MP5/still.png');
+  });
+});
+
+describe('LATER 1798 2c: the console look, its keys and its stylesheet', () => {
+  it('the page is the board\'s look: the .sp root, the sky, a skip link to main, one h1 -- no project shell', async () => {
+    mountMatchPage(document, window, '41-3-5', { fetch: async () => answer(fixture()), setTimer: () => {}, now: () => STARTED });
+    await tick();
+    const root = document.querySelector<HTMLElement>('.sp')!;
+    expect(root.dataset['page']).toBe('match');
+    expect(root.querySelector('.sp-sky')?.getAttribute('aria-hidden')).toBe('true');
+    expect(root.querySelector('a.s2u-skip')?.getAttribute('href')).toBe('#sp-main');
+    expect(root.querySelector('main#sp-main')).not.toBeNull();
+    expect(document.querySelector('.project-shell, .project-header, .project-footer')).toBeNull();
+    expect(root.querySelectorAll('h1')).toHaveLength(1);
+  });
+
+  it('the tabs are the board\'s pill: L1 / R1 (q / e) step them, Circle (Escape) goes back to the leaderboard', async () => {
+    const opened: string[] = [];
+    mountMatchPage(document, window, '41-3-5', { fetch: async () => answer(fixture()), setTimer: () => {}, now: () => STARTED, open: (h) => { opened.push(h); } });
+    await tick();
+    const key = (k: string): void => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); };
+    const open = (): string | undefined => document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.dataset['tab'];
+    expect(open()).toBe('overview');
+    key('e');
+    expect(open()).toBe('rounds');
+    expect(document.querySelector<HTMLElement>('[role="tabpanel"][data-tab="rounds"]')!.hidden).toBe(false);
+    key('q');
+    key('q');
+    expect(open()).toBe('weapons');                                                     // it wraps
+    key('Escape');
+    expect(opened).toEqual(['/leaderboard']);
+  });
+
+  it('Down steps through the scoreboard\'s players (each a link), in order', async () => {
+    mountMatchPage(document, window, '41-3-5', { fetch: async () => answer(fixture()), setTimer: () => {}, now: () => STARTED, open: () => {} });
+    await tick();
+    const items = [...document.querySelectorAll<HTMLElement>('[data-sp-item]')];
+    expect(items.length).toBeGreaterThan(3);
+    expect(items.every((i) => i.matches('a[href^="/player/"]'))).toBe(true);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(items[0]);
+    items[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(items[1]);
+  });
+
+  it('the stats pages\' stylesheet holds the match rules; site.css keeps none', () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const css = readFileSync(resolve(here, '../src/site/statsPage.css'), 'utf8');
+    expect(css).toMatch(/\.sp-side-name \{[^}]*text-transform: none/);
+    expect(css).toMatch(/\.sp-board td \{[^}]*text-align: right;[^}]*font-variant-numeric: tabular-nums/);
+    expect(css).toMatch(/\.sp-board \.sp-board-player \{[^}]*position: sticky;[^}]*left: 0/);
+    expect(css).toMatch(/\.sp-awards \{[^}]*grid-template-columns: repeat\(var\(--sp-awards-n, 5\), minmax\(0, 1fr\)\)/);
+    expect(readFileSync(resolve(here, '../src/projectSite/site.css'), 'utf8')).not.toMatch(/project-match-|project-award|project-stat-table/);
   });
 });

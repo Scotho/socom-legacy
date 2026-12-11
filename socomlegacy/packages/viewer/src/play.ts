@@ -8,6 +8,8 @@ import type { Pose } from './camera';
 import type { FireEvent } from './fire';
 import { pressedSince, releasedSince, type Input } from './gamepad';
 import { HELD_ITEM, HeldMounts, ITEM_NODE, heldSkeleton, launchPoint, mountMatrix, muzzlePoint, PISTOL_ITEM, type Carries, type Mount } from './heldItem';
+import { AIM_DIR_FRAME_READING, AimDirLag, AimGoalLatch, aimDirOf, aimDot } from './aimSettle';
+import { throwAimOrigin } from './throwAim';
 import type { Firearm } from './kit';
 import type { MotionEntry, MotionTable } from './motionTable';
 import { ACTION_CLIPS, actionRoots, type MoverActionName, type Stance, type WalkMode } from './walk';
@@ -15,7 +17,7 @@ import type { PlaySnapshot } from './mover';
 import { ownedBoxes, refreshBoxes, type BoneBox, type HitBody } from './net/hitVolumes';
 export { actionRoots };
 import { SEAL_ANIMS, oneShotSeconds, type AnimSet } from './locomotion';
-import { reloadMoving, type ReloadItem, type ReloadStance } from './reloadClip';
+import { isReloadingClip, reloadClip, reloadMoving, type ReloadItem, type ReloadStance } from './reloadClip';
 import { reloadCutOf, type ReloadCutNote } from './reloadLock';
 import { WeaponPose, type WeaponPoseStats } from './weaponPose';
 import { bendTable, RecoilBend, RECOIL_BEND_MUZZLE_READING, unlayBend } from './recoilBend';
@@ -240,6 +242,16 @@ export class Play {
   private drawn: Camera | null = null;
   /** WEAPON: the rifle's raise (`./weaponRaise`), its layers over the clips (`./weaponPose`), the hand's node. */
   private readonly raise = new WeaponRaise();
+  /** LATER 1485 (1a): `m_aim_dir`, one update old (`AimDirLag`; latched before the animator steps). */
+  private readonly aimLag = new AimDirLag();
+  /** LATER 1485 (1a): `m_aim_goal`, re-formed each update before `aimLag`'s read (`AimGoalLatch`; UpdateAimDir, then AimWeapon). */
+  private readonly aimGoalLatch = new AimGoalLatch();
+  /** LATER 1485 (1a): the camera's aim point (+0x1464) the page hands (`setAimPointSource`), or none. */
+  private aimPointSource: (() => readonly number[] | null) | null = null;
+  /** LATER 1485 (1a): the held firearms' `aimpoint` (the model's point, as `muzzleAt`), and the last posed height over the feet. */
+  private aimpointAt: Pnt3D | null = null;
+  private sidearmAimpoint: Pnt3D | null = null;
+  private aimpointHeight: number | null = null;
   /** The raise's weight this frame, for the animator (`MoverSnapshot.aimWeight`). */
   private aimWeight = 0;
   private weaponPose: WeaponPose | null = null;
@@ -289,6 +301,8 @@ export class Play {
   private corpseGone = false;
   /** NU-11b H2: the seat a ghost this frame (`frame`'s `ghost`): its own body not drawn. */
   private ghost = false;
+  /** OWN-CORPSE-WATCH: this frame's body is the corpse the walk hands off the view (`WalkMode.corpseSnapshot`): drawn in fly mode. */
+  private corpseOffView = false;
   /**
    * OBF-15 (OBF.R9): the weapons the page's own seat dropped (`dropHeld`), off its dead body until the respawn -- the
    * dying console's drop is the weapon node taken off the body's mount, the mount cleared (`FUN_0059f730`
@@ -311,6 +325,9 @@ export class Play {
     for (const o of [this.weapon, this.sidearm]) if (o && view) view.group.add(o);
     if (view) for (const name of this.gearShown) view.setGearVisible(name, true);   // PB-1: the satchel, if carried
     this.last = null;
+    this.posedYaw = 0;                                 // LATER 1485 (1a) re-check F1: no old body's yaw under 'world'
+    this.aimGoalLatch.reset();                         // LATER 1485 (1a): a new body's goal and aimpoint height
+    this.aimpointHeight = null;
     this.held.reset();
     this.raise.reset();
     this.raiseFeed.reset();
@@ -364,6 +381,7 @@ export class Play {
     this.weapon = object;
     this.muzzleAt = object ? muzzlePoint(points) : null;
     this.launchAt = object ? launchPoint(points) : null;
+    this.aimpointAt = object ? aimpointOf(points) : null;
     this.hangHeld(object);
   }
 
@@ -380,6 +398,7 @@ export class Play {
     if (this.sidearm !== object) { this.sidearm?.removeFromParent(); releaseRenderObjects(this.sidearm); }   // LATER 922
     this.sidearm = object;
     this.sidearmMuzzle = object ? muzzlePoint(points) : null;
+    this.sidearmAimpoint = object ? aimpointOf(points) : null;
     this.hangHeld(object);
   }
 
@@ -518,6 +537,15 @@ export class Play {
   }
 
   /**
+   * L50 fold (the fable review's F1; `./fire` `FireSource.reloadCounted`): whether IsReloading counts the clip `family`
+   * pushes now -- `FUN_005a82e0`'s pick for the stance and the speed (`reloadSeconds`' own: `./reloadClip` `reloadClip`)
+   * tested against `FUN_005a7ab0`'s lists (`isReloadingClip`: the shotgun's moving reload and pump read no).
+   */
+  reloadCounted(family: ReloadItem | null = null): boolean {
+    return isReloadingClip(reloadClip(this.stance, this.movingForReload(), family ?? this.item));
+  }
+
+  /**
    * M4: the posed primary's `firepoint_203` in the world, as `muzzle` poses the `firepoint` -- null when the model names
    * none (`./fire` `FIREPOINT_203_READING`), with the pistol in hand, or before a pose.
    */
@@ -542,6 +570,94 @@ export class Play {
     const p = transformPoint(Float32Array.from(object.matrix.elements), at[0], at[1], at[2]);
     return p ? actorToWorld(last.feet, last.yaw, this.unbent(p, this.item)) : null;
   }
+
+  /**
+   * LATER 1485 (1a), an instrument with no verdict (`./aimSettle`): `m_aim_dir` -- the held weapon node's posed +X in the
+   * world, as AimWeapon (`FUN_005ae4b0`) forms it each update -- for the hand's fire class (the rifle 1, the sidearm 2),
+   * or null with no body, weapon or play, or the weapon not in the hand (as `muzzle()`). The launcher's class 4 rides
+   * its own node (`launcherNode`) and is not read here (named). Read only: nothing the page or the room decides uses it.
+   * One update old (`AimDirLag`): AimWeapon reads the matrices in the body's PreTick, before the update poses the body
+   * (RAISE-POSE v2: the pose of row n is `m_aim_dir` of row n+1), so this is the pose the LAST update left.
+   */
+  aimDir(): [number, number, number] | null {
+    // The 1485 review's F2: the lag holds the body-frame vector (`AIM_DIR_FRAME_READING`), turned by the yaw at the read.
+    const v = this.aimLag.value, last = this.last;
+    if (!v || !last) return null;
+    return AIM_DIR_FRAME_READING === 'body' ? actorToWorld([0, 0, 0], last.yaw, v) : v;
+  }
+
+  /**
+   * The held weapon node's +X as the matrices stand now (`aimDir`'s source, latched at an update's start): in the body's
+   * frame (`AIM_DIR_FRAME_READING` 'body'); 'world' would turn it by the yaw that posed it, kept as `posedYaw`.
+   */
+  private posedAimDir(): [number, number, number] | null {
+    const last = this.last, skeleton = this.skeleton;
+    const pistol = this.item === 'pistol';
+    const object = pistol ? this.sidearm : this.weapon;
+    if (!last || !skeleton || !object || !this.animator || this.drawnMounts()[this.item] !== 'hand') return null;
+    if (skeleton.indexOf(this.item) < 0 || !this.held.placed(this.item)) return null;
+    const local = aimDirOf(object.matrix.elements, pistol ? 2 : 1);
+    return AIM_DIR_FRAME_READING === 'body' ? local : actorToWorld([0, 0, 0], this.posedYaw, local);
+  }
+
+  /**
+   * LATER 1485 (1a), an instrument with no verdict (`./aimSettle` `aimGoalOf`): `m_aim_goal` in the world -- the goal
+   * UpdateAimDir (r0004 `FUN_005e6690`) forms each update toward the camera's aim point, clamped by CalcAimGoal
+   * (`FUN_005e6dd0`, `./throwAim` `coneHold`), held in the body's frame and turned by the yaw at the read as `aimDir()`.
+   * Null before a point was handed or with no play. Read only: nothing the page or the room decides uses it.
+   */
+  aimGoal(): [number, number, number] | null {
+    const g = this.aimGoalLatch.value, last = this.last;
+    if (!g || !last) return null;
+    return AIM_DIR_FRAME_READING === 'body' ? actorToWorld([0, 0, 0], last.yaw, g) : g;
+  }
+
+  /** LATER 1485 (1a): HandleFireWeapon's dot (r0004 `FUN_005e6660`, D4:L517236) of `aimDir()` and `aimGoal()`, or null. Read only. */
+  aimDot(): number | null {
+    const d = this.aimDir(), g = this.aimGoal();
+    return d && g ? aimDot(d, g) : null;
+  }
+
+  /**
+   * LATER 1485 (1a): the camera's aim point the goal is formed toward (+0x1464, CheckDIShoot r0004 `FUN_005b0370` through
+   * SetAimPointW `FUN_005e6cb0` keep 0), asked once an update; null clears it (no goal is formed: the last stays).
+   */
+  setAimPointSource(read: (() => readonly number[] | null) | null): void {
+    this.aimPointSource = read;
+  }
+
+  /**
+   * LATER 1485 (1a): UpdateAimDir's step (WeaponsTick D4:L536409, before AimWeapon's at D4:L536410): the goal toward the
+   * handed point from the body's x / z at the aimpoint's height (`AIMPOINT_NODE_HEIGHT_PLACEHOLDER`: the posed
+   * `aimpoint` as the matrices stand at the update's start, else the last posed height, else the stance's constant).
+   */
+  private formAimGoal(): void {
+    const last = this.last;
+    if (!last) return;
+    const posed = this.posedAimpointHeight();
+    if (posed !== null) this.aimpointHeight = posed;
+    const height = this.aimpointHeight ?? throwAimOrigin(this.stance).up;
+    this.aimGoalLatch.update(this.aimPointSource?.() ?? null, { feet: last.feet, yaw: last.yaw, height }, this.stance);
+  }
+
+  /** The held firearm's posed `aimpoint` over the feet (y in the body's frame, the bend taken out as `muzzle()`), or null. */
+  private posedAimpointHeight(): number | null {
+    const last = this.last, skeleton = this.skeleton;
+    const pistol = this.item === 'pistol';
+    const at = pistol ? this.sidearmAimpoint : this.aimpointAt, object = pistol ? this.sidearm : this.weapon;
+    if (!last || !skeleton || !at || !object || !this.animator || this.drawnMounts()[this.item] !== 'hand') return null;
+    if (skeleton.indexOf(this.item) < 0 || !this.held.placed(this.item)) return null;
+    const m = object.matrix.elements;
+    const p: [number, number, number] = [
+      m[0]! * at[0] + m[4]! * at[1] + m[8]! * at[2] + m[12]!,
+      m[1]! * at[0] + m[5]! * at[1] + m[9]! * at[2] + m[13]!,
+      m[2]! * at[0] + m[6]! * at[1] + m[10]! * at[2] + m[14]!,
+    ];
+    return this.unbent(p, this.item)[1];
+  }
+
+  /** LATER 1485 (1a): the yaw the matrices were last posed at (the 'world' reading's turn; `AIM_DIR_FRAME_READING`). */
+  private posedYaw = 0;
 
   /** Research 442 (B): `muzzle()`'s firepoint on the gun as DRAWN, the recoil bend kept (`WeaponStats.drawnMuzzle`). */
   private drawnMuzzle(): [number, number, number] | null {
@@ -666,7 +782,7 @@ export class Play {
    * death state with its body node's opacity 0, made inactive (`FUN_002b7d60` D:L158634-158638 -> `FUN_00543d50`
    * D:L410437-410441) -- until the round's reload (`FUN_002232a0` D:L75846-75849 -> `FUN_00543b90`); the default, none.
    */
-  frame(dt: number, walk: Pick<WalkMode, 'snapshot' | 'view'> & Partial<Pick<WalkMode, 'setPosedRoot' | 'mover' | 'setActionRoots' | 'setMotionTable' | 'victoryMotionActive' | 'isDead' | 'spawns' | 'launcherSetOn'>>, camera: Camera, real = dt, ownCorpseS = Infinity, ghost = false): void {
+  frame(dt: number, walk: Pick<WalkMode, 'snapshot' | 'view'> & Partial<Pick<WalkMode, 'setPosedRoot' | 'mover' | 'setActionRoots' | 'setMotionTable' | 'victoryMotionActive' | 'isDead' | 'spawns' | 'launcherSetOn' | 'corpseSnapshot'>>, camera: Camera, real = dt, ownCorpseS = Infinity, ghost = false): void {
     // NU-12 B1 (research 328 R328.1-R328.2): a spawn of the walk's (`WalkMode.spawns`, counted by its `respawn`) is the
     // original's rebuild of the body: its animation dropped before this frame (`respawn`), so it draws `Stand` alone.
     const spawns = walk.spawns?.();
@@ -693,8 +809,13 @@ export class Play {
       walk.setMotionTable?.(this.clips?.table ? new Map(this.clips.table) : null);   // PF-17: `WalkMode.fireAllowed`'s NoFire
       this.rootsSent = true;
     }
-    const snap = walk.snapshot();
-    this.kind = snap === null ? 'fly' : walk.view() === 'scope' ? 'scope' : 'third';
+    // OWN-CORPSE-WATCH (research 317 §1.4, R317.1): off the view -- a classic dead player's teammate view, the walk's fly
+    // mode -- the own corpse still lies where it fell, in its death clip (`WalkMode.corpseSnapshot`), and is drawn as on
+    // the death camera, under the same corpse rules (`corpseGone`, `ghost`); the frame stays the fly camera's (`kind`).
+    const walked = walk.snapshot();
+    const snap = walked ?? (dead ? walk.corpseSnapshot?.() ?? null : null);
+    this.kind = walked === null ? 'fly' : walk.view() === 'scope' ? 'scope' : 'third';
+    this.corpseOffView = walked === null && snap !== null;
     // WEAPON: the rifle's raise from the trigger and the aim while walking. In fly mode the body left standing keeps
     // the rifle where the play left it (the raise does not tick) and a reload stops.
     if (snap) {
@@ -893,7 +1014,7 @@ export class Play {
     this.hitStale = true;                              // PAGE-AIM-ALLOC: the placement and the pose may change below
     const view = this.body;
     if (!view) return;
-    view.setVisible(bodyVisible(this.kind, this.flyToggle) && !this.corpseGone && !this.ghost);   // PAR-91: the own corpse past its rule; NU-11b H2: a ghost's
+    view.setVisible((bodyVisible(this.kind, this.flyToggle) || this.corpseOffView) && !this.corpseGone && !this.ghost);   // PAR-91: the own corpse past its rule; NU-11b H2: a ghost's; OWN-CORPSE-WATCH: the corpse off the view
     if (snap) {
       this.lastFeet[0] = snap.feet[0]; this.lastFeet[1] = snap.feet[1]; this.lastFeet[2] = snap.feet[2];
       if (snap.drawnFeet) {
@@ -912,7 +1033,10 @@ export class Play {
       this.recoilState.value = this.recoil.value;
       this.recoilState.hand = this.item;
       mover.recoilBend = this.recoilState;
-      this.animator.step(dt, mover);
+      // LATER 1485 (1a): UpdateAimDir's goal, then AimWeapon's read of the pose the last update left, THEN the pose
+      // steps (`AimDirLag.update`; WeaponsTick D4:L536409-536410).
+      const animator = this.animator;
+      this.aimLag.update(() => { this.formAimGoal(); return this.posedAimDir(); }, () => { animator.step(dt, mover); this.posedYaw = mover.yaw; });
       this.hitStale = true;                            // PAGE-AIM-ALLOC: an ask from inside the step (a listener) is not kept
       view.setPose(this.skeleton.local);
     }
@@ -963,4 +1087,10 @@ function restHolds(skeleton: Skeleton, clips: readonly MotionClip[]): void {
 export function actorToWorld(feet: readonly number[], yaw: number, v: readonly [number, number, number]): [number, number, number] {
   const r = (yaw * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
   return [feet[0]! + v[0] * c + v[2] * s, feet[1]! + v[1], feet[2]! - v[0] * s + v[2] * c];
+}
+
+/** LATER 1485 (1a): the weapon model's `aimpoint` (the sight; scene `weapon.ts`), in its own frame, or null when it names none. */
+function aimpointOf(points: readonly WeaponPoint[]): Pnt3D | null {
+  const p = points.find((q) => q.name === 'aimpoint');
+  return p ? [p.at[0], p.at[1], p.at[2]] : null;
 }

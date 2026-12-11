@@ -319,6 +319,11 @@ run at 76f831e29 over the dev host's disc tree, are under each item; the open te
     references parented 0xf9), `otc_headlook` and `otc_random_headlook` (`head`, 0xf9): 53 parents 0xf9 a map, 636 on
     the twelve. No placed node is named `player` on any campaign map, so `readMapMeta` places none of them, before or
     after B2.
+  - *CMD26-MOTION (2026-11-28; reading, pending review):* command 26 is decoded and run since (research 237 §6,
+    `SI_SCRIPT_MOTION_PLACEHOLDER`; `@s2u/scene` `siScript.ts`): the u16 at +4 is the count of its 60-byte sub-records,
+    each naming a node of the running animation (+5) and a SoftImage script of its set (+7) whose `Script_Data` frames it
+    plays on the command's clock (`FUN_0025f050` / `FUN_0025f1b0` / `FUN_0025f3c0`, D:L108529-108801). Its run on a
+    campaign map still waits on a placed `player` (above); the variants were not re-surveyed.
 - **U2. Who starts it:** every `CALL_ANIMATION` naming it in either set, every `actions.rdr` record naming it, and
   whether its flags start it with the set. Settled by the same survey.
   - *Survey:* one command on the disc names it: M51's `m51obj1` (flags 0x22, not with its set) runs `CALL_ANIMATION

@@ -150,6 +150,7 @@ export class ForgeNpc {
     this.client = new NetClient({
       url: 'loopback:', map: map.stem, name: `NPC ${id - NPC_SEAT_BASE + 1}`, socket: loop.socketAs(id),
       types: () => ({ seal: marker.type, terrorist: marker.type }),
+      pageKind: () => undefined,   // LATER 2031 (an instrument): an NPC is not a player's page, so its hello names no page kind
     }, this.walk);
     this.client.on((ev: ServerEvent) => {
       if (ev.type === 'spawn' && ev.id === id) {

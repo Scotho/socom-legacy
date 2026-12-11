@@ -79,8 +79,10 @@ describe('PP-5: the Prone bind and the Stance mode', () => {
     expect(STANCE_MODE_ABOUT.endsWith(` ${String(note)}`)).toBe(true);
     expect(String(note)).toMatch(/USB DualShock 3/);
     expect(String(note)).toMatch(/Chrome or Edge/);
-    expect(String(note)).toMatch(/no driver wrapper/);
-    expect(String(note)).toMatch(/Button mapping > Connect USB pressure controller/);
+    expect(String(note)).not.toMatch(/no driver wrapper/);   // DS3-SXS: on Windows, DsHidMini in SXS mode is the supported way
+    expect(String(note)).toMatch(/on Windows, with DsHidMini in SXS mode/);
+    expect(String(note)).toMatch(/Button mapping > Pressure controller,/);   // DS3-SXS UI review F2: the one row's name
+    expect(String(note)).not.toMatch(/Connect USB pressure controller/);
     expect(String(note)).toMatch(/SEPARATE/);
     expect(STANCE_MODE_ABOUT.split(/(?=SEPARATE:)/)).toHaveLength(2);   // the note names SEPARATE without a colon
   });

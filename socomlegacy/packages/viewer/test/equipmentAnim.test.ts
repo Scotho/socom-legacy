@@ -281,7 +281,7 @@ describe('the page\'s thrower plays the type\'s clip for its hand (GrenadeThrowe
   });
 
   it('a throw with the pistol in the hand: the rifle\'s seal_throwgrenade; a light one, the rifle\'s toss, let go at 1.067 s (LATER 1442)', () => {
-    for (const [frames, want] of [[40, 'seal_throwgrenade seal_throwgrenade 0.710'], [6, 'seal_tossgrenade seal_tossgrenade 1.067']] as const) {
+    for (const [frames, want] of [[40, 'seal_throwgrenade seal_throwgrenade 0.710'], [10, 'seal_tossgrenade seal_tossgrenade 1.067']]   /* LATER 1302: 10 frames, was 6 */ as const) {
       // LANE-KILL B-06: the aim is the body's vector toward the camera's aim point (r0004 `0x5e6690`) and the release
       // clearance casts 25 u along it (r0004 `0x54e6f0`): `starts`' camera east onto the wall 15 u off (C4's reticle)
       // walls the throw, as the original refuses one at 20 u at the default look (KILL-LATCH-PC2 s2). The clip under test

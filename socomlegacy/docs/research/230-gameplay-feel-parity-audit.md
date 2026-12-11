@@ -447,7 +447,8 @@ D:L415006, D:L415079-415087) stand.
   the 0x2a settle takes the *stored* `+0x2e4` (D:L446582-446597), whatever the last pick wrote. The root keys and the
   crate's geometry were not re-measured by this review.
 - *Qualification 3 -- the landing counterfactual (Decider 2) is too strong.* `FUN_005af590` runs only while
-  `DAT_004365e8 <= 0` (D:L466654; `FUN_001ecb10` assigns it 10 at D:L51045), and its severity uses the fall speed
+  `DAT_004365e8 <= 0` (D:L466654, r0004 D4:L507844 (B3-29); `FUN_001ecb10` assigns it 10 at D:L51045), and its severity
+  uses the fall speed
   passed in: "would push Jump land or land hard" holds only under that guard, and the place clip's small travel does
   not by itself establish the three-component speed under 20.
 - **The capture's trace, enlarged (H162):** the owner's crate, facing, cut moment and stick timing; then per tick from
@@ -586,14 +587,38 @@ counted off the disc by PAR-50, below).
     relocations) at 0x583530, its fourth gate, and a hit refuses the standing and the running jump (pilot key job B-20,
     a reading pending review); B-20's capture of r0004 (Shadow PC 1, unreviewed) refused a standing jump under
     Frostfire's tunnel roof 6 of 6. The main controller ruled those the capture PTW.R1 waited for; D13's two roof cases
-    now pass. Still open: the head's height (`JUMP_HEAD_READING`) and D13's crouch-running half. **A known bias**
+    now pass. Still open: the head's height (`JUMP_HEAD_READING`) and D13's crouch-running half -- both built since as
+    the posed head (JUMP-POSED-HEAD, below). **A known bias**
     (B-20's fresh review, F1): the running jump's ray also starts from the idle stand head 17.394, 1.6-2.0 above the
     port's posed running head (`POSED_HEAD_READING`, 15.40-15.76), so its top is 38.39 where the posed head's is near
     36.4-36.8, and a roof in that band refuses a running jump the original may take (PC 4's MP2 census: 2,489 of 7,879
     blocked cells have a roof 36-38 over the floor); crouched and moving the bias runs the other way. Follow-up: the
     moving head from the posed table (a reading, pending review); the settling capture, a running jump on r0004 under a
     37-38 ceiling. The capture's own press points are held by `packages/viewer/test/b20JumpRoof.test.ts` (MP2: the ray
-    clear where the running jump went, closed where the standing jump was refused). The walk's other probes (`isWallSurface`, the prone gate, the ground probe) keep their
+    clear where the running jump went, closed where the standing jump was refused). **JUMP-POSED-HEAD (LATER 1364,
+    2026-11-27; reading, pending review): the follow-up, built.** A playtest report -- "invisible collision height
+    prevents players from jumping off the 2nd-floor middle building balcony on Desert Glory" -- is this bias: MP6's
+    three second-floor balconies of the middle building (floor y 40; about (1632, 1558) and (1632, 1633) on its east
+    side, (1447, 1558) on its west) stand under the third floor's balconies, whose underside
+    (`worldmodel/building_wc2/fl2di2`, ditype 2, camera type 0, material 22, normal (0, -1, 0), y 77) is 37.000 over
+    them at each (the fixture `RUN/MP6.ZDB` through `simMapFromBytes`) -- inside the idle head's ray (top 38.394), over
+    the run's (top 36.761). The rail (`worldmodel/building_wc2`, appflags 0, y 40-52, its inner face at x 1641.89 east
+    and 1437.97 west) stops no jump; the jump was never taken. Re-read at
+    socom2-decomp's matching source (`docs/atlas/decomp/tree/src/gamez/zseal/seal_body.cpp:1109-1134`,
+    `HasJumpHeadroom`, the atlas's twin of `FUN_0057f150`; source inspection): `PartInSpace(seal->m_head, 0, &pos, 0)`
+    -- the head part's place in the body's space, as posed -- `pos.y += 1.0f`, the point `(0, pos.y, 0)` through the
+    node's matrix, 20 up. So `JUMP_HEAD_READING` is `'posed'`: the head the head line takes (`wallHeadLine`, less its
+    + 2) -- moving on the ground the cycle's greatest head (`POSED_HEAD_READING`; raised, `POSED_HEAD_AIMED_READING`),
+    the crouch run the standing table's (D13's crouch-running half: its ray tops at 36.761, where the crouch idle's
+    10.138 topped at 31.138), at rest the head AS POSED -- the posture's idle head with the rifle lowered (17.394), 15.806 with it raised (`POSED_HEAD_AIMED_READING`; the original 15.57-15.58 by HEAD-HEIGHT-r0004, the code the closer reading; the Fable source re-read of 2026-11-27): so the balcony's standing jump is refused only with the rifle lowered (38.37 against the roof's 37.00) and clears raised (36.806; the original 36.58) (the standing jump under a roof, B-20's capture,
+    unchanged). The page and the room run the one `Walker.jumpClear`. Held by
+    `packages/viewer/test/jumpPosedHead.test.ts`: unit tests of the transcription on a synthetic roof, and a
+    fixture-tier run on MP6's hull (a run from the room onto the balcony, the jump taken, over the rail, down to the
+    ground; the standing jump there refused). Open, named: the cycle's phase is not followed (the greatest head stands
+    for every phase), so a roof within the cycle's span refuses where the original's ray at a low phase would pass --
+    at MP6's balconies the margin is 0.239 at a full stick and gone at a 0.9 stick (16.006, top 37.006); the table is
+    the port's animator's, met against the original's run head at 0.75 and 1.0 only (`wallHeadLine`). Still owed: a
+    running jump on r0004 under a 37-38 ceiling -- MP6's balcony is one -- and D13's crouch-running press (§7). The walk's other probes (`isWallSurface`, the prone gate, the ground probe) keep their
     own filters; `segment.ts`'s `isCameraSurface` (the camera's) is unchanged, its material half still unmodelled there.
     One `Walker` serves the page and the room.
   - *Held by* `packages/viewer/test/parity/movement.test.ts`, the PAR-50 block, each case for both rays: a type-2
@@ -667,7 +692,7 @@ counted off the disc by PAR-50, below).
 
 | name | value | what it stands in for | what would settle it |
 |---|---|---|---|
-| `JUMP_HEAD_READING` (`viewer/src/mover.ts`) | `'idle'`: the jump ray's foot is the stance's idle head (`seal_stand` 17.394, `seal_crouch` 10.138) + 1, up 20 | the posed head node `actor+0x308` at the press (`FUN_0057f150` D:L441263-441271), which moves with the clip (research 217 §2.3) | D13's capture (§7): a jump pressed standing and crouch-running under a low roof, the head node's height and the ray's answer (`jump` asks the ray since B-20, 2026-11-22: the r0004 read and a standing-jump capture; the head's height is still this reading) |
+| `JUMP_HEAD_READING` (`viewer/src/mover.ts`) | `'posed'` (JUMP-POSED-HEAD, LATER 1364, 2026-11-27; reading, pending review): the jump ray's foot is the head the head line takes (`wallHeadLine`, less its + 2) + 1, up 20 -- moving on the ground the cycle's greatest head (`POSED_HEAD_READING`: a full-stick run 15.761; the crouch run the standing table's), at rest the posture's idle head (`seal_stand` 17.394, `seal_crouch` 10.138). `'idle'` (B-20, the port before): the stance's idle head whatever plays | the posed head node `actor+0x308` at the press (`FUN_0057f150` D:L441263-441271; socom2-decomp's `HasJumpHeadroom`, `PartInSpace(seal->m_head, ...)`), which moves with the clip (research 217 §2.3); the cycle's phase is not followed | LATER 1364's capture, a running jump on r0004 under a 37-38 ceiling (MP6's second-floor balconies are one), and D13's (§7): a jump pressed crouch-running under a low roof, the head node's height and the ray's answer |
 
 ## 4. Input timing, edges and buffering
 
@@ -1259,7 +1284,8 @@ pushed in the air" (§5.2.2, corrected there) and the airborne half of `FLINCH_I
   refused in the air on its own (`FUN_005c2a90` D:L477395, `+0x105e` bit 0x20; `FUN_005b4340(actor, 3)`
   D:L469506-469511), as the room's `reload` and the page's `Fire.reload` refuse it first.
 - *The clipless landing with the flinch under the fall.* On the landing tick the ground pick clears bit 0x20
-  (`FUN_0059b440` D:L456508, D:L456528, called at D:L466809) and the airborne hold (`FUN_0059ad30` D:L456319; PAR-65's
+  (`FUN_0059b440` D:L456508, D:L456528, called at D:L466809) and the airborne hold (`FUN_0059ad30` D:L456319, r0004
+  D4:L497343 (B3-36); PAR-65's
   review corrected the citation), and `FUN_005af930`'s landing branch (D:L466884-466911; the current
   action the fall) pops the top once (`FUN_00589aa0`, D:L466900-466901, the stack deeper than one): the fall goes and
   `FUN_0028da00` hands back the play under it -- the flinch -- writing `+0x174` from its `+0x2b` (D:L135104) and, the fall
@@ -1809,7 +1835,8 @@ a later brief, and the wire is the online seat's (redotcom-c1): this section pro
   table lists them (35 and 24 keys, 28 parts). The moving pair (`[166]`, `[167]`) has no `NoInterrupt` (§5.2.8). A
   one-shot lasts its `playback` whatever its `max_velocity` (research 201, U-MOTION-PLAYBACK-RULE); only the driver's end
   test (below) counts for the body.
-- *Their push: the stack, never the second channel.* The raise takes the set (`FUN_0058c350`, D:L462105) and pushes
+- *Their push: the stack, never the second channel.* The raise takes the set (`FUN_0058c350`, D:L462105 = r0004
+  D4:L503148, B3-27) and pushes
   `FUN_00588bc0(actor, DAT_003df0e0 | DAT_003df0e8, 1, 0, 0)` (D:L462112-462116); the still lower pushes the same type
   with `(.., 0, 1, 0)` (D:L462069-462070, D:L462078-462079), its fourth argument the reverse (D:L446300-446301 ->
   `FUN_0028c160`). `FUN_00588bc0` sends a motion to the second channel only when its row's `BlendOverlay` bit is set
