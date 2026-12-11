@@ -76,7 +76,7 @@ import { CONTENT_METRES_PER_UNIT_ADAPTATION, contentPieceHull, type ContentResol
 import type { ContentLoadStage } from '../packs/content/map';
 import { FORGE_DOCK_LAYOUT_KEY, FORGE_PANELS_KEY, FORGE_VIEW_KEY, pageIndexedDb, pageSettings } from '../pageStore';
 import { agentChangedRefs, agentStepCount, decodeHistoryStep, encodeHistoryStep, History, historyCaption, foldGeometryEdit, recordEdit, recordGeometryEdit, recordSelection, redoMeta, stampSelection, undoAgentRun, undoMeta, undoWhile,
-  type AgentRunUndo, type HistoryMeta } from './history';
+  type AgentRunUndo, type HistoryMeta, historyList, historyMoveTo } from './history';
 import { doorsAfter, groundWithout, linesWithout, placementOf, placementOwners, placementsOf, propsWithout, type Placement } from './hide';
 import { addAll, others, QuickHideKeys, quickHideNotice } from './quickHide';
 import { FORGE_MATCHING_CLASS } from './matchState';
@@ -186,6 +186,9 @@ import { createToolSettingsDock, TOOL_SETTINGS_PANEL } from './toolSettingsDock'
 import { buildInspector, inspectorPanel, dataRows, showInspectorData, type InspectorEditor } from './panels/inspectorPanel';
 import { buildTextureInspector, type TextureInspectorHooks } from './panels/textureInspector';
 import { buildUvEditor, UV_EDITOR_PANEL, type UvEditor } from './panels/uvEditor';
+import { buildHistoryPanel, HISTORY_PANEL } from './panels/historyPanel';
+import { isSurfaceHit } from './surfaceHit';
+import { MEASURE_GROUND_GAP, MEASURE_KEYS_HELP, MEASURE_MODES, MEASURE_RADIUS_MAX, MEASURE_RADIUS_MIN, MEASURE_UNITS, MeasureTool, measureOf, measureSettingsOf, SNAP_LABELS, SNAP_ORDER, type MeasureMode, type MeasureSettings, type MeasureUnits } from './measureTool';
 import { ScatterBrush } from './scatterBrush';
 import { buildSurfaceInspector } from './panels/surfaceInspector';
 import { buildScriptGraph, type FlagUse, type GraphStep, type LegendFlag, type LegendSequence, type ScriptView } from './panels/scriptGraph';
@@ -590,6 +593,8 @@ const ICON: Record<string, string> = {
   turn: '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/>',
   // The gizmo's spaces: World a globe; Local an object's own axes on a tilted box.
   world: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
+  // The Measure tool's button (2026-12-08): a ruler, its ticks along it.
+  ruler: '<path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>',
   local: '<path d="M5 8l7-4 7 4v8l-7 4-7-4z"/><path d="M12 12v8M12 12l7-4M12 12L5 8"/>',
   // An object shown or hidden in the editor (the Outliner's eye).
   eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
@@ -647,6 +652,8 @@ const ICON: Record<string, string> = {
   reset: '<path d="M3 11a9 9 0 1 1 2.64 6.36"/><path d="M3 4v7h7"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
+  // The History panel's tab (2026-12-08): a clock turned back.
+  panelHistory: '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 2"/>',
   redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>',
   lobby: '<circle cx="8" cy="8" r="3"/><circle cx="16" cy="8" r="3"/><path d="M2 20c0-4 3-6 6-6s6 2 6 6M10 20c0-4 3-6 6-6s6 2 6 6"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/>',
@@ -1192,8 +1199,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   }
   /** The mode picker's value for the editor as it stands: Object, Geometry, or Collision mode (Geometry's on the collision). */
   /** The editor as it stands: Object mode, or Geometry mode on its Geometry or its Collision layer (`isCollision`). */
-  const editModeNow = (): 'object' | 'modelling' | 'collision' | 'texture' | 'vertex' | 'navigation' => (navOn ? 'navigation' : !geometry?.isActive() ? 'object'
-    : geometry.isCollision() ? 'collision' : geometry.isTexturing() ? 'texture' : geometry.isVertexPainting() ? 'vertex' : 'modelling');
+  const editModeNow = (): 'object' | 'modelling' | 'collision' | 'texture' | 'vertex' | 'displacement' | 'navigation' => (navOn ? 'navigation' : !geometry?.isActive() ? 'object'
+    : geometry.isCollision() ? 'collision' : geometry.isTexturing() ? 'texture' : geometry.isVertexPainting() ? 'vertex' : geometry.isSculpting() ? 'displacement' : 'modelling');
   /** The mode picker's value: Geometry mode on either layer, AI Navigation mode, or Object mode. */
   const editModePicked = (): 'object' | 'modelling' | 'navigation' => (navOn ? 'navigation' : geometry?.isActive() ? 'modelling' : 'object');
   /** AI Navigation mode on (`setNavigation`). */
@@ -1695,7 +1702,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     inspector: 'panelInspector', map: 'panelMap', view: 'view', settings: 'gear', environment: 'panelLight', rules: 'panelRules',
     starters: 'panelStarters', content: 'panelContent', 'creator-assets': 'panelContent', agent: 'panelAgent',
     script: 'panelScript', 'script-editor': 'panelScript', 'program-editor': 'panelScript',
-    tool: 'panelTool', [TOOL_SETTINGS_PANEL]: 'panelTool',
+    tool: 'panelTool', [TOOL_SETTINGS_PANEL]: 'panelTool', history: 'panelHistory',
   };
   const panelIcon = (key: string): string => { const name = PANEL_ICONS[key]; return name ? icon(name) : ''; };
   /*
@@ -2049,6 +2056,30 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const gridSnapUi = snapPill('gridSnap', 'Workplane snap', '', GRID_STEP_LADDER);
   const turnSnapUi = snapPill('angleSnap', 'Rotation snap', '°', TURN_STEP_LADDER);
   const viewportGridIn = gridSnapUi.field;
+  /**
+   * The Measure tool's pill (2026-12-08: "the tool settings should be in a dropdown when I click the measure button, similar to the
+   * snap settings"; a browser adaptation, FG.R2): the ruler turns it on and off, its dropdown holds its settings
+   * (`measurePanel`, filled where the tool is made) and names the units.
+   */
+  const measurePill = el(doc, 'div', 'fx-snap-pill fx-measure-pill');
+  measurePill.setAttribute('role', 'group');
+  measurePill.setAttribute('aria-label', 'Measure');
+  const measureBtn = el(doc, 'button', 'fx-snap-toggle fx-measure-btn', '');
+  measureBtn.type = 'button';
+  measureBtn.innerHTML = icon('ruler');
+  measureBtn.setAttribute('aria-label', 'Measure');
+  measureBtn.setAttribute('aria-pressed', 'false');
+  measureBtn.title = `Measure: distances, paths, angles and heights in the viewport${keyOf('view.measure')}\n${MEASURE_KEYS_HELP}`;
+  const measureMenu = doc.createElement('details');
+  measureMenu.className = 'fx-viewport-snap';
+  const measureSummary = doc.createElement('summary');
+  measureSummary.className = 'fx-snap-value';
+  measureSummary.title = `Measure settings: the mode, what a point snaps to, the units\n${MEASURE_KEYS_HELP}`;
+  const measurePanel = el(doc, 'div', 'fx-viewport-snap-panel fx-measure-panel');
+  measurePanel.setAttribute('role', 'group');
+  measurePanel.setAttribute('aria-label', 'Measure settings');
+  measureMenu.append(measureSummary, measurePanel);
+  measurePill.append(measureBtn, measureMenu);
   /*
    * Snap by (`snapByObject`, `snapByGeometry`; the Forge's owner (crispy, OT.R112), 2026-11-17: "move the snap by settings into the [Workplane &
    * Surface menu] ... add a snap by bounds setting ... both modes should have the same settings"): Pivot, Centre and
@@ -2609,6 +2640,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     [surfaceMenu, surfaceSummary],
     [gridSnapUi.menu, gridSnapUi.summary],
     [turnSnapUi.menu, turnSnapUi.summary],
+    [measureMenu, measureSummary],
     [cameraSettings, cameraSettingsSummary],
   ];
   for (const [popup, summary] of viewportPopups) {
@@ -2648,7 +2680,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const spaceBtn = el(doc, 'button', 'fx-tool fx-gizmo-space', '');
   spaceBtn.innerHTML = `${icon('world')}<span>World</span>`;
   spaceBtn.type = 'button';
-  cameraHud.append(spaceBtn, gizmoTools, surfaceMenu, gridSnapUi.pill, turnSnapUi.pill);   // World / Local left of Move (the owner, 2026-11-11)
+  // The Measure tool's button after the snaps (the Forge's owner, 2026-12-08: "lets add a measure tool"; `./measureTool`): every mode's.
+  cameraHud.append(spaceBtn, gizmoTools, surfaceMenu, gridSnapUi.pill, turnSnapUi.pill, measurePill);   // World / Local left of Move (the owner, 2026-11-11)
   cameraHud.append(cameraSettings);
   // FUI-3 (FUI.R6): the legend strip at the status bar, in place of the hint line (`./shell/legend`).
   const legend = el(doc, 'ul', 's2u-prompts fx-legend');
@@ -2807,7 +2840,19 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     sec.classList.add('is-menu');
     return sec;
   };
+  // Props first (the Forge's owner, 2026-12-08: "in object mode, add a prop button in the floating pallete as the first button, what is should do when
+  // clicked is open the asset browser to props"): the asset browser shown, on its Props tab -- as the tab's own press.
+  const propsBtn = el(doc, 'button', 'fx-tool');
+  propsBtn.type = 'button';
+  propsBtn.innerHTML = `${markBadge('userProps')}<span>Props</span>`;
+  propsBtn.title = 'Props: open the asset browser on its Props -- click one to place it, or drag it onto the world';
+  propsBtn.addEventListener('click', () => {
+    if (!shell.isShown('asset-browser')) shell.reveal('asset-browser');
+    objectTabButtons.get('props')?.click();
+    propsBtn.blur();
+  });
   toolsRow.append(
+    modeSection('Props', 'props', group(propsBtn)),
     // Spawns and respawns one group, no divider between them (the Forge's owner (OT.R112), 2026-12-02).
     modeMenuSection('Spawn', 'spawn', 'Spawn: place a spawn or a respawn point, SEALs or Terrorists', 'spawnA', 'spawnB', 'respawnA', 'respawnB'),
     // Ambient with the objects (the owner, 2026-11-11).
@@ -3745,7 +3790,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const [textureStateSection, modifyTextureSection] = textureInspector.sections as [HTMLElement, HTMLElement];
   geoInspector.body.append(textureStateSection);
   modifyTextureSection.hidden = true;
-  modifyTextureSection.dataset['toolName'] = 'Modify Texture';
+  // No name of its own in the Tool Properties heading (the Forge's owner (crispy, OT.R112), 2026-12-06: "remove the Modify Texture header"):
+  // the Texture tool's rows and its own, one section.
   // No heading in the Tool panel (CSS), so never folded shut: a kept fold undone, and any fold after it.
   if (modifyTextureSection instanceof HTMLDetailsElement) {
     const keepOpen = modifyTextureSection;
@@ -4139,6 +4185,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     modeBtns.select.classList.toggle('is-on', !on);
     modeBtns.select.setAttribute('aria-selected', String(!on));
     scatter.button.setAttribute('aria-selected', String(on));
+    // Object mode's commands (Duplicate, Delete, ...) act on a selection the brush has none of: off the floating palette
+    // while it paints (the Forge's owner, 2026-12-08: "hide the object floating pallete commands when in scatter tool").
+    toolsPalette.classList.toggle('is-scatter', on);
     drawOutliner();
   };
   modeBtns.select.addEventListener('click', () => scatter.setOn(false));
@@ -4177,8 +4226,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     navRow('Show Routes', navToggle('Show Routes', 'routes', 'The hostage routes to the extraction zones')),
   );
   // Select, Paint, Sample and Apply on the top toolbar, first, called Tools (the Forge's owner (crispy, OT.R112), 2026-11-17: "for all the tools
-  // section in geometry and ai nav mode, move it to the top toolbar like the object mode, and call it Tools").
+  // section in geometry and ai nav mode, move it to the top toolbar like the object mode, and call it Tools"; kept there,
+  // 2026-12-08: "move it back to the top toolbar in ai nav mode").
   navModeTools.append(el(doc, 'span', 'fx-mode-section__label fx-bar-label', 'Tools'), aiPaint.toolRow);
+  // And Paint, Sample and Apply in the viewport's palette with their pictures -- a command section, so the palette takes it
+  // (2026-12-08: "keep the viewport pallete").
+  navTools.append(navSection('Paint', ...aiPaint.paletteButtons));
   /** AI Navigation mode on or off (the mode picker; Geometry mode taken up leaves it). */
   function setNavigation(on: boolean): void {
     if (on === navOn) return;
@@ -4948,6 +5001,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (mode === 'modelling') view.wireframe = true;
       else if (mode === 'collision') view.wireframe = false;
       else if (mode === 'vertex') view.wireframe = true;      // the Vertex Paint layer: its edges over every view (the Forge's owner (crispy, OT.R112), 2026-11-28)
+      else if (mode === 'displacement') view.wireframe = true;   // the Displacement tool: the grids' points seen, as each level adds them
       wireframeLock.mode = mode;
     }
     lockInput('wireframe', mode === 'modelling', 'Always on in Geometry mode');
@@ -6181,7 +6235,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   hudMore.hidden = true;
   cameraHud.append(hudMore);
   /** The row's items in order; the last ones go under » first. */
-  const hudItems: HTMLElement[] = [spaceBtn, gizmoTools, surfaceMenu, gridSnapUi.pill, turnSnapUi.pill, cameraSettings];
+  const hudItems: HTMLElement[] = [spaceBtn, gizmoTools, surfaceMenu, gridSnapUi.pill, turnSnapUi.pill, measurePill, cameraSettings];
   let fittingHud = false;
   const fitHud = (): void => {
     if (fittingHud) return;
@@ -7229,7 +7283,35 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     undoBtn.disabled = !history.canUndo(); redoBtn.disabled = !history.canRedo();
     undoBtn.title = `${undoWords()} · pad SELECT${keyOf('app.undo')}`;
     redoBtn.title = `${redoWords()} · pad hold SELECT${keyOf('app.redo')}`;
+    if (shell.isShown(HISTORY_PANEL)) historyUi.refresh();    // the History panel with them, while it is open
   };
+  /**
+   * The History panel (the Forge's owner, 2026-12-08: "can we add a history panel for all of our actions"; `./panels/historyPanel`): the one
+   * history's steps, every mode's; a click goes to a step in one restore, as that many Undos or Redos -- refused while
+   * edits are held (a lobby, a restore under way, Play), as Undo is.
+   */
+  const historyUi = buildHistoryPanel(doc, {
+    list: () => historyList(history),
+    jump: (i, quiet) => {
+      if (refuseEdit()) return;
+      const { steps } = historyList(history);
+      const state = historyMoveTo(history, i, busy || playing);
+      if (state !== null) restore(state, `History: ${steps[i]?.caption ?? 'step'}`, quiet);
+    },
+    busy: () => busy || playing,
+  });
+  shell.register({
+    id: HISTORY_PANEL, title: 'History', tab: 'History', dock: 'right', order: 75, defaultOpen: true, padLegend: [],
+    float: { width: 300, height: 420 }, startsClosed: true,
+    mount(host) {
+      host.append(historyUi.root);
+      return {
+        dispose: () => { historyUi.root.remove(); },
+        update: () => { if (shell.isShown(HISTORY_PANEL)) historyUi.refresh(); },
+        visibility: (shown) => { if (shown) historyUi.refresh(); },
+      };
+    },
+  });
   /**
    * FUI-6 (the review's principle 5; a browser adaptation, FG.R2): the one command layer (`./shell/operations`). Every
    * layout edit is one entry: the agent's facade stages it there (`agentFacade.prepare`, as before), the page's handlers perform
@@ -12099,13 +12181,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         }));
       }
       li.title = objectMode
-        ? `${o.name}: click to select it (Shift selects the rows from the last one clicked, Ctrl adds or takes it out); double-click to open it in Geometry mode`
+        ? `${o.name}: click to open it in Geometry mode, selected there (Shift selects the rows from the last one clicked, Ctrl adds or takes it out); double-click to frame it too`
         : `${o.name}: click to select it in Geometry mode${list === madeCol || list === mapCol ? ', on the Collision layer' : ''} (Shift selects the rows from the last one clicked, Ctrl adds or takes it out); double-click to frame it`;
       // As every other row of the Outliner: Shift every row of its folder from the last one clicked to this; Ctrl (Cmd)
       // this one in or out; else this one alone.
       li.addEventListener('click', (e) => {
         if (drawnRow && !geometry?.isActive()) {
-          if (!selectGeometry) { say('Geometry is selected in Geometry mode: double-click the row to open it there', true); return; }
+          // Object mode selects no geometry: a click opens it in Geometry mode, selected there (the Forge's owner (crispy, OT.R112), 2026-12-06: "when
+          // we select a geomerty object in the outliner, it should also open in geometry mode") -- the Geometry mode's click below.
+          if (!selectGeometry) { geoPicks.clear(); select(null); return openInGeometry(e); }
           const ids = list.map((x) => x.id);
           if (e.shiftKey) {
             const to = ids.indexOf(o.id), from = geoAnchor === null ? -1 : ids.indexOf(geoAnchor);
@@ -12124,6 +12208,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
           showSelection();
           return;
         }
+        openInGeometry(e);
+      });
+      /** The row's click in Geometry mode (opening it there first): Shift the rows from the last clicked, Ctrl in or out, else it alone. */
+      function openInGeometry(e: MouseEvent): void {
         if (e.shiftKey) {
           const ids = list.map((x) => x.id);
           const to = ids.indexOf(o.id), from = geoAnchor === null ? -1 : ids.indexOf(geoAnchor);
@@ -12133,7 +12221,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         }
         geoAnchor = o.id;
         geometry?.selectObject(o.id, e.ctrlKey || e.metaKey);
-      });
+      }
       li.addEventListener('dblclick', () => { geoAnchor = o.id; geometry?.selectObject(o.id, false); frameSelection(); });
       return li;
     };
@@ -13032,7 +13120,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * A browser adaptation (an agent instrument, `editor.mode`): the mode picker's choice (`editModeSel`'s change: Object,
    * Geometry, AI Navigation) made, then Geometry mode's layer (Geometry, Collision, Texture, Vertex Paint) as its picker sets it.
    */
-  const agentEditMode = (mode: 'object' | 'geometry' | 'navigation', layer?: 'geometry' | 'collision' | 'texture' | 'vertex'): { mode: string; layer: string | null } => {
+  const agentEditMode = (mode: 'object' | 'geometry' | 'navigation', layer?: 'geometry' | 'collision'): { mode: string; layer: string | null } => {
     if (playing || match) throw new ForgeAgentError('PLAYING', 'Stop Play before changing modes');
     const to = mode === 'geometry' ? 'modelling' : mode;
     if (to !== 'navigation') setNavigation(false);
@@ -13045,7 +13133,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     }
     editModeSel.value = editModePicked();
     const now = editModeNow();
-    return { mode: now === 'object' || now === 'navigation' ? now : 'geometry', layer: now === 'object' || now === 'navigation' ? null : now === 'modelling' ? 'geometry' : now };
+    // The layer alone (Geometry or Collision): the Texture, Vertex Paint and Displacement tools are the Geometry layer's (`geometry.read` tool).
+    return { mode: now === 'object' || now === 'navigation' ? now : 'geometry', layer: now === 'object' || now === 'navigation' ? null : now === 'collision' ? 'collision' : 'geometry' };
   };
   /**
    * A browser adaptation (an agent instrument, `editor.command`): command `id` of the shortcut list run as a press of its
@@ -15285,7 +15374,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     try { prepared.commit(); return prepared.missing; } finally { prepared.dispose(); }
   };
   /** An undo or a redo: the state's pieces put back (a state's base is the layout's: a new base resets the history). */
-  const restore = (raw: string | null, word: string): void => {
+  const restore = (raw: string | null, word: string, quiet = false): void => {   // quiet: no toast (the History scrubber)
     if (raw === null || busy) return;
     const step = decodeHistoryStep(raw);
     // Bug 20: a step that changed only the geometry leaves the placements as they stand (no rebuild of the layout).
@@ -15295,7 +15384,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       stampSel();                                              // the selection as it stands now (an object gone since: left out)
       refreshUndo();
       agentChanged();
-      pop(word);
+      if (!quiet) pop(word);
       return;
     }
     busy = true;
@@ -15309,7 +15398,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       changed();
       refreshUndo();
       agentChanged();
-      pop(word);
+      if (!quiet) pop(word);
     }).finally(() => { busy = false; });
   };
   // Busy (a restore, an open, a Play start) or playing: no step taken, so the history's pointer stays with the scene.
@@ -15731,11 +15820,160 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     ray.setFromCamera(ndc, fly.viewportCamera());
     const targets: Object3D[] = [...roots, ...worldTargets()];
     return ray.intersectObjects(targets, true).find((h) => {
-      if (!shown(h.object)) return false;
+      // A surface only: a wireframe line the ray passes near is no hit (`./surfaceHit`).
+      if (!isSurfaceHit(h) || !shown(h.object)) return false;
       for (const s of skip) if (isUnder(h.object, s)) return false;
       return true;
     }) ?? null;
   };
+  /**
+   * The next surface straight below a world point (the Measure tool's Height, the agent's): a ray down from
+   * `MEASURE_GROUND_GAP` under it, past the surface the point lies on, over what `pickSurface` sees.
+   */
+  const measureDown = new Raycaster();
+  const groundBelow = (p: Vector3): Vector3 | null => {
+    measureDown.set(new Vector3(p.x, p.y - MEASURE_GROUND_GAP, p.z), new Vector3(0, -1, 0));
+    const hit = measureDown.intersectObjects([...roots, ...worldTargets()], true).find((h) => isSurfaceHit(h) && shown(h.object));
+    return hit ? hit.point.clone() : null;
+  };
+  /** Where the Measure tool's settings are kept in this browser. */
+  const MEASURE_SETTINGS_KEY = 'forge.measure';
+  /** The map's metres a game unit: the base map's own scale, else a blank floor's 10 units a metre (`fly.setScale`'s). */
+  const metresPerUnitNow = (): number => shotMetersPerUnit() ?? 0.1;
+  /** The Measure tool (`./measureTool`), its button in the viewport's bar (`measureBtn`). */
+  const measureTool = new MeasureTool({
+    doc, viewport, input, scene, camera: () => fly.viewportCamera(),
+    pickSurface: (ndc) => pickSurface(ndc, []),
+    // The workplane (2026-12-08: "when I click on a surface, I expect it to start measuring from the surface of where I click"): the
+    // surface under the pointer wins; the workplane only where there is none, or where it lies on that surface (a
+    // workplane level with the floor) -- then on its grid at the toolbar's step while Workplane Grid is on (Ctrl
+    // flipping it, as for every move). The workplane hidden, never.
+    workplanePoint: (ndc, grid) => {
+      if (!view.grid) return null;
+      const onPlane = workplaneHitAt(ndc);
+      if (!onPlane) return null;
+      const surface = pickSurface(ndc, []);
+      if (surface && Math.abs(surface.distance - onPlane.distance) > Math.max(WORKPLANE_SEE_TOLERANCE, onPlane.distance * 1e-3)) return null;
+      return onWorkplane(workplane, onPlane.point, grid !== ctrlSnapFlip ? gridStep : null);
+    },
+    // Object Bounds and Pivot: a placement's box and its own origin -- a thing seen whole. The map's geometry pieces
+    // give none: their boxes are unseen, their corners and face centres in the air over a floor clicked (2026-12-08).
+    objectAt: (hit) => {
+      const root = forgeRootOf(hit.object);
+      return root ? { box: new Box3().setFromObject(root), pivot: root.getWorldPosition(new Vector3()) } : null;
+    },
+    groundBelow,
+    metresPerUnit: metresPerUnitNow,
+    held: () => busy || playing,
+    settings: measureSettingsOf((() => { try { return JSON.parse(pageSettings.get(MEASURE_SETTINGS_KEY) ?? 'null') as unknown; } catch { return null; } })()),
+    saveSettings: (m) => pageSettings.set(MEASURE_SETTINGS_KEY, JSON.stringify(m)),
+    say: (w) => pop(w),
+    isToggleKey: (e) => isShortcut('view.measure', e),
+    onToggle: (on) => {
+      measureBtn.classList.toggle('is-on', on);
+      measureBtn.setAttribute('aria-pressed', String(on));
+    },
+    onSettings: (m) => drawMeasurePanel(m),
+  });
+  /**
+   * The Measure tool's settings in its dropdown (`measurePill`; 2026-12-08: "measure tool need a bunch of settings"): what a point
+   * snaps to, how near it catches, the axis lock, the units; Clear All and Copy. Kept in this browser (`MEASURE_SETTINGS_KEY`).
+   */
+  const measureSection = (title: string, first = false): void => {
+    measurePanel.append(el(doc, 'div', `fx-snap-panel-title${first ? '' : ' fx-snap-section-start'}`, title));
+  };
+  const measureRow = (label: string, title: string, ...kids: HTMLElement[]): HTMLElement => {
+    const row = el(doc, 'label', 'fx-measure-row');
+    row.title = title;
+    row.append(el(doc, 'span', '', label), ...kids);
+    measurePanel.append(row);
+    return row;
+  };
+  const SNAP_TITLES: Readonly<Record<string, string>> = {
+    vertex: 'A corner of the face under the pointer', midpoint: 'The middle of an edge of the face under the pointer',
+    bounds: 'A corner, or the middle of a side, of the box of the placed object under the pointer (a prop, a marker)',
+    pivot: 'The origin of the placed object under the pointer (a prop, a marker)', faceCentre: 'The middle of the face under the pointer',
+    edge: 'The nearest point of an edge of the face under the pointer', grid: 'A point of the workplane\u2019s grid, at the toolbar\u2019s grid step, where the pointer sees the workplane (shown)',
+    surface: 'Anywhere on a surface, when nothing else is near',
+  };
+  // Mode (the second batch, 2026-12-08): what a measurement is, its tabs as Snap by's.
+  measureSection('Mode', true);
+  const MEASURE_MODE_TITLES: Readonly<Record<MeasureMode, string>> = {
+    line: 'Two points: the straight distance, the height difference and the flat distance',
+    path: 'Point after point: each leg and the whole length; double-click or Enter ends it, Backspace takes the last point back',
+    angle: 'Three points: the angle at the middle one',
+    height: 'One point: straight down to the next surface below it, the height above it (shown under the pointer)',
+  };
+  const measureModeRow = el(doc, 'div', 'fx-asset-tabs fx-geo-layer-tabs fx-measure-modes');
+  measureModeRow.setAttribute('role', 'tablist');
+  measureModeRow.setAttribute('aria-label', 'Measure mode');
+  const measureModeBtns = MEASURE_MODES.map(([v, label]) => {
+    const b = el(doc, 'button', 'fx-asset-tab', label);
+    b.type = 'button';
+    b.setAttribute('role', 'tab');
+    b.dataset['mode'] = v;
+    b.title = MEASURE_MODE_TITLES[v];
+    b.addEventListener('click', () => { measureTool.setSettings({ mode: v }); b.blur(); });
+    return b;
+  });
+  measureModeRow.append(...measureModeBtns);
+  measurePanel.append(measureModeRow);
+  measureSection('Snap to');
+  const snapInputs = new Map<string, HTMLInputElement>();
+  for (const k of SNAP_ORDER) {
+    const i = el(doc, 'input');
+    i.type = 'checkbox';
+    i.setAttribute('aria-label', `Snap to ${SNAP_LABELS[k]}`);
+    i.addEventListener('change', () => { measureTool.setSettings({ snap: { [k]: i.checked } }); i.blur(); });
+    snapInputs.set(k, i);
+    const row = el(doc, 'label', 'fx-surface-row');
+    row.title = SNAP_TITLES[k] ?? '';
+    row.append(i, el(doc, 'span', '', SNAP_LABELS[k]));
+    measurePanel.append(row);
+  }
+  const radiusIn = el(doc, 'input', 'fx-range');
+  radiusIn.type = 'range';
+  radiusIn.min = String(MEASURE_RADIUS_MIN); radiusIn.max = String(MEASURE_RADIUS_MAX); radiusIn.step = '1';
+  radiusIn.setAttribute('aria-label', 'Snap radius');
+  const radiusNum = el(doc, 'span', 'fx-measure-num');
+  radiusIn.addEventListener('input', () => measureTool.setSettings({ radiusPx: Number(radiusIn.value) }));
+  measureRow('Radius', 'How near on screen a point or an edge must be to catch the pointer, pixels', radiusIn, radiusNum);
+  measureSection('Measure');
+  const choiceSelect = <T extends string>(label: string, title: string, options: readonly (readonly [T, string])[], set: (v: T) => void): HTMLSelectElement => {
+    const sel = el(doc, 'select', 'fx-select');
+    sel.setAttribute('aria-label', label);
+    for (const [v, w] of options) { const o = el(doc, 'option'); o.value = v; o.textContent = w; sel.append(o); }
+    sel.addEventListener('change', () => { set(sel.value as T); sel.blur(); });
+    measureRow(label, title, sel);
+    return sel;
+  };
+  const unitsSel = choiceSelect<MeasureUnits>('Units', 'The numbers in metres (by the map\u2019s own scale), game units, or both', MEASURE_UNITS, (v) => measureTool.setSettings({ units: v }));
+  const clearMeasures = el(doc, 'button', 'fx-tool', 'Clear All');
+  clearMeasures.type = 'button';
+  clearMeasures.addEventListener('click', () => { measureTool.clear(); clearMeasures.blur(); });
+  const copyMeasure = el(doc, 'button', 'fx-tool', 'Copy');
+  copyMeasure.type = 'button';
+  copyMeasure.addEventListener('click', () => {
+    copyMeasure.blur();
+    const words = measureTool.lastWords();
+    if (!words) { pop('Measure: nothing measured yet'); return; }
+    void navigator.clipboard?.writeText(words).then(() => pop(`Copied: ${words}`), () => pop('Measure: the clipboard refused it'));
+  });
+  const measureButtons = el(doc, 'div', 'fx-workplane-buttons fx-snap-section-start');
+  measureButtons.title = 'Clear All: every line let go (Delete). Copy: the last measurement\u2019s numbers to the clipboard';
+  measureButtons.append(clearMeasures, copyMeasure);
+  measurePanel.append(measureButtons);
+  function drawMeasurePanel(m: MeasureSettings): void {
+    for (const [k, i] of snapInputs) i.checked = m.snap[k as keyof MeasureSettings['snap']];
+    radiusIn.value = String(m.radiusPx);
+    radiusNum.textContent = `${m.radiusPx} px`;
+    unitsSel.value = m.units;
+    for (const b of measureModeBtns) { const on = b.dataset['mode'] === m.mode; b.classList.toggle('is-on', on); b.setAttribute('aria-selected', String(on)); }
+    const modeWord = MEASURE_MODES.find(([v]) => v === m.mode)?.[1] ?? '';
+    measureSummary.textContent = `${modeWord} · ${m.units === 'both' ? 'm / u' : m.units === 'units' ? 'u' : 'm'}`;
+  }
+  drawMeasurePanel(measureTool.settings());
+  measureBtn.addEventListener('click', () => { measureTool.toggle(); measureBtn.blur(); });
   /** The hull under the cursor (`./placement` `restingPoint`): snap on x/z, then the probe's surface. */
   /**
    * A bomb marker's point (the owner, 2026-11-06; a browser adaptation, FG.R2): the higher of the resting point
@@ -15937,8 +16175,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * what the page's own pick struck (`chose`) or that is the map's world itself (a section drawn by the base view): its id,
    * else null -- a placement or a map prop in front of it wins, as the nearest always does.
    */
-  const geoAt = (ndc: Vector2, chose: Intersection | null): string | null => {
-    if (!selectGeometry || !geometry || geometry.isActive()) return null;
+  const geoAt = (ndc: Vector2, chose: Intersection | null, toOpen = false): string | null => {
+    // `toOpen`: a double-click's, to open the object in Geometry mode -- read whether Object mode selects geometry or not.
+    if ((!selectGeometry && !toOpen) || !geometry || geometry.isActive()) return null;
     const g = geometry.objectAt(ndc);
     if (!g) return null;
     // The world as drawn: the base view's, or the geometry's own once edited (`GeometryEditor.view`: its faces themselves).
@@ -15969,10 +16208,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   input.addEventListener('dblclick', (e) => {
     if (busy || playing || e.button !== 0 || e.altKey || !geometry || geometry.isActive()) return;
     const n = ndcOf(e as unknown as PointerEvent);
-    const id = geoAt(n, pick(n));
+    // Read with Object mode's geometry selection off as well (the Forge's owner (crispy, OT.R112), 2026-12-06: "in object mode, when we double click
+    // geometry in the viewort, it should open it in geometry mode").
+    const id = geoAt(n, pick(n), true);
     if (!id) return;
     e.preventDefault();
     geoPicks.clear();
+    select(null);                                              // the first click's pick let go: Geometry mode's selection is the object
     geometry.selectObject(id, false);
   });
   /** The pointer's last place: Play stands under it when the camera has no floor (FG-50). */
@@ -19182,13 +19424,20 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
             ...(e.width ? { width: e.width } : {}), ...(e.height ? { height: e.height } : {}) })) };
         },
         // As the Textures tab's choice: lent to this map where it is another's (`lendTexture`), then laid on the selection.
-        texture: async (asset) => {
+        // On the faces at `points` when given (no viewport), else on the selection.
+        texture: async (asset, points) => {
           const name = await lendTexture(asset, true);
           if (!name) throw new ForgeAgentError('NOT_FOUND', `${asset} would not read (forge.textures lists a map's textures)`);
-          const out = g.agentTexture(name);
+          const out = g.agentTexture(name, points);
           drawAssets();
           return out;
         },
+        // The Displacement and Vertex Paint brushes run straight on the geometry, along the agent's points.
+        sculpt: (a) => g.agentSculpt(a), vertexPaint: (a) => g.agentVertexPaint(a),
+        // The Measure tool's numbers, the map's own scale (`metresPerUnitNow`).
+        measure: (from, to) => measureOf(from, to, metresPerUnitNow()),
+        metresPerUnit: metresPerUnitNow,
+        groundBelow: (at) => groundBelow(new Vector3(...at))?.toArray() ?? null,
       };
     },
     // AX-17 (a browser adaptation): forge.probe reads the placement check's own grid and the pieces' bounds, by ref.
@@ -19702,9 +19951,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   let fpsAt = last, frames = 0;
   const frame = (now: number): void => {
     packOverlay.refresh();                                   // ML-9's F2: the chip over the loading screen while it is up
+    measureTool.frame();                                     // its labels beside their lines as the camera moves
     // The Select tool's section in Tool Properties: shown while Object mode's Select is the tool in use, its switches as the
     // view holds them; written only on a change (the Tool panel's observer hears every write).
-    const selectShown = !navOn && !geometry?.isActive() && !scatter.isOn() && !playing && match === null;
+    const selectShown = !navOn && !geometry?.isActive() && !scatter.isOn() && !measureTool.isOn() && !playing && match === null;
     if (selectPanel.hidden === selectShown) selectPanel.hidden = !selectShown;
     if (selectMapPropsIn.checked !== selectMapProps) selectMapPropsIn.checked = selectMapProps;
     if (selectUserPropsIn.checked !== selectUserProps) selectUserPropsIn.checked = selectUserProps;

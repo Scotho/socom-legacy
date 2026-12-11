@@ -55,12 +55,26 @@ export interface TextureMapping {
 
 /**
  * A displacement on a four-cornered face (Source's displacement map): a grid of `2^power + 1` points a side over the face,
- * each lifted `heights[i]` along the face's normal; the compile draws the grid, not the face.
+ * each lifted `heights[i]` along the displaced surface's normal there (`./displacement`); the compile draws the grid, not
+ * the face. `power` is the finest subdivision level, the one baked; a coarser level is sculpted through it.
  */
 export interface Displacement {
-  power: 2 | 3 | 4;
+  /** The subdivision level, 1..`DISPLACEMENT_POWER_MAX` (`./displacement`): `2^power` cells a side. */
+  power: number;
   /** Row-major, `(n + 1)^2` of them, row `j` from corner 0 toward corner 3, column `i` from corner 0 toward corner 1. */
   heights: number[];
+  /**
+   * The grid's own vertex colours, four lanes a point as `EditMesh.cColor` holds them (byte / 128), once vertex paint has
+   * touched the grid; absent, each point's colour is the corners' spread over it (bilinear).
+   */
+  colors?: number[];
+  /**
+   * Each grid point's push off its height, three lanes a point, in its face's own frame (`./displacement` `faceAxes`:
+   * along corner 0 to 1, across the face, along its normal) -- what a brush pushing a set way moves (Normal Mode X, Y, Z,
+   * Screen, Mouse Down; the Forge's owner (crispy, OT.R112), 2026-12-06: "it does not seem to perform the brush in that direction"); absent, none.
+   * Held in the face's frame, it turns and moves with the face as the heights do.
+   */
+  offsets?: number[];
 }
 
 export interface Face {
@@ -258,11 +272,16 @@ export function newStyleSlot(textureName: string | null, rank: number): StyleSlo
   };
 }
 
+/** A displacement's own copy: its heights and, where painted, its colours. */
+export function copyDisplacement(d: Displacement): Displacement {
+  return { power: d.power, heights: [...d.heights], ...(d.colors ? { colors: [...d.colors] } : {}), ...(d.offsets ? { offsets: [...d.offsets] } : {}) };
+}
+
 /** A deep copy (an undo snapshot, a copied object). */
 export function cloneMesh(m: EditMesh): EditMesh {
   return {
     verts: [...m.verts], cVert: [...m.cVert], cUv: [...m.cUv], cColor: [...m.cColor], cNormal: [...m.cNormal], cCentroid: [...m.cCentroid],
-    faces: m.faces.map((f) => f && { ...f, corners: [...f.corners], normal: f.normal && [...f.normal] as Vec3, ...(f.mapping ? { mapping: { ...f.mapping } } : {}), ...(f.disp ? { disp: { power: f.disp.power, heights: [...f.disp.heights] } } : {}) }),
+    faces: m.faces.map((f) => f && { ...f, corners: [...f.corners], normal: f.normal && [...f.normal] as Vec3, ...(f.mapping ? { mapping: { ...f.mapping } } : {}), ...(f.disp ? { disp: copyDisplacement(f.disp) } : {}) }),
     styles: m.styles.map((s) => ({ ...s, style: { ...s.style } })),
   };
 }

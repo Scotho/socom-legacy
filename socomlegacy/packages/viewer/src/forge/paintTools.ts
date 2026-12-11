@@ -10,6 +10,8 @@
  * - Sample: a click takes what is under the pointer as what is active, then the tool before it again.
  * - Apply: what is active laid on the selection, one edit.
  */
+import { toolIconSvg } from './toolIcons';
+
 export type PaintTool = 'select' | 'paint' | 'sample';
 
 export interface PaintToolBarOptions {
@@ -19,6 +21,11 @@ export interface PaintToolBarOptions {
   onApply: () => void;
   /** Each control's tooltip, the tool's own words. */
   titles: { select: string; paint: string; sample: string; apply: string };
+  /**
+   * Paint, Sample and Apply each their picture before their word (`./toolIcons` `paint-*`), as the viewport palette's (the
+   * Forge's owner, 2026-12-08: "add the icons to the buttons in the tool panel as well"). Off: words alone.
+   */
+  icons?: boolean;
 }
 
 export class PaintToolBar {
@@ -46,7 +53,14 @@ export class PaintToolBar {
       b.className = 'fx-asset-tab';
       b.setAttribute('role', 'tab');
       b.dataset['paintTool'] = t;
-      b.textContent = label;
+      if (opts.icons && t !== 'select') {
+        b.classList.add('fx-paint-ico-tab');
+        b.innerHTML = toolIconSvg(`paint-${t}`);
+        const word = doc.createElement('span');
+        word.className = 'fx-paint-word';
+        word.textContent = label;
+        b.append(word);
+      } else b.textContent = label;
       b.title = opts.titles[t];
       b.addEventListener('click', () => { opts.onTool(t); b.blur(); });
       this.tabs.set(t, b);
@@ -58,7 +72,13 @@ export class PaintToolBar {
     // color as the rest of the buttons? can we make this consistent?"), still a tool button to what finds one.
     this.apply.className = 'fx-tool fx-paint-apply';
     this.apply.dataset['paintApply'] = '';
-    this.apply.textContent = 'Apply';
+    this.icons = opts.icons === true;
+    if (this.icons) {
+      const word = doc.createElement('span');
+      word.textContent = 'Apply';
+      this.apply.innerHTML = toolIconSvg('paint-apply');
+      this.apply.append(word);
+    } else this.apply.textContent = 'Apply';
     this.apply.setAttribute('aria-label', 'Apply');           // its name whatever it shows after it (`setApplyWhat`)
     this.apply.title = opts.titles.apply;
     this.applyTitle = opts.titles.apply;
@@ -98,10 +118,13 @@ export class PaintToolBar {
       what.textContent = name;
       parts.push(what);
     }
-    this.apply.replaceChildren(...parts);
+    // Its picture kept first (`icons`).
+    const ico = this.icons ? this.apply.querySelector(':scope > .fx-tool-ico') : null;
+    this.apply.replaceChildren(...(ico ? [ico] : []), ...parts);
     this.apply.title = name ? `${this.applyTitle} -- lays ${name}` : this.applyTitle;
   }
   private applyTitle = '';
+  private icons = false;
   private applyKey = '';
 
   /**
@@ -134,6 +157,14 @@ export class PaintToolBar {
     }
     this.tabs.set(key, b);
     return b;
+  }
+
+  /** A tab's word changed, its picture kept (a tab with `icons`' picture, or words alone). */
+  setLabel(key: string, word: string): void {
+    const b = this.tabs.get(key);
+    if (!b) return;
+    const span = b.querySelector<HTMLElement>(':scope > .fx-paint-word');
+    if (span) { if (span.textContent !== word) span.textContent = word; } else if (b.textContent !== word) b.textContent = word;
   }
 
   /** A tab by its key (a paint mode's, or one `addTab` made). */

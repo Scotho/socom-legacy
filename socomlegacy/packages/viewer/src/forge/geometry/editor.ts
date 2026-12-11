@@ -3,7 +3,7 @@ import { scrubbing } from '../scrub';
 import { toolIconSvg } from '../toolIcons';
 import { toolMenu, type ToolMenu } from '../toolMenu';
 import { brushCursor, hexOf, sampleCursor } from '../paintCursor';
-import { brushRing, PaintTip, thickLines } from '../brushLook';
+import { brushDisc, brushRing, brushStick, PaintTip, thickLines } from '../brushLook';
 import { PaintToolBar, type PaintTool } from '../paintTools';
 import { blockShapeIcon } from './blockShapeIcons';
 import {
@@ -21,7 +21,8 @@ import type { LoadedMap, LoadedMesh } from '../../loadMap';
 import type { GroundData } from '../../mover';
 import { buildWorld, GeometryStore, TextureStore, type WorldView } from '../../world';
 import { commonGroundSurface, FLOOR_NORMAL_Y_MIN, floorOrWall, floorWordsOf, wallWordsOf } from './collision';
-import { displacementGrid, makeDisplacement, sculpt } from './displacement';
+import { cornerShading, holdPoints, meshTopology, movePoints, refreshCornerNormals, sculptPoints, type MeshTopology, type PointHold, type SculptPlane } from './meshSculpt';
+import { bakeDisplacements, gridPositions, DISPLACEMENT_POWER_DEFAULT, DISPLACEMENT_POWER_MAX, DISPLACEMENT_POWER_MIN, displacementContext, displacementGrid, type DisplacementGrab, type DisplacementGrid, grabDisplacements, gridSide, moveGrab, isDisplaced, makeDisplacement, nearestGridHeight, removeDisplacement, sculpt, SCULPT_MODES, setDisplacementPower, sewDisplacements, sewPlan, type DisplacementContext, type SculptBrush, type SculptMode, type SewPlan } from './displacement';
 import { add, cloneMesh, cross, dot, edgeKey, edgeMap, edgeOfKey, faceNormal, normalize, scale, sub, facePoints, faceVerts, length, liveFaces, polygonNormal, triangulate, vertPos, type EditMesh, type TextureMapping, type Vec3 } from './editMesh';
 import { buildHullWith, CLIMB_FLAG_DEFAULT, CLIMB_FLAGS, LADDER_CLIMB_FLAG, climbFlagOf, COLLISION_TYPES, collisionTypeOf, followersOf, hullGeometryOf, moveFollower, readByCamera, surfaceFieldsOf, twinIndexOf, withCollisionType, withSurfaceChange, withTwins, wordsOf, type CollisionType, type SurfaceChange, type SurfaceFields } from './hullGeometry';
 import { HULL_COLOUR_BY, HULL_COLOURS, HULL_PROPERTY_VALUES, MATERIAL_COUNT, materialColour, materialLabel, materialName, slideValueOf, type HullColourBy, type HullViewPoly } from '../hull';
@@ -35,9 +36,10 @@ import { flatWorkplane, rayOnWorkplane, workplaneFrame, type Workplane } from '.
 import { knifeSnapped, type KnifeFrame, type KnifePrev } from './knifeSnap';
 import { BLOCK_PREVIEW_SIZE_ADAPTATION, BLOCK_SHAPE_GROUPS, BLOCK_SHAPES, cleanOutline, outlineCrosses, polygonMesh, SHAPE_SETTINGS, shapeSettings, type ShapeSetting, type ShapeSettings, blockKind, blockMakes, blockMesh, blockParts, frameToWorld, stairsRampMesh, stairsRun, worldToFrame, type BlockFrame, type BlockShape } from './blockShapes';
 import { ForgeAgentError } from '../agent/api';
-import type { AgentGeometryMesh, AgentGeometryResult, AgentGeometryState, AgentGeometryTool } from '../agent/geometry';
-import { convertSelection, edgeLoop, edgeRibs, edgeRing, emptySelection, growSelection, pick, pickFace, PickIndex, selectedFaces, selectionCentre, selectionVerts, type Hit, type PickOp, type Ray, type SelectMode, type Selection } from './selection';
-import { ALPHA_BYTE_MAX, cornerBytes, cornersInBrush, dabCorners, faceBlends, fillCorners, nearestCorner, ObjectFaceIndex, RGB_BYTE_MAX, VERTEX_FALLOFFS, VERTEX_UNITY, vertexViewParts, type CornerWeight, type VertexBrush, type VertexChannel, type VertexFalloff } from './vertexPaint';
+import type { AgentDisplacement, AgentGeometryMesh, AgentGeometryResult, AgentGeometryState, AgentGeometryTool, AgentSculptArgs, AgentVertexPaintArgs } from '../agent/geometry';
+import { convertSelection, edgeLoop, edgeRibs, edgeRing, emptySelection, growSelection, pick, pickFace, PickIndex, rayTriangle, selectedFaces, selectionCentre, selectionVerts, type Hit, type PickOp, type Ray, type SelectMode, type Selection } from './selection';
+import { falloffWeight } from './falloff';
+import { ALPHA_BYTE_MAX, cornerBytes, cornersInBrush, dabCorners, dabGridPoints, faceBlends, fillCorners, fillGridPoints, gridBytes, gridPointsInBrush, nearestCorner, nearestGridPoint, ObjectFaceIndex, RGB_BYTE_MAX, smoothTarget, VERTEX_FALLOFFS, VERTEX_UNITY, vertexViewParts, type CornerWeight, type GridWeight, type VertexBrush, type VertexChannel, type VertexFalloff } from './vertexPaint';
 import { DrawCache, type DrawSources } from './worldMesh';
 import type { FloorLook } from './blank';
 import type { Surface } from './collision';
@@ -170,10 +172,20 @@ const modeWord = (mode: SelectMode, n = 1): string => {
 };
 
 const HIGHLIGHT = 0xffa630, HOVER = 0x7fd3ff;
-/** The polygon edges' material: the world Wireframe's own (`../../world` `wireframeMaterial`), one each drawing. */
-function edgeMaterial(): MeshBasicNodeMaterial {
+/**
+ * The displacements' subdivision lines inside their grids, in the Wireframe (the Forge's owner (crispy, OT.R112), 2026-12-06: "can we draw the
+ * subdivison level lines as a different color to not get confused with the normal edges?"; a browser adaptation, FG.R2):
+ * the app's violet accent, the polygon edges -- the grid's own border too -- staying white.
+ */
+const DISPLACEMENT_GRID_LINE_COLOUR_ADAPTATION = 0xa78bfa;
+const EDGE_ALPHA = 0.9;
+/**
+ * The polygon edges' material: the world Wireframe's own (`../../world` `wireframeMaterial`), one each drawing;
+ * `coloured`, each point's colour its own (a `color` attribute, rgba) -- the displacement grid lines' violet.
+ */
+function edgeMaterial(coloured = false): MeshBasicNodeMaterial {
   const m = new MeshBasicNodeMaterial();
-  m.colorNode = vec4(1, 1, 1, 0.9);
+  m.colorNode = coloured ? attribute('color', 'vec4') : vec4(1, 1, 1, EDGE_ALPHA);
   m.transparent = true;
   m.depthWrite = false;
   m.polygonOffset = true;
@@ -252,6 +264,14 @@ const radiusOfSlider = (t: number): number => {
 };
 const sliderOfRadius = (m: number): number =>
   Math.round((Math.log(Math.max(VERTEX_RADIUS_MIN_M, m) / VERTEX_RADIUS_MIN_M) / Math.log(VERTEX_RADIUS_MAX_M / VERTEX_RADIUS_MIN_M)) * RADIUS_SLIDER_STEPS);
+/**
+ * Shift + middle drag over the viewport while a brush is on (a browser adaptation, FG.R2; the Forge's owner (crispy, OT.R112), 2026-12-07:
+ * "shift + mmb, drag up/down to adjust radius and left/right to adjust strength"): the radius slider's steps a pixel up
+ * the screen, the strength a pixel right, and how far the pointer goes before the drag keeps to one of the two.
+ */
+const BRUSH_ADJUST_RADIUS_STEPS_PER_PX_ADAPTATION = 4;
+const BRUSH_ADJUST_STRENGTH_PER_PX_ADAPTATION = 0.005;
+const BRUSH_ADJUST_LOCK_PX_ADAPTATION = 6;
 const VERTEX_LAYER_EPS = 0.05;
 const VERTEX_DOTS_MAX = 4000;
 /** What the Vertex Paint layer shows (a browser adaptation): the world as drawn, its vertex colours alone, or its vertex alpha. */
@@ -305,11 +325,114 @@ export interface TextureStateView extends TextureState {
    */
   detail: { faces: number; on: boolean | null; range: number | null };
 }
+/** Geometry mode's layers (the Layer list's): the drawn geometry, its collision, and the drawn geometry's paint and displacement layers. */
+export type GeoLayer = 'geometry' | 'collision';
 /**
- * The toolbar's Displace group (Displace, Sculpt) shown: off for now (the Forge's owner (crispy, OT.R112), 2026-11-17: "remove the displacement
- * geometry stuff for now we will come back to it"). Its code stays; a displaced face already made still loads and draws.
+ * The Displacement layer's brush (browser adaptations, FG.R2 -- the game has no editor and no displacement; `./displacement`):
+ * how far one Raise or Lower dab lifts a point at the brush's centre at full strength, as a share of the brush's radius
+ * (a stroke dabs every few pixels, so a drag piles them up); and each mode's name, ring colour and words.
  */
-const DISPLACE_TOOLS_SHOWN = false;
+const SCULPT_LIFT_PER_DAB_ADAPTATION = 0.04;
+/** Whether `ray` meets the box `min`..`max` ahead of its origin (the slab test): a sculpt pick tries a grid's triangles only then. */
+function rayMeetsBox(ray: Ray, min: readonly number[], max: readonly number[]): boolean {
+  let t0 = 0, t1 = Infinity;
+  for (let k = 0; k < 3; k++) {
+    const o = ray.origin[k]!, d = ray.dir[k]!;
+    if (Math.abs(d) < 1e-12) { if (o < min[k]! || o > max[k]!) return false; continue; }
+    let a = (min[k]! - o) / d, b = (max[k]! - o) / d;
+    if (a > b) [a, b] = [b, a];
+    t0 = Math.max(t0, a); t1 = Math.min(t1, b);
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+/** How much of the way one Smooth, Flatten, Set or Erase dab moves a point at the brush's centre at full strength. */
+const SCULPT_RATE_PER_DAB_ADAPTATION = 0.5;
+/**
+ * The agent's brush runs (`agentSculpt`, `agentVertexPaint`; a browser adaptation, FG.R2): between two points given, a dab
+ * every this share of the radius -- close enough that a line of dabs reads as one stroke.
+ */
+const AGENT_DAB_SPACING_ADAPTATION = 0.25;
+/** `geometry.texture`'s points: the face nearest each, when within this many metres of it. */
+const AGENT_FACE_REACH_M_ADAPTATION = 1;
+
+/** The nearest point to `p` on triangle a b c (Ericson, Real-Time Collision Detection 5.1.5). */
+function closestOnTriangle(p: readonly number[], a: readonly number[], b: readonly number[], c: readonly number[]): Vec3 {
+  const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a);
+  const d1 = dot(ab, ap), d2 = dot(ac, ap);
+  if (d1 <= 0 && d2 <= 0) return [a[0]!, a[1]!, a[2]!];
+  const bp = sub(p, b), d3 = dot(ab, bp), d4 = dot(ac, bp);
+  if (d3 >= 0 && d4 <= d3) return [b[0]!, b[1]!, b[2]!];
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) return add(a, scale(ab, d1 / (d1 - d3)));
+  const cp = sub(p, c), d5 = dot(ab, cp), d6 = dot(ac, cp);
+  if (d6 >= 0 && d5 <= d6) return [c[0]!, c[1]!, c[2]!];
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) return add(a, scale(ac, d2 / (d2 - d6)));
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) return add(b, scale(sub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6))));
+  const den = 1 / (va + vb + vc);
+  return add(a, add(scale(ab, vb * den), scale(ac, vc * den)));
+}
+
+/** A brush's path: each point given, and between two a point every `step` (map units). */
+function brushPath(points: readonly (readonly number[])[], step: number): Vec3[] {
+  const out: Vec3[] = [];
+  points.forEach((p, i) => {
+    const q: Vec3 = [p[0]!, p[1]!, p[2]!];
+    const prev = out.length ? points[i - 1]! : null;
+    if (prev && step > 0) {
+      const d = Math.hypot(q[0] - prev[0]!, q[1] - prev[1]!, q[2] - prev[2]!);
+      const n = Math.floor(d / step);
+      for (let k = 1; k < n; k++) out.push(lerpV(prev, q, (k * step) / d));
+    }
+    out.push(q);
+  });
+  return out;
+}
+const lerpV = (a: readonly number[], b: readonly number[], t: number): Vec3 => [a[0]! + (b[0]! - a[0]!) * t, a[1]! + (b[1]! - a[1]!) * t, a[2]! + (b[2]! - a[2]!) * t];
+/**
+ * Move's drag direction: the surface's normal as the screen shows it, unless it shows shorter than this share of a unit
+ * up the screen (the normal seen nearly end on), then straight up the screen (a browser adaptation, FG.R2).
+ */
+const SCULPT_MOVE_END_ON_ADAPTATION = 0.35;
+/** The vertex brush's fill: how solid at the least strength, and how much more at full (drawn; a browser adaptation). */
+const VERTEX_FILL_LEAST_ADAPTATION = 0.04;
+const VERTEX_FILL_SPAN_ADAPTATION = 0.7;
+/**
+ * The way the Displacement brush pushes (the Forge's owner (crispy, OT.R112), 2026-12-05: "they have a normal mode, which defines the
+ * direction in which the brush is applied ... implement something like this"; a browser adaptation, FG.R2): the surface's
+ * mean normal under the brush, dab by dab; the screen's (toward the eye); the normal where the stroke was pressed, held
+ * for the stroke; or a world axis.
+ */
+type SculptNormalMode = 'average' | 'screen' | 'press' | 'x' | 'y' | 'z';
+const SCULPT_NORMAL_MODES: readonly { value: SculptNormalMode; label: string }[] = [
+  { value: 'average', label: 'Average' }, { value: 'screen', label: 'Screen' }, { value: 'press', label: 'Mouse Down' },
+  { value: 'x', label: 'X' }, { value: 'y', label: 'Y' }, { value: 'z', label: 'Z' },
+];
+/**
+ * The Displacement layer's mode tabs: Raise and Lower one brush, Shift held lowering (the Forge's owner (crispy, OT.R112), 2026-12-05:
+ * "merge the raise/lower brush into one"); `lower` stays a mode of `./displacement` `sculpt`, the stroke's with Shift.
+ */
+// Raise and Lower each a brush of its own (the Forge's owner (crispy, OT.R112), 2026-12-07: "split the raise/lower in two brushes, so that the
+// shift doesn't conflict"): Shift no longer lowers.
+const SCULPT_TABS: readonly SculptMode[] = SCULPT_MODES;
+const SCULPT_MODE_INFO: Readonly<Record<SculptMode, { label: string; colour: number; title: string }>> = {
+  raise: { label: 'Raise', colour: 0x7ccf6c, title: 'Raise: each dab lifts the surface under the brush (Ctrl+drag smooths)' },
+  lower: { label: 'Lower', colour: 0xe0805c, title: 'Lower: each dab sinks the surface under the brush (Ctrl+drag smooths)' },
+  move: { label: 'Move', colour: 0x5cd6c8, title: 'Move: press on the surface and drag -- the points under the brush follow the pointer along the surface\u2019s normal (up the screen lifts), the falloff easing it out to the radius; drag back and it goes back. Strength: how much of the drag they follow (100 %: all of it)' },
+  smooth: { label: 'Smooth', colour: 0x6cb4ff, title: 'Smooth: each dab eases each point toward its neighbours' },
+  flatten: { label: 'Flatten', colour: 0xe2c35a, title: 'Flatten: each dab moves the surface toward the height the stroke started on' },
+  set: { label: 'Set', colour: 0xc08cff, title: 'Set: each dab moves the surface toward the Height in the panel' },
+  erase: { label: 'Erase', colour: 0xb8b8b8, title: 'Erase: each dab moves the surface back toward the face it was made from (height 0)' },
+  // Ramp, Terrace and Noise (the Forge's owner (crispy, OT.R112), 2026-12-07: "sure add those"; `./brushShapes`).
+  ramp: { label: 'Ramp', colour: 0xf0a04b, title: 'Ramp: press where the ramp starts and drag to where it ends -- on release the surface along the line, as wide as the brush, is laid toward a straight slope from the one to the other (the falloff softens its sides). Strength: how far toward it (100 %: onto it)' },
+  terrace: { label: 'Terrace', colour: 0xe86fa8, title: 'Terrace: each dab steps the surface into flat ledges, Step Height apart -- counted up the way the brush pushes where the stroke starts (Normal Mode Y: level with the world)' },
+  noise: { label: 'Noise', colour: 0xff6b6b, title: 'Noise: each dab roughens the surface with bumps about Noise Size across -- the same pattern in the same place, so strokes over it deepen it' },
+};
+/** Noise's bumps and Terrace's steps, as the panel starts (metres; Forge choices). */
+const SCULPT_NOISE_M_DEFAULT = 2;
+const SCULPT_STEP_M_DEFAULT = 1;
 /** The height of a shape made where none can be pulled, with no snap and none pulled before: a metre (10 game units; a browser adaptation). */
 const BLOCK_DEFAULT_PULL_ADAPTATION = 10;
 /** The resize handles' size on screen, how near a press must be to take one (CSS pixels), and the least extent a handle leaves (game units, snap off). */
@@ -475,11 +598,81 @@ export class GeometryEditor {
    * corners within its radius. Select, Paint, Sample and Apply as every paint layer; Ctrl while painting smooths.
    */
   private vertexOn = false;
-  /** The Texture and Vertex Paint layers: the geometry is painted there, never reshaped. */
-  private get shapeLocked(): boolean { return this.textureOn || this.vertexOn; }
+  /**
+   * The Displacement layer (the Forge's owner (crispy, OT.R112), 2026-12-05: displacement painting with subdivision levels, "we can have multi levels
+   * as we are only doing this in the editor, once we bake the map, it will be converted to final triangle output";
+   * `./displacement`): the drawn geometry's four-sided faces made displacement grids (Apply, at the chosen Subdivisions)
+   * and sculpted by a brush at any level -- the faces themselves not edited, as on the paint layers. Select, Paint,
+   * Sample and Apply as every paint layer; Ctrl while painting smooths.
+   */
+  private sculptOn = false;
+  /** The Texture, Vertex Paint and Displacement layers: no Create, Edit or Select tools there (the faces themselves are not reshaped). */
+  private get shapeLocked(): boolean { return this.textureOn || this.vertexOn || this.sculptOn; }
+  /**
+   * Another tool than Select on (Create, Texture, Vertex Paint, Sculpt): Select's own commands (the selection modes, Edit,
+   * Select) off the palette, each tool showing its own buttons alone (the Forge's owner, 2026-12-08: "do the same thing for
+   * the create button in geometry mode. basically every tool should have it's own buttons for that tool").
+   */
+  private get selectToolOff(): boolean { return this.shapeLocked || this.blockOn; }
+  /**
+   * The Edit and Select commands off the palette: another tool than Select on, or the Collision layer's Paint or Sample
+   * (the Forge's owner, 2026-12-08: "when in surface/collision layer, and in the paint/sample tool, hide these tools in the
+   * viewport. keep the vertex/face/edge/object") -- the selection modes stay there.
+   */
+  private get editCommandsOff(): boolean { return this.selectToolOff || (this.collisionOn && this.tool !== 'select'); }
+  /** The sculpt brush (its radius in metres apart, `sculptRadiusM`); `level` null for each face's finest; `heightM` Set's height. */
+  private readonly sbrush: { mode: SculptMode; strength: number; falloff: VertexFalloff; level: number | null; heightM: number; normal: SculptNormalMode; noiseM: number; stepM: number } = {
+    mode: 'raise', strength: 0.5, falloff: 'smooth', level: null, heightM: 0, normal: 'average', noiseM: SCULPT_NOISE_M_DEFAULT, stepM: SCULPT_STEP_M_DEFAULT,
+  };
+  private sculptRadiusM = VERTEX_RADIUS_M;
+  /** An agent's sculpt run's own push (`agentSculpt` direction), over the Normal Mode's; null otherwise. */
+  private agentPush: Vec3 | null = null;
+  /** The Subdivisions Apply makes (or re-levels) a displacement at. */
+  private sculptPower = DISPLACEMENT_POWER_DEFAULT;
+  /** The Displacement layer's rows (Displacement Mode, Subdivisions, Displacement), shown with the layer. */
+  private sculptPanel: HTMLElement | null = null;
+  private sculptFields: { level: HTMLSelectElement; radius: HTMLInputElement; radiusNum: HTMLElement; strength: HTMLInputElement; strengthNum: HTMLElement; falloff: HTMLSelectElement; normal: HTMLSelectElement; height: HTMLInputElement; heightRow: HTMLElement; noise: HTMLInputElement; noiseRow: HTMLElement; step: HTMLInputElement; stepRow: HTMLElement } | null = null;
+  private readonly sculptModeTabs = new Map<SculptMode, HTMLButtonElement>();
+  private sculptPowerSel: HTMLSelectElement | null = null;
+  private sculptPowerMixed: HTMLOptionElement | null = null;
+  /**
+   * A sculpt stroke: its pointer, where the last dab was, whether it smooths (Ctrl at its press), the brush's axis (the
+   * face it started on), Flatten's height, each mesh's seams and directions read once, the faces changed, and those to
+   * draw again at the next frame.
+   */
+  private sstroke: {
+    pointerId: number; lastX: number; lastY: number; smooth: boolean; target: number | null; warned: boolean;
+    /** Move's hold (`grabDisplacements`): per mesh its faces' grabs; where the press was and the screen's pixels per unit of lift. */
+    grab: { holds: Map<EditMesh, DisplacementGrab[]>; points: Map<EditMesh, PointHold>; x: number; y: number; perUnit: [number, number] } | null;
+    /** Normal Mode Mouse Down's way: the surface's normal where the stroke was pressed, null till the first hit. */
+    pressDir: Vec3 | null;
+    meshes: Map<EditMesh, { plan: SewPlan; ctx: DisplacementContext; owners: Map<number, GeoObject> }>;
+    changed: Map<EditMesh, Set<number>>; pending: Map<EditMesh, Set<number>>; queued: boolean;
+    /** Each drawn grid's place, read once: (mesh, face) -> the drawn meshes and its first vertex there. */
+    slots: Map<EditMesh, Map<number, { mesh: Mesh; base: number }[]>> | null;
+    /** Each reshaped grid as it stands now and its box, made once a dab: what the brush's pick and the live draw read. */
+    grids: Map<EditMesh, Map<number, { grid: DisplacementGrid; min: Vec3; max: Vec3 }>>;
+    touched: Set<object>;
+    /**
+     * The plain faces' points (`./meshSculpt`), per mesh: its topology read once, the points the stroke moved, how their
+     * corners were shaded before (`cornerShading`), and those to draw again at the next frame.
+     */
+    points: Map<EditMesh, { topo: MeshTopology; moved: Set<number>; flat: Map<number, boolean>; pending: Set<number> }>;
+    /** Flatten's plane on plain points: through where the stroke started, square to the way the brush pushed there. */
+    plane: SculptPlane | null;
+    /** Ramp: where the press was, and where the drag is now -- laid on release (`layRamp`). */
+    rampFrom: Vec3 | null; rampTo: Vec3 | null;
+    /** Each part's drawn meshes, read once: where a moved point's corners are drawn. */
+    partMeshes: Map<LoadedMesh, Mesh[]> | null;
+  } | null = null;
   /** The vertex brush (its radius in metres apart, `vertexRadiusM`, turned into map units where it is used). */
   private readonly vbrush: Omit<VertexBrush, 'radius'> = { channel: 'colour', rgb: [VERTEX_UNITY, VERTEX_UNITY, VERTEX_UNITY], alpha: 0, strength: 0.5, falloff: 'smooth' };
   private vertexRadiusM = VERTEX_RADIUS_M;
+  /**
+   * A Shift + middle drag sizing the brush on (`brushAdjustDown`): its pointer, where it was pressed, the radius and
+   * strength it started from (Esc puts them back), which brush, and the one of the two the drag keeps to once it moves.
+   */
+  private brushAdjust: { id: number; x: number; y: number; r0: number; s0: number; vertex: boolean; axis: 'radius' | 'strength' | null } | null = null;
   /** What the layer shows -- and so what it paints: Colour the RGB, Alpha the alpha, Shaded nothing (`setVertexView`). */
   private vertexView: VertexView = 'colour';
   /** New Blend Mesh's button: pressable with faces or objects selected (`drawBar`). */
@@ -487,18 +680,15 @@ export class GeometryEditor {
   /** The name on New Blend Mesh's texture half: the texture the mesh wears, or the faces' own. */
   private blendMeshTexName: HTMLElement | null = null;
   /** The Vertex Paint layer's rows (Paint Channel, View, Lit, Blend Mesh), shown with the layer. */
-  private readonly vertexRows: HTMLElement[] = [];
   /**
    * A layer's row, marked a mode property (`data-mode-property`): a row of one button (Mesh from Selection, Open UV Editor) is
    * Mode Properties' still, never taken for a command and moved to the palette or the toolbar (the Forge's owner (OT.R112), 2026-12-04:
    * "where is the blend layer button now? I don't see it").
    */
-  private keepVertexRow(row: HTMLElement): HTMLElement { this.vertexRows.push(row); row.dataset['modeProperty'] = ''; return row; }
   /** The brush panel's word on what the alpha does (shown with the Alpha alone). */
   /** The geometry `vpIndex` was read off: a new map's (a new base, an undo's copy) reads it again. */
   private vpIndexGeo: WorldGeometry | null = null;
   private vertexPanel: HTMLElement | null = null;
-  private vertexPanelTitle: HTMLElement | null = null;
   /** The panel's fields, set from the brush as it stands (`vertexUi`). */
   private vertexFields: { colour: HTMLInputElement; bytes: HTMLElement; alpha: HTMLInputElement; alphaNum: HTMLElement; radius: HTMLInputElement; radiusNum: HTMLElement; strength: HTMLInputElement; strengthNum: HTMLElement; falloff: HTMLSelectElement; colourRow: HTMLElement; alphaRow: HTMLElement } | null = null;
   private readonly vertexChannelTabs = new Map<VertexChannel, { b: HTMLButtonElement; swatch: HTMLElement }>();
@@ -509,7 +699,7 @@ export class GeometryEditor {
   private readonly textureViewBoxes: { box: HTMLInputElement; hook: { get: () => boolean } }[] = [];
   /** The Colour and Alpha views' meshes, an object's solid faces and its blending ones, until the world is drawn again. */
   private readonly vertexViewLayer = new Group();
-  private readonly vertexViewMeshes = new Map<string, { o: GeoObject; parts: { mesh: Mesh; corners: Int32Array; blend: boolean }[] }>();
+  private readonly vertexViewMeshes = new Map<string, { o: GeoObject; parts: { mesh: Mesh; corners: Int32Array; gridFaces: Int32Array; gridPoints: Int32Array; blend: boolean }[] }>();
   /** The faces by object for the brush's reach, read off the geometry as drawn (`redrawWorld` drops it). */
   private vpIndex: ObjectFaceIndex | null = null;
   /** Each corner's drawn vertex in the view (its part, its index there), for a stroke's live colour (`redrawWorld` drops it). */
@@ -525,6 +715,18 @@ export class GeometryEditor {
     /** Every draw and object the whole stroke painted (`parts` and `objects` are emptied each frame, once redrawn). */
     allParts: Set<LoadedMesh>; allObjects: Set<string>;
   } | null = null;
+  /**
+   * The directions of each mesh's displaced faces (`./displacement` `displacementContext`), read once until the world is
+   * drawn again (`redrawWorld`, `redraw`): they hang on the faces' corners alone, which a paint or sculpt stroke leaves.
+   */
+  private dispCtx = new WeakMap<EditMesh, DisplacementContext>();
+  private ctxOf(m: EditMesh): DisplacementContext {
+    let c = this.dispCtx.get(m);
+    if (!c) { c = displacementContext(m); this.dispCtx.set(m, c); }
+    return c;
+  }
+  /** Each drawn grid's colours in the view, for a vertex stroke's live colour: (mesh, face) -> the draws and its first vertex there. */
+  private vpGridSlots: Map<EditMesh, Map<number, { part: LoadedMesh; base: number }[]>> | null = null;
   /** The textures as the brush's previews draw them (the hover, the stroke), one each by name. */
   private readonly brushTextures = new Map<string, DataTexture>();
   /** A stroke's painted faces, drawn textured until its end compiles the world (one rebuild a stroke, not a face). */
@@ -534,11 +736,16 @@ export class GeometryEditor {
   private selectGroup!: HTMLElement;
   private drawGeo: WorldGeometry | null = null;
   private hullGeo: WorldGeometry | null = null;
-  private textureGroup!: HTMLElement;
-  /** The Texture layer's other rows (Show UV Checkerboard, UV Editor), shown with `textureGroup`. */
-  private readonly textureRows: HTMLElement[] = [];
-  private keepTextureRow(row: HTMLElement): HTMLElement { this.textureRows.push(row); row.dataset['modeProperty'] = ''; return row; }
-  private displaceGroup!: HTMLElement;
+  /**
+   * The Texture and Vertex Paint tools' own Select / Paint / Sample / Apply (`../paintTools`), in the Tool Properties panel
+   * of whichever is on (`texturePaintSlot`, `vertexPaintSlot`); the toolbar's own are the Collision layer's.
+   */
+  private paintBar: PaintToolBar | null = null;
+  private texturePanel: HTMLElement | null = null;
+  private texturePaintSlot: HTMLElement | null = null;
+  private vertexPaintSlot: HTMLElement | null = null;
+  /** The paint tools' Paint tooltip (the Displacement tool's own, Sculpt, written over it while it is on). */
+  private readonly paintTitle = 'Paint: click or drag to lay the active texture or vertex colour; Shift+click samples';
   private surfaceGroup!: HTMLElement;
   /** The Collision layer's second row: the chosen property's values (`surfaceGroup` the property's dropdown). */
   private surfaceValueGroup!: HTMLElement;
@@ -681,6 +888,16 @@ export class GeometryEditor {
   private layerSel!: HTMLSelectElement;
   /** The selection modes' twins in the floating tools panel (2026-12-04), kept to the toolbar's (`drawBar`). */
   private modeTwins = new Map<SelectMode, HTMLButtonElement>();
+  /** Their section, hidden while another tool than Select is on (`selectToolOff`). */
+  private modeTwinsGroup: HTMLElement | null = null;
+  /** The Sculpt tool's brushes in the viewport's palette (`deps.tools`): its section, shown while Sculpt is on, and each brush's button. */
+  private sculptPaletteGroup: HTMLElement | null = null;
+  /** Its Subdivision Actions' copies in the palette (Create, Bake, Remove Subdivision), shown with the brushes. */
+  private sculptActionsPaletteGroup: HTMLElement | null = null;
+  private readonly sculptPaletteBtns = new Map<SculptMode, HTMLButtonElement>();
+  /** The Texture and Vertex Paint tools' Paint, Sample and Apply in the palette: its section, shown while either is on, and its buttons. */
+  private paintPaletteGroup: HTMLElement | null = null;
+  private readonly paintPaletteBtns = new Map<'paint' | 'sample' | 'apply', HTMLButtonElement>();
   /** The Layer dropdown's twin in Mode Properties (2026-12-04), kept to the toolbar's. */
   private layerTwin: HTMLSelectElement | null = null;
   private layerGroup!: HTMLElement;
@@ -732,6 +949,10 @@ export class GeometryEditor {
   private readonly edges = new Group();
   /** Each drawn edge end's point (and its mesh), for the live drag; -1 for a displacement grid's. */
   private edgeRefs: { meshes: EditMesh[]; meshOf: Int32Array; verts: Int32Array } | null = null;
+  /** Each point's line ends in the Wireframe, by mesh, read once from `edgeRefs` for a sculpt stroke's live lines. */
+  private edgeSlots: Map<EditMesh, Map<number, number[]>> | null = null;
+  /** Each displaced face's grid lines in the Wireframe: (mesh, face) -> its first edge there (its grid's, in `drawEdges`' order), for a sculpt stroke's live lines. */
+  private edgeGrids: Map<EditMesh, Map<number, number>> | null = null;
   private draws: LoadedMesh[] | null = null;
   private built: GroundData | null = null;
   private edited = false;
@@ -763,7 +984,6 @@ export class GeometryEditor {
     if (this.buildTimer) { clearTimeout(this.buildTimer); this.buildTimer = null; }
     this.stale = false;
   }
-  private sculpting = false;
   private active = false;
   private texelScale: number | null = null;
   private readonly overlay = new Group();
@@ -906,6 +1126,8 @@ export class GeometryEditor {
   private readonly status: HTMLSpanElement;
   /** The texture Apply and a new shape lay (a key of the map's `textures`), or null for none. */
   private textureName: string | null = null;
+  /** The active texture's picture in the toolbar's Texture tab (`drawTextureButton`). */
+  private textureTabPic: HTMLCanvasElement | null = null;
   /** The Texture button: the texture's swatch and name, a press the asset browser's Textures (`browseTextures`). */
   private readonly textureBtn: HTMLButtonElement;
   private readonly textureSwatch: HTMLCanvasElement;
@@ -966,9 +1188,9 @@ export class GeometryEditor {
     layerRow.className = 'fx-select fx-edit-mode fx-geo-layer-select';
     layerRow.id = 'fx-geo-layer';
     layerRow.setAttribute('aria-label', 'Layer');
-    layerRow.title = 'Layer: Geometry, Surface/Collision, Texture or Vertex Paint';
+    layerRow.title = 'Layer: Geometry, or Surface/Collision';
     layerRow.addEventListener('change', () => {
-      const v = layerRow.value as 'geometry' | 'collision' | 'texture' | 'vertex';
+      const v = layerRow.value as GeoLayer;
       this.setLayer(v);
       this.collisionUi();                                      // the list as it stands (a refused turn left as it was)
       layerRow.blur();                                         // the keys go back to the viewport
@@ -977,8 +1199,6 @@ export class GeometryEditor {
       ['geometry', 'Geometry', 'Edit the drawn geometry'],
       // Surface/Collision (the Forge's owner (crispy, OT.R112), 2026-11-20): the layer holds the faces' surface properties as well as the hull.
       ['collision', 'Surface/Collision', 'Edit the collision with the same tools, and its surfaces: the Property in the Surface section sets what Paint, Sample and Apply change'],
-      ['texture', 'Texture', 'Paint textures on the faces: choose a texture, then click or drag over faces (the geometry is not edited here)'],
-      ['vertex', 'Vertex Paint', 'Paint the vertices: their baked colour (the Colour view), or the alpha a texture layer blends over the one under it by (the Alpha view) -- the disc\u2019s own per-vertex RGBA; the geometry is not edited here'],
     ] as const) {
       const o = doc.createElement('option');
       o.value = v;
@@ -999,7 +1219,7 @@ export class GeometryEditor {
     layerTwin.id = 'fx-geo-layer-panel';
     layerTwin.classList.remove('fx-geo-layer-top');
     layerTwin.addEventListener('change', () => {
-      this.setLayer(layerTwin.value as 'geometry' | 'collision' | 'texture' | 'vertex');
+      this.setLayer(layerTwin.value as GeoLayer);
       this.collisionUi();
       layerTwin.blur();
     });
@@ -1024,7 +1244,71 @@ export class GeometryEditor {
       return b;
     }));
     twins.classList.add('fx-geo-select-twins');
+    this.modeTwinsGroup = twins;
     deps.tools.prepend(twins);
+    // The Sculpt tool's brushes in the palette too (the Forge's owner (crispy, OT.R112), 2026-12-07: "in sculpt mode, add these brushes to the
+    // viewport pallete on the left"): each its picture and name, as the Sculpt Brush row's, a press the same pick
+    // (`pickSculptMode`: chosen and sculpting; Esc back to Select). Shown while Sculpt is on (`collisionUi`).
+    const brushes = group('Sculpt Brush', ...SCULPT_TABS.map((mode) => {
+      const info = SCULPT_MODE_INFO[mode];
+      const b = doc.createElement('button');
+      b.type = 'button';
+      b.className = 'fx-tool';
+      b.innerHTML = toolIconSvg(`disp-${mode}`);
+      const name = doc.createElement('span');
+      name.textContent = info.label;
+      b.append(name);
+      b.title = info.title;
+      b.addEventListener('click', () => { this.pickSculptMode(mode); b.blur(); });
+      this.sculptPaletteBtns.set(mode, b);
+      return b;
+    }));
+    brushes.hidden = true;
+    this.sculptPaletteGroup = brushes;
+    // Its Subdivision Actions there too, over the brushes as in its panel (the Forge's owner, 2026-12-08: "in sculpt mode, also add icons to the
+    // action buttons and copy them in the viewport pallete for that mode"): the panel's own presses.
+    const subButton = (id: string, word: string, title: string, run: () => void): HTMLButtonElement => {
+      const b = doc.createElement('button');
+      b.type = 'button';
+      b.className = 'fx-tool';
+      b.innerHTML = toolIconSvg(id);
+      const name = doc.createElement('span');
+      name.textContent = word;
+      b.append(name);
+      b.title = title;
+      b.addEventListener('click', () => { run(); b.blur(); });
+      return b;
+    };
+    const subdivisions = group('Subdivision Actions',
+      subButton('displace', 'Create Subdivision', 'Create Subdivision: the selected four-sided faces made displacements at the Subdivision Level chosen -- or re-levelled to them, their shape kept', () => this.sculptApply()),
+      subButton('bakedisplace', 'Bake Subdivision', 'Bake Subdivision: the selected displacements made plain geometry -- each grid cell a four-sided face where it stands now, its texture and colours kept', () => this.sculptBake()),
+      subButton('undisplace', 'Remove Subdivision', 'Remove Subdivision: the selected faces’ displacements taken off -- the plain faces drawn again', () => this.sculptRemove()));
+    subdivisions.hidden = true;
+    this.sculptActionsPaletteGroup = subdivisions;
+    deps.tools.append(subdivisions, brushes);
+    // The Texture and Vertex Paint tools' Paint, Sample and Apply in the palette as well, each with its picture (the Forge's owner (crispy, OT.R112),
+    // 2026-12-08: "in texture mode and vertex paint mode, add the paint/sample/apply buttons to the left floating pallete in the
+    // viewport, also add icons"): the panel's own presses (Paint or Sample pressed again, back to Select; Apply on the selection).
+    const paintButton = (key: 'paint' | 'sample' | 'apply', word: string, title: string, run: () => void): HTMLButtonElement => {
+      const b = doc.createElement('button');
+      b.type = 'button';
+      b.className = 'fx-tool';
+      b.innerHTML = toolIconSvg(`paint-${key}`);
+      const name = doc.createElement('span');
+      name.textContent = word;
+      b.append(name);
+      b.title = title;
+      b.addEventListener('click', () => { run(); b.blur(); });
+      this.paintPaletteBtns.set(key, b);
+      return b;
+    };
+    const paints = group('Paint',
+      paintButton('paint', 'Paint', 'Paint: click or drag to lay the active texture or vertex colour; pressed again (or Esc), back to Select; Shift+click samples', () => this.setTool(this.tool === 'paint' ? 'select' : 'paint')),
+      paintButton('sample', 'Sample', 'Sample: click to take the texture or vertex colour under the pointer as the active one; pressed again (or Esc), back to Select', () => this.setTool(this.tool === 'sample' ? 'select' : 'sample')),
+      paintButton('apply', 'Apply', 'Apply the active texture or vertex colour to the selection', () => (this.vertexOn ? this.vertexApply() : this.texturing('apply'))));
+    paints.hidden = true;
+    this.paintPaletteGroup = paints;
+    deps.tools.append(paints);
     // Two sections (the Forge's owner (crispy, OT.R112), 2026-11-20: "lets just go with a Edit and Select section"): the tools that change the
     // geometry, then those that change the selection. A section with no tool for the mode is hidden (`drawBar`).
     deps.tools.append(
@@ -1124,13 +1408,17 @@ export class GeometryEditor {
     }
     this.propRows.set('type', typeRow);
     this.toolBar = new PaintToolBar(doc, {
-      onTool: (t) => this.setTool(t),
-      onApply: () => (this.vertexOn ? this.vertexApply() : this.textureOn ? this.texturing('apply') : this.applyCollisionType()),
+      // Select leaves the Texture or Vertex Paint tool (their own Select is in their panel); Paint, Sample and Apply are the Collision layer's.
+      onTool: (t) => (t === 'select' && this.sculptOn ? this.setDisplacementTool(false)
+        // The Collision layer's Paint and Sample (its surface words) chosen while sculpting: the Sculpt tool left for them.
+        : t !== 'select' && this.sculptOn ? (this.setDisplacementTool(false), this.setTool(t))
+        : t === 'select' && (this.textureOn || this.vertexOn) ? this.setPaintLayerTool(null) : this.setTool(t)),
+      onApply: () => this.applyCollisionType(),
       titles: {
         select: 'Select: pick faces (or objects, edges, vertices) to Apply to; drag to select many (Esc)',
-        paint: 'Paint: click or drag over faces to lay the active texture or collision type; Shift+click samples',
-        sample: 'Sample: click a face to take its texture or collision type as the active one',
-        apply: 'Apply the active texture or collision type to the selection',
+        paint: 'Paint: click or drag over faces to lay the active collision type; Shift+click samples',
+        sample: 'Sample: click a face to take its collision type as the active one',
+        apply: 'Apply the active collision type to the selection',
       },
     });
     // Create last of the tools, its shape right beside it (the Forge's owner (crispy, OT.R112), 2026-11-17: "in collision mode, create button should
@@ -1140,7 +1428,57 @@ export class GeometryEditor {
     this.toolBar.addTab('block', 'Create', 'Create: drag a shape out -- press and drag a rectangle on the workplane (shown; on its grid while snapping) or on the surface pressed (by its normal, unsnapped), let go, move to set its height, click or Enter to make it. Esc cancels, then back to Select', 'apply', () => this.setBlockOn(true));
     // The shape inside Create's own button (the Forge's owner (OT.R112), 2026-12-03: "move the cube/shape button into the create button").
     const createTab = this.toolBar.tabOf('block');
-    if (createTab) { createTab.classList.add('has-shape'); createTab.append(this.blockToolUi(createTab)); }
+    // On its left (the Forge's owner (crispy, OT.R112), 2026-12-06: "move the shape icon/popup window on the left of the create button").
+    if (createTab) { createTab.classList.add('has-shape'); createTab.prepend(this.blockToolUi(createTab)); }
+    // The order Select, Create, Texture, Vertex Paint, Displacement (the Forge's owner (crispy, OT.R112), 2026-12-06).
+    // Texture and Vertex Paint tools of the Geometry layer beside Create, no longer layers of their own (the Forge's owner (crispy, OT.R112), 2026-12-06:
+    // "move the texture and vertex paint as tools in the geometry layer"): on, their rows and their own Select / Paint /
+    // Sample / Apply in their Tool Properties panel; the toolbar's Select leaves them.
+    this.toolBar.addTab('texture', 'Texture', 'Texture: lay textures on the faces -- choose a texture, then select faces and Apply, or Paint them (Paint, Sample and Apply in its Tool Properties); Shift+T lays the active texture on the selection in any tool; the geometry is not edited here', 'block', () => this.setPaintLayerTool('texture'));
+    this.toolBar.addTab('vertexpaint', 'Vertex Paint', 'Vertex Paint: paint the vertices -- their baked colour (the Colour view), or the alpha a texture layer blends over the one under it by (the Alpha view), the disc\u2019s own per-vertex RGBA (Select, Paint, Sample and Apply in its Tool Properties); the geometry is not edited here', 'texture', () => this.setPaintLayerTool('vertex'));
+    // The active texture's picture always in the Texture tab (the Forge's owner (crispy, OT.R112), 2026-12-06: "always have the active texture as a
+    // image in the button"): drawn with the Texture button's (`drawTextureButton`), an empty square with none.
+    const textureTab = this.toolBar.tabOf('texture');
+    if (textureTab) {
+      textureTab.classList.add('fx-texture-tab');
+      this.textureTabPic = doc.createElement('canvas');
+      this.textureTabPic.className = 'fx-texture-tab-pic';
+      this.textureTabPic.width = 32; this.textureTabPic.height = 32;
+      // A press of its own (a button in a button is not allowed: a span as one), as Create's shape (the Forge's owner (crispy, OT.R112), 2026-12-06:
+      // "make the texture icon a button that opens the mini texture browser so that we can select the active texture").
+      const pick = doc.createElement('span');
+      pick.className = 'fx-texture-tab-pick';
+      pick.setAttribute('role', 'button');
+      pick.tabIndex = 0;
+      pick.setAttribute('aria-label', 'Choose the active texture');
+      pick.title = 'The active texture: click to choose one from the mini texture browser';
+      const caret = doc.createElement('span');
+      caret.className = 'fx-climb-caret';
+      caret.textContent = '▾';
+      pick.append(this.textureTabPic, caret);
+      const browse = (e: Event): void => { e.stopPropagation(); e.preventDefault(); this.deps.browseTextures?.(textureTab); pick.blur(); };
+      pick.addEventListener('click', browse);
+      pick.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') browse(e); });
+      textureTab.prepend(pick);
+      this.drawTextureButton();
+    }
+    // Displacement a tool of the Geometry layer, after Vertex Paint (the Forge's owner (crispy, OT.R112), 2026-12-05: "have displacement be a tool in
+    // the geometry layer instead of having it's own layer. it would be a new button next to the create button"): on, its rows and brush;
+    // a press or drag shapes the displacements under it, Select (or Esc) leaves it. No Apply: its Displace button makes them.
+    this.toolBar.addTab('displacement', 'Sculpt', 'Sculpt: shape any mesh with a brush -- raise, lower, move, smooth, flatten -- its own points where a face has no displacement; for finer detail, Create Subdivision makes four-sided faces grids of 2 to 32 cells a side (at the Subdivision Level chosen), shaped at any level and also set and erased; drawn, saved and baked as plain triangles. Esc leaves it', 'vertexpaint', () => this.setDisplacementTool(true));
+    this.paintBar = new PaintToolBar(doc, {
+      // No Select tab: Paint or Sample pressed again goes back to Select.
+      onTool: (t) => this.setTool(t === this.tool ? 'select' : t),
+      onApply: () => (this.vertexOn ? this.vertexApply() : this.texturing('apply')),
+      titles: {
+        select: 'Select: pick faces (or objects, edges, vertices) to Apply to; drag to select many (Esc)',
+        paint: this.paintTitle,
+        sample: 'Sample: click to take the texture or vertex colour under the pointer as the active one',
+        apply: 'Apply the active texture or vertex colour to the selection',
+      },
+      icons: true,                                             // the palette's pictures in the tool panel too (2026-12-08)
+    });
+    this.paintBar.setShown('select', false);                  // Select the default, unshown: Esc or Paint pressed again goes back (2026-12-06)
     // The tools on the top toolbar, first, as Object mode's (the Forge's owner (crispy, OT.R112), 2026-11-17: "for all the tools section in geometry
     // and ai nav mode, move it to the top toolbar like the object mode, and call it Tools ... make sure the tools are the
     // first in the list(left)"): before the selection modes and the layers.
@@ -1161,24 +1499,21 @@ export class GeometryEditor {
       // Three rows (the Forge's owner (OT.R112), 2026-12-04: "Split texture into three rows: Active Texture: texture picture, Show UV
       // Checkerboard: Toggle, Open UV Editor"), each its name in the first column. Select, Paint, Sample and Apply are the
       // Tool section's (`toolBar`); aligning, scaling, shifting ... Modify Texture's (`modifyTexture`).
-      (this.textureGroup = group('Active Texture', this.textureBtn)),
-      ...this.textureViewToggles().map(([name, box]) => this.keepTextureRow(group(name, box))),
-      ...(deps.openUvEditor ? [this.keepTextureRow(group('UV Editor', this.button('uv-editor', 'Open UV Editor', 'UV Editor: the texture flat in a window of its own, the selected faces\' texture coordinates over it -- drag a rectangle to fit them into it, drag them to move them', () => deps.openUvEditor!())))] : []),
-      // A row each, as the Texture layer's (the Forge's owner (OT.R112), 2026-12-04: "do the same for the vertex paint mode
-      // properties"): Paint Channel, View, Lit -- each its name in the first column.
-      ...this.vertexToolUi().map(([name, kid]) => this.keepVertexRow(group(name, kid))),
-      // A mesh made of the selected faces, in their place (the Forge's owner (OT.R112), 2026-12-04: "There should still be a button that
-      // creates a mesh from selection in the vertex layer"): a plain copy -- no layer of its own, nothing special -- to
-      // texture and paint as any mesh.
-      // New Blend Mesh and the texture it wears, one split button (the Forge's owner (OT.R112), 2026-12-04: "allow us to select a texture to
-      // create the mesh from. Call the button New Blend Mesh").
-      this.keepVertexRow(group('Blend Mesh', this.blendMeshUi())),
-      (this.displaceGroup = group('Displace',
-        this.button('displace', 'Displace', 'Make the selected four-sided faces displacements', () => this.displace()),
-        this.button('sculpt', 'Sculpt', 'Click a displacement to raise it (Shift lowers, Ctrl smooths)', () => { this.sculpting = !this.sculpting; this.drawBar(); }),
-      )),
       (this.viewGroup = group('Show Props', this.propsToggle())),   // its name the row's, the switch alone after it (2026-12-04)
     );
+    this.sculptToolUi();                                       // the Displacement tool's rows, in its Tool Properties panel
+    // The Texture tool's rows in its Tool Properties panel (Active Texture, Show UV Checkerboard, UV Editor; 2026-12-04's rows).
+    this.texturePanelUi([
+      ['Active Texture', 'What Paint and Apply lay: press for the textures', this.textureBtn],
+      ...this.textureViewToggles().map(([name, box]): [string, string, HTMLElement] => [name, '', box]),
+      ...(deps.openUvEditor ? [['UV Editor', 'The selected faces\u2019 texture coordinates over the texture, in a window of its own', this.button('uv-editor', 'Open UV Editor', 'UV Editor: the texture flat in a window of its own, the selected faces\' texture coordinates over it -- drag a rectangle to fit them into it, drag them to move them', () => deps.openUvEditor!())] as [string, string, HTMLElement]] : []),
+    ]);
+    // The Vertex Paint tool's rows (Paint Channel, View, Lit; New Blend Mesh -- a mesh of the selected faces, in their place,
+    // wearing a texture of its own, 2026-12-04) in its brush's panel, over the brush.
+    this.vertexPanelRows([
+      ...this.vertexToolUi().map(([name, kid]): [string, string, HTMLElement] => [name, '', kid]),
+      ['Blend Mesh', 'A new mesh of the selected faces, in their place, wearing the texture chosen', this.blendMeshUi()],
+    ]);
     this.status = doc.createElement('span');
     this.status.className = 'fx-geo-status';
     this.status.hidden = true;
@@ -1188,7 +1523,9 @@ export class GeometryEditor {
     deps.input.addEventListener('pointermove', (e) => this.onPointerMove(e), true);
     deps.input.addEventListener('pointerup', (e) => this.onPointerUp(e), true);
     deps.input.addEventListener('pointerleave', () => { this.hoverAt = null; this.drawHover(); this.drawBlockStart(null); });
-    deps.input.addEventListener('pointercancel', () => { this.press = null; this.endVertexStroke(); });
+    deps.input.addEventListener('pointercancel', () => { this.press = null; this.brushAdjust = null; this.endVertexStroke(); this.endSculptStroke(); });
+    // The middle button's autoscroll left out while it sizes the brush.
+    deps.input.addEventListener('mousedown', (e) => { if (e.button === 1 && e.shiftKey && this.brushSizing()) e.preventDefault(); }, true);
     // A double-click on an edge selects its loop (Edge mode; every modeller's): the second click picked the
     // edge (alone, or added with Shift), and its loop joins it.
     deps.input.addEventListener('dblclick', (e) => {
@@ -1370,7 +1707,10 @@ export class GeometryEditor {
   private drawEdges(): void {
     clearGroup(this.edges);
     this.edgeRefs = null;
+    this.edgeSlots = null;
+    this.edgeGrids = null;
     if (!this.active || !this.geo) return;
+    const edgeGrids = new Map<EditMesh, Map<number, number>>();
     const refMeshes: EditMesh[] = [];
     const meshes = new Map<EditMesh, Set<number | undefined> | null>();
     for (const o of this.geo.objects) {
@@ -1383,6 +1723,7 @@ export class GeometryEditor {
     // step 1, 2026-12-05), written straight into the arrays the lines draw from.
     const pairs: number[] = [];                                  // per edge: mesh index, point a, point b (-1 points: a displacement's)
     const loose: number[] = [];                                  // a displacement edge's two ends, xyz xyz
+    const inner: number[] = [];                                  // the edges (by pair) that are a grid's own lines inside it
     for (const [m, groups] of meshes) {
       const mi = refMeshes.push(m) - 1;
       const nv = m.verts.length / 3;
@@ -1390,13 +1731,17 @@ export class GeometryEditor {
       for (let f = 0; f < m.faces.length; f++) {
         const face = m.faces[f];
         if (!face || (groups && !groups.has(face.group))) continue;
-        if (face.disp) {
-          const g = displacementGrid(m, f);
+        if (isDisplaced(face)) {
+          const g = displacementGrid(m, f, this.ctxOf(m));
           const side = Math.round(Math.sqrt(g.points.length));
+          let at = edgeGrids.get(m);
+          if (!at) { at = new Map(); edgeGrids.set(m, at); }
+          at.set(f, pairs.length / 3);
           for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) {
             const k = j * side + i;
-            if (i + 1 < side) { loose.push(...g.points[k]!, ...g.points[k + 1]!); pairs.push(mi, -1, -1); }
-            if (j + 1 < side) { loose.push(...g.points[k]!, ...g.points[k + side]!); pairs.push(mi, -1, -1); }
+            // The lines across the grid's inside violet; its border, the face's own edges, white.
+            if (i + 1 < side) { if (j > 0 && j < side - 1) inner.push(pairs.length / 3); loose.push(...g.points[k]!, ...g.points[k + 1]!); pairs.push(mi, -1, -1); }
+            if (j + 1 < side) { if (i > 0 && i < side - 1) inner.push(pairs.length / 3); loose.push(...g.points[k]!, ...g.points[k + side]!); pairs.push(mi, -1, -1); }
           }
           continue;
         }
@@ -1433,12 +1778,79 @@ export class GeometryEditor {
     }
     const geo = new BufferGeometry();
     geo.setAttribute('position', new BufferAttribute(tri, 3));
-    const lines = new Mesh(geo, edgeMaterial());
+    // Each point's colour: white, the grid lines inside a displacement violet (linear, as the attribute is read).
+    if (inner.length) {
+      const col = new Float32Array(count * 12).fill(1);
+      for (let k = 0; k < count; k++) col[k * 12 + 3] = col[k * 12 + 7] = col[k * 12 + 11] = EDGE_ALPHA;
+      const c = new Color(DISPLACEMENT_GRID_LINE_COLOUR_ADAPTATION);
+      for (const k of inner) for (let q = 0; q < 3; q++) { const o = k * 12 + q * 4; col[o] = c.r; col[o + 1] = c.g; col[o + 2] = c.b; }
+      geo.setAttribute('color', new BufferAttribute(col, 4));
+    }
+    const lines = new Mesh(geo, edgeMaterial(inner.length > 0));
     lines.renderOrder = 10;                                    // over the Vertex Paint layer's Colour and Alpha views
     lines.frustumCulled = false;
     lines.renderOrder = 9;
     this.edges.add(lines);
     this.edgeRefs = { meshes: refMeshes, meshOf: triMesh, verts: triVert };
+    this.edgeGrids = edgeGrids;
+  }
+
+  /**
+   * Points `verts` of mesh `m` in the Wireframe written where they stand now (a sculpt stroke's frame): every line end on
+   * them, found by `edgeRefs` -- so the lines keep up with the brush (the Forge's owner (crispy, OT.R112), 2026-12-07: "the wireframe should update
+   * in real time as I am using the sculpting tool, it seems to lag behind").
+   */
+  private redrawPointEdges(m: EditMesh, verts: Iterable<number>): void {
+    const refs = this.edgeRefs;
+    const lines = this.edges.children[0] as Mesh | undefined;
+    if (!refs || !lines) return;
+    let slots = this.edgeSlots?.get(m);
+    if (!slots) {
+      const mi = refs.meshes.indexOf(m);
+      if (mi < 0) return;
+      slots = new Map();
+      for (let k = 0; k < refs.verts.length; k++) {
+        const v = refs.verts[k]!;
+        if (refs.meshOf[k] !== mi || v < 0) continue;
+        const l = slots.get(v);
+        if (l) l.push(k); else slots.set(v, [k]);
+      }
+      (this.edgeSlots ??= new Map()).set(m, slots);
+    }
+    const attr = lines.geometry.getAttribute('position') as BufferAttribute;
+    const arr = attr.array as Float32Array;
+    let any = false;
+    for (const v of verts) for (const k of slots.get(v) ?? []) {
+      arr[k * 3] = m.verts[v * 3]!; arr[k * 3 + 1] = m.verts[v * 3 + 1]!; arr[k * 3 + 2] = m.verts[v * 3 + 2]!;
+      any = true;
+    }
+    if (any) attr.needsUpdate = true;
+  }
+
+  /**
+   * Displaced face `f`'s grid lines in the Wireframe written where `g` stands now (a sculpt stroke's frame), in
+   * `drawEdges`' order: each point's edge across, then down. Whether it had lines there.
+   */
+  private redrawGridEdges(m: EditMesh, f: number, g: DisplacementGrid): boolean {
+    const first = this.edgeGrids?.get(m)?.get(f);
+    const lines = this.edges.children[0] as Mesh | undefined;
+    if (first === undefined || !lines) return false;
+    const attr = lines.geometry.getAttribute('position') as BufferAttribute;
+    const tri = attr.array as Float32Array;
+    const side = Math.round(Math.sqrt(g.points.length));
+    let k = first;
+    const put = (a: Vec3, b: Vec3): void => {
+      const o = k++ * 9;
+      if (o + 9 > tri.length) return;
+      for (let q = 0; q < 3; q++) { tri[o + q] = a[q]!; tri[o + 3 + q] = b[q]!; tri[o + 6 + q] = a[q]!; }
+    };
+    for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) {
+      const p = j * side + i;
+      if (i + 1 < side) put(g.points[p]!, g.points[p + 1]!);
+      if (j + 1 < side) put(g.points[p]!, g.points[p + side]!);
+    }
+    attr.needsUpdate = true;
+    return true;
   }
 
   /**
@@ -2200,7 +2612,7 @@ export class GeometryEditor {
     // The mode left, what was selected in it let go (the Forge's owner (crispy, OT.R112), 2026-11-16: "when switching modes on the top bar,
     // deselect whatever we selected in that mode"), as Object mode's own selection is on entering this one.
     if (!on) this.sel = emptySelection(this.sel.mode);
-    if (!on && this.shapeLocked) { this.setTool('select'); this.textureOn = false; this.setVertexOn(false); this.collisionUi(); }   // the page's locks follow its onActive
+    if (!on && this.shapeLocked) { this.setTool('select'); this.textureOn = false; this.setVertexOn(false); this.setSculptOn(false); this.collisionUi(); }   // the page's locks follow its onActive
     if (on) {
       const map = this.deps.map();
       if (!map) { this.deps.say('Geometry editing needs a disc map as the base', true); return; }
@@ -2256,6 +2668,7 @@ export class GeometryEditor {
       this.edited = true;
       this.redraw();
       this.buildSoon();
+      this.drawTextureButton();
       this.deps.say(`Geometry: a floor plane of ${divisions}x${divisions} quads${look.texture ? `, textured ${look.texture}` : ''}`);
       return;
     }
@@ -2293,7 +2706,7 @@ export class GeometryEditor {
    * An edit named `label`: done, redrawn, and a step of the page's one history (bug 20: `onEdit`), one step an edit. The
    * collision rebuilt once the edits settle (`buildSoon`).
    */
-  private edit(label: string, change: () => boolean | void, opts: { selectionTouched?: boolean; shapeKept?: boolean; paint?: boolean } = {}): void {
+  private edit(label: string, change: () => boolean | void, opts: { selectionTouched?: boolean; shapeKept?: boolean; paint?: boolean; keepBent?: boolean } = {}): void {
     if (!this.geo) return;
     const geo = this.geo;
     const nodesBefore = this.collisionOn ? new Map(geo.objects.map((o) => [o.id, o.hullNode])) : null;
@@ -2319,7 +2732,10 @@ export class GeometryEditor {
     // A face the edit left bent (a corner off its plane) split into triangles, its fold a real edge -- every tool, every
     // move (the Forge's owner (crispy, OT.R112), 2026-11-19: "it is like an edge but it is invisible. Please fix on all the tools"); a selected face
     // split selects its triangles.
-    if (!opts.shapeKept) {
+    // Not after Bake Subdivision (`keepBent`): its quads are the grid's cells, bent as the grid was, each drawn along the
+    // grid's own diagonal (`bakeDisplacements`) -- kept quads (the Forge's owner (crispy, OT.R112), 2026-12-06: "I want it to look like it does with
+    // the levels, i.e should keep the quads").
+    if (!opts.shapeKept && !opts.keepBent) {
       for (const id of new Set([...selBefore, ...this.sel.objects])) {
         const o = this.objectById(id);
         if (!o) continue;
@@ -2517,7 +2933,6 @@ export class GeometryEditor {
       this.collisionOn = false;
     }
     if (this.sampling) this.setTool('select');
-    this.sculpting = false;
     // Each mesh's own selection kept across the turn (the Forge's owner (OT.R112), 2026-12-01: "it should not lose my selection or reset,
     // it should maintain the selection state across layer changes"): the collision's and the drawn geometry's are
     // different meshes, so each comes back as it was left.
@@ -2539,38 +2954,106 @@ export class GeometryEditor {
    * painted, not edited (`textureOn`). The selection is kept across every turn (the Forge's owner (OT.R112), 2026-12-01): the Texture and
    * Vertex Paint layers work on the drawn mesh's own; the Collision layer's mesh has its own, kept as it was left.
    */
-  setLayer(v: 'geometry' | 'collision' | 'texture' | 'vertex'): void {
+  setLayer(v: GeoLayer): void {
     if (!this.geo || !this.active) return;
-    const was = this.textureOn, wasVertex = this.vertexOn;
-    if (this.tool !== 'select') this.setTool('select');        // a layer turned: Select, its default
-    if (v !== 'texture' && was) this.textureOn = false;
-    if (v !== 'vertex' && wasVertex) this.setVertexOn(false);
-    if (v === 'collision') { this.setCollision(true); if (!this.collisionOn && was) this.textureOn = false; this.collisionUi(); this.deps.onLayer?.(); return; }
-    if (this.collisionOn) this.setCollision(false, v === 'texture' || v === 'vertex');
-    if (v === 'texture' && !was) {
-      if (this.sculpting) this.sculpting = false;
-      this.textureOn = true;
-      // The selection kept (the Forge's owner (OT.R112), 2026-12-01): the Texture layer paints the same mesh it was made on.
-      this.hoverKey = '';
-      this.drawSelection();
-      this.deps.say('Texture layer: select faces and Apply the texture, or Paint them (the texture: its button, or the asset browser)');
-    } else if (v === 'vertex' && !wasVertex) {
-      if (this.sculpting) this.sculpting = false;
-      // The selection kept (the Forge's owner (OT.R112), 2026-12-01): the Vertex Paint layer paints the same mesh, the selection its brush's bounds.
-      this.hoverKey = '';
-      this.setVertexOn(true);
-      this.drawSelection();
-      this.deps.say(`Vertex Paint layer: ${this.vertexViewWords()}`);
-    } else if (v === 'geometry' && (was || wasVertex)) this.deps.say('Geometry layer');
+    const wasTool = this.textureOn || this.vertexOn || this.sculptOn;
+    // A layer turned: the Geometry layer's tools left, Select its default.
+    if (this.sculptOn) this.setDisplacementTool(false);
+    if (this.textureOn || this.vertexOn) this.setPaintLayerTool(null, true);
+    if (this.tool !== 'select') this.setTool('select');
+    if (v === 'collision') { this.setCollision(true); this.collisionUi(); this.deps.onLayer?.(); return; }
+    if (this.collisionOn) this.setCollision(false);
+    else if (wasTool) this.deps.say('Geometry layer');
     this.collisionUi();
     this.drawBar();
     this.deps.onLayer?.();
+  }
+
+  /**
+   * The Texture or Vertex Paint tool on (its tab lit, its panel shown, Select its mode), or neither (null: Select again).
+   * The selection kept (the owner, 2026-12-01): both paint the drawn mesh's own faces, the selection what Apply lays on
+   * and the brush's bounds. On the Geometry layer alone.
+   */
+  private setPaintLayerTool(which: 'texture' | 'vertex' | null, quiet = false): void {
+    const now = this.textureOn ? 'texture' : this.vertexOn ? 'vertex' : null;
+    if (which === now) return;
+    if (which && (this.collisionOn || !this.geo || !this.active)) return;
+    if (which) {
+      if (this.sculptOn) this.setDisplacementTool(false);
+      if (this.blockOn) this.setBlockOn(false);
+      if (this.knifeOn) this.setKnife(false);
+      if (this.lineTool) this.setLineTool(null);
+    }
+    // Select the default inside them, with no Select button of their own (the Forge's owner (crispy, OT.R112), 2026-12-06: "we should not switch
+    // to the paint mode right away, instead it should stay in a default select mode, but there is no select button in
+    // the tool mode area"): Paint or Sample pressed (or pressed again, or Esc) and back to Select; the toolbar's Select
+    // leaves the tool.
+    this.endStroke();
+    if (now === 'texture') this.textureOn = false;
+    if (now === 'vertex') this.setVertexOn(false);
+    if (which === 'texture') this.textureOn = true;
+    if (which === 'vertex') this.setVertexOn(true);
+    this.tool = 'select';
+    this.hoverKey = '';
+    this.drawSelection();
+    this.collisionUi();
+    this.drawBar();
+    if (!quiet && which === 'texture') this.deps.say(`Texture: select faces and Apply to lay ${this.textureName ?? 'the texture (choose one first: its button, or the asset browser)'}, or Paint them; Select on the toolbar leaves`);
+    else if (!quiet && which === 'vertex') this.deps.say(`Vertex Paint: ${this.vertexViewWords()}; select and Apply, or Paint; Select on the toolbar leaves`);
+    this.deps.onLayer?.();
+  }
+
+  /** A Tool Properties row of the paint tools' panels: its name, then its controls (a div: a label would press its first button). */
+  private panelRow(label: string, note: string, kid: HTMLElement): HTMLElement {
+    const doc = this.deps.doc;
+    const r = doc.createElement('div');
+    r.className = 'fx-tool-popup-row fx-shape-setting';
+    if (note) r.title = note;
+    const word = doc.createElement('span');
+    word.textContent = label;
+    const wrap = doc.createElement('span');
+    wrap.className = 'fx-shape-num';
+    wrap.append(kid);
+    r.append(word, wrap);
+    return r;
+  }
+
+  /** The Texture tool's Tool Properties panel: its Select / Paint / Sample / Apply (`paintBar`), then `rows`. */
+  private texturePanelUi(rows: [string, string, HTMLElement][]): void {
+    const doc = this.deps.doc;
+    const panel = doc.createElement('div');
+    panel.className = 'fx-ai-legend fx-create-panel fx-texture-panel fx-brush-panel';
+    panel.dataset['toolName'] = 'Texture';                     // the Tool Properties heading's name (`../toolSettingsDock`)
+    panel.setAttribute('role', 'group');
+    panel.setAttribute('aria-label', 'Texture');
+    panel.hidden = true;
+    const slot = doc.createElement('span');
+    slot.className = 'fx-paint-slot';
+    panel.append(this.panelRow('Mode', 'Select is the default: Paint faces, or Sample a texture (pressed again, or Esc, back to Select); Apply lays it on the selection', slot), ...rows.map(([l, n, k]) => this.panelRow(l, n, k)));
+    // First in Tool Properties, over Modify Texture's rows (the Forge's owner (crispy, OT.R112), 2026-12-06: "move the mode/active texture, and the
+    // rest of these rows above the align row. it should be first in the tool properties").
+    (this.deps.settingsHost?.() ?? this.deps.statusHost).prepend(panel);
+    this.texturePanel = panel;
+    this.texturePaintSlot = slot;
+  }
+
+  /** The Vertex Paint tool's rows in its brush's panel, after its heading: its Select / Paint / Sample / Apply, then `rows`. */
+  private vertexPanelRows(rows: [string, string, HTMLElement][]): void {
+    const panel = this.vertexPanel;
+    if (!panel) return;
+    const slot = this.deps.doc.createElement('span');
+    slot.className = 'fx-paint-slot';
+    const kids = [this.panelRow('Mode', 'Select is the default: Paint vertices, or Sample a colour (pressed again, or Esc, back to Select); Apply lays it on the selection', slot), ...rows.map(([l, n, k]) => this.panelRow(l, n, k))];
+    panel.prepend(...kids);                                    // first: the panel has no title row (2026-12-06)
+    this.vertexPaintSlot = slot;
   }
 
   /** The Texture layer on (Geometry mode's): the geometry is painted, not edited, here. */
   isTexturing(): boolean { return this.active && this.textureOn; }
   /** The Vertex Paint layer on (Geometry mode's): the vertex colours are painted, the geometry not edited, here. */
   isVertexPainting(): boolean { return this.active && this.vertexOn; }
+  /** The Displacement layer on (Geometry mode's): displacements made and sculpted here. */
+  isSculpting(): boolean { return this.active && this.sculptOn; }
 
   /**
    * A texture chosen from the asset browser (a tile, or the Texture button's mini browser): the active texture -- what
@@ -2600,7 +3083,8 @@ export class GeometryEditor {
   }
 
   /** The sampler's cursor and hover: the Sample mode, or Shift held while painting. */
-  private get sampleNow(): boolean { return this.active && (this.sampling || (this.shiftHeld && this.paintOn)); }
+  // None on the Displacement layer (the Forge's owner (crispy, OT.R112), 2026-12-05: "remove the sample tool"): Shift there lowers.
+  private get sampleNow(): boolean { return this.active && !this.sculptOn && (this.sampling || (this.shiftHeld && this.paintOn)); }
   private setShiftHeld(on: boolean): void {
     if (on === this.shiftHeld) return;
     this.shiftHeld = on;
@@ -2671,7 +3155,7 @@ export class GeometryEditor {
   /** The toolbar for the mode: Surface for collision, Texture and Displace for the drawn geometry. */
   private collisionUi(): void {
     if (this.layerSel) {
-      this.layerSel.value = this.collisionOn ? 'collision' : this.textureOn ? 'texture' : this.vertexOn ? 'vertex' : 'geometry';
+      this.layerSel.value = this.collisionOn ? 'collision' : 'geometry';
       if (this.layerTwin) this.layerTwin.value = this.layerSel.value;
     }
     this.layerGroup?.classList.toggle('is-collision', this.collisionOn);
@@ -2682,20 +3166,40 @@ export class GeometryEditor {
     // Collision layer; Select, Paint, Sample and Apply on the Texture layer (it makes no shape).
     if (this.shapeLocked && this.blockOn) this.setBlockOn(false);
     if (this.toolBar) {
-      const paints = this.collisionOn || this.shapeLocked;
-      for (const k of ['paint', 'sample', 'apply']) this.toolBar.setShown(k, paints);
-      this.toolBar.setShown('block', !this.shapeLocked);
+      // The Geometry layer: Select, Create, Texture, Vertex Paint, Sculpt (the paint tools' Paint, Sample and Apply in
+      // their own panels); the Collision layer: Select, Paint, Sample, Apply, Create, Sculpt -- no Texture or Vertex Paint
+      // (the Forge's owner (crispy, OT.R112), 2026-12-07: "in surface layer, add sculpting tool, but remove the texture and vertex paint tools").
+      for (const k of ['paint', 'sample', 'apply']) this.toolBar.setShown(k, this.collisionOn);
+      this.toolBar.setShown('block', true);
+      this.toolBar.setShown('displacement', true);
+      for (const k of ['texture', 'vertexpaint']) this.toolBar.setShown(k, !this.collisionOn);
     }
     this.paintUi();
     // The Texture section the Texture layer's (the Geometry layer edits shape alone; a tile dropped still textures);
     // Create, Edit and Displace never on it -- the geometry is not edited there.
-    if (this.textureGroup) this.textureGroup.hidden = !this.textureOn || this.collisionOn;
-    for (const r of this.textureRows) r.hidden = !this.textureOn || this.collisionOn;
-    for (const r of this.vertexRows) r.hidden = !this.vertexOn || this.collisionOn;
+    if (this.texturePanel) this.texturePanel.hidden = !(this.active && this.textureOn && !this.collisionOn);
+    // The one Select / Paint / Sample / Apply, in the panel of the paint tool on.
+    const slot = this.textureOn ? this.texturePaintSlot : this.vertexOn ? this.vertexPaintSlot : null;
+    if (slot && this.paintBar && this.paintBar.row.parentElement !== slot) slot.append(this.paintBar.row);
+    // The Sculpt tool has no Mode row: its Sculpt Brush buttons are its Paint (`pickSculptMode`).
+    if (this.paintBar) this.paintBar.row.hidden = this.sculptOn && !this.textureOn && !this.vertexOn;
+    // The Displacement tool's Paint alone: no Sample, and no Apply (its Displace button makes them).
+    for (const k of ['sample', 'apply']) this.paintBar?.setShown(k, !this.sculptOn);
+    // Its Paint called Sculpt there (the Forge's owner (crispy, OT.R112), 2026-12-06: "in displacment, call the button Sculpt instead of paint").
+    const paintTab = this.paintBar?.tabOf('paint');
+    const paintWord = this.sculptOn ? 'Sculpt' : 'Paint';
+    if (paintTab && paintTab.textContent !== paintWord) {
+      this.paintBar?.setLabel('paint', paintWord);             // its word alone: the picture kept
+      paintTab.title = this.sculptOn ? 'Sculpt: click or drag over displacements to shape them with the brush; pressed again (or Esc), back to Select' : this.paintTitle;
+    }
     this.vertexUi();
-    if (this.displaceGroup) this.displaceGroup.hidden = !DISPLACE_TOOLS_SHOWN || this.collisionOn || this.shapeLocked;
-    if (this.editGroup) this.editGroup.hidden = this.shapeLocked;
-    if (this.selectGroup) this.selectGroup.hidden = this.shapeLocked;
+    this.sculptUi();
+    if (this.editGroup) this.editGroup.hidden = this.editCommandsOff;
+    if (this.selectGroup) this.selectGroup.hidden = this.editCommandsOff;
+    if (this.modeTwinsGroup) this.modeTwinsGroup.hidden = this.selectToolOff;
+    if (this.sculptPaletteGroup) this.sculptPaletteGroup.hidden = !(this.active && this.sculptOn);
+    if (this.sculptActionsPaletteGroup) this.sculptActionsPaletteGroup.hidden = !(this.active && this.sculptOn);
+    if (this.paintPaletteGroup) this.paintPaletteGroup.hidden = !(this.active && !this.collisionOn && (this.textureOn || this.vertexOn));
     this.applyWorldShown();
   }
 
@@ -2908,7 +3412,7 @@ export class GeometryEditor {
     if (this.blockOn) { this.blockOn = false; this.blockCancel(); }   // Select, Paint or Sample chosen: Block off
     if (this.poly) this.polyCancel();                               // and a polygon half-drawn
     if (!this.collisionOn && !this.shapeLocked) t = 'select';
-    if (t === 'paint' && this.textureOn && !this.textureName) { this.deps.say('Choose a texture first (the Texture button, or the asset browser)', true); t = this.tool; }
+    if (t === 'sample' && this.sculptOn) t = 'select';               // the Displacement layer has no Sample
     if (t === this.tool) { this.paintUi(); this.drawBar(); return; }   // Select again after Create: the select modes back
     this.endStroke();
     if (t === 'sample') this.toolBeforeSample = this.tool === 'paint' ? 'paint' : 'select';
@@ -2920,6 +3424,12 @@ export class GeometryEditor {
     this.drawHover();
     this.paintUi();
     this.drawBar();
+    if (this.sculptOn) {
+      this.sculptUi();
+      const where = this.sel.objects.size ? ' on the selection alone' : '';
+      if (t === 'paint') this.deps.say(`Sculpt ${SCULPT_MODE_INFO[this.sbrush.mode].label.toLowerCase()}${where}: click or drag over any mesh -- its points, or a displacement's grid (radius ${this.sculptRadiusM} m, ${this.sculptLevelWords()}); Ctrl+drag smooths; Esc selects`);
+      return;
+    }
     if (this.vertexOn) {
       const what = this.vbrush.channel === 'alpha' ? `alpha ${this.vbrush.alpha}` : `colour ${this.vbrush.rgb.join(' ')}`;
       const where = this.sel.objects.size ? ' on the selection alone' : '';
@@ -3021,11 +3531,13 @@ export class GeometryEditor {
    */
   /** What Apply lays, on it (2026-12-04): the texture, the surface the Collision brush lays, the vertex colour or alpha. */
   private drawApplyWhat(): void {
-    this.toolBar?.setApplyWhat(
-      this.collisionOn ? this.brushLabel() : this.vertexOn ? this.vertexWhat() : this.textureOn ? this.textureName ?? 'No texture' : null,
-      this.collisionOn ? this.brushColour() : this.vertexOn ? this.vertexColourHex() : null,
-      // The Texture layer's: the texture itself, small, as its Active Texture button shows it.
-      !this.collisionOn && !this.vertexOn && this.textureOn && this.textureName ? (c) => this.drawSwatch(c, this.textureName) : undefined);
+    this.toolBar?.setApplyWhat(this.collisionOn ? this.brushLabel() : null, this.collisionOn ? this.brushColour() : null);
+    const tex = !this.collisionOn && !this.vertexOn && this.textureOn;
+    this.paintBar?.setApplyWhat(
+      this.vertexOn ? this.vertexWhat() : tex ? this.textureName ?? 'No texture' : null,
+      this.vertexOn ? this.vertexColourHex() : null,
+      // The Texture tool's: the texture itself, small, as its Active Texture button shows it.
+      tex && this.textureName ? (c) => this.drawSwatch(c, this.textureName) : undefined);
   }
   private paintUi(): void {
     for (const [t, b] of this.typeTabs) { const on = t === this.collisionType; b.classList.toggle('is-on', on); b.setAttribute('aria-selected', String(on)); }
@@ -3044,16 +3556,20 @@ export class GeometryEditor {
       if (this.materialSel.value !== String(this.brush.material)) this.materialSel.value = String(this.brush.material);
     }
     if (this.materialSwatch) this.materialSwatch.style.background = hexOf(materialColour(this.brush.material));
-    this.toolBar?.show(this.blockOn ? 'block' : this.tool);
+    this.toolBar?.show(this.blockOn ? 'block' : this.sculptOn ? 'displacement' : this.textureOn ? 'texture' : this.vertexOn ? 'vertexpaint' : this.tool);
+    this.paintBar?.show(this.tool);
+    // The palette's Paint and Sample lit as the panel's are.
+    this.paintPaletteBtns.get('paint')?.classList.toggle('is-on', this.tool === 'paint');
+    this.paintPaletteBtns.get('sample')?.classList.toggle('is-on', this.tool === 'sample');
     this.drawApplyWhat();
     // Create's shape always shown beside it (the Forge's owner (crispy, OT.R112), 2026-11-17: "don't hide the create dropdown when the create button
     // is not active. I want to see the dropdown all the time"): gone with Create's own button on the Texture layer alone.
-    if (this.blockShapeSel) { this.blockShapeSel.hidden = this.shapeLocked; if (this.shapeLocked) this.closeShapeMenu?.(); }
+    if (this.blockShapeSel) this.blockShapeSel.hidden = false;   // Create's tab on every layer and tool now
     if (this.createPanel) { const shown = this.active && this.blockOn && !this.shapeLocked; if (shown && this.createPanel.hidden) this.drawShapeSettings?.(); this.createPanel.hidden = !shown; }
     if (this.climbFlagLabel) this.climbFlagLabel.textContent = CLIMB_FLAGS.find((c) => c.flag === this.climbFlag)?.short ?? String(this.climbFlag);
     if (!this.collisionOn) this.closeClimbMenu();
     if (!this.collisionOn && !this.shapeLocked) this.showPaintTip(null);
-    this.deps.input.style.cursor = this.blockOn || this.polyOn ? 'crosshair' : this.sampleNow ? sampleCursor() : this.paintOn ? brushCursor(this.vertexOn ? this.vertexColourHex() : this.textureOn ? HIGHLIGHT : this.brushColour()) : '';
+    this.deps.input.style.cursor = this.blockOn || this.polyOn ? 'crosshair' : this.sampleNow ? sampleCursor() : this.paintOn ? brushCursor(this.sculptOn ? SCULPT_MODE_INFO[this.sculptModeNow()].colour : this.vertexOn ? this.vertexColourHex() : this.textureOn ? HIGHLIGHT : this.brushColour()) : '';
   }
 
   /** The face under `n` painted the current type, with its twins; whether anything new was painted. */
@@ -3109,6 +3625,7 @@ export class GeometryEditor {
   /** A stroke over: one undo step for all it painted (the faces already hold their new words), nothing for none. */
   private endStroke(): void {
     this.endVertexStroke();
+    this.endSculptStroke();
     const st = this.stroke;
     this.stroke = null;
     if (!st || !st.faces) { clearGroup(this.strokeLayer); return; }
@@ -3252,24 +3769,6 @@ export class GeometryEditor {
     panel.setAttribute('role', 'group');
     panel.setAttribute('aria-label', 'Vertex brush');
     panel.hidden = true;
-    const head = doc.createElement('div');
-    head.className = 'fx-shape-settings-head';
-    const title = doc.createElement('span');
-    title.className = 'fx-vertex-panel-title';
-    title.textContent = 'Painting Colour';
-    this.vertexPanelTitle = title;
-    const reset = doc.createElement('button');
-    reset.type = 'button';
-    reset.className = 'fx-shape-reset';
-    reset.textContent = 'Reset';
-    reset.title = 'The brush back to where it starts: colour 128 (the texture as it is), alpha 0, 2 m, 50 %, smooth';
-    reset.addEventListener('click', () => {
-      Object.assign(this.vbrush, { rgb: [VERTEX_UNITY, VERTEX_UNITY, VERTEX_UNITY], alpha: 0, strength: 0.5, falloff: 'smooth' });
-      this.vertexRadiusM = VERTEX_RADIUS_M;
-      this.vertexBrushChanged();
-      reset.blur();
-    });
-    head.append(title, reset);
     const row = (label: string, note: string, ...kids: HTMLElement[]): HTMLElement => {
       const r = doc.createElement('label');
       r.className = 'fx-tool-popup-row fx-shape-setting';
@@ -3326,7 +3825,7 @@ export class GeometryEditor {
     falloff.setAttribute('aria-label', 'Falloff');
     for (const f of VERTEX_FALLOFFS) { const o = doc.createElement('option'); o.value = f.value; o.textContent = f.label; falloff.append(o); }
     falloff.addEventListener('change', () => { this.vbrush.falloff = falloff.value as VertexFalloff; this.vertexBrushChanged(); falloff.blur(); });
-    panel.append(head, colourRow, alphaRow,
+    panel.append(colourRow, alphaRow,
       row('Radius', 'How far the brush reaches round the point under it, in metres (every vertex within it is painted, by the falloff)', radius, radiusNum),
       row('Strength', 'How far one dab moves a vertex toward the brush at its centre (the falloff takes it down to 0 at the radius)', strength, strengthNum),
       row('Falloff', 'How the brush fades from its centre to its radius: Smooth, Linear, or Constant (all of it at full)', falloff));
@@ -3387,7 +3886,6 @@ export class GeometryEditor {
       this.vertexPanel.classList.toggle('is-colour', b.channel === 'colour');
       this.vertexPanel.classList.toggle('is-alpha', b.channel === 'alpha');
     }
-    if (this.vertexPanelTitle) this.vertexPanelTitle.textContent = b.channel === 'colour' ? 'Painting Colour' : 'Painting Alpha';
     const f = this.vertexFields;
     if (!f) return;
     f.colour.value = `#${bytesHex(b.rgb).toString(16).padStart(6, '0')}`;
@@ -3488,6 +3986,8 @@ export class GeometryEditor {
     this.vpIndex = null;
     this.vpIndexGeo = null;
     this.vpSlots = null;
+    this.vpGridSlots = null;
+    this.dispCtx = new WeakMap();
     this.sources = new Map();
     clearGroup(this.vertexViewLayer);
     this.vertexViewMeshes.clear();
@@ -3527,12 +4027,12 @@ export class GeometryEditor {
 
 
   /** The corners a dab at `centre` reaches: on every face (`layer` undefined), or on faces wearing `layer` alone. */
-  private vertexReach(centre: readonly number[], layer: string | null | undefined): { o: GeoObject; hits: CornerWeight[] }[] {
+  private vertexReach(centre: readonly number[], layer: string | null | undefined): { o: GeoObject; hits: CornerWeight[]; grid: GridWeight[] }[] {
     const index = this.faceIndex();
     if (!index) return [];
     const r = this.vertexRadius();
     const scope = this.vertexScope();
-    const out: { o: GeoObject; hits: CornerWeight[] }[] = [];
+    const out: { o: GeoObject; hits: CornerWeight[]; grid: GridWeight[] }[] = [];
     for (const { object: o, faces } of index.near(centre, r)) {
       const sc = scope ? scope.get(o.id) : null;
       if (scope && !sc) continue;                              // the selection's objects alone
@@ -3541,7 +4041,10 @@ export class GeometryEditor {
       if (layer !== undefined) fs = fs.filter((f) => { const face = m.faces[f]; return !!face && ((m.styles[face.style]?.style.textureName) || null) === layer; });
       let hits = cornersInBrush(m, fs, centre, r, this.vbrush.falloff);
       if (sc?.verts) hits = hits.filter((h) => sc.verts!.has(m.cVert[h.corner]!));
-      if (hits.length) out.push({ o, hits });
+      // A displaced face's grid points, its own vertices as baked (`./vertexPaint` `gridPointsInBrush`); a point or edge
+      // selection names corners, not grid points, so it bounds the corners alone.
+      const grid = sc?.verts ? [] : gridPointsInBrush(m, fs.filter((f) => isDisplaced(m.faces[f])), centre, r, this.vbrush.falloff, this.ctxOf(m));
+      if (hits.length || grid.length) out.push({ o, hits, grid });
     }
     return out;
   }
@@ -3562,6 +4065,20 @@ export class GeometryEditor {
       src.corners.forEach((c, i) => { if (c >= 0 && c < slots.part.length) { slots.part[c] = pi; slots.vertex[c] = i; } });
     }
     this.vpSlots = out;
+    return out;
+  }
+
+  /** Each drawn grid's first vertex in its draws (`DrawSources.grids`), for a stroke's live colour. */
+  private vertexGridSlots(): Map<EditMesh, Map<number, { part: LoadedMesh; base: number }[]>> {
+    if (this.vpGridSlots) return this.vpGridSlots;
+    const out = new Map<EditMesh, Map<number, { part: LoadedMesh; base: number }[]>>();
+    for (const [part, src] of this.sources) {
+      if (!src.grids) continue;
+      let byFace = out.get(src.mesh);
+      if (!byFace) { byFace = new Map(); out.set(src.mesh, byFace); }
+      for (const [f, base] of src.grids) { const l = byFace.get(f); if (l) l.push({ part, base }); else byFace.set(f, [{ part, base }]); }
+    }
+    this.vpGridSlots = out;
     return out;
   }
 
@@ -3659,10 +4176,15 @@ export class GeometryEditor {
 
   /** A dab where the pointer is at `n`: the corners within the radius moved toward the brush (or smoothed). */
   private dabVertexAt(n: Vector2): void {
+    if (!this.vstroke) return;
+    const at = this.vertexHitAt(n);
+    if (at) this.dabVertexCentre(at.hit.at);
+  }
+
+  /** A dab centred at `centre` (the pointer's pick, or an agent's point): the corners and grid points within the radius painted. */
+  private dabVertexCentre(centre: readonly number[]): void {
     const vs = this.vstroke;
     if (!vs) return;
-    const at = this.vertexHitAt(n);
-    if (!at) return;
     if (vs.refused) return;
     if (!vs.locked) {
       // Alpha paints what the brush reaches, as the colour does -- the selection's faces where there is one -- with no
@@ -3674,22 +4196,36 @@ export class GeometryEditor {
     }
     const brush: VertexBrush = { ...this.vbrush, rgb: [...this.vbrush.rgb], radius: this.vertexRadius() };
     const slots = this.vertexSlots();
-    for (const { o, hits } of this.vertexReach(at.hit.at, vs.layer)) {
-      const changed = dabCorners(o.mesh, hits, brush, vs.smooth ? 'smooth' : 'paint');
-      if (!changed.length) continue;
-      vs.corners += changed.length;
+    for (const { o, hits, grid } of this.vertexReach(centre, vs.layer)) {
+      const how = vs.smooth ? 'smooth' : 'paint';
+      // Smooth runs toward one mean over the corners and the grid points it reaches, so it crosses a grid's edge as any other.
+      const smoothTo = vs.smooth ? smoothTarget(o.mesh, hits, grid, brush.channel) ?? undefined : undefined;
+      const changed = dabCorners(o.mesh, hits, brush, how, smoothTo);
+      const gridChanged = grid.length ? dabGridPoints(o.mesh, grid, brush, how, smoothTo) : [];
+      if (!changed.length && !gridChanged.length) continue;
+      vs.corners += changed.length + gridChanged.length;
       vs.objects.add(o.id);
       vs.allObjects.add(o.id);
       // The view's drawn colours carry the new bake at once (lit again where the engine lights: `WorldView.recolour`).
       const s = slots.get(o.mesh);
-      if (!s) continue;
-      for (const c of changed) {
+      if (s) for (const c of changed) {
         const p = s.part[c]!;
-        if (p < 0) continue;                                   // a displaced face's grid: drawn at the stroke's end
+        if (p < 0) continue;
         const part = s.parts[p]!, i = s.vertex[c]!;
         for (let k = 0; k < 4; k++) part.colors[i * 4 + k] = o.mesh.cColor[c * 4 + k]!;
         vs.parts.add(part);
         vs.allParts.add(part);
+      }
+      // A grid point's drawn vertex: its draw's first grid vertex plus its index (`DrawSources.grids`).
+      const gs = gridChanged.length ? this.vertexGridSlots().get(o.mesh) : undefined;
+      if (gs) for (const h of gridChanged) {
+        const cols = o.mesh.faces[h.face]!.disp!.colors!;
+        for (const { part, base } of gs.get(h.face) ?? []) {
+          const i = base + h.point;
+          for (let k = 0; k < 4; k++) part.colors[i * 4 + k] = cols[h.point * 4 + k]!;
+          vs.parts.add(part);
+          vs.allParts.add(part);
+        }
       }
     }
     if (vs.queued || (!vs.parts.size && !vs.objects.size)) return;
@@ -3750,6 +4286,8 @@ export class GeometryEditor {
     this.edit(this.vbrush.channel === 'alpha' ? 'Set vertex alpha' : 'Set vertex colour', () => {
       let n = 0;
       for (const { o, corners } of sets) n += fillCorners(o.mesh, corners, this.vbrush).length;
+      // A displaced face's grid points too: its own vertices as baked.
+      for (const { o, faces } of this.selectedFaceSets()) n += fillGridPoints(o.mesh, faces, this.vbrush);
       if (!n) { this.deps.say(`The selection is ${this.vertexWhat()} already`); return false; }
       this.deps.say(`${n} vertex corner${n === 1 ? '' : 's'} set ${this.vertexWhat()}`);
       return true;
@@ -3761,9 +4299,10 @@ export class GeometryEditor {
     const at = this.vertexHitAt(n);
     if (!at) { this.deps.say('Sample: no face there', true); return false; }
     const m = at.hit.object.mesh;
-    const c = nearestCorner(m, at.hit.face, at.hit.at);
-    if (c === null) return false;
-    const b = cornerBytes(m, c);
+    const g = nearestGridPoint(m, at.hit.face, at.hit.at, this.ctxOf(m));
+    const c = g === null ? nearestCorner(m, at.hit.face, at.hit.at) : null;
+    if (g === null && c === null) return false;
+    const b = g !== null ? gridBytes(m, at.hit.face, g) : cornerBytes(m, c!);
     if (this.vbrush.channel === 'colour') this.vbrush.rgb = [b[0], b[1], b[2]]; else this.vbrush.alpha = b[3];
     this.vertexBrushChanged();
     this.deps.say(`Sampled ${this.vertexWhat()}${this.vbrush.channel === 'alpha' ? ` (${this.textureOf(at.hit.object, at.hit.face) ?? 'untextured'})` : ''}`);
@@ -3780,8 +4319,9 @@ export class GeometryEditor {
     if (!found) { this.showPaintTip(null); if (this.hoverKey) { this.hoverKey = ''; this.clearHover(); } return; }
     const { hit, layers } = found;
     const m = hit.object.mesh;
-    const c = nearestCorner(m, hit.face, hit.at);
-    const bytes = c === null ? null : cornerBytes(m, c);
+    const gp = nearestGridPoint(m, hit.face, hit.at, this.ctxOf(m));
+    const c = gp === null ? nearestCorner(m, hit.face, hit.at) : null;
+    const bytes = gp !== null ? gridBytes(m, hit.face, gp) : c === null ? null : cornerBytes(m, c);
     const tex = this.textureOf(hit.object, hit.face);
     const kinds = new Set(layers.map((h) => this.textureOf(h.object, h.face)));
     const where = this.vbrush.channel === 'alpha' ? ` · ${tex ?? 'untextured'}${kinds.size > 1 ? ` (top of ${kinds.size} layers)` : ''}` : '';
@@ -3792,12 +4332,14 @@ export class GeometryEditor {
       this.showPaintTip(`${now} → ${this.vstroke?.smooth ? 'smooth' : to}${where}${this.sel.objects.size ? ' · selection only' : ''}`, this.vbrush.channel);
     }
     const r = this.vertexRadius();
-    const key = `v:${hit.object.id}:${hit.face}:${hit.at.map((x) => x.toFixed(2)).join(',')}:${r}:${this.vbrush.channel}:${this.vbrush.falloff}:${this.sampleNow}:${this.vertexColourHex()}`;
+    const adjustingV = this.brushAdjust?.vertex ? this.brushAdjust.axis : null;
+    const key = `v:${hit.object.id}:${hit.face}:${hit.at.map((x) => x.toFixed(2)).join(',')}:${r}:${this.vbrush.channel}:${this.vbrush.falloff}:${this.sampleNow}:${this.vertexColourHex()}:${this.vbrush.strength}:${adjustingV}`;
     if (key === this.hoverKey) return;
     this.hoverKey = key;
     this.clearHover();
     if (this.sampleNow) {
-      if (c !== null) this.hover.add(this.handles(vertPos(m, m.cVert[c]!), HANDLE_PX + 6, HOVER, false));
+      if (gp !== null) this.hover.add(this.handles(displacementGrid(m, hit.face, this.ctxOf(m)).points[gp]!, HANDLE_PX + 6, HOVER, false));
+      else if (c !== null) this.hover.add(this.handles(vertPos(m, m.cVert[c]!), HANDLE_PX + 6, HOVER, false));
       return;
     }
     // The ring in the face's plane, turned to face the eye, lifted off the surface a little.
@@ -3820,15 +4362,24 @@ export class GeometryEditor {
     const colour = this.vertexColourHex();
     // The ring every brush draws (`../brushLook`): a dark edge, the colour -- Alpha's dashed white and grey, never mistaken
     // for a colour -- and the falloff's inner ring.
-    this.hover.add(brushRing(ring(r), colour, { dashed: this.vbrush.channel !== 'colour', inner: this.vbrush.falloff !== 'constant' ? ring(r * 0.5) : null }));
+    // Its strength as the fill's: a faint wash weak, near solid at full (the Forge's owner (crispy, OT.R112), 2026-12-07), heavier while changed.
+    this.hover.add(brushDisc(centre, u, w, r, colour, Math.min(0.9, VERTEX_FILL_LEAST_ADAPTATION + VERTEX_FILL_SPAN_ADAPTATION * this.vbrush.strength + (adjustingV === 'strength' ? 0.1 : 0))));
+    this.hover.add(brushRing(ring(r), colour, { dashed: this.vbrush.channel !== 'colour', inner: this.vbrush.falloff !== 'constant' ? ring(r * 0.5) : null, bold: adjustingV === 'radius' }));
     // The vertices a click reaches, the near half bigger (the alpha's: its layer's alone).
     const layer = this.vbrush.channel === 'alpha' ? tex : undefined;
     const strong: number[] = [], weak: number[] = [];
     let count = 0;
-    for (const { o, hits } of this.vertexReach(hit.at, layer)) {
+    for (const { o, hits, grid } of this.vertexReach(hit.at, layer)) {
       for (const h of hits) {
         if (count++ >= VERTEX_DOTS_MAX) break;
         (h.weight >= 0.5 ? strong : weak).push(...vertPos(o.mesh, o.mesh.cVert[h.corner]!));
+      }
+      const pts = new Map<number, Vec3[]>();
+      for (const h of grid) {
+        if (count++ >= VERTEX_DOTS_MAX) break;
+        let p = pts.get(h.face);
+        if (!p) { p = displacementGrid(o.mesh, h.face, this.ctxOf(o.mesh)).points; pts.set(h.face, p); }
+        (h.weight >= 0.5 ? strong : weak).push(...p[h.point]!);
       }
     }
     if (strong.length) this.hover.add(this.handles(strong, HANDLE_PX - 2, colour, true));
@@ -3870,8 +4421,8 @@ export class GeometryEditor {
     else if (this.active) this.deps.baseWorldShown(!viewOn);
     if (!viewOn || !g) return;
     for (const { object: o, faces } of this.faceIndex()?.entries ?? []) {
-      const { solid, blend } = vertexViewParts(o.mesh, faces, displacementGrid);
-      const parts: { mesh: Mesh; corners: Int32Array; blend: boolean }[] = [];
+      const { solid, blend } = vertexViewParts(o.mesh, faces, (m, f) => displacementGrid(m, f, this.ctxOf(m)));
+      const parts: { mesh: Mesh; corners: Int32Array; gridFaces: Int32Array; gridPoints: Int32Array; blend: boolean }[] = [];
       for (const [part, isBlend] of [[solid, false], [blend, true]] as const) {
         if (!part) continue;
         const geom = new BufferGeometry();
@@ -3900,7 +4451,7 @@ export class GeometryEditor {
         mesh.renderOrder = isBlend ? 6 : 5;
         mesh.frustumCulled = false;
         this.vertexViewLayer.add(mesh);
-        parts.push({ mesh, corners: part.corners, blend: isBlend });
+        parts.push({ mesh, corners: part.corners, gridFaces: part.gridFaces, gridPoints: part.gridPoints, blend: isBlend });
       }
       if (parts.length) this.vertexViewMeshes.set(o.id, { o, parts });
     }
@@ -3918,13 +4469,1136 @@ export class GeometryEditor {
         const src = (p.mesh.geometry.userData['source'] as Float32Array);
         for (let i = 0; i < p.corners.length; i++) {
           const c = p.corners[i]!;
-          if (c < 0) continue;
+          if (c < 0) {
+            // A displaced face's grid point: its own colour, once painted (`Displacement.colors`).
+            const f = p.gridFaces[i]!, cols = f >= 0 ? m.faces[f]?.disp?.colors : undefined;
+            if (cols) for (let k = 0; k < 4; k++) src[i * 4 + k] = cols[p.gridPoints[i]! * 4 + k]!;
+            continue;
+          }
           for (let k = 0; k < 4; k++) src[i * 4 + k] = m.cColor[c * 4 + k]!;
         }
         this.vertexViewColours(src, p.blend, attr.array as Float32Array);
         attr.needsUpdate = true;
       }
     }
+  }
+
+  /* ---------- the Displacement layer (`./displacement`) ---------- */
+
+  /**
+   * The Displacement layer's rows, each its name in the first column as the Vertex Paint layer's: the brush's mode, the
+   * Subdivisions Apply makes (and Level Down / Level Up for the selection), and Displace / Remove; and the brush's panel.
+   */
+  private sculptToolUi(): void {
+    const doc = this.deps.doc;
+    const modes = doc.createElement('div');
+    modes.className = 'fx-asset-tabs fx-geo-layer-tabs fx-sculpt-mode-tabs';
+    modes.setAttribute('role', 'tablist');
+    modes.setAttribute('aria-label', 'Sculpt brush');
+    for (const mode of SCULPT_TABS) {
+      const info = SCULPT_MODE_INFO[mode];
+      const b = doc.createElement('button');
+      b.type = 'button';
+      b.className = 'fx-asset-tab';
+      b.setAttribute('role', 'tab');
+      b.title = info.title;
+      // Its picture before its name, as the Select buttons' (`../toolIcons` `disp-*`; the Forge's owner (crispy, OT.R112), 2026-12-05:
+      // "remove the colors from the buttons, instead you can use icons"). The mode's colour stays the brush ring's alone.
+      const word = doc.createElement('span');
+      word.textContent = info.label;
+      b.innerHTML = toolIconSvg(`disp-${mode}`);
+      b.append(word);
+      b.classList.add('fx-disp-mode-tab');
+      b.addEventListener('click', () => { this.pickSculptMode(mode); b.blur(); });
+      this.sculptModeTabs.set(mode, b);
+      modes.append(b);
+    }
+    const levels = doc.createElement('span');
+    levels.className = 'fx-sculpt-levels';
+    const power = doc.createElement('select');
+    power.className = 'fx-select';
+    power.setAttribute('aria-label', 'Subdivision Level');
+    power.title = 'Subdivision Level: the selected subdivisions’ level (Mixed where they differ) -- a level chosen re-levels them at once, their shape kept; with none selected, the level Create Subdivision makes. 2^level cells a side, each grid point a vertex of the baked map';
+    // Linked to the selection (the Forge's owner (crispy, OT.R112), 2026-12-06: "is the subdivisions and level down/level up button supposed to be
+    // linked?" ... "yes"): it shows the selected displacements' level, and choosing one re-levels them (`drawSculptPower`).
+    const mixed = doc.createElement('option');
+    mixed.value = 'mixed';
+    mixed.textContent = 'Mixed';
+    mixed.disabled = true;
+    mixed.hidden = true;
+    power.append(mixed);
+    this.sculptPowerMixed = mixed;
+    for (let p = DISPLACEMENT_POWER_MIN; p <= DISPLACEMENT_POWER_MAX; p++) {
+      const o = doc.createElement('option');
+      const n = gridSide(p) - 1;
+      o.value = String(p);
+      o.textContent = `${p} (${n}×${n})`;
+      power.append(o);
+    }
+    power.addEventListener('change', () => {
+      power.blur();
+      if (power.value === 'mixed') return;
+      const to = Number(power.value);
+      if (this.selectedDisplacementPower() !== null) this.sculptRelevel(0, to);   // the selection's displacements re-levelled
+      this.sculptPower = to;
+      this.sculptUi();
+      this.drawApplyWhat();
+    });
+    this.sculptPowerSel = power;
+    levels.append(power,
+      this.button('sculptLevelDown', 'Level Down', 'Level Down: the selected displacements one subdivision coarser (the points it keeps stay where they are; the detail between them is let go)', () => this.sculptRelevel(-1)),
+      this.button('sculptLevelUp', 'Level Up', 'Level Up: the selected displacements one subdivision finer (their shape kept, spread over the new points)', () => this.sculptRelevel(1)));
+    const act = doc.createElement('span');
+    act.className = 'fx-sculpt-actions';
+    act.append(
+      this.button('displace', 'Create Subdivision', 'Create Subdivision: the selected four-sided faces made displacements at the Subdivision Level chosen -- or re-levelled to them, their shape kept', () => this.sculptApply()),
+      // Bake (the Forge's owner (crispy, OT.R112), 2026-12-06: "add a bake subdivision button, in the displacment row").
+      this.button('bakedisplace', 'Bake Subdivision', 'Bake Subdivision: the selected displacements made plain geometry -- each grid cell a four-sided face where it stands now, its texture and colours kept -- to edit as any faces; the displacement goes', () => this.sculptBake()),
+      this.button('undisplace', 'Remove Subdivision', 'Remove Subdivision: the selected faces’ displacements taken off -- the plain faces drawn again', () => this.sculptRemove()));
+    // In the Tool Properties panel with the brush, now Displacement is a tool (the Forge's owner (crispy, OT.R112), 2026-12-05: "since now
+    // displacment is a tool and not a mode, you can move some of those mode properties into the tool properties section").
+    // Subdivisions and Displacement over the brush's rows (the Forge's owner (crispy, OT.R112), 2026-12-06: "move the displacment row and
+    // subdivisions row above the displacement mode row").
+    // Subdivisions under Displacement (2026-12-06: "move subdivisions row belowe the displacment row").
+    this.sculptBrushPanel([
+      // Subdivision naming (the Forge's owner (crispy, OT.R112), 2026-12-07: "Lets rename displacment, and use subdivisions naming").
+      ['Subdivision Actions', 'Create Subdivision on the selected four-sided faces at the Subdivision Level chosen, Bake it into plain faces, or Remove Subdivision from them', act],
+      ['Subdivision Level', 'The level Create Subdivision makes (2^level cells a side); Level Down / Up re-level the selected ones', levels],
+      // Called Sculpt Brush (the Forge's owner (crispy, OT.R112), 2026-12-07: "call displacment mode Sculpt Brush").
+      ['Sculpt Brush', 'What a press or drag does to the surface under the brush: choose one to sculpt (Esc, back to Select)', modes]], []);
+  }
+
+  /** The sculpt brush's settings in the Tool panel, as the vertex brush's (`.fx-brush-panel`): shown on the Displacement layer. */
+  private sculptBrushPanel(before: [string, string, HTMLElement][], after: [string, string, HTMLElement][]): void {
+    const doc = this.deps.doc;
+    const panel = doc.createElement('div');
+    panel.className = 'fx-ai-legend fx-create-panel fx-sculpt-panel fx-brush-panel';
+    panel.dataset['toolName'] = 'Sculpt';                             // the Tool Properties heading's name (the Forge's owner (crispy, OT.R112), 2026-12-07: "call it the sculpt tool")                       // the Tool Properties heading's name (`../toolSettingsDock`)
+    panel.setAttribute('role', 'group');
+    panel.setAttribute('aria-label', 'Sculpt brush');
+    panel.hidden = true;
+    const row = (label: string, note: string, ...kids: HTMLElement[]): HTMLElement => {
+      const r = doc.createElement('label');
+      r.className = 'fx-tool-popup-row fx-shape-setting';
+      r.title = note;
+      const word = doc.createElement('span');
+      word.textContent = label;
+      const wrap = doc.createElement('span');
+      wrap.className = 'fx-shape-num';
+      wrap.append(...kids);
+      r.append(word, wrap);
+      return r;
+    };
+    // A row of buttons: a div, not a label (a label's click would press its first button).
+    const buttonRow = ([label, note, kid]: [string, string, HTMLElement]): HTMLElement => {
+      const r = row(label, note, kid);
+      const d = doc.createElement('div');
+      d.className = r.className;
+      d.title = note;
+      d.append(...r.childNodes);
+      return d;
+    };
+    const unit = (text = ''): HTMLElement => { const u = doc.createElement('span'); u.className = 'fx-shape-unit'; u.textContent = text; return u; };
+    const level = doc.createElement('select');
+    level.className = 'fx-select';
+    level.setAttribute('aria-label', 'Brush Detail');
+    const levelOptions: [string, string][] = [['finest', 'Finest']];
+    for (let l = 0; l <= DISPLACEMENT_POWER_MAX; l++) levelOptions.push([String(l), l === 0 ? '0 (corners)' : String(l)]);
+    for (const [value, text] of levelOptions) { const o = doc.createElement('option'); o.value = value; o.textContent = text; level.append(o); }
+    level.addEventListener('change', () => { this.sbrush.level = level.value === 'finest' ? null : Number(level.value); this.sculptChanged(); level.blur(); });
+    const radius = doc.createElement('input');
+    radius.type = 'range';
+    radius.min = '0'; radius.max = String(RADIUS_SLIDER_STEPS); radius.step = '1';
+    radius.setAttribute('aria-label', 'Radius');
+    const radiusNum = unit();
+    radius.addEventListener('input', () => { this.sculptRadiusM = radiusOfSlider(Number(radius.value)); this.sculptChanged(); });
+    const strength = doc.createElement('input');
+    strength.type = 'range';
+    strength.min = '1'; strength.max = '100'; strength.step = '1';
+    strength.setAttribute('aria-label', 'Strength');
+    const strengthNum = unit();
+    strength.addEventListener('input', () => { this.sbrush.strength = Number(strength.value) / 100; this.sculptChanged(); });
+    const falloff = doc.createElement('select');
+    falloff.className = 'fx-select';
+    falloff.setAttribute('aria-label', 'Falloff');
+    for (const f of VERTEX_FALLOFFS) { const o = doc.createElement('option'); o.value = f.value; o.textContent = f.label; falloff.append(o); }
+    falloff.addEventListener('change', () => { this.sbrush.falloff = falloff.value as VertexFalloff; this.sculptChanged(); falloff.blur(); });
+    const normal = doc.createElement('select');
+    normal.className = 'fx-select';
+    normal.setAttribute('aria-label', 'Normal Mode');
+    for (const n of SCULPT_NORMAL_MODES) { const o = doc.createElement('option'); o.value = n.value; o.textContent = n.label; normal.append(o); }
+    normal.addEventListener('change', () => { this.sbrush.normal = normal.value as SculptNormalMode; this.sculptChanged(); normal.blur(); });
+    const height = doc.createElement('input');
+    height.type = 'number';
+    height.step = '0.1';
+    height.className = 'fx-num';                               // the panels' number field (`fx-input` is the viewport's, full-size)
+    height.setAttribute('aria-label', 'Height');
+    height.addEventListener('change', () => { const v = Number(height.value); if (Number.isFinite(v)) { this.sbrush.heightM = v; this.sculptChanged(); } });
+    // Noise's size and Terrace's step, each shown with its brush.
+    const metres = (label: string, least: number, set: (v: number) => void): HTMLInputElement => {
+      const i = doc.createElement('input');
+      i.type = 'number';
+      i.step = '0.1';
+      i.min = String(least);
+      i.className = 'fx-num';
+      i.setAttribute('aria-label', label);
+      i.addEventListener('change', () => { const v = Number(i.value); if (Number.isFinite(v) && v >= least) { set(v); this.sculptChanged(); } });
+      return i;
+    };
+    const noise = metres('Noise Size', 0.1, (v) => { this.sbrush.noiseM = v; });
+    const noiseRow = row('Noise Size', 'Noise: how big its bumps are across, in metres (how high, the Strength)', noise, unit('m'));
+    const step = metres('Step Height', 0.1, (v) => { this.sbrush.stepM = v; });
+    const stepRow = row('Step Height', 'Terrace: how far apart its ledges are, in metres', step, unit('m'));
+    const heightRow = row('Height', 'Set’s height, in metres off the face the displacement was made from', height, unit('m'));
+    // No title row (the Forge's owner (crispy, OT.R112), 2026-12-06: "remove the first row of each of these tool properties, they do nothing"),
+    // and no Mode row (2026-12-07: "remove the sculpt mode and row"): a Sculpt Brush chosen is the brush's, Esc back to Select.
+    panel.append(...before.map(buttonRow),
+      row('Brush Detail', 'How fine a detail the brush moves on a subdivided face: Finest moves every point; a coarser level moves its own points and carries the change to the finer ones between, so the broad shape changes and the finer detail rides on it (0: the corners alone)', level),
+      row('Radius', 'How far the brush reaches round the point under it, in metres (every grid point within it moves, by the falloff)', radius, radiusNum),
+      row('Strength', 'How much one dab moves a point at the brush’s centre (the falloff takes it down to 0 at the radius)', strength, strengthNum),
+      row('Falloff', 'How the brush fades from its centre to its radius: Smooth, Linear, or Constant (all of it at full)', falloff),
+      row('Normal Mode', 'The way Raise, Lower and Move push: Average (each point along the surface under it), or every point the same way -- Screen (toward you), Mouse Down (the surface where the stroke was pressed, all stroke long), or the world X, Y or Z -- sideways off the surface too', normal),
+      heightRow, noiseRow, stepRow,
+      ...after.map(buttonRow));
+    (this.deps.settingsHost?.() ?? this.deps.statusHost).append(panel);
+    this.sculptPanel = panel;
+    this.sculptFields = { level, radius, radiusNum, strength, strengthNum, falloff, normal, height, heightRow, noise, noiseRow, step, stepRow };
+    this.sculptUi();
+  }
+
+  /** The Displacement layer's tabs, Subdivisions and panel as the brush stands. */
+  private sculptUi(): void {
+    for (const [mode, b] of this.sculptModeTabs) {
+      const on = this.tool === 'paint' && mode === this.sbrush.mode;   // Select (the default): none pressed
+      b.classList.toggle('is-on', on);
+      this.sculptPaletteBtns.get(mode)?.classList.toggle('is-on', on);   // the palette's twin likewise
+      b.setAttribute('aria-selected', String(on));
+    }
+    this.drawSculptPower();
+    if (this.sculptPanel) this.sculptPanel.hidden = !(this.active && this.sculptOn);
+    const f = this.sculptFields;
+    if (!f) return;
+    f.level.value = this.sbrush.level === null ? 'finest' : String(this.sbrush.level);
+    f.radius.value = String(sliderOfRadius(this.sculptRadiusM));
+    f.radiusNum.textContent = `${this.sculptRadiusM < 10 ? this.sculptRadiusM.toFixed(1) : Math.round(this.sculptRadiusM)} m`;
+    f.strength.value = String(Math.round(this.sbrush.strength * 100));
+    f.strengthNum.textContent = `${Math.round(this.sbrush.strength * 100)} %`;
+    f.falloff.value = this.sbrush.falloff;
+    f.normal.value = this.sbrush.normal;
+    if (this.deps.doc.activeElement !== f.height) f.height.value = String(this.sbrush.heightM);
+    f.heightRow.hidden = this.sbrush.mode !== 'set';
+    if (this.deps.doc.activeElement !== f.noise) f.noise.value = String(this.sbrush.noiseM);
+    if (this.deps.doc.activeElement !== f.step) f.step.value = String(this.sbrush.stepM);
+    f.noiseRow.hidden = this.sbrush.mode !== 'noise';
+    f.stepRow.hidden = this.sbrush.mode !== 'terrace';
+  }
+
+  /** The sculpt brush changed: its rows, the cursor and the ring drawn as it now is. */
+  private sculptChanged(): void {
+    this.sculptUi();
+    this.paintUi();
+    this.hoverKey = '';
+    this.drawHover();
+  }
+
+  /**
+   * The Displacement tool on (its tab lit, its rows and brush, a press the brush's) or off (Select again, the
+   * selection's gizmo back). On the Geometry layer alone: the Collision, Texture and Vertex Paint layers have no tab.
+   */
+  private setDisplacementTool(on: boolean): void {
+    if (on === this.sculptOn) return;
+    if (on && (this.textureOn || this.vertexOn)) this.setPaintLayerTool(null, true);
+    if (on) {
+      if (this.blockOn) this.setBlockOn(false);
+      if (this.knifeOn) this.setKnife(false);
+      if (this.lineTool) this.setLineTool(null);
+      this.endStroke();
+      this.setSculptOn(true);
+      // Select the default, as the Texture and Vertex Paint tools' (the Forge's owner (crispy, OT.R112), 2026-12-06: "do the same for displacment
+      // mode(default select)"): Paint in its Mode row (pressed again, or Esc, back to Select); the toolbar's Select leaves.
+      this.tool = 'select';
+      this.drawSelection();
+    } else {
+      this.setSculptOn(false);
+      this.tool = 'select';
+      this.drawSelection();
+    }
+    this.hoverKey = '';
+    this.drawHover();
+    this.collisionUi();
+    this.drawBar();
+    if (on) {
+      const where = this.sel.objects.size ? ' on the selection alone' : '';
+      this.deps.say(`Displacement${where}: Sculpt to shape any mesh, or Create Subdivision on four-sided faces for finer detail first (Ctrl smooths); Select on the toolbar leaves`);
+    }
+    this.deps.onLayer?.();
+  }
+
+  /** The Displacement tool's state on or off: its stroke ended, its panel shown or hidden. */
+  private setSculptOn(on: boolean): void {
+    if (on === this.sculptOn) return;
+    if (!on) { this.endSculptStroke(); this.showPaintTip(null); }
+    this.sculptOn = on;
+    this.sculptUi();
+  }
+
+  /** A Displacement Mode tab: the mode the brush paints in (only chosen: the tool is left as it is). */
+  private pickSculptMode(mode: SculptMode): void {
+    this.sbrush.mode = mode;
+    // A brush chosen is the sculpt (the Forge's owner (crispy, OT.R112), 2026-12-07: "When a user clicks on a discplament mode it goes into the
+    // sculpt interaction, when pressing esc it goes to the default mode").
+    if (this.tool !== 'paint') this.setTool('paint');
+    this.sculptChanged();
+    this.deps.say(SCULPT_MODE_INFO[mode].title);
+  }
+
+  private sculptLevelWords(): string { return this.sbrush.level === null ? 'each face at its finest level' : `level ${this.sbrush.level}`; }
+  /** The sculpt brush's radius in map units. */
+  private sculptRadius(): number { return this.sculptRadiusM / (this.forMap?.metersPerUnit ?? 1); }
+  private toMetres(units: number): number { return Math.round(units * (this.forMap?.metersPerUnit ?? 1) * 100) / 100; }
+
+  /**
+   * The displaced faces a dab at `centre` may reach, by object: within the selection where there is one (its objects;
+   * in Face mode its faces; in Point and Edge mode the faces at its points), each face's box -- its corners', grown by
+   * its highest lift -- meeting the brush's sphere.
+   */
+  private sculptReach(centre: readonly number[], r: number): { o: GeoObject; faces: number[] }[] {
+    const index = this.faceIndex();
+    if (!index) return [];
+    const scope = this.vertexScope();
+    const out: { o: GeoObject; faces: number[] }[] = [];
+    for (const { object: o, faces } of index.entries) {
+      const sc = scope ? scope.get(o.id) : null;
+      if (scope && !sc) continue;
+      const m = o.mesh;
+      const fs: number[] = [];
+      for (const f of faces) {
+        const face = m.faces[f];
+        if (!isDisplaced(face)) continue;
+        if (sc?.faces && !sc.faces.has(f)) continue;
+        if (sc?.verts && !face.corners.some((c) => sc.verts!.has(m.cVert[c]!))) continue;
+        let lift = 0;
+        for (const h of face.disp.heights) lift = Math.max(lift, Math.abs(h));
+        let d2 = 0;
+        for (let k = 0; k < 3; k++) {
+          let lo = Infinity, hi = -Infinity;
+          for (const c of face.corners) { const x = m.verts[m.cVert[c]! * 3 + k]!; lo = Math.min(lo, x); hi = Math.max(hi, x); }
+          lo -= lift; hi += lift;
+          const x = centre[k]!, d = x < lo ? lo - x : x > hi ? x - hi : 0;
+          d2 += d * d;
+        }
+        if (d2 <= r * r) fs.push(f);
+      }
+      if (fs.length) out.push({ o, faces: fs });
+    }
+    return out;
+  }
+
+  /**
+   * The face under `n` for the sculpt brush: the pick index's, but a displaced face a stroke has reshaped is tried where
+   * it stands now (the index holds it where it stood when the world was last drawn), so the brush rides the surface as
+   * it rises.
+   */
+  private sculptPick(n: Vector2): Hit | null {
+    if (!this.geo) return null;
+    const ray = this.rayAt(n, this.deps.camera());
+    let best = pickFace(this.geo, ray, this.index);
+    const ss = this.sstroke;
+    if (!ss || (!ss.changed.size && !ss.points.size)) return best;
+    if (best && ss.changed.get(best.object.mesh)?.has(best.face)) best = null;   // where it stood before the stroke
+    // The plain faces on points the stroke moved, where they stand now (`./meshSculpt`).
+    for (const [m, e] of ss.points) {
+      if (!e.moved.size) continue;
+      const faces = new Set<number>();
+      for (const v of e.moved) for (const f of e.topo.faces.get(v) ?? []) if (!isDisplaced(m.faces[f])) faces.add(f);
+      if (best && best.object.mesh === m && faces.has(best.face)) best = null;
+      for (const f of faces) {
+        const ps = facePoints(m, f);
+        for (const [a, b, c] of ps.length === 3 ? [[0, 1, 2] as [number, number, number]] : triangulate(ps)) {
+          const t = rayTriangle(ray, ps[a]!, ps[b]!, ps[c]!);
+          if (t === null || (best && t >= best.t)) continue;
+          const o = this.ownerOf(m, f);
+          if (o) best = { object: o, face: f, t, at: add(ray.origin, scale(ray.dir, t)) };
+        }
+      }
+    }
+    for (const [m, grids] of ss.grids) {
+      const e = ss.meshes.get(m)!;
+      for (const [f, { grid: g, min, max }] of grids) {
+        const o = e.owners.get(f);
+        if (!o || !rayMeetsBox(ray, min, max)) continue;
+        for (const [a, b, c] of g.triangles) {
+          const t = rayTriangle(ray, g.points[a]!, g.points[b]!, g.points[c]!);
+          if (t !== null && (!best || t < best.t)) best = { object: o, face: f, t, at: add(ray.origin, scale(ray.dir, t)) };
+        }
+      }
+    }
+    return best;
+  }
+
+  /**
+   * The plain faces' points a dab at `centre` may move, by object (`./meshSculpt`): the points of the faces with no
+   * displacement whose box the brush reaches, bound by the selection as the grids are. With `topoOf` (a stroke's), a point
+   * on a face the selection leaves out is held, so the selection's edge stays where it is.
+   */
+  private plainReach(centre: readonly number[], r: number, topoOf?: (m: EditMesh) => MeshTopology): { o: GeoObject; verts: number[] }[] {
+    const index = this.faceIndex();
+    if (!index) return [];
+    const scope = this.vertexScope();
+    // The selection's faces by mesh (an object's all, a Face selection's own): a point is the brush's when every face at it is.
+    let allowed: Map<EditMesh, Set<number>> | null = null;
+    if (scope && topoOf) {
+      allowed = new Map();
+      for (const [id, sc] of scope) {
+        if (sc.verts) continue;
+        const o = this.objectById(id);
+        if (!o) continue;
+        let set = allowed.get(o.mesh);
+        if (!set) { set = new Set(); allowed.set(o.mesh, set); }
+        for (const f of sc.faces ?? objectFaces(o)) set.add(f);
+      }
+    }
+    const out: { o: GeoObject; verts: number[] }[] = [];
+    for (const { object: o, faces } of index.near(centre, r)) {
+      const sc = scope ? scope.get(o.id) : null;
+      if (scope && !sc) continue;
+      const m = o.mesh;
+      const vs = new Set<number>();
+      for (const f of faces) {
+        const face = m.faces[f];
+        if (!face || isDisplaced(face)) continue;
+        if (sc?.faces && !sc.faces.has(f)) continue;
+        let d2 = 0;
+        for (let k = 0; k < 3; k++) {
+          let lo = Infinity, hi = -Infinity;
+          for (const c of face.corners) { const x = m.verts[m.cVert[c]! * 3 + k]!; lo = Math.min(lo, x); hi = Math.max(hi, x); }
+          const x = centre[k]!, d = x < lo ? lo - x : x > hi ? x - hi : 0;
+          d2 += d * d;
+        }
+        if (d2 <= r * r) for (const c of face.corners) vs.add(m.cVert[c]!);
+      }
+      let list = [...vs];
+      if (sc?.verts) list = list.filter((v) => sc.verts!.has(v));
+      else if (allowed && topoOf) {
+        const a = allowed.get(m), topo = topoOf(m);
+        list = list.filter((v) => (topo.faces.get(v) ?? []).every((f) => a?.has(f)));
+      }
+      if (list.length) out.push({ o, verts: list });
+    }
+    return out;
+  }
+
+  /** The stroke's record of mesh `m`'s plain points: its topology read once (`./meshSculpt` `meshTopology`). */
+  private strokePoints(m: EditMesh): { topo: MeshTopology; moved: Set<number>; flat: Map<number, boolean>; pending: Set<number> } {
+    const ss = this.sstroke!;
+    let e = ss.points.get(m);
+    if (!e) { e = { topo: meshTopology(m), moved: new Set(), flat: new Map(), pending: new Set() }; ss.points.set(m, e); }
+    return e;
+  }
+
+  /** The plain points `plainReach` gave, by mesh, each once (two objects of a map's world may share a point). */
+  private plainByMesh(plain: readonly { o: GeoObject; verts: number[] }[]): Map<EditMesh, number[]> {
+    const out = new Map<EditMesh, Set<number>>();
+    for (const { o, verts } of plain) {
+      let set = out.get(o.mesh);
+      if (!set) { set = new Set(); out.set(o.mesh, set); }
+      for (const v of verts) set.add(v);
+    }
+    return new Map([...out].map(([m, set]) => [m, [...set]]));
+  }
+
+  /** The object a face of mesh `m` is drawn in: its own object, or the map world's node of its group. */
+  private ownerOf(m: EditMesh, f: number): GeoObject | undefined {
+    const g = m.faces[f]?.group;
+    return this.geo?.objects.find((o) => o.mesh === m && (o.group === undefined || o.group === g));
+  }
+
+  /**
+   * Points a dab or a drag moved on mesh `m`: kept for the stroke's end; a displaced face on them reshaped (its grid
+   * follows its base, its seams sewn); the frame's live draw asked for.
+   */
+  private pointsMoved(m: EditMesh, verts: readonly number[]): void {
+    const ss = this.sstroke;
+    if (!ss || !verts.length) return;
+    const e = this.strokePoints(m);
+    for (const v of verts) { e.moved.add(v); e.pending.add(v); }
+    const grids = new Set<number>();
+    for (const v of verts) for (const f of e.topo.faces.get(v) ?? []) if (isDisplaced(m.faces[f])) grids.add(f);
+    if (grids.size) {
+      let me = ss.meshes.get(m);
+      if (!me) { me = { plan: sewPlan(m), ctx: this.ctxOf(m), owners: new Map() }; ss.meshes.set(m, me); }
+      for (const f of grids) { const o = me.owners.get(f) ?? this.ownerOf(m, f); if (o) me.owners.set(f, o); }
+      this.sculptReshaped(m, [...grids]);
+    }
+    if (ss.queued) return;
+    ss.queued = true;
+    requestAnimationFrame(() => this.drawSculptLive());
+  }
+
+  /** A brush the viewport can size: the Sculpt or Vertex Paint tool on. */
+  private brushSizing(): boolean { return this.active && (this.sculptOn || this.vertexOn); }
+
+  /**
+   * Shift + middle press while a brush is on: the brush sized by the drag (`brushAdjustMove`) -- up and down its radius,
+   * left and right its strength -- before the camera's pan takes the middle button. True when it took the press.
+   */
+  private brushAdjustDown(e: PointerEvent): boolean {
+    if (e.button !== 1 || !e.shiftKey || !this.brushSizing()) return false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    this.endStroke();
+    const vertex = this.vertexOn && !this.sculptOn;
+    this.brushAdjust = {
+      id: e.pointerId, x: e.clientX, y: e.clientY, vertex, axis: null,
+      r0: vertex ? this.vertexRadiusM : this.sculptRadiusM, s0: vertex ? this.vbrush.strength : this.sbrush.strength,
+    };
+    try { this.deps.input.setPointerCapture(e.pointerId); } catch { /* the release still arrives over the viewport */ }
+    this.brushAdjustTip();
+    return true;
+  }
+
+  /** The sizing drag: up the screen a larger radius, right a stronger brush -- one of the two, by the way it first went. */
+  private brushAdjustMove(e: PointerEvent): void {
+    const a = this.brushAdjust;
+    if (!a) return;
+    const dx = e.clientX - a.x, dy = a.y - e.clientY;
+    if (!a.axis) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < BRUSH_ADJUST_LOCK_PX_ADAPTATION) return;
+      a.axis = Math.abs(dy) >= Math.abs(dx) ? 'radius' : 'strength';
+    }
+    if (a.axis === 'radius') {
+      const t = Math.max(0, Math.min(RADIUS_SLIDER_STEPS, Math.round(sliderOfRadius(a.r0) + dy * BRUSH_ADJUST_RADIUS_STEPS_PER_PX_ADAPTATION)));
+      this.setBrushValues(a.vertex, radiusOfSlider(t), a.s0);
+    } else {
+      this.setBrushValues(a.vertex, a.r0, Math.max(0.01, Math.min(1, Math.round((a.s0 + dx * BRUSH_ADJUST_STRENGTH_PER_PX_ADAPTATION) * 100) / 100)));
+    }
+  }
+
+  /** The brush's radius (metres) and strength set, its panel, ring and tip drawn as they now are. */
+  private setBrushValues(vertex: boolean, radiusM: number, strength: number): void {
+    if (vertex) { this.vertexRadiusM = radiusM; this.vbrush.strength = strength; this.vertexBrushChanged(); }
+    else { this.sculptRadiusM = radiusM; this.sbrush.strength = strength; this.sculptChanged(); }
+    if (this.brushAdjust) this.brushAdjustTip();
+  }
+
+  private brushAdjustTip(): void {
+    const a = this.brushAdjust;
+    if (!a) return;
+    const r = a.vertex ? this.vertexRadiusM : this.sculptRadiusM, s = a.vertex ? this.vbrush.strength : this.sbrush.strength;
+    const radius = `Radius ${r < 10 ? r.toFixed(1) : Math.round(r)} m`, strength = `Strength ${Math.round(s * 100)} %`;
+    this.showPaintTip(a.axis === 'radius' ? `${radius} -- Esc puts it back` : a.axis === 'strength' ? `${strength} -- Esc puts it back`
+      : `${radius} · ${strength} -- drag up / down: radius, left / right: strength`);
+  }
+
+  /** A stroke starts: its first dab laid where the pointer is. */
+  private beginSculptStroke(e: PointerEvent, n: Vector2): void {
+    if (!this.drawn || !this.sources.size) this.redrawWorld();   // the drawn draws a stroke writes into live
+    this.sstroke = {
+      pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY, smooth: e.ctrlKey || e.metaKey, target: null, warned: false, grab: null, pressDir: null,
+      meshes: new Map(), changed: new Map(), pending: new Map(), queued: false, slots: null, touched: new Set(), grids: new Map(),
+      points: new Map(), plane: null, partMeshes: null, rampFrom: null, rampTo: null,
+    };
+    if (this.sculptModeNow() === 'move') this.grabSculptAt(n, e); else this.dabSculptAt(n);
+    try { this.deps.input.setPointerCapture(e.pointerId); } catch { /* the release still arrives over the viewport */ }
+  }
+
+  /** A dab where the pointer is at `n`: the displaced faces in reach sculpted (`./displacement` `sculpt`), their seams sewn. */
+  private dabSculptAt(n: Vector2): void {
+    if (!this.sstroke) return;
+    const hit = this.sculptPick(n);
+    if (hit) this.dabSculptHit(hit);
+  }
+
+  /** A dab centred at `hit` (the pointer's pick, or an agent's point): the displaced faces in reach sculpted, their seams sewn. */
+  private dabSculptHit(hit: { object: GeoObject; face: number; at: readonly number[] }): void {
+    const ss = this.sstroke;
+    if (!ss) return;
+    const r = this.sculptRadius();
+    const mode = this.sculptModeNow();
+    if (mode === 'flatten' && ss.target === null) {
+      // Flatten's height: the surface's where the stroke starts (on a plain face, the base: 0).
+      ss.target = nearestGridHeight(hit.object.mesh, hit.face, hit.at, this.ctxOf(hit.object.mesh))?.height ?? 0;
+    }
+    // Ramp: the press is its start, the drag its end; it is laid on release (`layRamp`).
+    if (mode === 'ramp') {
+      if (!ss.plane) ss.plane = { point: [...hit.at], normal: this.sculptDirection(hit, r) };
+      if (!ss.rampFrom) ss.rampFrom = [hit.at[0]!, hit.at[1]!, hit.at[2]!]; else ss.rampTo = [hit.at[0]!, hit.at[1]!, hit.at[2]!];
+      return;
+    }
+    const mpu = this.forMap?.metersPerUnit ?? 1;
+    const reach = this.sculptReach(hit.at, r);
+    const plain = this.plainReach(hit.at, r, (m) => this.strokePoints(m).topo);
+    if (!reach.length && !plain.length) {
+      if (!ss.warned && this.sel.objects.size) { ss.warned = true; this.deps.say('Displacement: nothing under the brush in the selection -- the brush sculpts the selection alone (Esc clears it)', true); }
+      return;
+    }
+    // Flatten's plane on plain points: where the stroke started, square to the way the brush pushes there.
+    // Terrace's way up likewise, held all stroke long.
+    if ((mode === 'flatten' || mode === 'terrace') && ss.plane === null) ss.plane = { point: [...hit.at], normal: this.sculptDirection(hit, r) };
+    const brush: SculptBrush = {
+      centre: hit.at, radius: r, falloff: this.sbrush.falloff, mode,
+      // A set way (X, Y, Z, Screen, Mouse Down) every point pushed that way, sideways too; Average each point along its own.
+      ...(this.sbrush.normal !== 'average' ? { direction: this.sculptDirection(hit, r) } : {}),
+      amount: this.sbrush.strength * r * SCULPT_LIFT_PER_DAB_ADAPTATION, rate: this.sbrush.strength * SCULPT_RATE_PER_DAB_ADAPTATION,
+      ...(this.sbrush.level !== null ? { level: this.sbrush.level } : {}),
+      target: mode === 'set' ? this.sbrush.heightM / mpu : ss.target ?? 0,
+      noiseSize: this.sbrush.noiseM / mpu, seed: 0, step: this.sbrush.stepM / mpu,
+      ...(mode === 'terrace' && ss.plane ? { up: ss.plane.normal } : {}),
+    };
+    const byMesh = new Map<EditMesh, { o: GeoObject; faces: number[] }[]>();
+    for (const x of reach) { const l = byMesh.get(x.o.mesh); if (l) l.push(x); else byMesh.set(x.o.mesh, [x]); }
+    for (const [m, list] of byMesh) {
+      let e = ss.meshes.get(m);
+      if (!e) { e = { plan: sewPlan(m), ctx: this.ctxOf(m), owners: new Map() }; ss.meshes.set(m, e); }
+      for (const { o, faces } of list) for (const f of faces) e.owners.set(f, o);
+      const changed = sculpt(m, list.flatMap((x) => x.faces), brush, e.ctx);
+      this.sculptReshaped(m, changed);
+    }
+    // The plain faces' points (`./meshSculpt`): their corners' shading read before they first move.
+    if (plain.length && (mode === 'set' || mode === 'erase')) {
+      if (!reach.length && !ss.warned) { ss.warned = true; this.deps.say(`Displacement: ${SCULPT_MODE_INFO[mode].label} measures from a displacement's base, which a plain mesh has not -- Flatten or Smooth it, or Create Subdivision first`, true); }
+      return;
+    }
+    for (const [m, vs] of this.plainByMesh(plain)) {
+      const e = this.strokePoints(m);
+      cornerShading(m, vs.filter((v) => !e.moved.has(v)), e.topo, e.flat);
+      this.pointsMoved(m, sculptPoints(m, vs, brush, e.topo, ss.plane));
+    }
+  }
+
+  /**
+   * Move's press: the points under the brush taken (`./displacement` `grabDisplacements`), and how far a pixel of drag
+   * lifts them: the surface's normal there as the screen shows it -- or, seen end on, up the screen.
+   */
+  private grabSculptAt(n: Vector2, e: PointerEvent): void {
+    const ss = this.sstroke;
+    if (!ss) return;
+    const hit = this.sculptPick(n);
+    if (!hit) return;
+    const held = this.grabSculptHit(hit);
+    if (!held) return;
+    const { holds, points, axis, r } = held;
+    const cam = this.deps.camera();
+    const rect = this.deps.input.getBoundingClientRect();
+    const px = (p: readonly number[]): [number, number] => { const v = new Vector3(p[0], p[1], p[2]).project(cam); return [(v.x + 1) / 2 * rect.width, (1 - v.y) / 2 * rect.height]; };
+    const a = px(hit.at);
+    const b = px(add(hit.at, scale(axis, r)));
+    const up = cam.up.clone().applyQuaternion(cam.quaternion);
+    const c = px(add(hit.at, scale([up.x, up.y, up.z], r)));
+    const along: [number, number] = [(b[0] - a[0]) / r, (b[1] - a[1]) / r];
+    const upPx = Math.hypot(c[0] - a[0], c[1] - a[1]) / r;
+    // The normal seen nearly end on (looking straight down on the ground): up the screen lifts, at the screen's scale there.
+    const perUnit: [number, number] = Math.hypot(along[0], along[1]) >= SCULPT_MOVE_END_ON_ADAPTATION * upPx ? along : [0, -upPx];
+    ss.grab = { holds, points, x: e.clientX, y: e.clientY, perUnit };
+  }
+
+  /** Move's hold at `hit` (the pointer's pick, or an agent's point): the points under the brush taken, the way they go, the radius. */
+  private grabSculptHit(hit: { object: GeoObject; face: number; at: readonly number[] }): { holds: Map<EditMesh, DisplacementGrab[]>; points: Map<EditMesh, PointHold>; axis: Vec3; r: number } | null {
+    const ss = this.sstroke;
+    if (!ss) return null;
+    const r = this.sculptRadius();
+    const reach = this.sculptReach(hit.at, r);
+    const plain = this.plainReach(hit.at, r, (m) => this.strokePoints(m).topo);
+    if (!reach.length && !plain.length) {
+      if (this.sel.objects.size) { ss.warned = true; this.deps.say('Displacement: nothing under the brush in the selection -- the brush sculpts the selection alone (Esc clears it)', true); }
+      return null;
+    }
+    const axis = this.sculptDirection(hit, r);
+    const brush = { centre: hit.at, radius: r, falloff: this.sbrush.falloff, ...(this.sbrush.normal !== 'average' ? { direction: axis } : {}), ...(this.sbrush.level !== null ? { level: this.sbrush.level } : {}) };
+    const holds = new Map<EditMesh, DisplacementGrab[]>();
+    for (const { o, faces } of reach) {
+      const m = o.mesh;
+      let me = ss.meshes.get(m);
+      if (!me) { me = { plan: sewPlan(m), ctx: this.ctxOf(m), owners: new Map() }; ss.meshes.set(m, me); }
+      for (const f of faces) me.owners.set(f, o);
+      const got = grabDisplacements(m, faces, brush, me.ctx);
+      if (got.length) holds.set(m, [...(holds.get(m) ?? []), ...got]);
+    }
+    // The plain faces' points under the brush, held where they stand (`./meshSculpt` `holdPoints`).
+    const points = new Map<EditMesh, PointHold>();
+    for (const [m, vs] of this.plainByMesh(plain)) {
+      const e = this.strokePoints(m);
+      cornerShading(m, vs.filter((v) => !e.moved.has(v)), e.topo, e.flat);
+      const held = holdPoints(m, vs, brush, e.topo);
+      if (held.verts.length) points.set(m, held);
+    }
+    return holds.size || points.size ? { holds, points, axis, r } : null;
+  }
+
+  /** The surface's normal at `hit`: its displaced grid's at the nearest point, else the face's. */
+  private sculptNormalAt(hit: { object: GeoObject; face: number; at: readonly number[] }): Vec3 {
+    const m = hit.object.mesh;
+    const got = nearestGridHeight(m, hit.face, hit.at, this.ctxOf(m));
+    if (got) return displacementGrid(m, hit.face, this.ctxOf(m)).normals[got.point]!;
+    return normalize(faceNormal(m, hit.face));
+  }
+
+  /** The way the brush pushes at `hit` (radius `r`), by its Normal Mode (`SCULPT_NORMAL_MODES`): a unit vector. */
+  private sculptDirection(hit: { object: GeoObject; face: number; at: readonly number[] }, r: number): Vec3 {
+    if (this.agentPush) return this.agentPush;               // the agent's own way (`geometry.sculpt` direction)
+    const mode = this.sbrush.normal;
+    if (mode === 'x') return [1, 0, 0];
+    if (mode === 'y') return [0, 1, 0];
+    if (mode === 'z') return [0, 0, 1];
+    if (mode === 'screen') { const v = this.deps.camera().getWorldDirection(new Vector3()); return [-v.x, -v.y, -v.z]; }
+    if (mode === 'press') {
+      const ss = this.sstroke;
+      if (ss) return (ss.pressDir ??= this.sculptNormalAt(hit));
+      return this.sculptNormalAt(hit);
+    }
+    // Average: the grids' normals within the radius, each by the falloff.
+    let sum: Vec3 = [0, 0, 0];
+    for (const { o, faces } of this.sculptReach(hit.at, r)) {
+      for (const f of faces) {
+        const g = this.sstroke?.grids.get(o.mesh)?.get(f)?.grid ?? displacementGrid(o.mesh, f, this.ctxOf(o.mesh));
+        g.points.forEach((p, k) => {
+          const w = falloffWeight(Math.hypot(p[0] - hit.at[0]!, p[1] - hit.at[1]!, p[2] - hit.at[2]!), r, this.sbrush.falloff);
+          if (w > 0) sum = add(sum, scale(g.normals[k]!, w));
+        });
+      }
+    }
+    return length(sum) > 1e-9 ? normalize(sum) : this.sculptNormalAt(hit);
+  }
+
+  /** Move's drag to (`x`, `y`): the held points lifted by the drag along the screen's normal, from where they were taken. */
+  private moveSculptTo(x: number, y: number): void {
+    const ss = this.sstroke, g = ss?.grab;
+    if (!ss || !g) return;
+    const [ux, uy] = g.perUnit;
+    const len2 = ux * ux + uy * uy;
+    if (!(len2 > 0)) return;
+    // Strength the share of the drag the points follow, as every brush's strength is how much it does (the Forge's owner (crispy, OT.R112),
+    // 2026-12-07: "all the brushes should be consistent and work the same").
+    const lift = (((x - g.x) * ux + (y - g.y) * uy) / len2) * this.sbrush.strength;
+    for (const [m, grabs] of g.holds) this.sculptReshaped(m, moveGrab(m, grabs, lift));
+    for (const [m, held] of g.points) this.pointsMoved(m, movePoints(m, held, lift));
+  }
+
+  /** A dab's or a move's reshaped faces on mesh `m`: their seams sewn, the stroke's sets and grids kept, the frame's live draw asked for. */
+  private sculptReshaped(m: EditMesh, changed: number[]): void {
+    const ss = this.sstroke;
+    const e = ss?.meshes.get(m);
+    if (!ss || !e || !changed.length) return;
+    const sewn = sewDisplacements(m, e.plan, changed);
+    for (const set of [ss.changed, ss.pending]) {
+      let s = set.get(m);
+      if (!s) { s = new Set(); set.set(m, s); }
+      for (const f of changed) s.add(f);
+      for (const f of sewn) s.add(f);
+    }
+    // The grids as they now stand, once: the next dab's pick and the frame's live draw read them.
+    let grids = ss.grids.get(m);
+    if (!grids) { grids = new Map(); ss.grids.set(m, grids); }
+    for (const f of new Set([...changed, ...sewn])) {
+      const grid = displacementGrid(m, f, e.ctx);
+      const min: Vec3 = [Infinity, Infinity, Infinity], max: Vec3 = [-Infinity, -Infinity, -Infinity];
+      for (const q of grid.points) for (let k = 0; k < 3; k++) { if (q[k]! < min[k]!) min[k] = q[k]!; if (q[k]! > max[k]!) max[k] = q[k]!; }
+      grids.set(f, { grid, min, max });
+    }
+    if (ss.queued || !ss.pending.size) return;
+    ss.queued = true;
+    requestAnimationFrame(() => this.drawSculptLive());
+  }
+
+  /** The stroke's reshaped grids written into the drawn draws in place (positions and normals), once a frame. */
+  private drawSculptLive(): void {
+    const ss = this.sstroke;
+    if (!ss) return;
+    ss.queued = false;
+    const view = this.drawn;
+    if (!view) { ss.pending.clear(); return; }
+    if (!ss.slots) {
+      const slots = new Map<EditMesh, Map<number, { mesh: Mesh; base: number }[]>>();
+      view.group.traverse((obj) => {
+        const part = obj.userData['worldPart'] as LoadedMesh | undefined;
+        const src = part ? this.sources.get(part) : undefined;
+        if (!src?.grids || !(obj instanceof Mesh)) return;
+        let byFace = slots.get(src.mesh);
+        if (!byFace) { byFace = new Map(); slots.set(src.mesh, byFace); }
+        for (const [f, base] of src.grids) { const l = byFace.get(f); if (l) l.push({ mesh: obj, base }); else byFace.set(f, [{ mesh: obj, base }]); }
+      });
+      ss.slots = slots;
+    }
+    const mark = (a: BufferAttribute | InterleavedBufferAttribute): void => {
+      ss.touched.add(a);
+      if ('data' in a && a.data) { ss.touched.add(a.data); (a.data as { needsUpdate: boolean }).needsUpdate = true; } else (a as BufferAttribute).needsUpdate = true;
+    };
+    for (const [m, faces] of ss.pending) {
+      const byFace = ss.slots.get(m);
+      const grids = ss.grids.get(m);
+      if (!grids) continue;
+      for (const f of faces) {
+        const at = byFace?.get(f);
+        const g = grids.get(f)?.grid;
+        if (!g) continue;
+        this.redrawGridEdges(m, f, g);                         // the Wireframe's lines follow the surface
+        if (!at) continue;
+        for (const { mesh, base } of at) {
+          const pos = mesh.geometry.getAttribute('position') as BufferAttribute | InterleavedBufferAttribute | undefined;
+          const nrm = mesh.geometry.getAttribute('normal') as BufferAttribute | InterleavedBufferAttribute | undefined;
+          if (!pos || base + g.points.length > pos.count) continue;
+          g.points.forEach((p, k) => pos.setXYZ(base + k, p[0], p[1], p[2]));
+          mark(pos);
+          if (nrm && base + g.normals.length <= nrm.count) { g.normals.forEach((q, k) => nrm.setXYZ(base + k, q[0], q[1], q[2])); mark(nrm); }
+          mesh.frustumCulled = false;                          // the bound it was culled by no longer holds
+        }
+      }
+    }
+    ss.pending.clear();
+    // The plain faces' moved points: each corner on them written where its part draws it (`vertexSlots`), and their
+    // Wireframe lines with them.
+    for (const [m, e] of ss.points) {
+      if (!e.pending.size) continue;
+      this.redrawPointEdges(m, e.pending);
+      const s = this.vertexSlots().get(m);
+      if (s) {
+        if (!ss.partMeshes) {
+          const parts = new Map<LoadedMesh, Mesh[]>();
+          view.group.traverse((obj) => {
+            const part = obj.userData['worldPart'] as LoadedMesh | undefined;
+            if (!part || !(obj instanceof Mesh)) return;
+            const l = parts.get(part);
+            if (l) l.push(obj); else parts.set(part, [obj]);
+          });
+          ss.partMeshes = parts;
+        }
+        for (const v of e.pending) for (const f of e.topo.faces.get(v) ?? []) for (const c of m.faces[f]!.corners) {
+          if (m.cVert[c] !== v) continue;
+          const pi = s.part[c]!;
+          if (pi < 0) continue;
+          const i = s.vertex[c]!;
+          for (const mesh of ss.partMeshes.get(s.parts[pi]!) ?? []) {
+            const pos = mesh.geometry.getAttribute('position') as BufferAttribute | InterleavedBufferAttribute | undefined;
+            if (!pos || i >= pos.count) continue;
+            pos.setXYZ(i, m.verts[v * 3]!, m.verts[v * 3 + 1]!, m.verts[v * 3 + 2]!);
+            mark(pos);
+            mesh.frustumCulled = false;
+          }
+        }
+      }
+      e.pending.clear();
+    }
+  }
+
+  /** A stroke over: one undo step for all it reshaped (the grids hold their new heights already); the world drawn and its collision built again. */
+  private endSculptStroke(): void {
+    if (this.sstroke?.rampFrom && this.sstroke.rampTo && this.sculptModeNow() === 'ramp') this.layRamp(this.sstroke.rampFrom, this.sstroke.rampTo);
+    const ss = this.sstroke;
+    this.sstroke = null;
+    if (!ss) return;
+    // The drawn buffers the stroke wrote into are never reused by a later view (`GeometryStore.forgetUsing`).
+    if (ss.touched.size) this.geometryStore.forgetUsing(ss.touched);
+    let faces = 0;
+    for (const [m, s] of ss.changed) {
+      faces += s.size;
+      const owners = ss.meshes.get(m)?.owners;
+      for (const f of s) { const o = owners?.get(f); if (o) this.sculptTouched(o); }
+    }
+    // The plain points moved: their normals made again for their new shape, their objects' hulls Build's to make.
+    let points = 0;
+    for (const [m, e] of ss.points) {
+      if (!e.moved.size) continue;
+      points += e.moved.size;
+      const touched = new Set(refreshCornerNormals(m, e.moved, e.topo, e.flat));
+      for (const o of this.geo?.objects ?? []) if (o.mesh === m && objectFaces(o).some((f) => touched.has(f))) this.sculptTouched(o);
+    }
+    if (points) this.dispCtx = new WeakMap();                      // a displaced face's base may have moved: its directions read again
+    if (!faces && !points) return;
+    const what = SCULPT_MODE_INFO[this.sculptModeNow()].label.toLowerCase();
+    const parts = [faces ? `${faces} displaced face${faces === 1 ? '' : 's'}` : '', points ? `${points} point${points === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+    // Kept as sculpted (`keepBent`): a quad the brush bent stays a quad, drawn along its own diagonal, not split.
+    this.edit(`Displacement ${what}`, () => {
+      this.deps.say(`Displacement ${what}: ${parts} reshaped`);
+    }, { selectionTouched: false, keepBent: true });
+  }
+
+  /**
+   * An object a stroke reshaped: on the Geometry layer, its node's hull Build's to make from its faces (`markReshaped`);
+   * on the Collision layer, its collision edited by hand (`manual`), so Build lays its faces in place of the read polygons.
+   */
+  private sculptTouched(o: GeoObject): void {
+    markReshaped(o);
+    if (this.collisionOn) o.manual = true;
+  }
+
+  /**
+   * Ramp's release: the surface along `from`..`to`, as wide as the brush, laid on the straight slope between them --
+   * displacements' grids and plain faces' points alike, the falloff softening its sides. Into the stroke's one edit.
+   */
+  private layRamp(from: Vec3, to: Vec3): void {
+    const ss = this.sstroke;
+    if (!ss) return;
+    const r = this.sculptRadius();
+    const half = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]) / 2;
+    if (half < 1e-6) { this.deps.say('Ramp: drag from where it starts to where it ends', true); return; }
+    const mid: Vec3 = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2];
+    const brush: SculptBrush = {
+      centre: mid, radius: r, falloff: this.sbrush.falloff, mode: 'ramp', amount: 0, rate: this.sbrush.strength,   // Strength: how far toward the slope (100 %: onto it)
+      ramp: { from, to }, up: ss.plane?.normal ?? [0, 1, 0], ...(this.sbrush.level !== null ? { level: this.sbrush.level } : {}),
+    };
+    const byMesh = new Map<EditMesh, { o: GeoObject; faces: number[] }[]>();
+    for (const x of this.sculptReach(mid, half + r)) { const l = byMesh.get(x.o.mesh); if (l) l.push(x); else byMesh.set(x.o.mesh, [x]); }
+    for (const [m, list] of byMesh) {
+      let e = ss.meshes.get(m);
+      if (!e) { e = { plan: sewPlan(m), ctx: this.ctxOf(m), owners: new Map() }; ss.meshes.set(m, e); }
+      for (const { o, faces } of list) for (const f of faces) e.owners.set(f, o);
+      this.sculptReshaped(m, sculpt(m, list.flatMap((x) => x.faces), brush, e.ctx));
+    }
+    for (const [m, vs] of this.plainByMesh(this.plainReach(mid, half + r, (mm) => this.strokePoints(mm).topo))) {
+      const e = this.strokePoints(m);
+      cornerShading(m, vs.filter((v) => !e.moved.has(v)), e.topo, e.flat);
+      this.pointsMoved(m, sculptPoints(m, vs, brush, e.topo, null));
+    }
+  }
+
+  /** Each selected face (Face mode) or every face of the selected objects, by mesh with the object it is drawn in. */
+  private sculptSelection(): Map<EditMesh, { faces: number[]; owners: Map<number, GeoObject> }> {
+    const out = new Map<EditMesh, { faces: number[]; owners: Map<number, GeoObject> }>();
+    for (const { o, faces } of this.selectedFaceSets()) {
+      let e = out.get(o.mesh);
+      if (!e) { e = { faces: [], owners: new Map() }; out.set(o.mesh, e); }
+      for (const f of faces) { e.faces.push(f); e.owners.set(f, o); }
+    }
+    return out;
+  }
+
+  /**
+   * Apply on the Displacement layer (Displace): each selected four-sided face made a displacement at the Subdivision Level chosen,
+   * or one already re-levelled to them, its shape kept; a new one takes its displaced neighbours' heights along the edges
+   * they share. One edit.
+   */
+  private sculptApply(): void {
+    if (!this.geo) return;
+    const sel = this.sculptSelection();
+    if (!sel.size) { this.deps.say('Select four-sided faces (Face mode) or objects first, to displace them', true); return; }
+    const power = this.sculptPower, side = gridSide(power) - 1;
+    let made = 0, relevelled = 0, skipped = 0, same = 0;
+    this.edit('Displace faces', () => {
+      for (const [m, { faces, owners }] of sel) {
+        const fresh = new Set<number>(), all = new Set<number>();
+        for (const f of faces) {
+          const face = m.faces[f];
+          if (!face) continue;
+          if (face.corners.length !== 4) { skipped++; continue; }
+          if (face.disp?.power === power) { same++; continue; }
+          const was = !!face.disp;
+          makeDisplacement(m, f, power);
+          if (was) relevelled++; else { made++; fresh.add(f); }
+          all.add(f);
+          markReshaped(owners.get(f)!);
+        }
+        if (all.size) sewDisplacements(m, sewPlan(m), all, fresh);
+      }
+      if (!made && !relevelled) {
+        this.deps.say(skipped && !same ? `Create Subdivision: none of the selected faces has four corners (${skipped} left as they are)` : `The selection is displaced at ${side}×${side} already`, true);
+        return false;
+      }
+      const parts = [made ? `${made} face${made === 1 ? '' : 's'} displaced` : '', relevelled ? `${relevelled} re-levelled` : ''].filter(Boolean).join(', ');
+      this.deps.say(`${parts} at ${side}×${side}${skipped ? `; ${skipped} not four-sided, left` : ''}: Paint to shape them`);
+      return true;
+    });
+  }
+
+  /** The selected displacements' level: the one they share, 'mixed' where they differ, null with none selected. */
+  private selectedDisplacementPower(): number | 'mixed' | null {
+    let at: number | null = null;
+    for (const { o, faces } of this.selectedFaceSets()) for (const f of faces) {
+      const face = o.mesh.faces[f];
+      if (!isDisplaced(face)) continue;
+      if (at === null) at = face.disp.power;
+      else if (at !== face.disp.power) return 'mixed';
+    }
+    return at;
+  }
+
+  /** Subdivisions as it stands: the selected displacements' level (Mixed where they differ), else the level Create Subdivision makes. */
+  private drawSculptPower(): void {
+    const sel = this.sculptPowerSel;
+    if (!sel || !this.sculptOn) return;
+    const at = this.active ? this.selectedDisplacementPower() : null;
+    if (this.sculptPowerMixed) this.sculptPowerMixed.hidden = at !== 'mixed';
+    const v = at === null ? String(this.sculptPower) : String(at);
+    if (sel.value !== v) sel.value = v;
+  }
+
+  /**
+   * Level Down / Level Up (`by`), or Subdivisions chosen (`to`): each selected displacement one subdivision coarser or
+   * finer, or set to `to`, its shape kept; one edit. With no displacement selected, a step moves Subdivisions alone.
+   */
+  private sculptRelevel(by: -1 | 0 | 1, to?: number): void {
+    if (!this.geo) return;
+    if (to === undefined && this.selectedDisplacementPower() === null) {
+      const next = Math.max(DISPLACEMENT_POWER_MIN, Math.min(DISPLACEMENT_POWER_MAX, this.sculptPower + by));
+      if (next !== this.sculptPower) { this.sculptPower = next; this.sculptUi(); this.drawApplyWhat(); }
+      const side = gridSide(this.sculptPower) - 1;
+      this.deps.say(`Subdivision Level ${this.sculptPower} (${side}×${side}): Create Subdivision makes the selected four-sided faces at it`);
+      return;
+    }
+    const sel = this.sculptSelection();
+    let n = 0, at = 0;
+    this.edit(to !== undefined ? 'Displacement subdivisions' : by > 0 ? 'Displacement level up' : 'Displacement level down', () => {
+      for (const [m, { faces, owners }] of sel) {
+        const changed = new Set<number>();
+        for (const f of faces) {
+          const face = m.faces[f];
+          if (!isDisplaced(face)) continue;
+          if (setDisplacementPower(m, f, to ?? face.disp.power + by)) { changed.add(f); markReshaped(owners.get(f)!); at = face.disp.power; }
+        }
+        if (changed.size) sewDisplacements(m, sewPlan(m), changed);
+        n += changed.size;
+      }
+      if (!n) {
+        this.deps.say(sel.size ? `Level ${by > 0 ? 'Up' : 'Down'}: no selected displacement can go ${by > 0 ? 'finer' : 'coarser'} (levels ${DISPLACEMENT_POWER_MIN} to ${DISPLACEMENT_POWER_MAX})` : 'Select displaced faces (Face mode) or objects first', true);
+        return false;
+      }
+      const side = gridSide(at) - 1;
+      this.deps.say(`${n} displacement${n === 1 ? '' : 's'} now at level ${at} (${side}×${side})`);
+      return true;
+    });
+    // Subdivisions follows: the level they now share, the one Create Subdivision makes next.
+    const now = this.selectedDisplacementPower();
+    if (typeof now === 'number') this.sculptPower = now;
+    this.sculptUi();
+  }
+
+  /** Remove: the selected faces' displacements taken off, the plain faces drawn again; one edit. */
+  /** Bake Subdivision: the selected displacements made the plain faces of their grids (`bakeDisplacements`), selected in Face mode; one edit. */
+  private sculptBake(): void {
+    if (!this.geo) return;
+    const sel = this.sculptSelection();
+    let n = 0, made = 0;
+    this.edit('Bake displacement', () => {
+      const fresh = new Map<GeoObject, number[]>();
+      for (const [m, { faces, owners }] of sel) {
+        for (const [f, nfs] of bakeDisplacements(m, faces)) {
+          const o = owners.get(f)!;
+          n++; made += nfs.length;
+          markReshaped(o);
+          fresh.set(o, [...(fresh.get(o) ?? []), ...nfs]);
+        }
+      }
+      if (!n) { this.deps.say(sel.size ? 'Bake Subdivision: none of the selected faces is displaced' : 'Select displaced faces (Face mode) or objects first', true); return false; }
+      // The new faces selected in Face mode (in Object mode, the objects stay selected).
+      if (this.sel.mode === 'face') for (const [o, nfs] of fresh) this.sel.items.set(o.id, new Set(nfs));
+      this.deps.say(`${n} displacement${n === 1 ? '' : 's'} baked: ${made} plain face${made === 1 ? '' : 's'}`);
+      return true;
+    }, { keepBent: true });
+  }
+
+  private sculptRemove(): void {
+    if (!this.geo) return;
+    const sel = this.sculptSelection();
+    let n = 0;
+    this.edit('Remove displacement', () => {
+      for (const [m, { faces, owners }] of sel) for (const f of faces) if (removeDisplacement(m, f)) { n++; markReshaped(owners.get(f)!); }
+      if (!n) { this.deps.say(sel.size ? 'Remove Subdivision: none of the selected faces is displaced' : 'Select displaced faces (Face mode) or objects first', true); return false; }
+      this.deps.say(`${n} displacement${n === 1 ? '' : 's'} removed`);
+      return true;
+    });
+  }
+
+  /**
+   * The mode a dab paints now: Smooth with Ctrl held at the stroke's start; Raise / Lower's Lower with Shift (held at the
+   * stroke's start, or now while hovering); else the tab's.
+   */
+  private sculptModeNow(): SculptMode {
+    const ss = this.sstroke;
+    if (ss?.smooth) return 'smooth';
+    return this.sbrush.mode;
+  }
+
+  /**
+   * The sculpt brush under the pointer while painting or sampling: a ring on the surface at the radius (and one where
+   * the falloff is half), the points of the brush's level it reaches marked, strong to weak; the tip the height there and
+   * the face's subdivisions.
+   */
+  private drawSculptHover(at: { x: number; y: number }): void {
+    const hit = this.sculptPick(new Vector2(at.x, at.y));
+    if (!hit) { this.showPaintTip(null); if (this.hoverKey) { this.hoverKey = ''; this.clearHover(); } return; }
+    const m = hit.object.mesh;
+    const face = m.faces[hit.face];
+    const ctx = this.ctxOf(m);
+    const got = nearestGridHeight(m, hit.face, hit.at, ctx);
+    const info = SCULPT_MODE_INFO[this.sculptModeNow()];
+    const levelWords = isDisplaced(face) ? `${gridSide(face.disp.power) - 1}×${gridSide(face.disp.power) - 1}` : 'mesh points (Create Subdivision for more)';
+    const height = `Height ${got ? this.toMetres(got.height) : 0} m`;
+    const extra = this.sstroke?.smooth ? '' : this.sbrush.mode === 'set' ? ` to ${this.sbrush.heightM} m` : this.sbrush.mode === 'terrace' ? ` every ${this.sbrush.stepM} m`
+      : this.sbrush.mode === 'noise' ? ` ${this.sbrush.noiseM} m bumps` : this.sbrush.mode === 'ramp' ? (this.sstroke?.rampFrom ? ' -- release to lay it' : ' -- drag from its start to its end') : '';
+    this.showPaintTip(`${info.label}${extra} · ${height} · ${levelWords} · ${this.sculptLevelWords()}${this.sel.objects.size ? ' · selection only' : ''}`);
+    const r = this.sculptRadius();
+    const dir = this.sstroke?.grab ? null : this.sculptDirection(hit, r);
+    const modeNow = this.sculptModeNow();
+    const adjusting = this.brushAdjust && !this.brushAdjust.vertex ? this.brushAdjust.axis : null;
+    const key = `s:${hit.object.id}:${hit.face}:${hit.at.map((x) => x.toFixed(2)).join(',')}:${r}:${info.label}:${this.sbrush.level}:${this.sbrush.falloff}:${dir?.map((x) => x.toFixed(2)).join(',')}:${modeNow}:${this.sbrush.strength}:${adjusting}`;
+    if (key === this.hoverKey) return;
+    this.hoverKey = key;
+    this.clearHover();
+    // The ring across the way the brush pushes (its Normal Mode's), lifted off the surface a little; a stick along it, a
+    // dot at its end (the way itself, as the press would push).
+    const cam = this.deps.camera();
+    let nrm = normalize(faceNormal(m, hit.face));
+    const eye = cam.getWorldPosition(new Vector3());
+    if (dot(nrm, sub([eye.x, eye.y, eye.z], hit.at)) < 0) nrm = scale(nrm, -1);
+    const across = dir ?? nrm;
+    const side = Math.abs(across[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    const u = normalize(cross(across, side)), w = cross(across, u);
+    const centre = add(hit.at, scale(nrm, Math.max(0.02, r * 0.01)));
+    const ring = (radius: number): number[] => {
+      const out: number[] = [];
+      for (let i = 0; i < VERTEX_RING_SEGMENTS; i++) {
+        const a0 = (i / VERTEX_RING_SEGMENTS) * Math.PI * 2, a1 = ((i + 1) / VERTEX_RING_SEGMENTS) * Math.PI * 2;
+        out.push(...add(centre, add(scale(u, Math.cos(a0) * radius), scale(w, Math.sin(a0) * radius))));
+        out.push(...add(centre, add(scale(u, Math.cos(a1) * radius), scale(w, Math.sin(a1) * radius))));
+      }
+      return out;
+    };
+    // The strength on the brush, every brush alike (the Forge's owner (crispy, OT.R112), 2026-12-07: "all the brushes strength line should be
+    // coming out of the normal ... they should all be consistent"): a stick out along the way the brush works (its Normal
+    // Mode's), strength x radius long -- into the surface for Lower -- its dot at the end. Move and Ramp alike: their
+    // strength the share of the drag followed and of the way to the slope.
+    const way = dir && modeNow === 'lower' ? scale(dir, -1) : dir;
+    const stickEnd = way ? add(centre, scale(way, r * this.sbrush.strength)) : null;
+    const stick = stickEnd ? [...centre, ...stickEnd] : [];
+    this.hover.add(brushRing(ring(r), info.colour, { dashed: false, inner: this.sbrush.falloff !== 'constant' ? ring(r * 0.5) : null, bold: adjusting === 'radius' }));
+    if (stick.length) this.hover.add(brushStick(stick, info.colour, adjusting === 'strength'));
+    if (stickEnd) this.hover.add(this.handles([...stickEnd], HANDLE_PX, info.colour, true));
+    // Ramp being dragged: its line and its two sides, as wide as the brush.
+    const rs = this.sstroke;
+    if (rs?.rampFrom && this.sculptModeNow() === 'ramp') {
+      const a = rs.rampFrom, b = rs.rampTo ?? hit.at;
+      const up = rs.plane?.normal ?? nrm;
+      const run = sub(b, a);
+      const acrossV = length(cross(up, run)) > 1e-9 ? normalize(cross(up, run)) : u;
+      const lift = scale(nrm, Math.max(0.02, r * 0.01));
+      const line = (off: number): number[] => [...add(add(a, lift), scale(acrossV, off)), ...add(add(b, lift), scale(acrossV, off))];
+      this.hover.add(brushRing([...line(0), ...line(r), ...line(-r)], info.colour, { dashed: false, inner: null }));
+    }
+    // The points of the brush's level it reaches: what a dab moves (the finer ones between follow them).
+    const strong: number[] = [], weak: number[] = [];
+    let count = 0;
+    for (const { o, faces } of this.sculptReach(hit.at, r)) {
+      for (const f of faces) {
+        const d = o.mesh.faces[f]!.disp!;
+        const L = Math.max(0, Math.min(d.power, this.sbrush.level ?? d.power));
+        const stride = 1 << (d.power - L), sideN = gridSide(d.power);
+        const pts = displacementGrid(o.mesh, f, this.ctxOf(o.mesh)).points;
+        for (let j = 0; j < sideN; j += stride) for (let i = 0; i < sideN; i += stride) {
+          const p = pts[j * sideN + i]!;
+          const dist = Math.hypot(p[0] - hit.at[0], p[1] - hit.at[1], p[2] - hit.at[2]);
+          if (dist >= r || count++ >= VERTEX_DOTS_MAX) continue;
+          (dist < r * 0.5 ? strong : weak).push(...p);
+        }
+      }
+    }
+    // The plain faces' points it reaches (`plainReach`; the selection's edge not held here, as a stroke holds it).
+    for (const { o, verts } of this.plainReach(hit.at, r)) for (const v of verts) {
+      const p = vertPos(o.mesh, v);
+      const dist = Math.hypot(p[0] - hit.at[0], p[1] - hit.at[1], p[2] - hit.at[2]);
+      if (dist >= r || count++ >= VERTEX_DOTS_MAX) continue;
+      (dist < r * 0.5 ? strong : weak).push(...p);
+    }
+    if (strong.length) this.hover.add(this.handles(strong, HANDLE_PX - 2, info.colour, true));
+    if (weak.length) this.hover.add(this.handles(weak, HANDLE_PX - 4, info.colour, true));
   }
 
   /** How long the last rebuild took (ms): for a probe of the cost, not shown. */
@@ -3961,6 +5635,7 @@ export class GeometryEditor {
   private redraw(): void {
     if (this.collisionOn) {
       // Collision editing: the hull objects drawn as their own view; the drawn world as it stands.
+      this.dispCtx = new WeakMap();
       this.trisCache.clear();
       this.cageCache.clear();
       this.hoverKey = '';
@@ -3985,6 +5660,8 @@ export class GeometryEditor {
     this.sources = new Map();
     this.vpIndex = null;                                       // the brush's reach and live slots read again off this drawing
     this.vpSlots = null;
+    this.vpGridSlots = null;
+    this.dispCtx = new WeakMap();                              // the displaced faces' directions read again
     // The quick hide is the view's alone: the draws Play and the save read (`editedMap`) keep every object; the view's
     // own draws (and the sources its live drag reads) leave the quick-hidden out.
     const quick = this.quickHidden.size > 0;
@@ -4025,8 +5702,8 @@ export class GeometryEditor {
     for (const f of faces) {
       const face = o.mesh.faces[f];
       if (!face) continue;
-      if (face.disp) {
-        const g = displacementGrid(o.mesh, f);
+      if (isDisplaced(face)) {
+        const g = displacementGrid(o.mesh, f, this.ctxOf(o.mesh));
         for (const t of g.triangles) for (const i of t) out.push(...g.points[i]!);
         continue;
       }
@@ -4052,6 +5729,7 @@ export class GeometryEditor {
     this.drawBar();
     this.deps.onObjects?.();
     this.deps.onSelect?.();                                    // a selection step, when it changed (the page compares)
+    this.drawSculptPower();                                    // Subdivisions: the selected displacements' level
     const geo = this.geo;
     if (!geo || !this.active) { this.detachGizmo(); return; }
     const add = (o: Object3D): void => { o.renderOrder = 10; this.overlay.add(o); };
@@ -4177,9 +5855,9 @@ export class GeometryEditor {
     for (const sec of [this.editGroup, this.selectGroup]) {
       if (!sec) continue;
       const any = [...sec.querySelectorAll<HTMLButtonElement>('button.fx-tool')].some((b) => !b.hidden);
-      sec.hidden = this.shapeLocked || !any;
+      sec.hidden = this.editCommandsOff || !any;
     }
-    this.buttons.get('sculpt')?.classList.toggle('is-on', this.sculpting);
+    if (this.modeTwinsGroup) this.modeTwinsGroup.hidden = this.selectToolOff;
     this.buttons.get('sample')?.classList.toggle('is-on', this.sampling);
     this.deps.onHistory();
     if (!this.geo) { this.status.textContent = ''; return; }
@@ -4652,18 +6330,181 @@ export class GeometryEditor {
       return { id: o.id, name: o.name, kind: o.kind, min: box ? min.map(r) as Vec3 : null, max: box ? max.map(r) as Vec3 : null };
     });
     return {
-      active: this.active, layer: this.collisionOn ? 'collision' : this.textureOn ? 'texture' : this.vertexOn ? 'vertex' : 'geometry',
+      active: this.active, layer: this.collisionOn ? 'collision' : 'geometry',
+      tool: this.sculptOn ? 'displacement' : this.textureOn ? 'texture' : this.vertexOn ? 'vertexpaint' : this.blockOn ? 'create' : 'select',
       mode: this.sel.mode, objects,
       selection: { mode: this.sel.mode, objects: [...this.sel.objects], items: [...this.sel.items].map(([id, items]) => ({ id, items: [...items] })) },
     };
   }
 
-  /** An object's points and live faces by index (the indices `agentSelect` takes), or null when the layer has none of that id. */
+  /**
+   * An object's points and live faces by index (the indices `agentSelect` takes), each face's texture, its displacements
+   * and each point's vertex colour -- what the agent reads back after a brush run -- or null when the layer has none of that id.
+   */
   agentMesh(id: string): AgentGeometryMesh | null {
     const o = this.active ? this.objectById(id) : undefined;
     if (!o) return null;
+    const m = o.mesh;
     const mine = new Set(objectFaces(o));
-    return { id, verts: [...o.mesh.verts], faces: o.mesh.faces.map((f, i) => (f && mine.has(i) ? faceVerts(o.mesh, i) : null)) };
+    const r3 = (n: number): number => Math.round(n * 1000) / 1000;
+    const displacements: AgentDisplacement[] = [];
+    const colours: ([number, number, number, number] | null)[] = new Array(m.verts.length / 3).fill(null);
+    for (const f of mine) {
+      const face = m.faces[f];
+      if (!face) continue;
+      for (const c of face.corners) {
+        const v = m.cVert[c]!;
+        if (!colours[v]) colours[v] = [0, 1, 2, 3].map((k) => Math.round(m.cColor[c * 4 + k]! * VERTEX_UNITY)) as [number, number, number, number];
+      }
+      if (!isDisplaced(face)) continue;
+      const h = face.disp.heights;
+      displacements.push({ face: f, level: face.disp.power, minHeight: r3(Math.min(...h)), maxHeight: r3(Math.max(...h)), sideways: !!face.disp.offsets?.some((x) => Math.abs(x) > 1e-9) });
+    }
+    return {
+      id, verts: [...m.verts], faces: m.faces.map((f, i) => (f && mine.has(i) ? faceVerts(m, i) : null)),
+      textures: m.faces.map((f, i) => (f && mine.has(i) ? m.styles[f.style]?.style.textureName || null : null)),
+      displacements, colours,
+    };
+  }
+
+  /** The face nearest each point (within `AGENT_FACE_REACH_M_ADAPTATION`), by object: `geometry.texture`'s points. */
+  private facesAtPoints(points: readonly (readonly number[])[]): { o: GeoObject; faces: number[] }[] {
+    const index = this.faceIndex();
+    if (!index) return [];
+    const reach = AGENT_FACE_REACH_M_ADAPTATION / (this.forMap?.metersPerUnit ?? 1);
+    const out = new Map<GeoObject, Set<number>>();
+    for (const p of points) {
+      let best: { o: GeoObject; f: number; d: number } | null = null;
+      for (const { object: o, faces } of index.near(p, reach)) {
+        for (const f of faces) {
+          const ps = facePoints(o.mesh, f);
+          for (const [a, b, c] of triangulate(ps)) {
+            const q = closestOnTriangle(p, ps[a]!, ps[b]!, ps[c]!);
+            const d = Math.hypot(q[0] - p[0]!, q[1] - p[1]!, q[2] - p[2]!);
+            if (d <= reach && (!best || d < best.d)) best = { o, f, d };
+          }
+        }
+      }
+      if (best) { let s = out.get(best.o); if (!s) { s = new Set(); out.set(best.o, s); } s.add(best.f); }
+    }
+    return [...out].map(([o, fs]) => ({ o, faces: [...fs] }));
+  }
+
+  /** The displaced face whose grid comes nearest `at` within `r`, the brush centred on `at`: an agent's dab's hit. */
+  private sculptHitNear(at: Vec3, r: number): { object: GeoObject; face: number; at: Vec3 } | null {
+    let best: { object: GeoObject; face: number; at: Vec3 } | null = null, bestD = Infinity;
+    for (const { o, faces } of this.sculptReach(at, r)) {
+      const ctx = this.ctxOf(o.mesh);
+      for (const f of faces) {
+        const pos = gridPositions(o.mesh, f, ctx);
+        for (let k = 0; k * 3 < pos.length; k++) {
+          const d = Math.hypot(pos[k * 3]! - at[0], pos[k * 3 + 1]! - at[1], pos[k * 3 + 2]! - at[2]);
+          if (d < bestD) { bestD = d; best = { object: o, face: f, at }; }
+        }
+      }
+    }
+    // A plain face's point (`plainReach`): the brush moves mesh points where there is no grid.
+    for (const { o, verts } of this.plainReach(at, r, (m) => this.strokePoints(m).topo)) {
+      const topo = this.strokePoints(o.mesh).topo;
+      for (const v of verts) {
+        const p = vertPos(o.mesh, v);
+        const d = Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]);
+        const f = topo.faces.get(v)?.[0];
+        if (f !== undefined && d < bestD) { bestD = d; best = { object: o, face: f, at }; }
+      }
+    }
+    return best;
+  }
+
+  /**
+   * `geometry.sculpt`: the Displacement brush run straight on the geometry -- no viewport, no camera -- by the brush's own
+   * dabs (`dabSculptHit`) at the points given and between them, or Move's hold and carry (`grabSculptHit`); the settings
+   * given for this run alone, the panel's put back after. One undo step, as a stroke's.
+   */
+  agentSculpt(a: AgentSculptArgs): AgentGeometryResult {
+    if (!this.geo) throw new ForgeAgentError('GEOMETRY_OFF', 'No geometry open');
+    const was = { ...this.sbrush }, wasR = this.sculptRadiusM;
+    const mpu = this.forMap?.metersPerUnit ?? 1;
+    this.sbrush.mode = a.mode;
+    if (a.strength !== undefined) this.sbrush.strength = a.strength;
+    if (a.falloff) this.sbrush.falloff = a.falloff;
+    if (a.level !== undefined) this.sbrush.level = a.level;
+    if (a.height !== undefined) this.sbrush.heightM = a.height;
+    if (a.step !== undefined) this.sbrush.stepM = a.step;
+    if (a.noiseSize !== undefined) this.sbrush.noiseM = a.noiseSize;
+    if (a.radius !== undefined) this.sculptRadiusM = a.radius;
+    if (a.direction) { this.sbrush.normal = 'press'; this.agentPush = normalize(a.direction); } else if (a.normal) this.sbrush.normal = a.normal;
+    try {
+      return this.agentRun(() => {
+        if (!this.drawn || !this.sources.size) this.redrawWorld();
+        this.endStroke();
+        this.sstroke = {
+          pointerId: -1, lastX: 0, lastY: 0, smooth: false, target: null, warned: false, grab: null, pressDir: null,
+          meshes: new Map(), changed: new Map(), pending: new Map(), queued: false, slots: null, touched: new Set(), grids: new Map(),
+      points: new Map(), plane: null, partMeshes: null, rampFrom: null, rampTo: null,
+        };
+        const r = this.sculptRadius();
+        let hits = 0;
+        if (a.mode === 'move') {
+          const hit = this.sculptHitNear(a.points[0]!, r);
+          const held = hit ? this.grabSculptHit(hit) : null;
+          if (hit) hits++;
+          if (held) {
+            const lift = ((a.lift ?? 0) / mpu) * this.sbrush.strength;   // as the drag's: Strength the share of it
+            for (const [m, grabs] of held.holds) this.sculptReshaped(m, moveGrab(m, grabs, lift));
+            for (const [m, pts] of held.points) this.pointsMoved(m, movePoints(m, pts, lift));
+          }
+        } else {
+          for (const at of brushPath(a.points, r * AGENT_DAB_SPACING_ADAPTATION)) {
+            const hit = this.sculptHitNear(at, r);
+            if (!hit) continue;
+            hits++;
+            this.dabSculptHit(hit);
+          }
+        }
+        if (!hits) this.deps.say(`Displacement: nothing to sculpt within the brush (${this.sculptRadiusM} m) of those points -- geometry.read {id} lists the points`, true);
+        this.endSculptStroke();
+      });
+    } finally {
+      Object.assign(this.sbrush, was);
+      this.sculptRadiusM = wasR;
+      this.agentPush = null;
+      this.sculptChanged();
+    }
+  }
+
+  /**
+   * `geometry.vertexpaint`: the Vertex Paint brush run straight on the geometry -- no viewport -- by the brush's own dabs
+   * (`dabVertexCentre`) at the points given and between them; the settings given for this run alone. One undo step.
+   */
+  agentVertexPaint(a: AgentVertexPaintArgs): AgentGeometryResult {
+    if (this.collisionOn) throw new ForgeAgentError('BLOCKED', 'Vertex colours are the Geometry layer\'s: geometry.mode {on: true, layer: "geometry"}');
+    if (!this.geo) throw new ForgeAgentError('GEOMETRY_OFF', 'No geometry open');
+    const was = { ...this.vbrush, rgb: [...this.vbrush.rgb] as [number, number, number] }, wasR = this.vertexRadiusM;
+    if (a.channel) this.vbrush.channel = a.channel;
+    if (a.rgb) this.vbrush.rgb = [...a.rgb];
+    if (a.alpha !== undefined) this.vbrush.alpha = a.alpha;
+    if (a.strength !== undefined) this.vbrush.strength = a.strength;
+    if (a.falloff) this.vbrush.falloff = a.falloff;
+    if (a.radius !== undefined) this.vertexRadiusM = a.radius;
+    try {
+      return this.agentRun(() => {
+        if (!this.drawn || !this.sources.size) this.redrawWorld();
+        this.endStroke();
+        this.vstroke = {
+          pointerId: -1, lastX: 0, lastY: 0, smooth: !!a.smooth, layer: undefined, locked: false,
+          corners: 0, parts: new Set(), objects: new Set(), queued: false, refused: false, allParts: new Set(), allObjects: new Set(),
+        };
+        const r = this.vertexRadius();
+        for (const at of brushPath(a.points, r * AGENT_DAB_SPACING_ADAPTATION)) this.dabVertexCentre(at);
+        if (!this.vstroke?.corners) this.deps.say(`Vertex Paint: no vertex changed within the brush (${this.vertexRadiusM} m) of those points${this.sel.objects.size ? ' and the selection' : ''}`, true);
+        this.endVertexStroke();
+      });
+    } finally {
+      Object.assign(this.vbrush, was);
+      this.vertexRadiusM = wasR;
+      this.vertexBrushChanged();
+    }
   }
 
   /** The agent's run of `act`: whether it made an edit, and the last words the editor said doing it. */
@@ -4693,7 +6534,8 @@ export class GeometryEditor {
     const known = new Set(SHAPE_SETTINGS[shape].map((d) => d.key));
     const unknown = Object.keys(given).filter((k) => !known.has(k));
     if (unknown.length) throw new ForgeAgentError('INVALID_ARGUMENT', `${shape} has no setting ${unknown.join(', ')}${known.size ? ` (its settings: ${[...known].join(', ')})` : ' (it has none)'}`);
-    if (this.shapeLocked) throw new ForgeAgentError('BLOCKED', 'The Texture and Vertex Paint layers make no shapes: geometry.mode {on: true, layer: "geometry"}');
+    if (this.sculptOn) this.setDisplacementTool(false);           // Create's, as its tab: the Displacement tool left
+    if (this.textureOn || this.vertexOn) this.setPaintLayerTool(null, true);   // Create's, as its tab: the paint tools left
     if (!blockMakes(shape, from, to, height)) throw new ForgeAgentError('INVALID_ARGUMENT', 'That shape has no size: give it some width, depth and height');
     if (this.blockOn) this.setBlockOn(false);
     if (this.knifeOn) this.setKnife(false);
@@ -4733,7 +6575,12 @@ export class GeometryEditor {
   /** An Edit or Select tool's button pressed on the selection, its Tool panel settings `given` for this run alone. */
   agentTool(tool: AgentGeometryTool, given: Record<string, number>): AgentGeometryResult {
     const groups = tool === 'subdivide' ? ['subdivide', 'subdivideEdges'] : [tool];
-    const defs = groups.flatMap((g) => (TOOL_SETTINGS[g] ?? []).map((d) => ({ g, d })));
+    const defs = groups.flatMap((g) => (TOOL_SETTINGS[g] ?? SCULPT_AGENT_SETTINGS[g] ?? []).map((d) => ({ g, d })));
+    // The Displacement layer's buttons act on the drawn geometry (they are hidden on the Collision layer, as the button is).
+    // The Sculpt tool and its buttons are on both layers; Texture and Vertex Paint the Geometry layer's alone.
+    if (['texture', 'vertexpaint'].includes(tool) && this.collisionOn) {
+      throw new ForgeAgentError('BLOCKED', 'That is a Geometry layer tool: editor.mode {mode: "geometry", layer: "geometry"}');
+    }
     for (const [k, v] of Object.entries(given)) {
       const hit = defs.find((x) => x.d.key === k);
       if (!hit) throw new ForgeAgentError('INVALID_ARGUMENT', `${tool} has no setting ${k}${defs.length ? ` (its settings: ${defs.map((x) => x.d.key).join(', ')})` : ' (it has none)'}`);
@@ -4749,6 +6596,16 @@ export class GeometryEditor {
       delete: () => this.deleteSelection(), selectall: () => this.selectAll(false), invert: () => this.selectAll(true),
       grow: () => this.growSelection('grow'), shrink: () => this.growSelection('shrink'), loop: () => this.selectEdges('loop'), ring: () => this.selectEdges('ring'),
       ribs: () => this.selectRibs(), copy: () => this.command('copy'), paste: () => this.command('paste'),
+      displacement: () => this.setDisplacementTool(true),
+      texture: () => this.setPaintLayerTool('texture'), vertexpaint: () => this.setPaintLayerTool('vertex'),
+      select: () => { if (this.sculptOn) this.setDisplacementTool(false); this.setPaintLayerTool(null); if (this.blockOn) this.setBlockOn(false); },
+      // Displace runs at the Subdivisions given for this run alone (the list's own put back after it).
+      displace: () => {
+        const was = this.sculptPower;
+        if (given['subdivisions'] !== undefined) this.sculptPower = given['subdivisions'];
+        try { this.sculptApply(); } finally { this.sculptPower = was; }
+      },
+      undisplace: () => this.sculptRemove(), bakedisplace: () => this.sculptBake(), levelup: () => this.sculptRelevel(1), leveldown: () => this.sculptRelevel(-1),
     };
     // The settings for this run alone: the person's own put back after it (never written to their preferences).
     const kept = new Map(groups.map((g) => [g, this.toolStore[g]] as const));
@@ -4761,7 +6618,7 @@ export class GeometryEditor {
   /** The selection moved by `delta` as one gizmo drag: whole objects in Object mode, else the points of what is selected. */
   agentMove(delta: [number, number, number]): AgentGeometryResult {
     if (!this.sel.objects.size) throw new ForgeAgentError('NOT_FOUND', 'Nothing is selected: geometry.select first');
-    if (this.shapeLocked) throw new ForgeAgentError('BLOCKED', 'The Texture and Vertex Paint layers move no shapes');
+    if (this.shapeLocked) throw new ForgeAgentError('BLOCKED', 'The Texture, Vertex Paint and Displacement tools move no shapes: geometry.tool {tool: "select"} first');
     const mat = new Matrix4().makeTranslation(delta[0], delta[1], delta[2]).elements;
     return this.agentRun(() => {
       if (this.sel.mode === 'object') { this.transformObjects(mat, false); return; }
@@ -4786,10 +6643,15 @@ export class GeometryEditor {
    * Texture `name` (already in this map's tables: `../page` `lendTexture`) laid on the selection as a drop on it lays it
    * (`dropTexture`): every face of the selected objects, or the selected faces -- one edit, the chosen texture taken up.
    */
-  agentTexture(name: string): AgentGeometryResult {
+  agentTexture(name: string, points?: readonly (readonly number[])[]): AgentGeometryResult {
     if (this.collisionOn) throw new ForgeAgentError('BLOCKED', 'Textures are laid on the Geometry layer: geometry.mode {on: true, layer: "geometry"}');
-    const sets = this.selectedFaceSets();
-    if (!sets.length) throw new ForgeAgentError('NOT_FOUND', 'Select objects or faces first: geometry.select {mode: "object" or "face"}');
+    // The faces at the points given (no viewport), else the selection.
+    const sets = points?.length ? this.facesAtPoints(points) : this.selectedFaceSets();
+    if (!sets.length) {
+      throw new ForgeAgentError('NOT_FOUND', points?.length
+        ? `No face within ${AGENT_FACE_REACH_M_ADAPTATION} m of those points (geometry.read {id} lists the points and faces)`
+        : 'Select objects or faces first: geometry.select {mode: "object" or "face"} -- or give points');
+    }
     return this.agentRun(() => {
       this.setTexture(name);
       const scaleTexel = this.scaleTexel();
@@ -6149,7 +8011,7 @@ export class GeometryEditor {
     // Deleted on every layer, faces as whole objects (the Forge's owner (OT.R112), 2026-12-04: "also allow deleting faces in those layers");
     // the other shape edits the Geometry and Collision layers' alone.
     if (c === 'delete') { this.deleteSelection(); return; }
-    if (this.shapeLocked) { this.deps.say(`The ${this.vertexOn ? 'Vertex Paint layer paints vertex colours' : 'Texture layer paints textures'} only: switch to the Geometry or Collision layer to edit shapes`, true); return; }
+    if (this.shapeLocked) { this.deps.say(`The ${this.vertexOn ? 'Vertex Paint tool paints vertex colours' : this.textureOn ? 'Texture tool paints textures' : 'Displacement tool shapes displacements'} only: Select (or Esc) leaves it to edit shapes`, true); return; }
     if (c === 'paste') { this.pasteClip(); return; }
     if (this.sel.mode === 'point' || this.sel.mode === 'edge') {
       this.deps.say(`${c[0]!.toUpperCase()}${c.slice(1)} works on faces or whole objects: vertices and edges are parts of faces (switch to Face or Object mode)`, true);
@@ -6390,13 +8252,39 @@ export class GeometryEditor {
     box.classList.toggle('is-hover', this.hoverShape !== null && this.hoverShape !== this.blockShape);
     const head = doc.createElement('div');
     head.className = 'fx-shape-settings-head';
-    const title = doc.createElement('button');
-    title.type = 'button';
-    title.className = 'fx-create-panel-shape';
-    title.title = 'The shape Create makes: click for the shapes';
-    title.innerHTML = `${blockShapeIcon(shape)}<span>${label}</span><span class="fx-climb-caret">\u25be</span>`;
-    title.addEventListener('click', () => { this.toggleShapeMenu?.(); title.blur(); });
-    // A row of its own, as the settings' (the Forge's owner (OT.R112), 2026-12-04: "can you put the shape in the 2nd column, make the
+    // A dropdown as the app's others (the Forge's owner (crispy, OT.R112), 2026-12-06: "make the shape dropdown popup a normal dropdown window, like
+    // the rest of the dropdown in the app"): the shapes by their groups; the toolbar's shape button keeps its picture grid.
+    const title = doc.createElement('select');
+    title.className = 'fx-select fx-shape-select';
+    title.setAttribute('aria-label', 'Shape');
+    title.title = 'The shape Create makes';
+    // Each row its shape's icon before its name (the Forge's owner (crispy, OT.R112), 2026-12-06: "add the icons to the rows"), the closed field
+    // the chosen one's (`selectedcontent`) -- in the Forge's own lists (`appearance: base-select`); a browser without them
+    // shows the names alone (the option's text).
+    const shown = doc.createElement('button');
+    shown.type = 'button';
+    shown.append(doc.createElement('selectedcontent'));
+    title.append(shown);
+    for (const group of BLOCK_SHAPE_GROUPS) {
+      const og = doc.createElement('optgroup');
+      og.label = group;
+      for (const s of BLOCK_SHAPES.filter((x) => x.group === group)) {
+        const o = doc.createElement('option');
+        o.value = s.shape;
+        o.className = 'fx-shape-option';                       // no label attribute: a label is drawn in place of the row's own content
+        // Built as nodes, not parsed into the option: an option's own markup loses its svg and span to the parser.
+        const pic = doc.createElement('template');
+        pic.innerHTML = blockShapeIcon(s.shape);
+        const word = doc.createElement('span');
+        word.textContent = s.label;
+        o.replaceChildren(...Array.from(pic.content.childNodes), word);
+        og.append(o);
+      }
+      title.append(og);
+    }
+    title.value = shape;
+    title.addEventListener('change', () => { const v = title.value as BlockShape; title.blur(); this.chooseShape(v); });
+    // A row of its own, as the settings' (the Forge's owner (crispy, OT.R112), 2026-12-04: "can you put the shape in the 2nd column, make the
     // label called shape"): its word, then the shape's button.
     const shapeRow = doc.createElement('div');
     shapeRow.className = 'fx-tool-popup-row fx-shape-setting fx-shape-row';
@@ -6566,6 +8454,10 @@ export class GeometryEditor {
 
   /** The block tool on (its tab lit in place of Select's, the crosshair, its shape shown) or off (Select's again); a shape half-made let go. */
   private setBlockOn(on: boolean): void {
+    if (on && (this.textureOn || this.vertexOn)) this.setPaintLayerTool(null, true);   // Create leaves the paint tools
+    // and the Displacement tool (the Forge's owner (crispy, OT.R112), 2026-12-06: "when I change from the displcment tool to the create tool, the tool
+    // properties gets stuck in the displacment tool properties"): Select stays inside it now, so Create turns it off itself.
+    if (on && this.sculptOn) this.setDisplacementTool(false);
     if (on && this.tool !== 'select') this.setTool('select');
     if (on && this.knifeOn) this.setKnife(false);
     if (on && this.lineTool) this.setLineTool(null);
@@ -7279,6 +9171,7 @@ export class GeometryEditor {
    * layer its collision type and climb flag -- as the active one. Whether it took one.
    */
   private sampleAt(n: Vector2): boolean {
+    if (this.sculptOn) return false;                                // the Displacement layer has no Sample
     if (this.vertexOn) return this.sampleVertex(n);
     const hit = this.geo && pickFace(this.geo, this.rayAt(n, this.deps.camera()), this.index);
     if (!hit) { this.deps.say('Sample: no face there', true); return false; }
@@ -7359,6 +9252,15 @@ export class GeometryEditor {
     this.textureLabel.textContent = name ?? 'No texture';
     this.textureBtn.title = `${name ? `Texture: ${name}` : 'No texture'} -- click to choose one from the asset browser's Textures`;
     this.drawSwatch(this.textureSwatch, name);
+    const pic = this.textureTabPic;
+    if (pic) {
+      this.drawSwatch(pic, name);
+      const none = pic.hidden;
+      pic.hidden = false;                                      // always there: an empty square with no texture
+      pic.classList.toggle('is-empty', none);
+      const tab = this.toolBar?.tabOf('texture');
+      if (tab) tab.setAttribute('aria-description', name ? `Active texture: ${name}` : 'No active texture');
+    }
   }
 
   /** `name`'s texture drawn small on `canvas` (hidden where the map has no such texture, or with none). */
@@ -7384,6 +9286,30 @@ export class GeometryEditor {
 
   /** The last sample's look, while the texture list still shows its texture (a texture picked by hand drops it). */
   private sampled: FaceLook | null = null;
+
+  /**
+   * Quick texture apply (the Forge's owner (crispy, OT.R112), 2026-12-06: "Add shift+t as a quick texture apply on the selected faces. This allows us
+   * to apply textures in any tool"): the active texture laid on the selection as the Texture tool's Apply lays it, whatever
+   * tool is on; one undo step. The agent's `geometry.texture` does the same. On the Surface/Collision layer, or in the Vertex
+   * Paint tool, that layer's or tool's Apply instead (2026-12-08).
+   */
+  quickTexture(): void {
+    const key = keyLabel('geo.applyTexture') || 'Apply texture';
+    if (!this.geo) return;
+    // The mode's own Apply (the Forge's owner, 2026-12-08: "shift + t should not just work only for texture ... it should just be the shortcut for
+    // the apply button/tool in the mode. for vertex paint it should apply the current active color/alpha, in surface/collision mode it should
+    // apply the active surface type"): the Surface/Collision layer's surface, the Vertex Paint tool's colour or alpha, else
+    // the active texture, whatever tool is on.
+    if (this.collisionOn) { this.applyCollisionType(); return; }
+    if (this.vertexOn) { this.vertexApply(); return; }
+    const name = this.textureName;
+    if (!name) { this.deps.say(`${key}: choose a texture first (the Texture tool, or the asset browser's Textures)`, true); return; }
+    const sets = this.selectedFaceSets();
+    if (!sets.length) { this.deps.say(`${key}: select faces or objects first`, true); return; }
+    this.texturing('apply');
+    const n = sets.reduce((k, s) => k + s.faces.length, 0);
+    this.deps.say(`${name} on ${n} face${n === 1 ? '' : 's'}`);
+  }
 
   private texturing(_how: 'apply'): void {
     const scaleTexel = this.scaleTexel();
@@ -7708,15 +9634,6 @@ export class GeometryEditor {
   previewMoveUv(delta: readonly [number, number] | null): void {
     const scaleTexel = this.scaleTexel();
     this.previewFaces(delta && ((m, faces) => moveUvs(m, faces, this.size, scaleTexel, delta[0], delta[1])));
-  }
-
-  private displace(): void {
-    let made = 0, skipped = 0;
-    this.edit('Displace faces', () => {
-      const ok = this.forFaces((m, faces, o) => { for (const f of faces) if (makeDisplacement(m, f, 3)) { made++; markReshaped(o); } else skipped++; });
-      if (ok) this.deps.say(`${made} face${made === 1 ? '' : 's'} made displacements${skipped ? `; ${skipped} not four-sided, left` : ''}`, made === 0);
-      return ok && made > 0;
-    });
   }
 
   /* ---------- the gizmo ---------- */
@@ -8071,6 +9988,7 @@ export class GeometryEditor {
   }
 
   private onPointerDown(e: PointerEvent): void {
+    if (this.brushAdjustDown(e)) return;
     if (!this.active || e.button !== 0 || !this.geo) return;
     // Alt + left drag is the camera's orbit (`../../camera`), as everywhere in the Forge -- but on the gizmo, a copy's drag
     // (the Forge's owner (crispy, OT.R112), 2026-11-17: "make the alt+drag to copy").
@@ -8094,9 +10012,15 @@ export class GeometryEditor {
       this.beginVertexStroke(e, n);
       return;
     }
+    // The Displacement brush: a press starts a stroke the drag carries on (Ctrl at the press: it smooths).
+    if (this.paintOn && this.sculptOn) {
+      this.beginSculptStroke(e, n);
+      return;
+    }
     // Shift+click while painting: a sample, the brush kept (the Forge's owner (crispy, OT.R112), 2026-11-16).
     if (this.paintOn && e.shiftKey && (this.collisionOn || this.textureOn)) { this.sampleAt(n); return; }
     // Collision painting: a click starts a stroke the drag carries on (`paintFaceAt`); never the gizmo's.
+    if (this.paintOn && this.textureOn && !this.collisionOn && !this.textureName) { this.deps.say('Choose a texture first (the Texture button, or the asset browser)', true); return; }
     if (this.paintOn && (this.collisionOn || this.textureOn)) {
       // A face's twins are the collision brush's alone, read when it first needs them (`twinsOf`): the Texture layer's
       // stroke never walks the map for them (a browser run, 2026-11-16: 0.6 s of every texture dab on Sujo).
@@ -8122,8 +10046,6 @@ export class GeometryEditor {
     // Create on, the gizmo not under the press: a new shape, never a pick.
     if (this.polyOn && !this.shapeLocked) { this.polyDown(n); return; }
     if (this.blockOn && !this.shapeLocked) { this.blockDown(n, e); return; }
-    const ray = this.rayAt(n, cam);
-    if (this.sculpting) { this.sculptAt(ray, e); return; }
     // A press: a click picks at its release; a drag past the slop paints the selection (`paintAt`).
     this.press = { x: e.clientX, y: e.clientY, ndc: n, pointerId: e.pointerId, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, painting: false, lastX: e.clientX, lastY: e.clientY };
     try { this.deps.input.setPointerCapture(e.pointerId); } catch { /* the release still arrives over the viewport */ }
@@ -8176,17 +10098,10 @@ export class GeometryEditor {
     return had !== (op === 'add');
   }
 
-  private sculptAt(ray: Ray, e: PointerEvent): void {
-    const hit = this.geo && pickFace(this.geo, ray, this.index);
-    if (!hit || !hit.object.mesh.faces[hit.face]?.disp) { this.deps.say('Sculpt: click a displacement (Displace a face first)', true); return; }
-    const unit = 1 / (this.forMap?.metersPerUnit ?? 1);
-    const o = hit.object;
-    const faces = objectFaces(o).filter((f) => o.mesh.faces[f]!.disp);
-    this.edit('Sculpt', () => { sculpt(o.mesh, faces, hit.at, 2 * unit, 0.25 * unit, e.ctrlKey || e.metaKey ? 'smooth' : e.shiftKey ? 'lower' : 'raise'); markReshaped(o); });
-  }
-
   private onPointerMove(e: PointerEvent): void {
     if (!this.active) return;
+    // Sizing the brush: the ring held where the drag began, the move the drag's alone.
+    if (this.brushAdjust) { if (e.pointerId === this.brushAdjust.id) this.brushAdjustMove(e); e.stopImmediatePropagation(); return; }
     this.pointer = this.ndc(e);
     this.pointerClient = { x: e.clientX, y: e.clientY };
     this.setShiftHeld(e.shiftKey);                             // Shift pressed or let go away from the keys' focus
@@ -8225,6 +10140,22 @@ export class GeometryEditor {
         }
         vs.lastX = e.clientX;
         vs.lastY = e.clientY;
+      }
+    }
+    const ss = this.sstroke;
+    if (ss && ss.pointerId === e.pointerId && ss.grab) this.moveSculptTo(e.clientX, e.clientY);   // Move: the held points follow
+    else if (ss && ss.pointerId === e.pointerId) {
+      // A dab every few pixels along the way, as the vertex brush's.
+      const r = this.deps.input.getBoundingClientRect();
+      const dist = Math.hypot(e.clientX - ss.lastX, e.clientY - ss.lastY);
+      if (dist >= PAINT_STEP_PX) {
+        const steps = Math.min(PAINT_SAMPLES_MAX, Math.ceil(dist / PAINT_STEP_PX));
+        for (let i = 1; i <= steps; i++) {
+          const x = ss.lastX + ((e.clientX - ss.lastX) * i) / steps, y = ss.lastY + ((e.clientY - ss.lastY) * i) / steps;
+          this.dabSculptAt(new Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1));
+        }
+        ss.lastX = e.clientX;
+        ss.lastY = e.clientY;
       }
     }
     const press = this.press;
@@ -8309,6 +10240,8 @@ export class GeometryEditor {
     if (off) { this.showPaintTip(null); if (this.hoverKey) { this.hoverKey = ''; this.clearHover(); } return; }
     // The vertex brush's ring and reach while painting or sampling (its own drawing, `drawVertexHover`).
     if (this.vertexOn && (this.paintOn || this.sampleNow)) { this.drawVertexHover(at); return; }
+    // The sculpt brush's ring and reach likewise (`drawSculptHover`).
+    if (this.sculptOn && (this.paintOn || this.sampleNow)) { this.drawSculptHover(at); return; }
     const ray = this.rayAt(new Vector2(at.x, at.y), this.deps.camera());
     const hit = pickFace(geo, ray, this.index);
     const tolerance = hit ? Math.max(0.05, hit.t * 0.015) : 1;
@@ -8320,9 +10253,10 @@ export class GeometryEditor {
     const textureAt = (o: GeoObject, f: number): string => { const face = o.mesh.faces[f]; return (face && o.mesh.styles[face.style]?.style.textureName) || 'no texture'; };
     // Selecting on the Vertex Paint layer: the vertex nearest the pointer's bytes in the tip.
     const vertexTip = (o: GeoObject, f: number): string => {
-      const c = nearestCorner(o.mesh, f, hit!.at);
-      if (c === null) return '';
-      const b = cornerBytes(o.mesh, c);
+      const g = nearestGridPoint(o.mesh, f, hit!.at, this.ctxOf(o.mesh));
+      const c = g === null ? nearestCorner(o.mesh, f, hit!.at) : null;
+      if (g === null && c === null) return '';
+      const b = g !== null ? gridBytes(o.mesh, f, g) : cornerBytes(o.mesh, c!);
       return `RGB ${b[0]} ${b[1]} ${b[2]} · Alpha ${b[3]} · ${textureAt(o, f)}`;
     };
     if (!(hit && (this.collisionOn || this.shapeLocked))) this.showPaintTip(null);
@@ -8357,7 +10291,7 @@ export class GeometryEditor {
       // The sampler: the face whose texture a click takes.
       key = `s:${hit.object.id}:${hit.face}`;
       draw = () => this.hover.add(this.hoverFaces(Float32Array.from(this.trianglesOf(hit.object, [hit.face])), 0.35, HOVER));
-    } else if (hit && (mode === 'object' || this.sculpting)) {
+    } else if (hit && mode === 'object') {
       const o = hit.object;
       const on = mode === 'object' && this.sel.objects.has(o.id);
       key = `o:${o.id}:${on}`;
@@ -8666,11 +10600,13 @@ export class GeometryEditor {
 
   private onPointerUp(e: PointerEvent): void {
     if (!this.active) return;
+    if (this.brushAdjust && e.pointerId === this.brushAdjust.id) { this.brushAdjust = null; e.stopImmediatePropagation(); this.hoverKey = ''; this.drawHover(); return; }
     if (this.lineDrag && this.lineDrag.pointerId === e.pointerId) { this.lineUp(); return; }
     if (this.block && this.block.phase === 'base' && this.block.pointerId === e.pointerId) { this.blockUp(e); return; }
     if (this.handleDrag && this.handleDrag.pointerId === e.pointerId) { this.handleUp(e); return; }
     if (this.stroke && this.stroke.pointerId === e.pointerId) { this.endStroke(); return; }
     if (this.vstroke && this.vstroke.pointerId === e.pointerId) { this.endVertexStroke(); return; }
+    if (this.sstroke && this.sstroke.pointerId === e.pointerId) { this.endSculptStroke(); return; }
     const press = this.press;
     if (press && press.pointerId === e.pointerId && e.button === 0) {
       this.press = null;
@@ -8703,7 +10639,15 @@ export class GeometryEditor {
   private is(id: string, e: KeyboardEvent): boolean { return isShortcut(id, e); }
 
   private onKey(e: KeyboardEvent): void {
-    if (!this.active || this.deps.matchHeld() || scrubbing(this.deps.doc) || keysPaused()) return;   // the shortcut editor's keys are its own     // a Transform field's drag: its keys are its own (`../scrub`)
+    if (!this.active || this.deps.matchHeld() || scrubbing(this.deps.doc) || keysPaused()) return;
+    // Esc while sizing the brush: the radius and strength it started with back.
+    if (this.brushAdjust && e.code === 'Escape') {
+      const a = this.brushAdjust;
+      this.setBrushValues(a.vertex, a.r0, a.s0);
+      this.brushAdjust = null;
+      this.stop(e);
+      return;
+    }   // the shortcut editor's keys are its own     // a Transform field's drag: its keys are its own (`../scrub`)
     // A field being typed in keeps its keys; a box or a button (the mode's own Props, its tools) does not.
     const t = e.target as HTMLElement | null;
     const typing = !!t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable
@@ -8741,6 +10685,7 @@ export class GeometryEditor {
     if ((this.block || this.blockOn) && this.is('create.cancel', e)) { if (this.block) this.blockCancel(); else this.setBlockOn(false); this.stop(e); return; }
     if (this.block?.phase === 'height' && this.is('create.make', e)) { this.blockCommit(); this.stop(e); return; }
     if (this.tool !== 'select' && this.is('paint.back', e)) { this.setTool('select'); this.stop(e); return; }   // Paint or Sample: back to Select
+    if (this.is('geo.applyTexture', e)) { if (!e.repeat) this.quickTexture(); this.stop(e); return; }
     // The selection modes.
     for (const m of MODES) if (this.is(`geo.mode.${m.mode}`, e)) { this.setMode(m.mode); this.stop(e); return; }
     // Copy, Cut and Paste: the geometry's own in this mode (`command`).
@@ -8832,6 +10777,10 @@ export type { Vector3 };
  */
 /** `options`: a choice, its value the option's index; `when`: shown only while another setting has that value. */
 interface ToolSetting { key: string; label: string; min: number; max: number; step: number; note: string; unit?: 'u'; value?: number; grid?: number; metre?: number; options?: readonly string[]; when?: { key: string; is: number } }
+/** The Displacement layer's Displace setting an agent may give (`agentTool`): its Subdivisions list's value for that run. */
+const SCULPT_AGENT_SETTINGS: Readonly<Record<string, readonly ToolSetting[]>> = {
+  displace: [{ key: 'subdivisions', label: 'Subdivisions', min: DISPLACEMENT_POWER_MIN, max: DISPLACEMENT_POWER_MAX, step: 1, value: DISPLACEMENT_POWER_DEFAULT, note: 'The level the faces are displaced at, or re-levelled to: 2^level cells a side' }],
+};
 /** Each parametric Edit tool's settings (a browser adaptation, FG.R2; the reference editor's tool panels' values). */
 const TOOL_SETTINGS: Readonly<Record<string, readonly ToolSetting[]>> = {
   bevel: [

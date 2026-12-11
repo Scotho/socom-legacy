@@ -1067,6 +1067,9 @@ body.fx-docks-off .fx-viewport, body.is-playing .fx-viewport { left: 0; right: 0
 .fx-canvas, .fx-input { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .fx-input { touch-action: none; }
 body.is-playing .fx-input { display: none; }
+/* The viewport's own controls a little taller than the app's (the Forge's owner (crispy, OT.R112), 2026-12-07: "make all the buttons taller,
+   basically the same height as the viewport layout button was before"): their one height, both bars. */
+.fx-viewport-left-controls, .fx-camera-hud { --fx-tool-h: 28px; }
 .fx-viewport-left-controls {
   position: absolute;
   top: var(--s2u-space-2);
@@ -1209,7 +1212,7 @@ body.is-playing .fx-viewport-modes { display: none; }
 .fx-camera-hud .fx-gizmo-tools .fx-tool > span, .fx-camera-hud .fx-gizmo-space > span { display: none; }
 .fx-camera-hud .fx-gizmo-tools .fx-tool:first-child { border-radius: var(--fx-radius-pill) 0 0 var(--fx-radius-pill); }
 .fx-camera-hud .fx-gizmo-tools .fx-tool:last-child { border-radius: 0 var(--fx-radius-pill) var(--fx-radius-pill) 0; }
-.fx-camera-hud .fx-gizmo-space { display: inline-grid; place-items: center; height: 28px; width: 28px; border-radius: 50%; background: var(--fx-veil); border-color: var(--fx-edge); }
+.fx-camera-hud .fx-gizmo-space { display: inline-grid; place-items: center; height: var(--fx-tool-h); width: var(--fx-tool-h); box-sizing: border-box; border-radius: 50%; background: var(--fx-veil); border-color: var(--fx-edge); }
 .fx-camera-hud .fx-gizmo-space .fx-ico { width: 16px; height: 16px; }
 .fx-snap-pill { position: relative; display: inline-flex; align-items: stretch; height: var(--fx-tool-h); border: 1px solid var(--fx-edge); border-radius: var(--fx-radius-pill); background: var(--fx-veil); }
 .fx-snap-toggle { display: inline-grid; place-items: center; width: 30px; padding: 0; color: var(--fx-ico-quiet); background: transparent; border: 0; border-radius: var(--fx-radius-pill) 0 0 var(--fx-radius-pill); cursor: pointer; }
@@ -2361,7 +2364,8 @@ body.fx-dg-dragging .fx-dg-edges.is-quiet { display: none; }
 /* The layout button: an icon, beside the gizmo's World / Local; its dropdown a row a layout. */
 .fx-split-menu { position: relative; }
 .fx-split-menu > summary.fx-split-summary {
-  display: inline-grid; place-items: center; width: 32px; height: 28px; padding: 0; list-style: none; cursor: pointer;
+  /* The viewport controls' one height (`--fx-tool-h`), square, as Display, Overlays and Perspective beside it. */
+  display: inline-grid; place-items: center; width: var(--fx-tool-h); height: var(--fx-tool-h); box-sizing: border-box; padding: 0; list-style: none; cursor: pointer;
   color: var(--fx-text); background: var(--fx-veil); border: 1px solid var(--fx-edge); border-radius: var(--fx-radius);
 }
 .fx-split-menu > summary::-webkit-details-marker { display: none; }
@@ -2464,6 +2468,15 @@ body.forge-page:not(.is-playing) > .mu-touch-menu { display: none; }
   body.forge-page option > .fx-option-sep { display: none; }
   body.forge-page option > .fx-option-note { margin-left: auto; padding-left: 16px; color: var(--fx-dim); white-space: nowrap; }
   body.forge-page option:is(:hover, :focus-visible):not(:disabled) > .fx-option-note, body.forge-page option:disabled > .fx-option-note { color: inherit; }
+}
+/* Create's Shape list (2026-12-06: "add the icons to the rows"): each row its shape's icon, then its name; the closed
+   field the chosen one's (`selectedcontent`). Its icon in the row's own colour (dark on the hover's gold). */
+@supports (appearance: base-select) {
+  body.forge-page select.fx-shape-select > button { all: unset; display: inline-flex; align-items: center; min-width: 0; flex: 1 1 auto; }
+  body.forge-page select.fx-shape-select selectedcontent,
+  body.forge-page option.fx-shape-option { display: flex; align-items: center; gap: 8px; }
+  body.forge-page select.fx-shape-select .fx-shape-icon { flex: none; width: 18px; height: 18px; }
+  body.forge-page option.fx-shape-option .fx-shape-icon path { vector-effect: non-scaling-stroke; stroke-width: 1.25; }
 }
 /* An asset tile dragged over an Inspector row that takes it (Source, its object): marked as the Outliner's drop is. */
 .fx-inspect-edit.is-asset-drop { outline: 2px solid var(--fx-gold); outline-offset: -1px; }
@@ -2843,7 +2856,9 @@ body .fx-viewport > .fx-tools-palette > .fx-tools-fold:hover { color: var(--fx-t
    there only the mode's own tools (`.fx-geo-tools`) count. */
 body .fx-viewport > .fx-tools-palette[hidden],
 body .fx-viewport > .fx-tools-palette:not(.is-geometry):not(.is-navigation):not(:has(> .fx-mode-section:not([hidden]), > .fx-geo-tools:not([hidden]) > .fx-mode-section:not([hidden]))),
-body .fx-viewport > .fx-tools-palette:is(.is-geometry, .is-navigation):not(:has(> .fx-geo-tools:not([hidden]) > .fx-mode-section:not([hidden]))) { display: none; }
+body .fx-viewport > .fx-tools-palette:is(.is-geometry, .is-navigation):not(:has(> .fx-geo-tools:not([hidden]) > .fx-mode-section:not([hidden]))),
+/* Object mode's commands off the palette while the Scatter brush is on (`scatter.onToggle`, 2026-12-08). */
+body .fx-viewport > .fx-tools-palette.is-scatter:not(.is-geometry):not(.is-navigation) { display: none; }
 /* Collapsed, every tool where it stood expanded (the Forge's owner (OT.R112), 2026-12-04: "when the buttons are collapsed, they should have
    the same height as the uncollapsed button. so that when we toggle we don't see them moving vertically"): the same
    padding, the same 26px tools, the section captions' room kept (unseen, no width). */
@@ -2983,7 +2998,9 @@ body .fx-paint-tools > button.fx-paint-apply > canvas.fx-paint-apply-picture[hid
    cube/shape button into the create button", then "make it two buttons in one button. similar to how we have the play
    button with the gear"): Create's word, the divider, the shape's picture and caret -- a press of its own. */
 .fx-asset-tab.has-shape:not([hidden]) { display: inline-flex; align-items: center; }  /* never over its `hidden` (the Forge's owner (OT.R112), 2026-12-04: "don't show the create button in texture layer") */
-.fx-asset-tab.has-shape > .fx-geo-block-shape { display: inline-flex; width: auto; gap: 1px; padding: 0 3px; margin-left: 8px; cursor: pointer; }
+.fx-asset-tab.has-shape > .fx-geo-block-shape { display: inline-flex; width: auto; gap: 1px; padding: 0 3px; margin: 0 6px 0 0; cursor: pointer; }   /* before Create's word (2026-12-06) */
+/* No divider (2026-12-06: "remove the divider for the create button"): the gear's rule is a split button's, before its word. */
+.fx-asset-tab.has-shape > .fx-geo-block-shape::before { content: none; }
 .fx-asset-tab.has-shape > .fx-geo-block-shape[hidden] { display: none; }
 /* Crisp in Create's button (the Forge's owner (OT.R112), 2026-12-04: "the shape button in the create button is a bit distorted"): an even half of the icons'
    32-unit box, never squeezed, its lines a steady width at this size instead of thinned with it. */
@@ -3140,6 +3157,49 @@ body .fx-tool-mode .fx-mode-section .fx-asset-tabs { flex-wrap: wrap; height: au
 .fx-vertex-panel.is-colour .fx-vertex-panel-title { color: var(--fx-gold); }
 .fx-vertex-panel .fx-vertex-panel-title { font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 .fx-vertex-paint-tabs .fx-vertex-channel.is-on { border-color: var(--fx-gold); color: var(--fx-gold); }
+/* The Displacement layer's rows (`./geometry/editor` `sculptToolUi`): its six modes wrap rather than run past the panel; the
+   Subdivisions list beside Level Down / Level Up, and Displace beside Remove, on one line while they fit. */
+.fx-geo-layer-tabs.fx-sculpt-mode-tabs { flex-wrap: wrap; }
+.fx-asset-tab.fx-disp-mode-tab { display: inline-flex; align-items: center; gap: 6px; }
+/* The toolbar's Texture tab: the active texture's picture before its word (2026-12-06); an empty square with none. */
+.fx-asset-tab.fx-texture-tab { display: inline-flex; align-items: center; gap: 6px; }
+/* Its picture and caret drawn as Create's shape (2026-12-06: "add the little dropdown icon next to the texture icon"). */
+.fx-asset-tab.fx-texture-tab { gap: 0; }
+.fx-asset-tab.fx-texture-tab > .fx-texture-tab-pick { display: inline-flex; align-items: center; gap: 1px; padding: 0 3px; margin-right: 6px; border-radius: var(--fx-radius); color: var(--fx-dim); cursor: pointer; }
+.fx-asset-tab.fx-texture-tab > .fx-texture-tab-pick > .fx-climb-caret { display: inline; font-size: 10px; }
+.fx-asset-tab.fx-texture-tab > .fx-texture-tab-pick:hover, .fx-asset-tab.fx-texture-tab > .fx-texture-tab-pick:focus-visible { color: var(--fx-gold); background: var(--fx-hover); }
+.fx-asset-tab.fx-texture-tab canvas.fx-texture-tab-pic { display: block; flex: none; width: 16px; height: 16px; border: 1px solid var(--fx-control-edge); border-radius: 2px; }
+/* No active texture: a small checkerboard, the usual "no image" mark (the Forge's owner (crispy, OT.R112), 2026-12-07: "come up with a better
+   non empty indicator ... I don't like seeing just a black border") -- four by four, from the theme's own text colour so
+   it reads in every theme; the cleared canvas over it lets it through. */
+.fx-asset-tab.fx-texture-tab canvas.fx-texture-tab-pic.is-empty {
+  background-color: color-mix(in srgb, var(--fx-text) 14%, transparent);
+  background-image: repeating-conic-gradient(color-mix(in srgb, var(--fx-text) 42%, transparent) 0 25%, transparent 0 50%);
+  background-size: 8px 8px;
+  border-color: color-mix(in srgb, var(--fx-text) 35%, transparent);
+}
+/* The Texture tool's rows and Modify Texture's one run, no rule between them (2026-12-06: "remove the divider line between uv editor row and the align row"). */
+.fx-tool-settings > .fx-texture-panel.fx-ai-legend { border-bottom: 0; }
+.fx-asset-tab.fx-disp-mode-tab > .fx-tool-ico { display: block; flex: none; width: 16px; height: 16px; }
+/* The Texture and Vertex Paint panels' Paint, Sample and Apply, each its picture before its word as the Sculpt Brush tabs
+   (`./paintTools` `icons`; 2026-12-08: "add the icons to the buttons in the tool panel as well"). */
+.fx-asset-tab.fx-paint-ico-tab { display: inline-flex; align-items: center; gap: 6px; }
+/* A tab hidden stays hidden: the rules above set its display, which outranks the page's own `[hidden]` -- the Texture tab
+   showed on the Surface/Collision layer, where it is taken off (the Forge's owner, 2026-12-08: "in surface/collision mode, remove the texture
+   tool/button in the toolbar"), and Sample in the Sculpt tool's panel. */
+.fx-asset-tab:is(.fx-texture-tab, .fx-paint-ico-tab, .fx-disp-mode-tab)[hidden] { display: none; }
+.fx-asset-tab.fx-paint-ico-tab > .fx-tool-ico,
+body .fx-paint-tools > button.fx-paint-apply > .fx-tool-ico { display: block; flex: none; width: 16px; height: 16px; }
+body .fx-paint-tools > button.fx-paint-apply:has(> .fx-tool-ico) { gap: 6px; }
+.fx-sculpt-panel .fx-shape-num { flex-wrap: wrap; min-width: 0; }
+.fx-sculpt-levels, .fx-sculpt-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+/* Their buttons' pictures before their words (`../toolIcons` displace, bakedisplace, undisplace, sculptLevel*; 2026-12-08). */
+:is(.fx-sculpt-levels, .fx-sculpt-actions) > .fx-tool:has(> .fx-tool-ico) { display: inline-flex; align-items: center; gap: 6px; }
+:is(.fx-sculpt-levels, .fx-sculpt-actions) > .fx-tool > .fx-tool-ico { display: block; flex: none; width: 16px; height: 16px; }
+/* Subdivisions' dropdown and Level Down / Up on one line (2026-12-06: "make it inline with the dropdown"): the dropdown takes what is left. */
+.fx-sculpt-panel .fx-sculpt-levels { display: flex; flex-wrap: nowrap; width: 100%; }
+.fx-sculpt-panel .fx-sculpt-levels > .fx-select { flex: 1 1 auto; width: auto; min-width: 64px; }
+.fx-sculpt-panel .fx-sculpt-levels > :not(.fx-select) { flex: none; white-space: nowrap; }
 .fx-paint-tip[data-channel]::before {
   content: attr(data-channel);
   display: inline-block; margin-right: 6px; padding: 0 4px; border-radius: 2px;
@@ -3810,3 +3870,75 @@ body.fx-dg-popout-page { margin: 0; height: 100vh; overflow: hidden; background:
 .fx-tip-title { font-weight: 700; color: var(--fx-text-strong); }
 .fx-tip-desc { color: var(--fx-dim); font-size: 12px; }
 .fx-tip-keys { font: var(--fx-type-mono); font-size: 11px; color: var(--fx-gold); }
+
+/* The History panel (`./panels/historyPanel`, 2026-12-08): the steps oldest first, the one shown now lit, the redo branch
+   dimmed; plain rows as the Outliner's (no stripes, no row hover fill), every theme on the --fx-* aliases. */
+.fx-history-panel { display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: auto; padding: 0 0 4px; }
+.fx-history-list { list-style: none; margin: 0; padding: 0; }
+/* The rows striped (the Forge's owner, 2026-12-08: "add the alternative row coloring"): the striped tables' own shade (`--fx-row-stripe`);
+   the step shown now keeps its lit band over it. */
+.fx-history-list > li:nth-child(even) > .fx-history-step:not(.is-current) { background: var(--fx-row-stripe); }
+/* The scrubber (2026-12-08: "add the scrubber"): the step under it, then the slider, held at the top while the list scrolls. */
+.fx-history-scrub {
+  position: sticky; top: 0; z-index: 1; display: flex; flex-direction: column; gap: 4px; padding: 8px 10px;
+  background: var(--fx-panel); border-bottom: 1px solid var(--fx-line, rgba(255,255,255,0.12));
+}
+.fx-history-readout { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12px; }
+.fx-history-count { flex: none; color: var(--fx-dim); font-variant-numeric: tabular-nums; }
+.fx-history-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fx-text); }
+.fx-history-slider { width: 100%; margin: 0; }
+.fx-history-step > .fx-history-n { flex: none; min-width: 2.5em; color: var(--fx-dim); font-variant-numeric: tabular-nums; }
+.fx-history-step {
+  display: flex; align-items: center; width: 100%; min-width: 0; margin: 0; padding: 4px 10px; border: 0; border-radius: 0;
+  background: transparent; color: var(--fx-text); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+}
+.fx-history-step > .fx-history-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fx-history-step:hover > .fx-history-word { color: var(--fx-gold); }
+.fx-history-step.is-current { background: var(--fx-hover); box-shadow: inset 2px 0 0 var(--fx-gold); }
+.fx-history-step.is-undone { color: var(--fx-dim); opacity: 0.6; }
+.fx-history-step:focus-visible { outline: 1px solid var(--fx-gold); outline-offset: -1px; }
+.fx-history-empty { margin: 8px 10px; color: var(--fx-dim); font-size: 12px; }
+.fx-history-empty[hidden] { display: none; }
+
+/* The Measure tool (`./measureTool`, 2026-12-08): its button lit while on; the crosshair over the viewport; each line's
+   numbers in a small tag at its middle, over the world, never taking a click. Every theme on the --fx-* aliases. */
+/* Its dropdown roomier than a snap step's (the owner, 2026-12-08: "make the menu a bit bigger, give it room to breathe"). */
+.fx-snap-pill .fx-viewport-snap-panel.fx-measure-panel { min-width: 280px; gap: var(--s2u-space-2); padding: var(--s2u-space-3) var(--s2u-space-4); }
+.fx-measure-panel .fx-surface-row { min-height: 24px; }
+.fx-measure-panel .fx-snap-panel-title { margin-bottom: 0; }
+.fx-measure-row { display: grid; grid-template-columns: 84px 1fr auto; align-items: center; gap: var(--s2u-space-3); min-height: 28px; color: var(--fx-text); font: var(--fx-type-control); }
+.fx-measure-row .fx-range { width: 100%; min-width: 0; }
+.fx-measure-row .fx-select { grid-column: 2 / 4; width: 100%; }
+.fx-measure-panel .fx-workplane-buttons { gap: var(--s2u-space-2); }
+.fx-measure-panel .fx-workplane-buttons .fx-tool { height: var(--fx-control-h); }
+.fx-measure-num { min-width: 3.5em; color: var(--fx-dim); font: var(--fx-type-mono); text-align: right; }
+.fx-viewport.is-measuring .fx-input { cursor: crosshair; }
+.fx-measure-label {
+  position: absolute; z-index: 5; transform: translate(-50%, -140%); pointer-events: none; white-space: pre;
+  padding: 2px 6px; border-radius: var(--fx-radius); font-size: 11px; font-variant-numeric: tabular-nums;
+  color: var(--fx-text); background: color-mix(in srgb, var(--fx-panel) 88%, transparent); border: 1px solid var(--fx-gold);
+}
+.fx-measure-label[hidden] { display: none; }
+/* A path's whole length and an angle: the measurement's own number, set apart from the legs' (the accent's fill). */
+.fx-measure-label.is-total { color: var(--fx-on-accent); background: var(--fx-gold); font-weight: 600; }
+.fx-measure-modes { display: flex; }
+.fx-measure-modes .fx-asset-tab { flex: 1; justify-content: center; }
+/* The snap mark: one shape per kind, so where the click will land reads at a glance (vertex a square, midpoint a
+   triangle, object bounds a diamond, pivot a ringed dot, face centre a cross, edge a bar, grid a plus, surface a ring). */
+.fx-measure-snap {
+  position: absolute; z-index: 5; width: 10px; height: 10px; transform: translate(-50%, -50%); pointer-events: none;
+  box-sizing: border-box; border: 2px solid var(--fx-gold); background: transparent;
+}
+.fx-measure-snap[hidden] { display: none; }
+.fx-measure-snap.is-vertex { background: color-mix(in srgb, var(--fx-gold) 35%, transparent); }
+.fx-measure-snap.is-midpoint { border: 0; width: 12px; height: 11px; background: var(--fx-gold); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.fx-measure-snap.is-bounds { transform: translate(-50%, -50%) rotate(45deg); }
+.fx-measure-snap.is-pivot { border-radius: 50%; width: 12px; height: 12px; background: radial-gradient(circle, var(--fx-gold) 0 2px, transparent 2.5px); }
+.fx-measure-snap.is-faceCentre { border: 0; width: 12px; height: 12px;
+  background: linear-gradient(45deg, transparent 42%, var(--fx-gold) 42% 58%, transparent 58%),
+              linear-gradient(-45deg, transparent 42%, var(--fx-gold) 42% 58%, transparent 58%); }
+.fx-measure-snap.is-edge { border: 0; width: 14px; height: 4px; background: var(--fx-gold); border-radius: 2px; }
+.fx-measure-snap.is-grid { border: 0; width: 12px; height: 12px;
+  background: linear-gradient(var(--fx-gold), var(--fx-gold)) center / 2px 100% no-repeat,
+              linear-gradient(var(--fx-gold), var(--fx-gold)) center / 100% 2px no-repeat; }
+.fx-measure-snap.is-surface { border-radius: 50%; }

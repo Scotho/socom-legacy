@@ -4,6 +4,12 @@ import { AI_BRUSH_SIZES, AI_PAINT_KINDS, aiCellKey, aiSoilName, type AiPaintKind
 import { aiSoilKind, type AiSoilKind } from './aiMapOverlay';
 import { brushCursor, hexOf, sampleCursor } from './paintCursor';
 import { PaintToolBar, type PaintTool } from './paintTools';
+import { toolIconSvg } from './toolIcons';
+import { isShortcut } from './shortcuts';
+
+/** A key pressed while writing in a field: the field's, not a shortcut. */
+const typingIn = (t: EventTarget | null): boolean =>
+  t instanceof HTMLElement && (t.isContentEditable || t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement);
 
 /**
  * The AI Navigation mode's cell tools (the Forge's owner (crispy, OT.R112), 2026-11-16: "a similar workflow to the collision paint but for ai
@@ -76,6 +82,13 @@ export class AiPaintTool {
   readonly soilRow: HTMLElement;
   readonly sizeRow: HTMLElement;
   readonly toolRow: HTMLElement;
+  /**
+   * Paint, Sample and Apply for the viewport's palette, each with its picture (the Forge's owner (crispy, OT.R112), 2026-12-08: "add it to
+   * the viewport panel"; then "move it back to the top toolbar in ai nav mode, but keep the viewport pallete"): the
+   * toolbar's own presses, lit as its are (`ui`).
+   */
+  readonly paletteButtons: HTMLButtonElement[];
+  private readonly paletteBtns = new Map<'paint' | 'sample' | 'apply', HTMLButtonElement>();
 
   constructor(private readonly deps: AiPaintDeps) {
     const { doc, input } = deps;
@@ -90,6 +103,24 @@ export class AiPaintTool {
       },
     });
     this.toolRow = this.toolBar.row;
+    const paletteButton = (key: 'paint' | 'sample' | 'apply', word: string, title: string, run: () => void): HTMLButtonElement => {
+      const b = doc.createElement('button');
+      b.type = 'button';
+      b.className = 'fx-tool';
+      b.innerHTML = toolIconSvg(`paint-${key}`);
+      const name = doc.createElement('span');
+      name.textContent = word;
+      b.append(name);
+      b.title = title;
+      b.addEventListener('click', () => { run(); b.blur(); });
+      this.paletteBtns.set(key, b);
+      return b;
+    };
+    this.paletteButtons = [
+      paletteButton('paint', 'Paint', 'Paint: click or drag over the AI cells to lay the active soil; pressed again (or Esc), back to Select; Shift+click samples', () => this.setTool(this.tool === 'paint' ? 'select' : 'paint')),
+      paletteButton('sample', 'Sample', 'Sample: click an AI cell to take its soil as the active one; pressed again (or Esc), back to Select', () => this.setTool(this.tool === 'sample' ? 'select' : 'sample')),
+      paletteButton('apply', 'Apply', 'Apply the active soil to the selected AI cells', () => this.applySelected()),
+    ];
     this.soilRow = doc.createElement('div');
     this.soilRow.className = 'fx-asset-tabs fx-geo-layer-tabs';
     this.soilRow.setAttribute('role', 'tablist');
@@ -117,6 +148,14 @@ export class AiPaintTool {
     input.addEventListener('pointerleave', () => { this.lastPointer = null; this.hover(); });
     doc.addEventListener('keydown', (e) => {
       if (e.key === 'Shift') this.setShift(true);
+      // The mode's Apply on its key (`geo.applyTexture`, Shift+T; the Forge's owner, 2026-12-08: "it should just be the shortcut for the apply
+      // button/tool in the mode"): the active soil on the selected cells.
+      if (deps.active() && !this.menu && !e.repeat && isShortcut('geo.applyTexture', e) && !typingIn(e.target)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this.applySelected();
+        return;
+      }
       if (!deps.active() || e.key !== 'Escape' || this.menu) return;
       if (this.tool === 'select' && !this.selected.size) return;
       e.preventDefault();
@@ -281,7 +320,7 @@ export class AiPaintTool {
       const word = doc.createElement('span');
       word.textContent = 'Brush Size';
       row.append(word, this.sizeRow);
-      panel.append(row);                                      // no title of its own: the section's heading names it
+      panel.append(row);                             // no title of its own: the section's heading names it
       host.append(panel);
       this.panel = panel;
     }
@@ -294,6 +333,8 @@ export class AiPaintTool {
     for (const [kind, l] of this.soilLabels) l.textContent = aiSoilName(this.soilOf.get(kind)!);
     for (const [n, b] of this.sizeTabs) { const on = this.size === n; b.classList.toggle('is-on', on); b.setAttribute('aria-selected', String(on)); }
     this.toolBar.show(this.tool);
+    this.paletteBtns.get('paint')?.classList.toggle('is-on', this.tool === 'paint');
+    this.paletteBtns.get('sample')?.classList.toggle('is-on', this.tool === 'sample');
     // What Apply lays, on it (2026-12-04): the soil type and its soil.
     this.toolBar.setApplyWhat(`${AI_PAINT_KINDS.find((x) => x.kind === this.kind)!.label} · ${aiSoilName(this.soilNow())}`, this.colourNow());
     if (!this.deps.active()) { this.deps.input.style.cursor = ''; return; }

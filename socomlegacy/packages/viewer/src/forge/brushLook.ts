@@ -13,8 +13,8 @@
  *   `.fx-shape-num`, `.fx-shape-unit`); a range that spans orders of magnitude on a log scale, as fine near its least as
  *   near its most.
  */
-import { Group, type Object3D } from 'three';
-import { Line2NodeMaterial } from 'three/webgpu';
+import { BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, type Object3D } from 'three';
+import { Line2NodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu';
 import { LineSegments2 } from 'three/examples/jsm/lines/webgpu/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 
@@ -52,10 +52,12 @@ export function brushRingPairs(radius = 1, centre: readonly number[] = [0, 0, 0]
  * colour, every other run of four segments) -- and the falloff's thin inner ring (`inner`, the pairs at half the
  * radius) where there is one.
  */
-export function brushRing(pairs: readonly number[], colour: number, opts: { dashed?: boolean; inner?: readonly number[] | null } = {}): Group {
+export function brushRing(pairs: readonly number[], colour: number, opts: { dashed?: boolean; inner?: readonly number[] | null; bold?: boolean } = {}): Group {
   const g = new Group();
-  g.add(thickLines(pairs, 0x000000, BRUSH_RING_PX + 2, false, 0.6));
-  if (!opts.dashed) g.add(thickLines(pairs, colour, BRUSH_RING_PX + 1, false, 1));
+  // Bold: the value being changed (Shift + middle drag's radius) drawn heavier.
+  const px = BRUSH_RING_PX + (opts.bold ? BRUSH_BOLD_EXTRA_PX : 0);
+  g.add(thickLines(pairs, 0x000000, px + 2, false, 0.6));
+  if (!opts.dashed) g.add(thickLines(pairs, colour, px + 1, false, 1));
   else {
     const even: number[] = [], odd: number[] = [];
     for (let i = 0; i < pairs.length / 6; i++) (Math.floor(i / 4) % 2 ? odd : even).push(...pairs.slice(i * 6, i * 6 + 6));
@@ -65,6 +67,45 @@ export function brushRing(pairs: readonly number[], colour: number, opts: { dash
   if (opts.inner) g.add(thickLines(opts.inner, colour, 1, false, 0.6));
   g.renderOrder = 20;
   return g;
+}
+
+/** How much heavier a brush mark being changed is drawn (CSS pixels; a browser adaptation). */
+const BRUSH_BOLD_EXTRA_PX = 2;
+
+/**
+ * The sculpt brush's strength mark (the Forge's owner (crispy, OT.R112), 2026-12-07: "i thougt the line length sticking out of the normal was
+ * the strength"): its segments as the ring is drawn -- a dark edge, the colour -- heavier while the strength is changed.
+ */
+export function brushStick(pairs: readonly number[], colour: number, bold = false): Group {
+  const g = new Group();
+  const px = BRUSH_RING_PX + (bold ? BRUSH_BOLD_EXTRA_PX : 0);
+  g.add(thickLines(pairs, 0x000000, px + 2, false, 0.6));
+  g.add(thickLines(pairs, colour, px + 1, false, 1));
+  g.renderOrder = 20;
+  return g;
+}
+
+/**
+ * The vertex brush's fill: a disc of `radius` about `centre` in the plane of `u` and `w`, the colour being painted, as
+ * solid as the brush is strong (`opacity`) -- its strength seen on the brush.
+ */
+export function brushDisc(centre: readonly number[], u: readonly number[], w: readonly number[], radius: number, colour: number, opacity: number, segments = BRUSH_RING_SEGMENTS): Mesh {
+  const pos = new Float32Array((segments + 1) * 3);
+  pos.set(centre.slice(0, 3), 0);
+  for (let i = 0; i < segments; i++) {
+    const a = (i / segments) * Math.PI * 2;
+    for (let k = 0; k < 3; k++) pos[(i + 1) * 3 + k] = centre[k]! + u[k]! * Math.cos(a) * radius + w[k]! * Math.sin(a) * radius;
+  }
+  const index: number[] = [];
+  for (let i = 0; i < segments; i++) index.push(0, i + 1, ((i + 1) % segments) + 1);
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new BufferAttribute(pos, 3));
+  geo.setIndex(index);
+  const mat = new MeshBasicNodeMaterial({ color: colour, transparent: true, opacity, depthTest: false, depthWrite: false, side: DoubleSide });
+  const mesh = new Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 19;
+  return mesh;
 }
 
 /** What a brush's tip badge says. */

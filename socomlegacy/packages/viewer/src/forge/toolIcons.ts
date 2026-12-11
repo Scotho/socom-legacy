@@ -46,8 +46,38 @@ export const TOOL_ICON_PATHS: Record<string, string> = {
   ring: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z',
   ribs: 'M4 6h16 M4 12h16 M4 18h16 M9 4v16',
   'uv-editor': 'M4 4h16v16H4z M9 4v16 M4 9h16',
-  displace: 'M3 17c3-6 6-6 9-2s6 4 9-2 M3 21h18',
   sculpt: 'M14 4l6 6-9 9H5v-6z',
+  // The Displacement layer's brush modes, each a picture of what it does to the surface (the Forge's owner (crispy, OT.R112),
+  // 2026-12-05: "remove the colors from the buttons, instead you can use icons"): Raise / Lower a bump under an arrow both
+  // ways (one brush, Shift lowering: 2026-12-05), a rough line made gentle, bumps pressed onto one level, a dashed level
+  // the surface is lifted to, and an eraser over the flat surface it leaves.
+  // Raise and Lower apart (2026-12-07: "split the raise/lower in two brushes"): a bump under an arrow up, a dip under one down.
+  'disp-raise': 'M3 20h4c2 0 3-6 5-6s3 6 5 6h4 M12 3v8 M9 5.5l3-2.5 3 2.5',
+  'disp-lower': 'M3 14h4c2 0 3 6 5 6s3-6 5-6h4 M12 3v8 M9 8.5l3 2.5 3-2.5',
+  // Move: a bump grabbed and carried, the arrows its four ways (2026-12-05: "add a displacement move brush").
+  'disp-move': 'M3 20h4c2 0 3-5 5-5s3 5 5 5h4 M12 2v9 M9.5 4.5L12 2l2.5 2.5 M9.5 8.5L12 11l2.5-2.5 M7.5 6.5h9',
+  'disp-smooth': 'M3 8l3-4 3 6 3-6 3 6 3-6 3 4 M3 18c3-3 6-3 9 0s6 3 9 0',
+  'disp-flatten': 'M3 16h18 M3 20h18 M7 4v8 M4 9l3 3 3-3 M17 4v8 M14 9l3 3 3-3',
+  'disp-set': 'M3 20h18 M3 7h3 M9 7h6 M18 7h3 M12 20v-9 M9 14l3-3 3 3',
+  'disp-erase': 'M4 14l8-8 6 6-6 6H8z M8 10l6 6 M3 21h18',
+  // Ramp, Terrace and Noise (the Forge's owner (crispy, OT.R112), 2026-12-07: "sure add those"): a slope between two
+  // levels, steps climbing, and a rough line.
+  'disp-ramp': 'M3 20h18 M3 17h4l10-9h4 M7 17v.01 M17 8v.01',
+  'disp-terrace': 'M3 20h18 M3 20v-3h5v-4h5v-4h5V5h3',
+  'disp-noise': 'M3 20h18 M3 14l2-3 2 4 2-6 2 5 2-4 2 5 2-6 2 4 2-2',
+  // The Sculpt tool's Subdivision Actions and Level Down / Up (the Forge's owner, 2026-12-08: "in sculpt mode, also add icons to the
+  // action buttons"): a face cut in a grid; that grid pressed flat (an arrow down onto a line); the grid struck out;
+  // a small grid with a minus or a plus beside it.
+  displace: 'M4 4h16v16H4z M4 9.3h16 M4 14.7h16 M9.3 4v16 M14.7 4v16',
+  bakedisplace: 'M4 3h16v10H4z M4 8h16 M9.3 3v10 M14.7 3v10 M12 15v5 M9.5 17.5L12 20l2.5-2.5 M4 21h16',
+  undisplace: 'M4 4h16v16H4z M4 12h16 M12 4v16 M7 7l10 10 M17 7L7 17',
+  sculptLevelDown: 'M3 5h12v12H3z M3 11h12 M9 5v12 M17 20h5',
+  sculptLevelUp: 'M3 5h12v12H3z M3 11h12 M9 5v12 M17 20h5 M19.5 17.5v5',
+  // The paint tools' modes in the palette (the Forge's owner (crispy, OT.R112), 2026-12-08: "add the paint/sample/apply buttons to the left
+  // floating pallete ... also add icons"): a brush laying a stroke, a dropper taking a drop, a bucket pouring onto a face.
+  'paint-paint': 'M19 3l2 2-8 8-2-2z M11 11c-2.5 0-4 1.5-4 4 0 1.5-1 2.5-3 3 3.5 1 8 0 9-5',
+  'paint-sample': 'M15 4l5 5 M17.5 2.5a2 2 0 0 1 3 3l-2 2-3-3z M15.5 6.5L6 16l-1 3 3-1 9.5-9.5 M4 21h.01',
+  'paint-apply': 'M6 11l6-6 7 7-6 6z M6 11h13 M20 15c0 1.5 1 2.5 1 3.5a1.5 1.5 0 0 1-3 0c0-1 1-2 2-3.5 M3 21h11',
   vlayer: 'M12 4l8 4-8 4-8-4z M4 12l8 4 8-4 M4 16l8 4 8-4',
   // A texture's picker (the blend layer's): a picture.
   texture: 'M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M15.5 9h.01',

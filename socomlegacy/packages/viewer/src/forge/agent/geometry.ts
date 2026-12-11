@@ -1,6 +1,37 @@
 import { BLOCK_SHAPES, type BlockShape } from '../geometry/blockShapes';
 import { edgeKey } from '../geometry/editMesh';
+import { angleOf, heightAbove, pathOf } from '../measureTool';
 import { ForgeAgentError } from './api';
+
+type P3 = [number, number, number];
+/**
+ * `geometry.measure`, as the Measure tool's modes: line (from, to), path (points, its legs and whole), angle (three
+ * points, the angle at the middle one), height (at: straight down to the next surface below).
+ */
+function agentMeasure(g: ForgeAgentGeometry, args: Record<string, unknown>): unknown {
+  const mode = (args['mode'] as string | undefined) ?? 'line';
+  const need = (key: string, why: string): never => { throw new ForgeAgentError('INVALID_ARGUMENT', `geometry.measure ${mode}: ${key} ${why}`); };
+  const points = args['points'] as P3[] | undefined;
+  if (mode === 'path') {
+    if (!points || points.length < 2) need('points', 'needs two points or more');
+    return pathOf(points!, g.metresPerUnit());
+  }
+  if (mode === 'angle') {
+    if (!points || points.length !== 3) need('points', 'needs three points, the corner second');
+    const degrees = angleOf(points![0]!, points![1]!, points![2]!);
+    if (degrees === null) need('points', 'has a side of no length');
+    return { degrees };
+  }
+  if (mode === 'height') {
+    const at = args['at'] as P3 | undefined;
+    if (!at) need('at', 'is missing');
+    const ground = g.groundBelow(at!);
+    return { height: heightAbove(at!, ground, g.metresPerUnit()), ground };
+  }
+  const from = args['from'] as P3 | undefined, to = args['to'] as P3 | undefined;
+  if (!from || !to) need(from ? 'to' : 'from', 'is missing');
+  return g.measure(from!, to!);
+}
 
 /**
  * A browser adaptation (FG.R2: the game has no editor; an agent instrument, no original): the agent's hands on Geometry
@@ -20,7 +51,11 @@ export const AGENT_GEOMETRY_LAYERS = ['geometry', 'collision'] as const;
  */
 export const AGENT_GEOMETRY_TOOLS = ['extrude', 'inset', 'bevel', 'extend', 'thicken', 'bridge', 'fill', 'loopcut', 'connect', 'subdivide',
   'merge', 'collapse', 'mergemeshes', 'separate', 'flip', 'snapgrid', 'snapvert', 'snapedge', 'dissolve', 'delete',
-  'selectall', 'invert', 'grow', 'shrink', 'loop', 'ring', 'ribs', 'copy', 'paste'] as const;
+  'selectall', 'invert', 'grow', 'shrink', 'loop', 'ring', 'ribs', 'copy', 'paste',
+  // The Displacement tool's Displacement and Subdivisions buttons, on the drawn geometry's selection; and the tool itself (its tab beside Create).
+  'displace', 'undisplace', 'bakedisplace', 'levelup', 'leveldown', 'displacement',
+  // The Geometry layer's paint tools (their tabs beside Create), and Select again (the tools left).
+  'texture', 'vertexpaint', 'select'] as const;
 export type AgentGeometryTool = typeof AGENT_GEOMETRY_TOOLS[number];
 /** Create's shapes an agent makes by two corners and a height: every one but Polygon, which is clicked point by point. */
 export const AGENT_GEOMETRY_SHAPES = BLOCK_SHAPES.map((s) => s.shape).filter((s) => s !== 'polygon') as Exclude<BlockShape, 'polygon'>[];
@@ -28,7 +63,9 @@ export const AGENT_GEOMETRY_SHAPES = BLOCK_SHAPES.map((s) => s.shape).filter((s)
 export interface AgentGeometryObject { id: string; name: string; kind: string; min: [number, number, number] | null; max: [number, number, number] | null }
 export interface AgentGeometryState {
   active: boolean;
-  layer: 'geometry' | 'collision' | 'texture' | 'vertex';
+  layer: 'geometry' | 'collision';
+  /** The tool on: Select, Create, or one of the Geometry layer's Displacement, Texture and Vertex Paint (`geometry.tool` turns them on). */
+  tool: 'select' | 'create' | 'displacement' | 'texture' | 'vertexpaint';
   mode: AgentGeometryMode;
   objects: AgentGeometryObject[];
   /** What is selected: the objects, and per object its points, edges ("a_b": its two point indices, the lower first) or faces. */
@@ -40,6 +77,12 @@ export interface AgentGeometryMesh {
   verts: number[];
   /** Each live face's point indices in order (null for a deleted face; its index is kept). */
   faces: (number[] | null)[];
+  /** Each face's texture (null: none, or a deleted face), by face index. */
+  textures: (string | null)[];
+  /** The displaced faces. */
+  displacements: AgentDisplacement[];
+  /** Each point's vertex colour, rgba bytes (128 the texture as it is), the first corner's on it; null for a point no face uses. */
+  colours: ([number, number, number, number] | null)[];
 }
 /** What a tool or a shape did: whether it changed anything, and the editor's own words (a refusal's, or what it made). */
 export interface AgentGeometryResult { changed: boolean; said: string | null; warned: boolean; made?: string[]; state: AgentGeometryState }
@@ -60,13 +103,41 @@ export interface ForgeAgentGeometry {
   /** A disc map's textures (default the base's texture map), by name, `query` a part of one. */
   textures(map: string | undefined, query: string | undefined): Promise<{ map: string; items: AgentTextureEntry[] }>;
   /** Texture `asset` (`texture.<map>:<name>`) lent to this map where it is another's, and laid on the selection as Apply lays it. */
-  texture(asset: string): Promise<AgentGeometryResult>;
+  texture(asset: string, points?: [number, number, number][]): Promise<AgentGeometryResult>;
+  /** The Displacement brush run along world points, no viewport (`geometry.sculpt`). */
+  sculpt(args: AgentSculptArgs): AgentGeometryResult;
+  /** The Vertex Paint brush run along world points, no viewport (`geometry.vertexpaint`). */
+  vertexPaint(args: AgentVertexPaintArgs): AgentGeometryResult;
+  /** The Measure tool's numbers between two world points, metres (`geometry.measure`; `../measureTool` `measureOf`). */
+  measure(from: [number, number, number], to: [number, number, number]): { distance: number; height: number; flat: number };
+  /** The map's metres a game unit (the Measure tool's Path, Angle and Height). */
+  metresPerUnit(): number;
+  /** The next surface straight below a world point, as the Measure tool's Height finds it, or null with none. */
+  groundBelow(at: [number, number, number]): [number, number, number] | null;
 }
 /** One texture a disc map holds: its asset id (what `geometry.texture` takes) and what the catalog says of it. */
 export interface AgentTextureEntry { asset: string; name: string; library: string; scope: string; kind: string; width?: number; height?: number }
 
 export const AGENT_GEOMETRY_OPERATIONS = ['geometry.read', 'geometry.mode', 'geometry.create', 'geometry.select', 'geometry.tool',
-  'geometry.move', 'geometry.transform', 'geometry.textures', 'geometry.texture'] as const;
+  'geometry.move', 'geometry.transform', 'geometry.textures', 'geometry.texture', 'geometry.sculpt', 'geometry.vertexpaint', 'geometry.measure'] as const;
+/** The Displacement brush's modes, Normal Modes and falloffs an agent drives (the protocol's, held equal by its test). */
+export const AGENT_SCULPT_MODES = ['raise', 'lower', 'move', 'smooth', 'flatten', 'ramp', 'terrace', 'noise', 'set', 'erase'] as const;
+export const AGENT_SCULPT_NORMALS = ['average', 'press', 'x', 'y', 'z'] as const;
+/** A Displacement brush run (`geometry.sculpt`): world points, the mode, and the panel's settings for this run alone. */
+export interface AgentSculptArgs {
+  points: [number, number, number][]; mode: typeof AGENT_SCULPT_MODES[number];
+  radius?: number; strength?: number; falloff?: 'smooth' | 'linear' | 'constant'; normal?: typeof AGENT_SCULPT_NORMALS[number];
+  direction?: [number, number, number]; level?: number; height?: number; lift?: number;
+  /** Terrace's step and Noise's bump size, metres. */
+  step?: number; noiseSize?: number;
+}
+/** A Vertex Paint brush run (`geometry.vertexpaint`). */
+export interface AgentVertexPaintArgs {
+  points: [number, number, number][]; channel?: 'colour' | 'alpha'; rgb?: [number, number, number]; alpha?: number;
+  radius?: number; strength?: number; falloff?: 'smooth' | 'linear' | 'constant'; smooth?: boolean;
+}
+/** A displaced face as `geometry.read` answers it. */
+export interface AgentDisplacement { face: number; level: number; minHeight: number; maxHeight: number; sideways: boolean }
 /** The asset id of a texture (`../page` `textureAssetId`): `texture.<map>:<name>`. */
 export const TEXTURE_ASSET_ID = /^texture\.([A-Za-z0-9_]+):(.+)$/;
 /** The most textures one `geometry.textures` answers (its schema's bound), and how many when it names none. */
@@ -100,6 +171,8 @@ export function runAgentGeometry(g: ForgeAgentGeometry, operation: string, args:
   if (operation === 'geometry.mode') {
     return g.setMode(args['on'] as boolean, args['layer'] as 'geometry' | 'collision' | undefined);
   }
+  // The Measure tool's in every mode (2026-12-08): it reads, it edits nothing.
+  if (operation === 'geometry.measure') return agentMeasure(g, args);
   if (!g.state().active) throw new ForgeAgentError('GEOMETRY_OFF', 'Geometry mode is off: geometry.mode {on: true} first');
   switch (operation) {
     case 'geometry.create': {
@@ -128,8 +201,16 @@ export function runAgentGeometry(g: ForgeAgentGeometry, operation: string, args:
     case 'geometry.texture': {
       const asset = args['texture'] as string;
       if (!TEXTURE_ASSET_ID.test(asset)) bad('texture is an asset id texture.<map>:<name> (forge.textures lists them)');
-      return g.texture(asset);
+      return g.texture(asset, args['points'] as [number, number, number][] | undefined);
     }
+    case 'geometry.sculpt': {
+      const a = args as unknown as AgentSculptArgs;
+      if (a.direction && Math.hypot(...a.direction) < 1e-9) bad('direction must not be [0, 0, 0]');
+      if (a.mode === 'move' && a.lift === undefined) bad('move takes lift: how far (metres) the points under the first point are carried');
+      if (a.mode === 'ramp' && a.points.length < 2) bad('ramp takes two points or more: the first its start, the last its end');
+      return g.sculpt(a);
+    }
+    case 'geometry.vertexpaint': return g.vertexPaint(args as unknown as AgentVertexPaintArgs);
     case 'geometry.transform': return g.transform(args['part'] as 'position' | 'rotation' | 'scale', args['value'] as [number, number, number]);
     default: throw new ForgeAgentError('UNKNOWN_OPERATION', operation);
   }

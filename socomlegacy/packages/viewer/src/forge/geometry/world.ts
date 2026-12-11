@@ -2,7 +2,7 @@ import type { LoadedMap, LoadedMesh } from '../../loadMap';
 import type { GroundData } from '../../mover';
 import type { CollisionOwner, GridParams } from '@s2u/scene';
 import { commonGroundSurface, floorOrWall, hullOfMesh, importCollision, isGroundWords, packCollision, surfaceMatcher, type CollisionMesh, type HullPoly, type Surface } from './collision';
-import { addCorner, addFace, addVert, cloneMesh, compact, cornerAttrs, dot, emptyMesh, facePoints, faceVerts, polygonNormal, triangulate, vertPos, type EditMesh, type Vec3 } from './editMesh';
+import { addCorner, addFace, addVert, cloneMesh, compact, copyDisplacement, cornerAttrs, dot, emptyMesh, facePoints, faceVerts, polygonNormal, triangulate, vertPos, type EditMesh, type Vec3 } from './editMesh';
 import { applyMat, transformVerts } from './ops';
 import type { TextureSize } from './texturing';
 import { compileMesh, importWorld, NO_NODE, type DrawCache, type DrawSources } from './worldMesh';
@@ -476,7 +476,7 @@ export function facesCopy(g: WorldGeometry, from: GeoObject, faces: readonly num
     const nf = addFace(m, corners, face.style, face.normal);
     const copy = m.faces[nf]!;
     if (face.mapping) copy.mapping = { ...face.mapping };
-    if (face.disp) copy.disp = { power: face.disp.power, heights: [...face.disp.heights] };
+    if (face.disp) copy.disp = copyDisplacement(face.disp);
   }
   // Solid on the source's surface (a node's commonest), as a separated piece is.
   const surface = from.solid ? [...from.solid] as Surface : from.group !== undefined ? nodeSurface(g, from) : null;

@@ -367,3 +367,33 @@ export function agentChangedRefs(history: History<string>, sessionId?: string | 
   }
   return refs.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
 }
+
+/**
+ * The History panel's list (the Forge's owner, 2026-12-08: "can we add a history panel for all of our actions"; a browser
+ * adaptation, FG.R2): every step held, oldest first -- each the words of the edit that made it (the first, where the
+ * history starts, `HISTORY_START_LABEL`) -- and `at`, the index of the one shown now; those after it are the redo branch.
+ */
+export const HISTORY_START_LABEL = 'Open';
+export interface HistoryListStep { meta: HistoryMeta; caption: string; first: boolean }
+export function historyList(history: History<string>): { steps: HistoryListStep[]; at: number } {
+  const all = history.allStates();
+  const at = history.states().length - 1;
+  const steps = all.map((raw, i): HistoryListStep => {
+    const meta = historyMetaOf(decodeHistoryStep(raw));
+    return i === 0 ? { meta: { ...meta, label: HISTORY_START_LABEL }, caption: HISTORY_START_LABEL, first: true } : { meta, caption: historyCaption(meta), first: false };
+  });
+  return { steps, at };
+}
+
+/**
+ * The history's pointer moved to step `target` of `historyList` (undone or redone one step at a time, as many as it takes)
+ * and the state there, for the page to restore once; null where it is there already, out of range, or `busy`.
+ */
+export function historyMoveTo(history: History<string>, target: number, busy = false): string | null {
+  if (busy) return null;
+  const { steps, at } = historyList(history);
+  if (target < 0 || target >= steps.length || target === at) return null;
+  for (let i = at; i > target; i--) history.undo();
+  for (let i = at; i < target; i++) history.redo();
+  return history.current();
+}

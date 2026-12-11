@@ -11,7 +11,7 @@ import { agentClick, agentStroke, type AgentPointerArgs, type AgentPointerHost }
  */
 
 export const AGENT_EDIT_MODES = ['object', 'geometry', 'navigation'] as const;
-export const AGENT_EDIT_LAYERS = ['geometry', 'collision', 'texture', 'vertex'] as const;
+export const AGENT_EDIT_LAYERS = ['geometry', 'collision'] as const;
 /** The asset browser's tabs an agent lists and places from (`../page` `OBJECT_TABS`; Characters hidden there). */
 export const AGENT_ASSET_TABS = ['props', 'door', 'ladder', 'turret', 'barrier', 'switch', 'gate', 'flare', 'sound', 'effect', 'ambient', 'texture'] as const;
 export type AgentAssetTab = typeof AGENT_ASSET_TABS[number];

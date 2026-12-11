@@ -330,7 +330,7 @@ describe('displacement', () => {
   it('a plane displaced: a grid drawn in its place, raised by a sculpt, with a hull', () => {
     const m = plane([0, 0, 0], 16, 16, 1, OPTS);
     expect(makeDisplacement(m, 0, 2)).toBe(true);
-    expect(sculpt(m, [0], [0, 0, 0], 4, 3, 'raise')).toBeGreaterThan(0);
+    expect(sculpt(m, [0], { centre: [0, 0, 0], axis: [0, 1, 0], radius: 4, falloff: 'smooth', mode: 'raise', amount: 3, rate: 0 })).toEqual([0]);
     const g = displacementGrid(m, 0);
     expect(g.points).toHaveLength(25);
     expect(Math.max(...g.points.map((p) => p[1]))).toBeCloseTo(3);

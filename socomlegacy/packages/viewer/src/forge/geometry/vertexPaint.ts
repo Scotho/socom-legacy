@@ -1,5 +1,7 @@
 import type { GeoObject, WorldGeometry } from './world';
 import { facePoints, triangulate, type EditMesh, type Vec3 } from './editMesh';
+import { BRUSH_FALLOFFS, falloffWeight, type BrushFalloff } from './falloff';
+import { displacementContext, displacementGrid, gridColor, gridSide, isDisplaced, ownGridColors, type DisplacementContext } from './displacement';
 
 /**
  * Vertex paint (the Forge's owner (crispy, OT.R112), 2026-11-28: "a full vertex blending painting similar to our texture painting ... only allow
@@ -26,13 +28,10 @@ export const RGB_BYTE_MAX = 255;
 export const ALPHA_BYTE_MAX = 128;
 
 export type VertexChannel = 'colour' | 'alpha';
-/** The brush's falloff over its radius (an editor's brush shape; a browser adaptation). */
-export type VertexFalloff = 'smooth' | 'linear' | 'constant';
-export const VERTEX_FALLOFFS: readonly { value: VertexFalloff; label: string }[] = [
-  { value: 'smooth', label: 'Smooth' },
-  { value: 'linear', label: 'Linear' },
-  { value: 'constant', label: 'Constant' },
-];
+/** The brush's falloff over its radius (`./falloff`, shared with the sculpt brush). */
+export type VertexFalloff = BrushFalloff;
+export const VERTEX_FALLOFFS = BRUSH_FALLOFFS;
+export { falloffWeight };
 
 export interface VertexBrush {
   channel: VertexChannel;
@@ -51,15 +50,6 @@ export interface VertexBrush {
 export const byteOf = (v: number, max: number): number => Math.max(0, Math.min(max, Math.round(v * VERTEX_UNITY)));
 /** A byte as the float lane `cColor` holds. */
 export const laneOf = (byte: number): number => byte / VERTEX_UNITY;
-
-/** The brush's weight at `d` from its centre: 1 at the centre, 0 at and past the radius (constant: 1 inside). */
-export function falloffWeight(d: number, radius: number, falloff: VertexFalloff): number {
-  if (!(radius > 0) || d >= radius) return 0;
-  const x = d / radius;
-  if (falloff === 'constant') return 1;
-  if (falloff === 'linear') return 1 - x;
-  return 1 - x * x * (3 - 2 * x);                              // smoothstep's complement
-}
 
 /** A corner's colour as the disc's bytes: [r, g, b, a]. */
 export function cornerBytes(m: EditMesh, c: number): [number, number, number, number] {
@@ -82,7 +72,7 @@ export function cornersInBrush(m: EditMesh, faces: Iterable<number>, centre: rea
   const r2 = radius * radius;
   for (const f of faces) {
     const face = m.faces[f];
-    if (!face) continue;
+    if (!face || isDisplaced(face)) continue;                   // a grid's points are its own (`gridPointsInBrush`)
     for (const c of face.corners) {
       if (seen.has(c)) continue;
       seen.add(c);
@@ -117,10 +107,11 @@ export function stepByte(from: number, to: number, amount: number): number {
  * A dab: each corner's lanes of the brush's channel moved toward the brush (`paint`) or toward the weighted mean of the
  * corners reached (`smooth`), by strength x weight, kept whole bytes in the disc's range. Returns the corners changed.
  */
-export function dabCorners(m: EditMesh, hits: readonly CornerWeight[], brush: VertexBrush, how: 'paint' | 'smooth'): number[] {
+export function dabCorners(m: EditMesh, hits: readonly CornerWeight[], brush: VertexBrush, how: 'paint' | 'smooth', smoothTo?: readonly number[]): number[] {
   const lanes = lanesOf(brush.channel);
   let target: number[];
-  if (how === 'smooth') {
+  if (how === 'smooth' && smoothTo) target = [...smoothTo];
+  else if (how === 'smooth') {
     let sum = 0;
     const acc = lanes.map(() => 0);
     for (const h of hits) { lanes.forEach((l, i) => { acc[i]! += byteOf(m.cColor[h.corner * 4 + l]!, maxOf(l)) * h.weight; }); sum += h.weight; }
@@ -175,10 +166,110 @@ export function nearestCorner(m: EditMesh, f: number, at: readonly number[]): nu
   return best;
 }
 
-/** Whether any corner of the face carries an alpha below unity: a blend layer (a ramp the GS blends by). */
+/** Whether any corner of the face (a painted grid: any of its points) carries an alpha below unity: a blend layer (a ramp the GS blends by). */
 export function faceBlends(m: EditMesh, f: number): boolean {
   const face = m.faces[f];
-  return !!face && face.corners.some((c) => m.cColor[c * 4 + 3]! < 1);
+  if (!face) return false;
+  const cols = isDisplaced(face) ? face.disp.colors : undefined;
+  if (cols) { for (let i = 3; i < cols.length; i += 4) if (cols[i]! < 1) return true; return false; }
+  return face.corners.some((c) => m.cColor[c * 4 + 3]! < 1);
+}
+
+/* ---------- a displaced face's grid points (`./displacement`): painted as its own vertices, as baked ---------- */
+
+/** A grid point the brush reaches and its weight: face `face`'s point `point` (row-major). */
+export interface GridWeight { face: number; point: number; weight: number }
+
+/** The grid points of the displaced faces among `faces` the brush at `centre` reaches (by where they stand now). */
+export function gridPointsInBrush(m: EditMesh, faces: Iterable<number>, centre: readonly number[], radius: number, falloff: VertexFalloff,
+  ctx?: DisplacementContext): GridWeight[] {
+  const out: GridWeight[] = [];
+  const r2 = radius * radius;
+  for (const f of faces) {
+    if (!isDisplaced(m.faces[f])) continue;
+    const pos = displacementGrid(m, f, ctx ??= displacementContext(m)).points;
+    pos.forEach((p, k) => {
+      const dx = p[0] - centre[0]!, dy = p[1] - centre[1]!, dz = p[2] - centre[2]!;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 >= r2) return;
+      const w = falloffWeight(Math.sqrt(d2), radius, falloff);
+      if (w > 0) out.push({ face: f, point: k, weight: w });
+    });
+  }
+  return out;
+}
+
+/** A grid point's colour as the disc's bytes: [r, g, b, a]. */
+export function gridBytes(m: EditMesh, f: number, k: number): [number, number, number, number] {
+  const c = gridColor(m, f, k);
+  return [byteOf(c[0]!, RGB_BYTE_MAX), byteOf(c[1]!, RGB_BYTE_MAX), byteOf(c[2]!, RGB_BYTE_MAX), byteOf(c[3]!, ALPHA_BYTE_MAX)];
+}
+
+/**
+ * The weighted mean, in bytes, of the brush's channel over what a dab reaches -- corners and grid points together, so a
+ * smooth runs across a grid's edge as across any other: what Smooth moves them toward.
+ */
+export function smoothTarget(m: EditMesh, corners: readonly CornerWeight[], grid: readonly GridWeight[], channel: VertexChannel): number[] | null {
+  const lanes = lanesOf(channel);
+  const acc = lanes.map(() => 0);
+  let sum = 0;
+  for (const h of corners) { lanes.forEach((l, i) => { acc[i]! += byteOf(m.cColor[h.corner * 4 + l]!, maxOf(l)) * h.weight; }); sum += h.weight; }
+  for (const h of grid) { const c = gridColor(m, h.face, h.point); lanes.forEach((l, i) => { acc[i]! += byteOf(c[l]!, maxOf(l)) * h.weight; }); sum += h.weight; }
+  return sum > 0 ? acc.map((a) => a / sum) : null;
+}
+
+/** A dab on grid points, as `dabCorners` on corners (the grid's colours made its own the first time). Returns the points changed. */
+export function dabGridPoints(m: EditMesh, hits: readonly GridWeight[], brush: VertexBrush, how: 'paint' | 'smooth', smoothTo?: readonly number[]): GridWeight[] {
+  const lanes = lanesOf(brush.channel);
+  const target = how === 'smooth' ? smoothTo ?? smoothTarget(m, [], hits, brush.channel) : brush.channel === 'colour' ? [...brush.rgb] : [brush.alpha];
+  if (!target) return [];
+  const changed: GridWeight[] = [];
+  for (const h of hits) {
+    const cols = ownGridColors(m, h.face);
+    let any = false;
+    lanes.forEach((l, i) => {
+      const max = maxOf(l);
+      const from = byteOf(cols[h.point * 4 + l]!, max);
+      const to = Math.max(0, Math.min(max, Math.round(target[i]!)));
+      const next = stepByte(from, to, brush.strength * h.weight);
+      if (next === from) return;
+      cols[h.point * 4 + l] = laneOf(next);
+      any = true;
+    });
+    if (any) changed.push(h);
+  }
+  return changed;
+}
+
+/** Apply on displaced faces: every grid point of `faces` laid the brush's channel exactly. Returns the points changed. */
+export function fillGridPoints(m: EditMesh, faces: Iterable<number>, brush: Pick<VertexBrush, 'channel' | 'rgb' | 'alpha'>): number {
+  const lanes = lanesOf(brush.channel);
+  const values = brush.channel === 'colour' ? brush.rgb : [brush.alpha];
+  let n = 0;
+  for (const f of faces) {
+    const face = m.faces[f];
+    if (!isDisplaced(face)) continue;
+    const side = gridSide(face.disp.power);
+    for (let k = 0; k < side * side; k++) {
+      const now = gridColor(m, f, k);
+      if (lanes.every((l, i) => now[l] === laneOf(Math.max(0, Math.min(maxOf(l), Math.round(values[i]!)))))) continue;
+      const cols = ownGridColors(m, f);
+      lanes.forEach((l, i) => { cols[k * 4 + l] = laneOf(Math.max(0, Math.min(maxOf(l), Math.round(values[i]!)))); });
+      n++;
+    }
+  }
+  return n;
+}
+
+/** The grid point of displaced face `f` nearest `at` (what Sample reads there), null for a plain face. */
+export function nearestGridPoint(m: EditMesh, f: number, at: readonly number[], ctx?: DisplacementContext): number | null {
+  if (!isDisplaced(m.faces[f])) return null;
+  let best: number | null = null, bestD = Infinity;
+  displacementGrid(m, f, ctx).points.forEach((p, k) => {
+    const d = Math.hypot(p[0] - at[0]!, p[1] - at[1]!, p[2] - at[2]!);
+    if (d < bestD) { bestD = d; best = k; }
+  });
+  return best;
 }
 
 /**
@@ -239,17 +330,21 @@ export class ObjectFaceIndex {
  * do not, so a blend layer is drawn over the layer it lies on. A displaced face draws its grid, its colours the corners'
  * bilinear (`./displacement`), so its vertices name no one corner (-1) and carry their colour themselves.
  */
-export interface VertexViewPart { positions: Float32Array; corners: Int32Array; colors: Float32Array }
+export interface VertexViewPart {
+  positions: Float32Array; corners: Int32Array; colors: Float32Array;
+  /** Per drawn vertex of a displaced face: its face and grid point (-1 both for a corner's), so a stroke recolours it. */
+  gridFaces: Int32Array; gridPoints: Int32Array;
+}
 export function vertexViewParts(m: EditMesh, faces: readonly number[], grid: (m: EditMesh, f: number) => { points: number[][]; colors: number[][]; triangles: number[][] }): { solid: VertexViewPart | null; blend: VertexViewPart | null } {
-  const make = (): { p: number[]; c: number[]; col: number[] } => ({ p: [], c: [], col: [] });
+  const make = (): { p: number[]; c: number[]; col: number[]; gf: number[]; gp: number[] } => ({ p: [], c: [], col: [], gf: [], gp: [] });
   const solid = make(), blend = make();
   for (const f of faces) {
     const face = m.faces[f];
     if (!face) continue;
     const into = faceBlends(m, f) ? blend : solid;
-    if (face.disp) {
+    if (isDisplaced(face)) {
       const g = grid(m, f);
-      for (const t of g.triangles) for (const i of t) { into.p.push(...g.points[i]!.slice(0, 3)); into.c.push(-1); into.col.push(...g.colors[i]!.slice(0, 4)); }
+      for (const t of g.triangles) for (const i of t) { into.p.push(...g.points[i]!.slice(0, 3)); into.c.push(-1); into.col.push(...g.colors[i]!.slice(0, 4)); into.gf.push(f); into.gp.push(i); }
       continue;
     }
     const ps = facePoints(m, f);
@@ -258,9 +353,10 @@ export function vertexViewParts(m: EditMesh, faces: readonly number[], grid: (m:
       into.p.push(...ps[i]!);
       into.c.push(c);
       into.col.push(m.cColor[c * 4]!, m.cColor[c * 4 + 1]!, m.cColor[c * 4 + 2]!, m.cColor[c * 4 + 3]!);
+      into.gf.push(-1); into.gp.push(-1);
     }
   }
-  const done = (b: { p: number[]; c: number[]; col: number[] }): VertexViewPart | null => (b.c.length
-    ? { positions: Float32Array.from(b.p), corners: Int32Array.from(b.c), colors: Float32Array.from(b.col) } : null);
+  const done = (b: { p: number[]; c: number[]; col: number[]; gf: number[]; gp: number[] }): VertexViewPart | null => (b.c.length
+    ? { positions: Float32Array.from(b.p), corners: Int32Array.from(b.c), colors: Float32Array.from(b.col), gridFaces: Int32Array.from(b.gf), gridPoints: Int32Array.from(b.gp) } : null);
   return { solid: done(solid), blend: done(blend) };
 }

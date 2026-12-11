@@ -1,6 +1,6 @@
 import type { GridParams } from '@s2u/scene';
 import type { LoadedMesh } from '../../loadMap';
-import { displacementGrid } from './displacement';
+import { displacementContext, displacementGrid, isDisplaced, type DisplacementContext } from './displacement';
 import {
   addCorner, addFace, addVert, emptyMesh, faceNormal, facePoints, triangulate, type DrawStyle, type EditMesh, type Face, type StyleSlot, type Vec3,
 } from './editMesh';
@@ -133,7 +133,11 @@ class DrawBuild {
  * by the draw's vertex order, or -1 for one a displacement's grid made (its place depends on the whole grid); and the
  * corner it is (its uv's), -1 alike -- so the drag can lay a partly moved face's texture live as the release will.
  */
-export type DrawSources = Map<LoadedMesh, { mesh: EditMesh; verts: Int32Array; corners: Int32Array }>;
+export type DrawSources = Map<LoadedMesh, {
+  mesh: EditMesh; verts: Int32Array; corners: Int32Array;
+  /** A displaced face's grid: its first vertex in the draw (its points follow in grid order), so a stroke writes them live. */
+  grids?: Map<number, number>;
+}>;
 
 /**
  * The draws of the last compile kept for the next (a browser adaptation, performance step 2, 2026-12-05: an edit
@@ -235,6 +239,7 @@ export function compileMesh(m: EditMesh, skip?: (face: Face) => boolean, sources
   });
   const order = [...byStyle.keys()].sort((a, b) => m.styles[a]!.rank - m.styles[b]!.rank || a - b);
   const out: LoadedMesh[] = [];
+  let ctx: DisplacementContext | undefined;                    // the displaced faces' directions, read once a compile
   for (const s of order) {
     const slot = m.styles[s]!;
     const faces = byStyle.get(s)!;
@@ -249,7 +254,7 @@ export function compileMesh(m: EditMesh, skip?: (face: Face) => boolean, sources
     const build = new DrawBuild();
     // The plain faces' corners, in corner order.
     const used = new Set<number>();
-    for (const f of faces) if (!m.faces[f]!.disp) for (const c of m.faces[f]!.corners) used.add(c);
+    for (const f of faces) if (!isDisplaced(m.faces[f])) for (const c of m.faces[f]!.corners) used.add(c);
     for (const c of slot.unused ?? []) used.add(c);
     const local = new Map<number, number>();
     const fromVert: number[] = [], fromCorner: number[] = [];
@@ -263,11 +268,13 @@ export function compileMesh(m: EditMesh, skip?: (face: Face) => boolean, sources
         [m.cNormal[c * 3]!, m.cNormal[c * 3 + 1]!, m.cNormal[c * 3 + 2]!], [m.cCentroid[c * 3]!, m.cCentroid[c * 3 + 1]!, m.cCentroid[c * 3 + 2]!],
       ));
     }
+    let grids: Map<number, number> | undefined;
     for (const fi of faces) {
       const f = m.faces[fi]!;
-      if (f.disp) {
-        const g = displacementGrid(m, fi);
+      if (isDisplaced(f)) {
+        const g = displacementGrid(m, fi, ctx ??= displacementContext(m));
         const base = build.positions.length / 3;
+        (grids ??= new Map()).set(fi, base);
         g.points.forEach((p, i) => { build.vertex(p, g.uvs[i]!, g.colors[i]!, g.normals[i]!, g.centroid); fromVert.push(-1); fromCorner.push(-1); });
         g.triangles.forEach(([a, b, c], t) => {
           build.indices.push(base + a, base + b, base + c);
@@ -304,8 +311,8 @@ export function compileMesh(m: EditMesh, skip?: (face: Face) => boolean, sources
       if (cells) draw.cells = cells;
     }
     const verts = Int32Array.from(fromVert), corners = Int32Array.from(fromCorner);
-    sources?.set(draw, { mesh: m, verts, corners });
-    if (cache && !faces.some((fi) => m.faces[fi]!.disp)) cache.keep(cacheKey, { draw, verts, corners, ...makeupOf(m, slot, faces, grid) });
+    sources?.set(draw, { mesh: m, verts, corners, ...(grids ? { grids } : {}) });
+    if (cache && !grids) cache.keep(cacheKey, { draw, verts, corners, ...makeupOf(m, slot, faces, grid) });
     out.push(draw);
   }
   return out;

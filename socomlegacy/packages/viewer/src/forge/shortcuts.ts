@@ -56,6 +56,8 @@ export const SHORTCUT_COMMANDS: readonly ShortcutCommand[] = [
   // Everywhere in the editor.
   c('app.undo', 'Undo', 'General', EVERYWHERE, ['Ctrl+KeyZ']),
   c('app.redo', 'Redo', 'General', EVERYWHERE, ['Ctrl+KeyY', 'Ctrl+Shift+KeyZ']),
+  // The Measure tool in every mode (the Forge's owner, 2026-12-08; `./measureTool`): M is Geometry mode's Merge, so Shift+M.
+  c('view.measure', 'Measure tool on / off', 'General', EVERYWHERE, ['Shift+KeyM']),
   c('app.cut', 'Cut', 'General', EVERYWHERE, ['Ctrl+KeyX']),
   c('app.copy', 'Copy', 'General', EVERYWHERE, ['Ctrl+KeyC']),
   c('app.paste', 'Paste', 'General', EVERYWHERE, ['Ctrl+KeyV']),
@@ -149,6 +151,10 @@ export const SHORTCUT_COMMANDS: readonly ShortcutCommand[] = [
   c('geo.snapEdges', 'Snap Edges', 'Geometry: edit', ['geo:edge'], ['KeyI']),
   c('geo.clip', 'Clipping tool', 'Geometry: edit', ['geo:object', 'geo:face'], ['Shift+KeyX']),
   c('geo.mirror', 'Mirror tool', 'Geometry: edit', ['geo:object', 'geo:face'], ['Shift+KeyF']),
+  // Quick texture apply in any tool (the Forge's owner (crispy, OT.R112), 2026-12-06), now the mode's own Apply (2026-12-08: "it should just be the
+  // shortcut for the apply button/tool in the mode"): the texture, the vertex colour or alpha, the surface, the AI soil.
+  // Its id kept, so a key chosen for it before still holds.
+  c('geo.applyTexture', 'Apply: the active texture, vertex colour or alpha, surface type or AI soil to the selection', 'Geometry: edit', EVERYWHERE, ['Shift+KeyT']),
   // Running tools.
   c('knife.apply', 'Knife: cut', 'Running tools', ['tool:knife'], ['Enter'], 'tool'),
   c('knife.back', 'Knife: take back the last point', 'Running tools', ['tool:knife'], ['Delete'], 'tool'),
@@ -177,6 +183,7 @@ export const FIXED_KEYS: readonly { label: string; keys: string }[] = [
   { label: 'Paint: sample while held', keys: 'Shift' },
   { label: 'Copy while dragging the gizmo', keys: 'Alt + drag' },
   { label: 'Camera: look, pan, orbit, move', keys: 'Right drag, middle drag, Alt + left drag, wheel' },
+  { label: 'Brush (Sculpt, Vertex Paint): radius / strength', keys: 'Shift + middle drag: up and down / left and right' },
   { label: 'Walk / Play: move, jump, stance, walk or fly', keys: 'W A S D, Space, C or Ctrl, G' },
   { label: 'Close a menu, card, sheet or popup', keys: 'Esc' },
 ];

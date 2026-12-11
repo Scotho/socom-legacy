@@ -1,7 +1,7 @@
 import { slideKindOfFlags } from '../../steepSlide';
 import type { CollisionOwner, GridParams } from '@s2u/scene';
 import { packGround, type GroundData } from '../../mover';
-import { displacementGrid } from './displacement';
+import { displacementContext, displacementGrid, isDisplaced, type DisplacementContext } from './displacement';
 import { dot, facePoints, liveFaces, polygonNormal, triangulate, type EditMesh, type Vec3 } from './editMesh';
 
 /**
@@ -102,14 +102,16 @@ export function clearHullInBox(c: CollisionMesh, min: readonly number[], max: re
  * quads, 2,999 triangles, the rest up to 12 corners); a face bent out of its plane, or concave, its drawn triangles; a
  * displacement its grid's triangles. The probe's walls and floors read a polygon's winding and plane as the draw's.
  */
-export function hullOfMesh(m: EditMesh, surface: Surface | ((tri: readonly Vec3[]) => Surface), faces: readonly number[] = liveFaces(m)): Omit<HullPoly, 'owner'>[] {
+export function hullOfMesh(m: EditMesh, surface: Surface | ((tri: readonly Vec3[]) => Surface), faces: readonly number[] = liveFaces(m),
+  given?: DisplacementContext): Omit<HullPoly, 'owner'>[] {
   const out: Omit<HullPoly, 'owner'>[] = [];
   const words = (tri: Vec3[]): Surface => (typeof surface === 'function' ? surface(tri) : [...surface] as Surface);
+  let ctx: DisplacementContext | undefined = given;            // the displaced faces' directions, read once
   for (const f of faces) {
     const face = m.faces[f];
     if (!face) continue;
-    if (face.disp) {
-      const g = displacementGrid(m, f);
+    if (isDisplaced(face)) {
+      const g = displacementGrid(m, f, ctx ??= displacementContext(m));
       for (const [a, b, c] of g.triangles) { const tri = [g.points[a]!, g.points[b]!, g.points[c]!]; out.push({ points: tri, surface: words(tri) }); }
       continue;
     }

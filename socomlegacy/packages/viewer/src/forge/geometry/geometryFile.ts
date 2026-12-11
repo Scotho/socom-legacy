@@ -105,7 +105,7 @@ function facesOf(t: FaceTable): (Face | null)[] {
     if (flags & 4) { f.surface = [t.surfaces[s]!, t.surfaces[s + 1]!, t.surfaces[s + 2]!, t.surfaces[s + 3]!, t.surfaces[s + 4]!]; s += 5; }
     if (flags & 8) f.owner = t.owners[o++]!;
     const d = disp.get(i);
-    if (d) f.disp = { power: d.power, heights: [...d.heights] };
+    if (d) f.disp = { power: d.power, heights: [...d.heights], ...(d.colors ? { colors: [...d.colors] } : {}), ...(d.offsets ? { offsets: [...d.offsets] } : {}) };
     out.push(f);
     live++;
   }

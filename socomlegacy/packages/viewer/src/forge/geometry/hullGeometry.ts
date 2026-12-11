@@ -1,6 +1,7 @@
 import { SLIDE_FLAGS_MASK, slideFlagsOf, slideKindOfFlags } from '../../steepSlide';
 import type { GroundData } from '../../mover';
-import { commonGroundSurface, FLOOR_NORMAL_Y_MIN, isGroundWords, packCollision, wallWordsOf, type CollisionMesh, type HullPoly, type Surface } from './collision';
+import { commonGroundSurface, FLOOR_NORMAL_Y_MIN, hullOfMesh, isGroundWords, packCollision, wallWordsOf, type CollisionMesh, type HullPoly, type Surface } from './collision';
+import { displacementContext, isDisplaced } from './displacement';
 import { addCorner, addFace, addVert, emptyMesh, facePoints, liveFaces, polygonNormal, type EditMesh, type Vec3 } from './editMesh';
 import { transformVerts } from './ops';
 import { appendOwnedPolys, buildHullMesh, GEOMETRY_OWNER_MODEL, type GeoObject, type WorldGeometry } from './world';
@@ -141,9 +142,14 @@ export function wordsOf(o: GeoObject, fallback: Surface | null): (f: number) => 
 /** A hull object's polygons: a face each (a face of more than its plane's points kept whole, as the disc's are). */
 export function polysOfHullObject(o: GeoObject, fallback: Surface | null): (Omit<HullPoly, 'owner'> & { owner?: number })[] {
   const words = wordsOf(o, fallback);
-  return liveFaces(o.mesh).map((f) => {
-    const owner = o.mesh.faces[f]!.owner;
-    return { points: facePoints(o.mesh, f).map((p) => [...p] as Vec3), surface: words(f), ...(owner !== undefined ? { owner } : {}) };
+  const m = o.mesh;
+  // A displaced face its grid's triangles, a face sculpted off its plane its triangles (`hullOfMesh`), as Build makes a
+  // drawn object's hull -- not the flat face under them (the Forge's owner (crispy, OT.R112), 2026-12-07: "we should be able to use the
+  // sculpting tools in the surface/collision layer as well").
+  const ctx = m.faces.some((f) => isDisplaced(f)) ? displacementContext(m) : undefined;
+  return liveFaces(m).flatMap((f) => {
+    const owner = m.faces[f]!.owner;
+    return hullOfMesh(m, words(f), [f], ctx).map((p) => ({ ...p, ...(owner !== undefined ? { owner } : {}) }));
   });
 }
 

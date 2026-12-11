@@ -1,4 +1,6 @@
-import { BufferAttribute, BufferGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial } from 'three';
+import { BufferAttribute, BufferGeometry, Group, LineSegments, Mesh, type Material } from 'three';
+import { LineBasicNodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu';
+import { eyePullVertex } from './eyePull';
 import { materialTable } from '@s2u/scene';
 import { coverageWords } from './materialCoverage';
 import { groundPolygons, type GroundData } from '../mover';
@@ -181,9 +183,11 @@ export function hullViewBuffers(polys: Iterable<HullViewPoly>, by: HullColourBy 
  * The hull's lines' material (the owner, 2026-11-09): drawn in the world's depth -- a wall in front hides the hull behind
  * it, as it hides the world (was: over everything) -- never fogged, its colours the segments' own, translucent.
  */
-export function hullLineMaterial(): LineBasicMaterial {
+export function hullLineMaterial(): LineBasicNodeMaterial {
   // Solid (the Forge's owner (crispy, OT.R112), 2026-11-15): where fills pile up, each face's own edge still names its type.
-  return new LineBasicMaterial({ vertexColors: true, fog: false, depthTest: true, depthWrite: false, transparent: true, opacity: 1 });
+  const m = new LineBasicNodeMaterial({ vertexColors: true, fog: false, depthTest: true, depthWrite: false, transparent: true, opacity: 1 });
+  m.vertexNode = eyePullVertex();                              // over the world's faces at every range and angle (`./eyePull`)
+  return m;
 }
 
 /** The hull's faces' material: as its lines', half see-through, both sides, pulled a little toward the eye over the world's own faces. */
@@ -192,11 +196,15 @@ export const HULL_FILL_OPACITY = 0.4;
 /** A pass-through's fill: half the others'. */
 export const HULL_FAINT_OPACITY = 0.2;
 
-export function hullFaceMaterial(opacity: number = HULL_FILL_OPACITY): MeshBasicMaterial {
-  return new MeshBasicMaterial({
+export function hullFaceMaterial(opacity: number = HULL_FILL_OPACITY): MeshBasicNodeMaterial {
+  const m = new MeshBasicNodeMaterial({
     vertexColors: true, fog: false, depthTest: true, depthWrite: false, transparent: true, opacity, side: 2,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
   });
+  // Pulled toward the eye by a share of its distance (`./eyePull`): the fixed offset alone lost to the world's faces by
+  // angle and range (2026-12-08), for every surface property's colours alike.
+  m.vertexNode = eyePullVertex();
+  return m;
 }
 
 /** The hull's edges as line segments, each its polygon's kind's colour (the Draw menu's hull, `hullViewBuffers`). */
@@ -205,7 +213,7 @@ export function hullSegments(ground: GroundData): { positions: Float32Array; col
 }
 
 /** The view's objects: its faces and its edges, in a group the caller adds to the scene; `dispose` frees their geometry. */
-export function buildHullView(polys: Iterable<HullViewPoly>, faceMaterial: MeshBasicMaterial, lineMaterial: LineBasicMaterial, faintMaterial: MeshBasicMaterial = faceMaterial, by: HullColourBy = 'type'): {
+export function buildHullView(polys: Iterable<HullViewPoly>, faceMaterial: Material, lineMaterial: Material, faintMaterial: Material = faceMaterial, by: HullColourBy = 'type'): {
   group: Group; counts: Map<string, number>; dispose: () => void;
 } {
   const b = hullViewBuffers(polys, by);

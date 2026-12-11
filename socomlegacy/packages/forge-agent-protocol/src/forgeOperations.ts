@@ -53,10 +53,19 @@ export const GEOMETRY_SHAPES = ['block', 'quad', 'ramp', 'pyramid', 'cylinder', 
   'column', 'arch', 'doorway', 'window', 'room', 'roof'] as const;
 export const GEOMETRY_TOOLS = ['extrude', 'inset', 'bevel', 'extend', 'thicken', 'bridge', 'fill', 'loopcut', 'connect', 'subdivide',
   'merge', 'collapse', 'mergemeshes', 'separate', 'flip', 'snapgrid', 'snapvert', 'snapedge', 'dissolve', 'delete',
-  'selectall', 'invert', 'grow', 'shrink', 'loop', 'ring', 'ribs', 'copy', 'paste'] as const;
+  'selectall', 'invert', 'grow', 'shrink', 'loop', 'ring', 'ribs', 'copy', 'paste',
+  'displace', 'undisplace', 'bakedisplace', 'levelup', 'leveldown', 'displacement', 'texture', 'vertexpaint', 'select'] as const;
+/** The Displacement brush's modes and its Normal Modes an agent drives (`viewer/src/forge/geometry/displacement` `SculptMode`; Screen left out: the camera's). */
+export const SCULPT_MODES = ['raise', 'lower', 'move', 'smooth', 'flatten', 'ramp', 'terrace', 'noise', 'set', 'erase'] as const;
+export const SCULPT_NORMALS = ['average', 'press', 'x', 'y', 'z'] as const;
+export const BRUSH_FALLOFFS = ['smooth', 'linear', 'constant'] as const;
+/** A brush's path: world points [x, y, z] in game units, on or near the surface. */
+const brushPath: JsonSchema = { type: 'array', items: point, minItems: 1, maxItems: 256 };
+const brushRadius: JsonSchema = { type: 'number', minimum: 0.01, maximum: 1000 };
+const brushStrength: JsonSchema = { type: 'number', minimum: 0, maximum: 1 };
 /** A plan corner [x, z] in game units. */
 export const EDIT_MODES = ['object', 'geometry', 'navigation'] as const;
-export const EDIT_LAYERS = ['geometry', 'collision', 'texture', 'vertex'] as const;
+export const EDIT_LAYERS = ['geometry', 'collision'] as const;
 export const ASSET_TABS = ['props', 'door', 'ladder', 'turret', 'barrier', 'switch', 'gate', 'flare', 'sound', 'effect', 'ambient', 'texture'] as const;
 /** A pointer's point: a world [x, y, z], or a screen [x, y] (-1..1 each way) with space 'screen'. */
 const pointerPoint: JsonSchema = { type: 'array', items: number, minItems: 2, maxItems: 3 };
@@ -195,7 +204,7 @@ export const FORGE_OPERATIONS = [
   // A browser adaptation (FG.R2: the game has no editor): Geometry mode's own shapes, selection modes and Edit tools, each
   // the person's button run (viewer/src/forge/agent/geometry.ts), one undo step of the page's history. Clip, Mirror and
   // Knife are not here: they take a line or points drawn on screen.
-  op('geometry.read', 'inspect', 'Read Geometry mode: on or off, the layer, the selection mode, every object (id, name, kind, bounds) and the selection; with id, that object\'s points and faces (by index) to select from', objectOf({ id: text }, [])),
+  op('geometry.read', 'inspect', 'Read Geometry mode: on or off, the layer, the selection mode, every object (id, name, kind, bounds) and the selection; with id, that object\'s points and faces (by index) to select from, each face\'s texture, its displacements (face, level, lowest and highest height, whether pushed sideways) and each point\'s vertex colour (rgba bytes, the first corner\'s on it)', objectOf({ id: text }, [])),
   op('geometry.mode', 'edit', 'Turn Geometry mode on or off (as the mode picker), and choose the layer shapes are edited on: geometry (drawn) or collision', objectOf({ on: flag, layer: choice(...GEOMETRY_LAYERS) }, ['on'])),
   op('geometry.create', 'edit', 'Create a shape as the Create tool does: two plan corners from [x, z] and to [x, z] on the level y (default 0), pulled up height (a negative height down); settings the shape\'s own (Create\'s panel). The made object selected', objectOf({
     shape: choice(...GEOMETRY_SHAPES), from: planCorner, to: planCorner, y: number, height: number, settings: arbitraryObject,
@@ -203,16 +212,31 @@ export const FORGE_OPERATIONS = [
   op('geometry.select', 'edit', 'Select in a mode as a click does: object (whole objects), point, edge or face; picks [{id, items}] -- items point or face indices, or edges "a_b" (their two point indices). Empty picks clear it', objectOf({
     mode: choice(...GEOMETRY_MODES), picks: { type: 'array', maxItems: 512, items: objectOf({ id: text, items: { type: 'array', maxItems: 4096 } }, ['id']) },
   }, ['mode'])),
-  op('geometry.tool', 'edit', 'Run an Edit or Select tool on the selection, as its button: settings the Tool panel\'s for this run (extrude distance; inset amount, steps; bevel width, segments, shape; extend and thicken amount; subdivide cutsX, cutsY or cuts; loopcut cuts; merge range, distance; bridge segments)', objectOf({
+  op('geometry.tool', 'edit', 'Run an Edit or Select tool on the selection, as its button: settings the Tool panel\'s for this run (extrude distance; inset amount, steps; bevel width, segments, shape; extend and thicken amount; subdivide cutsX, cutsY or cuts; loopcut cuts; merge range, distance; bridge segments; displace subdivisions 1..5 -- displace, bakedisplace (Bake Subdivision: the displacements made plain faces), undisplace, levelup and leveldown are the Subdivision Actions and Subdivision Level buttons of the Sculpt tool (Create, Bake and Remove Subdivision; Level Down / Up), on either layer; displacement (Sculpt, on either layer), texture and vertexpaint (the Geometry layer alone) turn those tools on (their tabs beside Create; select leaves them), then pointer.stroke shapes the displacements (shift lowers, ctrl smooths) until editor.mode or Esc leaves it)', objectOf({
     tool: choice(...GEOMETRY_TOOLS), settings: arbitraryObject,
   }, ['tool'])),
   op('geometry.textures', 'inspect', 'List the textures a disc map holds, to lay on geometry: map (default the base\'s texture map), query (part of a name), offset and limit (1..200); each its asset id for geometry.texture', objectOf({
     map: text, query: text, offset: integer(0, 100_000), limit: integer(1, 200),
   }, [])),
-  op('geometry.texture', 'edit', 'Lay a texture on the selection as Apply does: the whole selected objects (Object mode) or the selected faces (Face mode); texture an asset id texture.<map>:<name> from geometry.textures, lent to this map when it is another map\'s', objectOf({ texture: text })),
+  op('geometry.texture', 'edit', 'Lay a texture as Apply does, no viewport: on the faces at points (world [x, y, z], each the face nearest it, within a metre) when given, else on the selection -- the whole selected objects (Object mode) or the selected faces (Face mode); texture an asset id texture.<map>:<name> from geometry.textures, lent to this map when it is another map\'s. One undo step', objectOf({ texture: text, points: brushPath }, ['texture'])),
+  // The Displacement and Vertex Paint brushes run straight on the geometry, no viewport and no camera: the brushes' own
+  // dabs at the points given (viewer/src/forge/geometry/editor.ts agentSculpt, agentVertexPaint), one undo step a run.
+  op('geometry.sculpt', 'edit', 'Sculpt any mesh with the Displacement brush, no viewport -- a face\'s own points, or a displacement\'s grid where it has one: a dab at each point (world [x, y, z], on or near the surface), and between points a dab every quarter radius -- mode raise, lower, smooth, flatten (toward the height, on a plain mesh the plane, at the first point), set (toward height, metres) and erase (back to the base) on displacements alone, move (the points under the first point carried lift metres at full strength, lift x strength else), ramp (the surface from the first point to the last laid toward a straight slope, as wide as the radius, onto it at strength 1), terrace (stepped into flat ledges step metres apart, up the way the brush pushes) or noise (roughened with bumps noiseSize metres across). radius metres, strength 0..1, falloff; normal average (each point along its own surface), press (the surface at the first point) or x, y, z -- or direction [x, y, z]: every point pushed that way, sideways off the surface too; level 0..5 the subdivision level worked at (default each face\'s finest). These settings for this run alone; within the selection where there is one; one undo step. The brush adds no points: for finer detail make displacements first (geometry.tool displace)', objectOf({
+    points: brushPath, mode: choice(...SCULPT_MODES), radius: brushRadius, strength: brushStrength, falloff: choice(...BRUSH_FALLOFFS),
+    normal: choice(...SCULPT_NORMALS), direction: point, level: integer(0, 5), height: number, lift: number, step: number, noiseSize: number,
+  }, ['points', 'mode'])),
+  // The Measure tool's numbers (the Forge's owner, 2026-12-08: "lets add a measure tool"), no viewport: read-only, in any mode.
+  { ...op('geometry.measure', 'edit', 'Measure as the Measure tool in the viewport does, in any mode, at the scale of the map (world points [x, y, z] in game units, answers in metres); changes nothing. mode line (the default): from and to, the straight distance, the height difference (to minus from, up positive) and the flat distance across the ground. mode path: points (2 or more), each leg and the total. mode angle: points (3, the corner second), the angle at the corner in degrees. mode height: at, straight down to the next surface below it, the height above it (null with no surface below) and that surface point', objectOf({
+    mode: choice('line', 'path', 'angle', 'height'), from: point, to: point, at: point,
+    points: { type: 'array', items: point, minItems: 2, maxItems: 64 },
+  }, [])), mutates: false },
+  op('geometry.vertexpaint', 'edit', 'Paint vertex colour or alpha with the Vertex Paint brush, no viewport: a dab at each point (world [x, y, z], on or near the surface), and between points a dab every quarter radius -- channel colour (rgb [r, g, b] bytes, 128 the texture as it is, 255 twice as bright) or alpha (0 the layer gone .. 128 opaque); radius metres, strength 0..1 (how far a dab moves a vertex toward the brush), falloff; smooth true evens the colours out instead. Displaced grids\' points too. These settings for this run alone; within the selection where there is one; one undo step', objectOf({
+    points: brushPath, channel: choice('colour', 'alpha'), rgb: { type: 'array', items: integer(0, 255), minItems: 3, maxItems: 3 }, alpha: integer(0, 128),
+    radius: brushRadius, strength: brushStrength, falloff: choice(...BRUSH_FALLOFFS), smooth: flag,
+  }, ['points'])),
   // A browser adaptation (FG.R2): the whole editor -- its modes and layers, every shortcut-list command (run as its key),
   // and every asset browser tab's tiles placed as a drop places them (viewer/src/forge/agent/editorOps.ts).
-  op('editor.mode', 'edit', 'Choose the editor mode as its picker does -- object, geometry or navigation (AI Navigation) -- and, in geometry, the layer: geometry, collision (surfaces), texture or vertex (Vertex Paint)', objectOf({
+  op('editor.mode', 'edit', 'Choose the editor mode as its picker does -- object, geometry or navigation (AI Navigation) -- and, in geometry, the layer: geometry or collision (surfaces) -- Texture and Vertex Paint are Geometry layer tools (geometry.tool)', objectOf({
     mode: choice(...EDIT_MODES), layer: choice(...EDIT_LAYERS),
   }, ['mode'])),
   op('editor.command', 'edit', 'Run a shortcut-list command by id as a press of its key runs it (every mode, layer and running tool that answers it; bound to a key or not): editor.commands lists the ids, where each applies and its words', objectOf({ id: text })),
@@ -358,7 +382,10 @@ export const FORGE_EXAMPLES: Readonly<Record<ForgeOperationName, unknown>> = {
   'geometry.tool': { tool: 'extrude', settings: { distance: 20 } },
   'geometry.textures': { query: 'wall', limit: 20 },
   'geometry.texture': { texture: 'texture.MP2:wall01' },
-  'editor.mode': { mode: 'geometry', layer: 'texture' },
+  'geometry.sculpt': { points: [[0, 0, 0], [64, 0, 0]], mode: 'raise', radius: 2, strength: 0.5, normal: 'average' },
+  'geometry.measure': { from: [0, 0, 0], to: [30, 10, 40] },
+  'geometry.vertexpaint': { points: [[0, 0, 0]], channel: 'colour', rgb: [200, 64, 64], radius: 2, strength: 1 },
+  'editor.mode': { mode: 'geometry', layer: 'collision' },
   'editor.command': { id: 'geo.bevel' },
   'editor.commands': { group: 'geometry' },
   'assets.browse': { tab: 'door', limit: 20 },

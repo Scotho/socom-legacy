@@ -2,7 +2,7 @@ import {
   add, cross, dot, edgeKey, edgeMap, edgeOfKey, faceVerts, facePoints, length, liveFaces, scale, sub, triangulate, vertFaces, vertPos,
   type EditMesh, type Vec3,
 } from './editMesh';
-import { displacementGrid } from './displacement';
+import { displacementContext, displacementGrid, isDisplaced, type DisplacementContext } from './displacement';
 import { Topo } from './topology';
 import { objectFaces, objectFacesIndex, objectVerts, type GeoObject, type WorldGeometry } from './world';
 
@@ -60,14 +60,15 @@ export function pickFace(world: WorldGeometry, ray: Ray, index?: PickIndex | nul
   }
   for (const [m, byGroup] of meshes) {
     const whole = byGroup.get(undefined);
+    let ctx: DisplacementContext | undefined;                  // the displaced faces' directions, read once a mesh
     for (let f = 0; f < m.faces.length; f++) {
       const face = m.faces[f];
       if (!face) continue;
       const object = whole ?? byGroup.get(face.group);
       if (!object) continue;
       let tris: Vec3[][];
-      if (face.disp) {
-        const g = displacementGrid(m, f);
+      if (isDisplaced(face)) {
+        const g = displacementGrid(m, f, ctx ??= displacementContext(m));
         tris = g.triangles.map(([a, b, c]) => [g.points[a]!, g.points[b]!, g.points[c]!]);
       } else {
         const ps = facePoints(m, f);
@@ -330,17 +331,18 @@ export class PickIndex {
       if (object.hidden || skip?.(object)) continue;
       const m = object.mesh;
       const tris: number[] = [], faces: number[] = [];
+      let ctx: DisplacementContext | undefined;                // the displaced faces' directions, read once an object
       for (const f of facesOf(object)) {
         const face = m.faces[f]!;
-        if (!face.disp && face.corners.length === 3) {
+        if (!isDisplaced(face) && face.corners.length === 3) {
           // A triangle as it stands (`triangulate`'s one triangle, 0 1 2), its points read straight off the mesh.
           for (const c of face.corners) { const v = m.cVert[c]! * 3; tris.push(m.verts[v]!, m.verts[v + 1]!, m.verts[v + 2]!); }
           faces.push(f);
           continue;
         }
         let list: Vec3[][];
-        if (face.disp) {
-          const g = displacementGrid(m, f);
+        if (isDisplaced(face)) {
+          const g = displacementGrid(m, f, ctx ??= displacementContext(m));
           list = g.triangles.map(([a, b, c]) => [g.points[a]!, g.points[b]!, g.points[c]!]);
         } else {
           const ps = facePoints(m, f);

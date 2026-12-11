@@ -13,20 +13,23 @@ import {
  */
 function fake(active = true) {
   const state: AgentGeometryState = {
-    active, layer: 'geometry', mode: 'object',
+    active, layer: 'geometry', tool: 'select', mode: 'object',
     objects: [{ id: 'geo:1', name: 'Box', kind: 'box', min: [0, 0, 0], max: [10, 10, 10] }],
     selection: { mode: 'object', objects: [], items: [] },
   };
   const result = (): AgentGeometryResult => ({ changed: true, said: null, warned: false, state });
   const g: ForgeAgentGeometry = {
-    state: vi.fn(() => state), mesh: vi.fn((id: string) => (id === 'geo:1' ? { id, verts: [0, 0, 0], faces: [[0, 1, 2]] } : null)),
+    state: vi.fn(() => state), mesh: vi.fn((id: string) => (id === 'geo:1' ? { id, verts: [0, 0, 0], faces: [[0, 1, 2]], textures: ['wall01'], displacements: [], colours: [null] } : null)),
     setMode: vi.fn(result), create: vi.fn(result), select: vi.fn(result), tool: vi.fn(result), move: vi.fn(result), transform: vi.fn(result),
     textures: vi.fn(async () => ({ map: 'MP2', items: [
       { asset: 'texture.MP2:wall01', name: 'wall01', library: 'mp2', scope: 'own', kind: 'world' },
       { asset: 'texture.MP2:floor02', name: 'floor02', library: 'mp2', scope: 'own', kind: 'world' },
       { asset: 'texture.MP2:wall03', name: 'Wall03', library: 'mp2', scope: 'own', kind: 'world' },
     ] })),
-    texture: vi.fn(async () => result()),
+    texture: vi.fn(async () => result()), sculpt: vi.fn(result), vertexPaint: vi.fn(result),
+    measure: vi.fn(() => ({ distance: 5, height: 1, flat: 4.9 })),
+    metresPerUnit: vi.fn(() => 0.1),
+    groundBelow: vi.fn((at: [number, number, number]) => [at[0], 0, at[2]] as [number, number, number]),
   };
   return { g, state };
 }
@@ -96,6 +99,25 @@ describe('runAgentGeometry', () => {
     expect(refused(() => runAgentGeometry(g, 'geometry.select', { mode: 'face', picks: [{ id: 'geo:1' }] })).code).toBe('INVALID_ARGUMENT');
     runAgentGeometry(g, 'geometry.select', { mode: 'object', picks: [] });
     expect(g.select).toHaveBeenLastCalledWith('object', []);
+  });
+
+  it('runs the sculpt brush along points, refusing a zero direction and a move with no lift', () => {
+    const { g } = fake();
+    runAgentGeometry(g, 'geometry.sculpt', { mode: 'raise', points: [[0, 0, 0], [5, 0, 0]], radius: 2, direction: [0, 1, 0] });
+    expect(g.sculpt).toHaveBeenCalledWith({ mode: 'raise', points: [[0, 0, 0], [5, 0, 0]], radius: 2, direction: [0, 1, 0] });
+    expect(refused(() => runAgentGeometry(g, 'geometry.sculpt', { mode: 'raise', points: [[0, 0, 0]], direction: [0, 0, 0] })).code).toBe('INVALID_ARGUMENT');
+    expect(refused(() => runAgentGeometry(g, 'geometry.sculpt', { mode: 'move', points: [[0, 0, 0]] })).code).toBe('INVALID_ARGUMENT');
+    expect(g.sculpt).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs the vertex paint brush along points, and textures the faces at points or the selection', async () => {
+    const { g } = fake();
+    runAgentGeometry(g, 'geometry.vertexpaint', { points: [[1, 2, 3]], rgb: [255, 0, 0], smooth: false });
+    expect(g.vertexPaint).toHaveBeenCalledWith({ points: [[1, 2, 3]], rgb: [255, 0, 0], smooth: false });
+    await runAgentGeometry(g, 'geometry.texture', { texture: 'texture.MP2:wall01', points: [[0, 0, 0]] });
+    expect(g.texture).toHaveBeenLastCalledWith('texture.MP2:wall01', [[0, 0, 0]]);
+    await runAgentGeometry(g, 'geometry.texture', { texture: 'texture.MP2:wall01' });
+    expect(g.texture).toHaveBeenLastCalledWith('texture.MP2:wall01', undefined);
   });
 
   it('passes a tool\'s settings, a move\'s delta and a transform on to the editor', () => {
