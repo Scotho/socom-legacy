@@ -12,7 +12,7 @@ function rig(over: Partial<ForgeAgentEditor> = {}) {
   const base: LayoutBase = { kind: 'blank', library: 'MP2' } as LayoutBase;
   let layout: Layout | null = emptyLayout(base);
   const picks: Object3D[] = [];
-  const view = { wireframe: false, untextured: false, collision: false, grid: false, spawns: false, fog: true, shadows: true, detail: true,
+  const view = { wireframe: false, untextured: false, collision: false, bounds: false, measures: true, grid: false, spawns: false, fog: true, shadows: true, detail: true,
     billboards: true, alternate: false, blendgraded: true, engineorder: false, ps2: false };
   const committed: Layout[] = [];
   const editor: ForgeAgentEditor = {
@@ -27,7 +27,7 @@ function rig(over: Partial<ForgeAgentEditor> = {}) {
     chosen: () => null, npcChoice: () => null, favourites: () => new Set(), filter: () => 'all', showChars: () => false, query: () => '',
     hiddenKeys: () => new Set(), baseMap: () => null, charMap: () => null, view: () => view, snap: () => false, gridStep: () => 25,
     turnStep: () => 15, tool: () => 'select', gizmoMode: () => 'translate', camera: () => ({ x: 1, y: 2, z: 3, yaw: 0, pitch: 0 }),
-    named: () => [], namedAt: () => 0,
+    named: () => [], namedAt: () => 0, measureWords: () => null,
     history: { canUndo: () => false, canRedo: () => false, peekUndo: () => null, peekRedo: () => null, undo: vi.fn(), redo: vi.fn() } as unknown as ForgeAgentEditor['history'],
     inMatch: () => false, matchOfLobby: () => false, playing: () => false, statusText: () => '', clipboard: () => [],
     queryAssets: vi.fn(), checkPlacement: vi.fn(), starterContext: vi.fn(), missingPacks: () => [], missingPacksWords: () => '',

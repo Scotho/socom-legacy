@@ -236,6 +236,12 @@ export interface Layout {
    */
   folders?: { name: string }[];
   /**
+   * The Measure tool's saved measurements (2026-12-11: "is it possible to save measurements, so that they can persist?
+   * ... save with the layouts, show/hide them in the outliner"; a browser adaptation, FG.R2 -- the game has no editor):
+   * the editor's own, like the Outliner's folders, sent to no lobby (`withoutTree`). Absent: none.
+   */
+  measurements?: LayoutMeasurement[];
+  /**
    * The Outliner's order (the owner, 2026-11-11: "nice ux around object inserting and reordering"): every placement and
    * folder by its reference (`TREE_REF`), siblings drawn in this order. The editor's own (`withoutTree`). Absent: the
    * layout's own order.
@@ -1812,6 +1818,11 @@ export function parseLayout(text: string): Layout {
       if (why) throw new Error(why);
       return { folders: (raw["folders"] as { name: string }[]).map((f) => ({ name: f.name })) };
     })()),
+    ...(raw["measurements"] === undefined ? {} : (() => {
+      const why = measurementsWhy(raw["measurements"]);
+      if (why) throw new Error(why);
+      return { measurements: measurementsOf(raw["measurements"] as LayoutMeasurement[]) };
+    })()),
     ...(raw["order"] === undefined ? {} : (() => {
       const why = orderWhy(raw["order"]);
       if (why) throw new Error(why);
@@ -2248,6 +2259,8 @@ export interface CreatorLayoutRecord {
   /** The Outliner's folders (`Layout.folders`) and its order (`Layout.order`), present only when the layout has some. */
   folders?: { name: string }[];
   order?: string[];
+  /** The saved measurements (`Layout.measurements`), present only when the layout has some. */
+  measurements?: LayoutMeasurement[];
   npcs?: NpcRow[];
   /** The placed hostages (`Layout.hostages`), present only when the layout has some: additive inside v3, as `zones`. */
   hostages?: HostageRow[];
@@ -2354,11 +2367,64 @@ export function treeWhy(v: unknown): string | null {
   }
   return null;
 }
-/** The layout as an online lobby is sent it (`Layout.tree` left out): every placement at its own world place, the same game. */
-export function withoutTree<L extends { tree?: unknown; folders?: unknown; order?: unknown }>(l: L): L {
-  if (l.tree === undefined && l.folders === undefined && l.order === undefined) return l;
-  const { tree: _t, folders: _f, order: _o, ...rest } = l;
+/**
+ * The layout as an online lobby is sent it: the editor's own left out -- the tree (`Layout.tree`), the Outliner's folders
+ * and order, the saved measurements -- every placement at its own world place, the same game.
+ */
+export function withoutTree<L extends { tree?: unknown; folders?: unknown; order?: unknown; measurements?: unknown }>(l: L): L {
+  if (l.tree === undefined && l.folders === undefined && l.order === undefined && l.measurements === undefined) return l;
+  const { tree: _t, folders: _f, order: _o, measurements: _m, ...rest } = l;
   return rest as L;
+}
+
+/** What a saved measurement is: the Measure tool's modes (`viewer/src/forge/measureTool` `MeasureMode`). */
+export const MEASUREMENT_MODES = ["line", "path", "angle", "height", "area"] as const;
+export type MeasurementMode = typeof MEASUREMENT_MODES[number];
+/** A saved measurement (`Layout.measurements`). */
+export interface LayoutMeasurement {
+  /** Its name in the Outliner and on its label (a folder's rules: 1 to 48 characters, no control characters). */
+  name: string;
+  mode: MeasurementMode;
+  /**
+   * Its world points, game units, y up: a line 2, a path 2 to 64, an angle 3 (the corner second), a height its point
+   * then the surface found below it (1 where none was), an area two opposite corners.
+   */
+  points: [number, number, number][];
+  /** An area's plane: the axis it faces (y a floor, x or z a wall). Absent: y. */
+  plane?: "x" | "y" | "z";
+  /** Hidden in the viewport (the Outliner's eye). Absent: shown. */
+  hidden?: true;
+}
+/** The points each mode takes, fewest and most. */
+const MEASUREMENT_POINTS: Readonly<Record<MeasurementMode, readonly [number, number]>> = {
+  line: [2, 2], path: [2, 64], angle: [3, 3], height: [1, 2], area: [2, 2],
+};
+const MEASUREMENT_FIELDS = ["name", "mode", "points", "plane", "hidden"];
+/** Null when `v` is a good list of saved measurements (`Layout.measurements`); else why. */
+export function measurementsWhy(v: unknown): string | null {
+  if (!Array.isArray(v) || v.length === 0 || v.length > RECORD_LIMITS.pieces) return "measurements is not a list of measurements";
+  for (const [i, m] of v.entries()) {
+    if (!isObj(m) || !Object.keys(m).every((k) => MEASUREMENT_FIELDS.includes(k))) return `measurement ${i} is not a measurement`;
+    if (typeof m["name"] !== "string" || !FOLDER_NAME.test(m["name"])) return `measurement ${i} has no name`;
+    const mode = m["mode"];
+    if (typeof mode !== "string" || !(MEASUREMENT_MODES as readonly string[]).includes(mode)) return `measurement ${i} is not a line, path, angle, height or area`;
+    const [few, most] = MEASUREMENT_POINTS[mode as MeasurementMode];
+    const points = m["points"];
+    if (!Array.isArray(points) || points.length < few || points.length > most) return `measurement ${i} has the wrong number of points for a ${mode}`;
+    for (const p of points) {
+      if (!Array.isArray(p) || p.length !== 3 || !p.every((c) => typeof c === "number" && Number.isFinite(c))) return `measurement ${i} has a point that is not [x, y, z]`;
+    }
+    if (m["plane"] !== undefined && m["plane"] !== "x" && m["plane"] !== "y" && m["plane"] !== "z") return `measurement ${i} plane is not x, y or z`;
+    if (m["hidden"] !== undefined && m["hidden"] !== true) return `measurement ${i} hidden is not true`;
+  }
+  return null;
+}
+/** Checked saved measurements, copied. */
+function measurementsOf(v: readonly LayoutMeasurement[]): LayoutMeasurement[] {
+  return v.map((m) => ({
+    name: m.name, mode: m.mode, points: m.points.map((p) => [p[0], p[1], p[2]] as [number, number, number]),
+    ...(m.plane ? { plane: m.plane } : {}), ...(m.hidden === true ? { hidden: true as const } : {}),
+  }));
 }
 
 /** A taken-out map objective's key (`Layout.hiddenData`): its kind and its name (a node, a hostage, a zone). */
@@ -2422,7 +2488,7 @@ function movedDataOf(raw: Record<string, MovedMapData>): Record<string, MovedMap
 
 const V2_FIELDS = ["v", "name", "base", "assets", "pieces", "spawns", "hidden", "npcs", "settings", "camera", "missing", "objectives"];
 const V3_FIELDS = ["schema", "version", "name", "base", "contentBase", "assets", "pieces", "spawns", "ids", "hidden", "npcs", "settings", "camera", "missing",
-  "objectives", "requires", "mode", "legacyCarry", "hiddenData", "movedData", "aiSoil", "geometry", "tree", "folders", "order", "zones", "markers", "spawners", "hostages", "extractionZones", "tacPoints", "respawns", "flares", "scenicViews", "turrets", "doors", "gates", "barriers", "switches", "triggers", "objects",
+  "objectives", "requires", "mode", "legacyCarry", "hiddenData", "movedData", "aiSoil", "geometry", "tree", "folders", "order", "measurements", "zones", "markers", "spawners", "hostages", "extractionZones", "tacPoints", "respawns", "flares", "scenicViews", "turrets", "doors", "gates", "barriers", "switches", "triggers", "objects",
   "poses", "mapScript", "inactive"];
 const CAMERA_FIELDS = ["x", "y", "z", "yaw", "pitch"];
 const ID_FIELDS = ["pieces", "spawns", "npcs", "bomb", "sites"];
@@ -2617,6 +2683,7 @@ export function recordOfLayout(l: Layout, name: string): CreatorLayoutRecord {
   if (l.tree?.length) record.tree = l.tree.map(([c, p]) => [c, p] as [string, string]);
   if (l.folders?.length) record.folders = l.folders.map((f) => ({ name: f.name }));
   if (l.order?.length) record.order = [...l.order];
+  if (l.measurements?.length) record.measurements = measurementsOf(l.measurements);
   if (l.npcs?.length) record.npcs = l.npcs.map((n): NpcRow => {
     const row: NpcRow = [n.side, n.type, tenth(n.p[0]), tenth(n.p[1]), tenth(n.p[2]), wholeDeg(n.yaw)];
     if (n.locked === true) row[6] = true;
@@ -2753,6 +2820,7 @@ export function layoutOfRecord(r: AnyLayoutRecord): Layout {
   if (!isV2(r) && r.tree?.length) layout.tree = r.tree.map(([c, p]) => [c, p] as [string, string]);
   if (!isV2(r) && r.folders?.length) layout.folders = r.folders.map((f) => ({ name: f.name }));
   if (!isV2(r) && r.order?.length) layout.order = [...r.order];
+  if (!isV2(r) && r.measurements?.length) layout.measurements = measurementsOf(r.measurements);
   if (r.npcs?.length) layout.npcs = r.npcs.map(([side, type, x, y, z, yaw, locked], i): NpcMarker => ({
     side, type, p: [x, y, z], yaw: rad(yaw), ...(locked === true ? { locked: true as const } : {}), ...ownId(ids?.npcs?.[i], ID_PREFIX.npc, i),
   }));
@@ -2963,6 +3031,7 @@ function commonError(r: Record<string, unknown>, assetError: (a: unknown, i: num
   if (r["tree"] !== undefined) { const why = treeWhy(r["tree"]); if (why) return why; }
   if (r["folders"] !== undefined) { const why = foldersWhy(r["folders"]); if (why) return why; }
   if (r["order"] !== undefined) { const why = orderWhy(r["order"]); if (why) return why; }
+  if (r["measurements"] !== undefined) { const why = measurementsWhy(r["measurements"]); if (why) return why; }
   if (r["hiddenData"] !== undefined) {
     const keys = r["hiddenData"];
     if (!Array.isArray(keys) || keys.length === 0 || keys.length > RECORD_LIMITS.pieces) return "hiddenData is not a list of map objectives";

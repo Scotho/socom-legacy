@@ -52,7 +52,7 @@ export function captureTopic(): string {
     "- `camera.focus` {ref}: frame a placement by its ref; `camera.objective` {name, archive?}: frame a point named in `forge.catalogue` {section: \"objectivePoints\"}.", // api.ts
     // editorFacade.ts AGENT_VIEW_OPERATIONS: view edits need the current revision and do not advance it
     "- These need the current revision but do not change it. `view.set` {toggle, on} switches a drawing toggle " +
-      "(wireframe, untextured, collision, grid, spawns, fog, shadows, detail, billboards, alternate, blendgraded, " +
+      "(wireframe, untextured, collision, bounds, measures, grid, spawns, fog, shadows, detail, billboards, alternate, blendgraded, " +
       "engineorder, ps2).", // api.ts view.set
     // testroomTarget.ts testroom.settings camera.set
     "- In the test room: `testroom.settings` {operation: \"camera.set\", arguments: {x?, y?, z?, yaw?, pitch?}}.",

@@ -8,6 +8,8 @@ import {
   type ForgeLayout, type ForgeRulesDraft,
 } from '../rulesAuthoring';
 import { ForgeAgentError, validateForgeAgentArguments } from './api';
+import { measurementsWhy, type LayoutMeasurement } from '@s2u/creator-contracts';
+import { MEASURE_NAME, nextMeasureNumber } from '../measureTool';
 import { exportForgePack, type ForgeExportInput } from '../exportPack';
 import { EXTRACTION_ZONE_SIZE, nextSafetyName } from '../extractionZones';
 import { nextHostageName } from '../hostages';
@@ -28,12 +30,40 @@ export { DEFAULT_BARRIER, DEFAULT_DOOR, DEFAULT_GATE, DEFAULT_TURRET };
 export const FORGE_RULES_EDITS: readonly string[] = ['zone.place', 'marker.place', 'spawner.place', 'rules.new', 'rules.set', 'rules.rule.set',
   'rules.rule.delete', 'rules.variable.set', 'rules.variable.delete', 'rules.config.set', 'rules.clear'];
 /** Browser adaptation: prepare a recipe using the existing serializer; the page stages its real pieces before commit. */
-export const FORGE_LAYOUT_OPERATIONS = new Set(['layout.import', 'layout.new', 'layout.base', 'layout.name', 'layout.batch', 'piece.place', 'piece.move',
+export const FORGE_LAYOUT_OPERATIONS = new Set(['layout.import', 'layout.new', 'layout.base', 'layout.name', 'measure.add', 'measure.set', 'measure.delete', 'layout.batch', 'piece.place', 'piece.move',
   'piece.rotate', 'piece.delete', 'piece.lock', 'piece.unlock', 'piece.hide', 'piece.restore', 'selection.move', 'selection.rotate',
   'selection.duplicate', 'spawn.place', 'respawn.place', 'flare.place', 'npc.place', 'hostage.place', 'extraction.place', 'point.place', 'view.place', 'turret.place', 'door.place', 'gate.place', 'barrier.place', 'placement.set', 'bomb.place', 'settings.set', 'objectives.set', 'type.set',
   // FCW-32 (a browser adaptation, the Forge's own authoring): the rules entities and the layout's rules pack.
   ...FORGE_RULES_EDITS]);
 const fail = (code: string, message: string): never => { throw new ForgeAgentError(code, message); };
+/**
+ * The saved measurements' edits (`measure.add`, `measure.set`, `measure.delete`; 2026-12-11, a browser adaptation): the
+ * layout's list changed as the Measure tool and the Outliner change it, a new one named by the tool's counter
+ * (`MEASURE_NAME`), the list then held to the file's rules (`measurementsWhy`).
+ */
+function planMeasurements(l: ForgeLayout, operation: string, args: Record<string, unknown>): ForgeLayout {
+  const list = [...(l.measurements ?? [])];
+  const index = args['index'] as number | undefined;
+  const at = (): LayoutMeasurement => (index !== undefined && list[index]) || fail('NOT_FOUND', `No measurement ${index ?? '(no index)'} (measure.list lists them)`);
+  const points = args['points'] as [number, number, number][] | undefined;
+  if (operation === 'measure.add') {
+    const name = (args['name'] as string | undefined) ?? `${MEASURE_NAME} ${nextMeasureNumber(list.map((m) => m.name))}`;
+    list.push({ name, mode: args['mode'] as LayoutMeasurement['mode'], points: points!.map((p) => [p[0], p[1], p[2]]),
+      ...(args['mode'] === 'area' ? { plane: (args['plane'] as 'x' | 'y' | 'z' | undefined) ?? 'y' } : {}), ...(args['hidden'] === true ? { hidden: true as const } : {}) });
+  } else if (operation === 'measure.set') {
+    const m = { ...at() };
+    if (args['name'] !== undefined) m.name = args['name'] as string;
+    if (points) m.points = points.map((p) => [p[0], p[1], p[2]]);
+    if (args['plane'] !== undefined) { if (m.mode !== 'area') fail('INVALID_ARGUMENT', 'plane: only an area has one'); m.plane = args['plane'] as 'x' | 'y' | 'z'; }
+    if (args['hidden'] === true) m.hidden = true; else if (args['hidden'] === false) delete m.hidden;
+    list[index!] = m;
+  } else if (args['all'] === true) list.length = 0;
+  else { at(); list.splice(index!, 1); }
+  const why = list.length ? measurementsWhy(list) : null;
+  if (why) fail('INVALID_ARGUMENT', why);
+  if (list.length) l.measurements = list; else delete l.measurements;
+  return l;
+}
 /**
  * FX-9 (FX.R3; a browser adaptation, FG.R2): a piece's matrix with its pitch or roll (degrees, `YXZ`, as the Inspector's
  * fields) or its scale (a number for all three axes, or `[x, y, z]`) set, its place kept, put on the record's lattice
@@ -183,6 +213,7 @@ export function planForgeLayout(current: ForgeLayout, operation: string, args: R
       break;
     }
     case 'layout.name': l.name = args['name'] as string; break;
+    case 'measure.add': case 'measure.set': case 'measure.delete': l = planMeasurements(l, operation, args); break;
     case 'piece.place': {
       const m = new Matrix4().makeRotationY(yaw); m.setPosition(...at);
       l.pieces.push({ asset: args['asset'] as string, m: m.toArray() }); break;

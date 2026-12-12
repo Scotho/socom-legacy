@@ -1631,6 +1631,39 @@ export class GeometryEditor {
     return hit ? { id: hit.object.id, face: hit.face, up: polygonNormal(facePoints(hit.object.mesh, hit.face))[1] } : null;
   }
 
+  /**
+   * The whole face a ray through viewport point `ndc` meets (the Measure tool's snaps, `../measureTool`
+   * `MeasureToolDeps.faceAt`): its corners in the world and the ray's distance to it, so a snap takes the face's own
+   * edges, never the diagonal between the triangles it is drawn as. Null with no geometry read yet (a base not opened in
+   * Geometry mode: its triangles off the disc are its faces), on nothing, or on a displaced face (its drawn surface is
+   * its grid's, not its corners').
+   */
+  faceAt(ndc: Vector2): { corners: Vector3[]; distance: number } | null {
+    if (!this.geo) return null;
+    const hit = pickFace(this.geo, this.rayAt(ndc, this.deps.camera()), this.index);
+    const face = hit ? hit.object.mesh.faces[hit.face] : null;
+    if (!hit || !face || face.disp) return null;
+    return { corners: facePoints(hit.object.mesh, hit.face).map(([x, y, z]) => new Vector3(x, y, z)), distance: hit.t };
+  }
+
+  /**
+   * The box of every shape made in Geometry mode now drawn (a box, a plane, a mesh separated off ...), over its live
+   * faces' points, as `objectBounds`: the Draw menu's Object bounds (`../boundsView`). The map's own world pieces give
+   * none, and neither does the collision: on the Collision layer, the drawn geometry's shapes still.
+   */
+  shapeBounds(): Box3[] {
+    const g = this.collisionOn ? this.drawGeo : this.geo;
+    if (!g) return [];
+    const out: Box3[] = [];
+    for (const o of g.objects) {
+      if (o.kind === 'world' || o.hidden || this.quickHidden.has(o.id)) continue;
+      const box = new Box3();
+      for (const f of liveFaces(o.mesh)) for (const p of facePoints(o.mesh, f)) box.expandByPoint(new Vector3(p[0], p[1], p[2]));
+      if (!box.isEmpty()) out.push(box);
+    }
+    return out;
+  }
+
   /** Collision mode (the mode picker's Collision mode): the tools on the collision, `setCollision`. */
   isCollision(): boolean { return this.active && this.collisionOn; }
 

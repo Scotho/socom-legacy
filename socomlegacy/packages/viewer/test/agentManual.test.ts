@@ -11,6 +11,8 @@ import { SOLO_TESTROOM_OPERATIONS } from '../src/testroom/agent/target';
 const PAGE_ONLY = [
   // The page's own panels read these; the wire reads the same snapshot through forge.read, forge.catalogue and forge.issues.
   'layout.read', 'layout.export', 'catalogue.read', 'issues.read',
+  // The saved measurements' list: the wire reads them in forge.read's layout record (`Layout.measurements`).
+  'measure.list',
   // Offline Walk and a named save's load are the person's (an import-permission load has no wire operation).
   'walk.start', 'walk.stop', 'saves.load',
   // The wire's request.receipt is answered from the target's own receipt store (`forgeTarget.ts` `dispatch`).

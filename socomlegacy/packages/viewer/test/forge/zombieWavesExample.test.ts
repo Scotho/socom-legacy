@@ -63,7 +63,7 @@ function rig(start: ForgeLayout = emptyLayout({ kind: 'map', archive: 'MP72' }) 
     hiddenKeys: () => new Set(), baseMap: () => null, charMap: () => null,
     view: () => ({ wireframe: false } as unknown as ReturnType<ForgeAgentEditor['view']>), snap: () => false, gridStep: () => 25,
     turnStep: () => 15, tool: () => 'select', gizmoMode: () => 'translate', camera: () => ({ x: 1, y: 2, z: 3, yaw: 0, pitch: 0 }),
-    named: () => [], namedAt: () => 0,
+    named: () => [], namedAt: () => 0, measureWords: () => null,
     history: { canUndo: () => false, canRedo: () => false, peekUndo: () => null, peekRedo: () => null, undo: vi.fn(), redo: vi.fn() } as unknown as ForgeAgentEditor['history'],
     inMatch: () => false, matchOfLobby: () => false, playing: () => false, statusText: () => '', clipboard: () => [],
     queryAssets: vi.fn(), checkPlacement: vi.fn(), starterContext: vi.fn(), missingPacks: () => [], missingPacksWords: () => '',

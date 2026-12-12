@@ -98,6 +98,17 @@ export const FORGE_OPERATIONS = [
   op('layout.new', 'edit', 'Clear the current base as one undoable edit'),
   op('layout.base', 'edit', 'Stage and change base as one undoable edit', objectOf({ base: arbitraryObject })),
   op('layout.name', 'edit', 'Set recipe name', objectOf({ name: { ...text, maxLength: 48 } })),
+  // The saved measurements (2026-12-11: "save measurements ... show them in the outliner"; a browser adaptation, FG.R2):
+  // the layout's own, sent to no lobby; each one undo step, as the Outliner's rows and the viewport's handles.
+  op('measure.list', 'inspect', 'List the saved measurements (the Outliner\'s Measurements folder): each its index, name, mode, world points [x, y, z] in game units, area plane, hidden, and its numbers as its label says them'),
+  op('measure.add', 'edit', 'Save a measurement as the Measure tool does: mode line (2 points), path (2 to 64), angle (3, the corner second), height (1: its point, the surface straight below found), area (2 opposite corners on the plane facing plane x, y or z, default y). name defaults to the next "Measurement N"', objectOf({
+    mode: choice('line', 'path', 'angle', 'height', 'area'), points: { type: 'array', items: point, minItems: 1, maxItems: 64 },
+    name: { ...text, maxLength: 48 }, plane: choice('x', 'y', 'z'), hidden: flag,
+  }, ['mode', 'points'])),
+  op('measure.set', 'edit', 'Change a saved measurement by its index (measure.list): its name, its points (as many as its mode takes), an area\'s plane, or hidden (the Outliner\'s eye)', objectOf({
+    index: integer(0, 9999), name: { ...text, maxLength: 48 }, points: { type: 'array', items: point, minItems: 1, maxItems: 64 }, plane: choice('x', 'y', 'z'), hidden: flag,
+  }, ['index'])),
+  op('measure.delete', 'edit', 'Delete a saved measurement by its index (measure.list); every one with all: true', objectOf({ index: integer(0, 9999), all: flag }, [])),
   op('layout.batch', 'edit', 'Stage multiple edits as one undo step; destructive ref reindexing is refused before later ref writes', objectOf({ edits: {
     type: 'array', minItems: 1, maxItems: 100, items: objectOf({ operation: choice('layout.name', 'piece.place', 'piece.move', 'piece.rotate', 'piece.delete', 'piece.lock', 'piece.unlock', 'piece.hide', 'piece.restore', 'spawn.place', 'respawn.place', 'flare.place', 'npc.place', 'hostage.place', 'extraction.place', 'point.place', 'view.place', 'turret.place', 'door.place', 'gate.place', 'barrier.place', 'placement.set', 'bomb.place', 'objectives.set', 'settings.set', 'type.set', ...entityEdits, ...rulesEdits), args: arbitraryObject }),
   } })),
@@ -132,7 +143,7 @@ export const FORGE_OPERATIONS = [
   op('objectives.set', 'edit', 'Validate and set authored objectives', objectOf({ objectives: arbitraryObject })),
   op('settings.set', 'edit', 'Validate and merge existing Forge settings', objectOf({ settings: arbitraryObject })),
   op('type.set', 'edit', 'Choose authored game type; 0 means map own', objectOf({ type: { type: 'integer', minimum: 0, maximum: 5 } })),
-  op('view.set', 'edit', 'Set existing drawing toggle', objectOf({ toggle: choice('wireframe', 'untextured', 'collision', 'grid', 'spawns', 'fog', 'shadows', 'detail', 'billboards', 'alternate', 'blendgraded', 'engineorder', 'ps2'), on: flag })),
+  op('view.set', 'edit', 'Set existing drawing toggle', objectOf({ toggle: choice('wireframe', 'untextured', 'collision', 'bounds', 'measures', 'grid', 'spawns', 'fog', 'shadows', 'detail', 'billboards', 'alternate', 'blendgraded', 'engineorder', 'ps2'), on: flag })),
   op('camera.pose', 'edit', 'Set editor camera pose: x, y, z in game units; yaw and pitch in degrees (pitch -35 looks down)', objectOf({ x: number, y: number, z: number, yaw: number, pitch: number })),
   op('camera.look', 'edit', 'Look from a world point at another', objectOf({ from: point, to: point })),
   op('camera.focus', 'edit', 'Focus a revision-scoped placement', objectOf({ ref: text })),
@@ -226,8 +237,8 @@ export const FORGE_OPERATIONS = [
     normal: choice(...SCULPT_NORMALS), direction: point, level: integer(0, 5), height: number, lift: number, step: number, noiseSize: number,
   }, ['points', 'mode'])),
   // The Measure tool's numbers (the Forge's owner, 2026-12-08: "lets add a measure tool"), no viewport: read-only, in any mode.
-  { ...op('geometry.measure', 'edit', 'Measure as the Measure tool in the viewport does, in any mode, at the scale of the map (world points [x, y, z] in game units, answers in metres); changes nothing. mode line (the default): from and to, the straight distance, the height difference (to minus from, up positive) and the flat distance across the ground. mode path: points (2 or more), each leg and the total. mode angle: points (3, the corner second), the angle at the corner in degrees. mode height: at, straight down to the next surface below it, the height above it (null with no surface below) and that surface point', objectOf({
-    mode: choice('line', 'path', 'angle', 'height'), from: point, to: point, at: point,
+  { ...op('geometry.measure', 'edit', 'Measure as the Measure tool in the viewport does, in any mode, at the scale of the map (world points [x, y, z] in game units, answers in metres); changes nothing. mode line (the default): from and to, the straight distance, the height difference (to minus from, up positive) and the flat distance across the ground. mode path: points (2 or more), each leg and the total. mode angle: points (3, the corner second), the angle at the corner in degrees. mode height: at, straight down to the next surface below it, the height above it (null with no surface below) and that surface point. mode area: from and to, two opposite corners of a rectangle in the plane facing normal (x or z a wall, y the floor -- the default; to brought into that plane through from), its area in square metres, its two sides, its perimeter and its four corners', objectOf({
+    mode: choice('line', 'path', 'angle', 'height', 'area'), from: point, to: point, at: point, normal: choice('x', 'y', 'z'),
     points: { type: 'array', items: point, minItems: 2, maxItems: 64 },
   }, [])), mutates: false },
   op('geometry.vertexpaint', 'edit', 'Paint vertex colour or alpha with the Vertex Paint brush, no viewport: a dab at each point (world [x, y, z], on or near the surface), and between points a dab every quarter radius -- channel colour (rgb [r, g, b] bytes, 128 the texture as it is, 255 twice as bright) or alpha (0 the layer gone .. 128 opaque); radius metres, strength 0..1 (how far a dab moves a vertex toward the brush), falloff; smooth true evens the colours out instead. Displaced grids\' points too. These settings for this run alone; within the selection where there is one; one undo step', objectOf({
@@ -301,6 +312,10 @@ export const FORGE_EXAMPLES: Readonly<Record<ForgeOperationName, unknown>> = {
   'layout.new': {},
   'layout.base': { base: { kind: 'map', archive: 'MP2' } },
   'layout.name': { name: 'Crate yard' },
+  'measure.list': {},
+  'measure.add': { mode: 'line', points: [[0, 0, 0], [30, 10, 40]] },
+  'measure.set': { index: 0, name: 'Door gap' },
+  'measure.delete': { index: 0 },
   'layout.batch': { edits: [{ operation: 'piece.place', args: { asset: 'MP2:crate', at: [120, 0, -40] } },
     { operation: 'spawn.place', args: { team: 'A', at: [0, 0, 0], yaw: 0 } }] },
   'piece.place': { asset: 'MP2:crate', at: [120, 0, -40], yaw: 0 },

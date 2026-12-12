@@ -80,3 +80,28 @@ describe('the Inspector data', () => {
     expect(spec.data).toMatchObject({ name: 'Safety', kind: 1, kindName: 'EXTRACT_ZONE', minX: 0, maxZ: 20 });
   });
 });
+
+/**
+ * A point's place as the Transform's Position row draws it (2026-12-12: "three fields, x, y, z. like a transform widget,
+ * so that I can use the same drag/interaction ux"): `kind: 'xyz'`, its three axis fields scrubbed as the Transform's.
+ */
+describe('the Inspector’s xyz field', () => {
+  it('draws three axis fields with their chips; a typed one sets all three, a scrub previews them', () => {
+    const dom = buildInspector(document);
+    const set: unknown[] = [];
+    const previews: unknown[] = [];
+    showInspectorData(dom, [], [{ label: 'Point 1', kind: 'xyz', value: [1, 2.5, -3], covers: ['measure.point.0'],
+      set: (v) => set.push(v), previewPoint: (v) => previews.push(v) }]);
+    const fields = [...dom.data.querySelectorAll<HTMLInputElement>('.fx-inspect-xyz input')];
+    expect(fields.map((i) => i.value)).toEqual(['1', '2.5', '-3']);
+    expect([...dom.data.querySelectorAll('.fx-inspect-xyz .fx-field')].map((l) => l.className)).toEqual(['fx-field fx-field--x', 'fx-field fx-field--y', 'fx-field fx-field--z']);
+    expect(fields.map((i) => i.getAttribute('aria-label'))).toEqual(['Point 1 X', 'Point 1 Y', 'Point 1 Z']);
+    expect(fields.every((i) => i.classList.contains('fx-stepper'))).toBe(true);   // scrubbed as the Transform's
+    fields[1]!.value = '7';
+    fields[1]!.dispatchEvent(new Event('change'));
+    expect(set).toEqual([[1, 7, -3]]);
+    fields[0]!.dispatchEvent(new CustomEvent('fx-scrub', { detail: { value: 4, cancelled: false } }));
+    fields[0]!.dispatchEvent(new CustomEvent('fx-scrub', { detail: { value: 4, cancelled: true } }));
+    expect(previews).toEqual([[4, 7, -3], null]);
+  });
+});

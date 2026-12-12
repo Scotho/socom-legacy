@@ -164,6 +164,8 @@ export interface ForgeAgentEditor {
   /** The saves' generation the named copy was read at. */
   namedAt(): number;
   history: Pick<History<string>, 'canUndo' | 'canRedo' | 'peekUndo' | 'peekRedo' | 'undo' | 'redo'>;
+  /** A saved measurement's numbers as its label says them (`measure.list`), or null where there is none. */
+  measureWords(index: number): string | null;
   inMatch(): boolean;
   matchOfLobby(): boolean;
   playing(): boolean;
@@ -431,6 +433,8 @@ export function createForgeEditorFacade(editor: ForgeAgentEditor): ForgeEditorFa
       return noop(out);
     }
     if (operation === 'catalogue.read') return noop(agentSnapshot().catalogue);
+    // The saved measurements (`measure.add` and its kin edit them as layout edits), their numbers as their labels say them.
+    if (operation === 'measure.list') return noop({ measurements: (current().measurements ?? []).map((m, index) => ({ index, ...m, words: editor.measureWords(index) })) });
     if (operation === 'starters.list') return noop(STARTERS);
     if (operation === 'starters.preview' || operation === 'starters.apply') {
       const { id, ...choices } = args;

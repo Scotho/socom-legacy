@@ -302,4 +302,27 @@ describe("the placements' tree", () => {
       expect(() => parseLayout(JSON.stringify({ ...base, ...bad })), JSON.stringify(bad)).toThrow(/folder|order/);
     }
   });
+  it("the saved measurements (2026-12-11: \"is it possible to save measurements, so that they can persist?\"): kept through the file and the record, left out for a lobby; a bad one refused", async () => {
+    const { withoutTree } = await import("../src/layout");
+    const measurements = [
+      { name: "Measurement 1", mode: "line", points: [[0, 0, 0], [30, 10, 40]] },
+      { name: "Door gap", mode: "area", points: [[0, 0, 0], [20, 10, 0]], plane: "z", hidden: true },
+      { name: "Measurement 3", mode: "height", points: [[5, 32, 5], [5, 2, 5]] },
+      { name: "Route", mode: "path", points: [[0, 0, 0], [10, 0, 0], [10, 0, 10]] },
+      { name: "Corner", mode: "angle", points: [[10, 0, 0], [0, 0, 0], [0, 0, 10]] },
+    ];
+    const l = parseLayout(JSON.stringify({ ...base, measurements }));
+    expect(l.measurements).toEqual(measurements);
+    const record = recordOfLayout(l, "measured");
+    expect(checkCreatorRecord(record)).toBeNull();
+    expect(layoutOfRecord(record).measurements).toEqual(measurements);
+    expect(withoutTree(l)).not.toHaveProperty("measurements");
+    expect(withoutTree(l).pieces).toEqual(l.pieces);
+    const one = measurements[0]!;
+    for (const bad of [[{ ...one, name: "" }], [{ ...one, mode: "volume" }], [{ ...one, points: [[0, 0, 0]] }], [{ ...one, points: [[0, 0], [1, 1]] }],
+      [{ ...one, points: [[0, 0, 0], [Infinity, 0, 0]] }], [{ ...one, plane: "w" }], [{ ...one, hidden: false }], [{ ...one, colour: "red" }],
+      [{ ...one, mode: "angle" }], []]) {
+      expect(() => parseLayout(JSON.stringify({ ...base, measurements: bad })), JSON.stringify(bad)).toThrow(/measurement/);
+    }
+  });
 });

@@ -1,12 +1,13 @@
 import { BLOCK_SHAPES, type BlockShape } from '../geometry/blockShapes';
 import { edgeKey } from '../geometry/editMesh';
-import { angleOf, heightAbove, pathOf } from '../measureTool';
+import { angleOf, heightAbove, pathOf, rectangleOf, type PlaneAxis } from '../measureTool';
 import { ForgeAgentError } from './api';
 
 type P3 = [number, number, number];
 /**
  * `geometry.measure`, as the Measure tool's modes: line (from, to), path (points, its legs and whole), angle (three
- * points, the angle at the middle one), height (at: straight down to the next surface below).
+ * points, the angle at the middle one), height (at: straight down to the next surface below), area (from and to, two
+ * opposite corners of a rectangle in the plane facing `normal`, a floor's by default).
  */
 function agentMeasure(g: ForgeAgentGeometry, args: Record<string, unknown>): unknown {
   const mode = (args['mode'] as string | undefined) ?? 'line';
@@ -30,6 +31,12 @@ function agentMeasure(g: ForgeAgentGeometry, args: Record<string, unknown>): unk
   }
   const from = args['from'] as P3 | undefined, to = args['to'] as P3 | undefined;
   if (!from || !to) need(from ? 'to' : 'from', 'is missing');
+  if (mode === 'area') {
+    const normal = (args['normal'] as PlaneAxis | undefined) ?? 'y';
+    if (normal !== 'x' && normal !== 'y' && normal !== 'z') need('normal', 'is not x, y or z');
+    const { corners, sides, area, perimeter } = rectangleOf(from!, to!, normal, g.metresPerUnit());
+    return { area, sides, perimeter, corners };
+  }
   return g.measure(from!, to!);
 }
 

@@ -37,7 +37,7 @@ export interface ForgeAgentCatalogue {
   objectivePoints: { name: string; kind: string; team: number | null; at: [number, number, number] }[];
 }
 /** The editor's switches the view carries (`../page` `VIEW_TOGGLES`). */
-export type ForgeAgentViewToggle = 'wireframe' | 'untextured' | 'collision' | 'grid' | 'spawns' | 'fog' | 'shadows' | 'detail' | 'billboards'
+export type ForgeAgentViewToggle = 'wireframe' | 'untextured' | 'collision' | 'bounds' | 'measures' | 'grid' | 'spawns' | 'fog' | 'shadows' | 'detail' | 'billboards'
   | 'alternate' | 'blendgraded' | 'engineorder' | 'ps2';
 export type ForgeAgentView = Record<ForgeAgentViewToggle, boolean> & {
   revision: number;

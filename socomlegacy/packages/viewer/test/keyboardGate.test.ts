@@ -354,6 +354,9 @@ const R1003_FORGE_SANDBOXED: readonly (readonly [string, string, string?])[] = [
   ['forge/toolMenu.ts', "doc.addEventListener('keydown', key, true);"],
   // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"): tooltip.ts:133, installed by `mountForge` (page.ts:964) on the Forge page's document, removed by its undo (:140); a key hides the Forge's tooltip, reads no key, prevents nothing.
   ['forge/tooltip.ts', "doc.addEventListener('keydown', hide, true);"],
+  // R1003 (the owner, 2026-12-11: approved adding the Measure tool to the sandboxed list): measureTool.ts:473-474, the Measure tool's (made by the Forge page alone, `mountForge`): on the Forge's window, its key (`view.measure`) turns the tool on or off; while it is on, Esc, Enter, Backspace, Delete and X / Y / Z held (an axis lock, let go on key-up) act on the measurement under way; with a saved measurement selected, Delete / Backspace delete it and Esc lets it go; a field's keys never (`onKey`'s first lines).
+  ['forge/measureTool.ts', "win.addEventListener('keydown', (e) => this.onKey(e as KeyboardEvent), true);"],
+  ['forge/measureTool.ts', "win.addEventListener('keyup', (e) => this.onKeyUp(e as KeyboardEvent), true);"],
 ];
 /** PR #5's review: a named popup handler's whole body one Escape-guarded close (`const key = ...`, before its listener). */
 const ESCAPE_ONLY_KEY =/^\s*const key = \(e: KeyboardEvent\): void => \{ if \(e\.key === 'Escape'\) \{ [^{}]* \} \};$/;
@@ -415,7 +418,7 @@ describe('every game keyboard listener is a development build\'s only (OT.R29, "
     expect(NOT_GAME_INPUT.filter(([f, x]) => f === 'forge/page.ts' && x !== "lightIn.addEventListener('keyup'").map(([, x]) => x).sort()).toEqual(Object.keys(FORGE_PAGE_EXEMPT_LINES).sort());
   });
   it("R1003: the Forge's sandboxed editor keys -- each entry under forge/, one live key listener line, its handler's next line as listed; elsewhere the same line stays red", () => {
-    expect(R1003_FORGE_SANDBOXED).toHaveLength(9);
+    expect(R1003_FORGE_SANDBOXED).toHaveLength(11);
     for (const [file, frag, next] of R1003_FORGE_SANDBOXED) {
       expect(file.startsWith('forge/'), file).toBe(true);
       expect(files, file).toContain(file);

@@ -325,7 +325,7 @@ describe('FUI-3: the Forge\'s menu as the page composes it', () => {
     // The View switches, followed by the detail-distance control.
     const views = rows.filter((r) => r?.startsWith('view-'));
     // FC2-4: his View switches begin with Geometry (page.ts:402); his AI map and the UV checker follow the spawns (OT.R112; the UV checker replaced the texture grid, 2026-12-01).
-    expect(views).toEqual(['view-geometry', 'view-wireframe', 'view-untextured', 'view-collision', 'view-grid', 'view-spawns', 'view-aimap', 'view-uvchecker', 'view-fog', 'view-shadows',
+    expect(views).toEqual(['view-geometry', 'view-wireframe', 'view-untextured', 'view-collision', 'view-bounds', 'view-measures', 'view-grid', 'view-spawns', 'view-aimap', 'view-uvchecker', 'view-fog', 'view-shadows',
       'view-detail', 'view-billboards', 'view-alternate', 'view-blendgraded', 'view-engineorder', 'view-ps2',
       'view-detailDistance', 'view-renderScale']);   // PF.R60: the detail distance, after the PS2 picture; FP-2: the render scale after it
     // FP-2 (FP.R5, a browser adaptation): the render scale's row reads the page's one video setting (Balanced, nothing stored).

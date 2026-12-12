@@ -234,6 +234,10 @@ export const FORGE_EDIT_OPERATIONS: readonly ForgeEditOperation[] = [
   { id: 'layout.new', domain: 'layout', label: fixed('New layout') },
   { id: 'layout.base', domain: 'layout', label: fixed('Change base') },
   { id: 'layout.name', domain: 'layout', label: fixed('Rename layout') },
+  // The saved measurements (2026-12-11): the words the page's own steps take (`page.ts` `measureEdit`).
+  { id: 'measure.add', domain: 'layout', label: fixed('Measure') },
+  { id: 'measure.set', domain: 'layout', label: (args) => (typeof args['name'] === 'string' ? 'Rename measurement' : 'Edit measurement') },
+  { id: 'measure.delete', domain: 'layout', label: (args) => (args['all'] === true ? 'Clear measurements' : 'Delete measurement') },
   { id: 'layout.batch', domain: 'layout', label: (args) => { const n = countOf(args, 'edits'); return `Batch of ${n} edit${n === 1 ? '' : 's'}`; } },
   { id: 'piece.place', domain: 'layout', label: fixed('Place piece') },
   { id: 'piece.move', domain: 'layout', label: counted('Move') },

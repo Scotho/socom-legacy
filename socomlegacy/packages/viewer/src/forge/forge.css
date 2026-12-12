@@ -3420,6 +3420,8 @@ body.forge-page .fx-tool-settings > .fx-texture-section .fx-texture-row > .fx-fi
   text-overflow: ellipsis;
 }
 .fx-prop-row > dd { display: flex; align-items: center; min-width: 0; margin: 0; padding: 2px 6px; }
+/* A point's X, Y, Z in a property row (a measurement's points): the Transform's three axis fields, its columns' widths. */
+.fx-inspect-xyz { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 4px; width: 100%; min-width: 0; }
 :where(.fx-inspector .fx-fields > .fx-field-row:nth-child(even of :not([hidden]))),
 :where(.fx-inspect-data > .fx-prop-row:nth-child(even)) {
   background: var(--fx-row-stripe);
@@ -3913,6 +3915,8 @@ body.fx-dg-popout-page { margin: 0; height: 100vh; overflow: hidden; background:
 .fx-measure-panel .fx-workplane-buttons .fx-tool { height: var(--fx-control-h); }
 .fx-measure-num { min-width: 3.5em; color: var(--fx-dim); font: var(--fx-type-mono); text-align: right; }
 .fx-viewport.is-measuring .fx-input { cursor: crosshair; }
+/* The Measure tool's labels, handles and snap mark: over the active view alone, clipped to it (a split viewport's other views untouched). */
+.fx-measure-layer { position: absolute; z-index: 5; overflow: hidden; pointer-events: none; }
 .fx-measure-label {
   position: absolute; z-index: 5; transform: translate(-50%, -140%); pointer-events: none; white-space: pre;
   padding: 2px 6px; border-radius: var(--fx-radius); font-size: 11px; font-variant-numeric: tabular-nums;
@@ -3921,6 +3925,23 @@ body.fx-dg-popout-page { margin: 0; height: 100vh; overflow: hidden; background:
 .fx-measure-label[hidden] { display: none; }
 /* A path's whole length and an angle: the measurement's own number, set apart from the legs' (the accent's fill). */
 .fx-measure-label.is-total { color: var(--fx-on-accent); background: var(--fx-gold); font-weight: 600; }
+/* A saved measurement's labels take a click (it is selected); the selected one's ringed in the text colour. */
+.fx-measure-label.is-saved { pointer-events: auto; cursor: pointer; }
+.fx-measure-label.is-selected { border-color: var(--fx-text); box-shadow: 0 0 0 1px var(--fx-text); }
+/* The selected measurement's points: a handle each, dragged to move it. */
+.fx-measure-handle {
+  position: absolute; z-index: 6; width: 10px; height: 10px; transform: translate(-50%, -50%); box-sizing: border-box;
+  border: 2px solid var(--fx-text); background: var(--fx-gold); border-radius: 2px; cursor: move; touch-action: none;
+  pointer-events: auto;   /* its layer (`.fx-measure-layer`) passes clicks through; a handle takes them */
+}
+.fx-measure-handle[hidden] { display: none; }
+.fx-measure-handle:hover, .fx-measure-handle.is-dragging { background: var(--fx-text); border-color: var(--fx-gold); }
+/* Alt over a selected path's line: where Alt+click adds a point (a hollow dot; the click passes through to the viewport). */
+.fx-measure-add {
+  position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; box-sizing: border-box; border-radius: 50%;
+  border: 2px solid var(--fx-gold); background: color-mix(in srgb, var(--fx-gold) 30%, transparent); pointer-events: none;
+}
+.fx-measure-add[hidden] { display: none; }
 .fx-measure-modes { display: flex; }
 .fx-measure-modes .fx-asset-tab { flex: 1; justify-content: center; }
 /* The snap mark: one shape per kind, so where the click will land reads at a glance (vertex a square, midpoint a
@@ -3931,9 +3952,10 @@ body.fx-dg-popout-page { margin: 0; height: 100vh; overflow: hidden; background:
 }
 .fx-measure-snap[hidden] { display: none; }
 .fx-measure-snap.is-vertex { background: color-mix(in srgb, var(--fx-gold) 35%, transparent); }
+/* A measurement's own point: a filled dot (a surface's is a ring). */
+.fx-measure-snap.is-measure { border-radius: 50%; background: var(--fx-gold); }
 .fx-measure-snap.is-midpoint { border: 0; width: 12px; height: 11px; background: var(--fx-gold); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .fx-measure-snap.is-bounds { transform: translate(-50%, -50%) rotate(45deg); }
-.fx-measure-snap.is-pivot { border-radius: 50%; width: 12px; height: 12px; background: radial-gradient(circle, var(--fx-gold) 0 2px, transparent 2.5px); }
 .fx-measure-snap.is-faceCentre { border: 0; width: 12px; height: 12px;
   background: linear-gradient(45deg, transparent 42%, var(--fx-gold) 42% 58%, transparent 58%),
               linear-gradient(-45deg, transparent 42%, var(--fx-gold) 42% 58%, transparent 58%); }

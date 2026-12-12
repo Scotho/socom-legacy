@@ -152,9 +152,13 @@ export function dataRows(value: unknown, prefix = '', depth = 0): [string, strin
  */
 export interface InspectorEditor {
   label: string;
-  /** `button`: a press, no value of its own -- its `value` the button's words, `set(true)` the press. */
-  kind: 'text' | 'number' | 'select' | 'check' | 'button';
-  value: string | number | boolean;
+  /**
+   * `button`: a press, no value of its own -- its `value` the button's words, `set(true)` the press. `xyz`: a point's
+   * place, `value` its `[x, y, z]`, drawn as the Transform's Position row (three axis fields, each scrubbed), `set` given
+   * all three.
+   */
+  kind: 'text' | 'number' | 'select' | 'check' | 'button' | 'xyz';
+  value: string | number | boolean | readonly number[];
   /**
    * Each `[value, label, greyed?, group?, note?]`: a greyed one listed, not choosable; a `note` set at its row's right (a
    * map's count, `optionWithNote`); one with a `group` under that header (an
@@ -165,7 +169,9 @@ export interface InspectorEditor {
   covers?: readonly string[];
   title?: string;
   disabled?: boolean;
-  set(value: string | number | boolean): void;
+  set(value: string | number | boolean | readonly number[]): void;
+  /** An `xyz` field's live preview while one of its fields is scrubbed: the point as it would be; null puts it back. */
+  previewPoint?(value: readonly [number, number, number] | null): void;
   /**
    * A number field's live preview while it is scrubbed (`../scrub`; a browser adaptation, FG.R2): the scene follows each
    * value with no edit made; null puts it back as it was (Escape, or just before the release's one edit, `set`).
@@ -381,6 +387,42 @@ export function showInspectorData(dom: Pick<InspectorDom, 'data'>, rows: readonl
       });
       const dd = forgeEl(doc, 'dd', '');
       dd.append(b);
+      return spaced(e, [forgeEl(doc, 'dt', '', e.label), dd]);
+    }
+    if (e.kind === 'xyz') {
+      // A point's place (2026-12-12: "three fields, x, y, z. like a transform widget"): the Transform's axis fields,
+      // scrubbed as they are (`scrubNumber`); a scrub previews, its release or a typed value the one `set`.
+      const was = Array.isArray(e.value) ? e.value as readonly number[] : [0, 0, 0];
+      const row = forgeEl(doc, 'div', 'fx-inspect-xyz');
+      const inputs = [0, 1, 2].map((k) => {
+        const i = forgeEl(doc, 'input', 'fx-num fx-stepper');
+        i.type = 'number';
+        i.step = '1';
+        i.value = String(was[k] ?? 0);
+        i.disabled = e.disabled === true;
+        i.setAttribute('aria-label', `${e.label} ${'XYZ'[k]}`);
+        i.title = `${e.title ? `${e.title} \u00b7 ` : ''}drag to change, click to type`;
+        scrubNumber(i, { rate: 1, digits: 2 });
+        return i;
+      });
+      const now = (): [number, number, number] => inputs.map((i, k) => { const n = Number(i.value); return Number.isFinite(n) ? n : was[k] ?? 0; }) as [number, number, number];
+      let previewing = false;
+      inputs.forEach((i, k) => {
+        const label = forgeEl(doc, 'label', `fx-field fx-field--${'xyz'[k]}`);
+        label.append(forgeEl(doc, 'span', '', 'XYZ'[k]!), i);
+        row.append(label);
+        i.addEventListener('change', () => { if (previewing) { previewing = false; e.previewPoint?.(null); } e.set(now()); });
+        i.addEventListener('fx-scrub', (ev) => {
+          const { value, cancelled } = (ev as CustomEvent<ScrubDetail>).detail;
+          if (cancelled) { if (previewing) { previewing = false; e.previewPoint?.(null); } return; }
+          const p = now();
+          p[k] = value;
+          previewing = true;
+          e.previewPoint?.(p);
+        });
+      });
+      const dd = forgeEl(doc, 'dd', '');
+      dd.append(row);
       return spaced(e, [forgeEl(doc, 'dt', '', e.label), dd]);
     }
     let input: HTMLInputElement | HTMLSelectElement;

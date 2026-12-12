@@ -188,8 +188,10 @@ import { buildTextureInspector, type TextureInspectorHooks } from './panels/text
 import { buildUvEditor, UV_EDITOR_PANEL, type UvEditor } from './panels/uvEditor';
 import { buildHistoryPanel, HISTORY_PANEL } from './panels/historyPanel';
 import { isSurfaceHit } from './surfaceHit';
+import { BoundsView, mapPropBoxes } from './boundsView';
 import { MEASURE_GROUND_GAP, MEASURE_KEYS_HELP, MEASURE_MODES, MEASURE_RADIUS_MAX, MEASURE_RADIUS_MIN, MEASURE_UNITS, MeasureTool, measureOf, measureSettingsOf, SNAP_LABELS, SNAP_ORDER, type MeasureMode, type MeasureSettings, type MeasureUnits } from './measureTool';
 import { ScatterBrush } from './scatterBrush';
+import { ViewportClaim } from './viewportClaim';
 import { buildSurfaceInspector } from './panels/surfaceInspector';
 import { buildScriptGraph, type FlagUse, type GraphStep, type LegendFlag, type LegendSequence, type ScriptView } from './panels/scriptGraph';
 import { FORGE_TRANSFORM_STUBS_HIDDEN_ADAPTATION } from './transformStubs';
@@ -509,6 +511,9 @@ const VIEW_TOGGLES = [
   { id: 'wireframe', label: 'Wireframe', group: 'Draw', on: false },
   { id: 'untextured', label: 'Untextured highlight', group: 'Draw', on: false },
   { id: 'collision', label: 'Collision hull', group: 'Draw', on: false },
+  // Every object's box at once (`./boundsView`; 2026-12-11: "add a new draw toggle, that draws object/prop bounding boxes").
+  { id: 'bounds', label: 'Object bounds', group: 'Draw', on: false },
+  { id: 'measures', label: 'Measurements', group: 'Draw', on: true },
   { id: 'grid', label: 'Workplane', group: 'Draw', on: false },   // the Forge's owner (crispy, OT.R112), 2026-11-16: "don't call it Map grid, instead call it workplane"
   { id: 'spawns', label: 'Gizmos', group: 'Overlays', on: true },
   // The map's AI grid (`./aiMapOverlay`; the Forge's owner (crispy, OT.R112), 2026-11-12): every walkable cell, coloured by its soil.
@@ -1990,6 +1995,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   // The collision hull and the map grid under Draw (the owner, 2026-11-11: no Overlays section here).
   addViewportToggle('collision', 'Collision hull');
+  addViewportToggle('measures', 'Measurements').closest('label')!.title = 'Measurements: the saved measurements of the Measure tool, their lines and labels (each one\u2019s own eye in the Outliner kept as it is); off, none drawn nor picked in the viewport';
+  addViewportToggle('bounds', 'Object bounds').closest('label')!.title = 'Object bounds: every object\u2019s box -- placed objects, the map\u2019s own props and shapes made in Geometry mode -- as a selection draws it, the boxes the Measure tool\u2019s Object Bounds snaps to. Not the collision (Collision hull)';
   addViewportToggle('grid', 'Workplane');
   addViewportToggle('aimap', 'AI Navigation');                       // the map's AI grid (`./aiMapOverlay`; the Forge's owner (crispy, OT.R112), 2026-11-12)
   addViewportToggle('uvchecker', 'UV Checkerboard');                      // every textured surface a checker by its coordinates (2026-12-01)
@@ -3281,6 +3288,23 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * and Controls is wired before the await (FC2-6: an early press of Controls read it before its `let` and threw).
    */
   let playing = false;
+  /**
+   * The Draw menu's Object bounds drawn again (`boundsView`): set where its drawing is made, after `applyView` below is
+   * written, so the switch's turn reaches it through this.
+   */
+  let refreshBounds: () => void = () => {};
+  /**
+   * The Measure tool's reset on a new base (`measureTool.reset`): set where the tool is made, after the base's load
+   * below is written, so the load reaches it through this.
+   */
+  let resetMeasures: () => void = () => {};
+  /**
+   * The Measure tool, once made (below): its saved measurements written with the layout (`layoutNow`), put back by an
+   * open or an undo (`placeAll`), listed in the Outliner (`measureRows`).
+   */
+  let measures: MeasureTool | null = null;
+  /** The Measure dropdown's Show switch kept as the Draw menu's Measurements is (`applyView`); set where it is made. */
+  let syncMeasureShow: () => void = () => {};
   // Opened on the controls of what is going on: Walk / Play while walking or in a match, else the editor's.
   const setHelp = (on: boolean): void => { if (on) showHelpTab(playing ? 'play' : 'editor'); help.hidden = !on; leaseCheck(); };
   helpBtn.addEventListener('click', () => setHelp(true));
@@ -3946,6 +3970,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     onActive: (on) => {
       if (on && navOn) setNavigation(false);                   // Geometry mode taken up (an Outliner row): navigation left
       if (on) { select(null); scatterOff(); }                  // the clutter brush is Object mode's
+      viewportClaim.end();                                     // another mode taken up: Measure, a workplane pick, ended
       toolsRow.classList.toggle('is-geometry', on);
       placeGroup.hidden = on;
       drawGeoInspector();
@@ -4180,7 +4205,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   objectToolTabs.append(scatter.button);
   scatterOff = () => scatter.setOn(false);
   scatter.onToggle = (on) => {
-    if (on) select(null);
+    if (on) { select(null); viewportClaim.end(); }           // the brush taken up: Measure, a workplane pick, ended
     // The tool in use lit: Scatter while it is on, else Select.
     modeBtns.select.classList.toggle('is-on', !on);
     modeBtns.select.setAttribute('aria-selected', String(!on));
@@ -4237,6 +4262,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (on === navOn) return;
     if (on && !discAiNow()) { say('No AI map to edit on this base', true); editModeSel.value = editModePicked(); return; }
     if (on) { geometry?.setActive(false); scatter.setOn(false); }
+    viewportClaim.end();                                       // another mode taken up: Measure, a workplane pick, ended
     navOn = on;
     if (!on) aiPaint.leave(); else aiPaint.enter();          // its Tool Properties (the AI brush) drawn with the mode
     // The overlays left as they are (the Forge's owner (crispy, OT.R112), 2026-11-25: "the same for the ai nav mode" -- no overlay turned off on
@@ -6084,6 +6110,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     }
   };
   const applyView = (): void => {
+    measures?.setDrawn(view.measures);                         // the Draw menu's Measurements
+    syncMeasureShow();                                         // and the Measure dropdown's own switch for it
     for (const v of [baseView, ...pieces.views(), geometry?.view() ?? null]) if (v) applyWorld(v);
     geometry?.setWireframe(view.wireframe);
     geometry?.textureViewChanged();                           // the Texture layer's UV checker box
@@ -6102,6 +6130,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     fit();
     showHullView();
     if (view.collision) scheduleHull();
+    refreshBounds();
     syncAiMap(true);
     for (const [id, i] of viewportToggleInputs) i.checked = view[id];
     workplaneShowIn.checked = view.grid;
@@ -7040,6 +7069,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (tree.length) l.tree = tree;
     // The Outliner's folders and its order (`Layout.folders`, `Layout.order`): the editor's own, sent to no lobby.
     if (folders.length) l.folders = folders.map((f) => ({ name: folderName(f) }));
+    // The saved measurements (`Layout.measurements`, 2026-12-11): the editor's own too, sent to no lobby.
+    const measured = measures?.records() ?? [];
+    if (measured.length) l.measurements = measured;
     if (outlineOrdered) {
       const order = outlineSorted([...roots, ...folders]).flatMap((o) => { const id = idOfRoot.get(o); return id ? [id] : []; });
       if (order.length) l.order = order;
@@ -7198,7 +7230,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
      * (`editorHidden`, by identity), map props and map items (`quickHide`, by key) and geometry objects (by id) out of the
      * view. The editor's view alone, never the layout's -- so it rides with the selection, as a view state. Absent: none.
      */
-    h?: { p: string[]; b: string[]; d: string[]; g: string[]; f?: 1 } };
+    h?: { p: string[]; b: string[]; d: string[]; g: string[]; f?: 1 };
+    /** The saved measurements selected, by their places (2026-12-12: "undo restores which measurement was selected"). Absent: none. */
+    ms?: number[] };
   /** The map's props a step names, by key: the same props while the base stands (a new base, a new set). */
   let baseKept = new Map<string, BaseProp>();
   let selApplying = false;
@@ -7213,6 +7247,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (g && g.objects.length) r.g = g;
     const h = quickHideRecord();
     if (h) r.h = h;
+    const ms = measures?.selectedAll() ?? [];
+    if (ms.length) r.ms = ms;
     return JSON.stringify(r);
   };
   /** The quick hide as a step records it (`SelRecord.h`), or undefined with nothing hidden. */
@@ -7259,7 +7295,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       mapBillboards.highlight(mapDataSelected?.key ?? null);
       if (entityPicked !== r.e) { entityPicked = r.e; drawRulesScene(); }
       geometry?.setSelectionState(r.g);
+      measures?.setSelection(r.ms ?? []);
       showSelection();
+      drawOutliner();
     } finally { selApplying = false; }
   };
   let selSoon = 0;
@@ -7339,6 +7377,25 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     operations.perform(id, args, { admitted, perform: (ctx) => { perform(ctx.step); } });
   /** FUI-6: a map setting's change; its input was taken with no refusal before (the fields close under a hold). */
   const settingsEdit = (perform: () => void): void => { personEdit('settings.set', {}, perform, true); };
+  /**
+   * The saved measurements changed (`measures`; the editor's own, 2026-12-11): one undo step named `words`, saved soon,
+   * the Outliner's rows drawn again. No operation: a measurement is no object of the game's.
+   */
+  const measureEdit = (words: string): void => {
+    keepEarlier = false;
+    const ids = selectionIds();
+    changed();
+    recordEdit(history, layoutText(), ids, ids, { label: words });
+    stampSel();
+    refreshUndo();
+    agentChanged();
+    drawOutliner();
+    refreshInspector();                                        // its name, numbers and Shown as they now are
+  };
+  /** A layout's text without its saved measurements (`restore`: a step that changed them alone). */
+  const withoutMeasurements = (text: string): string => {
+    try { const o = JSON.parse(text) as Record<string, unknown>; delete o['measurements']; return JSON.stringify(o); } catch { return text; }
+  };
   /** The layout's text without the camera: an undo must not jump the view. */
   const layoutText = (): string => { const l = layoutNow(false); return l ? serializeLayout(l) : ''; };
   /**
@@ -7519,6 +7576,20 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const box = new Box3();
     for (const part of basePropMeshes(placement)) box.union(basePropBox(part.object, part.matrix));
     return box.isEmpty() ? basePropBox(o, m) : box;
+  };
+  /**
+   * FG-17: the map's own prop a hit struck -- its placement by model and place (`./hide` `placementOf`), and its whole
+   * box (`wholePropBox`, the yellow box its selection draws) -- or null where the hit is not on one.
+   */
+  const basePropOfHit = (chose: Intersection): BaseProp | null => {
+    if (!baseMap || !baseView || !isUnder(chose.object, baseView.group)) return null;
+    const o = chose.object as Mesh;
+    const model = o.name.replace(/ \((lod|flare)\)$/, '');
+    const m = new Matrix4();
+    if (o instanceof InstancedMesh && chose.instanceId !== undefined) { o.getMatrixAt(chose.instanceId, m); m.premultiply(o.matrixWorld); }
+    else m.copy(o.matrixWorld);
+    const found = placementOf(baseMap, model, m.elements);
+    return found ? { ...found, model, object: o, instance: o instanceof InstancedMesh && chose.instanceId !== undefined ? chose.instanceId : null, matrix: m, box: wholePropBox(found, o, m) } : null;
   };
   /** FG-47: a member's place and turn (`./group` `Pose`); a marker's turn is its yaw. */
   const isMarker = (r: Object3D): boolean => !!r.userData['forgeObject'] || !!r.userData['forgeSpawn'] || !!r.userData['forgeRespawn'] || !!r.userData['forgeFlare'] || !!r.userData['forgeNpc'] || !!r.userData['forgeBomb'] || !!r.userData['forgeHostage'] || !!r.userData['forgeZone'] || !!r.userData['forgePoint'] || !!r.userData['forgeView'] || !!r.userData['forgeTurret'] || !!r.userData['forgeDoor'] || !!r.userData['forgeGate'] || !!r.userData['forgeBarrier'] || !!r.userData['forgeSwitch'] || !!r.userData['forgeTrigger'];
@@ -8495,6 +8566,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   }
   /** The placements' Transform field being dragged (`./scrub`), left as the drag has it by a refresh, as a typed one is. */
   let placeScrubbed: HTMLInputElement | null = null;
+  /** The saved measurement the Inspector shows (selected, and nothing else is), or null. */
+  const measurePicked = (): number | null => (measuresInspected().length === 1 ? measuresInspected()[0]! : null);
+  /** Every saved measurement the Inspector shows (selected, and nothing else is). */
+  const measuresInspected = (): number[] =>
+    !selected && !isGroup() && !baseSelected && !mapDataSelected && entityPicked === null && !geoPicks.size && !dataPicks.size ? measures?.selectedAll() ?? [] : [];
   const refreshInspectorFields = (): void => {
     const s = selected;
     // The Transform section is shown only for a selection (the Forge's owner (crispy, OT.R112), 2026-11-25: "remove the transform from the
@@ -8504,6 +8580,16 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     fyaw.disabled = isGroup() || editsLocked();             // FG-47 (the review's F1): the lobby's lock holds the yaw too
     inspectKind.textContent = isGroup() ? 'Group' : baseSelected ? 'Map prop' : s ? kindOf(s) : '';
     const entity = !s && !isGroup() && !baseSelected && entityPicked !== null ? rulesEntityRefs().find((e) => e.ref === entityPicked) : undefined;
+    // A saved measurement (2026-12-11: "renaming measurements ... through the inspector as a field"): its kind and name in
+    // the head, its fields below (`inspectorEditors`); no Transform -- its points move by their handles.
+    const measured = measurePicked();
+    const measuredMany = measuresInspected();
+    if (measured !== null || measuredMany.length > 1) {
+      inspectKind.textContent = measured !== null ? 'Measurement' : 'Measurements';
+      inspectName.textContent = measured !== null ? measures?.records()[measured]?.name ?? '' : `${measuredMany.length} measurements`;
+      fields.dataset['empty'] = '1';
+      return;
+    }
     if (entity) {
       // FCW-32 step 4 (D4): a rules entity picked from its Outliner row -- its place and turn, each a planner edit by its id.
       inspectKind.textContent = RULES_ENTITY_WORD[entity.kind];
@@ -9212,7 +9298,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
             // OBJECT_OPACITY_FROM_TO: its object, from and to (percent), and how long -- the script held till it is done.
             objectField('Object', 'target', null);
             const pct = (x: number | undefined, none: number): number => Math.round((x ?? none) * 100);
-            const toUnit = (v: string | number | boolean): number => { const x = Number(v); return Number.isFinite(x) ? Math.min(1, Math.max(0, x / 100)) : 1; };
+            const toUnit = (v: string | number | boolean | readonly number[]): number => { const x = Number(v); return Number.isFinite(x) ? Math.min(1, Math.max(0, x / 100)) : 1; };
             field('From %', { kind: 'number', value: pct(st.fadeFrom, 1), title: 'Its opacity at the start, 0 (unseen) to 100 (as drawn)',
               set: (v) => change('fadeFrom', at((l) => { l[k] = { ...l[k]!, fadeFrom: toUnit(v) }; })) });
             field('To %', { kind: 'number', value: pct(st.fadeTo, 0), title: 'Its opacity at the end, 0 (unseen) to 100 (as drawn). Its collision stays as it is',
@@ -9875,6 +9961,47 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   const inspectorEditors = (): InspectorEditor[] => {
     const s = isGroup() || baseSelected ? null : selected;
+    // A saved measurement: its name typed as every object's (the Outliner's double-click too), its mode and numbers
+    // shown, whether it is drawn (the Outliner's eye). Each change one undo step (`measureEdit`).
+    const measured = measurePicked();
+    const measuredMany = measuresInspected();
+    if (measured === null && measuredMany.length > 1 && measures) {
+      // Several: shown or hidden together.
+      const tool = measures, recs = tool.records();
+      const allShown = measuredMany.every((k) => !recs[k]?.hidden);
+      return [{ label: 'Shown', kind: 'check', value: allShown, covers: ['measure.hidden'], title: 'Every selected measurement drawn in the viewport (each Outliner eye); hidden, they stay saved',
+        set: (v) => { let n = 0; for (const k of measuredMany) if (tool.setShown(k, !!v)) n++; if (n) measureEdit(`${v ? 'Show' : 'Hide'} ${n} measurements`); } }];
+    }
+    if (measured !== null && measures) {
+      const tool = measures, m = tool.records()[measured];
+      if (!m) return [];
+      // Each point a handle moves, as the Transform's Position row (2026-12-12: "three fields, x, y, z. like a transform
+      // widget, so that I can use the same drag/interaction ux"): game units; a drag previews it, its release one edit.
+      const editable = m.mode === 'height' ? [0] : m.mode === 'area' ? [0, 1] : m.points.map((_, k) => k);
+      const pointWord = (k: number): string => (m.mode === 'height' ? 'Point' : m.mode === 'area' ? `Corner ${k + 1}` : m.mode === 'angle' && k === 1 ? 'Corner' : `Point ${k + 1}`);
+      const round = (v: number): number => Math.round(v * 100) / 100;
+      const withPoint = (k: number, p: readonly number[]): (readonly number[])[] => (m.mode === 'height' ? [p] : m.points.map((q, j) => (j === k ? p : q)));
+      const pointRows: InspectorEditor[] = editable.filter((k) => m.points[k]).map((k) => ({
+        label: pointWord(k), kind: 'xyz', value: m.points[k]!.map(round), covers: [`measure.point.${k}`],
+        title: 'Its place in the world, game units (y up)',
+        previewPoint: (p) => { tool.setPoints(measured, p ? withPoint(k, p) : (m.mode === 'height' ? [m.points[0]!] : m.points)); },
+        set: (v) => {
+          const nums = Array.isArray(v) ? (v as readonly number[]) : [];
+          if (nums.length !== 3 || nums.some((n) => !Number.isFinite(n))) { refreshInspector(); return; }
+          if (tool.setPoints(measured, withPoint(k, nums))) measureEdit('Move measurement point');
+        },
+      }));
+      return [
+        { label: 'Name', kind: 'text', value: m.name, covers: ['measure.name'], title: 'Its name in the Outliner and on its label in the viewport',
+          set: (v) => { if (tool.rename(measured, String(v))) measureEdit(`Rename ${m.name}`); } },
+        { label: 'Mode', kind: 'select', value: m.mode, disabled: true, covers: ['measure.mode'], options: MEASURE_MODES.map(([v, w]) => [v, w] as const),
+          title: 'What it measures (set as it is made)', set: () => undefined },
+        { label: 'Measures', kind: 'text', value: tool.wordsOf(measured) ?? '', disabled: true, covers: ['measure.words'], title: 'Its numbers, as its label says them', set: () => undefined },
+        { label: 'Shown', kind: 'check', value: !m.hidden, covers: ['measure.hidden'], title: 'Drawn in the viewport (the Outliner\u2019s eye); hidden, it stays saved',
+          set: (v) => { if (tool.setShown(measured, !!v)) measureEdit(v ? `Show ${m.name}` : `Hide ${m.name}`); } },
+        ...pointRows,
+      ];
+    }
     // A map's own ambient effect (Map Data's Ambient Effects; the owner, 2026-11-10: "add play/pause to map data ambient
     // objects"): its sounds played and stopped here, as a placed one's (`previewAmbientSound`), with what it is.
     if (!s && mapDataSelected?.kind === 'ambients' && baseMap) {
@@ -11129,13 +11256,17 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /** The double-click's window for a folder's rename (ms; a browser adaptation's own value, about a desktop's default). */
   const OUTLINER_RENAME_MS = 450;
   const renameFolderInline = (f: Object3D, words: HTMLElement): void => {
+    renameRowInline(words, folderName(f), 'Folder name', (name) => setFolderName(f, name));
+  };
+  /** A row's name typed in place of its words: Enter or a click away keeps it (`apply`), Esc lets it go. */
+  const renameRowInline = (words: HTMLElement, current: string, label: string, apply: (name: string) => void): void => {
     if (outlinerRenaming) return;
     const li = words.closest('li');
     const field = el(doc, 'input', 'fx-row-rename');
     field.type = 'text';
     field.maxLength = 48;
-    field.value = folderName(f);
-    field.setAttribute('aria-label', 'Folder name');
+    field.value = current;
+    field.setAttribute('aria-label', label);
     outlinerRenaming = true;
     if (li) li.draggable = false;
     words.replaceWith(field);
@@ -11146,7 +11277,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (done) return;
       done = true;
       outlinerRenaming = false;
-      if (keep) setFolderName(f, field.value);
+      if (keep) apply(field.value);
       if (field.isConnected) field.replaceWith(words);
       if (li) li.draggable = true;
       if (outlinerRedrawWaiting || keep) { outlinerRedrawWaiting = false; drawOutliner(); }
@@ -12257,6 +12388,111 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         return r;
       })];
     };
+    // User Objects' Measurements folder (2026-12-11: "show them in the outliner under a measurements folder"): the saved
+    // measurements, a level under it; none, no folder. Each row's eye shows or hides it, a click selects it (its points
+    // handles in the viewport), a double-click renames it.
+    const measureRows = (): HTMLLIElement[] => {
+      const tool = measures;
+      if (!tool || !tool.count()) return [];
+      const recs = tool.records();
+      const items = recs.map((m, i) => ({ m, i })).filter(({ m }) => !q || m.name.toLowerCase().includes(q));
+      if (q && !items.length) return [];
+      const open = !!q || !measuresFolded;
+      const sel = new Set(tool.selectedAll());
+      const li = el(doc, 'li', 'fx-folder-row fx-map-kind');
+      treeDepth(li, 1);
+      const caret = el(doc, 'button', 'fx-tree-caret fx-row-caret', open ? '\u25be' : '\u25b8');
+      caret.type = 'button';
+      caret.tabIndex = -1;
+      caret.setAttribute('aria-hidden', 'true');
+      li.append(caret);
+      li.insertAdjacentHTML('beforeend', icon('folder'));
+      li.append(el(doc, 'span', 'fx-row-label', 'Measurements'), el(doc, 'span', 'fx-dim', String(recs.length)));
+      li.dataset['measureFolder'] = '';
+      li.setAttribute('aria-expanded', String(open));
+      li.title = `Your saved measurements (the Measure tool's): saved with the layout, never sent online. Click to ${open ? 'fold' : 'show'} them`;
+      li.classList.toggle('is-implicit', !open && sel.size > 0);
+      li.addEventListener('click', () => { measuresFolded = !measuresFolded; drawOutliner(); });
+      if (!open) return [li];
+      return [li, ...items.map(({ m, i }) => {
+        const r = el(doc, 'li', 'fx-measure-item');
+        r.dataset['measurement'] = String(i);
+        r.insertAdjacentHTML('beforeend', icon('ruler'));
+        const words = el(doc, 'span', 'fx-row-label', m.name);
+        r.append(words);
+        r.classList.toggle('is-on', sel.has(i));
+        r.classList.toggle('is-hidden-here', !!m.hidden);
+        // The eye of a selected row turns every selected one with it (as the placements' eye does).
+        const group = sel.has(i) ? [...sel] : [i];
+        const eye = eyeButton(!!m.hidden, m.name, () => {
+          let n = 0;
+          for (const k of group) if (tool.setShown(k, !!m.hidden)) n++;
+          if (n) measureEdit(n === 1 ? `${m.hidden ? 'Show' : 'Hide'} ${m.name}` : `${m.hidden ? 'Show' : 'Hide'} ${n} measurements`);
+        });
+        // Shown or hidden in the viewport alone: a measurement is never in the game.
+        eye.title = m.hidden ? 'Hidden in the viewport (still saved). Click to show it.' : 'Shown in the viewport. Click to hide it (it stays saved).';
+        eye.setAttribute('aria-label', m.hidden ? `Show ${m.name}` : `Hide ${m.name}`);
+        r.append(eye);
+        r.title = `${m.name}: ${tool.wordsOf(i) ?? ''}. Click to select it (its points become handles to drag; Shift selects the rows from the last one clicked, Ctrl adds or takes it out); double-click to frame it; drag to reorder; its name in the Inspector; Delete deletes the selected`;
+        // As every other row of the Outliner: Shift the rows from the last one clicked to this; Ctrl (Cmd) this one in or out; else this one alone.
+        r.addEventListener('click', (e) => {
+          const now = tool.selectedAll();
+          let next: number[];
+          if (e.shiftKey && measureAnchor !== null && measureAnchor < recs.length) {
+            const [a, b] = [Math.min(measureAnchor, i), Math.max(measureAnchor, i)];
+            next = items.filter(({ i: k }) => k >= a && k <= b).map(({ i: k }) => k);
+          } else if (e.ctrlKey || e.metaKey) {
+            measureAnchor = i;
+            next = now.includes(i) ? now.filter((k) => k !== i) : [...now, i];
+          } else {
+            measureAnchor = i;
+            next = [i];
+          }
+          select(null);
+          tool.setSelection(next);
+          drawOutliner();
+          refreshInspector();
+        });
+        // Double-click: framed, as an object's row frames it (its name is the Inspector's).
+        r.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          select(null);
+          tool.select(i);
+          measureAnchor = i;
+          frameMeasures([i]);
+          drawOutliner();
+          refreshInspector();
+        });
+        // Dragged onto another row of the folder: put in its place (the list's order, saved).
+        r.draggable = !q;
+        r.addEventListener('dragstart', (e) => {
+          e.stopPropagation();
+          measureDragFrom = i;
+          e.dataTransfer?.setData('text/plain', m.name);
+          if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+        });
+        r.addEventListener('dragover', (e) => {
+          if (measureDragFrom === null) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        });
+        r.addEventListener('drop', (e) => {
+          if (measureDragFrom === null) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const from = measureDragFrom;
+          measureDragFrom = null;
+          if (tool.move(from, i)) measureEdit('Reorder measurements');
+        });
+        r.addEventListener('dragend', () => { measureDragFrom = null; });
+        treeDepth(r, 2);
+        const room = el(doc, 'i', 'fx-row-caret fx-row-caret-room');
+        room.setAttribute('aria-hidden', 'true');
+        r.prepend(room);
+        return r;
+      })];
+    };
     const geoShown = !!geometry && (base?.kind === 'map' || base?.kind === 'blank');
     const madeGeoRows = geoShown ? [
       ...madeFolder('Geometry', madeGeo, () => geoMadeFolded, () => { geoMadeFolded = !geoMadeFolded; }, 'The level geometry you made (Geometry layer)'),
@@ -12267,8 +12503,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       ...(nestedView ? outlineChildren(null).flatMap((r) => filtered(r, 1)) : roots.filter((r) => shown(r) && userMatches(r)).map((r) => userRow(r, 1))),
       ...(outlinerOff.has('rules') ? [] : entityRows.map(indented)),
       ...madeGeoRows,
+      ...measureRows(),
     ];
     const userCount = userRows.filter((li) => !li.classList.contains('fx-folder-row')).length
+      + (!q && measuresFolded ? measures?.count() ?? 0 : 0)
       + (geoShown && (!!q ? false : geoMadeFolded) ? madeGeo.length : 0) + (geoShown && (!!q ? false : colMadeFolded) ? madeCol.length : 0);
     treeRoots.push(sectionRow('user', 'User Objects', userCount, picks.size > 0 || entityPicked !== null || madeGeo.some((o) => o.selected) || madeCol.some((o) => o.selected)));
     if (!foldedSections.has('user')) {
@@ -12346,6 +12584,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   let outlinerSoon = 0;
   /** User Objects' Geometry folder folded (bug 18): open until folded. The map's is a kind (`openMapKinds`), folded until opened. */
   let geoMadeFolded = false;
+  /** The Outliner's Measurements folder folded (`measureRows`). */
+  let measuresFolded = false;
+  /** The measurement row last clicked (Shift selects from it), and the one being dragged to a new place. */
+  let measureAnchor: number | null = null;
+  let measureDragFrom: number | null = null;
   /** User Objects' Collision folder folded (the Outliner's own, never the layout's). */
   let colMadeFolded = false;
   /** The geometry row last clicked: where a Shift range in its folder starts (the user rows' and map rows' way). */
@@ -12480,6 +12723,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (o === null && entityPicked !== null) { entityPicked = null; drawRulesScene(); }
     folderPicks.clear();                                        // a placement (or nothing) selected lets a folder go
     geoPicks.clear();                                           // and the geometry objects picked
+    measures?.select(null);                                     // and a measurement
     picks.only(o);
     basePicks.clear();
     showSelection();
@@ -12564,6 +12808,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (opened) drawOutliner();
     outliner.querySelector<HTMLElement>('li.is-on:not(.fx-tree-branch)')?.scrollIntoView?.({ block: 'nearest' });
   };
+  /** Saved measurements framed: their points' box, a grid step's room round it (a flat line's box has no depth). */
+  const frameMeasures = (indices: readonly number[]): void => {
+    const b = measures?.bounds(indices);
+    if (b) focusOnBounds(b.expandByScalar(Math.max(gridStep, 1)));
+  };
   const frameSelection = (): void => {
     // Geometry mode: its own selection framed -- the objects, faces, edges or points (`./geometry/editor`).
     if (geometry?.isActive()) {
@@ -12571,6 +12820,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (b) focusOnBounds(b); else say('Frame: select geometry first');
       return;
     }
+    // The selected measurements alone (2026-12-12: "frame it"): their points' box.
+    const measuredNow = measures?.selectedAll() ?? [];
+    if (measuredNow.length && picks.size + basePicks.size + geoPicks.size + dataPicks.size === 0 && !mapDataSelected) { frameMeasures(measuredNow); return; }
     revealSelectionInOutliner();                               // F shows the selection in the tree too
     // F (and the menu's row) frames a selected map data item as its double-click does.
     if (mapDataSelected && picks.size + basePicks.size + geoPicks.size === 0) { frameMapData(mapDataSelected); return; }
@@ -12711,6 +12963,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * The press is the pick's alone (taken before the tools hear it).
    */
   let workplanePicking = false;
+  /**
+   * The tool over the viewport (the Measure tool, the workplane pick): while one holds it, the other tools' pointer input
+   * stops at the viewport and their brushes hide (`./viewportClaim`); another tool taken up ends it (`endViewportClaim`).
+   */
+  const viewportClaim = new ViewportClaim(viewport, input);
   /** The world axis a view looks most along, turned back toward the camera: an orthographic view's workplane normal. */
   const viewAxisNormal = (look: Vector3): Vector3 => {
     const k = [Math.abs(look.x), Math.abs(look.y), Math.abs(look.z)];
@@ -12783,6 +13040,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const endWorkplanePick = (): void => {
     if (!workplanePicking) return;
     workplanePicking = false;
+    viewportClaim.letGo('workplane');
     workplanePreview.visible = false;
     input.style.cursor = '';
     workplanePickBtn.classList.remove('is-on');
@@ -12791,6 +13049,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   workplanePickBtn.addEventListener('click', () => {
     if (workplanePicking) { endWorkplanePick(); return; }
     workplanePicking = true;
+    viewportClaim.take('workplane', endWorkplanePick);         // the active tool held off while the pick is under way
     workplanePickBtn.classList.add('is-on');
     input.style.cursor = sampleCursor();
     surfaceMenu.open = false;
@@ -12806,7 +13065,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     setWorkplane(got.w);
     say(isFlatWorkplane(workplane) ? `Workplane at height ${workplane.at[1]}` : 'Workplane set onto the surface');
   }, true);
-  viewport.addEventListener('pointermove', (e) => { if (workplanePicking) drawWorkplanePreview(ndcOf(e)); });
+  // Heard on the way down (capture), as the pick's press is: the pick holds the viewport (`viewportClaim`), which keeps
+  // the pointer from everything past the viewport's own capture -- its preview gizmo drawn here would never follow it.
+  viewport.addEventListener('pointermove', (e) => { if (workplanePicking) drawWorkplanePreview(ndcOf(e)); }, true);
   // Each view its own workplane (`workplaneForView`), from the view shown now.
   onViewportViewChanged = workplaneForView;
   workplaneForView(fly.forgeViewportView());
@@ -15100,6 +15361,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     pageShot?.driver.stop('map');                             // R5-B: a new base ends the agent's camera shot
     clearAll();
     geometry?.reset();                                        // the old base's geometry goes (bug 1: kept in its layout's saves)
+    resetMeasures();                                          // the Measure tool's lines: the old base's points
     heldContentMap = null;                                    // R7-6: a base change ends the boot's kept answer
     base = b;
     if (ownProps) { baseContentProps = ownProps; scene.add(ownProps); }
@@ -15357,6 +15619,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       // The tree (`Layout.tree`), by the placements' places in the layout as they now stand.
       folders.length = 0;
       for (const f of l.folders ?? []) folders.push(newFolder(f.name));
+      measures?.load(l.measurements ?? []);                    // the saved measurements, as the layout has them
       const placed = outlineIds();
       for (const [c, pr] of l.tree ?? []) { const child = placed.get(c), parent = placed.get(pr); if (child && parent && child !== parent) parentOf.set(child, parent); }
       outlineOrder = (l.order ?? []).flatMap((id) => { const o = placed.get(id); return o ? [o] : []; });
@@ -15377,8 +15640,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const restore = (raw: string | null, word: string, quiet = false): void => {   // quiet: no toast (the History scrubber)
     if (raw === null || busy) return;
     const step = decodeHistoryStep(raw);
-    // Bug 20: a step that changed only the geometry leaves the placements as they stand (no rebuild of the layout).
-    if (step.text === layoutText()) {
+    // Bug 20: a step that changed only the geometry leaves the placements as they stand (no rebuild of the layout); one
+    // that changed only the saved measurements too, them put back alone.
+    const now = layoutText();
+    const measuresOnly = step.text !== now && withoutMeasurements(step.text) === withoutMeasurements(now);
+    if (step.text === now || measuresOnly) {
+      if (measuresOnly) { measures?.load(parseForgeLayout(step.text).measurements ?? []); changed(); drawOutliner(); }
       restoreGeometry(step.geo ?? 0);
       applySel(step.sel, step.picked);
       stampSel();                                              // the selection as it stands now (an object gone since: left out)
@@ -15840,14 +16107,19 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const MEASURE_SETTINGS_KEY = 'forge.measure';
   /** The map's metres a game unit: the base map's own scale, else a blank floor's 10 units a metre (`fly.setScale`'s). */
   const metresPerUnitNow = (): number => shotMetersPerUnit() ?? 0.1;
+  /** The Measure tool's sight lines to box points (`sightTo`). */
+  const sightRay = new Raycaster();
   /** The Measure tool (`./measureTool`), its button in the viewport's bar (`measureBtn`). */
   const measureTool = new MeasureTool({
     doc, viewport, input, scene, camera: () => fly.viewportCamera(),
     pickSurface: (ndc) => pickSurface(ndc, []),
+    faceAt: (ndc) => geometry?.faceAt(ndc) ?? null,           // the geometry's whole faces: snaps on their own edges
     // The workplane (2026-12-08: "when I click on a surface, I expect it to start measuring from the surface of where I click"): the
     // surface under the pointer wins; the workplane only where there is none, or where it lies on that surface (a
     // workplane level with the floor) -- then on its grid at the toolbar's step while Workplane Grid is on (Ctrl
     // flipping it, as for every move). The workplane hidden, never.
+    // A locked axis stepped on the grid (Ctrl's flip turning it off, as on the workplane).
+    gridStep: () => (ctrlSnapFlip ? null : gridStep),
     workplanePoint: (ndc, grid) => {
       if (!view.grid) return null;
       const onPlane = workplaneHitAt(ndc);
@@ -15856,11 +16128,20 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (surface && Math.abs(surface.distance - onPlane.distance) > Math.max(WORKPLANE_SEE_TOLERANCE, onPlane.distance * 1e-3)) return null;
       return onWorkplane(workplane, onPlane.point, grid !== ctrlSnapFlip ? gridStep : null);
     },
-    // Object Bounds and Pivot: a placement's box and its own origin -- a thing seen whole. The map's geometry pieces
-    // give none: their boxes are unseen, their corners and face centres in the air over a floor clicked (2026-12-08).
-    objectAt: (hit) => {
-      const root = forgeRootOf(hit.object);
-      return root ? { box: new Box3().setFromObject(root), pivot: root.getWorldPosition(new Vector3()) } : null;
+    // Object Bounds: every object's box, as the Draw menu's Object bounds draws them (`objectBoxes`). The map's own world
+    // pieces give none: their boxes are unseen, their corners and face centres in the air over a floor clicked (2026-12-08).
+    objectBoxes: () => objectBoxes(),
+    // The sight line to a box's point, as the camera sees it (`setFromCamera` at the point's own place on screen, so a
+    // flat view's straight rays too), over what `pickSurface` sees: only a point seen is offered.
+    sightTo: (p) => {
+      const cam = fly.viewportCamera();
+      const v = p.clone().project(cam);
+      sightRay.setFromCamera(new Vector2(v.x, v.y), cam);
+      const distance = sightRay.ray.origin.distanceTo(p);
+      sightRay.far = distance;
+      const hits = sightRay.intersectObjects([...roots, ...worldTargets()], true).filter((h) => isSurfaceHit(h) && shown(h.object));
+      sightRay.far = Infinity;
+      return { distance, hits: hits.map((h) => ({ point: h.point, distance: h.distance })) };
     },
     groundBelow,
     metresPerUnit: metresPerUnitNow,
@@ -15870,11 +16151,57 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     say: (w) => pop(w),
     isToggleKey: (e) => isShortcut('view.measure', e),
     onToggle: (on) => {
+      // On, it holds the viewport: the active tool's input and brush held off till it is off (`./viewportClaim`).
+      if (on) viewportClaim.take('measure', () => measureTool.setOn(false)); else viewportClaim.letGo('measure');
       measureBtn.classList.toggle('is-on', on);
       measureBtn.setAttribute('aria-pressed', String(on));
     },
     onSettings: (m) => drawMeasurePanel(m),
+    // A measurement made, a point dragged, the selected one deleted: one undo step each, the Outliner's rows redrawn.
+    onEdit: (words) => measureEdit(words),
+    // One picked in the viewport (its line, its label): the page's own selection let go, its row lit.
+    onSelect: (i) => {
+      // The page's own selection let go, the tool's kept (one or several); a step of the history as any pick is.
+      if (i !== null) { const keep = measureTool.selectedAll(); select(null); measureTool.setSelection(keep); measureAnchor = i; }
+      drawOutliner();
+      refreshInspector();
+      noteSelectionSoon();
+    },
+    // A duplicate or a paste lands two grid steps along x from what it copies, as a placement's duplicate does.
+    copyOffset: () => [gridStep * 2, 0, 0],
   });
+  measures = measureTool;
+  measureTool.setDrawn(view.measures);
+  resetMeasures = () => measureTool.reset();
+  /**
+   * The Draw menu's Object bounds (`./boundsView`): every placed object's box (as its selection's, `refreshBox`), every
+   * one of the map's own props' (`wholePropBox`'s, read in one walk), every Geometry-mode shape's; none while playing.
+   * Read again a few times a second while on (`boundsEvery`), so a move, a placement or an edit shows soon after.
+   */
+  const boundsView = new BoundsView();
+  scene.add(boundsView.lines);
+  /**
+   * Every object's box drawn now, read at most every `BOUNDS_FRESH_MS` (the Measure tool asks at each pointer move):
+   * the boxes the Draw menu's Object bounds draws and the Measure tool's Object Bounds snaps to, one list for both.
+   */
+  const BOUNDS_FRESH_MS = 250;
+  let boxesRead: { at: number; boxes: Box3[] } | null = null;
+  const objectBoxes = (fresh = false): readonly Box3[] => {
+    const now = performance.now();
+    if (fresh || !boxesRead || now - boxesRead.at >= BOUNDS_FRESH_MS) {
+      boxesRead = { at: now, boxes: [
+        ...roots.filter((r) => shown(r)).map((r) => new Box3().setFromObject(r)).filter((b) => !b.isEmpty()),
+        ...(baseView ? mapPropBoxes(baseView.group, shown) : []),
+        ...(geometry?.shapeBounds() ?? []),
+      ] };
+    }
+    return boxesRead.boxes;
+  };
+  refreshBounds = () => {
+    const on = view.bounds && !playing;
+    boundsView.lines.visible = on;
+    if (on) boundsView.set(objectBoxes(true));
+  };
   /**
    * The Measure tool's settings in its dropdown (`measurePill`; 2026-12-08: "measure tool need a bunch of settings"): what a point
    * snaps to, how near it catches, the axis lock, the units; Clear All and Copy. Kept in this browser (`MEASURE_SETTINGS_KEY`).
@@ -15890,9 +16217,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     return row;
   };
   const SNAP_TITLES: Readonly<Record<string, string>> = {
-    vertex: 'A corner of the face under the pointer', midpoint: 'The middle of an edge of the face under the pointer',
-    bounds: 'A corner, or the middle of a side, of the box of the placed object under the pointer (a prop, a marker)',
-    pivot: 'The origin of the placed object under the pointer (a prop, a marker)', faceCentre: 'The middle of the face under the pointer',
+    vertex: 'A corner of the face under the pointer',
+    measure: 'A point of a measurement already made (an end, a corner, a point of a path), or of the one under way',
+    midpoint: 'The middle of an edge of the face under the pointer',
+    bounds: 'A corner, or the middle of a side, of the box of an object the pointer has passed over (a prop, a marker, a shape made in Geometry mode) -- offered beside it too, where its corners stand in the air',
+    faceCentre: 'The middle of the face under the pointer',
     edge: 'The nearest point of an edge of the face under the pointer', grid: 'A point of the workplane\u2019s grid, at the toolbar\u2019s grid step, where the pointer sees the workplane (shown)',
     surface: 'Anywhere on a surface, when nothing else is near',
   };
@@ -15903,6 +16232,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     path: 'Point after point: each leg and the whole length; double-click or Enter ends it, Backspace takes the last point back',
     angle: 'Three points: the angle at the middle one',
     height: 'One point: straight down to the next surface below it, the height above it (shown under the pointer)',
+    area: 'Two opposite corners: a rectangle in the plane of the surface clicked first (a floor, a wall) -- its two sides, its area and its perimeter',
   };
   const measureModeRow = el(doc, 'div', 'fx-asset-tabs fx-geo-layer-tabs fx-measure-modes');
   measureModeRow.setAttribute('role', 'tablist');
@@ -15947,20 +16277,40 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     measureRow(label, title, sel);
     return sel;
   };
+  // The saved measurements drawn or not, here as well as the Draw menu's Measurements (2026-12-12: "a toggle in the
+  // measurement dropdown panel ... so that we don't have to open the display panel"): the one switch, `view.measures`.
+  const measureShowIn = el(doc, 'input');
+  measureShowIn.type = 'checkbox';
+  measureShowIn.setAttribute('aria-label', 'Show measurements');
+  measureShowIn.addEventListener('change', () => { view.measures = measureShowIn.checked; applyView(); measureShowIn.blur(); });
+  const measureShowRow = el(doc, 'label', 'fx-surface-row');
+  measureShowRow.title = 'The saved measurements drawn in the viewport (the Display menu\u2019s Draw > Measurements, the same switch); off, none drawn nor picked, each kept';
+  measureShowRow.append(measureShowIn, el(doc, 'span', '', 'Show measurements'));
+  measurePanel.append(measureShowRow);
+  syncMeasureShow = () => { measureShowIn.checked = view.measures; };
+  syncMeasureShow();
   const unitsSel = choiceSelect<MeasureUnits>('Units', 'The numbers in metres (by the map\u2019s own scale), game units, or both', MEASURE_UNITS, (v) => measureTool.setSettings({ units: v }));
   const clearMeasures = el(doc, 'button', 'fx-tool', 'Clear All');
   clearMeasures.type = 'button';
-  clearMeasures.addEventListener('click', () => { measureTool.clear(); clearMeasures.blur(); });
+  clearMeasures.addEventListener('click', () => {
+    clearMeasures.blur();
+    if (!measureTool.count()) return;
+    measureTool.clear();
+    measureEdit('Clear measurements');                         // one undo step brings them all back
+  });
   const copyMeasure = el(doc, 'button', 'fx-tool', 'Copy');
   copyMeasure.type = 'button';
   copyMeasure.addEventListener('click', () => {
     copyMeasure.blur();
-    const words = measureTool.lastWords();
+    // The selected measurement's (its name and numbers), else the newest one's.
+    const at = measureTool.selected() ?? (measureTool.count() ? measureTool.count() - 1 : null);
+    const rec = at === null ? undefined : measureTool.records()[at];
+    const words = rec ? `${rec.name}: ${measureTool.wordsOf(at!) ?? ''}` : null;
     if (!words) { pop('Measure: nothing measured yet'); return; }
     void navigator.clipboard?.writeText(words).then(() => pop(`Copied: ${words}`), () => pop('Measure: the clipboard refused it'));
   });
   const measureButtons = el(doc, 'div', 'fx-workplane-buttons fx-snap-section-start');
-  measureButtons.title = 'Clear All: every line let go (Delete). Copy: the last measurement\u2019s numbers to the clipboard';
+  measureButtons.title = 'Clear All: every saved measurement deleted (one undo brings them back). Copy: the selected measurement\u2019s name and numbers to the clipboard, else the newest one\u2019s';
   measureButtons.append(clearMeasures, copyMeasure);
   measurePanel.append(measureButtons);
   function drawMeasurePanel(m: MeasureSettings): void {
@@ -15974,6 +16324,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   }
   drawMeasurePanel(measureTool.settings());
   measureBtn.addEventListener('click', () => { measureTool.toggle(); measureBtn.blur(); });
+  // A tool of the toolbars picked (Object mode's Select, a Geometry tool, a layer, AI Navigation's brush): the tool over
+  // the viewport ended, that tool's own input back.
+  doc.addEventListener('click', (e) => {
+    const b = (e.target as Element | null)?.closest?.('.fx-paint-tools button, .fx-paint-tools [role="tab"]');
+    if (b && !measureBtn.contains(b) && !workplanePickBtn.contains(b)) viewportClaim.end();
+  }, true);
   /** The hull under the cursor (`./placement` `restingPoint`): snap on x/z, then the probe's surface. */
   /**
    * A bomb marker's point (the owner, 2026-11-06; a browser adaptation, FG.R2): the higher of the resting point
@@ -16115,15 +16471,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // A placement of a kind its View switch hides is passed over, as nothing there.
     const struck = forgeRootOf(chose?.object ?? null);
     if (struck) return rootSelectable(struck) ? { kind: 'root', r: struck } : null;
-    if (selectMapProps && chose && baseMap && baseView && isUnder(chose.object, baseView.group)) {
-      // FG-17: one of the map's own props -- its placement by model and place (`./hide` `placementOf`).
-      const o = chose.object as Mesh;
-      const model = o.name.replace(/ \((lod|flare)\)$/, '');
-      const m = new Matrix4();
-      if (o instanceof InstancedMesh && chose.instanceId !== undefined) { o.getMatrixAt(chose.instanceId, m); m.premultiply(o.matrixWorld); }
-      else m.copy(o.matrixWorld);
-      const found = placementOf(baseMap, model, m.elements);
-      if (found) return { kind: 'base', b: { ...found, model, object: o, instance: o instanceof InstancedMesh && chose.instanceId !== undefined ? chose.instanceId : null, matrix: m, box: wholePropBox(found, o, m) } };
+    if (selectMapProps && chose) {
+      const b = basePropOfHit(chose);
+      if (b) return { kind: 'base', b };
     }
     return null;
   };
@@ -16953,6 +17303,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   const setPlaying = (on: boolean): void => {
     playing = on;
+    measureTool.setHidden(on);                                // its lines and labels not over the game; back after
+    refreshBounds();                                          // Object bounds: none over the game
     doc.body.classList.toggle('is-playing', on);
     shell.refresh();                                           // Walk: the viewport alone (`maximized`)
     drawPlayBtn();
@@ -19378,7 +19730,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     characters, charLabel, absent: () => absent, paletteArchive: () => paletteStem(), chosen: () => chosen, npcChoice: () => npcChoice,
     favourites: () => favs, filter: () => filter, showChars: () => showChars, query: () => search.value, hiddenKeys: () => hiddenKeys,
     baseMap: () => baseMap, charMap: () => charMap, view: () => view, snap: () => snap, gridStep: () => gridStep, turnStep: () => turnStep,
-    tool: () => 'select', gizmoMode: () => gizmo.mode, camera: cameraNow, named: () => named, namedAt: () => namedAt, history,
+    tool: () => 'select', gizmoMode: () => gizmo.mode, camera: cameraNow, named: () => named, namedAt: () => namedAt, history, measureWords: (i: number) => measures?.wordsOf(i) ?? null,
     inMatch: () => !!match, matchOfLobby: () => matchOfLobby, playing: () => playing, statusText: () => status.textContent ?? '',
     clipboard: () => clipboard,
     queryAssets: (query, cursor) => creatorCatalogue.queryCreatorAssets(query, cursor),
@@ -19949,9 +20301,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   let agentStateStamp = '';
   let shellStateStamp = '';
   let fpsAt = last, frames = 0;
+  /** Object bounds read again at most this often (ms): its boxes follow a move soon after, never every frame. */
+  const BOUNDS_EVERY_MS = 250;
+  let boundsAt = 0;
   const frame = (now: number): void => {
     packOverlay.refresh();                                   // ML-9's F2: the chip over the loading screen while it is up
-    measureTool.frame();                                     // its labels beside their lines as the camera moves
+    if (view.bounds && now - boundsAt >= BOUNDS_EVERY_MS) { boundsAt = now; refreshBounds(); }
     // The Select tool's section in Tool Properties: shown while Object mode's Select is the tool in use, its switches as the
     // view holds them; written only on a change (the Tool panel's observer hears every write).
     const selectShown = !navOn && !geometry?.isActive() && !scatter.isOn() && !measureTool.isOn() && !playing && match === null;
@@ -20027,6 +20382,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // host's schedule -- each enabled system's `frame(dt)`, dt in seconds -- once a drawn frame, never under a match.
     extensions?.frame(dt);
     syncAxisWidget();
+    // The Measure tool's labels and handles beside their lines: after the camera's move this frame (`fly.update`), just
+    // before the draw, so they keep step with the lines (2026-12-11: "make sure the measurement lines stay locked in").
+    measureTool.frame();
     ratioDefer.apply(ratioTarget);                           // B1-RATIO-ORDER: last frame's resolution step, before this frame's draw
     if (splitDraws.length) {
       // Each view as its own camera sees the map: the world's camera-facing work (facades, LOD fades, the sky) for it,

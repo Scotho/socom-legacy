@@ -9,6 +9,27 @@ import { contentAssetKey } from '@s2u/creator-contracts';
 import { REF } from './packs/contentFixtures';
 
 describe('Forge recipe plans use the existing layout and history', () => {
+  it('measure.add, measure.set and measure.delete edit the saved measurements as the Measure tool and the Outliner do (2026-12-11)', () => {
+    const blank = emptyLayout({ kind: 'blank', library: 'floor' });
+    let l = planForgeLayout(blank, 'measure.add', { mode: 'line', points: [[0, 0, 0], [30, 10, 40]] }, []);
+    l = planForgeLayout(l, 'measure.add', { mode: 'area', points: [[0, 0, 0], [20, 0, 10]] }, []);
+    l = planForgeLayout(l, 'measure.add', { mode: 'height', points: [[5, 30, 5]], name: 'Ledge' }, []);
+    expect(l.measurements!.map((m) => m.name)).toEqual(['Measurement 1', 'Measurement 2', 'Ledge']);
+    expect(l.measurements![1]).toMatchObject({ mode: 'area', plane: 'y' });
+    l = planForgeLayout(l, 'measure.set', { index: 0, name: 'Door gap', hidden: true, points: [[1, 0, 0], [2, 0, 0]] }, []);
+    expect(l.measurements![0]).toEqual({ name: 'Door gap', mode: 'line', points: [[1, 0, 0], [2, 0, 0]], hidden: true });
+    l = planForgeLayout(l, 'measure.set', { index: 0, hidden: false }, []);
+    expect(l.measurements![0]).not.toHaveProperty('hidden');
+    l = planForgeLayout(l, 'measure.delete', { index: 1 }, []);
+    expect(l.measurements!.map((m) => m.name)).toEqual(['Door gap', 'Ledge']);
+    // Kept through the layout's own text (the save, the undo step).
+    expect(planForgeLayout(l, 'layout.name', { name: 'x' }, []).measurements).toEqual(l.measurements);
+    expect(() => planForgeLayout(l, 'measure.set', { index: 5, name: 'x' }, [])).toThrow(/No measurement 5/);
+    expect(() => planForgeLayout(l, 'measure.set', { index: 0, points: [[0, 0, 0]] }, [])).toThrow(/points/);
+    expect(() => planForgeLayout(l, 'measure.set', { index: 0, plane: 'x' }, [])).toThrow(/plane/);
+    expect(() => planForgeLayout(l, 'measure.add', { mode: 'angle', points: [[0, 0, 0], [1, 0, 0]] }, [])).toThrow(/points/);
+    expect(planForgeLayout(l, 'measure.delete', { all: true }, [])).not.toHaveProperty('measurements');
+  });
   it('placement.set changes one field a placement keeps, checked; a locked one, an unknown field or a bad value refused', () => {
     let l = planForgeLayout(emptyLayout({ kind: 'blank', library: 'floor' }), 'type.set', { type: 4 }, []);
     l = planForgeLayout(l, 'extraction.place', { at: [0, 0, 0] }, []);
