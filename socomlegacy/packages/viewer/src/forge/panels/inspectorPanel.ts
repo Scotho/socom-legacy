@@ -309,6 +309,12 @@ function spaced(e: InspectorEditor, pair: HTMLElement[]): HTMLElement[] {
  * waits (its latest call kept) and runs once the list closes: a choice, Escape / Enter / Tab, a second press, or the focus gone.
  */
 const heldOpen = new WeakMap<HTMLElement, { open: boolean; pending: (() => void) | null }>();
+/**
+ * The editors last given to each Inspector's rows: a row left as drawn (its words unchanged) acts through these, not the
+ * ones it was drawn with -- two path folders' rows read alike, and a press on the second's acted for the first
+ * (2026-12-13: "when I try to press bake as objects on a path folder, it bakes another path folder").
+ */
+const currentEditors = new WeakMap<HTMLElement, readonly InspectorEditor[]>();
 
 function holdWhileOpen(data: HTMLElement, s: HTMLSelectElement): void {
   const close = (): void => {
@@ -343,6 +349,7 @@ export function showInspectorData(dom: Pick<InspectorDom, 'data'>, rows: readonl
   const held = heldOpen.get(dom.data);
   if (held?.open) { held.pending = () => showInspectorData(dom, rows, editors); return; }
   if (held) held.pending = null;
+  currentEditors.set(dom.data, editors);                     // what a row kept below acts for
   const sig = JSON.stringify([rows, editors.map((e) => [e.label, e.kind, e.value, e.options, e.disabled, e.owner ?? null, !!e.drop, !!e.browse, !!e.gap, !!e.stepsStart, !!e.focus, e.suggest ?? null, !!e.stepMenu, !!e.groupGap, e.peek ? [e.peek.title, e.peek.on] : null])]);
   // Held only while a text or number field is being typed in; a choice (a select, a box) redraws at once, so a field
   // that depends on it (a door's on its map) follows, the focus kept on the same field.
@@ -352,7 +359,12 @@ export function showInspectorData(dom: Pick<InspectorDom, 'data'>, rows: readonl
   const refocus = active && dom.data.contains(active) ? active.getAttribute('aria-label') : null;
   dom.data.dataset['sig'] = sig;
   const covered = new Set(editors.flatMap((e) => e.covers ?? []));
-  const perEditor = editors.map((e): HTMLElement[] => {
+  // Each row's editor read when it is used, not when it was drawn: the latest given in its place (`currentEditors`, whose
+  // rows matched these, so the same place is the same row).
+  const live = (e0: InspectorEditor, i: number): InspectorEditor => new Proxy(e0, {
+    get: (_, k) => Reflect.get(currentEditors.get(dom.data)?.[i] ?? e0, k),
+  });
+  const perEditor = editors.map(live).map((e): HTMLElement[] => {
     // A button (an ambient effect's sound played, a preview): its words its value, its press `set(true)`.
     if (e.kind === 'button') {
       const b = forgeEl(doc, 'button', 'fx-tool fx-inspect-edit fx-inspect-button', String(e.value));

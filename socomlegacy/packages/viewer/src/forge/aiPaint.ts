@@ -36,6 +36,8 @@ export interface AiPaintDeps {
   active(): boolean;
   /** The stored cell under viewport point `ndc` and its soil as the layout has it, or null off the grid. */
   cellAt(ndc: Vector2): { loc: AiLoc; soil: number } | null;
+  /** The stored cell at world point `at` and its soil (an agent's stroke, `agentPaint`), or null off the grid. */
+  cellAtWorld?(at: readonly [number, number, number]): { loc: AiLoc; soil: number } | null;
   /** The brush's cells about `loc` (`aiBrushCells`), each with where its tile is drawn (its centre on its floor). */
   brushCells(loc: AiLoc, size: number): { loc: AiLoc; at: [number, number, number]; size: [number, number] }[];
   /** A cell painted `soil` (drawn at once; the layout holds it). False when it already was. */
@@ -472,6 +474,45 @@ export class AiPaintTool {
     this.hover();
     this.deps.say(`Sampled ${aiSoilName(hit.soil)} (${k.label.toLowerCase()})`);
     return true;
+  }
+
+  /**
+   * An agent's stroke (`./agent/brushes` `ai.paint`, 2026-12-13: "Yes, add them"; FG.R2): Paint's own cells -- the
+   * brush's `size` across about each cell a drag through `points` passes (sampled every half cell) -- laid with `soil`,
+   * then one edit named as a stroke's. The tool's own soil, size and mode are left as they are. Null where no point is on
+   * the grid.
+   */
+  agentPaint(points: readonly (readonly [number, number, number])[], soil: number, size: number): { cells: number } | null {
+    const find = this.deps.cellAtWorld;
+    if (!find) return null;
+    const done = new Set<string>();
+    let cells = 0, onGrid = false;
+    const visit = (p: readonly [number, number, number]): void => {
+      const hit = find(p);
+      if (!hit) return;
+      onGrid = true;
+      for (const c of this.deps.brushCells(hit.loc, size)) {
+        const key = aiCellKey(c.loc);
+        if (done.has(key)) continue;
+        done.add(key);
+        if (this.deps.paint(c.loc, soil)) cells++;
+      }
+    };
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i]!, b = points[i + 1];
+      visit(a);
+      if (!b) break;
+      const first = find(a);
+      const cell = first ? this.deps.brushCells(first.loc, 1)[0]?.size : undefined;
+      const step = Math.max(1e-3, Math.min(cell?.[0] ?? 1, cell?.[1] ?? 1) / 2);
+      const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / step));
+      for (let k = 1; k <= n; k++) { const t = k / n; visit([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]); }
+    }
+    if (!onGrid) return null;
+    const kind = AI_PAINT_KINDS.find((k) => k.soils.includes(soil));
+    if (cells) this.deps.commit(cells, `${cells} AI cell${cells === 1 ? '' : 's'} painted ${(kind?.label ?? 'soil').toLowerCase()} (${aiSoilName(soil)})`);
+    this.hover();
+    return { cells };
   }
 
   /** A stroke over: one edit for all it painted (the layout already holds them), nothing for none. */

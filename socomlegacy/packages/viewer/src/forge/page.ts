@@ -189,8 +189,12 @@ import { buildUvEditor, UV_EDITOR_PANEL, type UvEditor } from './panels/uvEditor
 import { buildHistoryPanel, HISTORY_PANEL } from './panels/historyPanel';
 import { isSurfaceHit } from './surfaceHit';
 import { BoundsView, mapPropBoxes } from './boundsView';
+import { orderChildren, setAttr, setHidden } from './domWrite';
 import { MEASURE_GROUND_GAP, MEASURE_KEYS_HELP, MEASURE_MODES, MEASURE_RADIUS_MAX, MEASURE_RADIUS_MIN, MEASURE_UNITS, MeasureTool, measureOf, measureSettingsOf, SNAP_LABELS, SNAP_ORDER, type MeasureMode, type MeasureSettings, type MeasureUnits } from './measureTool';
 import { ScatterBrush } from './scatterBrush';
+import { PATH_DEFAULTS, PathTool, pathCorners, pathVarietyOf, type PathRecord } from './pathTool';
+import { alongAxis, groundYsWithout, offsetPoints, pieceAsClutter, groundNormal, slotSkipped, slotAtEnds, rowOffsets, tooSteep, pathRandom, pathSeat, pieceAt, pieceStretch, pieceTurn, slotNudge, slotVariety, type LengthAxis } from './pathFill';
+import { countSlots, fillCurve, sampleSpline, splitRuns, trimLine } from './pathSpline';
 import { ViewportClaim } from './viewportClaim';
 import { buildSurfaceInspector } from './panels/surfaceInspector';
 import { buildScriptGraph, type FlagUse, type GraphStep, type LegendFlag, type LegendSequence, type ScriptView } from './panels/scriptGraph';
@@ -2495,17 +2499,18 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       projected.set(`${axis}:1`, positive);
       projected.set(`${axis}:-1`, negative);
       const line = axisLineElements.get(axis)!;
-      line.setAttribute('x1', '40');
-      line.setAttribute('y1', '40');
-      line.setAttribute('x2', String(positive.x));
-      line.setAttribute('y2', String(positive.y));
+      // Written only on a change (`./domWrite`): a still camera dirties no style and repaints nothing each frame.
+      setAttr(line, 'x1', '40');
+      setAttr(line, 'y1', '40');
+      setAttr(line, 'x2', String(positive.x));
+      setAttr(line, 'y2', String(positive.y));
     }
     const ordered = [...axisEnds.entries()].sort((a, b) => projected.get(a[0])!.depth - projected.get(b[0])!.depth);
     for (const [key, end] of ordered) {
       const point = projected.get(key)!;
-      end.setAttribute('transform', `translate(${point.x} ${point.y})`);
-      axisWidget.append(end);
+      setAttr(end, 'transform', `translate(${point.x} ${point.y})`);
     }
+    orderChildren(axisWidget, ordered.map(([, end]) => end));   // nearest last (drawn over); moved only when the order turns
     const actualView = fly.forgeViewportView();
     if (viewMenuSummary.dataset['view'] !== actualView) syncViewportViewMenu(actualView);
   };
@@ -2574,7 +2579,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   }
   let showPadCrosshair = false;
   const updateCrosshair = (): void => {
-    crosshair.hidden = fly.isLookHeld() || fly.isLocked() || !showPadCrosshair;
+    setHidden(crosshair, fly.isLookHeld() || fly.isLocked() || !showPadCrosshair);
   };
   const cameraSettings = doc.createElement('details');
   cameraSettings.className = 'fx-camera-settings';
@@ -3303,6 +3308,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * open or an undo (`placeAll`), listed in the Outliner (`measureRows`).
    */
   let measures: MeasureTool | null = null;
+  /** The Path tool (`./pathTool`): made with the Measure tool, whose snapping it draws with. */
+  let paths: PathTool | null = null;
   /** The Measure dropdown's Show switch kept as the Draw menu's Measurements is (`applyView`); set where it is made. */
   let syncMeasureShow: () => void = () => {};
   // Opened on the controls of what is going on: Walk / Play while walking or in a match, else the editor's.
@@ -4065,6 +4072,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const soil = ai && loc ? aiSoilAt(ai, loc) : null;
       return loc && soil !== null ? { loc, soil } : null;
     },
+    // An agent's stroke (`./agent/brushes` `ai.paint`): the cell at a world point, as `cellAt` finds it under the pointer.
+    cellAtWorld: (at) => {
+      const ai = paintedAiNow();
+      const loc = ai ? locateAiCell(ai, [at[0], at[1] + 1, at[2]]) : null;
+      const soil = ai && loc ? aiSoilAt(ai, loc) : null;
+      return loc && soil !== null ? { loc, soil } : null;
+    },
     brushCells: (loc, size) => {
       const ai = paintedAiNow();
       if (!ai) return [];
@@ -4104,6 +4118,20 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   let scatterAsProps = 0;
   /** The brush's pictures made one after another (`thumbnail`), as the asset browser's own queue does. */
   let scatterThumbs: Promise<void> = Promise.resolve();
+  /** A prop's picture for the scatter brush and the Path tool: the asset browser's thumbnail, made if it is not yet (one at a time, as the browser's own). */
+  const scatterThumbnail = (asset: string): Promise<string | null> => {
+    const had = assetThumbnailCache.get(asset);
+    if (had) return Promise.resolve(had);
+    const run = scatterThumbs.then(async () => {
+      const again = assetThumbnailCache.get(asset);
+      if (again) return again;
+      const url = assetTiles ? await assetTiles.thumbnail(asset, 160, 120).catch(() => null) : null;
+      if (url) assetThumbnailCache.set(asset, url);
+      return url;
+    });
+    scatterThumbs = run.then(() => undefined, () => undefined);
+    return run;
+  };
   const scatter = new ScatterBrush({
     doc, input, scene, say,
     active: () => !navOn && !geometry?.isActive() && !playing && match === null && !editsLocked(),
@@ -4165,19 +4193,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // The record's own limit (`RECORD_LIMITS.pieces`): a layout past it is never written (`checkRecord`).
     pieces: () => ({ used: roots.filter((r) => r.userData['forgePiece']).length, limit: RECORD_LIMITS.pieces }),
     // A prop's picture: the asset browser's thumbnail, made if it is not yet (one at a time, as the browser's own).
-    thumbnail: (asset) => {
-      const had = assetThumbnailCache.get(asset);
-      if (had) return Promise.resolve(had);
-      const run = scatterThumbs.then(async () => {
-        const again = assetThumbnailCache.get(asset);
-        if (again) return again;
-        const url = assetTiles ? await assetTiles.thumbnail(asset, 160, 120).catch(() => null) : null;
-        if (url) assetThumbnailCache.set(asset, url);
-        return url;
-      });
-      scatterThumbs = run.then(() => undefined, () => undefined);
-      return run;
-    },
+    thumbnail: (asset) => scatterThumbnail(asset),
     // The mini browser on the Props tab, as the Inspector's browse buttons open it: a pick one of the brush's props.
     browse: (anchor, take) => openAssetPicker(null, 'props', paletteSel.value, anchor, (asset) => (parseObjectAsset(asset) || parseTextureAsset(asset) ? null : () => take(asset))),
     // A prop tile's drag (the props list's own pointer drag), dropped on the brush's props area (2026-12-04).
@@ -4746,6 +4762,19 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * its pitch, roll and scale, `creator-contracts` `PoseRow`). A marker turns about the vertical alone and keeps its
    * size; a map prop stays as the disc placed it; a group turns about the vertical. Each refusal is "reason: remedy".
    */
+  /** Why a hand edit of a path's pieces is refused (`names`: their paths), and the way to edit them. */
+  const pathBrokenWords = (names: readonly string[]): string =>
+    `${names.length === 1 ? `${names[0]} is a path` : `${names.join(', ')} are paths`}: edit ${names.length === 1 ? 'it' : 'them'} with the Path tool (Inspector: Edit path), or Bake as Objects to edit the pieces by hand`;
+  /** The path holding `o` (its folder or one above it), by name; null where none does. */
+  const pathHolding = (o: Object3D): string | null => {
+    for (let f = parentOf.get(o); f; f = parentOf.get(f)) { const n = paths?.pathOfFolder(f); if (n) return n; }
+    return null;
+  };
+  /** A grab of the gizmo on a selection holding a path's pieces: refused, in words; null where none is. */
+  const pathPieceRefusal = (): string | null => {
+    const names = [...new Set(picks.items.flatMap((r) => { const n = pathHolding(r); return n ? [n] : []; }))];
+    return names.length ? pathBrokenWords(names) : null;
+  };
   const transformRefusal = (what: 'tilt' | 'scale'): string | null => {
     const o = gizmo.object;
     if (!o) return null;
@@ -4768,6 +4797,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (e.button !== 0 || !gizmo.enabled || !gizmo.object) return;
     const axis = gizmo.axis;
     if (axis === null) return;
+    const ofPath = pathPieceRefusal();                         // a path's pieces: not by hand (2026-12-13)
+    if (ofPath !== null) { e.stopImmediatePropagation(); e.preventDefault(); notifier.refused(ofPath); return; }
     const why = gizmo.mode === 'scale' ? transformRefusal('scale') : gizmo.mode === 'rotate' && axis !== 'Y' ? transformRefusal('tilt') : null;
     if (why === null) return;
     e.stopImmediatePropagation();
@@ -7067,8 +7098,35 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const idOfRoot = new Map([...outlineIds()].map(([id, r]) => [r, id] as const));
     const tree = [...parentOf].flatMap(([c, pr]): [string, string][] => { const ci = idOfRoot.get(c), pi = idOfRoot.get(pr); return ci && pi ? [[ci, pi]] : []; });
     if (tree.length) l.tree = tree;
+    // A path whose folder was deleted goes with it. One whose pieces were edited by hand is never let go here: the edit
+    // is put back (`edit`, 2026-12-13: "it must go through the button"); Bake as Objects lets a path go.
+    paths?.dropGone();
     // The Outliner's folders and its order (`Layout.folders`, `Layout.order`): the editor's own, sent to no lobby.
     if (folders.length) l.folders = folders.map((f) => ({ name: folderName(f) }));
+    // The paths (`Layout.paths`, 2026-12-12): each by its folder's place among them; the editor's own, sent to no lobby.
+    const laid = (paths?.records() ?? []).flatMap((p) => {
+      const folder = folders.indexOf(p.folder);
+      return folder < 0 ? [] : [{
+        name: p.name, folder, points: p.points.map((q) => [q.x, q.y, q.z] as [number, number, number]), ...(p.closed ? { closed: true as const } : {}),
+        ...(p.mode === 'line' ? { line: true as const } : {}),
+        ...(p.tangents.some((h) => h) ? { tangents: p.tangents.flatMap((h, i) => (h ? [[i, h.x, h.y, h.z] as [number, number, number, number]] : [])) } : {}),
+        assets: [...p.assets], fit: p.fit, ...(p.fit === 'count' ? { count: p.count } : {}), ...(p.spacing ? { spacing: p.spacing } : {}), ...(p.offset.some((c) => c !== 0) ? { offset: [...p.offset] as [number, number, number] } : {}),
+        ...(p.scale.some((c) => c !== 1) ? { scale: [...p.scale] as [number, number, number] } : {}),
+        ...(p.rotate.some((c) => c !== 0) ? { rotate: [...p.rotate] as [number, number, number] } : {}),
+        ...(p.order === 'random' ? { order: 'random' as const } : {}), ...(p.seed !== 1 ? { seed: p.seed } : {}),
+        ...(p.randomOffset.flat().some((c) => c !== 0) ? { randomOffset: [[...p.randomOffset[0]], [...p.randomOffset[1]]] as [[number, number, number], [number, number, number]] } : {}),
+        ...(p.randomRotate.flat().some((c) => c !== 0) ? { randomRotate: [[...p.randomRotate[0]], [...p.randomRotate[1]]] as [[number, number, number], [number, number, number]] } : {}),
+        ...(p.randomScale.flat().some((c) => c !== 1) ? { randomScale: [[...p.randomScale[0]], [...p.randomScale[1]]] as [[number, number, number], [number, number, number]] } : {}),
+        ...(p.trim.some((c) => c !== 0) ? { trim: [...p.trim] as [number, number] } : {}),
+        ...(p.tilt ? { tilt: true as const } : {}),
+        ...(p.slope !== p.tilt ? { slope: p.slope } : {}),   // Follow slope: kept where it is not as it stood before
+        ...(p.placeAs === 'clutter' ? { clutter: true as const } : {}),
+        ...(p.fixed ? { fixed: true as const } : {}), ...(p.maxSlope < 90 ? { maxSlope: p.maxSlope } : {}),
+        ...(p.gaps[1] > 0 ? { gaps: [...p.gaps] as [number, number] } : {}), ...(p.rows[0] > 1 ? { rows: [...p.rows] as [number, number] } : {}),
+        ...(p.skip.some((c) => c > 0) ? { skip: [...p.skip] as [number, number] } : {}),
+      }];
+    });
+    if (laid.length) l.paths = laid;
     // The saved measurements (`Layout.measurements`, 2026-12-11): the editor's own too, sent to no lobby.
     const measured = measures?.records() ?? [];
     if (measured.length) l.measurements = measured;
@@ -7452,6 +7510,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * omitted, it is the selection now. The step undone to restores `before`; the step redone to restores the selection after.
    */
   const edit = (before?: readonly string[], step: OperationStep | null = operations.active()): void => {
+    // A path's pieces are the Path tool's (2026-12-13: "make it hard for the user to break the path"): an edit that moved,
+    // added, took or changed any of them by hand is put back as it was, and said -- whichever way it came (the Transform,
+    // a paste, a drag in the Outliner, a delete). Bake as Objects first makes them ordinary objects.
+    const broken = paths?.tampered() ?? [];
+    if (broken.length) {
+      restore(history.current(), '', true);
+      notifier.refused(pathBrokenWords(broken));
+      return;
+    }
     keepEarlier = false;                                          // the player's own edit: theirs to keep now
     const prior = before ?? selectionIds();
     changed();
@@ -10481,6 +10548,22 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         : `${todo.length} map objects moved: this layout's own places (the disc's map is unchanged)`);
     }, true);
   }
+  /**
+   * A path's folder selected (one folder, the Path tool's): an Edit path button, the tool on with that path selected
+   * (2026-12-13: "in the inspector for the path folder, add a edit path").
+   */
+  const pathFolderEditors = (): InspectorEditor[] => {
+    // The folders picked that no other picked folder holds (one: that one).
+    const fs = [...folderPicks].filter((x) => { for (let p = parentOf.get(x); p; p = parentOf.get(p)) if (folderPicks.has(p)) return false; return true; });
+    const f = fs.length === 1 ? fs[0]! : null;
+    if (!f || !paths?.hasFolder(f)) return [];
+    return [{ label: 'Path', kind: 'button', value: 'Edit path', covers: ['path.edit'], disabled: editsLocked(),
+      title: 'Open this path in the Path tool: drag its points, change its pieces and settings',
+      set: () => { paths?.editFolder(f); } },
+    { label: 'Bake', kind: 'button', value: 'Bake as Objects', covers: ['path.bake'], disabled: editsLocked(),
+      title: 'Let the path go: its pieces stay as ordinary objects in a folder "Baked \u2026", to move, delete and edit by hand. The path cannot be edited after (Undo brings it back)',
+      set: () => { if (!refuseEdit()) paths?.bakeFolder(f); } }];
+  };
   const refreshInspector = (): void => {
     refreshInspectorFields();
     drawGeoInspector();                                        // which of the two Inspectors the selection is (2026-12-04)
@@ -10492,7 +10575,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const propPicked = !!selected?.userData['forgePiece'];
     const rows = dataRows(inspectorData()).filter(([k]) => k !== 'lock' && k !== 'parent' && !k.startsWith('parent.') && !/^(hull|paths)(\.|$)/.test(k)
       && !(propPicked && (k === 'piece' || k === 'asset')));
-    showInspectorData(inspectorDom, rows, withAssetDrop(inspectorEditors()));
+    showInspectorData(inspectorDom, rows, [...pathFolderEditors(), ...withAssetDrop(inspectorEditors())]);
     drawScriptGraph();
   };
   /**
@@ -11120,12 +11203,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * placements and folders (their top-most) put before `target`, after it (its siblings), inside it (its last children) or
    * at the top, in their order -- one edit, every one at its own world place.
    */
-  const moveInOutline = (dragged: readonly Object3D[], target: Object3D | null, where: 'before' | 'after' | 'inside' | 'top'): void => {
+  const moveInOutline = (dragged: readonly Object3D[], target: Object3D | null, where: 'before' | 'after' | 'inside' | 'top'): boolean => {
     const items = outlineSorted(topMost(dragged));
-    if (!items.length || (target && items.includes(target))) return;
+    if (!items.length || (target && items.includes(target))) return false;
     const parent = where === 'inside' ? target : where === 'top' || !target ? null : parentOf.get(target) ?? null;
-    if (parent && items.some((o) => o === parent || descendantsOf(o).includes(parent))) { notifier.refused('A placement cannot go under itself or one of its own children'); return; }
-    personEdit('placement.set', { field: 'parent' }, (step) => {
+    if (parent && items.some((o) => o === parent || descendantsOf(o).includes(parent))) { notifier.refused('A placement cannot go under itself or one of its own children'); return false; }
+    return personEdit('placement.set', { field: 'parent' }, (step) => {
       const before = selectionIds();
       const full = outlineSorted([...roots, ...folders]).filter((o) => !items.includes(o));
       let at = full.length;
@@ -11144,14 +11227,22 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     }, true);
   };
   /** A new folder (the Outliner's +): the selected placements' top-most moved into it, where the first of them was. */
-  const addFolder = (): void => {
-    const items = outlineSorted(topMost([...picks.items.filter((o) => roots.includes(o)), ...folderPicks]));
+  const addFolder = (): void => { addFolderOf([...picks.items.filter((o) => roots.includes(o)), ...folderPicks]); };
+  /**
+   * A new folder holding `of` (their top-most), where the first of them was; named `name`, else the next "Folder N" (the
+   * Outliner's +, and an agent's `folder.new`). The folder, or null where the edit was refused.
+   */
+  const addFolderOf = (of: readonly Object3D[], name?: string): Object3D | null => {
+    const items = outlineSorted(topMost(of));
+    let made: Object3D | null = null;
     personEdit('placement.set', { field: 'folder' }, (step) => {
       const before = selectionIds();
       const taken = new Set(folders.map(folderName));
       let n = 1;
       while (taken.has(`Folder ${n}`)) n++;
-      const f = newFolder(`Folder ${n}`);
+      const words = name?.replace(/[\u0000-\u001f]/g, ' ').trim() || `Folder ${n}`;
+      const f = newFolder(words);
+      made = f;
       const full = outlineSorted([...roots, ...folders]);
       folders.push(f);
       const first = items[0];
@@ -11165,9 +11256,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       // The new folder selected with what it holds (a G then Delete, or a second G, acts on it).
       if (items.length) { folderPicks.clear(); folderPicks.add(f); for (const o of descendantsOf(f)) if (isFolder(o)) folderPicks.add(o); }
       edit(before, step);
-      say(items.length ? `Folder ${n}: ${items.length} object${items.length === 1 ? '' : 's'} in it` : `Folder ${n} made: drag objects into it`);
+      say(items.length ? `${words}: ${items.length} object${items.length === 1 ? '' : 's'} in it` : `${words} made: drag objects into it`);
       showSelection();
     }, true);
+    return made;
   };
   /** A folder taken out of the tree: what it held up to where it was (their world places kept). No edit of its own. */
   const dissolveFolder = (f: Object3D): void => {
@@ -11181,9 +11273,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     folderPicks.delete(f);
   };
   /** Folders taken out (one edit): what they held up to where each was (their world places kept). */
-  const removeFolders = (fs: readonly Object3D[]): void => {
-    if (!fs.length) return;
-    personEdit('placement.set', { field: 'folder' }, (step) => {
+  const removeFolders = (fs: readonly Object3D[]): boolean => {
+    if (!fs.length) return false;
+    // A path's folder holds its pieces: taken out, they would be loose (2026-12-13: "it must go through the button").
+    const ofPath = fs.flatMap((f) => { const n = paths?.pathOfFolder(f); return n ? [n] : []; });
+    if (ofPath.length) { notifier.refused(pathBrokenWords(ofPath)); return false; }
+    return personEdit('placement.set', { field: 'folder' }, (step) => {
       const before = selectionIds();
       for (const f of fs) dissolveFolder(f);
       edit(before, step);
@@ -11195,17 +11290,19 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * The selected folders deleted with everything under them (the Forge's owner (crispy, OT.R112), 2026-11-12: "It should delete the folder and all
    * the children objects"), and any other placement picked with them -- one edit.
    */
-  const deleteFolders = (): void => {
+  const deleteFolders = (): void => { deleteFoldersOf([...folderPicks], picks.items); };
+  /** `fs` deleted with everything under them, and `also` (an agent's `folder.delete`: none) -- one edit; whether it was made. */
+  const deleteFoldersOf = (fs: readonly Object3D[], also: readonly Object3D[]): boolean => {
     const gone = new Set<Object3D>();
-    for (const f of topMost([...folderPicks])) { gone.add(f); for (const o of descendantsOf(f)) gone.add(o); }
-    for (const r of picks.items) gone.add(r);
+    for (const f of topMost(fs)) { gone.add(f); for (const o of descendantsOf(f)) gone.add(o); }
+    for (const r of also) gone.add(r);
     const placements = roots.filter((r) => gone.has(r));
     const emptied = folders.filter((f) => gone.has(f));
-    if (placements.length && refuseEdit()) return;
+    if (placements.length && refuseEdit()) return false;
     const byObject = new Map([...placementIds()].map(([id, r]) => [r, id]));
     const refs = placements.flatMap((r) => { const id = byObject.get(r); return id ? [id] : []; });
     const before = selectionIds();
-    personEdit(placements.length ? 'piece.delete' : 'placement.set', placements.length ? { refs } : { field: 'folder' }, (step) => {
+    return personEdit(placements.length ? 'piece.delete' : 'placement.set', placements.length ? { refs } : { field: 'folder' }, (step) => {
       for (const r of placements) removeRoot(r);
       for (const f of emptied) dissolveFolder(f);
       folderPicks.clear();
@@ -11233,10 +11330,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     removeFolders(fs);
   };
   /** A folder's new name kept (one edit); a blank or unchanged one leaves it. */
-  const setFolderName = (f: Object3D, name: string | null | undefined): void => {
+  const setFolderName = (f: Object3D, name: string | null | undefined): boolean => {
     const n = name?.replace(/[\u0000-\u001f]/g, ' ').trim();
-    if (!n || n === folderName(f)) return;
-    personEdit('placement.set', { field: 'folder' }, (step) => {
+    if (!n || n === folderName(f)) return false;
+    return personEdit('placement.set', { field: 'folder' }, (step) => {
       const before = selectionIds();
       f.userData['forgeFolder'] = { name: n };
       f.name = `folder ${n}`;
@@ -12039,6 +12136,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         }
         if (entityPicked !== null) { entityPicked = null; drawRulesScene(); }
         showSelection();
+        // A path's folder picked on its own opens the path in the Path tool (2026-12-13: "when we select a path folder in
+        // the outliner, switch to the path tool"), as the Inspector's Edit path does; a second click still renames.
+        if (!toggle && paths?.hasFolder(f) && !editsLocked()) paths.editFolder(f);
       });
       addCaret(li, f);
       addEye(li, f, folderName(f), null);
@@ -15043,25 +15143,37 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const refreshPlacementGround = (): void => {
     const baseGround = editedBaseGround();
     if (!baseGround) { placementGrid = null; return; }
+    const placed = placedHulls();
+    placementGrid = placementGridOf(baseGround, placed, resolveContent);
+    // Which placement each of the grid's owners is (a path reads the grid without its own pieces, `groundYsWithout`).
+    gridOwners = new Map(placed.map((p) => [p.owner, placedRoot.get(p) ?? null]));
+  };
+  let gridOwners = new Map<string, Object3D | null>();
+  /** Each placed hull's placement, as `placedHulls` made it. */
+  const placedRoot = new WeakMap<object, Object3D>();
+  /** The placements' collision for the ground grid (`placementGridOf`), each but those `skip` names. */
+  const placedHulls = (skip: (r: Object3D) => boolean = () => false): (PieceHull | ContentPiece | ClutterPieceHull)[] => {
     const placed: (PieceHull | ContentPiece | ClutterPieceHull)[] = [];
+    const rooted = <T extends object>(r: Object3D, p: T): T => { placedRoot.set(p, r); return p; };
     for (const [i, r] of roots.entries()) {
+      if (skip(r)) continue;
       // A clutter piece (`Piece.clutter`): its model's walk, read once (then the grid again), composed as a record.
       if (r.userData['forgePiece'] && isClutterPiece(r)) {
         const asset = String(r.userData['forgePiece']);
         if (!clutterProtos.has(asset)) { void clutterProtoOf(asset).then(() => refreshPlacementGround()); continue; }
         r.updateMatrix();
-        placed.push({ owner: pieceOwnerOf(r, i), clutter: clutterProtos.get(asset) ?? null, modelName: parseAssetId(asset)?.model ?? '', m: Array.from(r.matrix.elements) });
+        placed.push(rooted(r, { owner: pieceOwnerOf(r, i), clutter: clutterProtos.get(asset) ?? null, modelName: parseAssetId(asset)?.model ?? '', m: Array.from(r.matrix.elements) }));
         continue;
       }
       // R6 (3): a pack piece's hull is the content provider's, through the page's resolver (`layoutGround`).
       const content = r.userData['forgePiece'] ? r.userData['forgeContent'] as ContentRef | undefined : undefined;
-      if (content) { r.updateMatrix(); placed.push({ owner: `forge/piece_${i}`, content, m: Array.from(r.matrix.elements) }); continue; }
+      if (content) { r.updateMatrix(); placed.push(rooted(r, { owner: `forge/piece_${i}`, content, m: Array.from(r.matrix.elements) })); continue; }
       const polys = r.userData['forgeHull'] as WorldPoly[] | undefined;
       if (!polys || polys.length === 0) continue;
       r.updateMatrix();
-      placed.push({ owner: `forge/piece_${i}`, polys, m: Array.from(r.matrix.elements), ...(r.userData['forgeNoCollision'] === true ? { noCollision: true as const } : {}) });
+      placed.push(rooted(r, { owner: `forge/piece_${i}`, polys, m: Array.from(r.matrix.elements), ...(r.userData['forgeNoCollision'] === true ? { noCollision: true as const } : {}) }));
     }
-    placementGrid = placementGridOf(baseGround, placed, resolveContent);
+    return placed;
   };
   const hulls = new Map<string, WorldPoly[] | null>();
   const hullOf = async (asset: string): Promise<WorldPoly[] | null> => {
@@ -15622,6 +15734,15 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       measures?.load(l.measurements ?? []);                    // the saved measurements, as the layout has them
       const placed = outlineIds();
       for (const [c, pr] of l.tree ?? []) { const child = placed.get(c), parent = placed.get(pr); if (child && parent && child !== parent) parentOf.set(child, parent); }
+      // The paths (`Layout.paths`), once every piece is in its folder: each one's pieces as they stand its base.
+      paths?.load((l.paths ?? []).flatMap((p): PathRecord[] => {
+        const folder = folders[p.folder];
+        return folder ? [{ name: p.name, folder, points: p.points.map((q) => new Vector3(q[0], q[1], q[2])), closed: p.closed === true, assets: [...p.assets],
+          mode: p.line === true ? 'line' : 'spline', placeAs: p.clutter === true ? 'clutter' : 'prop',
+          tangents: p.points.map((_, i) => { const h = p.tangents?.find((x) => x[0] === i); return h ? new Vector3(h[1], h[2], h[3]) : null; }),
+          fit: p.fit, count: p.count ?? PATH_DEFAULTS.count, rotate: p.rotate ? [...p.rotate] : [0, 0, 0], offset: p.offset ? [...p.offset] : [0, 0, 0], scale: p.scale ? [...p.scale] : [1, 1, 1],
+          tilt: p.tilt === true, slope: p.slope ?? p.tilt === true, spacing: p.spacing ?? 0, ...pathVarietyOf(p as unknown as Record<string, unknown>) }] : [];
+      }));
       outlineOrder = (l.order ?? []).flatMap((id) => { const o = placed.get(id); return o ? [o] : []; });
       outlineOrdered = outlineOrder.length > 0;
       refreshPlacementGround();
@@ -16110,9 +16231,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /** The Measure tool's sight lines to box points (`sightTo`). */
   const sightRay = new Raycaster();
   /** The Measure tool (`./measureTool`), its button in the viewport's bar (`measureBtn`). */
+  /** What the Measure tool's snapping looks past now: a dragged path point's own pieces (`PathToolDeps.snapPoint`). */
+  let measureSkip: readonly Object3D[] = [];
   const measureTool = new MeasureTool({
     doc, viewport, input, scene, camera: () => fly.viewportCamera(),
-    pickSurface: (ndc) => pickSurface(ndc, []),
+    pickSurface: (ndc) => pickSurface(ndc, measureSkip),
     faceAt: (ndc) => geometry?.faceAt(ndc) ?? null,           // the geometry's whole faces: snaps on their own edges
     // The workplane (2026-12-08: "when I click on a surface, I expect it to start measuring from the surface of where I click"): the
     // surface under the pointer wins; the workplane only where there is none, or where it lies on that surface (a
@@ -16124,13 +16247,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (!view.grid) return null;
       const onPlane = workplaneHitAt(ndc);
       if (!onPlane) return null;
-      const surface = pickSurface(ndc, []);
+      const surface = pickSurface(ndc, measureSkip);
       if (surface && Math.abs(surface.distance - onPlane.distance) > Math.max(WORKPLANE_SEE_TOLERANCE, onPlane.distance * 1e-3)) return null;
       return onWorkplane(workplane, onPlane.point, grid !== ctrlSnapFlip ? gridStep : null);
     },
     // Object Bounds: every object's box, as the Draw menu's Object bounds draws them (`objectBoxes`). The map's own world
     // pieces give none: their boxes are unseen, their corners and face centres in the air over a floor clicked (2026-12-08).
-    objectBoxes: () => objectBoxes(),
+    objectBoxes: () => objectBoxes(false, measureSkip),
     // The sight line to a box's point, as the camera sees it (`setFromCamera` at the point's own place on screen, so a
     // flat view's straight rays too), over what `pickSurface` sees: only a point seen is offered.
     sightTo: (p) => {
@@ -16139,7 +16262,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       sightRay.setFromCamera(new Vector2(v.x, v.y), cam);
       const distance = sightRay.ray.origin.distanceTo(p);
       sightRay.far = distance;
-      const hits = sightRay.intersectObjects([...roots, ...worldTargets()], true).filter((h) => isSurfaceHit(h) && shown(h.object));
+      const hits = sightRay.intersectObjects([...roots, ...worldTargets()], true).filter((h) => isSurfaceHit(h) && shown(h.object) && !measureSkip.some((s) => isUnder(h.object, s)));
       sightRay.far = Infinity;
       return { distance, hits: hits.map((h) => ({ point: h.point, distance: h.distance })) };
     },
@@ -16172,7 +16295,282 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   });
   measures = measureTool;
   measureTool.setDrawn(view.measures);
-  resetMeasures = () => measureTool.reset();
+  /**
+   * The Path tool (`./pathTool`, 2026-12-12: "lets say I want to create a whole fence around a perimiter"): Object mode's
+   * tool beside Select and Scatter; it draws with the Measure tool's snapping, holds the viewport while on
+   * (`./viewportClaim`), and lays its pieces as ordinary placements in a folder of the path's own (`fillPath`).
+   */
+  const pathDown = new Raycaster();
+  /** The ground straight under `at` (the world, the placements not of `folder`), or `at` where there is none. */
+  const groundUnder = (at: Vector3, folder: Object3D, grid: Grid | null): Vector3 => {
+    // The editor's ground grid's surface under it, as every placement rests (`pathSeat`), the path's own pieces left
+    // out (`groundYsWithout`); no grid (no map ground): the drawn one.
+    if (grid) {
+      const own = (owner: string): boolean => { const r = gridOwners.get(owner); return !!r && parentOf.get(r) === folder; };
+      return pathSeat(at, (x, z) => groundYsWithout(probeGround(grid, x, z), own));
+    }
+    pathDown.set(new Vector3(at.x, at.y + 200, at.z), new Vector3(0, -1, 0));
+    pathDown.far = 4000;
+    const hit = pathDown.intersectObjects([...roots.filter((r) => parentOf.get(r) !== folder), ...worldTargets()], true).find((h) => shown(h.object));
+    return hit ? hit.point.clone() : at.clone();
+  };
+  /** The path's pieces laid again (`PathToolDeps.fill`): every placement in its folder replaced with its fill (`./pathFill`). */
+  /** Each piece's own size, unturned (measured once a session: a model does not change). */
+  const pathPieceSizes = new Map<string, Vector3>();
+  const fillPath = async (rec: PathRecord, live = false): Promise<number> => {
+    // Its pieces as they stand, kept to be laid again (2026-12-12: "I expect the objects to move in real time"): moved,
+    // not made again -- a model made is the slow part. One made only where the path needs more of it than it has.
+    const pool = new Map<string, Object3D[]>();
+    for (const r of roots) {
+      if (parentOf.get(r) !== rec.folder) continue;
+      const a = String(r.userData['forgePiece'] ?? '');
+      pool.set(a, [...(pool.get(a) ?? []), r]);
+    }
+    const take = async (asset: string): Promise<Object3D | null> => pool.get(asset)?.pop() ?? (await newPiece(asset));
+    // Each piece's own size, unturned: its longer flat side its length (`alongAxis`: a quarter turn lays the other
+    // along).
+    const sizes = new Map<string, { longAxis: LengthAxis; along: LengthAxis; length: number }>();
+    const spares = new Map<string, Object3D>();
+    for (const asset of new Set(rec.assets)) {
+      let size = pathPieceSizes.get(asset);
+      if (!size) {
+        const probe = await take(asset);
+        if (!probe) continue;
+        const was = { p: probe.position.clone(), q: probe.quaternion.clone(), s: probe.scale.clone() };
+        probe.position.set(0, 0, 0);
+        probe.quaternion.identity();
+        probe.scale.set(1, 1, 1);
+        probe.updateMatrixWorld(true);
+        size = new Box3().setFromObject(probe).getSize(new Vector3());
+        probe.position.copy(was.p);
+        probe.quaternion.copy(was.q);
+        probe.scale.copy(was.s);
+        pathPieceSizes.set(asset, size);
+        spares.set(asset, probe);
+      }
+      const longAxis: LengthAxis = size.x >= size.z ? 'x' : 'z';
+      const along = alongAxis(longAxis, rec.rotate[1]);
+      sizes.set(asset, { longAxis, along, length: Math.max(1e-3, along === 'x' ? size.x : size.z) });
+    }
+    // The layout's pieces outside this path, counted once (the limit's).
+    const outside = roots.filter((r) => r.userData['forgePiece'] && parentOf.get(r) !== rec.folder).length;
+    // The pieces that could be made, in order; the slots measured with the first of them.
+    const pieces = rec.assets.filter((a) => sizes.has(a));
+    if (!pieces.length) { say(`Path: ${rec.assets.join(', ')} could not be made`, true); return 0; }
+    const first = sizes.get(pieces[0]!)!;
+    let placed = 0, full = false, asProps = 0;
+    // The grid every edit keeps (made once if none yet); none made for the path.
+    if (!rec.tilt && !placementGrid) refreshPlacementGround();
+    const ground = rec.tilt ? null : placementGrid;
+    // On the line, tilted to it (Follow slope) or upright on it: measured along the slope, or flat as an upright piece.
+    const lineSlope = rec.tilt && rec.slope;
+    // Turn with path off (2026-12-13: "ok do 4 - 8"): every piece headed along the world's X, Rotate on top.
+    const face = rec.fixed ? new Vector3(1, 0, 0) : undefined;
+    let steep = 0;                                             // pieces Max slope left out
+    const lay = async (asset: string, at: Vector3, dir: Vector3, slotStretch: number, upright: boolean, turn: readonly [number, number, number], scale: readonly [number, number, number], lift: number): Promise<void> => {
+      if (outside + placed >= RECORD_LIMITS.pieces) { full = true; return; }
+      const size = sizes.get(asset)!;
+      // Stretch as the slot asks; heading one way for every piece (Turn with path off), at its own length.
+      const stretch = rec.fixed ? 1 : pieceStretch(rec.fit, slotStretch, first.length, size.length);
+      // Scale times Random scale, in the path's frame: its X on the piece's side along the run, its Z on the other, its
+      // Y up. Scale's X already in the slots (`fillRun` measured the pieces at it), so Stretch still ends at the point.
+      const [sx, sy, sz] = [0, 1, 2].map((k) => rec.scale[k]! * scale[k]!) as [number, number, number];
+      const scaled: [number, number, number] = [size.along === 'x' ? stretch * sx : sz, sy, size.along === 'z' ? stretch * sx : sz];
+      // On the ground, its slope read across its own footprint (`groundNormal`) where Follow slope or Max slope asks:
+      // steeper than Max slope, no piece there (`tooSteep`).
+      let n: Vector3 | null = null;
+      if (upright && (rec.slope || rec.maxSlope < 90)) {
+        const own = pathPieceSizes.get(asset)!;
+        const half = (own[size.along] * (size.along === 'x' ? scaled[0] : scaled[2])) / 2;
+        const depth = (size.along === 'x' ? own.z * scaled[2] : own.x * scaled[0]) / 2;
+        n = groundNormal((x, z) => groundUnder(new Vector3(x, at.y, z), rec.folder, ground).y, at, face ?? dir, Math.max(half, 1e-3), Math.max(depth, 1e-3));
+        if (tooSteep(n, rec.maxSlope)) { steep++; return; }
+      }
+      const spare = spares.get(asset);
+      spares.delete(asset);
+      const r = spare ?? await take(asset);
+      if (!r) return;
+      r.quaternion.copy(pieceTurn(dir, size.longAxis, turn, lineSlope, face));
+      r.scale.set(...scaled);
+      // Follow slope on the ground (2026-12-13): its foot (the box's bottom under its origin, upright) read first, then
+      // the piece tilted so its up is the ground's normal across its own footprint.
+      let aligned: { n: Vector3; foot: Vector3 } | null = null;
+      if (n && rec.slope) {
+        r.position.set(0, 0, 0);
+        r.updateMatrixWorld(true);
+        const box = objectBox(r);
+        const footY = box.isEmpty() || !Number.isFinite(box.min.y) ? 0 : box.min.y;
+        const tiltQ = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), n);
+        r.quaternion.premultiply(tiltQ);
+        aligned = { n, foot: new Vector3(0, footY, 0).applyQuaternion(tiltQ) };
+      }
+      r.updateMatrixWorld(true);
+      const pose = poseOn(r);                                  // on the record's lattice, as every placed piece
+      r.quaternion.copy(pose.q);
+      r.scale.set(...pose.s);
+      // Place as (2026-12-13: "spawn the object as either props or clutter"): clutter where it can be (`pieceAsClutter`:
+      // a disc prop, scaled evenly), its model's collision read ahead (`clutterProtoOf`) for the hull; else a prop.
+      const discProp = !r.userData['forgeContent'] && !r.userData['forgeContentKey'] && asset !== FORGE_BLOCK && !!parseAssetId(asset);
+      r.updateMatrix();
+      if (pieceAsClutter(rec.placeAs, discProp, r.matrix.elements)) {
+        if (r.userData['forgeClutter'] !== true) { r.userData['forgeClutter'] = true; void clutterProtoOf(asset); }
+      } else {
+        delete r.userData['forgeClutter'];
+        if (rec.placeAs === 'clutter') asProps++;
+      }
+      const seat = upright ? groundUnder(at, rec.folder, ground) : at.clone();
+      if (aligned) {
+        // Its foot on the ground, Offset's Y (and Random offset's) along the normal, as Snap to Surface Normal raises.
+        r.position.copy(seat).sub(aligned.foot).addScaledVector(aligned.n, rec.offset[1] + lift);
+      } else {
+        seat.y += rec.offset[1] + lift;                        // Offset's Y (and Random offset's): from where it would stand
+        seatOn(r, seat);
+      }
+      r.updateMatrixWorld(true);
+      if (!roots.includes(r)) {                                // made just now: the layout's own
+        freshName(r);
+        addRoot(r);
+        parentOf.set(r, rec.folder);
+      }
+      placed++;
+    };
+    // The line through its points: Spline curved through them, Line straight between (`./pathSpline`, 2026-12-12:
+    // "make it a smooth spline"; "2 modes, spline and line mode"). Inset (kept as `trim`): an open path's first and last stretch left empty; nothing left, nothing laid.
+    const drawn = sampleSpline(rec.points, rec.closed, pathCorners(rec.mode, rec.points.length), rec.tangents);
+    const line = rec.closed ? drawn : trimLine(drawn, rec.trim[0], rec.trim[1]);
+    const leftovers = (): void => {
+      // Never laid (too few slots for every piece): not kept. Made just now and never laid: dropped unseen.
+      for (const r of [...spares.values(), ...[...pool.values()].flat()]) {
+        if (roots.includes(r)) removeRoot(r); else (r.userData['dispose'] as (() => void) | undefined)?.();
+      }
+    };
+    if (!line) {
+      leftovers();
+      say(`Path: ${rec.name} is shorter than its Inset; nothing laid`, true);
+      drawOutliner();
+      return 0;
+    }
+    // Offset's Z: the line moved off the drawn one, its corners mitred (`offsetPoints`); the line drawn stays where it
+    // is. Then its runs: Line's from point to point, Spline's one curve (`splitRuns`), each filled along it.
+    // Rows (2026-12-13: "ok do 4 - 8"): that many lines, each its own move across (`rowOffsets`), laid alike.
+    const rowRuns = rowOffsets(rec.rows).map((across) => splitRuns({ ...line, pts: offsetPoints(line.pts, rec.closed, rec.offset[2] + across) }, rec.closed));
+    // Random variety: each slot's draws from the path's seed (`slotVariety`), so it is laid the same again.
+    const rng = pathRandom(rec.seed);
+    // Random offset: its own stream of the seed (`pathRandom(seed, 1)`), so turning it on reshuffles nothing else.
+    const nudges = pathRandom(rec.seed, 1);
+    for (const runs of rowRuns) {
+      // Count: that many along the whole path (`countSlots`); else each run filled on its own (`fillCurve`).
+      const slotRuns = rec.fit === 'count' ? [countSlots(runs, rec.count, lineSlope, rec.closed)]
+        : runs.map((run, i) => fillCurve(run, first.length * rec.scale[0], rec.fit, lineSlope, rec.spacing, !rec.closed && i === runs.length - 1));
+      // Each row's slots counted from its start: its pieces and Gaps in the same order as its neighbours'. Skip: its
+      // first and last left out (`slotAtEnds`) of all it has.
+      const total = slotRuns.reduce((n, r) => n + r.length, 0);
+      let j = 0;
+      for (const slots of slotRuns) {
+        // The pieces alternated slot by slot along the whole path, not each run afresh (`pieceAt`).
+        for (const s of slots) {
+          // Offset's X: each slot moved along the line where it is (flat: an upright piece is stood on the ground after).
+          const along = s.dir.clone().multiplyScalar(rec.offset[0]);
+          const v = slotVariety(rng, pieces.length, rec);
+          const turn = [rec.rotate[0] + v.rotate[0], rec.rotate[1] + v.rotate[1], rec.rotate[2] + v.rotate[2]] as const;
+          // Random offset in the path's frame: X along the run, Z to its right across the ground, Y up (on the seat).
+          const [nx, ny, nz] = slotNudge(nudges, rec.randomOffset);
+          // Gaps: the slot left empty, its draws still taken so the rest stay where they were.
+          if (slotSkipped(j, rec.gaps) || slotAtEnds(j, total, rec.skip)) { j++; continue; }
+          const right = new Vector3(-s.dir.z, 0, s.dir.x);
+          if (right.lengthSq() > 1e-12) right.normalize();
+          const at = s.at.add(along).addScaledVector(s.dir, nx).addScaledVector(right, nz);
+          await lay(rec.order === 'random' ? pieces[v.pick]! : pieceAt(pieces, j), at, s.dir, s.stretch, !rec.tilt, turn, v.scale, ny);
+          j++;
+        }
+      }
+    }
+    leftovers();
+    if (full && !live) say(`Path: the layout is full (${RECORD_LIMITS.pieces} pieces); the rest not laid`, true);
+    if (steep && !live) say(`Path: ${steep} left out where the ground is steeper than ${rec.maxSlope}\u00b0 (Max slope)`);
+    if (asProps && !live) say(`Path: ${asProps} placed as props (clutter is a disc prop with one scale on every axis: Stretch or an uneven Scale keeps a piece a prop)`);
+    if (live) { refreshBox(); return placed; }               // mid-drag: the hull and the Outliner on letting go
+    scheduleHull();                                            // the pieces collide as their models do: the hull made again
+    refreshBox();
+    // The Outliner drawn by the edit that follows (`pathEdit`), once: not here as well (2026-12-12, a drag's release
+    // timed: it was drawn twice).
+    return placed;
+  };
+  /** A folder's placements in words (`PathToolDeps.signature`): what a hand edit changes; null where the folder is gone. */
+  const pathSignature = (f: Object3D): string | null => {
+    if (!folders.includes(f)) return null;
+    const r3 = (n: number): string => (Math.round(n * 100) / 100).toFixed(2);
+    return roots.filter((r) => parentOf.get(r) === f).map((r) => [
+      String(r.userData['forgePiece'] ?? ''), ...r.position.toArray().map(r3), ...r.quaternion.toArray().map(r3), ...r.scale.toArray().map(r3),
+    ].join(',')).sort().join('|');
+  };
+  /** A path's change: one undo step named `words` (the placements it laid are in the layout's text with it). */
+  const pathEdit = (words: string): void => {
+    keepEarlier = false;
+    const ids = selectionIds();
+    changed();
+    recordEdit(history, layoutText(), ids, ids, { label: words });
+    stampSel();
+    refreshUndo();
+    refreshPlacementGround();
+    agentChanged();
+    drawOutliner();
+  };
+
+  const pathTool = new PathTool({
+    doc, viewport, input, scene, say,
+    camera: () => fly.viewportCamera(),
+    active: () => !navOn && !geometry?.isActive() && !playing && match === null && !editsLocked(),
+    held: () => busy || playing,
+    // A dragged point's own path's pieces looked past (`measureSkip`): the placements in its folder, at any depth.
+    snapPoint: (e, last, held, shift, was, past) => {
+      if (!past) return measureTool.snapPoint(e, last, held, shift, was);
+      measureSkip = roots.filter((r) => { for (let f = parentOf.get(r); f; f = parentOf.get(f)) if (f === past) return true; return false; });
+      try { return measureTool.snapPoint(e, last, held, shift, was); } finally { measureSkip = []; }
+    },
+    newFolder: (name) => {
+      const f = newFolder(name);
+      folders.push(f);
+      if (outlineOrdered) outlineOrder = [...outlineOrder, f];
+      return f;
+    },
+    folderNames: () => folders.map(folderName),
+    fill: fillPath,
+    signature: pathSignature,
+    // Bake as Objects: the path's folder named "Baked Path N", its pieces in it as they stand; the edit follows.
+    bakeInto: (f, name) => { f.userData['forgeFolder'] = { name }; f.name = `folder ${name}`; },
+    erase: (rec) => {
+      for (const r of roots.filter((x) => parentOf.get(x) === rec.folder)) removeRoot(r);
+      if (folders.includes(rec.folder)) dissolveFolder(rec.folder);
+      scheduleHull();
+      refreshBox();
+    },
+    onEdit: pathEdit,
+    onToggle: (on) => {
+      // On, it holds the viewport (the active tool held off, Measure and a workplane pick ended); Select lit again off.
+      if (on) { select(null); scatter.setOn(false); viewportClaim.take('path', () => pathTool.setOn(false)); } else viewportClaim.letGo('path');
+      const selectLit = !on && !scatter.isOn();
+      modeBtns.select.classList.toggle('is-on', selectLit);
+      modeBtns.select.setAttribute('aria-selected', String(selectLit));
+      pathTool.button.setAttribute('aria-selected', String(on));
+      // Object mode's commands act on a selection the tool has none of: off the floating palette while it draws, as Scatter's.
+      toolsPalette.classList.toggle('is-scatter', on || scatter.isOn());
+      drawOutliner();
+    },
+    panelHost: () => toolDock.host(),
+    browse: (anchor, take) => openAssetPicker(null, 'props', paletteSel.value, anchor, (asset) => (parseObjectAsset(asset) || parseTextureAsset(asset) ? null : () => take(asset))),
+    thumbnail: (asset) => scatterThumbnail(asset),
+    dragAsset: () => { const a = tileDragAsset(); return a && !parseObjectAsset(a) && !parseTextureAsset(a) ? a : null; },
+    read: (k) => pageSettings.get(k),
+    write: (k, v) => { pageSettings.set(k, v); },
+  });
+  paths = pathTool;
+  pathTool.button.className = 'fx-asset-tab';
+  pathTool.button.setAttribute('role', 'tab');
+  pathTool.button.setAttribute('aria-selected', 'false');
+  objectToolTabs.append(pathTool.button);
+  modeBtns.select.addEventListener('click', () => pathTool.setOn(false));
+  resetMeasures = () => { measureTool.reset(); pathTool.reset(); };
   /**
    * The Draw menu's Object bounds (`./boundsView`): every placed object's box (as its selection's, `refreshBox`), every
    * one of the map's own props' (`wholePropBox`'s, read in one walk), every Geometry-mode shape's; none while playing.
@@ -16185,17 +16583,19 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * the boxes the Draw menu's Object bounds draws and the Measure tool's Object Bounds snaps to, one list for both.
    */
   const BOUNDS_FRESH_MS = 250;
-  let boxesRead: { at: number; boxes: Box3[] } | null = null;
-  const objectBoxes = (fresh = false): readonly Box3[] => {
+  let boxesRead: { at: number; boxes: Box3[]; owners: (Object3D | null)[] } | null = null;
+  const objectBoxes = (fresh = false, skip: readonly Object3D[] = []): readonly Box3[] => {
     const now = performance.now();
     if (fresh || !boxesRead || now - boxesRead.at >= BOUNDS_FRESH_MS) {
-      boxesRead = { at: now, boxes: [
-        ...roots.filter((r) => shown(r)).map((r) => new Box3().setFromObject(r)).filter((b) => !b.isEmpty()),
-        ...(baseView ? mapPropBoxes(baseView.group, shown) : []),
-        ...(geometry?.shapeBounds() ?? []),
-      ] };
+      // Each box with the placement it is (null: the map's own, the geometry's), so some can be left out (`skip`).
+      const placed = roots.filter((r) => shown(r)).map((r) => [new Box3().setFromObject(r), r] as const).filter(([b]) => !b.isEmpty());
+      const rest = [...(baseView ? mapPropBoxes(baseView.group, shown) : []), ...(geometry?.shapeBounds() ?? [])];
+      boxesRead = { at: now, boxes: [...placed.map(([b]) => b), ...rest], owners: [...placed.map(([, r]) => r), ...rest.map(() => null)] };
     }
-    return boxesRead.boxes;
+    if (!skip.length) return boxesRead.boxes;
+    const out = new Set(skip);
+    const owners = boxesRead.owners;
+    return boxesRead.boxes.filter((_, i) => { const o = owners[i]; return !o || !out.has(o); });
   };
   refreshBounds = () => {
     const on = view.bounds && !playing;
@@ -16328,7 +16728,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   // the viewport ended, that tool's own input back.
   doc.addEventListener('click', (e) => {
     const b = (e.target as Element | null)?.closest?.('.fx-paint-tools button, .fx-paint-tools [role="tab"]');
-    if (b && !measureBtn.contains(b) && !workplanePickBtn.contains(b)) viewportClaim.end();
+    if (b && !measureBtn.contains(b) && !workplanePickBtn.contains(b) && !pathTool.button.contains(b)) viewportClaim.end();
   }, true);
   /** The hull under the cursor (`./placement` `restingPoint`): snap on x/z, then the probe's surface. */
   /**
@@ -19754,6 +20154,48 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         return now === 'object' || now === 'navigation' ? { mode: now, layer: null } : { mode: 'geometry', layer: now === 'modelling' ? 'geometry' : now };
       },
     }),
+    // The Path tool as the agent drives it (2026-12-13: "ok add the mcp for it"): the tool itself (`./agent/paths`).
+    paths: () => paths,
+    // The Scatter and AI Navigation paint brushes as the agent drives them (2026-12-13: "Yes, add them"; `./agent/brushes`).
+    brushes: () => ({ scatter: () => scatter, ai: () => aiPaint }),
+    // The Outliner's folders as the agent edits them (2026-12-13: "Yes, add them"; `./agent/folders`): its own functions,
+    // a folder by its place in the Outliner's order, a refusal answered as one.
+    folders: () => {
+      const ordered = (): Object3D[] => outlineSorted([...folders]);
+      const objectsOf = (refs: readonly string[], inner: readonly number[]): Object3D[] => {
+        const ids = placementIds(), fs = ordered();
+        return [...refs.map((r) => ids.get(r)!), ...inner.map((i) => fs[i]!)];
+      };
+      const done = (ok: boolean): void => { if (!ok) throw new ForgeAgentError('BLOCKED', 'The Outliner refused that edit (a lobby hold, Play, or locked edits)'); };
+      return {
+        list: () => {
+          const fs = ordered();
+          const idOf = new Map([...placementIds()].map(([id, r]) => [r, id] as const));
+          return fs.map((f, index) => {
+            const up = parentOf.get(f);
+            return { index, name: folderName(f), parent: up && isFolder(up) ? fs.indexOf(up) : null,
+              refs: outlineSorted(roots.filter((r) => parentOf.get(r) === f)).flatMap((r) => { const id = idOf.get(r); return id ? [id] : []; }),
+              folders: fs.flatMap((c, j) => (parentOf.get(c) === f ? [j] : [])), path: paths?.pathOfFolder(f) ?? null };
+          });
+        },
+        knows: (ref) => placementIds().has(ref),
+        create: (name, refs, inner) => {
+          if (editsLocked()) done(false);
+          const f = addFolderOf(objectsOf(refs, inner), name);
+          if (!f) done(false);
+          return ordered().indexOf(f!);
+        },
+        rename: (i, name) => { const f = ordered()[i]!; if (folderName(f) !== name.trim()) done(setFolderName(f, name)); },
+        move: (refs, inner, into) => { done(moveInOutline(objectsOf(refs, inner), into === null ? null : ordered()[into]!, into === null ? 'top' : 'inside')); },
+        ungroup: (i) => {
+          const f = ordered()[i]!;
+          const ofPath = paths?.pathOfFolder(f);
+          if (ofPath) throw new ForgeAgentError('BLOCKED', `${pathBrokenWords([ofPath])} (path.bake)`);
+          done(removeFolders([f]));
+        },
+        remove: (i) => { done(deleteFoldersOf([ordered()[i]!], [])); },
+      };
+    },
     // A browser adaptation (FG.R2): Geometry mode as the agent drives it -- the editor's own buttons (`./agent/geometry`).
     geometry: () => {
       const g = geometry;
@@ -20385,6 +20827,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // The Measure tool's labels and handles beside their lines: after the camera's move this frame (`fly.update`), just
     // before the draw, so they keep step with the lines (2026-12-11: "make sure the measurement lines stay locked in").
     measureTool.frame();
+    pathTool.frame();
     ratioDefer.apply(ratioTarget);                           // B1-RATIO-ORDER: last frame's resolution step, before this frame's draw
     if (splitDraws.length) {
       // Each view as its own camera sees the map: the world's camera-facing work (facades, LOD fades, the sky) for it,

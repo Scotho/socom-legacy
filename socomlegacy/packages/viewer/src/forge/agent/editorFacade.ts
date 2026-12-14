@@ -20,6 +20,9 @@ import { GRID_STEP_LADDER, onLadder, pastedPlaces, TURN_STEP_LADDER } from '../p
 import { recordOfLayout } from '../record';
 import { probeForge, type ForgeProbeWorld } from './probe';
 import { AGENT_GEOMETRY_OPERATIONS, runAgentGeometry, type ForgeAgentGeometry } from './geometry';
+import { AGENT_PATH_OPERATIONS, AGENT_PATH_READS, runAgentPath, type ForgeAgentPaths } from './paths';
+import { AGENT_BRUSH_OPERATIONS, runAgentBrush, type ForgeAgentBrushes } from './brushes';
+import { AGENT_FOLDER_OPERATIONS, AGENT_FOLDER_READS, runAgentFolder, type ForgeAgentFolders } from './folders';
 import { AGENT_EDITOR_OPERATIONS, AGENT_EDITOR_READS, runAgentEditorOp, type ForgeAgentEditorOps } from './editorOps';
 import {
   checkForgeRecord, checkForgeRules, exportRulesPack, FORGE_AUTHORING_SCHEMA, FORGE_AUTHORING_VERSION, forgeModeList, importRulesPack, layoutOfAuthoring,
@@ -186,6 +189,12 @@ export interface ForgeAgentEditor {
   geometry?(): ForgeAgentGeometry | null;
   /** A browser adaptation (FG.R2): the editor's modes, commands and asset placing as the agent drives them (`./editorOps`). */
   editorOps?(): ForgeAgentEditorOps | null;
+  /** The Path tool (`./paths`; 2026-12-13): its paths drawn, changed, reversed, baked and deleted by its own code. */
+  paths?(): ForgeAgentPaths | null;
+  /** The Scatter and AI Navigation paint brushes (`./brushes`; 2026-12-13): a stroke along world points by each brush's own code. */
+  brushes?(): ForgeAgentBrushes | null;
+  /** The Outliner's folders (`./folders`; 2026-12-13): its own functions. */
+  folders?(): ForgeAgentFolders | null;
   starterContext(guard: () => void): Promise<StarterContext>;
   missingPacks(): PackRef[];
   missingPacksWords(what: string, packs: readonly PackRef[]): string;
@@ -466,6 +475,25 @@ export function createForgeEditorFacade(editor: ForgeAgentEditor): ForgeEditorFa
       if (!ops) throw new ForgeAgentError('UNSUPPORTED', 'The editor operations are not available on this page');
       if (AGENT_EDITOR_READS.includes(operation)) return immediate(() => runAgentEditorOp(ops, operation, args));
       return immediate(async () => { const out = await runAgentEditorOp(ops, operation, args); revisions.changed(); return out; });
+    }
+    // The Path tool (2026-12-13: "ok add the mcp for it"; FG.R2): its own code, an edit one step of the page's history.
+    if ((AGENT_PATH_OPERATIONS as readonly string[]).includes(operation)) {
+      const tool = editor.paths?.() ?? null;
+      if (!tool) throw new ForgeAgentError('UNSUPPORTED', 'The Path tool is not available on this page');
+      if (AGENT_PATH_READS.includes(operation)) return immediate(() => runAgentPath(tool, operation, args));
+      return immediate(async () => { const out = await runAgentPath(tool, operation, args); revisions.changed(); return out; });
+    }
+    // The brushes and the Outliner's folders (2026-12-13: "Yes, add them"; FG.R2): each its own code, an edit one step.
+    if ((AGENT_BRUSH_OPERATIONS as readonly string[]).includes(operation)) {
+      const brushes = editor.brushes?.() ?? null;
+      if (!brushes) throw new ForgeAgentError('UNSUPPORTED', 'The brushes are not available on this page');
+      return immediate(async () => { const out = await runAgentBrush(brushes, operation, args); revisions.changed(); return out; });
+    }
+    if ((AGENT_FOLDER_OPERATIONS as readonly string[]).includes(operation)) {
+      const folders = editor.folders?.() ?? null;
+      if (!folders) throw new ForgeAgentError('UNSUPPORTED', 'The Outliner is not available on this page');
+      if (AGENT_FOLDER_READS.includes(operation)) return immediate(() => runAgentFolder(folders, operation, args));
+      return immediate(() => { const out = runAgentFolder(folders, operation, args); revisions.changed(); return out; });
     }
     if ((AGENT_GEOMETRY_OPERATIONS as readonly string[]).includes(operation)) {
       const g = editor.geometry?.() ?? null;

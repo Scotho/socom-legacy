@@ -3032,6 +3032,23 @@ body .fx-paint-tools > button.fx-paint-apply > canvas.fx-paint-apply-picture[hid
 .fx-shape-settings-head { display: flex; align-items: center; justify-content: space-between; }
 .fx-shape-reset { background: transparent; border: 1px solid var(--fx-control-edge); border-radius: var(--fx-radius); color: var(--fx-dim); font: var(--fx-type-caption); padding: 1px 8px; cursor: pointer; }
 .fx-shape-reset:hover { color: var(--fx-text); background: var(--fx-hover); }
+/* A row's own action -- a button that is a setting row's whole value (a tool panel's Bake as Objects, Reverse) or an
+   Inspector button row (Edit path, a sound played) -- in the theme's accent, so it reads as a thing to press, not a field
+   (the Forge's owner, 2026-12-13: "make the button a bit more visible ... the same color as the accent color"). Every
+   theme's own accent (`--fx-gold`, `--fx-on-accent`). */
+.fx-tool-popup-row.fx-shape-setting > button.fx-shape-reset,
+.fx-tool.fx-inspect-button {
+  background: var(--fx-gold); border-color: var(--fx-gold); color: var(--fx-on-accent); font-weight: 600;
+}
+.fx-tool-popup-row.fx-shape-setting > button.fx-shape-reset:hover:not(:disabled),
+.fx-tool.fx-inspect-button:hover:not(:disabled) { background: var(--fx-gold-hi); border-color: var(--fx-gold-hi); color: var(--fx-on-accent); }
+.fx-tool-popup-row.fx-shape-setting > button.fx-shape-reset:disabled,
+.fx-tool.fx-inspect-button:disabled { opacity: 0.45; cursor: default; }
+/* As wide as its words, not the cell (2026-12-13: "not make the button stretch the whole width of the cell. it should just
+   wrap the text"): over the rows' stretch (`.fx-shape-setting > :not(:first-child)`) and the Inspector's full-width fields. */
+.fx-tool-settings .fx-tool-popup-row.fx-shape-setting > button.fx-shape-reset,
+.fx-tool-popup-row.fx-shape-setting > button.fx-shape-reset { justify-self: start; width: auto; max-width: 100%; padding: 1px 12px; }
+:is(.fx-inspector, .fx-prop-table, .fx-inspect-data) dd .fx-tool.fx-inspect-button { width: auto; max-width: 100%; justify-self: start; padding: 0 12px; }
 .fx-shape-setting { grid-template-columns: 110px 1fr; font: var(--fx-type-caption); }
 .fx-shape-num { display: flex; align-items: center; gap: var(--s2u-space-1); }
 .fx-shape-num .fx-num { width: 80px; }
@@ -3422,6 +3439,11 @@ body.forge-page .fx-tool-settings > .fx-texture-section .fx-texture-row > .fx-fi
 .fx-prop-row > dd { display: flex; align-items: center; min-width: 0; margin: 0; padding: 2px 6px; }
 /* A point's X, Y, Z in a property row (a measurement's points): the Transform's three axis fields, its columns' widths. */
 .fx-inspect-xyz { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 4px; width: 100%; min-width: 0; }
+/* The Path tool's two-number rows (Random scale's Min / Max, Trim's Start / End) and its seed with its New button. */
+.fx-path-xyz.is-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fx-path-xyz.is-pair .fx-field > span { width: auto; padding: 0 5px; }   /* "Min", "Start": wider than an axis letter */
+.fx-path-seed { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.fx-path-seed .fx-num { flex: 1 1 auto; min-width: 0; }
 :where(.fx-inspector .fx-fields > .fx-field-row:nth-child(even of :not([hidden]))),
 :where(.fx-inspect-data > .fx-prop-row:nth-child(even)) {
   background: var(--fx-row-stripe);
@@ -3848,8 +3870,8 @@ body.fx-dg-popout-page { margin: 0; height: 100vh; overflow: hidden; background:
 .fx-light-rig__named .fx-prop-value > .fx-dim:not(:first-child) { margin-left: 4px; }
 
 /* The Forge's one tooltip (`./tooltip`; the Forge's owner (OT.R112), 2026-12-02: "split it into three sections. Title/Main header (1
-   line + Bold), Short description (1 line), Shortcut (1 line)"): its name, its words, its keys -- each one line, cut
-   with an ellipsis; every theme's own colours. */
+   line + Bold), Short description (1 line), Shortcut (1 line)"): its name, its words, its keys -- each whole, wrapped
+   where long (2026-12-13: "they should show the full text"); every theme's own colours. */
 .fx-tip {
   position: fixed;
   z-index: calc(var(--fx-z-menu) + 10);
@@ -3866,10 +3888,15 @@ body.fx-dg-popout-page { margin: 0; height: 100vh; overflow: hidden; background:
   font: var(--fx-type-body);
 }
 .fx-tip[hidden], .fx-tip > [hidden] { display: none; }
-.fx-tip > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The words two lines at most (the Forge's owner (OT.R112), 2026-12-02: "let the description wrap to two lines"), cut with an ellipsis. */
-.fx-tip > .fx-tip-desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
+/* Every line whole, wrapped -- never cut with an ellipsis (2026-12-13: "a lot of them are cut off with elipsis. they should
+   not. they should show the full text in the tooltip"; it was one line each, the words two). A long word (a path, a key
+   list) breaks rather than runs out of the box. */
+.fx-tip > div { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.fx-tip > .fx-tip-desc { white-space: pre-line; }
 .fx-tip-title { font-weight: 700; color: var(--fx-text-strong); }
+/* A list's words (written as lines: a dropdown's every choice, 2026-12-13: "Make sure the tooltip shows all the modes"):
+   a little wider, so each line reads as one. */
+.fx-tip.is-list { max-width: 440px; }
 .fx-tip-desc { color: var(--fx-dim); font-size: 12px; }
 .fx-tip-keys { font: var(--fx-type-mono); font-size: 11px; color: var(--fx-gold); }
 
@@ -3935,6 +3962,15 @@ body.fx-dg-popout-page { margin: 0; height: 100vh; overflow: hidden; background:
   pointer-events: auto;   /* its layer (`.fx-measure-layer`) passes clicks through; a handle takes them */
 }
 .fx-measure-handle[hidden] { display: none; }
+/* The Path tool's picked point, and its two tangent handles (a smaller diamond, the curve's own colour when dragged). */
+.fx-measure-handle.is-picked { background: var(--fx-text); border-color: var(--fx-gold); }
+.fx-path-tangent {
+  position: absolute; z-index: 6; width: 8px; height: 8px; transform: translate(-50%, -50%) rotate(45deg); box-sizing: border-box;
+  border: 1px solid var(--fx-text); background: var(--fx-gold); cursor: grab; touch-action: none;
+  pointer-events: auto;   /* its layer passes clicks through; a handle takes them */
+}
+.fx-path-tangent[hidden] { display: none; }
+.fx-path-tangent:hover, .fx-path-tangent.is-dragging { background: var(--fx-text); cursor: grabbing; }
 .fx-measure-handle:hover, .fx-measure-handle.is-dragging { background: var(--fx-text); border-color: var(--fx-gold); }
 /* Alt over a selected path's line: where Alt+click adds a point (a hollow dot; the click passes through to the viewport). */
 .fx-measure-add {

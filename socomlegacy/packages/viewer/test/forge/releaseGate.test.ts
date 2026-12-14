@@ -133,6 +133,13 @@ const R1003_FORGE_SANDBOXED: readonly (readonly [string, string, string?])[] = [
   // R1003 (the owner, 2026-12-11: approved adding the Measure tool to the sandboxed list): measureTool.ts:473-474, the Measure tool's (made by the Forge page alone, `mountForge`): on the Forge's window, its key (`view.measure`) turns the tool on or off; while it is on, Esc, Enter, Backspace, Delete and X / Y / Z held (an axis lock, let go on key-up) act on the measurement under way; with a saved measurement selected, Delete / Backspace delete it and Esc lets it go; a field's keys never (`onKey`'s first lines).
   ['measureTool.ts', "win.addEventListener('keydown', (e) => this.onKey(e as KeyboardEvent), true);"],
   ['measureTool.ts', "win.addEventListener('keyup', (e) => this.onKeyUp(e as KeyboardEvent), true);"],
+  // R1003 (the owner, 2026-12-12: approved adding the Path tool to the sandboxed list): pathTool.ts:180-181, the Path tool's (made by the Forge page alone, `mountForge`): on the Forge's window, while it is on or a point is dragged, Shift and X / Y / Z held (an axis lock, let go on key-up), Esc, Enter, Backspace and Delete act on the path under way or the one selected; a field's keys never (`onKey`'s first lines).
+  ['pathTool.ts', "win.addEventListener('keydown', (e) => this.onKey(e as KeyboardEvent), { capture: true, signal });"],
+  ['pathTool.ts', "win.addEventListener('keyup', (e) => this.onKeyUp(e as KeyboardEvent), { capture: true, signal });"],
+  // R1003 (the owner, 2026-12-12: approved adding the Geometry layer's texture picker to the sandboxed list): geometry/editor.ts:1461, the Texture tab's picker button (made by the Forge page alone, `mountForge`): Enter or Space on the focused button opens the texture browser, as its click does.
+  ['geometry/editor.ts', "pick.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') browse(e); });"],
+  // R1003 (the owner, 2026-12-12: approved adding the History panel's slider to the sandboxed list): panels/historyPanel.ts:88, the History panel's scrub slider (made by the Forge page alone, `mountForge`): Esc during a drag puts the slider back where the drag began; every other key is the slider's own.
+  ['panels/historyPanel.ts', "slider.addEventListener('keydown', (e) => {"],
 ];
 /** PR #5's review: a named popup handler's whole body one Escape-guarded close (`const key = ...`, before its listener). */
 const ESCAPE_ONLY_KEY =/^\s*const key = \(e: KeyboardEvent\): void => \{ if \(e\.key === 'Escape'\) \{ [^{}]* \} \};$/;
@@ -270,7 +277,7 @@ describe('FORGE: the release gate', () => {
     expect(ACCESSIBILITY_KEYS.filter(([f]) => f === 'page.ts').map(([, x]) => x).sort()).toEqual(Object.keys(FORGE_PAGE_EXEMPT_LINES).sort());
   });
   it("R1003: each sandboxed editor key names one live key listener line, its handler's next line as listed", () => {
-    expect(R1003_FORGE_SANDBOXED).toHaveLength(11);
+    expect(R1003_FORGE_SANDBOXED).toHaveLength(15);
     for (const [file, frag, next] of R1003_FORGE_SANDBOXED) {
       const lines = sources.find((s) => s.file === file)!.lines;
       const at = lines.flatMap((l, i) => (l.includes(frag) && /addEventListener\('key(down|up)'/.test(l) ? [i] : []));

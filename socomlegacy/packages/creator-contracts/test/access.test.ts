@@ -325,4 +325,34 @@ describe("the placements' tree", () => {
       expect(() => parseLayout(JSON.stringify({ ...base, measurements: bad })), JSON.stringify(bad)).toThrow(/measurement/);
     }
   });
+  it("the paths (2026-12-12: \"create a whole fence around a perimiter\"): kept through the file and the record, each naming its fence's folder, left out for a lobby; a bad one refused", async () => {
+    const { withoutTree } = await import("../src/layout");
+    const folders = [{ name: "Fence 1" }, { name: "Fence 2" }];
+    const paths = [
+      { name: "Fence 1", folder: 0, points: [[0, 0, 0], [100, 0, 0], [100, 0, 80]], closed: true, assets: ["MP2:a_fence", "MP2:b_fence", "MP2:a_fence"], fit: "stretch", rotate: [0, 90, -5.5], tilt: true, slope: false, tangents: [[1, 4, 0, -2.5]],
+        order: "random", seed: 12345, randomOffset: [[-2, 0, 1], [2, 0.5, 1]], randomRotate: [[0, -180, -4], [0, 180, 4]], randomScale: [[0.75, 1, 1], [1.5, 1, 2]], trim: [10, 2.5] },
+      { name: "Fence 2", folder: 1, points: [[0, 0, 0], [50, 4, 0]], assets: ["MP2:a_wall"], line: true, clutter: true, fit: "repeat", spacing: -1.5, offset: [0.5, -2, 12], scale: [2, 1, 0.5] },
+      { name: "Lamps", folder: 1, points: [[0, 0, 0], [500, 0, 0]], assets: ["MP2:a_lamp"], fit: "spaced", spacing: 60 },
+      { name: "Posts", folder: 1, points: [[0, 0, 0], [80, 0, 0]], assets: ["MP2:a_lamp"], fit: "count", count: 9, slope: true, fixed: true, maxSlope: 30, gaps: [4, 1], rows: [2, 50], skip: [1, 2] },
+    ];
+    const l = parseLayout(JSON.stringify({ ...base, folders, paths }));
+    expect(l.paths).toEqual(paths);
+    const record = recordOfLayout(l, "fenced");
+    expect(checkCreatorRecord(record)).toBeNull();
+    expect(layoutOfRecord(record).paths).toEqual(paths);
+    expect(withoutTree(l)).not.toHaveProperty("paths");
+    const one = paths[1]!;
+    for (const bad of [[{ ...one, name: "" }], [{ ...one, folder: 2 }], [{ ...one, folder: -1 }], [{ ...one, folder: 0.5 }], [{ ...one, points: [[0, 0, 0]] }],
+      [{ ...one, points: [[0, 0, 0], [1, NaN, 0]] }], [{ ...one, assets: [] }], [{ ...one, assets: [""] }], [{ ...one, assets: "MP2:a" }],
+      [{ ...one, assets: Array.from({ length: 17 }, () => "MP2:a") }], [{ ...one, post: "MP2:a_post" }], [{ ...one, asset: "MP2:a" }], [{ ...one, fit: "bend" }], [{ ...one, turn: 90 }], [{ ...one, rotate: [0, 400, 0] }], [{ ...one, rotate: [0, 0] }],
+      [{ ...one, closed: false }], [{ ...one, tilt: false }], [{ ...one, slope: 1 }], [{ ...one, fixed: false }], [{ ...one, maxSlope: 91 }], [{ ...one, maxSlope: 90 }], [{ ...one, gaps: [0, 1] }], [{ ...one, gaps: [2, 0] }], [{ ...one, gaps: [2.5, 1] }], [{ ...one, rows: [1, 50] }], [{ ...one, rows: [21, 50] }], [{ ...one, rows: [2, NaN] }], [{ ...one, skip: [0, 0] }], [{ ...one, skip: [1.5, 0] }], [{ ...one, skip: [-1, 2] }], [{ ...one, skip: [1] }], [{ ...one, normal: true }], [{ ...one, colour: "red" }], [{ ...one, spacing: "2" }], [{ ...one, spacing: Infinity }], [{ ...one, spacing: 1e7 }], [{ ...one, side: 1 }], [{ ...one, offset: [0, NaN, 0] }], [{ ...one, offset: [0, "1", 0] }], [{ ...one, offset: [0, -1e6, 0] }],
+      [{ ...one, order: "shuffle" }], [{ ...one, seed: -1 }], [{ ...one, line: false }], [{ ...one, clutter: false }], [{ ...one, fit: "count", count: 0 }], [{ ...one, fit: "count", count: 1.5 }], [{ ...one, fit: "count" }], [{ ...one, count: 3 }], [{ ...one, corners: [1] }],
+      [{ ...one, tangents: [[0, NaN, 0, 0]] }], [{ ...one, tangents: [[2, 1, 0, 0]] }], [{ ...one, tangents: [[0, 1, 0]] }], [{ ...one, tangents: [[0, 1, 0, 0], [0, 2, 0, 0]] }], [{ ...one, scale: [0, 1, 1] }], [{ ...one, scale: [1, 21, 1] }], [{ ...one, scale: [1, 1] }], [{ ...one, seed: 1.5 }], [{ ...one, randomOffset: [2, 3, 0] }], [{ ...one, randomOffset: [[1, 0, 0], [0, 0, 0]] }], [{ ...one, randomOffset: [[0, 0], [0, 0]] }],
+      [{ ...one, randomRotate: [[0, 0, 0], [0, 181, 0]] }], [{ ...one, randomScale: [[1.5, 1, 1], [0.5, 1, 1]] }], [{ ...one, randomScale: [[0, 1, 1], [1, 1, 1]] }],
+      [{ ...one, randomScale: [0.5, 1.5] }], [{ ...one, trim: [-1, 0] }], [{ ...one, trim: [0, NaN] }], []]) {
+      expect(() => parseLayout(JSON.stringify({ ...base, folders, paths: bad })), JSON.stringify(bad)).toThrow(/path/);
+    }
+    // A path's folder must be there: none, refused.
+    expect(() => parseLayout(JSON.stringify({ ...base, paths }))).toThrow(/path/);
+  });
 });

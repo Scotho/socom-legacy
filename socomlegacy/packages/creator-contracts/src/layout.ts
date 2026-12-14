@@ -242,6 +242,13 @@ export interface Layout {
    */
   measurements?: LayoutMeasurement[];
   /**
+   * The Path tool's paths (2026-12-12: "create a whole fence around a perimiter ... without copy/pasting seperate
+   * objects"): each the line its pieces were laid along and how, the pieces themselves ordinary placements in its folder
+   * (`folder`, a place in `folders`). A browser adaptation (FG.R2): the editor's own, like the folders, sent to no lobby
+   * (`withoutTree`). Absent: none.
+   */
+  paths?: LayoutPath[];
+  /**
    * The Outliner's order (the owner, 2026-11-11: "nice ux around object inserting and reordering"): every placement and
    * folder by its reference (`TREE_REF`), siblings drawn in this order. The editor's own (`withoutTree`). Absent: the
    * layout's own order.
@@ -1818,6 +1825,11 @@ export function parseLayout(text: string): Layout {
       if (why) throw new Error(why);
       return { folders: (raw["folders"] as { name: string }[]).map((f) => ({ name: f.name })) };
     })()),
+    ...(raw["paths"] === undefined ? {} : (() => {
+      const why = pathsWhy(raw["paths"], Array.isArray(raw["folders"]) ? raw["folders"].length : 0);
+      if (why) throw new Error(`layout: ${why}`);
+      return { paths: pathsOf(raw["paths"] as LayoutPath[]) };
+    })()),
     ...(raw["measurements"] === undefined ? {} : (() => {
       const why = measurementsWhy(raw["measurements"]);
       if (why) throw new Error(why);
@@ -2261,6 +2273,8 @@ export interface CreatorLayoutRecord {
   order?: string[];
   /** The saved measurements (`Layout.measurements`), present only when the layout has some. */
   measurements?: LayoutMeasurement[];
+  /** The paths (`Layout.paths`), present only when the layout has some. */
+  paths?: LayoutPath[];
   npcs?: NpcRow[];
   /** The placed hostages (`Layout.hostages`), present only when the layout has some: additive inside v3, as `zones`. */
   hostages?: HostageRow[];
@@ -2369,11 +2383,11 @@ export function treeWhy(v: unknown): string | null {
 }
 /**
  * The layout as an online lobby is sent it: the editor's own left out -- the tree (`Layout.tree`), the Outliner's folders
- * and order, the saved measurements -- every placement at its own world place, the same game.
+ * and order, the saved measurements, the paths -- every placement at its own world place, the same game.
  */
-export function withoutTree<L extends { tree?: unknown; folders?: unknown; order?: unknown; measurements?: unknown }>(l: L): L {
-  if (l.tree === undefined && l.folders === undefined && l.order === undefined && l.measurements === undefined) return l;
-  const { tree: _t, folders: _f, order: _o, measurements: _m, ...rest } = l;
+export function withoutTree<L extends { tree?: unknown; folders?: unknown; order?: unknown; measurements?: unknown; paths?: unknown }>(l: L): L {
+  if (l.tree === undefined && l.folders === undefined && l.order === undefined && l.measurements === undefined && l.paths === undefined) return l;
+  const { tree: _t, folders: _f, order: _o, measurements: _m, paths: _p, ...rest } = l;
   return rest as L;
 }
 
@@ -2424,6 +2438,210 @@ function measurementsOf(v: readonly LayoutMeasurement[]): LayoutMeasurement[] {
   return v.map((m) => ({
     name: m.name, mode: m.mode, points: m.points.map((p) => [p[0], p[1], p[2]] as [number, number, number]),
     ...(m.plane ? { plane: m.plane } : {}), ...(m.hidden === true ? { hidden: true as const } : {}),
+  }));
+}
+
+/** How a path's pieces fill each run (`LayoutPath.fit`). */
+export const PATH_FITS = ["stretch", "repeat", "spaced", "count"] as const;
+/** The most pieces a Count fit asks for (`LayoutPath.count`). */
+export const PATH_COUNT_MAX = 1000;
+/** A path's Gaps' most of either kind and its Rows' most lines. */
+export const PATH_GAPS_MAX = 1000;
+export const PATH_ROWS_MAX = 20;
+export type PathFit = (typeof PATH_FITS)[number];
+/** A path of the Path tool (`Layout.paths`). */
+export interface LayoutPath {
+  /** Its name (a folder's rules). */
+  name: string;
+  /** Its pieces' folder: a place in `Layout.folders`. */
+  folder: number;
+  /** Its points, game units, y up: 2 to 64, each run from one to the next. */
+  points: [number, number, number][];
+  /** The last point joined back to the first. Absent: open. */
+  closed?: true;
+  /**
+   * Line mode: straight from point to point. Absent: Spline, the line curving smoothly through its points (2026-12-12:
+   * "what I really want is 2 modes, spline and line mode").
+   */
+  line?: true;
+  /**
+   * Smooth points' handles set by hand: [its place in `points`, the out handle's x, y, z from it, game units], its in
+   * handle mirrored. Absent: each point's handles from its neighbours.
+   */
+  tangents?: [number, number, number, number][];
+  /** The pieces laid along the runs (placements' assets), 1 to 16, alternated slot by slot along the whole path. */
+  assets: string[];
+  /**
+   * Each run filled: its pieces stretched to end at the point (`stretch`), at their own length with what is left over
+   * at the end (`repeat`), or at their own length evened out along it, one on each point (`spaced`); or `count` of
+   * them at their own length, evened out along the whole path (2026-12-13: "we basically specify how many items we want").
+   */
+  fit: PathFit;
+  /** A Count fit's number of pieces, 1 to `PATH_COUNT_MAX`; present exactly when `fit` is `count`. */
+  count?: number;
+  /** The gap between one piece and the next, game units, -100000 to 100000 (negative overlaps them). Absent: 0. */
+  spacing?: number;
+  /**
+   * The pieces moved off where they would be, game units, -100000 to 100000 each: X along the run, Y up, Z across the
+   * ground to the run's right (left where negative; the corners mitred). Absent: none.
+   */
+  offset?: [number, number, number];
+  /**
+   * The pieces scaled along the path's X (the side along the run), Y (up) and Z (the other side), 0.05 to 20 each;
+   * `randomScale` multiplies on top. Absent: as made.
+   */
+  scale?: [number, number, number];
+  /** The pieces picked at random (seeded) rather than alternated. Absent: alternated. */
+  order?: "random";
+  /** The seed of the path's random variety, a whole number 0 to 2147483647: the same seed, the same pieces. Absent: 1. */
+  seed?: number;
+  /**
+   * A random move for each piece, game units, [least X / Y / Z, most X / Y / Z] along the path's X / Y / Z, each
+   * -100000 to 100000, the least no more than the most. Absent: none.
+   */
+  randomOffset?: [[number, number, number], [number, number, number]];
+  /** A random turn added to each piece, degrees, [least, most] about the path's X / Y / Z, each -180 to 180. Absent: none. */
+  randomRotate?: [[number, number, number], [number, number, number]];
+  /**
+   * A random scale for each piece, [least, most] along the path's X / Y / Z, each 0.05 to 20; its three axes drawn
+   * together (a piece keeps its proportions where each of least and most is the same on all three). Absent: as made.
+   */
+  randomScale?: [[number, number, number], [number, number, number]];
+  /** An open path's line shortened at [its start, its end], game units, 0 to 100000 each. Absent: none. */
+  trim?: [number, number];
+  /**
+   * The pieces turned, degrees, -360 to 360 each, about the path's own X (along the run), Y (up) and Z (the run's
+   * right), after each is laid with its longer side along the run. Absent: none.
+   */
+  rotate?: [number, number, number];
+  /** Each piece tilted to its run's slope. Absent: upright, each on the ground under it. */
+  tilt?: true;
+  /**
+   * Follow slope: each piece tilted to the slope of what it stands on (the line with `tilt`, else the ground), or
+   * upright. Absent: as it stood before it was kept -- with `tilt`, tilted; without, upright.
+   */
+  slope?: boolean;
+  /** Turn with path off: every piece one heading (the world's X, then `rotate`), not along its run. Absent: along it. */
+  fixed?: true;
+  /** Max slope: on the ground (no `tilt`), no piece where it is steeper than this, degrees from flat, 0 to under 90. */
+  maxSlope?: number;
+  /** Gaps: [laid, left empty] slots over again, whole numbers 1 to `PATH_GAPS_MAX`. Absent: none left empty. */
+  gaps?: [number, number];
+  /** Rows: [lines, game units between them], 2 to `PATH_ROWS_MAX` lines centred on the path. Absent: one. */
+  rows?: [number, number];
+  /** Skip: [first, last] pieces of each row left out, whole numbers 0 to `PATH_GAPS_MAX`, not both 0. Absent: none. */
+  skip?: [number, number];
+  /**
+   * Its pieces placed as clutter (`Piece.clutter`) where they can be: a disc prop scaled evenly; the rest props
+   * (2026-12-13: "spawn the object as either props or clutter"). Absent: props.
+   */
+  clutter?: true;
+}
+const PATH_FIELDS = ["name", "folder", "points", "closed", "line", "tangents", "assets", "fit", "rotate", "tilt", "slope", "spacing", "offset", "scale", "order", "seed", "randomOffset", "randomRotate", "randomScale", "trim", "clutter", "count", "fixed", "maxSlope", "gaps", "rows", "skip"];
+/** True when `v` is absent or [least X / Y / Z, most X / Y / Z], each from `lo` to `hi`, the least no more than the most. */
+const randomRangeOk = (v: unknown, lo: number, hi: number): boolean =>
+  v === undefined || (Array.isArray(v) && v.length === 2 && rangeOk(v[0], 3, lo, hi) && rangeOk(v[1], 3, lo, hi) && v[0] !== undefined && v[1] !== undefined
+    && (v[0] as number[]).every((c, k) => c <= (v[1] as number[])[k]!));
+/** True when `v` is absent or `n` finite numbers each from `lo` to `hi`. */
+const rangeOk = (v: unknown, n: number, lo: number, hi: number): boolean =>
+  v === undefined || (Array.isArray(v) && v.length === n && v.every((c) => typeof c === "number" && Number.isFinite(c) && c >= lo && c <= hi));
+/** True when `v` is absent or three finite numbers each within `most` either way. */
+const tripleOk = (v: unknown, most: number): boolean =>
+  v === undefined || (Array.isArray(v) && v.length === 3 && v.every((c) => typeof c === "number" && Number.isFinite(c) && Math.abs(c) <= most));
+/** A path's asset: as a placement's, any words without control characters (a disc's `<archive>:<prototype>`, a pack's key). */
+const PATH_ASSET = /^[^\u0000-\u001f]{1,160}$/;
+/** Null when `v` is a good list of paths (`Layout.paths`), `folders` the layout's folders; else why. */
+export function pathsWhy(v: unknown, folders: number): string | null {
+  if (!Array.isArray(v) || v.length === 0 || v.length > RECORD_LIMITS.pieces) return "paths is not a list of paths";
+  for (const [i, p] of v.entries()) {
+    if (!isObj(p) || !Object.keys(p).every((k) => PATH_FIELDS.includes(k))) return `path ${i} is not a path`;
+    if (typeof p["name"] !== "string" || !FOLDER_NAME.test(p["name"])) return `path ${i} has no name`;
+    const f = p["folder"];
+    if (typeof f !== "number" || !Number.isInteger(f) || f < 0 || f >= folders) return `path ${i} folder is not one of the layout's folders`;
+    const points = p["points"];
+    if (!Array.isArray(points) || points.length < 2 || points.length > 64) return `path ${i} has not 2 to 64 points`;
+    for (const q of points) {
+      if (!Array.isArray(q) || q.length !== 3 || !q.every((c) => typeof c === "number" && Number.isFinite(c))) return `path ${i} has a point that is not [x, y, z]`;
+    }
+    if (p["closed"] !== undefined && p["closed"] !== true) return `path ${i} closed is not true`;
+    const place = (x: unknown): boolean => typeof x === "number" && Number.isInteger(x) && x >= 0 && x < points.length;
+    if (p["line"] !== undefined && p["line"] !== true) return `path ${i} line is not true`;
+    const tangents = p["tangents"];
+    if (tangents !== undefined && (!Array.isArray(tangents) || new Set(tangents.map((h) => (Array.isArray(h) ? h[0] : null))).size !== tangents.length
+      || !tangents.every((h) => Array.isArray(h) && h.length === 4 && place(h[0]) && h.slice(1).every((c) => typeof c === "number" && Number.isFinite(c) && Math.abs(c) <= 100000)))) {
+      return `path ${i} tangents is not a list of [a point's place, x, y, z], each point once`;
+    }
+    const assets = p["assets"];
+    if (!Array.isArray(assets) || assets.length < 1 || assets.length > 16 || !assets.every((a) => typeof a === "string" && PATH_ASSET.test(a))) {
+      return `path ${i} has not 1 to 16 pieces`;
+    }
+    if (typeof p["fit"] !== "string" || !(PATH_FITS as readonly string[]).includes(p["fit"])) return `path ${i} fit is not stretch, repeat, spaced or count`;
+    const n = p["count"];
+    if (p["fit"] === "count" ? typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > PATH_COUNT_MAX : n !== undefined) {
+      return `path ${i} count is not a whole number from 1 to ${PATH_COUNT_MAX} with a Count fit (and none without)`;
+    }
+    if (p["fixed"] !== undefined && p["fixed"] !== true) return `path ${i} fixed is not true`;
+    const ms = p["maxSlope"];
+    if (ms !== undefined && (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0 || ms >= 90)) return `path ${i} maxSlope is not a number from 0 to under 90`;
+    const whole = (v: unknown, lo: number, hi: number): boolean => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
+    const gp = p["gaps"];
+    if (gp !== undefined && !(Array.isArray(gp) && gp.length === 2 && whole(gp[0], 1, PATH_GAPS_MAX) && whole(gp[1], 1, PATH_GAPS_MAX))) {
+      return `path ${i} gaps is not two whole numbers from 1 to ${PATH_GAPS_MAX}`;
+    }
+    const rw = p["rows"];
+    if (rw !== undefined && !(Array.isArray(rw) && rw.length === 2 && whole(rw[0], 2, PATH_ROWS_MAX) && typeof rw[1] === "number" && Number.isFinite(rw[1]) && Math.abs(rw[1]) <= 100000)) {
+      return `path ${i} rows is not 2 to ${PATH_ROWS_MAX} lines and a spacing from -100000 to 100000`;
+    }
+    const sk = p["skip"];
+    if (sk !== undefined && !(Array.isArray(sk) && sk.length === 2 && whole(sk[0], 0, PATH_GAPS_MAX) && whole(sk[1], 0, PATH_GAPS_MAX) && (sk[0] > 0 || sk[1] > 0))) {
+      return `path ${i} skip is not two whole numbers from 0 to ${PATH_GAPS_MAX}, not both 0`;
+    }
+    const sp = p["spacing"];
+    if (sp !== undefined && (typeof sp !== "number" || !Number.isFinite(sp) || Math.abs(sp) > 100000)) return `path ${i} spacing is not a number from -100000 to 100000`;
+    if (!tripleOk(p["rotate"], 360)) return `path ${i} rotate is not three angles from -360 to 360`;
+    if (!tripleOk(p["offset"], 100000)) return `path ${i} offset is not three numbers from -100000 to 100000`;
+    if (!rangeOk(p["scale"], 3, 0.05, 20)) return `path ${i} scale is not three numbers from 0.05 to 20`;
+    if (p["order"] !== undefined && p["order"] !== "random") return `path ${i} order is not random`;
+    const seed = p["seed"];
+    if (seed !== undefined && (typeof seed !== "number" || !Number.isInteger(seed) || seed < 0 || seed > 2147483647)) return `path ${i} seed is not a whole number from 0 to 2147483647`;
+    if (!randomRangeOk(p["randomOffset"], -100000, 100000)) return `path ${i} randomOffset is not [least, most] X / Y / Z from -100000 to 100000`;
+    if (!randomRangeOk(p["randomRotate"], -180, 180)) return `path ${i} randomRotate is not [least, most] X / Y / Z from -180 to 180`;
+    if (!randomRangeOk(p["randomScale"], 0.05, 20)) return `path ${i} randomScale is not [least, most] X / Y / Z from 0.05 to 20`;
+    if (!rangeOk(p["trim"], 2, 0, 100000)) return `path ${i} trim is not two numbers from 0 to 100000`;
+    if (p["tilt"] !== undefined && p["tilt"] !== true) return `path ${i} tilt is not true`;
+    if (p["slope"] !== undefined && typeof p["slope"] !== "boolean") return `path ${i} slope is not true or false`;
+    if (p["clutter"] !== undefined && p["clutter"] !== true) return `path ${i} clutter is not true`;
+  }
+  return null;
+}
+/** A random range copied. */
+const rangeCopy = (r: [[number, number, number], [number, number, number]]): [[number, number, number], [number, number, number]] =>
+  [[r[0][0], r[0][1], r[0][2]], [r[1][0], r[1][1], r[1][2]]];
+/** Checked paths, copied. */
+function pathsOf(v: readonly LayoutPath[]): LayoutPath[] {
+  return v.map((p) => ({
+    name: p.name, folder: p.folder, points: p.points.map((q) => [q[0], q[1], q[2]] as [number, number, number]),
+    ...(p.closed === true ? { closed: true as const } : {}),
+    ...(p.line === true ? { line: true as const } : {}),
+    ...(p.tangents !== undefined ? { tangents: p.tangents.map((h) => [h[0], h[1], h[2], h[3]] as [number, number, number, number]) } : {}),
+    assets: [...p.assets],
+    fit: p.fit, ...(p.count !== undefined ? { count: p.count } : {}), ...(p.spacing !== undefined ? { spacing: p.spacing } : {}),
+    ...(p.offset !== undefined ? { offset: [p.offset[0], p.offset[1], p.offset[2]] as [number, number, number] } : {}),
+    ...(p.rotate !== undefined ? { rotate: [p.rotate[0], p.rotate[1], p.rotate[2]] as [number, number, number] } : {}),
+    ...(p.scale !== undefined ? { scale: [p.scale[0], p.scale[1], p.scale[2]] as [number, number, number] } : {}),
+    ...(p.order === "random" ? { order: "random" as const } : {}), ...(p.seed !== undefined ? { seed: p.seed } : {}),
+    ...(p.randomOffset !== undefined ? { randomOffset: rangeCopy(p.randomOffset) } : {}),
+    ...(p.randomRotate !== undefined ? { randomRotate: rangeCopy(p.randomRotate) } : {}),
+    ...(p.randomScale !== undefined ? { randomScale: rangeCopy(p.randomScale) } : {}),
+    ...(p.trim !== undefined ? { trim: [p.trim[0], p.trim[1]] as [number, number] } : {}),
+    ...(p.tilt === true ? { tilt: true as const } : {}),
+    ...(typeof p.slope === "boolean" ? { slope: p.slope } : {}),
+    ...(p.fixed === true ? { fixed: true as const } : {}),
+    ...(p.maxSlope !== undefined ? { maxSlope: p.maxSlope } : {}),
+    ...(p.gaps ? { gaps: [p.gaps[0], p.gaps[1]] as [number, number] } : {}),
+    ...(p.rows ? { rows: [p.rows[0], p.rows[1]] as [number, number] } : {}),
+    ...(p.skip ? { skip: [p.skip[0], p.skip[1]] as [number, number] } : {}),
+    ...(p.clutter === true ? { clutter: true as const } : {}),
   }));
 }
 
@@ -2488,7 +2706,7 @@ function movedDataOf(raw: Record<string, MovedMapData>): Record<string, MovedMap
 
 const V2_FIELDS = ["v", "name", "base", "assets", "pieces", "spawns", "hidden", "npcs", "settings", "camera", "missing", "objectives"];
 const V3_FIELDS = ["schema", "version", "name", "base", "contentBase", "assets", "pieces", "spawns", "ids", "hidden", "npcs", "settings", "camera", "missing",
-  "objectives", "requires", "mode", "legacyCarry", "hiddenData", "movedData", "aiSoil", "geometry", "tree", "folders", "order", "measurements", "zones", "markers", "spawners", "hostages", "extractionZones", "tacPoints", "respawns", "flares", "scenicViews", "turrets", "doors", "gates", "barriers", "switches", "triggers", "objects",
+  "objectives", "requires", "mode", "legacyCarry", "hiddenData", "movedData", "aiSoil", "geometry", "tree", "folders", "order", "measurements", "paths", "zones", "markers", "spawners", "hostages", "extractionZones", "tacPoints", "respawns", "flares", "scenicViews", "turrets", "doors", "gates", "barriers", "switches", "triggers", "objects",
   "poses", "mapScript", "inactive"];
 const CAMERA_FIELDS = ["x", "y", "z", "yaw", "pitch"];
 const ID_FIELDS = ["pieces", "spawns", "npcs", "bomb", "sites"];
@@ -2684,6 +2902,7 @@ export function recordOfLayout(l: Layout, name: string): CreatorLayoutRecord {
   if (l.folders?.length) record.folders = l.folders.map((f) => ({ name: f.name }));
   if (l.order?.length) record.order = [...l.order];
   if (l.measurements?.length) record.measurements = measurementsOf(l.measurements);
+  if (l.paths?.length) record.paths = pathsOf(l.paths);
   if (l.npcs?.length) record.npcs = l.npcs.map((n): NpcRow => {
     const row: NpcRow = [n.side, n.type, tenth(n.p[0]), tenth(n.p[1]), tenth(n.p[2]), wholeDeg(n.yaw)];
     if (n.locked === true) row[6] = true;
@@ -2821,6 +3040,7 @@ export function layoutOfRecord(r: AnyLayoutRecord): Layout {
   if (!isV2(r) && r.folders?.length) layout.folders = r.folders.map((f) => ({ name: f.name }));
   if (!isV2(r) && r.order?.length) layout.order = [...r.order];
   if (!isV2(r) && r.measurements?.length) layout.measurements = measurementsOf(r.measurements);
+  if (!isV2(r) && r.paths?.length) layout.paths = pathsOf(r.paths);
   if (r.npcs?.length) layout.npcs = r.npcs.map(([side, type, x, y, z, yaw, locked], i): NpcMarker => ({
     side, type, p: [x, y, z], yaw: rad(yaw), ...(locked === true ? { locked: true as const } : {}), ...ownId(ids?.npcs?.[i], ID_PREFIX.npc, i),
   }));
@@ -3032,6 +3252,7 @@ function commonError(r: Record<string, unknown>, assetError: (a: unknown, i: num
   if (r["folders"] !== undefined) { const why = foldersWhy(r["folders"]); if (why) return why; }
   if (r["order"] !== undefined) { const why = orderWhy(r["order"]); if (why) return why; }
   if (r["measurements"] !== undefined) { const why = measurementsWhy(r["measurements"]); if (why) return why; }
+  if (r["paths"] !== undefined) { const why = pathsWhy(r["paths"], Array.isArray(r["folders"]) ? r["folders"].length : 0); if (why) return why; }
   if (r["hiddenData"] !== undefined) {
     const keys = r["hiddenData"];
     if (!Array.isArray(keys) || keys.length === 0 || keys.length > RECORD_LIMITS.pieces) return "hiddenData is not a list of map objectives";

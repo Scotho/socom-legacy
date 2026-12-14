@@ -3,6 +3,7 @@ import {
   Box3, DataTexture, Group, LinearFilter, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, RGBAFormat, Scene, SRGBColorSpace,
   UnsignedByteType, Vector3, type BufferGeometry, type Object3D,
 } from 'three';
+import { setHidden } from './domWrite';
 
 /**
  * Browser adaptation: an isolated visual inspection of a real staged prototype, with borrowed source materials. FUI-22
@@ -215,7 +216,7 @@ export function createAssetPreview(host: HTMLElement, options: AssetPreviewOptio
   root.append(stage, timeline, name, detail, status); host.append(root);
   const drawTimeline = (): void => {
     const f = (shown && options.progress ? options.progress(shown) : null) ?? current?.handle.progress?.() ?? null;
-    timeline.hidden = f === null || (canvas.hidden && soundCard.hidden);
+    setHidden(timeline, f === null || (canvas.hidden && soundCard.hidden));   // each frame: written only on a change
     soundCard.classList.toggle('is-playing', f !== null);
     if (f !== null) timelineFill.style.width = `${Math.round(Math.max(0, Math.min(1, f)) * 1000) / 10}%`;
   };

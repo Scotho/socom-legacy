@@ -27,7 +27,7 @@ function forgeRig() {
     layout: { v: 2, name: 'Blank floor', base: 'blank', assets: [], pieces: [], spawns: [] },
     selection: [], refs: [], catalogue: { assets: [], palette: [] }, issues: [], view: {}, canUndo: false, canRedo: false };
   const execute = vi.fn<ForgeAgentApi['execute']>(async (operation) =>
-    ({ ok: true, revision: snapshot.revision, ...(operation === 'saves.list' ? { data: [] } : {}) }));
+    ({ ok: true, revision: snapshot.revision, ...(operation === 'saves.list' ? { data: [] } : operation === 'path.list' ? { data: { paths: [] } } : operation === 'folder.list' ? { data: { folders: [] } } : {}) }));
   const api: ForgeAgentApi = { read: () => snapshot, execute, subscribe: () => () => {}, dispose: vi.fn(), resetSession: vi.fn(), refreshExternalState: vi.fn(),
     status: () => ({ ready: true, mode: snapshot.mode, revision: snapshot.revision, viewRevision: 0, name: 'Forge', map: 'blank' }),
     focus: () => ({ point: null, pointAt: null, selection: [], camera: { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 }, revision: snapshot.revision }) };

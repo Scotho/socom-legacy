@@ -76,8 +76,10 @@ const PAGED = ' Paged: at most 100 items and ~60 KB a page; pass nextCursor back
 
 const WIRE: Readonly<Record<string, WireEntry>> = {
   'forge.read': { summary: 'Read the layout by section (pieces, refs, view, metadata), paged', area: 'forge', args: objectOf({ section: { type: 'string', maxLength: 64 }, cursor }, []),
-    example: { section: 'refs' },
-    description: 'Read the Forge layout by section: pieces (default), spawns, assets, hidden, npcs, missing or any other list in the layout record; refs (every placement\'s ref, kind, at, yaw, locked -- refs hold for one revision, read them again after any edit); view (camera, tool, toggles, snap, saves); metadata (name, base, settings, objectives and counts).' + PAGED,
+    example: { section: 'refs' }, examples: [{ section: 'paths' }, { section: 'folders' }],
+    description: 'Read the Forge layout by section: pieces (default), spawns, assets, hidden, npcs, missing or any other list in the layout record; refs (every placement\'s ref, kind, at, yaw, locked -- refs hold for one revision, read them again after any edit); view (camera, tool, toggles, snap, saves); metadata (name, base, settings, objectives and counts); ' +
+      'paths (the Path tool\'s paths: index, name, folder, points, settings in the Tool panel\'s words -- edit with path.draw, path.set, path.reverse, path.bake, path.delete); folders (the Outliner\'s folders: index, name, parent, refs, folders, path -- edit with folder.new, folder.rename, folder.move, folder.ungroup, folder.delete; indices change as paths and folders come and go).' + PAGED,
+    runs: ['path.list', 'folder.list'],
     returns: 'A page {revision, section, items, total, nextCursor}; view and metadata answer one object.' },
   'forge.catalogue': { summary: 'Read the catalogue by section (operations, palette, saves...)', area: 'forge', args: objectOf({ section: { type: 'string', maxLength: 64 }, cursor }, []),
     example: { section: 'palette' }, examples: [{ section: 'saves' }],   // REVIEW-2 20: the call that runs saves.list

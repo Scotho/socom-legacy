@@ -74,6 +74,22 @@ const pointerShape = {
   modifiers: objectOf({ shift: flag, ctrl: flag, alt: flag }, []),
 };
 const planCorner: JsonSchema = { type: 'array', items: number, minItems: 2, maxItems: 2 };
+/**
+ * The Path tool's settings (2026-12-13: "ok add the mcp for it"; a browser adaptation, FG.R2), in the Tool panel's words
+ * (viewer/src/forge/agent/paths.ts): each held to the panel's own bounds by the page, a value out of them clamped as there.
+ */
+const pathXyz: JsonSchema = { type: 'array', items: number, minItems: 3, maxItems: 3 };
+const pathPair: JsonSchema = { type: 'array', items: number, minItems: 2, maxItems: 2 };
+const pathRange: JsonSchema = { type: 'array', items: pathXyz, minItems: 2, maxItems: 2 };
+const pathPoints: JsonSchema = { type: 'array', items: point, minItems: 2, maxItems: 512 };
+const pathSettings = {
+  assets: { type: 'array', items: { ...text, maxLength: 160 }, minItems: 1, maxItems: 16 }, mode: choice('spline', 'line'),
+  placeAs: choice('prop', 'clutter'), fit: choice('stretch', 'repeat', 'spaced', 'count'), count: integer(1, 1000), spacing: number,
+  snapToSurface: flag, followSlope: flag, turnWithPath: flag, maxSlope: { type: 'number', minimum: 0, maximum: 90 },
+  offset: pathXyz, rotate: pathXyz, scale: pathXyz, randomOffset: pathRange, randomRotate: pathRange, randomScale: pathRange,
+  order: choice('alternate', 'random'), seed: integer(0, 2147483647), inset: pathPair, skip: pathPair, gaps: pathPair, rows: pathPair,
+};
+const pathIndex = objectOf({ index: integer(0, 9999) }, ['index']);
 const op = <Name extends string>(name: Name, permission: ForgePermission, description: string, inputSchema = objectOf()) =>
   ({ name, permission, description, inputSchema, mutates: permission !== 'inspect' && permission !== 'diagnose' });
 /** This is the complete dispatch allowlist; no property names, global hooks or server-backed commands pass through. */
@@ -108,6 +124,39 @@ export const FORGE_OPERATIONS = [
   op('measure.set', 'edit', 'Change a saved measurement by its index (measure.list): its name, its points (as many as its mode takes), an area\'s plane, or hidden (the Outliner\'s eye)', objectOf({
     index: integer(0, 9999), name: { ...text, maxLength: 48 }, points: { type: 'array', items: point, minItems: 1, maxItems: 64 }, plane: choice('x', 'y', 'z'), hidden: flag,
   }, ['index'])),
+  // The Path tool (2026-12-13: "ok add the mcp for it"; a browser adaptation, FG.R2): its own code, each edit one undo step.
+  op('path.list', 'inspect', 'List the Path tool\'s paths: index, name, folder, selected, closed, points, and settings as path.draw takes them'),
+  op('path.draw', 'edit', 'Draw a path as the Path tool does: assets (prop refs; else the Tool panel\'s) laid along points (closed needs 3) in a new folder. fit: stretch, repeat, spaced (one on every point), count. inset [start, end], skip [first, last], gaps [on, off], rows [count, spacing]; unnamed settings default', objectOf({
+    points: pathPoints, closed: flag, ...pathSettings,
+  }, ['points'])),
+  op('path.set', 'edit', 'Change a path by index: points (handles reset), closed, or any path.draw setting; one undo step. Pieces are never edited by hand: bake first', objectOf({
+    index: integer(0, 9999), points: pathPoints, closed: flag, ...pathSettings,
+  }, ['index'])),
+  op('path.reverse', 'edit', 'Reverse a path by index', pathIndex),
+  op('path.bake', 'edit', 'Bake a path by index: its pieces left as ordinary objects in a "Baked Path N" folder', pathIndex),
+  op('path.delete', 'edit', 'Delete a path by index, its folder and pieces with it', pathIndex),
+  // The Scatter brush and the AI Navigation paint brush (2026-12-13: "Yes, add them"; a browser adaptation, FG.R2): each
+  // brush's own stroke along world points (on or near the surface), one undo step; its props, soil and settings the stroke's alone.
+  op('scatter.stroke', 'edit', 'Scatter props along world points as the Scatter brush\'s drag does, one undo step: assets (prop refs; else the Scatter panel\'s), or erase: true to take out placed props in the circle. Settings: radius, density, spacing, randomYaw, randomScale, scaleMin, scaleMax, alignToSurface, noOverlap, maxSlope, placeAs', objectOf({
+    points: brushPath, erase: flag, assets: { type: 'array', items: { ...text, maxLength: 160 }, minItems: 1, maxItems: 64 },
+    radius: { type: 'number', minimum: 1, maximum: 2000 }, density: integer(1, 50), spacing: { type: 'number', minimum: 0, maximum: 1000 },
+    randomYaw: flag, randomScale: flag, scaleMin: { type: 'number', minimum: 0.05, maximum: 20 }, scaleMax: { type: 'number', minimum: 0.05, maximum: 20 },
+    alignToSurface: flag, noOverlap: flag, maxSlope: { type: 'number', minimum: 0, maximum: 90 }, placeAs: choice('clutter', 'prop'),
+  }, ['points'])),
+  op('ai.paint', 'edit', 'Paint AI Navigation cells along world points as the AI brush\'s Paint does, one undo step: kind (walkable, stairs, climb, steep, water, blocked, collision), soil (one of that kind\'s; default its first), size (1, 3, 5 or 9 cells across)', objectOf({
+    points: brushPath, kind: choice('walkable', 'stairs', 'climb', 'steep', 'water', 'blocked', 'collision'), soil: integer(0, 255), size: integer(1, 9),
+  }, ['points', 'kind'])),
+  // The Outliner's folders (2026-12-13: "Yes, add them"; a browser adaptation, FG.R2): its own functions, each one undo step.
+  op('folder.list', 'inspect', 'List the Outliner\'s folders: index, name, parent folder, refs and folders directly in it, and its path\'s name if a Path tool folder'),
+  op('folder.new', 'edit', 'Make a folder (name, else "Folder N") holding refs and folders (by index), where the first was', objectOf({
+    name: { ...text, maxLength: 48 }, refs, folders: { type: 'array', items: integer(0, 9999), maxItems: 256 },
+  }, [])),
+  op('folder.rename', 'edit', 'Rename a folder by index', objectOf({ index: integer(0, 9999), name: { ...text, maxLength: 48 } }, ['index', 'name'])),
+  op('folder.move', 'edit', 'Put refs and folders (by index) inside folder into, or at the top without into; world places kept', objectOf({
+    refs, folders: { type: 'array', items: integer(0, 9999), maxItems: 256 }, into: integer(0, 9999),
+  }, [])),
+  op('folder.ungroup', 'edit', 'Take a folder out by index, what it held kept where it was; a path\'s folder refused (path.bake)', objectOf({ index: integer(0, 9999) }, ['index'])),
+  op('folder.delete', 'edit', 'Delete a folder by index with everything in it', objectOf({ index: integer(0, 9999) }, ['index'])),
   op('measure.delete', 'edit', 'Delete a saved measurement by its index (measure.list); every one with all: true', objectOf({ index: integer(0, 9999), all: flag }, [])),
   op('layout.batch', 'edit', 'Stage multiple edits as one undo step; destructive ref reindexing is refused before later ref writes', objectOf({ edits: {
     type: 'array', minItems: 1, maxItems: 100, items: objectOf({ operation: choice('layout.name', 'piece.place', 'piece.move', 'piece.rotate', 'piece.delete', 'piece.lock', 'piece.unlock', 'piece.hide', 'piece.restore', 'spawn.place', 'respawn.place', 'flare.place', 'npc.place', 'hostage.place', 'extraction.place', 'point.place', 'view.place', 'turret.place', 'door.place', 'gate.place', 'barrier.place', 'placement.set', 'bomb.place', 'objectives.set', 'settings.set', 'type.set', ...entityEdits, ...rulesEdits), args: arbitraryObject }),
@@ -316,6 +365,20 @@ export const FORGE_EXAMPLES: Readonly<Record<ForgeOperationName, unknown>> = {
   'measure.add': { mode: 'line', points: [[0, 0, 0], [30, 10, 40]] },
   'measure.set': { index: 0, name: 'Door gap' },
   'measure.delete': { index: 0 },
+  'path.list': {},
+  'scatter.stroke': { points: [[0, 0, 0], [300, 0, 0]], assets: ['MP2:bush'], radius: 40, density: 6 },
+  'ai.paint': { points: [[0, 0, 0], [100, 0, 0]], kind: 'blocked', size: 3 },
+  'folder.list': {},
+  'folder.new': { name: 'Yard', refs: ['piece:0', 'piece:1'] },
+  'folder.rename': { index: 0, name: 'Cover' },
+  'folder.move': { refs: ['piece:2'], into: 0 },
+  'folder.ungroup': { index: 0 },
+  'folder.delete': { index: 0 },
+  'path.draw': { points: [[0, 0, 0], [400, 0, 0], [400, 0, 300]], assets: ['MP2:b_fence'], fit: 'stretch', snapToSurface: true },
+  'path.set': { index: 0, fit: 'spaced', spacing: 200, rows: [2, 100] },
+  'path.reverse': { index: 0 },
+  'path.bake': { index: 0 },
+  'path.delete': { index: 0 },
   'layout.batch': { edits: [{ operation: 'piece.place', args: { asset: 'MP2:crate', at: [120, 0, -40] } },
     { operation: 'spawn.place', args: { team: 'A', at: [0, 0, 0], yaw: 0 } }] },
   'piece.place': { asset: 'MP2:crate', at: [120, 0, -40], yaw: 0 },

@@ -34,6 +34,23 @@ describe('the Inspector data', () => {
     expect(dom.data.hidden).toBe(true);
   });
 
+  it('a row drawn again unchanged acts for what is shown now (2026-12-13: "when I try to press bake as objects on a path folder, it bakes another path folder")', () => {
+    const dom = buildInspector(document);
+    const hit: string[] = [];
+    const rows = (who: string) => [{ label: 'Bake', kind: 'button' as const, value: 'Bake as Objects', set: () => { hit.push(who); } },
+      { label: 'Name', kind: 'text' as const, value: 'x', set: (v: unknown) => { hit.push(`${who}:${String(v)}`); } }];
+    showInspectorData(dom, [], rows('Path 1'));
+    const first = dom.data.querySelector<HTMLButtonElement>('button[aria-label="Bake"]')!;
+    showInspectorData(dom, [], rows('Path 2'));                 // the same rows, another folder's: not drawn again
+    expect(dom.data.querySelector('button[aria-label="Bake"]')).toBe(first);   // the same button kept
+    first.click();
+    expect(hit).toEqual(['Path 2']);
+    const name = dom.data.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+    name.value = 'y';
+    name.dispatchEvent(new Event('change'));
+    expect(hit.at(-1)).toBe('Path 2:y');
+  });
+
   it('an editable field is an input above the read-only rows, the rows it covers left out; a change commits it', () => {
     const dom = buildInspector(document);
     const set: unknown[] = [];

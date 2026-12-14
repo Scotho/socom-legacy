@@ -53,6 +53,11 @@ const BOUNDS: Record<'radius' | 'density' | 'spacing' | 'scaleMin' | 'scaleMax' 
   radius: [1, 2000], density: [1, 50], spacing: [0, 1000], scaleMin: [0.05, 20], scaleMax: [0.05, 20], maxSlope: [0, 90],
 };
 export const SCATTER_SETTINGS_KEY = 'forge.scatter.settings';
+/**
+ * How far above and below an agent's stroke point the surface is looked for (game units; a browser adaptation's own
+ * value): a point "on or near the surface", as `geometry.sculpt`'s brush points are.
+ */
+export const AGENT_SCATTER_REACH = 4000;
 export const SCATTER_ASSETS_KEY = 'forge.scatter.assets';
 
 /** Settings kept (`text`), each number held to its bounds, Min never over Max; text that will not read, the defaults. */
@@ -295,6 +300,53 @@ export class ScatterBrush {
     this.deps.say(at >= 0 ? `${asset} taken out of the scatter` : `${asset} added to the scatter (${this.assets.length})`);
   }
   hasAsset(asset: string): boolean { return this.assets.includes(asset); }
+  /** The props it paints now, a copy. */
+  assetList(): string[] { return [...this.assets]; }
+  /** Its settings now, a copy. */
+  settingsNow(): ScatterSettings { return { ...this.settings }; }
+
+  /**
+   * An agent's stroke (`./agent/brushes` `scatter.stroke`, 2026-12-13: "Yes, add them"; FG.R2): the brush's own dabs (or,
+   * erasing, its own erase) at the points a drag through `points` makes -- each world point stood on the surface straight
+   * below it -- then one edit, as a drag's release makes. `assets` and `settings` are this stroke's alone: the brush's
+   * own list and panel are left as they are. Null where painting has no prop to paint.
+   */
+  async agentStroke(points: readonly Vector3[], opts: { erase?: boolean; assets?: readonly string[]; settings?: Partial<ScatterSettings> } = {}): Promise<{ placed: number; erased: number } | null> {
+    const keptAssets = [...this.assets], keptSettings = this.settings;
+    if (opts.assets) this.assets.splice(0, this.assets.length, ...opts.assets);
+    if (opts.settings) this.settings = settingsOf(JSON.stringify({ ...this.settings, ...opts.settings }));
+    const erase = opts.erase === true;
+    try {
+      if (!erase && !this.assets.length) return null;
+      if (this.stroke) await this.endStroke();
+      const st = { pointerId: -1, last: null as Vector3 | null, placed: [] as Object3D[], erased: 0, pending: [] as Promise<unknown>[], taken: [] as [number, number][], full: false };
+      this.stroke = st;
+      const s = this.settings;
+      // A drag's own spacing between dabs (`at`): a quarter radius erasing, else the spacing (at least half the radius).
+      const step = erase ? s.radius * 0.25 : Math.max(s.spacing, s.radius * 0.5);
+      const own = new Set(this.assets);
+      const reach = AGENT_SCATTER_REACH;
+      const visit = (p: Vector3): void => {
+        const hit = this.deps.surfaceBelow(p.x, p.y + reach / 2, p.z, reach, (a) => own.has(a));
+        if (!hit) return;
+        if (st.last && st.last.distanceTo(hit.point) < step) return;
+        st.last = hit.point.clone();
+        if (erase) this.eraseAt(hit.point); else this.dab(hit);
+      };
+      for (let i = 0; i < points.length; i++) {
+        const a = points[i]!, b = points[i + 1];
+        visit(a);
+        if (!b) break;
+        const n = Math.max(1, Math.ceil(a.distanceTo(b) / Math.max(1e-6, step * 0.5)));
+        for (let k = 1; k < n; k++) visit(a.clone().lerp(b, k / n));
+      }
+      await this.endStroke();
+      return { placed: st.placed.length, erased: st.erased };
+    } finally {
+      this.assets.splice(0, this.assets.length, ...keptAssets);
+      this.settings = keptSettings;
+    }
+  }
 
   /* ---------- the stroke ---------- */
   private ndcOf(e: PointerEvent): Vector2 {

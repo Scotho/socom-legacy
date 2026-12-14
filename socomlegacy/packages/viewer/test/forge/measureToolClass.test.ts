@@ -582,4 +582,24 @@ describe('measure tool, driven', () => {
     expect(r.labels()).toHaveLength(0);
     expect(r.tool.isOn()).toBe(true);
   });
+  it('reads no layout in a frame with nothing of its own on screen (no measurement, no snap mark)', () => {
+    // The page calls `frame` every drawn frame after its own DOM writes: a box read there forces style and layout on
+    // every frame of the editor. With nothing to place, it is not read; once something is drawn it is.
+    const r = rig();
+    const viewport = r.marker().closest('.fx-measure-layer')!.parentElement!;
+    const input = viewport.querySelector<HTMLElement>('.fx-measure-input')!;
+    let reads = 0;
+    viewport.getBoundingClientRect = () => { reads++; return rect(); };
+    input.getBoundingClientRect = () => { reads++; return rect(); };
+    r.tool.frame();
+    r.tool.setOn(false);
+    r.tool.frame();
+    expect(reads).toBe(0);
+    r.tool.setOn(true);
+    r.click(0, 0); r.click(0.5, 0);
+    reads = 0;
+    r.tool.frame();
+    expect(reads).toBeGreaterThan(0);
+    expect(r.labels().some((l) => !l.hidden)).toBe(true);
+  });
 });

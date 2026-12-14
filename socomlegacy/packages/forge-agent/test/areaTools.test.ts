@@ -213,7 +213,7 @@ describe("AX-6: the area tools dispatch as agent_request does", () => {
 });
 
 describe("AX-6: the tool list", () => {
-  it("lists the area tools with their annotations, under ~40 KB in all", async () => {
+  it("lists the area tools with their annotations, under ~56 KB in all", async () => {
     const { client } = await rig();
     const { tools } = await client.listTools();
     for (const name of AREA_TOOL_NAMES) expect(tools.map((t) => t.name)).toContain(name);
@@ -226,6 +226,8 @@ describe("AX-6: the tool list", () => {
     expect(listed.arguments!.anyOf!.some((b) => b.title.split(" | ").includes("piece.place"))).toBe(true);
     expect(tool("capture").inputSchema.type).toBe("object");
     for (const name of AREA_TOOL_NAMES) expect(tool(name).description).toContain("agent_guide");
-    expect(JSON.stringify(tools).length).toBeLessThan(44 * 1024); // raised from 40 KB for the editor, geometry, pointer and control operations
+    // Raised from 40 KB for the editor, geometry, pointer and control operations; to 56 KB (2026-12-13, "Yes, raise it") for
+    // the Path tool's, the Scatter and AI Navigation brushes' and the Outliner folders' operations.
+    expect(JSON.stringify(tools).length).toBeLessThan(56 * 1024);
   });
 });

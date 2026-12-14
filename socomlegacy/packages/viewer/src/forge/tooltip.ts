@@ -2,8 +2,8 @@
  * The Forge's one tooltip (the Forge's owner (OT.R112), 2026-12-02: "for all the tooltips across the app, split it into three sections.
  * Title/Main header (1 line + Bold), Short description (1 line), Shortcut (1 line)"; a browser adaptation, the game has
  * no editor). Every control keeps its `title` as written -- the words, the keys after ` · ` (`./page` `key`,
- * `./geometry/editor` `withKeys`) -- and this draws it in place of the browser's: its name, bold; its words, one line;
- * its keys, one line. The `title` is lifted off while the pointer is on it (so the browser's own does not show too) and
+ * `./geometry/editor` `withKeys`) -- and this draws it in place of the browser's: its name, bold; its words; its keys --
+ * each whole, never cut (2026-12-13: "they should show the full text in the tooltip"). The `title` is lifted off while the pointer is on it (so the browser's own does not show too) and
  * put back after.
  */
 
@@ -20,7 +20,7 @@ const firstClause = (s: string): string => s.split(/:\s|\s--\s|\s—\s|(?<=[.!?]
 /**
  * A `title` split in three: its keys (the trailing ` · ` segments that are keys, else a bracketed key in its words), its
  * name (`label`, the control's own visible words or aria-label, where short; else its words' first clause) and its
- * words (what is left, whole; the tooltip shows two lines of them).
+ * words (what is left, whole).
  */
 export function tipParts(text: string, label = ''): TipParts {
   const segs = text.split(' · ').map((x) => x.trim()).filter(Boolean);
@@ -36,7 +36,7 @@ export function tipParts(text: string, label = ''): TipParts {
   const lead = rest.toLowerCase().startsWith(title.toLowerCase()) ? rest.slice(title.length) : rest;
   rest = lead === rest ? rest : lead.replace(/^\s*(?:[:,·\-—]|--)?\s*/, '');
   if (!name && rest === words) rest = words.slice(title.length).replace(/^\s*(?:[:,·\-—]|--)?\s*/, '');
-  // Its words whole, two lines of them at most (the Forge's owner (OT.R112), 2026-12-02: "let the description wrap to two lines"; `.fx-tip-desc`).
+  // Its words whole (2026-12-13: "they should show the full text in the tooltip"; `.fx-tip-desc`).
   let description = rest.trim();
   if (description.toLowerCase() === title.toLowerCase()) description = '';
   if (!title) { title = description; description = ''; }
@@ -89,6 +89,9 @@ export function installTooltips(doc: Document): () => void {
     if (!tip.isConnected) doc.body.append(tip);                // a page that emptied its body since
     head.textContent = p.title; head.hidden = !p.title;
     desc.textContent = p.description; desc.hidden = !p.description;
+    // Words written as lines are a list (2026-12-13: "right most of the info is clipped off. Make sure the tooltip shows
+    // all the modes"): drawn whole, a line each, not cut at two (`.fx-tip.is-list`).
+    tip.classList.toggle('is-list', p.description.includes('\n'));
     keys.textContent = p.shortcut; keys.hidden = !p.shortcut;
     tip.hidden = false;
     const r = el.getBoundingClientRect();

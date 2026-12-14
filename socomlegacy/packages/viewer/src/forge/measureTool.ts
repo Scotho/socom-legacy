@@ -351,7 +351,7 @@ export const MEASURE_ADD_PX = 8;
 /** The selected measurement's line: set apart from the rest. */
 const MEASURE_PICKED_COLOUR = 0xffffff;
 /** A locked line's colour: its axis's, as the workplane grid draws X, Y and Z (`./mapGrid` `AXIS_COLOURS`). */
-const LOCK_COLOURS: Readonly<Partial<Record<AxisLock, number>>> = {
+export const LOCK_COLOURS: Readonly<Partial<Record<AxisLock, number>>> = {
   x: 0xff0000, y: 0x00ff00, z: 0x0000ff,
 };
 
@@ -807,6 +807,13 @@ export class MeasureTool {
   /** The labels and the snap mark kept beside what they name: called each frame the viewport draws. */
   frame(): void {
     if (this.hidden) return;
+    // Nothing of its own on screen (no measurement, no handle, no snap mark, no Alt dot): no box read. The page calls this
+    // after its own DOM writes, so a read here forces style and layout on every frame of the editor (a browser cost,
+    // not the game's: measured 2026-12-12 with Chrome's long-animation-frame entries).
+    if (!this.drawn().length && !this.hover && !this.handles.length && this.addDot.hidden) {
+      if (!this.marker.hidden) this.marker.hidden = true;
+      return;
+    }
     // The camera as it stands this frame (its world matrix is otherwise refreshed only at the render, after this): the
     // labels, handles and snap mark land where this frame draws the lines, never a frame behind them (2026-12-11: "like
     // jello" on a quick camera move).
@@ -1035,15 +1042,28 @@ export class MeasureTool {
       const got = this.snapAt(e);
       return got ? { at: squareOf(area.from, got.at, area.plane), kind: 'surface' } : null;
     }
+    const got = this.snapPoint(e, last, this.lockNow, this.shiftHeld, this.autoLock);
+    this.autoLock = this.lockNow === 'free' && got ? got.lock : this.lockNow === 'free' && this.shiftHeld ? this.autoLock : 'free';
+    return got ? { at: got.at, kind: got.kind } : null;
+  }
+
+  /**
+   * Where a point placed from `last` lands under the pointer, with the Measure tool's snapping (its Snap To settings)
+   * and its keys: `held` an axis key held, else Shift's nearest axis (`axisAlong`; `was` the one it chose before), and
+   * what it snapped to and the lock it took. Also the Path tool's points (`./pathTool`), so drawing one snaps as
+   * measuring does. `last` null: the first point, no lock.
+   */
+  snapPoint(e: PointerEvent | MouseEvent, last: Vector3 | null, held: AxisLock, shift: boolean, was: AxisLock = 'free'): (SnapCandidate & { lock: AxisLock }) | null {
+    if (!last) { const got = this.snapAt(e); return got ? { ...got, lock: 'free' } : null; }
     // Shift held (2026-12-12: "align it to the axis that the line is generally pointing to"): the axis the line points
     // along most on screen, locked as a held X, Y or Z key locks it; a held key wins.
-    this.autoLock = this.lockNow === 'free' && this.shiftHeld ? this.axisAlong(e, last) : 'free';
-    const lock = this.lock();
-    if (lock === 'free') return this.snapAt(e);
+    const lock: AxisLock = held !== 'free' ? held : shift ? this.axisAlong(e, last, was) : 'free';
+    const on = (c: SnapCandidate | null): (SnapCandidate & { lock: AxisLock }) | null => (c ? { ...c, lock } : null);
+    if (lock === 'free') return on(this.snapAt(e));
     // A point snapped to (a corner, a middle, a box's, a measurement's) taken to its place on the axis. Not an edge's
     // nearest point: that slides with the pointer, so flattened onto the axis it lands off it (the axis's own point).
     const got = this.snapAt(e);
-    if (got && got.kind !== 'surface' && got.kind !== 'grid' && got.kind !== 'edge') return { at: lockToAxis(last, got.at, lock), kind: got.kind };
+    if (got && got.kind !== 'surface' && got.kind !== 'grid' && got.kind !== 'edge') return on({ at: lockToAxis(last, got.at, lock), kind: got.kind });
     const at = this.onAxisUnder(e, last, lock);
     if (!at) return null;
     // The grid snap along the axis (2026-12-12: "when I hold x/y/z ... it does not seem to snap"): the axis's coordinate
@@ -1051,9 +1071,9 @@ export class MeasureTool {
     const step = this.settingsNow.snap.grid ? this.deps.gridStep?.() ?? null : null;
     if (step && step > 0) {
       at[lock] = Math.round(at[lock] / step) * step;
-      return { at, kind: 'grid' };
+      return on({ at, kind: 'grid' });
     }
-    return { at, kind: 'surface' };
+    return on({ at, kind: 'surface' });
   }
 
   /**
@@ -1061,14 +1081,14 @@ export class MeasureTool {
    * screen lies nearest the pointer's from `a` (an axis seen end-on passed over). The one before kept while the pointer
    * is still on `a`; 'free' where `a` is behind the camera.
    */
-  private axisAlong(e: PointerEvent | MouseEvent, a: Vector3): AxisLock {
+  private axisAlong(e: PointerEvent | MouseEvent, a: Vector3, was: AxisLock): AxisLock {
     const cam = this.deps.camera();
     const r = this.deps.input.getBoundingClientRect();
     const za = a.clone().project(cam).z;
     if (za < -1 || za > 1) return 'free';
     const pa = this.toScreen(a, r);
     const towards = this.pixels(e).sub(pa);
-    if (towards.length() < 4) return this.autoLock;
+    if (towards.length() < 4) return was;
     towards.normalize();
     const span = Math.max(1, cam.getWorldPosition(new Vector3()).distanceTo(a) * 0.25);
     const dirs = (['x', 'y', 'z'] as const).map((k) => {

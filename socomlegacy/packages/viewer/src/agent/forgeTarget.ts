@@ -63,6 +63,17 @@ export function createForgePageTarget(options: ForgePageTargetOptions): PageAgen
         case 'forge.read': {
           const section = typeof args['section'] === 'string' ? args['section'] : 'pieces';
           if (section === 'view') return success(snapshot().view);
+          // The Path tool's paths and the Outliner's folders (2026-12-13; a browser adaptation, FG.R2): their own reads, paged.
+          if (section === 'paths' || section === 'folders') {
+            const revision = status.revision;
+            const result = await execute(section === 'paths' ? 'path.list' : 'folder.list');
+            if (signal.aborted) return fail('CANCELLED');
+            if (result.outcome !== 'ok') return result;
+            const data = result.data;
+            const items = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>)[section] : undefined;
+            if (!Array.isArray(items)) return fail('INVALID_RESULT');
+            return success(page(items, args, revision, section));
+          }
           const layout = snapshot().layout;
           if (!layout) return fail('NOT_READY');
           if (section === 'metadata') { const { pieces, spawns, assets, hidden, npcs, missing, ...metadata } = layout; return success({ ...metadata, revision: status.revision, counts: { pieces: pieces.length, spawns: spawns.length, assets: assets.length, hidden: hidden?.length ?? 0, npcs: npcs?.length ?? 0, missing: missing?.length ?? 0 } }); }
