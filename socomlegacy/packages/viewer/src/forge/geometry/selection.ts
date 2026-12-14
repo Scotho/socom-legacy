@@ -299,6 +299,77 @@ export function edgeRibs(m: EditMesh, faces: readonly number[], spine: readonly 
 export type { EditMesh };
 
 /**
+ * The screen test a rectangle select brings (`itemsInRect`): whether a world point is `inside` the rectangle on screen,
+ * whether the camera `seen`s it (a face's passed with it), and the points of a segment that lie inside (`segmentIn`:
+ * where an edge crosses it).
+ */
+export interface RectTest {
+  inside(p: Vec3): boolean;
+  seen(p: Vec3, o: GeoObject, face?: number): boolean;
+  segmentIn(a: Vec3, b: Vec3): Vec3[];
+}
+
+/**
+ * What a rectangle dragged on screen takes (the Select tool's Rectangle shape, `../selectShape`; a browser adaptation,
+ * FG.R2), in `mode`'s terms, among `objects`: each point inside it and seen. With `partial` (Partial select, on by
+ * default), whatever it touches: each edge with a seen part inside it, each face with a seen corner, middle or edge part
+ * inside it, each object with such a face (the caller adds the faces a rectangle lies wholly within, `rectFaceHits`).
+ * Without, only what lies wholly inside: each edge with both ends inside (and seen along it), each face with every
+ * corner inside (its middle seen), each object with every point inside (a face's middle seen). Returns the items taken
+ * per object (object mode: the faces that took it).
+ */
+export function itemsInRect(objects: readonly GeoObject[], mode: SelectMode, test: RectTest, partial = true): Map<GeoObject, Set<number | string>> {
+  const { inside, seen, segmentIn } = test;
+  const out = new Map<GeoObject, Set<number | string>>();
+  const put = (o: GeoObject, item: number | string): void => { let s = out.get(o); if (!s) out.set(o, (s = new Set())); s.add(item); };
+  const lerp = (a: Vec3, b: Vec3, t: number): Vec3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const middle = (ps: readonly Vec3[]): Vec3 => {
+    const c: Vec3 = [0, 0, 0];
+    for (const p of ps) { c[0] += p[0] / ps.length; c[1] += p[1] / ps.length; c[2] += p[2] / ps.length; }
+    return c;
+  };
+  /** A face's seen part inside the rectangle (partial), or the whole face inside and its middle seen. */
+  const faceTaken = (o: GeoObject, f: number): boolean => {
+    const ps = facePoints(o.mesh, f);
+    if (!ps.length) return false;
+    const c = middle(ps);
+    if (!partial) return ps.every(inside) && seen(c, o, f);
+    // Its middle first (the commonest), then its corners pulled a little in (a corner is shared with the faces round it),
+    // then where its sides cross the rectangle.
+    const looks: Vec3[] = [c, ...ps.map((p) => lerp(p, c, 0.05))];
+    for (const p of looks) if (inside(p) && seen(p, o, f)) return true;
+    for (let i = 0; i < ps.length; i++) {
+      const a = lerp(ps[i]!, c, 0.05), b = lerp(ps[(i + 1) % ps.length]!, c, 0.05);
+      if (segmentIn(a, b).some((p) => seen(p, o, f))) return true;
+    }
+    return false;
+  };
+  for (const o of objects) {
+    const m = o.mesh;
+    if (mode === 'point') {
+      for (const v of objectVerts(o)) { const p = vertPos(m, v); if (inside(p) && seen(p, o)) put(o, v); }
+    } else if (mode === 'edge') {
+      for (const [k, e] of edgeMap(m, objectFaces(o))) {
+        const a = vertPos(m, e.a), b = vertPos(m, e.b);
+        const taken = partial ? segmentIn(a, b).some((p) => seen(p, o))
+          : inside(a) && inside(b) && [0.5, 0.25, 0.75].some((t) => seen(lerp(a, b, t), o));
+        if (taken) put(o, k);
+      }
+    } else if (mode === 'face') {
+      for (const f of objectFaces(o)) if (faceTaken(o, f)) put(o, f);
+    } else {
+      const faces = objectFaces(o);
+      if (!partial && ![...objectVerts(o)].every((v) => inside(vertPos(m, v)))) continue;
+      for (const f of faces) {
+        const ok = partial ? faceTaken(o, f) : seen(middle(facePoints(m, f)), o, f);
+        if (ok) { put(o, f); break; }                         // one face is enough to take the object
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * A pick index over the visible objects (the occluded-pick fix, 2026-11-15): each object's triangles in world space and
  * their box, rebuilt when the geometry changes. A ray tests only the objects whose box it passes, so a pick and the
  * visibility tests the point and edge picks make (`visible`) cost a few objects' triangles, not the whole map's.

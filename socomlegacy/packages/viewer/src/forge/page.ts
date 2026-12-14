@@ -18,6 +18,8 @@ import { tightenGizmo } from './gizmoPick';
 import { GeometryEditor, type GeometrySelectionState, type GeometrySnapshot } from './geometry/editor';
 import { decodeGeometry, encodeGeometry, gunzip, gzip } from './geometry/geometryFile';
 import { getGeometry, putGeometry, sweepGeometry } from './geometryStore';
+import { addSelectGear, mirrorToggle } from './selectGear';
+import { SelectMarquee, clientOf, ndcOfClient, rectOverlap, rectSamples, rectWithin, screenBoxOf, screenRectOf, selectPartial, selectShape, selectShapeRow, type ScreenRect } from './selectShape';
 import { floorLookOf } from './geometry/blank';
 import { CLUTTER_PATH_ROOT, findLadders, materialTable, HOSTAGE_START_LIFT_READING, probeGround, spawnsFor, zonesOfKind, type GlobalLighting, type Grid, type Ladder, type SpawnSlot, type WorldPoly, type EffectProgram, type ClutterPrototype } from '@s2u/scene';
 import { ACTION_TYPE_CODES } from '../mapActions';
@@ -1085,6 +1087,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     selectPanel.append(row);
     return i;
   };
+  selectPanel.append(selectShapeRow(doc, 'object'));                    // Brush or Rectangle (`./selectShape`), as in every mode
   const selectMapPropsIn = selectToggle('selectMapProps', 'Select map data',
     'A click or a selection box picks the base map’s own props and data (spawns, hostages, sites, zones, doors...); off, they are passed over -- a click looks through them (the Outliner still selects them)');
   const selectUserPropsIn = selectToggle('selectUserProps', 'Select user data',
@@ -4089,6 +4092,22 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       });
     },
     paint: (loc, soil) => paintAiCell(loc, soil),
+    // A Rectangle select (`./selectShape`): the viewport's camera, and every cell of the grid where its tile is drawn.
+    camera: () => fly.viewportCamera(),
+    allCells: () => {
+      const ai = paintedAiNow();
+      if (!ai) return [];
+      const out: { loc: AiLoc; at: [number, number, number]; size: [number, number] }[] = [];
+      ai.maps.forEach((sub, map) => {
+        sub.rows.forEach((row, z) => {
+          for (let x = row.x0; x < row.x1; x++) {
+            const [cx, cz] = aiCellCentre(sub, x, z);
+            out.push({ loc: { map, x, z }, at: [cx, aiCellY(sub, sub.cells[row.first + x - row.x0]!), cz], size: [sub.cellSize[0], sub.cellSize[1]] });
+          }
+        });
+      });
+      return out;
+    },
     // A stroke: one edit, the layout's text holding its cells (`Layout.aiSoil`); the routes planned again on them.
     commit: (_cells, label) => {
       personEdit('placement.set', { field: 'aiSoil' }, (step) => {
@@ -4099,6 +4118,20 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       }, true);
     },
   });
+  /**
+   * The Select tool's gear in every mode (`./selectGear`; the Forge's owner (crispy, OT.R112), 2026-12-13: "add the gear icon
+   * next to the select button again ... a quick select settings"): the Selection shape, and in Object mode its Select map
+   * data / user data too -- the Tool Properties switches themselves worked, so the two stay one.
+   */
+  const mapDataMirror = mirrorToggle(doc, selectMapPropsIn, 'Select map data', selectMapPropsIn.closest('label')?.title ?? '');
+  const userDataMirror = mirrorToggle(doc, selectUserPropsIn, 'Select user data', selectUserPropsIn.closest('label')?.title ?? '');
+  addSelectGear(doc, modeBtns.select, {
+    scope: 'object', gearSvg: icon('gear'), rows: [mapDataMirror.row, userDataMirror.row],
+    onOpen: () => { mapDataMirror.sync(); userDataMirror.sync(); },
+  });
+  const geoTab = geometry?.selectTab(), aiTab = aiPaint.selectTab();
+  if (geoTab) addSelectGear(doc, geoTab, { scope: 'geometry', gearSvg: icon('gear') });
+  if (aiTab) addSelectGear(doc, aiTab, { scope: 'ai', gearSvg: icon('gear') });
   /**
    * The scatter brush (`./scatterBrush`; first called the clutter brush, the Forge's owner (OT.R112), 2026-12-01: "add a paint clutter brush, it is a new tool in object
    * mode ... scatter props/clutter"): Object mode's Tools, beside Select; its settings a section of the second toolbar.
@@ -16992,7 +17025,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       // FG-47: on a placement, at once as before (Shift / Ctrl adds or takes out); on none, a box if the pointer drags,
       // else a click at its release (a map prop, or nothing: deselect).
       const ndc = ndcOf(e);
-      selDrag = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, ndc, op: clickOp, painting: false };
+      selDrag = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, ndc, op: clickOp, painting: false, rect: selectShape('object') === 'rect' };
       // FG-47 (the review's F3): the pointer captured, so the release ends the box wherever it lands (a dock, the lobby's
       // window), not only over the viewport -- the gizmo's own capture is off while a lobby locks the edits.
       try { input.setPointerCapture(e.pointerId); } catch { /* a pointer the page cannot capture: the box ends at its own pointerup */ }
@@ -17004,7 +17037,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * began, a click (`act`: what is under it, as `op` says); dragged, a paint -- what the pointer passes over is taken (a
    * plain drag starting the selection afresh, Shift's adding to it), or (Ctrl's) taken out, as Geometry mode's drag does.
    */
-  let selDrag: { x: number; y: number; lastX: number; lastY: number; ndc: Vector2; op: SelectOp; painting: boolean } | null = null;
+  let selDrag: { x: number; y: number; lastX: number; lastY: number; ndc: Vector2; op: SelectOp; painting: boolean; rect: boolean } | null = null;
+  /** The Rectangle shape's box while it is dragged out (`./selectShape`). */
+  const selMarquee = new SelectMarquee(doc);
   /** The pointer moved this far (CSS pixels) is a drag, not a click (the forge's own). */
   const BOX_DRAG_PX = 4;
   /** A drag's paint sampled along its path every this many pixels, at most `PAINT_SELECT_SAMPLES` a move (each a pick). */
@@ -17017,6 +17052,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (!d) return;
     // A drag's paint: a plain one starts afresh and adds, Shift's adds, Ctrl's takes out.
     const paintOp: SelectOp = d.op === 'toggle' ? 'remove' : 'add';
+    if (d.rect) {
+      // The Rectangle shape: the box drawn as it is dragged out; what it encloses taken at the release (`selectInRect`).
+      if (!d.painting && Math.hypot(e.clientX - d.x, e.clientY - d.y) < BOX_DRAG_PX) return;
+      d.painting = true;
+      selMarquee.show(screenRectOf(d.x, d.y, e.clientX, e.clientY));
+      return;
+    }
     if (!d.painting) {
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < BOX_DRAG_PX) return;
       d.painting = true;
@@ -17040,11 +17082,94 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const t = selectTargetAt(ndc);
     return !!t && applySelect(t, op, true);
   };
+  /**
+   * The Rectangle shape's release (`./selectShape`): what `rect` takes -- a plain one starting afresh, Shift's adding,
+   * Ctrl's taking out. Each thing the Select tool could take (a placement, a map prop, a drawn mark) is boxed on screen
+   * (its bounds projected); with Partial select on, one whose box meets the rectangle, off, one whose box lies wholly
+   * inside it, is looked for at a few points of that part (`rectSamples`) as a click looks (`selectTargetAt`), and taken
+   * where one of them finds it -- so a kind switched off, a hidden one, or one behind a wall is passed over, as a click
+   * passes it.
+   */
+  const selectInRect = (rect: ScreenRect, op: SelectOp): void => {
+    if (op === 'only') select(null);
+    const take: SelectOp = op === 'toggle' ? 'remove' : 'add';
+    const partial = selectPartial('object');
+    const camera = fly.viewportCamera();
+    const view = input.getBoundingClientRect();
+    const cornersOf = (b: Box3): Vector3[] => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z));
+    /** What to look for: its screen box, how finely to look over it, and its identity as `targetId` names a target. */
+    const wanted: { box: ScreenRect; n: number; id: string }[] = [];
+    const MARK_PX = 10;                                        // a mark's half size on screen (its sprite's, near enough)
+    for (const r of roots) {
+      const b = new Box3().setFromObject(r);
+      const box = b.isEmpty() ? screenBoxOf([r.getWorldPosition(new Vector3())], camera, view) : screenBoxOf(cornersOf(b), camera, view);
+      if (box) wanted.push({ box, n: 4, id: `root:${r.uuid}` });
+    }
+    if (baseView && baseMap) {
+      // Every map prop's drawn bounds, one walk of the base view: (prop, index) to its world box.
+      const keyOf = new Map(mapPropPlacements().map(({ placement }) => [`${placement.prop}/${placement.index}`, placement.key]));
+      const boxes = new Map<string, Box3>();
+      const world = new Matrix4();
+      baseView.group.updateMatrixWorld(true);
+      baseView.group.traverse((m) => {
+        if (!(m instanceof Mesh)) return;
+        const src = m.userData['forgeBaseProp'] as { prop?: number; index?: number } | undefined;
+        if (src?.prop === undefined) return;
+        if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+        const local = m.geometry.boundingBox;
+        if (!local) return;
+        const grow = (index: number, w: Matrix4): void => {
+          const key = keyOf.get(`${src.prop}/${index}`);
+          if (!key) return;
+          const b = local.clone().applyMatrix4(w);
+          const had = boxes.get(key);
+          if (had) had.union(b); else boxes.set(key, b);
+        };
+        if (m instanceof InstancedMesh) for (let i = 0; i < m.count; i++) { m.getMatrixAt(i, world); grow(i, world.premultiply(m.matrixWorld)); }
+        else if (src.index !== undefined) grow(src.index, m.matrixWorld);
+      });
+      for (const [key, b] of boxes) { const box = screenBoxOf(cornersOf(b), camera, view); if (box) wanted.push({ box, n: 4, id: `prop:${key}` }); }
+    }
+    for (const key of mapBillboards.drawnKeys()) {
+      const at = mapBillboards.markAt(key);
+      const c = at ? clientOf(at, camera, view) : null;
+      if (!c) continue;
+      const user = rootOfUserMark(key), prop = placementOfMark(key);
+      wanted.push({ box: { left: c.x - MARK_PX, top: c.y - MARK_PX, right: c.x + MARK_PX, bottom: c.y + MARK_PX }, n: 1, id: user ? `root:${user.uuid}` : prop ? `prop:${prop}` : `data:${key}` });
+    }
+    const targetId = (t: SelectTarget): string => t.kind === 'root' ? `root:${t.r.uuid}` : t.kind === 'base' ? `prop:${t.b.key}`
+      : t.kind === 'mapProp' ? `prop:${t.placement.key}` : t.kind === 'geo' ? `geo:${t.id}` : `data:${t.key}`;
+    // One look a pixel, kept: the same point asked for by several things is picked once.
+    const looked = new Map<string, SelectTarget | null>();
+    const lookAt = (x: number, y: number): SelectTarget | null => {
+      const k = `${Math.round(x)},${Math.round(y)}`;
+      if (looked.has(k)) return looked.get(k)!;
+      const [nx, ny] = ndcOfClient(x, y, view);
+      const t = selectTargetAt(new Vector2(nx, ny));
+      looked.set(k, t);
+      return t;
+    };
+    const done = new Set<string>();
+    for (const w of wanted) {
+      if (done.has(w.id)) continue;
+      const part = partial ? rectOverlap(w.box, rect) : rectWithin(w.box, rect) ? w.box : null;
+      if (!part) continue;
+      for (const p of rectSamples(part, w.n)) {
+        const t = lookAt(p.x, p.y);
+        if (!t || targetId(t) !== w.id) continue;
+        applySelect(t, take, true);
+        done.add(w.id);
+        break;
+      }
+    }
+  };
   input.addEventListener('pointerup', (e) => {
     const d = selDrag;
     selDrag = null;
+    selMarquee.hide();
     if (!d || e.button !== 0) return;
     if (!d.painting) { act(d.ndc, d.op); return; }             // let go where it began: a click
+    if (d.rect) selectInRect(screenRectOf(d.x, d.y, e.clientX, e.clientY), d.op);
     showSelection();
     highlightSelectionMark();
     const n = picks.size + basePicks.size + dataPicks.size + geoPicks.size;
@@ -17052,6 +17177,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   });
   input.addEventListener('pointercancel', (e) => {
     selDrag = null;
+    selMarquee.hide();
   });
   input.addEventListener('wheel', (e) => {
     e.preventDefault();

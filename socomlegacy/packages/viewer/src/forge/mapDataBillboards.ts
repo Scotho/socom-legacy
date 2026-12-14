@@ -390,6 +390,13 @@ export class MapDataBillboards {
 
   private drawnSprite(sprite: Sprite): boolean { return this.group.visible && sprite.visible; }
 
+  /** Every mark drawn now, by key (a Rectangle select's candidates: `./selectShape`). */
+  drawnKeys(): string[] {
+    const out: string[] = [];
+    for (const [key, sprite] of this.sprites) if (this.drawnSprite(sprite)) out.push(key);
+    return out;
+  }
+
   /**
    * Where a mark is drawn now, world space (its place lifted `BILLBOARD_LIFT`), or null for a mark not drawn: what a
    * selection box tests, so a box round the icon picks it however near the camera (the owner, 2026-11-06).

@@ -2980,6 +2980,18 @@ body .fx-paint-tools > button.fx-paint-apply > canvas.fx-paint-apply-picture[hid
   pointer-events: none;
 }
 .fx-paint-tip[hidden] { display: none; }
+/* The Select tool's rectangle (`./selectShape`), while it is dragged out: the selection's colour, its inside a wash of it. */
+.fx-select-rect {
+  position: fixed;
+  z-index: var(--fx-z-popup, 50);
+  pointer-events: none;
+  border: 1px solid var(--fx-gold);
+  background: color-mix(in srgb, var(--fx-gold) 14%, transparent);
+}
+.fx-select-rect[hidden] { display: none; }
+/* The Select settings' rows (`./selectShape`) laid out as their panel's own rows. */
+.fx-select-settings { display: contents; }
+.fx-select-settings[hidden], .fx-select-partial[hidden] { display: none; }
 /* Its status line: a pill at the viewport's foot, centred (the Forge's owner (OT.R112), 2026-12-03: "move this select/info window to the
    bottom center, right now it overlaps with the tools"): clear of the tools panel at the left and the legends and axis
    widget at the right. */

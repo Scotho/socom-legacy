@@ -5,6 +5,7 @@ import { toolMenu, type ToolMenu } from '../toolMenu';
 import { brushCursor, hexOf, sampleCursor } from '../paintCursor';
 import { brushDisc, brushRing, brushStick, PaintTip, thickLines } from '../brushLook';
 import { PaintToolBar, type PaintTool } from '../paintTools';
+import { SelectMarquee, clientOf, inScreenRect, onSelectShape, rectOverlap, screenBoxOf, screenRectOf, selectPartial, selectShape, selectShapeRow, type ScreenRect } from '../selectShape';
 import { blockShapeIcon } from './blockShapeIcons';
 import {
   Box3, BoxGeometry, BufferAttribute, BufferGeometry, Color, DataTexture, DoubleSide, Euler, Group, RepeatWrapping, RGBAFormat, InstancedMesh, InterleavedBufferAttribute, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, Object3D,
@@ -37,7 +38,7 @@ import { knifeSnapped, type KnifeFrame, type KnifePrev } from './knifeSnap';
 import { BLOCK_PREVIEW_SIZE_ADAPTATION, BLOCK_SHAPE_GROUPS, BLOCK_SHAPES, cleanOutline, outlineCrosses, polygonMesh, SHAPE_SETTINGS, shapeSettings, type ShapeSetting, type ShapeSettings, blockKind, blockMakes, blockMesh, blockParts, frameToWorld, stairsRampMesh, stairsRun, worldToFrame, type BlockFrame, type BlockShape } from './blockShapes';
 import { ForgeAgentError } from '../agent/api';
 import type { AgentDisplacement, AgentGeometryMesh, AgentGeometryResult, AgentGeometryState, AgentGeometryTool, AgentSculptArgs, AgentVertexPaintArgs } from '../agent/geometry';
-import { convertSelection, edgeLoop, edgeRibs, edgeRing, emptySelection, growSelection, pick, pickFace, PickIndex, rayTriangle, selectedFaces, selectionCentre, selectionVerts, type Hit, type PickOp, type Ray, type SelectMode, type Selection } from './selection';
+import { convertSelection, edgeLoop, edgeRibs, edgeRing, emptySelection, growSelection, itemsInRect, pick, pickFace, PickIndex, rayTriangle, selectedFaces, selectionCentre, selectionVerts, type Hit, type PickOp, type Ray, type SelectMode, type Selection } from './selection';
 import { falloffWeight } from './falloff';
 import { ALPHA_BYTE_MAX, cornerBytes, cornersInBrush, dabCorners, dabGridPoints, faceBlends, fillCorners, fillGridPoints, gridBytes, gridPointsInBrush, nearestCorner, nearestGridPoint, ObjectFaceIndex, RGB_BYTE_MAX, smoothTarget, VERTEX_FALLOFFS, VERTEX_UNITY, vertexViewParts, type CornerWeight, type GridWeight, type VertexBrush, type VertexChannel, type VertexFalloff } from './vertexPaint';
 import { DrawCache, type DrawSources } from './worldMesh';
@@ -222,6 +223,9 @@ const PAINT_DRAG_PX = 4;
 /** A drag select samples its path this often (CSS pixels), at most `PAINT_SAMPLES_MAX` picks a pointer event (a browser adaptation). */
 const PAINT_STEP_PX = 6;
 const PAINT_SAMPLES_MAX = 6;
+/** A Partial rectangle's grid of picks (`selectInRect`): at most this many, never nearer than this (CSS pixels; a browser adaptation). */
+const RECT_GRID_MAX = 1500;
+const RECT_GRID_MIN_PX = 8;
 /** The block tool's outline colour while a shape is dragged out (a browser adaptation; the selection's gold family). */
 const BLOCK_PREVIEW_COLOUR = 0xffc400;
 /** How far along the pointer's ray the block tool still meets the workplane (game units; the page's `WORKPLANE_REACH`). */
@@ -1007,8 +1011,15 @@ export class GeometryEditor {
   private dragStart: Matrix4 | null = null;
   /** The pick index (`./selection` `PickIndex`): every pick and visibility test, rebuilt when the geometry changes. */
   private index: PickIndex | null = null;
-  /** A left press not on the gizmo: a click at its release, or a drag select once it moves past `PAINT_DRAG_PX`. */
-  private press: { x: number; y: number; ndc: Vector2; pointerId: number; shift: boolean; ctrl: boolean; painting: boolean; lastX: number; lastY: number } | null = null;
+  /**
+   * A left press not on the gizmo: a click at its release, or a drag select once it moves past `PAINT_DRAG_PX` -- a brush
+   * over what it passes, or (`rect`, the Rectangle shape: `../selectShape`) a rectangle, what it encloses taken at the release.
+   */
+  private press: { x: number; y: number; ndc: Vector2; pointerId: number; shift: boolean; ctrl: boolean; painting: boolean; lastX: number; lastY: number; rect: boolean } | null = null;
+  /** The Rectangle shape's box while it is dragged out. */
+  private marqueeBox: SelectMarquee | null = null;
+  /** The Select tool's Tool Properties (its Selection shape), shown while a press would select (`drawSelectPanel`). */
+  private selectPanel: HTMLElement | null = null;
   /** The textures the editor's views share (`../../world` `TextureStore`), for the map they were made for. */
   private textureStore = new TextureStore();
   /** The world draws' geometry the editor's views share (`../../world` `GeometryStore`), for the same map. */
@@ -1523,7 +1534,9 @@ export class GeometryEditor {
     deps.input.addEventListener('pointermove', (e) => this.onPointerMove(e), true);
     deps.input.addEventListener('pointerup', (e) => this.onPointerUp(e), true);
     deps.input.addEventListener('pointerleave', () => { this.hoverAt = null; this.drawHover(); this.drawBlockStart(null); });
-    deps.input.addEventListener('pointercancel', () => { this.press = null; this.brushAdjust = null; this.endVertexStroke(); this.endSculptStroke(); });
+    deps.input.addEventListener('pointercancel', () => { this.press = null; this.marqueeBox?.hide(); this.brushAdjust = null; this.endVertexStroke(); this.endSculptStroke(); });
+    // The shape changed under a rectangle being dragged: it is let go.
+    onSelectShape(() => { if (this.press?.rect) { this.press = null; this.marqueeBox?.hide(); } }, 'geometry');
     // The middle button's autoscroll left out while it sizes the brush.
     deps.input.addEventListener('mousedown', (e) => { if (e.button === 1 && e.shiftKey && this.brushSizing()) e.preventDefault(); }, true);
     // A double-click on an edge selects its loop (Edge mode; every modeller's): the second click picked the
@@ -5834,6 +5847,7 @@ export class GeometryEditor {
       if (this.meshFromSelectionBtn.disabled !== none) this.meshFromSelectionBtn.disabled = none;
     }
     this.drawToolPanel();                                      // shown only while its tool's result stands, Create off
+    this.drawSelectPanel();                                    // the Select tool's Selection shape, while a press selects
     if (this.vertexOn) this.vertexUi();                        // the Vertex Paint layer's rows follow the selection
     // Create on: the selection modes off (the Forge's owner (crispy, OT.R112), 2026-11-18: "if we are in create mode for geometry, disable all the
     // select tools, as it doesn't make sense to select a face in create mode"); Esc or Select brings them back.
@@ -10080,9 +10094,125 @@ export class GeometryEditor {
     if (this.polyOn && !this.shapeLocked) { this.polyDown(n); return; }
     if (this.blockOn && !this.shapeLocked) { this.blockDown(n, e); return; }
     // A press: a click picks at its release; a drag past the slop paints the selection (`paintAt`).
-    this.press = { x: e.clientX, y: e.clientY, ndc: n, pointerId: e.pointerId, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, painting: false, lastX: e.clientX, lastY: e.clientY };
+    this.press = { x: e.clientX, y: e.clientY, ndc: n, pointerId: e.pointerId, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, painting: false, lastX: e.clientX, lastY: e.clientY, rect: selectShape('geometry') === 'rect' };
     try { this.deps.input.setPointerCapture(e.pointerId); } catch { /* the release still arrives over the viewport */ }
   }
+
+  /**
+   * The Rectangle shape's release (`../selectShape`): what `rect` encloses on screen taken (`./selection` `itemsInRect`)
+   * -- the points, edge middles or face middles inside it that the camera sees (what stands behind a wall is passed
+   * over, as the brush passes it), in object mode the objects with such a face; `only` the selection afresh, `add` added,
+   * `remove` taken out.
+   */
+  private selectInRect(rect: ScreenRect, op: 'only' | 'add' | 'remove'): void {
+    const geo = this.geo;
+    if (!geo) return;
+    const partial = selectPartial('geometry');
+    const cam = this.deps.camera();
+    cam.updateMatrixWorld();
+    const view = this.deps.input.getBoundingClientRect();
+    const eye = new Vector3().setFromMatrixPosition(cam.matrixWorld).toArray();
+    const scratch = new Vector3();
+    const inside = (p: Vec3): boolean => { const c = clientOf(p, cam, view, scratch); return !!c && inScreenRect(rect, c.x, c.y); };
+    const index = this.index;
+    const seen = (p: Vec3, o: GeoObject, face?: number): boolean => {
+      if (!index) return true;
+      if (face === undefined) return index.visible(eye, p);
+      // A face's point: the first face the ray to it meets is that face, or nothing stands short of it.
+      const d = [p[0] - eye[0]!, p[1] - eye[1]!, p[2] - eye[2]!];
+      const len = Math.hypot(d[0]!, d[1]!, d[2]!);
+      if (len < 1e-9) return true;
+      const hit = index.pick({ origin: eye, dir: [d[0]! / len, d[1]! / len, d[2]! / len] });
+      return !hit || (hit.object === o && hit.face === face) || hit.t >= len - Math.max(len * 2e-3, 0.05);
+    };
+    // A segment's part inside the rectangle (Liang-Barsky on screen, taken back along the segment through each end's
+    // depth, so it is right in perspective): its ends and middle, a little inside. With an end behind the camera, the
+    // points of nine along it that are inside.
+    const view3 = new Vector3();
+    const depth = (p: Vec3): number => ((cam as PerspectiveCamera).isPerspectiveCamera ? -view3.set(p[0], p[1], p[2]).applyMatrix4(cam.matrixWorldInverse).z : 1);
+    const segmentIn = (a: Vec3, b: Vec3): Vec3[] => {
+      const lerp = (t: number): Vec3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+      const pa = clientOf(a, cam, view), pb = clientOf(b, cam, view);
+      if (!pa || !pb) return [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1].map(lerp).filter(inside);
+      let s0 = 0, s1 = 1;
+      const dx = pb.x - pa.x, dy = pb.y - pa.y;
+      for (const [q, r] of [[-dx, pa.x - rect.left], [dx, rect.right - pa.x], [-dy, pa.y - rect.top], [dy, rect.bottom - pa.y]] as const) {
+        if (Math.abs(q) < 1e-9) { if (r < 0) return []; continue; }
+        const t = r / q;
+        if (q < 0) s0 = Math.max(s0, t); else s1 = Math.min(s1, t);
+        if (s0 > s1) return [];
+      }
+      const wa = depth(a), wb = depth(b);
+      const world = (sv: number): number => (sv * wa) / Math.max(1e-9, sv * wa + (1 - sv) * wb);
+      const m = (s0 + s1) / 2, inset = (s1 - s0) * 0.02;
+      return [m, s0 + inset, s1 - inset].map((sv) => lerp(world(sv)));
+    };
+    // The objects drawn (not hidden, nor quick-hidden) that the rectangle could take: with Partial select, those whose
+    // points' box on screen meets it; without, those with every point inside it.
+    const near = geo.objects.filter((o) => {
+      if (o.hidden || this.isHidden(o)) return false;
+      const cage = this.cageOf(o);
+      const pts: Vec3[] = [];
+      for (let i = 0; i < cage.points.length; i += 3) pts.push([cage.points[i]!, cage.points[i + 1]!, cage.points[i + 2]!]);
+      if (!partial) return pts.length > 0 && pts.every(inside);
+      const box = screenBoxOf(pts, cam, view);
+      return !!box && !!rectOverlap(box, rect);
+    });
+    const mode = this.sel.mode;
+    const found = itemsInRect(near, mode, { inside, seen, segmentIn }, partial);
+    // Partial select in Face and Object mode: what is seen anywhere in the rectangle -- a face larger than it, which no
+    // corner, middle or side of reaches -- picked over an even grid of it (at most `RECT_GRID_MAX` picks).
+    if (partial && (mode === 'face' || mode === 'object') && index) {
+      const w = rect.right - rect.left, h = rect.bottom - rect.top;
+      const step = Math.max(RECT_GRID_MIN_PX, Math.sqrt((w * h) / RECT_GRID_MAX));
+      for (let y = rect.top + step / 2; y < rect.bottom; y += step) {
+        for (let x = rect.left + step / 2; x < rect.right; x += step) {
+          const n = new Vector2(((x - view.left) / view.width) * 2 - 1, -((y - view.top) / view.height) * 2 + 1);
+          const hit = index.pick(this.rayAt(n, cam));
+          if (!hit) continue;
+          let set = found.get(hit.object);
+          if (!set) found.set(hit.object, (set = new Set()));
+          set.add(hit.face);
+        }
+      }
+    }
+    if (op === 'only') { this.sel.objects.clear(); this.sel.items.clear(); }
+    for (const [o, items] of found) {
+      this.focus = o.id;
+      if (mode === 'object') { if (op === 'remove') this.sel.objects.delete(o.id); else this.sel.objects.add(o.id); continue; }
+      let set = this.sel.items.get(o.id);
+      if (!set) { if (op === 'remove') continue; set = new Set(); this.sel.items.set(o.id, set); }
+      for (const item of items) { if (op === 'remove') set.delete(item); else set.add(item); }
+      if (set.size) this.sel.objects.add(o.id); else { this.sel.items.delete(o.id); this.sel.objects.delete(o.id); }
+    }
+    this.lastEdgePick = null;
+  }
+
+  /**
+   * The Select tool's Tool Properties (the Forge's owner (crispy, OT.R112), 2026-12-13: a selection rectangle "for all the
+   * modes"): its Selection shape, Brush or Rectangle (`../selectShape`), shown while a press in the viewport selects --
+   * the mode on, and no other tool (Create, Polygon, the Knife, Clip, Mirror, a paint brush, the sampler) taking it.
+   */
+  private drawSelectPanel(): void {
+    const shown = this.active && !this.sampling && !this.knifeOn && !this.lineTool && !this.paintOn
+      && !((this.blockOn || this.polyOn) && !this.shapeLocked);
+    if (!this.selectPanel) {
+      if (!shown) return;
+      const doc = this.deps.doc;
+      const panel = doc.createElement('div');
+      panel.className = 'fx-create-panel fx-tool-panel fx-brush-panel fx-select-panel';
+      panel.dataset['toolName'] = 'Select';                    // the Tool Properties heading's name (`../toolSettingsDock`)
+      panel.setAttribute('role', 'group');
+      panel.setAttribute('aria-label', 'Select settings');
+      panel.append(selectShapeRow(doc, 'geometry'));
+      (this.deps.settingsHost?.() ?? this.deps.statusHost).append(panel);
+      this.selectPanel = panel;
+    }
+    if (this.selectPanel.hidden !== !shown) this.selectPanel.hidden = !shown;
+  }
+
+  /** The toolbar's Select tab (the page puts the Select tool's gear on it: `../selectGear`). */
+  selectTab(): HTMLButtonElement | null { return this.toolBar?.tabOf('select') ?? null; }
 
   /** A click's pick (its release with no drag): the item under the press alone, Shift's added, Ctrl's in or out (`PickOp`). */
   private clickPick(n: Vector2, op: PickOp): void {
@@ -10192,7 +10322,11 @@ export class GeometryEditor {
       }
     }
     const press = this.press;
-    if (press && press.pointerId === e.pointerId) {
+    if (press && press.pointerId === e.pointerId && press.rect) {
+      // The Rectangle shape: the box drawn as it is dragged out; what it encloses taken at the release (`selectInRect`).
+      if (!press.painting && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= PAINT_DRAG_PX) press.painting = true;
+      if (press.painting) { (this.marqueeBox ??= new SelectMarquee(this.deps.doc)).show(screenRectOf(press.x, press.y, e.clientX, e.clientY)); return; }
+    } else if (press && press.pointerId === e.pointerId) {
       if (!press.painting && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= PAINT_DRAG_PX) {
         press.painting = true;
         // A plain drag starts the selection afresh; Shift's adds to it, Ctrl's takes out of it.
@@ -10643,7 +10777,12 @@ export class GeometryEditor {
     const press = this.press;
     if (press && press.pointerId === e.pointerId && e.button === 0) {
       this.press = null;
-      if (press.painting) this.drawSelection();
+      this.marqueeBox?.hide();
+      if (press.painting && press.rect) {
+        // A plain rectangle starts the selection afresh; Shift's adds to it, Ctrl's takes out of it.
+        this.selectInRect(screenRectOf(press.x, press.y, e.clientX, e.clientY), press.ctrl ? 'remove' : press.shift ? 'add' : 'only');
+        this.drawSelection();
+      } else if (press.painting) this.drawSelection();
       else this.clickPick(press.ndc, press.ctrl ? 'toggle' : press.shift ? 'add' : 'only');   // Ctrl toggles, Shift adds
       return;
     }

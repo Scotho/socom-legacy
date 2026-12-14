@@ -1,4 +1,4 @@
-import { DoubleSide, InstancedMesh, Matrix4, MeshBasicMaterial, PlaneGeometry, Quaternion, Vector2, Vector3, type Scene } from 'three';
+import { DoubleSide, InstancedMesh, type Camera, Matrix4, MeshBasicMaterial, PlaneGeometry, Quaternion, Vector2, Vector3, type Scene } from 'three';
 import type { AiLoc } from '@s2u/scene';
 import { AI_BRUSH_SIZES, AI_PAINT_KINDS, aiCellKey, aiSoilName, type AiPaintKind } from './aiSoil';
 import { aiSoilKind, type AiSoilKind } from './aiMapOverlay';
@@ -6,6 +6,7 @@ import { brushCursor, hexOf, sampleCursor } from './paintCursor';
 import { PaintToolBar, type PaintTool } from './paintTools';
 import { toolIconSvg } from './toolIcons';
 import { isShortcut } from './shortcuts';
+import { SelectMarquee, clientOf, inScreenRect, onSelectShape, screenRectOf, selectPartial, selectShape, selectShapeRow, type ScreenRect } from './selectShape';
 
 /** A key pressed while writing in a field: the field's, not a shortcut. */
 const typingIn = (t: EventTarget | null): boolean =>
@@ -19,8 +20,9 @@ const typingIn = (t: EventTarget | null): boolean =>
  * - the soil kinds as quick tabs, each with its colour in the AI map overlay (`./aiMapOverlay`): a tab is the active soil
  *   (Walkable and Blocked stand for several of the original's soils, research 200 section 2: their tab opens the soils,
  *   the one chosen shown on it, as the collision's Climbable shows its flag);
- * - Select: a click takes the cells under the pointer (`size` across), a drag sweeps more in; Shift adds, Ctrl takes out;
- *   Apply lays the active soil on them (one edit);
+ * - Select: a click takes the cells under the pointer (`size` across), a drag sweeps more in -- or, with the Selection
+ *   shape Rectangle (`./selectShape`), draws a rectangle and takes the cells whose middles lie inside it at the release;
+ *   Shift adds, Ctrl takes out; Apply lays the active soil on them (one edit);
  * - Paint: a click or a drag lays the active soil on the cells it passes (one edit a stroke); Shift+click samples;
  * - Sample: a click takes the cell's soil as the active one, then the mode before it;
  * - Esc: Paint or Sample back to Select; in Select, the selection let go.
@@ -46,9 +48,15 @@ export interface AiPaintDeps {
   commit(cells: number, label: string): void;
   /** The Tool panel's body (`./toolSettingsDock`), where the brush's settings go; absent, none drawn. */
   settingsHost?(): HTMLElement;
+  /** The viewport's camera, and every stored cell with where its tile is drawn: what a Rectangle select tests. */
+  camera?(): Camera;
+  allCells?(): Cell[];
 }
 
-type Cell = { loc: AiLoc; at: [number, number, number]; size: [number, number] };
+export type Cell = { loc: AiLoc; at: [number, number, number]; size: [number, number] };
+
+/** The pointer moved this far (CSS pixels) from a Rectangle press draws the rectangle; less, a click (the page's `BOX_DRAG_PX`). */
+const RECT_DRAG_PX = 4;
 
 /** The selection's colour: the editor's own (Geometry mode's `HIGHLIGHT`). */
 const SELECTED = 0xffa630;
@@ -68,8 +76,12 @@ export class AiPaintTool {
   private menu: HTMLElement | null = null;
   private menuAway: ((e: Event) => void) | null = null;
   private stroke: { pointerId: number; done: Set<string>; cells: number } | null = null;
-  /** A Select press: what it does to the cells it passes (Shift adds, Ctrl takes out, else a fresh selection). */
-  private picking: { pointerId: number; op: 'add' | 'remove' } | null = null;
+  /**
+   * A Select press: what it does to the cells it passes (Shift adds, Ctrl takes out, else a fresh selection). With the
+   * Rectangle shape, `rect` holds where it began and whether it has been dragged past the slop (a click's otherwise).
+   */
+  private picking: { pointerId: number; op: 'add' | 'remove'; rect?: { x: number; y: number; ndc: Vector2; ctrl: boolean; dragged: boolean } } | null = null;
+  private readonly marquee: SelectMarquee;
   private readonly selected = new Map<string, Cell>();
   private selectedMesh: InstancedMesh | null = null;
   private tip: HTMLElement | null = null;
@@ -80,6 +92,8 @@ export class AiPaintTool {
   private lastPointer: { x: number; y: number; ndc: Vector2 } | null = null;
   /** The brush's settings in the Tool panel (its Brush Size), shown while Select or Paint is on in the mode. */
   private panel: HTMLElement | null = null;
+  /** The Selection shape's row in that panel (`./selectShape`): Select's alone. */
+  private shapeRow: HTMLElement | null = null;
   /** The soil tabs (`Soil`), the brush's size (`Size`) and the modes with Apply (`Tool`), for the mode's toolbar. */
   readonly soilRow: HTMLElement;
   readonly sizeRow: HTMLElement;
@@ -94,6 +108,8 @@ export class AiPaintTool {
 
   constructor(private readonly deps: AiPaintDeps) {
     const { doc, input } = deps;
+    this.marquee = new SelectMarquee(doc);
+    onSelectShape(() => { if (this.picking?.rect) this.cancelRect(); this.ui(); }, 'ai');
     this.toolBar = new PaintToolBar(doc, {
       onTool: (t) => this.setTool(t),
       onApply: () => this.applySelected(),
@@ -146,7 +162,7 @@ export class AiPaintTool {
     input.addEventListener('pointerdown', (e) => this.onDown(e), true);
     input.addEventListener('pointermove', (e) => this.onMove(e), true);
     input.addEventListener('pointerup', (e) => this.onUp(e), true);
-    input.addEventListener('pointercancel', () => { this.endStroke(); this.picking = null; });
+    input.addEventListener('pointercancel', () => { this.endStroke(); this.cancelRect(); this.picking = null; });
     input.addEventListener('pointerleave', () => { this.lastPointer = null; this.hover(); });
     doc.addEventListener('keydown', (e) => {
       if (e.key === 'Shift') this.setShift(true);
@@ -175,6 +191,7 @@ export class AiPaintTool {
 
   leave(): void {
     this.endStroke();
+    this.cancelRect();
     this.picking = null;
     this.closeMenu();
     this.tool = 'select';
@@ -183,6 +200,9 @@ export class AiPaintTool {
     this.hover();
     this.ui();
   }
+
+  /** The toolbar's Select tab (the page puts the Select tool's gear on it: `./selectGear`). */
+  selectTab(): HTMLButtonElement | null { return this.toolBar.tabOf('select') ?? null; }
 
   /** The tools as they stand (a test instrument reads them). */
   painting(): { kind: AiSoilKind; soil: number; size: number; tool: PaintTool; selected: number } {
@@ -279,6 +299,7 @@ export class AiPaintTool {
   private setTool(t: PaintTool): void {
     if (t === this.tool) { this.ui(); return; }
     this.endStroke();
+    this.cancelRect();
     this.picking = null;
     if (t === 'sample') this.toolBeforeSample = this.tool === 'paint' ? 'paint' : 'select';
     this.tool = t;
@@ -322,11 +343,13 @@ export class AiPaintTool {
       const word = doc.createElement('span');
       word.textContent = 'Brush Size';
       row.append(word, this.sizeRow);
-      panel.append(row);                             // no title of its own: the section's heading names it
+      this.shapeRow = selectShapeRow(doc, 'ai');           // Select's Brush or Rectangle (`./selectShape`)
+      panel.append(this.shapeRow, row);              // no title of its own: the section's heading names it
       host.append(panel);
       this.panel = panel;
     }
     if (this.panel.hidden !== !shown) this.panel.hidden = !shown;
+    if (this.shapeRow && this.shapeRow.hidden !== (this.tool !== 'select')) this.shapeRow.hidden = this.tool !== 'select';
   }
 
   private ui(): void {
@@ -366,6 +389,14 @@ export class AiPaintTool {
     // toggleable"): Shift adds; Ctrl toggles -- the cell under the press taken out when it is selected, else added (a drag
     // goes on as it began); a plain press starts afresh.
     let op: 'add' | 'remove' = 'add';
+    if (selectShape('ai') === 'rect' && this.deps.camera && this.deps.allCells) {
+      // Rectangle: Ctrl takes out, Shift adds, a plain one starts afresh -- at its release (`endRect`); let go where it
+      // began, it is a click, the brush's cells under it taken as before.
+      op = e.ctrlKey || e.metaKey ? 'remove' : 'add';
+      this.picking = { pointerId: e.pointerId, op, rect: { x: e.clientX, y: e.clientY, ndc, ctrl: e.ctrlKey || e.metaKey, dragged: false } };
+      if (!e.shiftKey && !e.ctrlKey && !e.metaKey) this.clearSelection();
+      return;
+    }
     if (e.ctrlKey || e.metaKey) {
       const under = this.deps.cellAt(ndc);
       op = under && this.selected.has(aiCellKey(under.loc)) ? 'remove' : 'add';
@@ -379,6 +410,12 @@ export class AiPaintTool {
     this.lastPointer = { x: e.clientX, y: e.clientY, ndc: this.ndcOf(e) };
     this.setShift(e.shiftKey);
     if (this.stroke && this.stroke.pointerId === e.pointerId) { this.paintAt(this.lastPointer.ndc); e.stopImmediatePropagation(); }
+    else if (this.picking?.rect && this.picking.pointerId === e.pointerId) {
+      const r = this.picking.rect;
+      if (!r.dragged && Math.hypot(e.clientX - r.x, e.clientY - r.y) >= RECT_DRAG_PX) r.dragged = true;
+      if (r.dragged) this.marquee.show(screenRectOf(r.x, r.y, e.clientX, e.clientY));
+      e.stopImmediatePropagation();
+    }
     else if (this.picking && this.picking.pointerId === e.pointerId) { this.selectAt(this.lastPointer.ndc); e.stopImmediatePropagation(); }
     this.hover();
   }
@@ -391,6 +428,15 @@ export class AiPaintTool {
     e.stopImmediatePropagation();
     try { this.deps.input.releasePointerCapture(e.pointerId); } catch { /* not captured */ }
     if (this.picking) {
+      const r = this.picking.rect;
+      if (r && r.dragged) this.selectInRect(screenRectOf(r.x, r.y, e.clientX, e.clientY), this.picking.op);
+      else if (r) {
+        // A click: the brush's cells under it, Ctrl's in or out by the cell under the press (as the Brush's press).
+        const under = r.ctrl ? this.deps.cellAt(r.ndc) : null;
+        if (r.ctrl) this.picking.op = under && this.selected.has(aiCellKey(under.loc)) ? 'remove' : 'add';
+        this.selectAt(r.ndc);
+      }
+      this.cancelRect();
       this.picking = null;
       const n = this.selected.size;
       this.deps.say(n ? `${n} AI cell${n === 1 ? '' : 's'} selected: Apply lays ${this.kindLabel()} (${aiSoilName(this.soilNow())}) on them` : 'No AI cells selected');
@@ -424,6 +470,34 @@ export class AiPaintTool {
       else if (!this.selected.has(key)) { this.selected.set(key, c); changed = true; }
     }
     if (changed) this.drawSelected();
+  }
+
+  /**
+   * The rectangle's cells into the selection, or out of it: with Partial select (`./selectShape`), each cell whose tile
+   * it touches (its middle or a corner inside it on screen); without, each whose tile lies wholly inside (every corner).
+   */
+  private selectInRect(rect: ScreenRect, op: 'add' | 'remove'): void {
+    const camera = this.deps.camera?.(), all = this.deps.allCells?.();
+    if (!camera || !all) return;
+    const view = this.deps.input.getBoundingClientRect();
+    let changed = false;
+    const partial = selectPartial('ai');
+    const inRect = (x: number, z: number, y: number): boolean => { const p = clientOf([x, y, z], camera, view); return !!p && inScreenRect(rect, p.x, p.y); };
+    for (const c of all) {
+      const [x, y, z] = c.at, hx = c.size[0] / 2, hz = c.size[1] / 2;
+      const corners = [inRect(x - hx, z - hz, y), inRect(x + hx, z - hz, y), inRect(x - hx, z + hz, y), inRect(x + hx, z + hz, y)];
+      if (partial ? !(inRect(x, z, y) || corners.some(Boolean)) : !corners.every(Boolean)) continue;
+      const key = aiCellKey(c.loc);
+      if (op === 'remove') changed = this.selected.delete(key) || changed;
+      else if (!this.selected.has(key)) { this.selected.set(key, c); changed = true; }
+    }
+    if (changed) this.drawSelected();
+  }
+
+  /** The rectangle's drawing gone (its press over, or the tool, the mode or the shape changed under it). */
+  private cancelRect(): void {
+    this.marquee.hide();
+    if (this.picking?.rect) this.picking = null;
   }
 
   private clearSelection(): void {
