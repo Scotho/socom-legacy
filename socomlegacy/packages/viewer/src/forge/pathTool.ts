@@ -14,7 +14,7 @@ import { scrubNumber } from './scrub';
  * keys too: X / Y / Z held lock an axis, Shift the nearest one); Enter or a double-click ends the path, a click on its
  * first point closes it; Backspace takes the last point back, Esc drops it. The pieces chosen are laid, alternated, along
  * each run (`./pathFill`), in a folder of the path's own. A path clicked is selected: its points handles to drag,
- * Alt+click on its line adds a point there, Alt+click on a point takes it away; its settings in the Tool panel. Each
+ * A double-click on its line adds a point there, Alt+click on a point takes it away; its settings in the Tool panel. Each
  * change lays its pieces again. A piece edited by hand is put back (2026-12-13: "make it hard for the user to break the
  * path", `tampered`); Bake as Objects lets the path go, its pieces ordinary placements (`bake`).
  */
@@ -41,8 +41,6 @@ export interface PathRecord {
   mode: PathMode;
   /** Each point's out handle set by hand (its in handle mirrored), or null: its handles from its neighbours. */
   tangents: (Vector3 | null)[];
-  /** The pieces turned, degrees, about the path's X / Y / Z (`pieceTurn`). */
-  rotate: PathXyz;
   tilt: boolean;
   /**
    * Follow slope (2026-12-13: "what should it be called?"): each piece tilted to the slope of what it stands on -- the
@@ -50,15 +48,14 @@ export interface PathRecord {
    * sits on the line (`tilt`). Off, upright on either.
    */
   slope: boolean;
-  /** The gap between one piece and the next, game units (negative overlaps them; `fillRun`). */
+  /** The gap between one piece and the next, game units (negative overlaps them; `fillRun`); with Random spacing, its least. */
   spacing: number;
-  /** The pieces moved, game units: X along the run, Y up from where they would stand, Z to the run's right (`offsetPoints`). */
-  offset: PathXyz;
   /**
-   * The pieces scaled, along the path's X (the side along the run: with it longer, fewer pieces fit), Y (up) and Z (the
-   * other side), 0.05 to 20 each (2026-12-12: "Yes, add Scale"); Random scale multiplies on top.
+   * Random spacing (the Forge's owner (crispy), 2026-12-16: "I don't want the spacing between items to be the same,
+   * sometimes I want some random amount of spacing"): the most a gap is, game units, each gap drawn between `spacing`
+   * and this from the seed (`SpacingDraw`); never below `spacing` -- the same, every gap alike.
    */
-  scale: PathXyz;
+  spacingMax: number;
   /**
    * Its pieces placed as props (nodes) or as clutter (`Piece.clutter`: instances of their models, no node), where they
    * can be (`pieceAsClutter`) (2026-12-13: "spawn the object as either props or clutter").
@@ -68,11 +65,18 @@ export interface PathRecord {
   order: PathOrder;
   /** The random variety's seed: the same seed, the same pieces. */
   seed: number;
-  /** A random move for each piece, game units, up to this either way along the path's X / Y / Z (`slotNudge`). */
+  /**
+   * Offset, Rotate and Scale are each a Min and a Max, the whole of it (the Forge's owner (crispy), 2026-12-16: "Remove the
+   * offset/rotate/scale params. Instead we will use the min/max row"): each piece's drawn between the two from the seed,
+   * Min = Max (locked) every piece alike. A path kept before had a fixed value with a range added (offset, rotate) or
+   * multiplied (scale) on top: read back folded into the range (`pathVarietyOf`), so it lays as it did.
+   * Offset: game units, X along the run, Y up from where it would stand, Z to the run's right (the line itself moved
+   * by Min's Z, `offsetPoints`; the rest a nudge, `slotNudge`).
+   */
   randomOffset: PathRangeXyz;
-  /** A random turn added to each piece, degrees, up to this either way about the path's X / Y / Z (`slotVariety`). */
+  /** Rotate: degrees about the path's X / Y / Z (`slotVariety`, `pieceTurn`). */
   randomRotate: PathRangeXyz;
-  /** A random scale for each piece, [least, most]. */
+  /** Scale: along the path's X (the side along the run; the slots measured at the middle of its range), Y up, Z the other side. */
   randomScale: PathRangeXyz;
   /** An open path's line shortened at [its start, its end], game units (`trimPoints`). */
   trim: [number, number];
@@ -89,6 +93,21 @@ export interface PathRecord {
   rows: [number, number];
   /** Skip: [first, last] pieces of each row left out, the rest where they were laid (`slotAtEnds`). */
   skip: [number, number];
+  /**
+   * Spacing's lock (the Forge's owner (crispy), 2026-12-16: "add a toggle to lock the min/max to a single value.
+   * Sometimes a user only wants one spacing. It should be on by default"; then "actually only have the lock for the
+   * spacing"): on, the panel shows one value and writes it to `spacing` and `spacingMax` alike (no spread); off, a Min and
+   * a Max. Kept unset in a save, on exactly where the two are the same.
+   */
+  spacingLock: boolean;
+  /**
+   * Offset's, Rotate's and Scale's locks (2026-12-16: "Add a lock on the min rows at the end. When on, the min/max rows
+   * are locked to each other. like the spacing control"): on, Max follows Min -- one value, every piece alike. Kept unset
+   * in a save, on exactly where the two are the same.
+   */
+  offsetLock: boolean;
+  rotateLock: boolean;
+  scaleLock: boolean;
 }
 
 /** A random range: [least X / Y / Z, most X / Y / Z], each axis drawn between its two (`PathRange`). */
@@ -97,7 +116,7 @@ export type PathRangeXyz = [PathXyz, PathXyz];
 /** How a path's pieces follow each other: in their order, or at random. */
 export type PathOrder = 'alternate' | 'random';
 /** The variety and trim fields of a path, kept as the rest. */
-type PathVariety = Pick<PathRecord, 'order' | 'seed' | 'randomOffset' | 'randomRotate' | 'randomScale' | 'trim' | 'fixed' | 'maxSlope' | 'gaps' | 'rows' | 'skip'>;
+type PathVariety = Pick<PathRecord, 'order' | 'seed' | 'randomOffset' | 'randomRotate' | 'randomScale' | 'trim' | 'fixed' | 'maxSlope' | 'gaps' | 'rows' | 'skip' | 'spacingLock' | 'offsetLock' | 'rotateLock' | 'scaleLock'>;
 /** Gaps' most of either kind, Rows' most lines (`LayoutPath.gaps` and `rows`' bounds). */
 export const PATH_GAPS_MAX = 1000;
 export const PATH_ROWS_MAX = 20;
@@ -117,11 +136,13 @@ export type PathMode = 'spline' | 'line';
 export type PathPlaceAs = 'prop' | 'clutter';
 /** A path's points as the spline reads them: each a corner in Line mode, none in Spline. */
 export function pathCorners(mode: PathMode, n: number): boolean[] { return Array.from({ length: n }, () => mode === 'line'); }
-export interface PathSettings extends PathVariety { assets: string[]; mode: PathMode; placeAs: PathPlaceAs; fit: PathFit; count: number; rotate: PathXyz; offset: PathXyz; scale: PathXyz; tilt: boolean; slope: boolean; spacing: number }
+export interface PathSettings extends PathVariety { assets: string[]; mode: PathMode; placeAs: PathPlaceAs; fit: PathFit; count: number; tilt: boolean; slope: boolean; spacing: number; spacingMax: number }
 export const PATH_DEFAULTS: PathSettings = {
-  assets: [], mode: 'spline', placeAs: 'prop', fit: 'stretch', count: 10, rotate: [0, 0, 0], offset: [0, 0, 0], scale: [1, 1, 1], tilt: true, slope: true, spacing: 0,
+  // Repeat by default (2026-12-16: "can we make the repeat the default mode"): pieces at their own size, Spacing apart.
+  assets: [], mode: 'spline', placeAs: 'prop', fit: 'repeat', count: 10, tilt: true, slope: true, spacing: 0, spacingMax: 0,
   order: 'alternate', seed: 1, randomOffset: [[0, 0, 0], [0, 0, 0]], randomRotate: [[0, 0, 0], [0, 0, 0]], randomScale: [[1, 1, 1], [1, 1, 1]], trim: [0, 0],
   fixed: false, maxSlope: 90, gaps: [1, 0], rows: [1, PATH_ROW_SPACING], skip: [0, 0],
+  spacingLock: true, offsetLock: true, rotateLock: true, scaleLock: true,
 };
 /** The largest Rotate angle either way, degrees (`LayoutPath.rotate`'s bound). */
 export const PATH_ROTATE_MAX = 360;
@@ -134,6 +155,9 @@ export const PATH_SPACING_MAX = 100000;
 /** A spacing as kept: a finite number within the bound, 0 for anything else. */
 export const pathSpacingOf = (v: unknown): number =>
   (typeof v === 'number' && Number.isFinite(v) ? Math.min(PATH_SPACING_MAX, Math.max(-PATH_SPACING_MAX, v)) : 0);
+/** Random spacing's most as kept: a number within the bound and not below `min` (the Spacing); else `min` itself (no spread). */
+export const pathSpacingMaxOf = (v: unknown, min: number): number =>
+  (typeof v === 'number' && Number.isFinite(v) ? Math.max(min, pathSpacingOf(v)) : min);
 export const PATH_SETTINGS_KEY = 'forge.path.settings';
 /** A path's default name: this and the next number (`nextPathNumber`). */
 export const PATH_NAME = 'Path';
@@ -204,12 +228,33 @@ export function pathRowsOf(v: unknown): [number, number] {
 /** The variety and trim fields as kept (`raw`, settings or a record): each checked, its default for the rest. */
 export function pathVarietyOf(raw: Record<string, unknown>): PathVariety {
   const seed = raw['seed'];
+  const spacing = pathSpacingOf(raw['spacing']);
+  // A path kept with a fixed Offset, Rotate or Scale (before 2026-12-16): folded into its range -- added to both ends
+  // (offset, rotate), or multiplying them (scale) -- as the pieces were laid; kept before X / Y / Z, the one turn its Y
+  // and the side and height offsets.
+  const offset: PathXyz = Array.isArray(raw['offset']) ? xyzOf(raw['offset'], PATH_SPACING_MAX) : [0, pathSpacingOf(raw['height']), pathSpacingOf(raw['side'])];
+  const rotate: PathXyz = Array.isArray(raw['rotate']) ? xyzOf(raw['rotate'], PATH_ROTATE_MAX) : [0, pathRotateOf(raw['turn']), 0];
+  const scale = numbersOf(raw['scale'], 3, PATH_RANDOM_SCALE[0], PATH_RANDOM_SCALE[1], [1, 1, 1] as PathXyz);
+  const fold = (r: PathRangeXyz, by: PathXyz, times: boolean, lo: number, hi: number): PathRangeXyz =>
+    r.map((end) => end.map((c, k) => Math.min(hi, Math.max(lo, times ? c * by[k]! : c + by[k]!)))) as PathRangeXyz;
+  const randomOffset = fold(rangeOf(raw['randomOffset'], -PATH_SPACING_MAX, PATH_SPACING_MAX, 0, true), offset, false, -PATH_SPACING_MAX, PATH_SPACING_MAX);
+  const randomRotate = fold(rangeOf(raw['randomRotate'], -PATH_ROTATE_MAX, PATH_ROTATE_MAX, 0, true), rotate, false, -PATH_ROTATE_MAX, PATH_ROTATE_MAX);
+  const randomScale = fold(rangeOf(raw['randomScale'], PATH_RANDOM_SCALE[0], PATH_RANDOM_SCALE[1], 1, false), scale, true, PATH_RANDOM_SCALE[0], PATH_RANDOM_SCALE[1]);
+  // Each lock as kept, else on exactly where its Min and Max are the same; locked, its Max its Min.
+  const lockOf = (key: string, r: PathRangeXyz): boolean => {
+    const on = typeof raw[key] === 'boolean' ? raw[key] === true : r[0].every((c, k) => c === r[1][k]);
+    if (on) r[1] = [...r[0]];
+    return on;
+  };
   return {
     order: raw['order'] === 'random' ? 'random' : 'alternate',
     seed: typeof seed === 'number' && Number.isInteger(seed) && seed >= 0 && seed <= PATH_SEED_MAX ? seed : 1,
-    randomOffset: rangeOf(raw['randomOffset'], -PATH_SPACING_MAX, PATH_SPACING_MAX, 0, true),
-    randomRotate: rangeOf(raw['randomRotate'], -PATH_RANDOM_ROTATE_MAX, PATH_RANDOM_ROTATE_MAX, 0, true),
-    randomScale: rangeOf(raw['randomScale'], PATH_RANDOM_SCALE[0], PATH_RANDOM_SCALE[1], 1, false),
+    randomOffset, randomRotate, randomScale,
+    offsetLock: lockOf('offsetLock', randomOffset),
+    rotateLock: lockOf('rotateLock', randomRotate),
+    scaleLock: lockOf('scaleLock', randomScale),
+    // Spacing's lock as kept, else on exactly where its Min and Max are the same (a save from before it: nothing laid moves).
+    spacingLock: typeof raw['spacingLock'] === 'boolean' ? raw['spacingLock'] : pathSpacingMaxOf(raw['spacingMax'], spacing) === spacing,
     trim: numbersOf(raw['trim'], 2, 0, PATH_SPACING_MAX, [0, 0] as [number, number]),
     fixed: raw['fixed'] === true,
     maxSlope: typeof raw['maxSlope'] === 'number' && Number.isFinite(raw['maxSlope']) ? Math.min(90, Math.max(0, raw['maxSlope'])) : 90,
@@ -232,7 +277,7 @@ export function pathSettingsOf(text: string | null): PathSettings {
   return {
     // A list of pieces; kept before there were several, the one `asset` (its `post` let go: no posts now).
     assets: (Array.isArray(raw['assets']) ? raw['assets'] : [raw['asset']]).flatMap((a) => { const w = word(a); return w ? [w] : []; }).slice(0, PATH_PIECES_MAX),
-    fit: raw['fit'] === 'repeat' || raw['fit'] === 'spaced' || raw['fit'] === 'count' ? raw['fit'] : 'stretch',
+    fit: raw['fit'] === 'stretch' || raw['fit'] === 'repeat' || raw['fit'] === 'spaced' || raw['fit'] === 'count' ? raw['fit'] : PATH_DEFAULTS.fit,
     count: pathCountOf(raw['count']),
     // A new path's mode (kept before the two modes: all corners, its Line).
     mode: raw['mode'] === 'line' || (raw['mode'] !== 'spline' && raw['corners'] === true) ? 'line' : 'spline',
@@ -242,10 +287,8 @@ export function pathSettingsOf(text: string | null): PathSettings {
     // Follow slope: kept, else as it stood before it was a setting -- tilted on the line, upright on the ground.
     slope: typeof raw['slope'] === 'boolean' ? raw['slope'] : raw['tilt'] !== false,
     spacing: pathSpacingOf(raw['spacing']),
-    // Three numbers each; kept before the X / Y / Z fields, the one turn its Y and the side and height offsets.
-    rotate: Array.isArray(raw['rotate']) ? xyzOf(raw['rotate'], PATH_ROTATE_MAX) : [0, pathRotateOf(raw['turn']), 0],
-    offset: Array.isArray(raw['offset']) ? xyzOf(raw['offset'], PATH_SPACING_MAX) : [0, pathSpacingOf(raw['height']), pathSpacingOf(raw['side'])],
-    scale: numbersOf(raw['scale'], 3, PATH_RANDOM_SCALE[0], PATH_RANDOM_SCALE[1], [1, 1, 1] as PathXyz),
+    // Locked (kept so, or unset with Min and Max the same), the one value.
+    spacingMax: raw['spacingLock'] === true ? pathSpacingOf(raw['spacing']) : pathSpacingMaxOf(raw['spacingMax'], pathSpacingOf(raw['spacing'])),
     ...pathVarietyOf(raw),
   };
 }
@@ -265,6 +308,7 @@ const rangeCopy = (r: PathRangeXyz): PathRangeXyz => [[...r[0]], [...r[1]]];
 const varietyCopy = (v: PathVariety): PathVariety => ({
   order: v.order, seed: v.seed, randomOffset: rangeCopy(v.randomOffset), randomRotate: rangeCopy(v.randomRotate), randomScale: rangeCopy(v.randomScale), trim: [...v.trim],
   fixed: v.fixed, maxSlope: v.maxSlope, gaps: [...v.gaps], rows: [...v.rows], skip: [...v.skip],
+  spacingLock: v.spacingLock, offsetLock: v.offsetLock, rotateLock: v.rotateLock, scaleLock: v.scaleLock,
 });
 
 /** The next number after every "Path N" among `names` (1 with none). */
@@ -276,6 +320,8 @@ export function nextPathNumber(names: readonly string[]): number {
 
 export interface PathToolDeps {
   doc: Document;
+  /** The Transform rows' reset icon (SVG markup, the page's icon set), for a row's own Reset; none, "↺". */
+  resetIcon?: string;
   viewport: HTMLElement;
   input: HTMLElement;
   scene: Scene;
@@ -364,7 +410,6 @@ export class PathTool {
   /** The last drawing click, when and where (pixels): the first of a double-click (`PATH_DOUBLE_MS`). */
   private lastDown: { t: number; x: number; y: number } | null = null;
   private readonly tangentHandles: HTMLElement[] = [];
-  private tangentKey = '';
   /** The path under way's points, and the point under the pointer. */
   private pts: Vector3[] = [];
   private hover: { at: Vector3; kind: SnapKind; lock: AxisLock } | null = null;
@@ -388,10 +433,14 @@ export class PathTool {
   private readonly pickedMaterial = new LineBasicMaterial({ color: PICKED_COLOUR, depthTest: false, transparent: true });
   private readonly lockMaterials = new Map<number, LineBasicMaterial>();
   private readonly live = new LineSegments(new BufferGeometry(), this.material);
-  /** The picked point's tangent lines: from it to each handle. */
-  private readonly tangentLine = new LineSegments(new BufferGeometry(), this.pickedMaterial);
   private readonly dots = new Points(new BufferGeometry(), new PointsMaterial({ color: LINE_COLOUR, size: 6, sizeAttenuation: false, depthTest: false, transparent: true }));
   private readonly layer: HTMLDivElement;
+  /**
+   * The picked point's tangent lines on screen, under its handles (2026-12-16: "spline handles are not being drawn"):
+   * drawn where the handles are, as they are (a line in the scene there never showed).
+   */
+  private readonly tangentSvg: SVGSVGElement;
+  private readonly tangentStems: SVGLineElement[];
   private readonly marker: HTMLDivElement;
   private readonly handles: HTMLElement[] = [];
   private layerAt = '';
@@ -407,12 +456,17 @@ export class PathTool {
     this.group.renderOrder = 999;
     this.live.renderOrder = 999;
     this.dots.renderOrder = 999;
-    this.tangentLine.renderOrder = 999;
-    this.group.add(this.live, this.dots, this.tangentLine);
+    this.group.add(this.live, this.dots);
     this.group.visible = false;
     deps.scene.add(this.group);
     this.layer = doc.createElement('div');
     this.layer.className = 'fx-measure-layer fx-path-layer';
+    const SVG = 'http://www.w3.org/2000/svg';
+    this.tangentSvg = doc.createElementNS(SVG, 'svg');
+    this.tangentSvg.setAttribute('class', 'fx-path-tangent-lines');
+    this.tangentSvg.setAttribute('aria-hidden', 'true');
+    this.tangentStems = [0, 1].map(() => { const l = doc.createElementNS(SVG, 'line'); this.tangentSvg.append(l); return l; });
+    this.layer.append(this.tangentSvg);
     this.marker = doc.createElement('div');
     this.marker.className = 'fx-measure-snap';
     this.marker.hidden = true;
@@ -425,13 +479,14 @@ export class PathTool {
     this.button.textContent = 'Path';
     this.button.title = 'Path: click points to lay a fence, a wall or a row of anything along them (the piece chosen in the Tool panel). '
       + 'Enter or double-click ends it; click its first point to close it; X / Y / Z held lock an axis, Shift the nearest; '
-      + 'click a path to edit it (drag its points, click one for its tangent handles, Alt+click its line to add one, Alt+click a point to take it away); Esc ends';
+      + 'click a path to edit it (drag its points, click one for its tangent handles, double-click its line to add one, Alt+click a point to take it away); Esc ends';
     this.button.setAttribute('aria-pressed', 'false');
     this.button.addEventListener('click', () => { this.setOn(!this.on); this.button.blur(); });
     const signal = this.listening.signal;
     // On the viewport, on the way down: the tool holds the viewport while on (`./viewportClaim`), which keeps the
     // pointer from everything past the viewport's own capture.
     viewport.addEventListener('pointerdown', (e) => this.onDown(e), { capture: true, signal });
+    viewport.addEventListener('dblclick', (e) => { this.onDouble(e); }, { capture: true, signal });
     viewport.addEventListener('pointermove', (e) => this.onMove(e), { capture: true, signal });
     viewport.addEventListener('pointerleave', () => { this.hover = null; this.placeMarker(); this.drawLive(); }, { signal });
     const win = doc.defaultView ?? globalThis;
@@ -537,7 +592,7 @@ export class PathTool {
     if (i < 0) return false;
     this.setOn(true);
     this.select(i);
-    this.deps.say(`Path: editing ${this.kept[i]!.name} -- drag its points, Alt+click to add or remove one; Esc lets go`);
+    this.deps.say(`Path: editing ${this.kept[i]!.name} -- drag its points, double-click its line to add one, Alt+click one to remove it; Esc lets go`);
     return true;
   }
 
@@ -613,7 +668,7 @@ export class PathTool {
   }
 
   /** The `i`th path's fill changed: its pieces laid again, one edit. */
-  async setFill(i: number, change: Partial<Pick<PathRecord, 'assets' | 'placeAs' | 'fit' | 'count' | 'tilt' | 'slope' | 'spacing' | 'rotate' | 'offset' | 'scale' | keyof PathVariety>>): Promise<boolean> {
+  async setFill(i: number, change: Partial<Pick<PathRecord, 'assets' | 'placeAs' | 'fit' | 'count' | 'tilt' | 'slope' | 'spacing' | 'spacingMax' | keyof PathVariety>>): Promise<boolean> {
     const k = this.kept[i];
     if (!k) return false;
     if (this.previewWas?.k === k) this.previewWas = null;     // the preview's value let go of: kept, one edit
@@ -628,7 +683,7 @@ export class PathTool {
    * ones), Closed, its mode and any fill setting, its pieces laid again -- one edit, as one of the panel's changes is.
    * Closed needs three points (the panel's Closed row).
    */
-  async change(i: number, c: Partial<Pick<PathRecord, 'points' | 'closed' | 'mode' | 'assets' | 'placeAs' | 'fit' | 'count' | 'tilt' | 'slope' | 'spacing' | 'rotate' | 'offset' | 'scale' | keyof PathVariety>>): Promise<boolean> {
+  async change(i: number, c: Partial<Pick<PathRecord, 'points' | 'closed' | 'mode' | 'assets' | 'placeAs' | 'fit' | 'count' | 'tilt' | 'slope' | 'spacing' | 'spacingMax' | keyof PathVariety>>): Promise<boolean> {
     const k = this.kept[i];
     if (!k) return false;
     if (this.previewWas?.k === k) this.previewWas = null;
@@ -688,7 +743,7 @@ export class PathTool {
     const s = { ...this.settings, ...over };
     if (!s.assets.length || points.length < 2) return null;
     const name = `${PATH_NAME} ${nextPathNumber([...this.deps.folderNames(), ...this.kept.map((k) => k.name)])}`;
-    const k = this.keep({ name, folder: this.deps.newFolder(name), points: points.map((p) => p.clone()), closed, mode: s.mode, placeAs: s.placeAs, tangents: points.map(() => null), assets: [...s.assets], fit: s.fit, count: s.count, rotate: [...s.rotate], offset: [...s.offset], scale: [...s.scale], tilt: s.tilt, slope: s.slope, spacing: s.spacing, ...varietyCopy(s) });
+    const k = this.keep({ name, folder: this.deps.newFolder(name), points: points.map((p) => p.clone()), closed, mode: s.mode, placeAs: s.placeAs, tangents: points.map(() => null), assets: [...s.assets], fit: s.fit, count: s.count, tilt: s.tilt, slope: s.slope, spacing: s.spacing, spacingMax: s.spacingMax, ...varietyCopy(s) });
     this.picked = k;
     // What was set for this path is its own: the next starts from the defaults (`pathNextSettings`).
     this.settings = pathNextSettings(this.settings);
@@ -713,7 +768,7 @@ export class PathTool {
   }
 
   private recordOf(k: Kept): PathRecord {
-    return { name: k.name, folder: k.folder, points: k.points.map((p) => p.clone()), closed: k.closed, mode: k.mode, placeAs: k.placeAs, tangents: k.tangents.map((h) => h?.clone() ?? null), assets: [...k.assets], fit: k.fit, count: k.count, rotate: [...k.rotate], offset: [...k.offset], scale: [...k.scale], tilt: k.tilt, slope: k.slope, spacing: k.spacing, ...varietyCopy(k) };
+    return { name: k.name, folder: k.folder, points: k.points.map((p) => p.clone()), closed: k.closed, mode: k.mode, placeAs: k.placeAs, tangents: k.tangents.map((h) => h?.clone() ?? null), assets: [...k.assets], fit: k.fit, count: k.count, tilt: k.tilt, slope: k.slope, spacing: k.spacing, spacingMax: k.spacingMax, ...varietyCopy(k) };
   }
 
   private keep(r: PathRecord): Kept {
@@ -843,11 +898,11 @@ export class PathTool {
       this.layer.append(h);
       this.handles.push(h);
     }
-    const title = `Drag to move this point and the others selected (snaps as a click does; X / Y / Z held lock an axis, Shift the nearest). Shift+click adds a point, Ctrl+click toggles one, Ctrl+A selects all, Delete takes them${n > 2 ? '; Alt+click takes it away' : ''}; Alt+click the line to add one`;
+    // No tooltip on a path's dots (2026-12-16: "don't show tooltips when hovering over path dots"): the Tool's own words
+    // (the status bar's, `say`) tell what a point takes.
     this.handles.forEach((h, i) => {
       const p = k!.points[i]!;
       setHidden(h, !this.inFront(p));
-      if (h.title !== title) h.title = title;
       h.classList.toggle('is-dragging', this.drag?.k === i && !this.drag.side);
       h.classList.toggle('is-picked', this.knots.has(i));
       if (h.hidden) return;
@@ -870,21 +925,25 @@ export class PathTool {
         if (off.lengthSq() > 1e-18) ends.push({ side, at: p.clone().add(off) });
       }
     }
-    // The lines remade only when they move (not each frame: a buffer made and sent to the GPU is not free).
+    // The stems: from the point to each handle shown, on screen as the handles are.
     const p = shown ? k.points[i]! : null;
-    const flat = p ? ends.flatMap((e) => [...p.toArray(), ...e.at.toArray()]) : [];
-    const key = flat.join(',');
-    if (key !== this.tangentKey) {
-      this.tangentKey = key;
-      this.tangentLine.geometry.setAttribute('position', new Float32BufferAttribute(flat, 3));
-      this.tangentLine.geometry.computeBoundingSphere();
-    }
+    const from = p && this.inFront(p) ? this.toScreen(p, boxes.input) : null;
+    this.tangentStems.forEach((l, n) => {
+      const side = n === 0 ? 'in' : 'out';
+      const end = ends.find((e) => e.side === side);
+      const on = !!from && !!end && this.inFront(end.at);
+      l.style.display = on ? '' : 'none';
+      if (!on) return;
+      const to = this.toScreen(end.at, boxes.input);
+      l.setAttribute('x1', String(from.x)); l.setAttribute('y1', String(from.y));
+      l.setAttribute('x2', String(to.x)); l.setAttribute('y2', String(to.y));
+    });
     while (this.tangentHandles.length < 2) {
       const side = this.tangentHandles.length === 0 ? 'in' : 'out';
       const h = this.deps.doc.createElement('div');
       h.className = 'fx-path-tangent';
       h.dataset['side'] = side;
-      h.title = 'Drag to shape the curve through this point (the other handle follows, mirrored); Reset tangent in the Tool panel puts it back';
+      h.setAttribute('aria-label', 'Tangent handle: drag to shape the curve through this point');
       h.addEventListener('pointerdown', (e) => this.startTangentDrag(e, side));
       this.layer.append(h);
       this.tangentHandles.push(h);
@@ -955,23 +1014,30 @@ export class PathTool {
     return { k: best.k, run: best.run, at };
   }
 
+  /**
+   * A double-click on the selected path's line (2026-12-16: "make double clicking on a spline path, add a new point.
+   * basically it should replace the alt+click"): a smooth point there, with no handle of its own; the picked point keeps
+   * its place among them. One edit; true where it was.
+   */
+  private onDouble(e: MouseEvent): boolean {
+    if (!this.usable() || !this.mine(e) || e.button !== 0 || e.altKey || this.deps.held()) return false;
+    const hit = this.picked && !this.pts.length ? this.lineAt(this.pixels(e), this.picked) : null;
+    if (!hit) return false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    hit.k.points.splice(hit.run + 1, 0, hit.at);
+    hit.k.tangents.splice(hit.run + 1, 0, null);
+    if (this.knot !== null && this.knot > hit.run) this.knot++;
+    this.shiftKnots(hit.run + 1, 1);
+    void this.relay(hit.k, 'Add path point');
+    return true;
+  }
+
   private onDown(e: PointerEvent): void {
     if (!this.usable() || !this.mine(e) || e.button !== 0) return;
     // Alt with the left button off a path's line is the camera's orbit.
     const px = this.pixels(e);
-    if (e.altKey) {
-      const hit = this.picked && !this.pts.length ? this.lineAt(px, this.picked) : null;
-      if (!hit || this.deps.held()) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      // A smooth point there, with no handle of its own; the picked point keeps its place among them.
-      hit.k.points.splice(hit.run + 1, 0, hit.at);
-      hit.k.tangents.splice(hit.run + 1, 0, null);
-      if (this.knot !== null && this.knot > hit.run) this.knot++;
-      this.shiftKnots(hit.run + 1, 1);
-      void this.relay(hit.k, 'Add path point');
-      return;
-    }
+    if (e.altKey) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (this.deps.held()) return;
@@ -1270,7 +1336,7 @@ export class PathTool {
   /** The fill the panel shows: the selected path's, or the next path's. */
   private fillNow(): PathSettings {
     const k = this.picked;
-    return k ? { assets: k.assets, mode: k.mode, placeAs: k.placeAs, fit: k.fit, count: k.count, rotate: k.rotate, offset: k.offset, scale: k.scale, tilt: k.tilt, slope: k.slope, spacing: k.spacing, ...varietyCopy(k) } : this.settings;
+    return k ? { assets: k.assets, mode: k.mode, placeAs: k.placeAs, fit: k.fit, count: k.count, tilt: k.tilt, slope: k.slope, spacing: k.spacing, spacingMax: k.spacingMax, ...varietyCopy(k) } : this.settings;
   }
 
   /** A change from the panel: the selected path laid again, or the next path's settings kept. */
@@ -1381,26 +1447,6 @@ export class PathTool {
     const fitSel = select('Fit', s.fit, [['stretch', 'Stretch'], ['repeat', 'Repeat'], ['spaced', 'Spaced'], ['count', 'Count']] as const, (v) => this.setFillFromPanel({ fit: v }));
     for (const o of fitSel.options) o.title = fits[o.value as keyof typeof fits].replace(/^\w+: /, '');
     row('Fit', ['How the pieces are spread along the path:', fits.stretch, fits.repeat, fits.spaced, fits.count].join('\n'), fitSel);
-    // A number in game units (`pathSpacingOf`'s bound); not a number: put back as it was.
-    const num = (label: string, key: 'spacing', note: string): void => {
-      const f = doc.createElement('input');
-      f.type = 'number';
-      f.className = 'fx-num fx-setting-num fx-stepper';
-      f.step = '1';
-      f.value = String(s[key]);
-      f.setAttribute('aria-label', label);
-      f.addEventListener('change', () => {
-        const v = f.value.trim() === '' ? NaN : Number(f.value);
-        if (!Number.isFinite(v)) { f.value = String(s[key]); return; }
-        this.setFillFromPanel({ [key]: pathSpacingOf(v) });
-      });
-      // Scrubbed or typed: laid live (`previewFill`).
-      f.addEventListener('input', () => {
-        const v = f.value.trim() === '' ? NaN : Number(f.value);
-        if (Number.isFinite(v)) this.previewFill({ [key]: pathSpacingOf(v) });
-      });
-      row(label, note, f);
-    };
     if (s.fit === 'count') {
       // Count (2026-12-13: "we basically specify how many items we want"): how many, in place of Spacing (it sets the gaps).
       const c = doc.createElement('input');
@@ -1415,7 +1461,7 @@ export class PathTool {
       c.addEventListener('change', () => { const v = countOf(); if (v === null) { c.value = String(s.count); return; } this.setFillFromPanel({ count: v }); });
       c.addEventListener('input', () => { const v = countOf(); if (v !== null) this.previewFill({ count: v }); });
       row('Count', `How many pieces, evened out along the whole path at their own length: an open path's first and last on its ends (1 to ${PATH_COUNT_MAX})`, c);
-    } else num('Spacing', 'spacing', 'The gap between one piece and the next, game units; negative overlaps them. With Spaced, the gaps are evened out near it');
+    }
     // A row of number fields (2026-12-12: "as x/y/z widget"): the Transform's axis fields, scrubbed as they are
     // (`scrubNumber`); each step laid live on the selected path, the release one edit (2026-12-13: "update in realtime").
     // `take` turns the row's numbers into the change, or null to refuse it (each field put back).
@@ -1466,15 +1512,6 @@ export class PathTool {
       r.append(w, box);
       panel!.append(r);
     };
-    fields<PathXyz>('Offset', ['X', 'Y', 'Z'], s.offset, -PATH_SPACING_MAX, PATH_SPACING_MAX,
-      'The pieces moved, game units: X along the path, Y up from where they would stand (negative sinks them), Z across the ground to the right of the line as drawn (negative: its left; draw along an edge, then push the fence in or out)',
-      (offset) => ({ offset }));
-    fields<PathXyz>('Rotate', ['X', 'Y', 'Z'], s.rotate, -PATH_ROTATE_MAX, PATH_ROTATE_MAX,
-      'The pieces turned, degrees: X about the path (a lean to its side), Y about up (180 faces them the other way, 90 lays their other side along), Z about the path\u2019s side (tipped up or down along it)',
-      (rotate) => ({ rotate }));
-    fields<PathXyz>('Scale', ['X', 'Y', 'Z'], s.scale, PATH_RANDOM_SCALE[0], PATH_RANDOM_SCALE[1],
-      'The pieces scaled (1: as made): X their side along the path (longer, fewer fit; Stretch still ends each run at its point), Y up, Z their other side. Random scale multiplies on top',
-      (scale) => ({ scale }));
     // Snap to surface (2026-12-13: "reverse the follow slope toggle and call it, Snap to surface and it should be off by
     // default"): on, each piece stands on the ground under it; off (`tilt`), on the line as drawn, tilted to its slope.
     const snap = doc.createElement('input');
@@ -1499,20 +1536,8 @@ export class PathTool {
     turn.setAttribute('aria-label', 'Turn with path');
     turn.addEventListener('change', () => this.setFillFromPanel({ fixed: !turn.checked }));
     row('Turn with path', 'Each piece faces along the path; off, every piece keeps one heading (Rotate Y turns them all) -- trees, rocks, lamps along a road. A Stretch piece is then laid at its own length', turn);
-    // Max slope: read from the ground, so with Snap to surface only.
-    const steep = doc.createElement('input');
-    steep.type = 'number';
-    steep.className = 'fx-num fx-setting-num fx-stepper';
-    steep.step = '1';
-    steep.min = '0';
-    steep.max = '90';
-    steep.value = String(s.maxSlope);
-    steep.disabled = s.tilt;
-    steep.setAttribute('aria-label', 'Max slope');
-    const steepOf = (): number | null => { const v = Number(steep.value); return steep.value.trim() !== '' && Number.isFinite(v) ? Math.min(90, Math.max(0, v)) : null; };
-    steep.addEventListener('change', () => { const v = steepOf(); if (v === null) { steep.value = String(s.maxSlope); return; } this.setFillFromPanel({ maxSlope: v }); });
-    steep.addEventListener('input', () => { const v = steepOf(); if (v !== null) this.previewFill({ maxSlope: v }); });
-    row('Max slope', 'No piece where the ground under it is steeper than this, degrees from flat (90: anywhere) -- keeps a fence off a cliff face. With Snap to surface', steep);
+    // No Max slope row (2026-12-16: "remove max slope row"): a path keeps the one it has (`maxSlope`), still laid by it
+    // and set by an agent's `path.set`; a new path's the default, 90 -- none.
     if (this.picked) {
       const closed = doc.createElement('input');
       closed.type = 'checkbox';
@@ -1522,20 +1547,15 @@ export class PathTool {
       const k = this.picked;
       closed.addEventListener('change', () => { k.closed = closed.checked; void this.relay(k, 'Edit path'); });
       row('Closed', 'The last point joined back to the first (three points at least)', closed);
-      // Reverse (2026-12-13: "ok do 4 - 8"): the path drawn the other way -- where its pieces start, which way they face.
-      const rev = doc.createElement('button');
-      rev.type = 'button';
-      rev.className = 'fx-shape-reset';
-      rev.textContent = 'Reverse';
-      rev.setAttribute('aria-label', 'Reverse path');
-      rev.title = 'The path the other way round: its pieces start from its other end and face the other way (Offset Z and Rows on its other side)';
-      rev.addEventListener('click', () => { void this.reverse(k); });
-      row('Direction', 'The way the path runs, from its first point to its last', rev);
     }
     // Random variety (2026-12-12): the pieces picked at random, each turned and scaled a little; seeded, so the same
     // seed lays the same pieces again (a point moved, the map reloaded).
-    row('Order', 'Alternate: the pieces in their order, the first again after the last. Random: each piece picked at random (by the seed)',
-      select('Order', s.order, [['alternate', 'Alternate'], ['random', 'Random']] as const, (v) => this.setFillFromPanel({ order: v })));
+    // One piece, nothing to order (2026-12-16: "make the order row disabled if we only have 1 piece").
+    const orderSelect = select('Order', s.order, [['alternate', 'Alternate'], ['random', 'Random']] as const, (v) => this.setFillFromPanel({ order: v }));
+    orderSelect.disabled = s.assets.length < 2;
+    row('Order', s.assets.length < 2
+      ? 'Order: with two pieces or more, alternated in their order or picked at random (by the seed)'
+      : 'Alternate: the pieces in their order, the first again after the last. Random: each piece picked at random (by the seed)', orderSelect);
     const seed = doc.createElement('input');
     seed.type = 'number';
     seed.className = 'fx-num fx-setting-num fx-stepper';
@@ -1573,41 +1593,146 @@ export class PathTool {
     seedWords.textContent = 'Seed';
     seedRow.append(seedWords, seedBox);
     panel.append(seedRow);
-    // Each random range a Min row and a Max row (2026-12-12: "we should also have min/max for random offset,rotate,and
-    // scale"); each axis drawn between its two. A min raised past its max takes the max with it, and a max lowered past
-    // its min the min: never a min above a max.
-    const range = (label: string, key: 'randomOffset' | 'randomRotate' | 'randomScale', lo: number, hi: number, note: string): void => {
-      const [min, max] = s[key];
-      fields<PathXyz>(`${label} min`, ['X', 'Y', 'Z'], min, lo, hi, `${note} (the least)`,
-        (next) => ({ [key]: [next, max.map((c, k) => Math.max(c, next[k]!)) as PathXyz] }));
-      fields<PathXyz>(`${label} max`, ['X', 'Y', 'Z'], max, lo, hi, `${note} (the most)`,
-        (next) => ({ [key]: [min.map((c, k) => Math.min(c, next[k]!)) as PathXyz, next] }));
+    // Spacing by the seed it draws from (2026-12-16: "for the spacing since it now depends on the seed, move the row right
+    // under the seed"), with its lock ("add a toggle to lock the min/max to a single value ... on by default"; "only have
+    // the lock for the spacing"): on, one value written to its Min and Max alike; off, a Min and a Max. Turned on, the Max
+    // takes the Min's value.
+    const spacingNote = s.fit === 'count'
+      ? 'The gap between one piece and the next, game units. With Count the pieces still fill the whole path: unlocked, Min and Max apart make the gaps uneven (by the seed)'
+      : 'The gap between one piece and the next, game units; negative overlaps them (with Spaced, evened out near it). Unlocked, each gap a random amount between Min and Max (by the seed) -- an uneven fence, scattered barrels';
+    // A row's own Reset at its end, the Transform rows' (2026-12-16: "add reset buttons to all the rows from trim to rows";
+    // "use the same reset icon we use for transforms"): its icon, unseen where there is nothing to reset (its room kept,
+    // so the rows line up); a click one edit.
+    const endReset = (what: string, title: string, idle: boolean, change: () => Partial<PathSettings>): void => {
+      const r = panel!.lastElementChild as HTMLElement;
+      const box = r.lastElementChild as HTMLElement;
+      const b = doc.createElement('button');
+      b.type = 'button';
+      b.className = 'fx-field-reset fx-path-row-reset';
+      if (this.deps.resetIcon) b.innerHTML = this.deps.resetIcon; else b.textContent = '\u21ba';
+      b.setAttribute('aria-label', `Reset ${what}`);
+      b.title = title;
+      b.disabled = idle;
+      b.hidden = idle;
+      b.addEventListener('click', () => this.setFillFromPanel(change()));
+      const line = doc.createElement('span');
+      line.className = 'fx-path-seed fx-path-spacing';
+      r.replaceChild(line, box);
+      line.append(box, b);
     };
-    range('Random offset', 'randomOffset', -PATH_SPACING_MAX, PATH_SPACING_MAX,
-      'Each piece moved at random between these, game units: X along the path, Y up or down, Z to its side (trees, rocks, bollards with Spaced; along a fence it opens gaps)');
-    range('Random rotate', 'randomRotate', -PATH_RANDOM_ROTATE_MAX, PATH_RANDOM_ROTATE_MAX,
-      'A random turn added to each piece between these, degrees, about the path\u2019s X / Y / Z (Y -180 to 180: any facing)');
-    range('Random scale', 'randomScale', PATH_RANDOM_SCALE[0], PATH_RANDOM_SCALE[1],
-      'Each piece scaled at random between these along the path\u2019s X / Y / Z (all 1: as made); its three axes drawn together, so the same Min and Max on each keeps its proportions; with Stretch, a piece scaled past its slot overlaps the next');
-    // Inset (2026-12-12 as Trim; renamed 2026-12-13: "it seems to just be an offset"): an open path's line shortened at
-    // its ends, game units, the pieces fitted to what is left. Skip, below it, leaves pieces out where they were laid.
-    fields<[number, number]>('Inset', ['Start', 'End'], s.trim, 0, PATH_SPACING_MAX,
+    const same = (a: readonly number[], b: readonly number[]): boolean => a.every((c, k) => c === b[k]);
+    // Spacing as Offset, Rotate and Scale are (2026-12-16: "do the same thing for spacing"): its lock its own row, then a
+    // Min row and a Max row, each with its Reset. Locked, Max disabled and following Min; unlocked, a Min raised past the
+    // Max takes the Max with it, a Max lowered past the Min the Min.
+    const spacingLocked = s.spacingLock;
+    const lockBox = doc.createElement('input');
+    lockBox.type = 'checkbox';
+    lockBox.checked = spacingLocked;
+    lockBox.setAttribute('aria-label', 'Lock spacing');
+    lockBox.addEventListener('change', () => this.setFillFromPanel(lockBox.checked ? { spacingLock: true, spacingMax: s.spacing } : { spacingLock: false }));
+    row('Spacing lock', 'Lock: one spacing for every gap (Max follows Min); off, each gap a random amount between Min and Max (by the seed)', lockBox);
+    // Min and Max on one row (2026-12-16: "make spacing min/max a single row"), its Reset both back to the default.
+    fields<[number, number]>('Spacing', ['Min', 'Max'], [s.spacing, s.spacingMax], -PATH_SPACING_MAX, PATH_SPACING_MAX, spacingNote,
+      ([min, max]) => (spacingLocked ? { spacing: min, spacingMax: min }
+        : min !== s.spacing ? { spacing: min, spacingMax: Math.max(max, min) } : { spacing: Math.min(min, max), spacingMax: max }));
+    const spacingRow = panel.lastElementChild as HTMLElement;
+    const minField = spacingRow.querySelector<HTMLInputElement>('input[aria-label="Spacing Min"]')!;
+    const maxField = spacingRow.querySelector<HTMLInputElement>('input[aria-label="Spacing Max"]')!;
+    maxField.disabled = spacingLocked;
+    endReset('spacing', `Reset spacing (${PATH_DEFAULTS.spacing}, ${PATH_DEFAULTS.spacingMax})`,
+      s.spacing === PATH_DEFAULTS.spacing && s.spacingMax === PATH_DEFAULTS.spacingMax,
+      () => ({ spacing: PATH_DEFAULTS.spacing, spacingMax: PATH_DEFAULTS.spacingMax }));
+    if (spacingLocked) {
+      // Following Min as it is scrubbed or typed, as Offset's, Rotate's and Scale's Max rows do.
+      minField.addEventListener('input', () => { maxField.value = minField.value; });
+      maxField.title = 'Locked to Min: turn the lock off for a Max, each gap then a random amount between them (by the seed)';
+    }
+    // Offset, Rotate and Scale, each a Min row and a Max row, the whole of it (2026-12-16: "Remove the offset/rotate/scale
+    // params. Instead we will use the min/max row"; "Remove the \"Random\" text on the rows"), each axis drawn between its
+    // two by the seed. Its lock ("When on, the min/max rows are locked to each other. like the spacing control"), its own
+    // row above the Min ("add the locks as their own rows above the min"): on, the Max row disabled and following Min --
+    // one value, every piece alike. Unlocked, a min raised past its max takes the max with it, and a max lowered past its
+    // min the min: never a min above a max. Each Min and Max row its Reset ("Also add the reset buttons for the min/max rows").
+    const range = (label: string, key: 'randomOffset' | 'randomRotate' | 'randomScale', lockKey: 'offsetLock' | 'rotateLock' | 'scaleLock', lo: number, hi: number, note: string): void => {
+      const [min, max] = s[key];
+      const [minWas, maxWas] = PATH_DEFAULTS[key];
+      const locked = s[lockKey];
+      const what = label.toLowerCase();
+      const lock = doc.createElement('input');
+      lock.type = 'checkbox';
+      lock.checked = locked;
+      lock.setAttribute('aria-label', `Lock ${what}`);
+      lock.addEventListener('change', () => this.setFillFromPanel(lock.checked ? { [lockKey]: true, [key]: [[...min], [...min]] } : { [lockKey]: false }));
+      row(`${label} lock`, `Lock: one ${what} for every piece (Max follows Min); off, each piece a random amount between Min and Max (by the seed)`, lock);
+      fields<PathXyz>(`${label} min`, ['X', 'Y', 'Z'], min, lo, hi, locked ? note : `${note} (the least)`,
+        (next) => ({ [key]: [next, locked ? [...next] : max.map((c, k) => Math.max(c, next[k]!)) as PathXyz] }));
+      const minRow = panel!.lastElementChild as HTMLElement;
+      // Min back to its default (Max with it, locked; else raised to it where below).
+      endReset(`${what} min`, `Reset ${what} min (${minWas.join(', ')})`, same(min, minWas),
+        () => ({ [key]: [[...minWas], locked ? [...minWas] : max.map((c, k) => Math.max(c, minWas[k]!)) as PathXyz] }));
+      fields<PathXyz>(`${label} max`, ['X', 'Y', 'Z'], max, lo, hi, `${note} (the most)`,
+        (next) => ({ [key]: [min.map((c, k) => Math.min(c, next[k]!)) as PathXyz, next] }), locked);
+      const maxRow = panel!.lastElementChild as HTMLElement;
+      // Max back to its default, never below Min; locked, nothing to reset here (Min's row does it).
+      const maxTo = maxWas.map((c, k) => Math.max(c, min[k]!)) as PathXyz;
+      endReset(`${what} max`, `Reset ${what} max (${maxWas.join(', ')})`, locked || same(max, maxTo), () => ({ [key]: [[...min], maxTo] }));
+      // Locked, each Max field shows its Min's value as it is scrubbed or typed, not only on the release (2026-12-16:
+      // "I expect the corresponding max value to update in real time").
+      if (locked) {
+        for (const a of ['X', 'Y', 'Z']) {
+          const from = minRow.querySelector<HTMLInputElement>(`input[aria-label="${label} min ${a}"]`);
+          const to = maxRow.querySelector<HTMLInputElement>(`input[aria-label="${label} max ${a}"]`);
+          if (from && to) {
+            from.addEventListener('input', () => { to.value = from.value; });
+            to.title = 'Locked to Min: turn the lock off for a Max, each piece then a random amount between them (by the seed)';
+          }
+        }
+      }
+    };
+    range('Offset', 'randomOffset', 'offsetLock', -PATH_SPACING_MAX, PATH_SPACING_MAX,
+      'The pieces moved, game units: X along the path, Y up from where they would stand (negative sinks them), Z across the ground to the right of the line as drawn (negative: its left). Unlocked, each piece a random amount between Min and Max (trees, rocks, bollards with Spaced; along a fence it opens gaps)');
+    range('Rotate', 'randomRotate', 'rotateLock', -PATH_ROTATE_MAX, PATH_ROTATE_MAX,
+      'The pieces turned, degrees: X about the path (a lean to its side), Y about up (180 faces them the other way, 90 lays their other side along), Z about the path\u2019s side. Unlocked, each piece a random turn between Min and Max (Y -180 to 180: any facing)');
+    range('Scale', 'randomScale', 'scaleLock', PATH_RANDOM_SCALE[0], PATH_RANDOM_SCALE[1],
+      'The pieces scaled (1: as made): X their side along the path (longer, fewer fit), Y up, Z their other side. Unlocked, each piece a random scale between Min and Max, its three axes drawn together so the same Min and Max on each keeps its proportions; with Stretch, a piece scaled past its slot overlaps the next');
+    const resetRow = (label: string, key: 'trim' | 'skip' | 'gaps' | 'rows', disabled = false): void => {
+      const was = PATH_DEFAULTS[key];
+      endReset(label.toLowerCase(), `Reset ${label.toLowerCase()} (${was.join(', ')})`, disabled || same(s[key], was), () => ({ [key]: [...was] }));
+    };
+    // Trim (2026-12-12; Inset from 2026-12-13, Trim again 2026-12-16: "I find it very confusing" ... "Use trim"): an open
+    // path's line shortened at its ends, game units, the pieces fitted to what is left. Skip, below it, leaves pieces out
+    // where they were laid.
+    fields<[number, number]>('Trim', ['Start', 'End'], s.trim, 0, PATH_SPACING_MAX,
       'The line shortened at its ends, game units: the path starts Start in from its first point and ends End before its last, its pieces fitted to what is left (a closed path has no ends). To leave pieces out where they are, use Skip',
       (trim) => ({ trim }), !!this.picked?.closed);
+    resetRow('Trim', 'trim', !!this.picked?.closed);
     fields<[number, number]>('Skip', ['First', 'Last'], s.skip, 0, PATH_GAPS_MAX,
       'Pieces left out at the ends, a count: the First pieces and the Last ones of each row are not laid, the rest stay exactly where they were',
       (skip) => ({ skip: pathSkipOf(skip) }));
+    resetRow('Skip', 'skip');
     // Gaps and Rows (2026-12-13: "ok do 4 - 8").
     fields<[number, number]>('Gaps', ['On', 'Off'], s.gaps, 0, PATH_GAPS_MAX,
       'A pattern along the path: On pieces laid, then Off slots left empty, over again (gates, openings, a broken fence); Off 0: none left out',
       (gaps) => ({ gaps: pathGapsOf(gaps) }));
+    resetRow('Gaps', 'gaps');
     fields<[number, number]>('Rows', ['Count', 'Spacing'], s.rows, -PATH_SPACING_MAX, PATH_SPACING_MAX,
       `Lines of pieces side by side along the path, Spacing game units apart, centred on it (1 to ${PATH_ROWS_MAX}): a double fence, trees each side of a road`,
       (rows) => ({ rows: pathRowsOf(rows) }));
+    resetRow('Rows', 'rows');
     // Bake as Objects, the last row (2026-12-13: "move it to the last row, but make the button a bit more visible"):
     // the only way a path's pieces become ordinary objects; no hand edit lets it go.
     const baking = this.picked;
     if (baking) {
+      // Reverse (2026-12-13: "ok do 4 - 8"): the path drawn the other way -- where its pieces start, which way they face.
+      // Above Bake, with it at the foot (the owner, 2026-12-16: "move the direction/reverse button at the bottom row, above bake").
+      const rev = doc.createElement('button');
+      rev.type = 'button';
+      rev.className = 'fx-shape-reset';
+      rev.textContent = 'Reverse';
+      rev.setAttribute('aria-label', 'Reverse path');
+      rev.title = 'The path the other way round: its pieces start from its other end and face the other way (Offset Z and Rows on its other side)';
+      rev.addEventListener('click', () => { void this.reverse(baking); });
+      row('Direction', 'The way the path runs, from its first point to its last', rev);
       const bakeBtn = doc.createElement('button');
       bakeBtn.type = 'button';
       bakeBtn.className = 'fx-shape-reset';

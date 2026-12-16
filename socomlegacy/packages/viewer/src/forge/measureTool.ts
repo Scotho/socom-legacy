@@ -525,7 +525,9 @@ export class MeasureTool {
     }, true);
     v.addEventListener('pointerup', (e) => { if ((this.on || this.swallow) && this.mine(e) && e.button === 0) { e.stopImmediatePropagation(); } }, true);
     v.addEventListener('click', (e) => { if ((this.on || this.swallow) && this.mine(e)) { e.stopImmediatePropagation(); this.swallow = false; } }, true);
-    v.addEventListener('dblclick', (e) => { if (this.on && this.mine(e)) e.stopImmediatePropagation(); }, true);
+    // A double-click on the selected path's line adds a point there (2026-12-16: "make double clicking on a spline path,
+    // add a new point. basically it should replace the alt+click, do this for the measure tool as well").
+    v.addEventListener('dblclick', (e) => { if (this.addPointClick(e)) return; if (this.on && this.mine(e)) e.stopImmediatePropagation(); }, true);
     v.addEventListener('pointerleave', () => { this.lastPx = null; this.placeAddDot(); this.hover = null; this.marker.hidden = true; this.dropHeightPreview(); });
     // On the window, ahead of the document's listeners (Geometry mode's Esc is its own there).
     const win = deps.doc.defaultView ?? globalThis;
@@ -856,9 +858,11 @@ export class MeasureTool {
       const p = d!.pts[k]!;
       const z = p.clone().project(cam).z;
       h.hidden = z > 1 || z < -1;
-      h.title = `Drag to move this point (snaps as a click does; hold X / Y / Z to lock an axis)`;
+      // No tooltip on a measurement's points (2026-12-16: "remove the tooltip for hovering over measure points"); named
+      // for a screen reader.
+      h.removeAttribute('title');
+      h.setAttribute('aria-label', 'Measurement point');
       h.classList.toggle('is-dragging', this.drag?.d === d && this.drag.k === k);
-      if (d!.mode === 'path') h.title += `${d!.pts.length > 2 ? '; Alt+click removes it' : ''}; Alt+click on the line adds one`;
       if (h.hidden) return;
       const s = this.toScreen(p, boxes.input);
       h.style.left = `${s.x}px`;
@@ -897,9 +901,10 @@ export class MeasureTool {
     return { leg, at };
   }
 
-  /** Alt's preview: a dot where Alt+click would add the selected path's new point; hidden elsewhere. */
+  /** The preview: a dot where a double-click would add the selected path's new point; hidden elsewhere. */
   private placeAddDot(boxes = this.boxes()): void {
-    const hit = this.altDown && this.lastPx ? this.addPointAt(this.lastPx) : null;
+    // Shown while the pointer is on the selected path's line: where a double-click adds its point.
+    const hit = this.lastPx ? this.addPointAt(this.lastPx) : null;
     this.addDot.hidden = !hit;
     if (!hit) return;
     const s = this.toScreen(hit.at, boxes.input);
@@ -907,9 +912,9 @@ export class MeasureTool {
     this.addDot.style.top = `${s.y}px`;
   }
 
-  /** Alt+click on the selected path's line: a point added there (one edit); true where it was. */
-  private addPointClick(e: PointerEvent): boolean {
-    if (!e.altKey || e.button !== 0 || !this.mine(e) || this.deps.held()) return false;
+  /** A double-click on the selected path's line: a point added there (one edit); true where it was. */
+  private addPointClick(e: MouseEvent): boolean {
+    if (e.button !== 0 || !this.mine(e) || this.deps.held()) return false;
     const hit = this.addPointAt(this.pixels(e));
     const d = this.picked;
     if (!hit || !d) return false;
@@ -1275,7 +1280,14 @@ export class MeasureTool {
 
   private onDown(e: PointerEvent): void {
     this.shiftHeld = e.shiftKey;
-    if (this.addPointClick(e)) return;
+    // A press on the selected path's line, none under way: the first of a double-click that adds a point there
+    // (`addPointClick`), so no new measurement starts on it and the page's click is not made.
+    if (e.button === 0 && this.mine(e) && !e.altKey && this.addPointAt(this.pixels(e))) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.swallow = true;
+      return;
+    }
     // The tool off: a click on a saved measurement's line selects it (2026-12-11: "pick/select measurements from the
     // viewport"), the page's own click not made; anywhere else, the page's.
     if (!this.on) {

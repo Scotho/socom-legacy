@@ -2482,6 +2482,23 @@ export interface LayoutPath {
   /** The gap between one piece and the next, game units, -100000 to 100000 (negative overlaps them). Absent: 0. */
   spacing?: number;
   /**
+   * Random spacing (2026-12-16; a browser adaptation, FG.R2): the most a gap is, game units, above `spacing`, each gap
+   * drawn between the two from the seed. Absent: `spacing` itself, every gap alike.
+   */
+  spacingMax?: number;
+  /**
+   * Spacing's Min/Max lock (2026-12-16; a browser adaptation, FG.R2), written only `false` where it is off with
+   * `spacing` and `spacingMax` the same. Absent: on exactly where they are the same.
+   */
+  spacingLock?: false;
+  /**
+   * Offset's, Rotate's and Scale's Min/Max locks (2026-12-16; a browser adaptation, FG.R2), each written only `false`
+   * where it is off with its range's least and most the same. Absent: on exactly where they are the same.
+   */
+  offsetLock?: false;
+  rotateLock?: false;
+  scaleLock?: false;
+  /**
    * The pieces moved off where they would be, game units, -100000 to 100000 each: X along the run, Y up, Z across the
    * ground to the run's right (left where negative; the corners mitred). Absent: none.
    */
@@ -2500,7 +2517,10 @@ export interface LayoutPath {
    * -100000 to 100000, the least no more than the most. Absent: none.
    */
   randomOffset?: [[number, number, number], [number, number, number]];
-  /** A random turn added to each piece, degrees, [least, most] about the path's X / Y / Z, each -180 to 180. Absent: none. */
+  /**
+   * Rotate: each piece's turn, degrees, [least, most] about the path's X / Y / Z, each -360 to 360 (the one Rotate, since
+   * 2026-12-16; -180 to 180 before, with `rotate` added). Absent: none.
+   */
   randomRotate?: [[number, number, number], [number, number, number]];
   /**
    * A random scale for each piece, [least, most] along the path's X / Y / Z, each 0.05 to 20; its three axes drawn
@@ -2537,7 +2557,7 @@ export interface LayoutPath {
    */
   clutter?: true;
 }
-const PATH_FIELDS = ["name", "folder", "points", "closed", "line", "tangents", "assets", "fit", "rotate", "tilt", "slope", "spacing", "offset", "scale", "order", "seed", "randomOffset", "randomRotate", "randomScale", "trim", "clutter", "count", "fixed", "maxSlope", "gaps", "rows", "skip"];
+const PATH_FIELDS = ["name", "folder", "points", "closed", "line", "tangents", "assets", "fit", "rotate", "tilt", "slope", "spacing", "spacingMax", "spacingLock", "offsetLock", "rotateLock", "scaleLock", "offset", "scale", "order", "seed", "randomOffset", "randomRotate", "randomScale", "trim", "clutter", "count", "fixed", "maxSlope", "gaps", "rows", "skip"];
 /** True when `v` is absent or [least X / Y / Z, most X / Y / Z], each from `lo` to `hi`, the least no more than the most. */
 const randomRangeOk = (v: unknown, lo: number, hi: number): boolean =>
   v === undefined || (Array.isArray(v) && v.length === 2 && rangeOk(v[0], 3, lo, hi) && rangeOk(v[1], 3, lo, hi) && v[0] !== undefined && v[1] !== undefined
@@ -2598,6 +2618,13 @@ export function pathsWhy(v: unknown, folders: number): string | null {
     }
     const sp = p["spacing"];
     if (sp !== undefined && (typeof sp !== "number" || !Number.isFinite(sp) || Math.abs(sp) > 100000)) return `path ${i} spacing is not a number from -100000 to 100000`;
+    const spm = p["spacingMax"];
+    if (spm !== undefined && (typeof spm !== "number" || !Number.isFinite(spm) || Math.abs(spm) > 100000 || spm < ((sp as number | undefined) ?? 0))) {
+      return `path ${i} spacingMax is not a number from its spacing to 100000`;
+    }
+    for (const lock of ["spacingLock", "offsetLock", "rotateLock", "scaleLock"]) {
+      if (p[lock] !== undefined && p[lock] !== false) return `path ${i} ${lock} is not false`;
+    }
     if (!tripleOk(p["rotate"], 360)) return `path ${i} rotate is not three angles from -360 to 360`;
     if (!tripleOk(p["offset"], 100000)) return `path ${i} offset is not three numbers from -100000 to 100000`;
     if (!rangeOk(p["scale"], 3, 0.05, 20)) return `path ${i} scale is not three numbers from 0.05 to 20`;
@@ -2605,7 +2632,7 @@ export function pathsWhy(v: unknown, folders: number): string | null {
     const seed = p["seed"];
     if (seed !== undefined && (typeof seed !== "number" || !Number.isInteger(seed) || seed < 0 || seed > 2147483647)) return `path ${i} seed is not a whole number from 0 to 2147483647`;
     if (!randomRangeOk(p["randomOffset"], -100000, 100000)) return `path ${i} randomOffset is not [least, most] X / Y / Z from -100000 to 100000`;
-    if (!randomRangeOk(p["randomRotate"], -180, 180)) return `path ${i} randomRotate is not [least, most] X / Y / Z from -180 to 180`;
+    if (!randomRangeOk(p["randomRotate"], -360, 360)) return `path ${i} randomRotate is not [least, most] X / Y / Z from -360 to 360`;
     if (!randomRangeOk(p["randomScale"], 0.05, 20)) return `path ${i} randomScale is not [least, most] X / Y / Z from 0.05 to 20`;
     if (!rangeOk(p["trim"], 2, 0, 100000)) return `path ${i} trim is not two numbers from 0 to 100000`;
     if (p["tilt"] !== undefined && p["tilt"] !== true) return `path ${i} tilt is not true`;
@@ -2625,7 +2652,11 @@ function pathsOf(v: readonly LayoutPath[]): LayoutPath[] {
     ...(p.line === true ? { line: true as const } : {}),
     ...(p.tangents !== undefined ? { tangents: p.tangents.map((h) => [h[0], h[1], h[2], h[3]] as [number, number, number, number]) } : {}),
     assets: [...p.assets],
-    fit: p.fit, ...(p.count !== undefined ? { count: p.count } : {}), ...(p.spacing !== undefined ? { spacing: p.spacing } : {}),
+    fit: p.fit, ...(p.count !== undefined ? { count: p.count } : {}), ...(p.spacing !== undefined ? { spacing: p.spacing } : {}), ...(p.spacingMax !== undefined ? { spacingMax: p.spacingMax } : {}),
+    ...(p.spacingLock === false ? { spacingLock: false as const } : {}),
+    ...(p.offsetLock === false ? { offsetLock: false as const } : {}),
+    ...(p.rotateLock === false ? { rotateLock: false as const } : {}),
+    ...(p.scaleLock === false ? { scaleLock: false as const } : {}),
     ...(p.offset !== undefined ? { offset: [p.offset[0], p.offset[1], p.offset[2]] as [number, number, number] } : {}),
     ...(p.rotate !== undefined ? { rotate: [p.rotate[0], p.rotate[1], p.rotate[2]] as [number, number, number] } : {}),
     ...(p.scale !== undefined ? { scale: [p.scale[0], p.scale[1], p.scale[2]] as [number, number, number] } : {}),

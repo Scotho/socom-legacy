@@ -1,12 +1,12 @@
 import { Vector3 } from 'three';
-import { pathSettingsOf, type PathRecord, type PathSettings } from '../pathTool';
+import { pathSettingsOf, type PathRangeXyz, type PathRecord, type PathSettings } from '../pathTool';
 import { ForgeAgentError } from './api';
 
 /**
  * A browser adaptation (FG.R2: the game has no editor; an agent instrument, no original): the agent's hands on the Path
  * tool (2026-12-13: "ok add the mcp for it") -- the tool's own code (`../pathTool` `PathTool`'s `add`, `change`,
  * `reverseAt`, `bake`, `remove`), each one undo step of the page's history, as the person's click is. The fields go by
- * the Tool panel's words (Snap to surface, Follow slope, Turn with path, Inset), not the record's (`tilt`, `fixed`,
+ * the Tool panel's words (Snap to surface, Follow slope, Turn with path, Trim), not the record's (`tilt`, `fixed`,
  * `trim`); every value held to the panel's own bounds (`pathSettingsOf`). Nothing here is a new action.
  */
 
@@ -31,16 +31,17 @@ type Xyz = [number, number, number];
 /** The Tool panel's word for each record field the agent sets (its value turned over where the panel's is the opposite). */
 const FIELDS: readonly { word: string; field: keyof PathSettings; flip?: true }[] = [
   { word: 'assets', field: 'assets' }, { word: 'mode', field: 'mode' }, { word: 'placeAs', field: 'placeAs' }, { word: 'fit', field: 'fit' },
-  { word: 'count', field: 'count' }, { word: 'spacing', field: 'spacing' },
+  { word: 'count', field: 'count' }, { word: 'spacing', field: 'spacing' }, { word: 'spacingMax', field: 'spacingMax' }, { word: 'spacingLock', field: 'spacingLock' },
   // Snap to surface: the record's `tilt` is its opposite (tilted along the line, not seated on the ground).
   { word: 'snapToSurface', field: 'tilt', flip: true }, { word: 'followSlope', field: 'slope' },
   // Turn with path: the record's `fixed` (one heading for every piece) is its opposite.
   { word: 'turnWithPath', field: 'fixed', flip: true }, { word: 'maxSlope', field: 'maxSlope' },
-  { word: 'offset', field: 'offset' }, { word: 'rotate', field: 'rotate' }, { word: 'scale', field: 'scale' },
-  { word: 'randomOffset', field: 'randomOffset' }, { word: 'randomRotate', field: 'randomRotate' }, { word: 'randomScale', field: 'randomScale' },
+  // Offset, Rotate and Scale (2026-12-16): each the panel's Min and Max rows, with the lock at the Min row's end.
+  { word: 'offset', field: 'randomOffset' }, { word: 'rotate', field: 'randomRotate' }, { word: 'scale', field: 'randomScale' },
+  { word: 'offsetLock', field: 'offsetLock' }, { word: 'rotateLock', field: 'rotateLock' }, { word: 'scaleLock', field: 'scaleLock' },
   { word: 'order', field: 'order' }, { word: 'seed', field: 'seed' },
-  // Inset: the record's `trim` (its name before 2026-12-13's "Inset").
-  { word: 'inset', field: 'trim' }, { word: 'skip', field: 'skip' }, { word: 'gaps', field: 'gaps' }, { word: 'rows', field: 'rows' },
+  // Trim: the record's `trim` (the panel's Inset from 2026-12-13 to 2026-12-16).
+  { word: 'trim', field: 'trim' }, { word: 'skip', field: 'skip' }, { word: 'gaps', field: 'gaps' }, { word: 'rows', field: 'rows' },
 ];
 
 const bad = (why: string): never => { throw new ForgeAgentError('INVALID_ARGUMENT', why); };
@@ -63,6 +64,25 @@ function changeOf(args: Record<string, unknown>, base: PathSettings): Partial<Pa
     if (args[word] === undefined) continue;
     raw[field] = flip ? !args[word] : args[word];
     named.push(field);
+  }
+  // Spacing's Min and Max kept together, with their lock: locked, a spacing sets both; a Max apart from the Min unlocks
+  // it (unless the lock is named); a Min raised past the Max takes the Max with it, as the panel's row does.
+  if (named.includes('spacing') || named.includes('spacingMax') || named.includes('spacingLock')) {
+    const locked = named.includes('spacingLock') ? raw['spacingLock'] === true : base.spacingLock;
+    if (locked && !named.includes('spacingMax')) raw['spacingMax'] = raw['spacing'];
+    else if (!named.includes('spacingLock') && raw['spacingMax'] !== raw['spacing']) raw['spacingLock'] = false;
+    if (typeof raw['spacing'] === 'number' && typeof raw['spacingMax'] === 'number' && raw['spacing'] > raw['spacingMax']) raw['spacingMax'] = raw['spacing'];
+    for (const f of ['spacing', 'spacingMax', 'spacingLock'] as const) if (!named.includes(f)) named.push(f);
+  }
+  // Offset's, Rotate's and Scale's ranges with their locks, as their rows: locked, Max is Min; a Max apart from its Min
+  // unlocks it (unless the lock is named).
+  for (const [range, lock] of [['randomOffset', 'offsetLock'], ['randomRotate', 'rotateLock'], ['randomScale', 'scaleLock']] as const) {
+    if (!named.includes(range) && !named.includes(lock)) continue;
+    const r = raw[range] as PathRangeXyz;
+    const apart = Array.isArray(r) && Array.isArray(r[0]) && Array.isArray(r[1]) && r[0].some((c, k) => c !== r[1][k]);
+    if (!named.includes(lock) && named.includes(range)) raw[lock] = !apart && base[lock];
+    if (raw[lock] === true && Array.isArray(r) && Array.isArray(r[0])) raw[range] = [[...r[0]], [...r[0]]];
+    for (const f of [range, lock] as const) if (!named.includes(f)) named.push(f);
   }
   if (Array.isArray(args['assets']) && !(args['assets'] as unknown[]).length) bad('assets: a path always has a piece (assets.browse lists the props)');
   const held = pathSettingsOf(JSON.stringify(raw));

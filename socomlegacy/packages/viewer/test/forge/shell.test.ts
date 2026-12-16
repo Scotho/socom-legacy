@@ -596,8 +596,8 @@ describe('the Forge shell: its stylesheet (A2, A3, A4)', () => {
     expect(ruleOf('.fx-dock-center > .fx-panel')).toMatch(/position:\s*relative/);
     expect(ruleOf('.fx-dock-center > .fx-panel > .fx-viewport')).toMatch(/position:\s*absolute/);
     expect(ruleOf('.fx-dock-tab')).toMatch(/flex:\s*0 0 auto/);
-    expect(ruleOf('.fx-dock-tab')).toMatch(/border-radius:\s*var\(--fx-radius\) var\(--fx-radius\) 0 0/);   // the system's corner token (FUI-7)
-    expect(ruleOf('.fx-dock-tab[aria-selected="true"]')).toMatch(/border-bottom-color/);
+    expect(ruleOf('.fx-dock-tab')).toMatch(/border-radius:\s*0;/);   // square, flush tabs (the owner, 2026-12-16: "lean and squareish")
+    expect(ruleOf('.fx-dock-tab[aria-selected="true"]')).toMatch(/box-shadow:\s*inset 0 2px 0 var\(--fx-gold\)/);
   });
 
   it('sizes dock previews and resize handles to match their destination docks', () => {

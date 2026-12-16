@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vector3 } from 'three';
-import { countSlots, fillCurve, knotHandles, sampleSpline, splitRuns, trimLine } from '../../src/forge/pathSpline';
+import { countSlots, fillCurve, joinRuns, knotHandles, sampleSpline, splitRuns, trimLine } from '../../src/forge/pathSpline';
 import { fillRun } from '../../src/forge/pathFill';
 
 /** The Path tool's spline (2026-12-12: "make it a smooth spline instead of just rigid lines ... basially should be a spline editor"). */
@@ -103,5 +103,87 @@ describe('the path spline', () => {
     expect(t.pts.map(r3)).toEqual([[2, 0, 0], [10, 0, 0], [10, 0, 7]]);
     expect(t.breaks).toEqual([false, true, false]);
     expect(trimLine(line, 12, 8)).toBeNull();
+  });
+});
+
+/** Random spacing (the Forge's owner (crispy), 2026-12-16: "I don't want the spacing between items to be the same, sometimes I want some random amount of spacing"). */
+describe('random spacing: a Min and Max gap, each gap its own draw', () => {
+  const v = (x: number, y: number, z: number): Vector3 => new Vector3(x, y, z);
+  const xs = (slots: { at: Vector3 }[]): number[] => slots.map((s) => Math.round(s.at.x * 1000) / 1000);
+  // A draw that walks 0, 0.5, 1, 0, 0.5, 1 ... (gaps Min, the middle, Max, over again).
+  const walk = (): (() => number) => { let i = 0; return () => [0, 0.5, 1][i++ % 3]!; };
+  const run = [v(0, 0, 0), v(200, 0, 0)];
+
+  it('no spread: exactly the fill as before, and nothing drawn', () => {
+    for (const fit of ['stretch', 'repeat', 'spaced'] as const) {
+      let drawn = 0;
+      const rng = (): number => { drawn++; return 0.5; };
+      expect(fillCurve(run, 10, fit, true, 5, true, { spread: 0, rng })).toEqual(fillCurve(run, 10, fit, true, 5, true));
+      expect(drawn).toBe(0);
+    }
+    expect(countSlots([run], 5, true, false, { length: 10, spacing: 5, spread: 0, rng: () => 0.5 })).toEqual(countSlots([run], 5, true, false));
+  });
+
+  it('Repeat: each piece followed by its own gap between Min and Max, from the start, as many as fit', () => {
+    // Pieces 10 long, gaps 0, 10, 20 over again: middles at 5, 15, 35, 65, 75, 95, 125, 135, 155, 185, 195 (the last
+    // ending on 200 exactly).
+    const slots = fillCurve(run, 10, 'repeat', true, 0, false, { spread: 20, rng: walk() });
+    expect(xs(slots)).toEqual([5, 15, 35, 65, 75, 95, 125, 135, 155, 185, 195]);
+    expect(slots.every((s) => s.stretch === 1)).toBe(true);
+  });
+
+  it('Spaced: uneven steps, still one on each end of the run', () => {
+    // Pitch 10 + mean gap 10 = 20: 10 steps; the steps 10, 20, 30 ... scaled to end on 200.
+    const slots = fillCurve(run, 10, 'spaced', true, 0, true, { spread: 20, rng: walk() });
+    const at = xs(slots);
+    expect(at[0]).toBe(0);
+    expect(at.at(-1)).toBe(200);
+    expect(at).toHaveLength(11);
+    const steps = at.slice(1).map((x, i) => Math.round((x - at[i]!) * 1000) / 1000);
+    expect(new Set(steps).size).toBe(3);                 // three sizes of step, not one
+    expect(steps[1]! / steps[0]!).toBeCloseTo(2);        // 20 / 10
+    expect(steps[2]! / steps[0]!).toBeCloseTo(3);        // 30 / 10
+  });
+
+  it('Stretch: the pieces one length, the gaps between them uneven, the run filled end to end', () => {
+    const slots = fillCurve(run, 10, 'stretch', true, 0, false, { spread: 20, rng: walk() });
+    expect(new Set(slots.map((s) => Math.round(s.stretch * 1e6))).size).toBe(1);
+    const piece = slots[0]!.stretch * 10;
+    const ends = slots.map((s) => [s.at.x - piece / 2, s.at.x + piece / 2] as const);
+    const gaps = ends.slice(1).map((e, i) => Math.round((e[0] - ends[i]![1]) * 1000) / 1000);
+    expect(new Set(gaps).size).toBeGreaterThan(1);
+    expect(gaps.every((g) => g >= -1e-6)).toBe(true);
+    expect(ends[0]![0]).toBeGreaterThanOrEqual(-1e-6);
+    expect(ends.at(-1)![1]).toBeLessThanOrEqual(200 + 1e-6);
+  });
+
+  it('a gap never below Min, an overlap never past 95% of a piece', () => {
+    const at = xs(fillCurve(run, 10, 'repeat', true, -50, false, { spread: 0.0001, rng: () => 0 }));
+    expect(Math.round((at[1]! - at[0]!) * 1000) / 1000).toBe(0.5);    // 10 - 9.5
+  });
+
+  it('Count: that many, the ends kept, the steps between them uneven', () => {
+    const at = xs(countSlots([run], 5, true, false, { length: 10, spacing: 0, spread: 20, rng: walk() }));
+    expect(at).toHaveLength(5);
+    expect(at[0]).toBe(0);
+    expect(at.at(-1)).toBe(200);
+    // Steps weighted 10, 20, 30, 10 (piece + gap): 200 * each / 70.
+    expect(at.slice(1).map((x, i) => Math.round((x - at[i]!) * 1000) / 1000)).toEqual([28.571, 57.143, 85.714, 28.571]);
+  });
+});
+
+describe('Repeat along the whole path (2026-12-16: "I set the spacing to 39, but it still places props where the spline points are")', () => {
+  it('joins the runs into one line, so its pieces stay Spacing apart round a corner, not started afresh at it', () => {
+    const runs = [[new Vector3(0, 0, 0), new Vector3(25, 0, 0)], [new Vector3(25, 0, 0), new Vector3(25, 0, 50)]];
+    const line = joinRuns(runs);
+    expect(line.map((p) => p.toArray())).toEqual([[0, 0, 0], [25, 0, 0], [25, 0, 50]]);
+    // Pieces 10 long, 10 apart: one every 20 along the 75 of the whole path -- at 0, 20, 40, 60 -- not one at the corner.
+    const slots = fillCurve(line, 10, 'repeat', false, 10);
+    expect(slots).toHaveLength(4);
+    const starts = slots.map((s) => s.at.clone().addScaledVector(s.dir, -5));
+    expect(starts.some((p) => p.distanceTo(new Vector3(25, 0, 0)) < 1e-6)).toBe(false);
+    // Each run filled on its own (the old way) puts one on the corner.
+    const apart = runs.flatMap((r) => fillCurve(r, 10, 'repeat', false, 10));
+    expect(apart.map((s) => s.at.clone().addScaledVector(s.dir, -5)).some((p) => p.distanceTo(new Vector3(25, 0, 0)) < 1e-6)).toBe(true);
   });
 });

@@ -11,12 +11,14 @@ import { ForgeAgentError } from './api';
  * list are left as the person set them. Nothing here is a new action.
  */
 
-export const AGENT_BRUSH_OPERATIONS = ['scatter.stroke', 'ai.paint'] as const;
+export const AGENT_BRUSH_OPERATIONS = ['scatter.stroke', 'scatter.clear', 'ai.paint'] as const;
 
 /** What the facade asks of the page: the two brushes, null where the page has none. */
 export interface ForgeAgentBrushes {
   scatter(): {
     agentStroke(points: readonly Vector3[], opts: { erase?: boolean; assets?: readonly string[]; settings?: Partial<ScatterSettings> }): Promise<{ placed: number; erased: number } | null>;
+    /** The panel's Clear: everything in the Outliner's Scatter folder taken out, one undo step; how many. */
+    clearAll(): Promise<number>;
   } | null;
   ai(): { agentPaint(points: readonly (readonly [number, number, number])[], soil: number, size: number): { cells: number } | null } | null;
 }
@@ -38,6 +40,11 @@ export async function runAgentBrush(host: ForgeAgentBrushes, operation: string, 
       const assets = args['assets'] as string[] | undefined;
       const out = await brush.agentStroke(points.map((p) => new Vector3(p[0], p[1], p[2])), { erase: args['erase'] === true, ...(assets ? { assets } : {}), settings });
       return out ?? bad('assets: no props to scatter -- name them (assets.browse lists the props) or choose them in the Scatter panel');
+    }
+    case 'scatter.clear': {
+      // The Scatter panel's Clear (2026-12-16), its own code: everything scattered (the Outliner's Scatter folder) taken out.
+      const brush = host.scatter() ?? (() => { throw new ForgeAgentError('UNSUPPORTED', 'The Scatter brush is not available on this page'); })();
+      return { erased: await brush.clearAll() };
     }
     case 'ai.paint': {
       const tool = host.ai() ?? (() => { throw new ForgeAgentError('UNSUPPORTED', 'The AI Navigation paint brush is not available on this page'); })();

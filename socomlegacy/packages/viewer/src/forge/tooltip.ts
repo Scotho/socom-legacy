@@ -4,7 +4,9 @@
  * no editor). Every control keeps its `title` as written -- the words, the keys after ` · ` (`./page` `key`,
  * `./geometry/editor` `withKeys`) -- and this draws it in place of the browser's: its name, bold; its words; its keys --
  * each whole, never cut (2026-12-13: "they should show the full text in the tooltip"). The `title` is lifted off while the pointer is on it (so the browser's own does not show too) and
- * put back after.
+ * put back after -- and every `title` of what it sits in with it (2026-12-16: "When I hover inset start item, it shows two
+ * tooltips ... make sure through the entire app we don't show multiple tooltips"): with the field's own lifted, the
+ * browser drew its row's. An asset tile's own preview (`./assetTooltip`) is its one tooltip: its titles lifted the same.
  */
 
 export interface TipParts { title: string; description: string; shortcut: string }
@@ -78,10 +80,30 @@ export function installTooltips(doc: Document): () => void {
     delete el.dataset['fxTip'];
     if (t !== undefined && !el.hasAttribute('title')) el.setAttribute('title', t);
   };
+  /** The titles of what the owner sits in, held off while it is the owner (`data-fx-tip-held`), so the browser draws none. */
+  let held: HTMLElement[] = [];
+  const holdAbove = (el: HTMLElement): void => {
+    for (let a = el.parentElement; a; a = a.parentElement) {
+      const t = a.getAttribute('title');
+      if (t === null) continue;
+      a.dataset['fxTipHeld'] = t;
+      a.removeAttribute('title');
+      held.push(a);
+    }
+  };
+  const releaseAbove = (): void => {
+    for (const a of held) {
+      const t = a.dataset['fxTipHeld'];
+      delete a.dataset['fxTipHeld'];
+      if (t !== undefined && !a.hasAttribute('title')) a.setAttribute('title', t);
+    }
+    held = [];
+  };
   const hide = (): void => {
     if (timer) { clearTimeout(timer); timer = null; }
     tip.hidden = true;
     if (owner) { putBack(owner); owner = null; }
+    releaseAbove();
   };
   const show = (el: HTMLElement): void => {
     const p = tipParts(lifted(el), labelOf(el));
@@ -109,19 +131,22 @@ export function installTooltips(doc: Document): () => void {
     // the app"); a tile's own preview tooltip (`./assetTooltip`) is its own.
     // Its owner found by its lifted title too (`data-fx-tip`): the pointer moving onto a button's icon or label inside
     // it is still on that button, whose `title` is lifted off while it is shown.
-    const el = target?.closest<HTMLElement>('[title], [data-fx-tip]') ?? null;
+    // A held title (`data-fx-tip-held`) is still its element's: the pointer moving out of a field onto its row's label.
+    const el = target?.closest<HTMLElement>('[title], [data-fx-tip], [data-fx-tip-held]') ?? null;
     if (el === owner) {
       // Its words changed while shown (a tool's title redrawn): taken again, the browser's own kept off.
       if (el && el.hasAttribute('title')) { el.dataset['fxTip'] = el.title; el.removeAttribute('title'); if (!tip.hidden) show(el); }
       return;
     }
     const showing = !tip.hidden;
-    hide();
+    hide();                                                    // the last owner's titles, and those above it, put back
     const words = el?.getAttribute('title') || el?.dataset['fxTip'] || '';
-    if (!el || !words || el.closest('[data-asset]')) return;
+    if (!el || !words) return;
     owner = el;
     el.dataset['fxTip'] = words;
     el.removeAttribute('title');                               // the browser's own tooltip not drawn too
+    holdAbove(el);                                             // nor one of what it sits in
+    if (el.closest('[data-asset]')) return;                    // a tile's preview its one tooltip
     if (showing) show(el);
     else timer = setTimeout(() => { timer = null; if (owner === el && el.isConnected) show(el); }, TIP_DELAY_MS);
   };

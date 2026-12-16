@@ -25,6 +25,8 @@ function scatterRig(assets: string[] = ['MP2:rock']) {
     nearby: (at, radius) => objects.filter((o) => !erased.includes(o) && o.position.distanceTo(at) <= radius).map((r) => ({ r, at: r.position.clone() })),
     place: async (asset, at, _q: Quaternion, _s, clutter) => { placed.push({ asset, at: at.clone(), clutter }); const o = new Object3D(); o.position.copy(at); objects.push(o); return o; },
     erase: (rs) => { erased.push(...rs); },
+    // Every prop the rig placed sits in the Scatter folder.
+    scattered: () => objects.filter((o) => !erased.includes(o)),
     commit: (p, e) => { commits.push([p, e]); },
     panelHost: () => document.createElement('div'),
     pieces: () => ({ used: 0, limit: 10000 }),
@@ -56,7 +58,7 @@ function aiRig() {
 describe('the brushes\' agent operations', () => {
   it('are in the operation catalogue as edits', () => {
     const byName = new Map(FORGE_OPERATIONS.map((o) => [o.name as string, o]));
-    expect([...AGENT_BRUSH_OPERATIONS]).toEqual(['scatter.stroke', 'ai.paint']);
+    expect([...AGENT_BRUSH_OPERATIONS]).toEqual(['scatter.stroke', 'scatter.clear', 'ai.paint']);
     for (const n of AGENT_BRUSH_OPERATIONS) expect(byName.get(n)?.permission).toBe('edit');
   });
 
@@ -75,6 +77,19 @@ describe('the brushes\' agent operations', () => {
     const gone = await runAgentBrush({ scatter: () => r.brush, ai: () => null }, 'scatter.stroke', { points: [[0, 0, 0], [200, 0, 0]], erase: true, radius: 40 }) as { erased: number };
     expect(gone.erased).toBe(out.placed);
     expect(r.commits.at(-1)).toEqual([0, out.placed]);
+  });
+
+  it('scatter.clear takes out everything in the Scatter folder, one edit; with nothing scattered, no edit', async () => {
+    const r = scatterRig();
+    const out = await runAgentBrush({ scatter: () => r.brush, ai: () => null }, 'scatter.stroke', { points: [[0, 0, 0], [200, 0, 0]], radius: 20, density: 3, spacing: 5 }) as { placed: number };
+    expect(out.placed).toBeGreaterThan(0);
+    const cleared = await runAgentBrush({ scatter: () => r.brush, ai: () => null }, 'scatter.clear', {}) as { erased: number };
+    expect(cleared.erased).toBe(out.placed);
+    expect(r.erased).toHaveLength(out.placed);
+    expect(r.commits.at(-1)).toEqual([0, out.placed]);
+    const commits = r.commits.length;
+    expect(await runAgentBrush({ scatter: () => r.brush, ai: () => null }, 'scatter.clear', {})).toEqual({ erased: 0 });
+    expect(r.commits).toHaveLength(commits);
   });
 
   it('scatter.stroke with no props to paint is refused by name', async () => {

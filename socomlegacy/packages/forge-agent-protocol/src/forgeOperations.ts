@@ -84,10 +84,10 @@ const pathRange: JsonSchema = { type: 'array', items: pathXyz, minItems: 2, maxI
 const pathPoints: JsonSchema = { type: 'array', items: point, minItems: 2, maxItems: 512 };
 const pathSettings = {
   assets: { type: 'array', items: { ...text, maxLength: 160 }, minItems: 1, maxItems: 16 }, mode: choice('spline', 'line'),
-  placeAs: choice('prop', 'clutter'), fit: choice('stretch', 'repeat', 'spaced', 'count'), count: integer(1, 1000), spacing: number,
+  placeAs: choice('prop', 'clutter'), fit: choice('stretch', 'repeat', 'spaced', 'count'), count: integer(1, 1000), spacing: number, spacingMax: number,
   snapToSurface: flag, followSlope: flag, turnWithPath: flag, maxSlope: { type: 'number', minimum: 0, maximum: 90 },
-  offset: pathXyz, rotate: pathXyz, scale: pathXyz, randomOffset: pathRange, randomRotate: pathRange, randomScale: pathRange,
-  order: choice('alternate', 'random'), seed: integer(0, 2147483647), inset: pathPair, skip: pathPair, gaps: pathPair, rows: pathPair,
+  offset: pathRange, rotate: pathRange, scale: pathRange, offsetLock: flag, rotateLock: flag, scaleLock: flag, spacingLock: flag,
+  order: choice('alternate', 'random'), seed: integer(0, 2147483647), trim: pathPair, skip: pathPair, gaps: pathPair, rows: pathPair,
 };
 const pathIndex = objectOf({ index: integer(0, 9999) }, ['index']);
 const op = <Name extends string>(name: Name, permission: ForgePermission, description: string, inputSchema = objectOf()) =>
@@ -126,7 +126,7 @@ export const FORGE_OPERATIONS = [
   }, ['index'])),
   // The Path tool (2026-12-13: "ok add the mcp for it"; a browser adaptation, FG.R2): its own code, each edit one undo step.
   op('path.list', 'inspect', 'List the Path tool\'s paths: index, name, folder, selected, closed, points, and settings as path.draw takes them'),
-  op('path.draw', 'edit', 'Draw a path as the Path tool does: assets (prop refs; else the Tool panel\'s) laid along points (closed needs 3) in a new folder. fit: stretch, repeat, spaced (one on every point), count. inset [start, end], skip [first, last], gaps [on, off], rows [count, spacing]; unnamed settings default', objectOf({
+  op('path.draw', 'edit', 'Draw a path as the Path tool does: assets (prop refs; else the Tool panel\'s) laid along points (closed needs 3) in a new folder. fit: stretch, repeat, spaced (one on every point), count. spacing the gap (its Min); spacingMax above it makes each gap random between the two (by seed). spacingLock: one spacing for Min and Max (default on; a spacingMax apart unlocks it). offset, rotate, scale: [[min X,Y,Z], [max X,Y,Z]], each piece drawn between them (by seed); offsetLock/rotateLock/scaleLock (default on) keep max = min, a max apart unlocks it. trim [start, end] (the line shortened at its ends), skip [first, last], gaps [on, off], rows [count, spacing]; unnamed settings default', objectOf({
     points: pathPoints, closed: flag, ...pathSettings,
   }, ['points'])),
   op('path.set', 'edit', 'Change a path by index: points (handles reset), closed, or any path.draw setting; one undo step. Pieces are never edited by hand: bake first', objectOf({
@@ -143,6 +143,8 @@ export const FORGE_OPERATIONS = [
     randomYaw: flag, randomScale: flag, scaleMin: { type: 'number', minimum: 0.05, maximum: 20 }, scaleMax: { type: 'number', minimum: 0.05, maximum: 20 },
     alignToSurface: flag, noOverlap: flag, maxSlope: { type: 'number', minimum: 0, maximum: 90 }, placeAs: choice('clutter', 'prop'),
   }, ['points'])),
+  // The Scatter panel's Clear (2026-12-16): everything in the Outliner's Scatter folder taken out, one undo step.
+  op('scatter.clear', 'edit', 'Remove every scattered object (everything in the Outliner\'s Scatter folder) as the Scatter panel\'s Clear does, one undo step; returns how many went'),
   op('ai.paint', 'edit', 'Paint AI Navigation cells along world points as the AI brush\'s Paint does, one undo step: kind (walkable, stairs, climb, steep, water, blocked, collision), soil (one of that kind\'s; default its first), size (1, 3, 5 or 9 cells across)', objectOf({
     points: brushPath, kind: choice('walkable', 'stairs', 'climb', 'steep', 'water', 'blocked', 'collision'), soil: integer(0, 255), size: integer(1, 9),
   }, ['points', 'kind'])),
@@ -367,6 +369,7 @@ export const FORGE_EXAMPLES: Readonly<Record<ForgeOperationName, unknown>> = {
   'measure.delete': { index: 0 },
   'path.list': {},
   'scatter.stroke': { points: [[0, 0, 0], [300, 0, 0]], assets: ['MP2:bush'], radius: 40, density: 6 },
+  'scatter.clear': {},
   'ai.paint': { points: [[0, 0, 0], [100, 0, 0]], kind: 'blocked', size: 3 },
   'folder.list': {},
   'folder.new': { name: 'Yard', refs: ['piece:0', 'piece:1'] },

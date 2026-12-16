@@ -45,7 +45,7 @@ export function pathRuns(points: readonly Vector3[], closed: boolean): [Vector3,
  */
 export function pathRandom(seed: number, stream = 0): () => number {
   let a = (Math.floor(seed) >>> 0) || 0x9e3779b9;
-  // Another stream from the same seed (`stream` 1: the random offset's), so its draws shift no other's.
+  // Another stream from the same seed (`stream` 1: the random offset's; 2: random spacing's), so its draws shift no other's.
   if (stream) a = ((a ^ Math.imul(stream, 0x85ebca6b)) >>> 0) || 1;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -208,17 +208,42 @@ export function pieceTurn(dir: Vector3, longAxis: LengthAxis, rotate: PathRotate
   return q;
 }
 
-/** How far above a slot an upright piece's ground is looked for (a step, a kerb): game units. */
-export const PATH_SEAT_REACH = 200;
+/**
+ * How far above the line an upright piece's ground is looked for: game units. Barely above it (the Forge's owner
+ * (crispy), 2026-12-16: "start the ray cast from just above the spline point, I don't want it to do it from the sky ...
+ * if there is an overhang roof on top, it goes there"; then "Make the change": a roof or an awning over the line is never
+ * its ground, however near). Points are drawn on a surface, so the line lies on it; this is that surface's float slack.
+ * A browser adaptation (FG.R2): the game has no path tool. 200 until 2026-12-16.
+ */
+export const PATH_SEAT_REACH = 5;
+/** How far in from its edges a piece's footprint is read (`pathFootprint`): a neighbour's surface at its very edge not taken. */
+export const PATH_FOOTPRINT_INSET = 0.95;
 
 /**
- * An upright piece's seat: the highest surface of the ground grid under it (`probeYs`, the placements' own probe,
- * `./placement` `surfaceYs`) up to `reach` above it; none there, where it is. A lookup, not a ray through the drawn
- * map (2026-12-12: "it freezes for a second" -- a ray a piece, every move of a drag).
+ * Where a piece's ground is read (2026-12-16): its centre, its four corners and the middles of its four sides, over a
+ * footprint `along` either way along `dir` (flat) and `across` either way to its side, `PATH_FOOTPRINT_INSET` in from
+ * its edges. A piece half over a ledge's edge stands on the ledge, as an object resting on it does.
  */
-export function pathSeat(at: Vector3, probeYs: (x: number, z: number) => readonly number[], reach = PATH_SEAT_REACH): Vector3 {
+export function pathFootprint(at: Vector3, dir: Vector3, along: number, across: number): [number, number][] {
+  const f = new Vector3(dir.x, 0, dir.z);
+  if (f.lengthSq() < 1e-12) f.set(1, 0, 0); else f.normalize();
+  const r = new Vector3(-f.z, 0, f.x);
+  const a = Math.max(0, along) * PATH_FOOTPRINT_INSET, c = Math.max(0, across) * PATH_FOOTPRINT_INSET;
+  const out: [number, number][] = [];
+  for (const i of [0, -1, 1]) for (const j of [0, -1, 1]) out.push([at.x + f.x * a * i + r.x * c * j, at.z + f.z * a * i + r.z * c * j]);
+  return out;
+}
+
+/**
+ * An upright piece's seat: the highest surface of the ground grid (`probeYs`, the placements' own probe, `./placement`
+ * `surfaceYs`) under any of `around` (its footprint, `pathFootprint`; its centre alone where none is given), up to
+ * `reach` above the line and however far below it -- over open air, the ground under it; none anywhere, where it is. A
+ * lookup, not a ray through the drawn map (2026-12-12: "it freezes for a second" -- a ray a piece, every move of a drag).
+ */
+export function pathSeat(at: Vector3, probeYs: (x: number, z: number) => readonly number[], reach = PATH_SEAT_REACH,
+  around: readonly (readonly [number, number])[] = [[at.x, at.z]]): Vector3 {
   let best: number | null = null;
-  for (const y of probeYs(at.x, at.z)) if (y <= at.y + reach && (best === null || y > best)) best = y;
+  for (const [x, z] of around) for (const y of probeYs(x, z)) if (y <= at.y + reach && (best === null || y > best)) best = y;
   return new Vector3(at.x, best ?? at.y, at.z);
 }
 

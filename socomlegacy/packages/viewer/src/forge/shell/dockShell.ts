@@ -164,8 +164,17 @@ function normalize(n: DockNode): DockNode | null {
   return { kind: 'split', dir: n.dir, children: kids, sizes: sizes.map((s) => s / total) };
 }
 
-/** A drop's place: a group's edge or middle (`before` a tab of its strip, `bar` where that is drawn), or the workbench's edge. */
-type Drop = { group: DockGroup | null; zone: DockZoneDrop; before?: string; bar?: { x: number; top: number; height: number } };
+/** A drop's place: a group's edge or middle (`before` a tab of its strip), or the workbench's edge. */
+type Drop = { group: DockGroup | null; zone: DockZoneDrop; before?: string };
+/**
+ * A place among a tab strip's tabs under the pointer: the strip's scroller, its tabs and where each lies untouched
+ * (viewport x, the slide's transforms left out), the dragged tab's index among them (-1: from elsewhere), and the place
+ * among the others it would take (`before` the other tab there; none: last).
+ */
+interface StripSpot { group: DockGroup; scroller: HTMLElement; tabs: HTMLElement[]; left: number[]; width: number[]; own: number; place: number; before?: string }
+/** How near a strip's end (px) a dragged tab scrolls it, and its fastest scroll (px a frame). */
+const STRIP_SCROLL_EDGE_PX = 36;
+const STRIP_SCROLL_MAX_PX = 14;
 /** A drag's end: a dock (`Drop`), where it is already (`'none'`), or nothing to dock on -- it floats there (null). */
 type Hit = Drop | 'none' | null;
 /** A panel's tab (the unit docked and dragged): its `tab` label slugged, else its own id. Its sections share it. */
@@ -329,6 +338,31 @@ export function createDockShell(options: DockShellOptions): ForgeShellPage {
   const elementOf = new Map<DockNode, HTMLElement>();
   const stripOf = new Map<DockGroup, HTMLElement>();
   const floatEls = new Map<DockFloat, HTMLElement>();
+  /**
+   * A tab strip that runs past its group's width (the owner, 2026-12-16: "Dont have a horizontal scroll bar. It should
+   * just overflow ... have a gradient fade at the end, to show that there is more"; a browser adaptation, FG.R2): no
+   * scroll bar, a fade at whichever end hides tabs, the wheel scrolling it sideways. Each group's scroll is kept across
+   * draws (every render draws the strips anew), put back once the draw is laid out.
+   */
+  const stripScroll = new Map<string, number>();
+  let drawnStrips: [HTMLElement, string][] = [];
+  const fadeEdges = (s: HTMLElement): void => {
+    const end = s.scrollWidth - s.clientWidth;
+    s.classList.toggle('is-more-start', s.scrollLeft > 1);
+    s.classList.toggle('is-more-end', s.scrollLeft < end - 1);
+  };
+  const stripSizes = typeof ResizeObserver === 'function' ? new ResizeObserver((es) => { for (const e of es) fadeEdges(e.target as HTMLElement); }) : null;
+  const wireStrip = (s: HTMLElement, g: DockGroup): void => {
+    s.addEventListener('scroll', () => { stripScroll.set(g.id, s.scrollLeft); fadeEdges(s); }, { passive: true });
+    s.addEventListener('wheel', (e) => {
+      if (s.scrollWidth <= s.clientWidth) return;
+      const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (!d) return;
+      e.preventDefault();
+      s.scrollLeft += d;
+    }, { passive: false });
+    drawnStrips.push([s, g.id]);
+  };
   const render = (): void => {
     if (disposed) return;
     const max = maximized();
@@ -340,6 +374,8 @@ export function createDockShell(options: DockShellOptions): ForgeShellPage {
     elementOf.clear();
     stripOf.clear();
     floatEls.clear();
+    stripSizes?.disconnect();
+    drawnStrips = [];
     if (max) {
       const alone = doc.createElement('div');
       alone.className = 'fx-dg-group fx-dg-viewport fx-dg-alone';
@@ -361,6 +397,11 @@ export function createDockShell(options: DockShellOptions): ForgeShellPage {
       f.popped = null;
       p.off();
       try { if (!p.win.closed) p.win.close(); } catch { /* gone already */ }
+    }
+    for (const [s, id] of drawnStrips) {
+      s.scrollLeft = stripScroll.get(id) ?? 0;
+      fadeEdges(s);
+      stripSizes?.observe(s);
     }
     syncShown();
   };
@@ -480,6 +521,7 @@ export function createDockShell(options: DockShellOptions): ForgeShellPage {
       strip.setAttribute('role', 'tablist');
       strip.setAttribute('aria-label', `${PANELS_MENU_HEADING} · L1 / R1`);
       for (const k of live) strip.append(tabButton(g, k, k === active));
+      wireStrip(strip, g);
       stripOf.set(g, strip);
       el.append(strip);
     }
@@ -536,6 +578,7 @@ export function createDockShell(options: DockShellOptions): ForgeShellPage {
       strip.setAttribute('role', 'tablist');
       strip.setAttribute('aria-label', `${PANELS_MENU_HEADING} · L1 / R1`);
       for (const k of liveTabs(single)) strip.append(tabButton(single, k, k === active));
+      wireStrip(strip, single);
       stripOf.set(single, bar);
       bar.append(strip, grab, ...popBtn, dockBtn, closeBtn);
       el.append(bar);
@@ -664,6 +707,7 @@ export function createDockShell(options: DockShellOptions): ForgeShellPage {
       strip.setAttribute('role', 'tablist');
       const active = activeOf(single);
       for (const k of liveTabs(single)) strip.append(tabButton(single, k, k === active));
+      wireStrip(strip, single);
       bar.append(strip);
     } else name.textContent = label;
     bar.append(name,
@@ -716,7 +760,11 @@ export function createDockShell(options: DockShellOptions): ForgeShellPage {
     const dx = e.clientX - wb.left - f.rect.x, dy = e.clientY - wb.top - f.rect.y;
     const target = e.currentTarget as HTMLElement;
     let drop: Hit = null;
+    let spot: StripSpot | null = null;
     let moved = false;
+    // The gap its tabs open in a strip: their width together.
+    const own = el.querySelector<HTMLElement>('.fx-dg-tabs');
+    const gap = own ? [...own.querySelectorAll<HTMLElement>(':scope > .fx-dg-tab')].reduce((w, t) => w + t.offsetWidth, 0) : 0;
     const move = (ev: PointerEvent): void => {
       if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 4) return;
       if (!moved) { moved = true; dragging = true; doc.body.classList.add('fx-dg-dragging'); }
@@ -724,8 +772,10 @@ export function createDockShell(options: DockShellOptions): ForgeShellPage {
       placeFloat(f, el);
       placeCompass(ev.clientX, ev.clientY, f);
       drop = hitTest(ev.clientX, ev.clientY, floatTabs(f), f);
+      spot = drop && drop !== 'none' ? stripSpot(ev.clientX, ev.clientY, floatTabs(f), f) : null;
+      slideTabs(spot, gap || 80, ev.clientX, 0, floatTabs(f).map(tabLabel).join(' · '));
       lightGuides(drop);
-      showPreview(drop && drop !== 'none' ? drop : null);
+      showPreview(drop && drop !== 'none' && !spot ? drop : null);
     };
     const up = (): void => {
       target.removeEventListener('pointermove', move);
@@ -733,8 +783,9 @@ export function createDockShell(options: DockShellOptions): ForgeShellPage {
       target.removeEventListener('pointercancel', cancel);
       endGuides();
       dragging = false;
+      const from = spot && drop && drop !== 'none' ? shownAt(spot.tabs) : null;
       if (!moved) return;
-      if (drop && drop !== 'none') dockFloat(f, drop); else save();
+      if (drop && drop !== 'none') { dockFloat(f, drop); slid = []; if (from) landTabs(from); } else { unslide(); save(); }
     };
     const cancel = (): void => { drop = null; up(); };
     try { target.setPointerCapture(e.pointerId); } catch { /* the target still hears it */ }
@@ -902,8 +953,37 @@ export function createDockShell(options: DockShellOptions): ForgeShellPage {
     const x0 = e.clientX, y0 = e.clientY;
     let ghost: HTMLElement | null = null;
     let drop: Hit = 'none';
+    let spot: StripSpot | null = null;
     let at = { x: x0, y: y0 };
     const label = tabLabel(key);
+    // The tab's width (the gap it opens in another strip) and where on it the pointer took it (its ride in its own).
+    const tabWidth = tab.offsetWidth;
+    const grab = x0 - tab.getBoundingClientRect().left;
+    const win = doc.defaultView;
+    let frame = 0;
+    const update = (): void => {
+      if (!ghost) return;
+      placeCompass(at.x, at.y, null);
+      drop = hitTest(at.x, at.y, [key], null);
+      spot = stripSpot(at.x, at.y, [key], null);
+      slideTabs(spot, tabWidth, at.x, grab, label);
+      // Over a strip the tab shows in it (riding under the pointer in its own, the slot in another's): no ghost.
+      ghost.hidden = !!spot && (spot.own >= 0 || drop !== 'none');
+      ghost.style.left = `${at.x + 12}px`;
+      ghost.style.top = `${at.y + 10}px`;
+      // Let go here: docked (the guide lit), or floated (the ghost says so).
+      ghost.textContent = drop === null ? `${label} · float` : label;
+      ghost.classList.toggle('is-float', drop === null);
+      lightGuides(drop);
+      showPreview(drop && drop !== 'none' && !spot ? drop : null);
+    };
+    // Each frame of the drag: a strip held near its end scrolls, and the place under the pointer is found again.
+    const tick = (): void => {
+      frame = 0;
+      if (!ghost) return;
+      if (edgeScroll(spot, at.x)) update();
+      frame = win?.requestAnimationFrame(tick) ?? 0;
+    };
     const move = (ev: PointerEvent): void => {
       if (!ghost) {
         if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
@@ -912,29 +992,36 @@ export function createDockShell(options: DockShellOptions): ForgeShellPage {
         doc.body.append(ghost);
         dragging = true;
         doc.body.classList.add('fx-dg-dragging');
+        tab.classList.add('is-drag-source');
+        frame = win?.requestAnimationFrame(tick) ?? 0;
       }
       at = { x: ev.clientX, y: ev.clientY };
-      ghost.style.left = `${ev.clientX + 12}px`;
-      ghost.style.top = `${ev.clientY + 10}px`;
-      placeCompass(ev.clientX, ev.clientY, null);
-      drop = hitTest(ev.clientX, ev.clientY, [key], null);
-      // Let go here: docked (the guide lit), or floated (the ghost says so).
-      ghost.textContent = drop === null ? `${label} · float` : label;
-      ghost.classList.toggle('is-float', drop === null);
-      lightGuides(drop);
-      showPreview(drop && drop !== 'none' ? drop : null);
+      update();
     };
     const up = (): void => {
       tab.removeEventListener('pointermove', move);
       tab.removeEventListener('pointerup', up);
       tab.removeEventListener('pointercancel', cancel);
+      if (frame) win?.cancelAnimationFrame(frame);
+      frame = 0;
+      // Where each tab of the strip let go on shows now, for its landing after the draw.
+      const from = spot && drop && drop !== 'none' && drop.zone === 'center' ? shownAt(spot.tabs) : null;
+      if (from && spot && spot.own < 0 && slot.isConnected) from.set(key, slot.getBoundingClientRect().left);
       ghost?.remove();
+      ghost = null;
+      tab.classList.remove('is-drag-source');
       endGuides();
       const was = dragging;
       dragging = false;
       if (was) { justDragged = true; setTimeout(() => { justDragged = false; }, 0); }
-      if (!was || drop === 'none') return;
-      if (drop) { dock(key, drop.group, drop.zone, drop.before); return; }
+      if (!was || drop === 'none') { unslide(); return; }
+      if (drop) {
+        dock(key, drop.group, drop.zone, drop.before);
+        slid = [];
+        if (from) landTabs(from);
+        return;
+      }
+      unslide();
       // Nothing to dock on: a window of its own where it was let go, its bar under the pointer.
       const wb = workbench.getBoundingClientRect();
       const g = groupOf(key);
@@ -967,24 +1054,12 @@ export function createDockShell(options: DockShellOptions): ForgeShellPage {
     /** A group that is the dragged tabs alone: docking them on it changes nothing. */
     const ownLone = (g: DockGroup): boolean => liveTabs(g).length > 0 && liveTabs(g).every((k) => keys.includes(k));
     const floatsTop = [...floats].reverse().filter((f) => f !== self && !f.popped && liveNode(f.root));
-    for (const g of [...floatsTop.flatMap((f) => groupsOf(f.root)), ...groupsOf(root)]) {
-      const strip = stripOf.get(g);
-      const sr = strip?.getBoundingClientRect();
-      if (!strip || !sr || !inside(sr)) continue;
-      // A tab strip: a place among its tabs, or nothing -- never the workbench's edge nor a dock (the owner, 2026-11-11).
-      const tabs = [...strip.querySelectorAll<HTMLElement>('.fx-dg-tab')];
-      let before: string | undefined;
-      const last = tabs[tabs.length - 1]?.getBoundingClientRect();
-      let barX = last ? last.right : sr.left;
-      for (const t of tabs) {
-        const b = t.getBoundingClientRect();
-        if (x < b.left + b.width / 2) { before = t.dataset['forgeTab']; barX = b.left; break; }
-      }
-      if (ownLone(g)) return 'none';
-      if (key !== null && before === key) return 'none';           // before itself: where it is
-      const after = before === undefined ? tabs[tabs.length - 1]?.dataset['forgeTab'] : tabs[tabs.findIndex((t) => t.dataset['forgeTab'] === before) - 1]?.dataset['forgeTab'];
-      if (key !== null && after === key) return 'none';            // right after itself: where it is
-      return { group: g, zone: 'center', ...(before !== undefined ? { before } : {}), bar: { x: barX, top: sr.top, height: sr.height } };
+    // A tab strip: a place among its tabs, or nothing -- never the workbench's edge nor a dock (the owner, 2026-11-11).
+    const spot = stripSpot(x, y, keys, self);
+    if (spot) {
+      if (ownLone(spot.group)) return 'none';
+      if (key !== null && spot.own >= 0 && spot.place === spot.own) return 'none';   // where it is
+      return { group: spot.group, zone: 'center', ...(spot.before !== undefined ? { before: spot.before } : {}) };
     }
     // One of the compass's places, exactly, over a group of the docks or of a float (its middle a tab -- the viewport's
     // group too: the owner, 2026-11-11).
@@ -1004,6 +1079,128 @@ export function createDockShell(options: DockShellOptions): ForgeShellPage {
     if (y - wb.top < ROOT_EDGE_PX) return { group: null, zone: 'top' };
     if (wb.bottom - y < ROOT_EDGE_PX) return { group: null, zone: 'bottom' };
     return null;
+  };
+  /** A strip's scroller: the strip, or the strip in a float's bar (the bar is the float's place to drop on). */
+  const scrollerOf = (st: HTMLElement): HTMLElement | null => (st.classList.contains('fx-dg-tabs') ? st : st.querySelector<HTMLElement>(':scope > .fx-dg-tabs'));
+  /**
+   * The tab strip under (x, y) and the place among its tabs a drop there takes (`keys`, `self` as `hitTest`'s): each tab
+   * where it lies untouched (its `offsetLeft`, which a transform leaves alone, so the slide never feeds back), the dragged
+   * tab taken out of the row, the place the count of the others whose middle is left of x.
+   */
+  const stripSpot = (x: number, y: number, keys: readonly string[], self: DockFloat | null): StripSpot | null => {
+    const inside = (r: DOMRect): boolean => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    const floatsTop = [...floats].reverse().filter((f) => f !== self && !f.popped && liveNode(f.root));
+    const key = keys.length === 1 ? keys[0]! : null;
+    for (const g of [...floatsTop.flatMap((f) => groupsOf(f.root)), ...groupsOf(root)]) {
+      const strip = stripOf.get(g);
+      if (!strip || !inside(strip.getBoundingClientRect())) continue;
+      const scroller = scrollerOf(strip);
+      if (!scroller) continue;
+      const tabs = [...scroller.querySelectorAll<HTMLElement>(':scope > .fx-dg-tab')];
+      const sr = scroller.getBoundingClientRect();
+      const x0 = sr.left + scroller.clientLeft - scroller.scrollLeft;
+      const left = tabs.map((t) => x0 + t.offsetLeft);
+      const width = tabs.map((t) => t.offsetWidth);
+      const own = key === null ? -1 : tabs.findIndex((t) => t.dataset['forgeTab'] === key);
+      let place = 0;
+      let before: string | undefined;
+      let n = 0;
+      for (let i = 0; i < tabs.length; i++) {
+        if (i === own) continue;
+        const at = left[i]! - (own >= 0 && i > own ? width[own]! : 0);
+        if (x > at + width[i]! / 2) place = n + 1;
+        else if (before === undefined) before = tabs[i]!.dataset['forgeTab'];
+        n++;
+      }
+      return { group: g, scroller, tabs, left, width, own, place, ...(before !== undefined ? { before } : {}) };
+    }
+    return null;
+  };
+  /**
+   * The tabs slid to where a drop would lay them (the owner, 2026-12-16: "don't show a line, instead animate the tabs
+   * moving to their positions"): a gap `gap` wide opens at the place, the others easing aside (`.fx-dg-tab`'s
+   * transition); the dragged tab, over its own strip, rides under the pointer (`x` less `grab`, held inside the row).
+   * Off every strip, the last one's tabs ease back.
+   */
+  let slid: HTMLElement[] = [];
+  /**
+   * The place a tab from elsewhere would land, shown in its strip's gap (the owner, 2026-12-16: dragging into another
+   * panel's tab area "already does it, but there is no indicator that it does"): a tab's outline in gold with its word.
+   */
+  const slot = doc.createElement('div');
+  slot.className = 'fx-dg-slot';
+  slot.setAttribute('aria-hidden', 'true');
+  const hideSlot = (): void => { slot.remove(); delete slot.dataset['strip']; };
+  const slideTabs = (spot: StripSpot | null, gap: number, x: number, grab: number, label = ''): void => {
+    const now = spot ? spot.tabs : [];
+    for (const t of slid) if (!now.includes(t)) { t.style.transform = ''; t.classList.remove('is-lifted'); }
+    slid = now;
+    if (!spot || spot.own >= 0) hideSlot();
+    if (!spot) return;
+    const { tabs, left, width, own, place } = spot;
+    const open = own >= 0 ? width[own]! : gap;
+    if (own < 0) {
+      const s = spot.scroller;
+      const x0 = s.getBoundingClientRect().left + s.clientLeft - s.scrollLeft;
+      const last = tabs.length - 1;
+      const at = place < tabs.length ? left[place]! : last >= 0 ? left[last]! + width[last]! : x0;
+      const fresh = slot.parentElement !== s;
+      if (fresh) { s.append(slot); slot.style.transition = 'none'; }
+      slot.textContent = label;
+      slot.style.left = `${at - x0}px`;
+      slot.style.width = `${open}px`;
+      if (fresh) { void slot.offsetWidth; slot.style.transition = ''; }
+    }
+    let n = 0;
+    for (let i = 0; i < tabs.length; i++) {
+      const t = tabs[i]!;
+      if (i === own) {
+        const last = tabs.length - 1;
+        const at = Math.min(left[last]! + width[last]! - width[own]!, Math.max(left[0]!, x - grab));
+        t.classList.add('is-lifted');
+        t.style.transform = `translateX(${at - left[i]!}px)`;
+        continue;
+      }
+      const to = left[i]! - (own >= 0 && i > own ? width[own]! : 0) + (n >= place ? open : 0);
+      n++;
+      t.style.transform = Math.abs(to - left[i]!) < 0.5 ? '' : `translateX(${to - left[i]!}px)`;
+    }
+  };
+  /** Every slid tab back (a drag let go or called off). */
+  const unslide = (): void => { for (const t of slid) { t.style.transform = ''; t.classList.remove('is-lifted'); } slid = []; hideSlot(); };
+  /**
+   * After a drop's draw, each tab eased from where it was shown to where it now is (its old x by its key): the tabs land
+   * rather than jump.
+   */
+  const landTabs = (from: Map<string, number>): void => {
+    for (const [k, x] of from) {
+      const t = workbench.querySelector<HTMLElement>(`.fx-dg-tab[data-forge-tab="${CSS.escape(k)}"]`);
+      if (!t) continue;
+      const dx = x - t.getBoundingClientRect().left;
+      if (Math.abs(dx) < 0.5) continue;
+      t.style.transition = 'none';
+      t.style.transform = `translateX(${dx}px)`;
+      void t.offsetWidth;
+      t.style.transition = '';
+      t.style.transform = '';
+    }
+  };
+  /** Where each tab of a strip shows now (its transform in), by key. */
+  const shownAt = (tabs: readonly HTMLElement[]): Map<string, number> =>
+    new Map(tabs.map((t) => [t.dataset['forgeTab'] ?? '', t.getBoundingClientRect().left] as const));
+  /**
+   * A strip scrolled while a drag holds near either end of it (the owner, 2026-12-16: "Allow tabs to re-ordered even if
+   * they overflow, scroll the tab area when we are re-ordering"), faster the nearer the end; whether it moved.
+   */
+  const edgeScroll = (spot: StripSpot | null, x: number): boolean => {
+    if (!spot) return false;
+    const s = spot.scroller;
+    const r = s.getBoundingClientRect();
+    const d = x < r.left + STRIP_SCROLL_EDGE_PX ? x - (r.left + STRIP_SCROLL_EDGE_PX) : x > r.right - STRIP_SCROLL_EDGE_PX ? x - (r.right - STRIP_SCROLL_EDGE_PX) : 0;
+    if (!d) return false;
+    const was = s.scrollLeft;
+    s.scrollLeft = was + Math.max(-STRIP_SCROLL_MAX_PX, Math.min(STRIP_SCROLL_MAX_PX, (d / STRIP_SCROLL_EDGE_PX) * STRIP_SCROLL_MAX_PX));
+    return s.scrollLeft !== was;
   };
   /** The compass over the tree's group under (x, y) -- none over a tab strip, a float (not `self`) or the workbench's edge. */
   const placeCompass = (x: number, y: number, self: DockFloat | null): void => {
@@ -1045,15 +1242,6 @@ export function createDockShell(options: DockShellOptions): ForgeShellPage {
   const showPreview = (drop: Drop | null): void => {
     if (!drop) { overlay.hidden = true; return; }
     const wb = workbench.getBoundingClientRect();
-    overlay.classList.toggle('is-bar', !!drop.bar);
-    if (drop.bar) {
-      overlay.style.left = `${drop.bar.x - wb.left - 1}px`;
-      overlay.style.top = `${drop.bar.top - wb.top}px`;
-      overlay.style.width = '3px';
-      overlay.style.height = `${drop.bar.height}px`;
-      overlay.hidden = false;
-      return;
-    }
     const r = drop.group ? elementOf.get(drop.group)?.getBoundingClientRect() : wb;
     if (!r) { overlay.hidden = true; return; }
     const share = drop.group ? 0.5 : 0.22;
@@ -1221,7 +1409,7 @@ export function createDockShell(options: DockShellOptions): ForgeShellPage {
       for (const m of sorted().reverse()) { mounted.delete(m.panel.id); m.abort.abort(); try { m.instance.dispose(); } finally { m.host.remove(); } }
       for (const f of [...poppedOpen]) { const pw = f.popped; f.popped = null; pw?.off(); try { pw?.win.close(); } catch { /* gone already */ } }
       poppedOpen.clear();
-      canvas.remove(); floatLayer.remove(); overlay.remove(); stash.remove();
+      canvas.remove(); floatLayer.remove(); overlay.remove(); stash.remove(); stripSizes?.disconnect();
     },
     panels: () => sorted().map((m) => m.panel.id),
     menuItems() {

@@ -204,7 +204,7 @@ export function createWorkspaceDock(doc: Document): HTMLElement {
   head.className = 'fx-workspace-head';
   const back = doc.createElement('button');
   back.type = 'button';
-  back.className = 'fx-tool';
+  back.className = 'fx-tool fx-action';
   back.dataset['forgeWorkspaceBack'] = '';
   back.textContent = 'Back';
   back.title = 'Back to the editor · pad ○ · Esc';

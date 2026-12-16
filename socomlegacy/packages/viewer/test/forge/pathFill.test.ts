@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vector3 } from 'three';
-import { alongAxis, fillRun, offsetPoints, pathRandom, pathRuns, pieceAt, pieceStretch, pieceTurn, slotNudge, slotVariety, trimPoints, groundYsWithout, pathSeat, pieceAsClutter, groundNormal, slotSkipped, rowOffsets, tooSteep, slotAtEnds } from '../../src/forge/pathFill';
+import { alongAxis, fillRun, offsetPoints, pathRandom, pathRuns, pieceAt, pieceStretch, pieceTurn, slotNudge, slotVariety, trimPoints, groundYsWithout, pathSeat, pathFootprint, PATH_SEAT_REACH, pieceAsClutter, groundNormal, slotSkipped, rowOffsets, tooSteep, slotAtEnds } from '../../src/forge/pathFill';
 
 /** The Path tool's fill (2026-12-12: "create a whole fence around a perimiter ... without copy/pasting seperate objects"). */
 describe('the path fill', () => {
@@ -190,10 +190,24 @@ describe('the path fill', () => {
   it('seats an upright piece on the ground grid under it (2026-12-12: "it freezes for a second"): the highest surface within reach above, none: where it is', () => {
     const asked: number[][] = [];
     const probe = (x: number, z: number): number[] => { asked.push([x, z]); return [-50, 4, 180, 260]; };
-    expect(pathSeat(new Vector3(3, 10, 7), probe).toArray()).toEqual([3, 180, 7]);  // up to 200 above it
-    expect(asked).toEqual([[3, 7]]);
-    expect(pathSeat(new Vector3(3, 10, 7), probe, 20).toArray()).toEqual([3, 4, 7]);
+    // Barely above the line (2026-12-16: "start the ray cast from just above the spline point"): a roof 170 over it, or
+    // an awning 20 over it, never taken; ground however far below taken.
+    expect(pathSeat(new Vector3(3, 10, 7), probe).toArray()).toEqual([3, 4, 7]);
+    expect(pathSeat(new Vector3(3, 177, 7), probe).toArray()).toEqual([3, 180, 7]);  // within PATH_SEAT_REACH (5) above it
+    expect(pathSeat(new Vector3(3, 160, 7), probe).toArray()).toEqual([3, 4, 7]);    // 180 is 20 over it: not its ground
+    expect(asked).toEqual([[3, 7], [3, 7], [3, 7]]);
     expect(pathSeat(new Vector3(3, 10, 7), () => []).toArray()).toEqual([3, 10, 7]);
+    expect(pathSeat(new Vector3(3, 100, 7), () => [-300]).toArray()).toEqual([3, -300, 7]);   // over open air: the street
+    // Its footprint (2026-12-16: "Make the change"): half over a ledge's edge, the ledge under its other half taken.
+    const ledge = (x: number): number[] => (x >= 0 ? [-300, 100] : [-300]);
+    expect(pathSeat(new Vector3(-1, 100, 0), (x) => ledge(x)).toArray()).toEqual([-1, -300, 0]);
+    expect(pathSeat(new Vector3(-1, 100, 0), (x) => ledge(x), PATH_SEAT_REACH, pathFootprint(new Vector3(-1, 100, 0), new Vector3(1, 0, 0), 10, 5)).toArray()).toEqual([-1, 100, 0]);
+    // Nine places: its centre, corners and sides' middles, a little in from its edges, turned with it.
+    const fp = pathFootprint(new Vector3(0, 0, 0), new Vector3(0, 0, 1), 10, 4);
+    expect(fp).toHaveLength(9);
+    expect(fp[0]).toEqual([0, 0]);
+    expect(Math.max(...fp.map(([, z]) => z))).toBeCloseTo(9.5);
+    expect(Math.max(...fp.map(([x]) => Math.abs(x)))).toBeCloseTo(3.8);
   });
   it("the editor's own ground grid read without the path's own pieces (2026-12-12: no grid made for a drag): their hits left out", () => {
     const hits = [{ y: 0, owner: { path: 'map/floor' } }, { y: 3, owner: { path: 'forge/piece_4' } }, { y: 6, owner: { path: 'forge/piece_9' } }];

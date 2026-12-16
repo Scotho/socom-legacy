@@ -105,6 +105,17 @@ export function splitRuns(line: PathLine, closed: boolean): Vector3[][] {
   return cut(pts, breaks);
 }
 
+/**
+ * The runs one after another as one polyline (each run's first point its last's): a Repeat fill's line (the Forge's
+ * owner (crispy), 2026-12-16: "I set the spacing to 39, but it still places props where the spline points are ... it
+ * should be even spaced"), its pieces Spacing apart along the whole path, round its corners, not started afresh at each.
+ */
+export function joinRuns(runs: readonly (readonly Vector3[])[]): Vector3[] {
+  const out: Vector3[] = [];
+  for (const r of runs) for (const p of r) if (!out.length || p.distanceTo(out[out.length - 1]!) > 1e-9) out.push(p);
+  return out;
+}
+
 function cut(pts: readonly Vector3[], breaks: readonly boolean[]): Vector3[][] {
   const out: Vector3[][] = [];
   let run: Vector3[] = [pts[0]!];
@@ -117,7 +128,9 @@ function cut(pts: readonly Vector3[], breaks: readonly boolean[]): Vector3[][] {
 }
 
 /** A polyline measured along (flat where `flat`): each point's distance from the first, and a point and direction at any. */
-function measure(pts: readonly Vector3[], flat: boolean): { total: number; at: (s: number) => Vector3; dirAt: (s: number) => Vector3 } {
+/** A line measured along: its length, the point and the direction `s` along it. */
+type Measured = { total: number; at: (s: number) => Vector3; dirAt: (s: number) => Vector3 };
+function measure(pts: readonly Vector3[], flat: boolean): Measured {
   const step = (a: Vector3, b: Vector3): number => (flat ? Math.hypot(b.x - a.x, b.z - a.z) : a.distanceTo(b));
   const sums = [0];
   for (let i = 1; i < pts.length; i++) sums.push(sums[i - 1]! + step(pts[i - 1]!, pts[i]!));
@@ -155,7 +168,7 @@ function measure(pts: readonly Vector3[], flat: boolean): { total: number; at: (
  * its direction along it, a Stretch piece's length its length -- so Stretch pieces meet end to end round a bend. A
  * Spaced piece stands on its place, along the line there.
  */
-export function fillCurve(pts: readonly Vector3[], length: number, fit: PathFit, tilt: boolean, spacing = 0, end = false): PathSlot[] {
+export function fillCurve(pts: readonly Vector3[], length: number, fit: PathFit, tilt: boolean, spacing = 0, end = false, vary?: SpacingDraw): PathSlot[] {
   if (pts.length < 2 || !(length > 0)) return [];
   const m = measure(pts, !tilt);
   const span = m.total;
@@ -171,6 +184,8 @@ export function fillCurve(pts: readonly Vector3[], length: number, fit: PathFit,
     const dir = len > 1e-12 ? d.divideScalar(len) : m.dirAt((s0 + s1) / 2);
     return { at: a.add(b).multiplyScalar(0.5), dir, stretch: stretched ? len / length : 1 };
   };
+  // Random spacing: each gap its own draw between Min and Max (`drawGap`); none, the fill below as it always was.
+  if (vary && vary.spread > 0) return fillVaried(m, span, length, fit, spacing, end, vary, chord);
   if (fit === 'stretch') {
     const n = Math.max(1, Math.round(span / pitch));
     const step = span / n;
@@ -187,17 +202,77 @@ export function fillCurve(pts: readonly Vector3[], length: number, fit: PathFit,
 }
 
 /**
+ * Random spacing (the Forge's owner (crispy), 2026-12-16: "I don't want the spacing between items to be the same,
+ * sometimes I want some random amount of spacing"; a browser adaptation, FG.R2: the game has no editor): each gap drawn
+ * from `rng` (the path's seed, its own stream) up to `spread` past the Spacing, so a gap runs from Spacing (Min) to
+ * Spacing + spread (Max).
+ */
+export interface SpacingDraw { spread: number; rng: () => number }
+
+/** One gap: Spacing plus a draw of the spread, never an overlap past 95% of a piece (`fillCurve`'s floor). */
+const drawGap = (spacing: number, length: number, vary: SpacingDraw): number =>
+  Math.max((Number.isFinite(spacing) ? spacing : 0) + vary.spread * vary.rng(), -0.95 * length);
+
+/**
+ * `fillCurve` with each gap its own (`SpacingDraw`):
+ * - Repeat: from the start, a piece then its own gap, as many as fit whole.
+ * - Spaced: as many steps as the mean gap gives, each a piece and its own gap, all scaled so the first and last stand
+ *   on the run's ends.
+ * - Stretch: as many slots as the mean gap gives, each a piece and its own gap (half before, half after); the pieces one
+ *   length, stretched so the slots fill the run.
+ * With no spread each reduces to the even fill.
+ */
+function fillVaried(m: Measured, span: number, length: number, fit: PathFit, spacing: number, end: boolean, vary: SpacingDraw,
+  chord: (s0: number, s1: number, stretched: boolean) => PathSlot): PathSlot[] {
+  const mean = Math.max((Number.isFinite(spacing) ? spacing : 0) + vary.spread / 2, -0.95 * length);
+  if (fit === 'repeat') {
+    const out: PathSlot[] = [];
+    for (let s = 0; out.length === 0 || s + length <= span + 1e-9 * (length + mean); s += length + drawGap(spacing, length, vary)) {
+      out.push(chord(s, s + length, false));
+    }
+    return out;
+  }
+  const n = Math.max(1, Math.round(span / (length + mean)));
+  const gaps = Array.from({ length: n }, () => drawGap(spacing, length, vary));
+  if (fit === 'stretch') {
+    const total = gaps.reduce((t, g) => t + g, 0);
+    const piece = Math.max((span - total) / n, (0.05 * span) / n);
+    const widths = gaps.map((g) => Math.max(piece + g, 1e-9));
+    const k = span / widths.reduce((t, w) => t + w, 0);
+    let s = 0;
+    return widths.map((w) => {
+      const mid = s + (w * k) / 2;
+      s += w * k;
+      return chord(mid - piece / 2, mid + piece / 2, true);
+    });
+  }
+  const steps = gaps.map((g) => length + g);
+  const k = span / steps.reduce((t, w) => t + w, 0);
+  const places = [0];
+  for (const w of steps) places.push(places[places.length - 1]! + w * k);
+  if (!end) places.pop();
+  return places.map((at) => ({ at: m.at(Math.min(at, span)), dir: m.dirAt(Math.min(at, span - 1e-9)), stretch: 1 }));
+}
+
+/**
  * A Count fit's pieces (2026-12-13: "a "count" fit mode, we basically specify how many items we want"): `count` of
  * them at their own length, evened out along the whole path -- its `runs` one after another, measured as `fillCurve`
  * measures (flat unless they `tilt`) -- each along its run where it stands. Open: the first on its start, the last on
  * its end (one alone in its middle); closed: none twice where it began.
  */
-export function countSlots(runs: readonly (readonly Vector3[])[], count: number, tilt: boolean, closed: boolean): PathSlot[] {
+export function countSlots(runs: readonly (readonly Vector3[])[], count: number, tilt: boolean, closed: boolean,
+  vary?: SpacingDraw & { length: number; spacing: number }): PathSlot[] {
   const n = Number.isInteger(count) && count > 0 ? count : 0;
   const ms = runs.filter((r) => r.length >= 2).map((r) => measure(r, !tilt)).filter((m) => m.total > 1e-9);
   const total = ms.reduce((t, m) => t + m.total, 0);
   if (!n || !ms.length) return [];
-  const places = closed ? Array.from({ length: n }, (_, i) => (i * total) / n)
+  // Random spacing (`SpacingDraw`): each step a piece and its own gap, all scaled to the path's length -- the same ends,
+  // the steps between uneven.
+  const steps = n > 1 && vary && vary.spread > 0 && vary.length > 0
+    ? Array.from({ length: closed ? n : n - 1 }, () => vary.length + drawGap(vary.spacing, vary.length, vary)) : null;
+  const sum = steps?.reduce((t, w) => t + w, 0) ?? 0;
+  const places = steps ? steps.slice(0, n - 1).reduce((at, w) => { at.push(at[at.length - 1]! + (w * total) / sum); return at; }, [0])
+    : closed ? Array.from({ length: n }, (_, i) => (i * total) / n)
     : n === 1 ? [total / 2] : Array.from({ length: n }, (_, i) => (i * total) / (n - 1));
   return places.map((s) => {
     let k = 0;

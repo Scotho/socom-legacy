@@ -165,6 +165,8 @@ export interface ScatterDeps {
   place(asset: string, at: Vector3, q: Quaternion, scale: number, asClutter: boolean, fits?: (r: Object3D) => boolean): Promise<Object3D | null>;
   /** Props taken out. */
   erase(rs: readonly Object3D[]): void;
+  /** Everything in the Outliner's Scatter folder (where every scattered prop goes), its folders' contents too; none: empty. */
+  scattered?(): Object3D[];
   /** A stroke ended: one edit, `placed` props placed and `erased` taken out. */
   commit(placed: number, erased: number): void;
   /** Where its settings panel goes: the Tool panel (`./toolSettingsDock`, 2026-12-04), with Geometry mode's Create panel's. */
@@ -478,6 +480,20 @@ export class ScatterBrush {
     this.deps.erase(gone);
     st.erased += gone.length;
   }
+  /**
+   * Clear (the Forge's owner (OT.R112), 2026-12-16: "add a button that clears/removes all the objects in the scatter ...
+   * remove all the scattered objects in the scene in the folder"): everything in the Outliner's Scatter folder taken out,
+   * one edit (undone as a stroke is). How many went.
+   */
+  async clearAll(): Promise<number> {
+    if (this.stroke) await this.endStroke();
+    const gone = this.deps.scattered?.() ?? [];
+    if (!gone.length) { this.deps.say('Nothing scattered to clear'); return 0; }
+    this.deps.erase(gone);
+    this.deps.commit(0, gone.length);
+    if (this.on) this.drawPanel();
+    return gone.length;
+  }
   /** The stroke ended: its props made, then one edit for all of it. */
   private async endStroke(): Promise<void> {
     const st = this.stroke;
@@ -500,6 +516,17 @@ export class ScatterBrush {
     this.keep();
     if (this.brush.visible) this.brush.scale.setScalar(this.settings.radius);
   }
+  /** The panel's Clear button. */
+  private clearButton: HTMLButtonElement | null = null;
+  /** Clear's word and state: how many objects are scattered now, off with none. */
+  private countScattered(): void {
+    const b = this.clearButton;
+    if (!b) return;
+    const n = this.deps.scattered?.().length ?? 0;
+    b.textContent = n ? `Clear (${n})` : 'Clear';
+    b.disabled = n === 0;
+    b.title = n ? `Remove all ${n} scattered object${n === 1 ? '' : 's'} (the Outliner's Scatter folder) · Ctrl+Z brings them back` : 'Nothing scattered yet';
+  }
   /** The panel drawn again (the brush turned on, a toggle that shows or hides a row, Reset, a prop added or taken out). */
   private drawPanel(): void {
     const doc = this.deps.doc;
@@ -510,6 +537,8 @@ export class ScatterBrush {
       panel.setAttribute('role', 'group');
       panel.setAttribute('aria-label', 'Scatter brush settings');
       panel.dataset['toolName'] = 'Scatter';
+      // Clear's count read again as the pointer comes over (an undo, a delete in the Outliner, change it unseen).
+      panel.addEventListener('pointerenter', () => this.countScattered());
       this.panel = panel;
     }
     const host = this.deps.panelHost();
@@ -652,5 +681,16 @@ export class ScatterBrush {
       row.append(word, box);
       panel.append(row);
     }
+    // Clear, under the last row in the accent's colour (the owner, 2026-12-16: "add the clear button at the bottom as a
+    // button under the last row ... the same color as the accent color"): everything scattered (the Outliner's Scatter
+    // folder) taken out, one undo step; off while there is none.
+    const clear = doc.createElement('button');
+    clear.type = 'button';
+    clear.className = 'fx-tool fx-primary fx-scatter-clear';
+    clear.dataset['scatterClear'] = '';
+    clear.addEventListener('click', () => { void this.clearAll(); clear.blur(); });
+    this.clearButton = clear;
+    this.countScattered();
+    panel.append(clear);
   }
 }

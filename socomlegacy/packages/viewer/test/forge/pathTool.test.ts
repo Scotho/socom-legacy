@@ -84,36 +84,61 @@ function rig(opts: { asset?: string | null } = {}) {
   };
   const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
   const pts = (i = 0): number[][] => tool.records()[i]!.points.map((p) => p.toArray().map((n) => Math.round(n * 1000) / 1000));
-  return { tool, move, click, key, keyUp, handles, drag, settle, pts, fills, lives, erased, baked, snapsPast, edits, viewport, input, said, folders, pieces, host, kv, picker, scene };
+  // A double-click (2026-12-16: a point added on the selected path's line): its two presses, then the dblclick.
+  const dbl = (x: number, y: number): void => { click(x, y); click(x, y); input.dispatchEvent(new MouseEvent('dblclick', at(x, y, {}))); };
+  return { tool, move, click, dbl, key, keyUp, handles, drag, settle, pts, fills, lives, erased, baked, snapsPast, edits, viewport, input, said, folders, pieces, host, kv, picker, scene };
 }
 
 describe('the path tool', () => {
   it('reads its kept settings, and names each path with the next number', () => {
-    expect(pathSettingsOf('{"assets":["MP2:a","MP2:b","MP2:a"],"fit":"repeat","rotate":[5,90,-10],"offset":[1,2,3],"tilt":true}')).toEqual({ assets: ['MP2:a', 'MP2:b', 'MP2:a'], fit: 'repeat', rotate: [5, 90, -10], offset: [1, 2, 3], scale: [1, 1, 1], tilt: true, slope: true, spacing: 0, mode: 'spline', placeAs: 'prop', count: 10, order: 'alternate', seed: 1, randomOffset: [[0, 0, 0], [0, 0, 0]], randomRotate: [[0, 0, 0], [0, 0, 0]], randomScale: [[1, 1, 1], [1, 1, 1]], trim: [0, 0], fixed: false, maxSlope: 90, gaps: [1, 0], rows: [1, 100], skip: [0, 0] });
-    expect(pathSettingsOf('nonsense')).toEqual({ assets: [], fit: 'stretch', rotate: [0, 0, 0], offset: [0, 0, 0], scale: [1, 1, 1], tilt: true, slope: true, spacing: 0, mode: 'spline', placeAs: 'prop', count: 10, order: 'alternate', seed: 1, randomOffset: [[0, 0, 0], [0, 0, 0]], randomRotate: [[0, 0, 0], [0, 0, 0]], randomScale: [[1, 1, 1], [1, 1, 1]], trim: [0, 0], fixed: false, maxSlope: 90, gaps: [1, 0], rows: [1, 100], skip: [0, 0] });
+    expect(pathSettingsOf('{"assets":["MP2:a","MP2:b","MP2:a"],"fit":"repeat","rotate":[5,90,-10],"offset":[1,2,3],"tilt":true}')).toEqual({ assets: ['MP2:a', 'MP2:b', 'MP2:a'], fit: 'repeat', rotate: [5, 90, -10], offset: [1, 2, 3], scale: [1, 1, 1], tilt: true, slope: true, spacing: 0, spacingMax: 0, mode: 'spline', placeAs: 'prop', count: 10, order: 'alternate', seed: 1, randomOffset: [[0, 0, 0], [0, 0, 0]], randomRotate: [[0, 0, 0], [0, 0, 0]], randomScale: [[1, 1, 1], [1, 1, 1]], trim: [0, 0], fixed: false, maxSlope: 90, gaps: [1, 0], rows: [1, 100], skip: [0, 0], spacingLock: true });
+    expect(pathSettingsOf('nonsense')).toEqual({ assets: [], fit: 'repeat', tilt: true, slope: true, spacing: 0, spacingMax: 0, mode: 'spline', placeAs: 'prop', count: 10, order: 'alternate', seed: 1, randomOffset: [[0, 0, 0], [0, 0, 0]], randomRotate: [[0, 0, 0], [0, 0, 0]], randomScale: [[1, 1, 1], [1, 1, 1]], trim: [0, 0], fixed: false, maxSlope: 90, gaps: [1, 0], rows: [1, 100], skip: [0, 0], spacingLock: true, offsetLock: true, rotateLock: true, scaleLock: true });
     // Random variety and trim (2026-12-12): kept; a bad one its default, a scale range put in order, a trim never negative.
     expect(pathSettingsOf('{"order":"random","seed":99,"randomRotate":[[-5,-400,0],[5,30,0]],"randomScale":[[1.5,1,1],[0.5,2,1]],"trim":[-3,12]}'))
-      .toMatchObject({ order: 'random', seed: 99, randomRotate: [[-5, -180, 0], [5, 30, 0]], randomScale: [[0.5, 1, 1], [1.5, 2, 1]], trim: [0, 12] });
+      .toMatchObject({ order: 'random', seed: 99, randomRotate: [[-5, -360, 0], [5, 30, 0]], randomScale: [[0.5, 1, 1], [1.5, 2, 1]], trim: [0, 12], rotateLock: false, scaleLock: false });
     expect(pathSettingsOf('{"order":"shuffle","seed":1.5,"randomScale":[[0,1,1],[1,1,1]]}')).toMatchObject({ order: 'alternate', seed: 1, randomScale: [[0.05, 1, 1], [1, 1, 1]] });
     // Scale (2026-12-12: "Yes, add Scale"): three numbers from 0.05 to 20, as made where absent or bad.
     // Spline or Line (2026-12-12); kept before the two modes, all corners its Line.
     expect(pathSettingsOf('{"mode":"line"}')).toMatchObject({ mode: 'line' });
     expect(pathSettingsOf('{"mode":"bend","corners":true}')).toMatchObject({ mode: 'line' });
     expect(pathSettingsOf('{"mode":"bend"}')).toMatchObject({ mode: 'spline' });
-    expect(pathSettingsOf('{"scale":[2,0,"x"]}')).toMatchObject({ scale: [2, 0.05, 1] });
-    expect(pathSettingsOf('{"scale":[2,2]}')).toMatchObject({ scale: [1, 1, 1] });
+    // A fixed Scale kept before 2026-12-16: its range multiplied by it; bad, as made.
+    expect(pathSettingsOf('{"scale":[2,0,"x"]}')).toMatchObject({ randomScale: [[2, 0.05, 1], [2, 0.05, 1]], scaleLock: true });
+    expect(pathSettingsOf('{"scale":[2,2]}')).toMatchObject({ randomScale: [[1, 1, 1], [1, 1, 1]] });
     expect(pathSettingsOf('{"randomOffset":[[0,0],[1,2,3]]}')).toMatchObject({ randomOffset: [[0, 0, 0], [0, 0, 0]] });
     // Kept before the min and max (one range either way; one scale range for all three): read as the same draws.
     expect(pathSettingsOf('{"randomOffset":[2,3,0],"randomRotate":[0,180,10],"randomScale":[0.8,1.2]}')).toMatchObject({
       randomOffset: [[-2, -3, 0], [2, 3, 0]], randomRotate: [[0, -180, -10], [0, 180, 10]], randomScale: [[0.8, 0.8, 0.8], [1.2, 1.2, 1.2]] });
-    // Kept before the X / Y / Z fields: the turn its Y, the side offset its Z, the height its Y; a bad number 0.
-    expect(pathSettingsOf('{"turn":90,"side":-12.5,"height":4}')).toMatchObject({ rotate: [0, 90, 0], offset: [0, 4, -12.5] });
-    expect(pathSettingsOf('{"rotate":[1,"x",3],"offset":[1,2]}')).toMatchObject({ rotate: [1, 0, 3], offset: [0, 0, 0] });
+    // Kept before the X / Y / Z fields: the turn its Y, the side offset its Z, the height its Y; a bad number 0. Folded
+    // into the Min and Max (2026-12-16), locked where they are the same.
+    expect(pathSettingsOf('{"turn":90,"side":-12.5,"height":4}')).toMatchObject({ randomRotate: [[0, 90, 0], [0, 90, 0]], randomOffset: [[0, 4, -12.5], [0, 4, -12.5]], rotateLock: true, offsetLock: true });
+    expect(pathSettingsOf('{"rotate":[1,"x",3],"offset":[1,2]}')).toMatchObject({ randomRotate: [[1, 0, 3], [1, 0, 3]], randomOffset: [[0, 0, 0], [0, 0, 0]] });
+    // A fixed value with a range on top (before 2026-12-16): added to (offset, rotate) or multiplying (scale) both ends,
+    // so each piece draws what it drew; the lock off where they differ.
+    expect(pathSettingsOf('{"offset":[0,0,10],"randomOffset":[[0,0,-2],[0,0,2]],"rotate":[0,90,0],"randomRotate":[0,30,0],"scale":[2,1,1],"randomScale":[0.5,1.5]}')).toMatchObject({
+      randomOffset: [[0, 0, 8], [0, 0, 12]], randomRotate: [[0, 60, 0], [0, 120, 0]], randomScale: [[1, 0.5, 0.5], [3, 1.5, 1.5]], offsetLock: false, rotateLock: false, scaleLock: false });
+    // A lock kept on: Max is Min.
+    expect(pathSettingsOf('{"randomRotate":[[0,0,0],[0,45,0]],"rotateLock":true}')).toMatchObject({ randomRotate: [[0, 0, 0], [0, 0, 0]], rotateLock: true });
     // Kept before several pieces (one `asset`, a `post`): the one piece kept, the post let go; a list's bad entries passed over.
-    expect(pathSettingsOf('{"asset":"MP2:a","post":"MP2:p"}')).toEqual({ assets: ['MP2:a'], fit: 'stretch', rotate: [0, 0, 0], offset: [0, 0, 0], scale: [1, 1, 1], tilt: true, slope: true, spacing: 0, mode: 'spline', placeAs: 'prop', count: 10, order: 'alternate', seed: 1, randomOffset: [[0, 0, 0], [0, 0, 0]], randomRotate: [[0, 0, 0], [0, 0, 0]], randomScale: [[1, 1, 1], [1, 1, 1]], trim: [0, 0], fixed: false, maxSlope: 90, gaps: [1, 0], rows: [1, 100], skip: [0, 0] });
+    expect(pathSettingsOf('{"asset":"MP2:a","post":"MP2:p"}')).toEqual({ assets: ['MP2:a'], fit: 'repeat', tilt: true, slope: true, spacing: 0, spacingMax: 0, mode: 'spline', placeAs: 'prop', count: 10, order: 'alternate', seed: 1, randomOffset: [[0, 0, 0], [0, 0, 0]], randomRotate: [[0, 0, 0], [0, 0, 0]], randomScale: [[1, 1, 1], [1, 1, 1]], trim: [0, 0], fixed: false, maxSlope: 90, gaps: [1, 0], rows: [1, 100], skip: [0, 0], spacingLock: true, offsetLock: true, rotateLock: true, scaleLock: true });
     expect(pathSettingsOf(JSON.stringify({ assets: ['MP2:a', 3, '', ...Array.from({ length: 20 }, (_, i) => `MP2:x${i}`)] })).assets).toHaveLength(PATH_PIECES_MAX);
-    expect(pathSettingsOf('{"fit":"bend","spacing":"x"}')).toMatchObject({ fit: 'stretch', spacing: 0 });
+    expect(pathSettingsOf('{"fit":"bend","spacing":"x"}')).toMatchObject({ fit: 'repeat', spacing: 0 });   // Repeat the default (2026-12-16)
+    expect(pathSettingsOf('{"fit":"stretch"}').fit).toBe('stretch');
     expect(pathSettingsOf('{"fit":"spaced","spacing":40}')).toMatchObject({ fit: 'spaced', spacing: 40 });
+    // Random spacing (2026-12-16): a Max kept only at or above the Min; none kept, the Min itself (no spread).
+    expect(pathSettingsOf('{"spacing":40}')).toMatchObject({ spacing: 40, spacingMax: 40 });
+    expect(pathSettingsOf('{"spacing":10,"spacingMax":60}')).toMatchObject({ spacing: 10, spacingMax: 60 });
+    expect(pathSettingsOf('{"spacing":10,"spacingMax":-5}')).toMatchObject({ spacing: 10, spacingMax: 10 });
+    expect(pathSettingsOf('{"spacing":10,"spacingMax":"x"}')).toMatchObject({ spacing: 10, spacingMax: 10 });
+    // Spacing's lock (2026-12-16: "add a toggle to lock the min/max to a single value ... on by default"): unset, on
+    // exactly where Min and Max are the same (an old save: nothing laid moves); kept, as kept; locked, one value.
+    expect(pathSettingsOf('{}')).toMatchObject({ spacingLock: true });
+    expect(pathSettingsOf('{"spacing":10,"spacingMax":60}')).toMatchObject({ spacingLock: false });
+    expect(pathSettingsOf('{"spacing":10,"spacingMax":10}')).toMatchObject({ spacingLock: true });
+    expect(pathSettingsOf('{"spacing":10,"spacingLock":false}')).toMatchObject({ spacing: 10, spacingMax: 10, spacingLock: false });
+    expect(pathSettingsOf('{"spacing":10,"spacingMax":60,"spacingLock":true}')).toMatchObject({ spacing: 10, spacingMax: 10, spacingLock: true });
+    // Only Spacing has a lock (2026-12-16: "actually only have the lock for the spacing"): the random ranges none.
+    expect(pathSettingsOf('{"randomOffsetLock":true}')).not.toHaveProperty('randomOffsetLock');
     expect(nextPathNumber(['Scatter', 'Path 2', 'Path 9x'])).toBe(3);
   });
 
@@ -318,13 +343,14 @@ describe('the path tool', () => {
     expect(r.fills.at(-1)!.spacing).toBe(12);
     expect(r.lives.at(-1)).toBe(true);                           // a live lay: no hull, no Outliner
     expect(r.edits).toHaveLength(edits);                          // no edit yet
-    scrub(field('Offset Z'), -4);
+    scrub(field('Offset min Z'), -4);
     await r.settle();
-    expect(r.fills.at(-1)!.offset).toEqual([0, 0, -4]);
-    field('Offset Z').dispatchEvent(new Event('change'));         // the release
+    expect(r.fills.at(-1)!.randomOffset).toEqual([[0, 0, -4], [0, 0, -4]]);   // locked: Max follows Min
+    expect(field('Offset max Z').value).toBe(field('Offset min Z').value);   // shown as it is scrubbed, before the release
+    field('Offset min Z').dispatchEvent(new Event('change'));         // the release
     await r.settle();
     expect(r.edits.slice(edits)).toEqual(['Edit path']);
-    expect(r.tool.records()[0]).toMatchObject({ spacing: 12, offset: [0, 0, -4] });
+    expect(r.tool.records()[0]).toMatchObject({ spacing: 12, randomOffset: [[0, 0, -4], [0, 0, -4]] });
     expect(r.lives.at(-1)).toBe(false);
     // Scrubbed, then the tool turned off before any release: the path as it was, laid again.
     scrub(field('Spacing'), 40);
@@ -340,7 +366,7 @@ describe('the path tool', () => {
     const r = rig();
     r.click(0, 0); r.click(0.5, 0); r.key('Enter');
     await r.settle();
-    await r.tool.setFill(0, { spacing: 30, offset: [1, 2, 3], placeAs: 'clutter', fit: 'repeat', seed: 7 });
+    await r.tool.setFill(0, { spacing: 30, randomOffset: [[1, 2, 3], [1, 2, 3]], placeAs: 'clutter', fit: 'repeat', seed: 7 });
     const edits = r.edits.length;
     const reset = (): HTMLButtonElement => r.host.querySelector<HTMLButtonElement>('button[aria-label="Reset path settings"]')!;
     reset().click();
@@ -426,11 +452,9 @@ describe('the path tool', () => {
     expect(input('Turn with path').checked).toBe(true);
     await set('Turn with path', false);
     expect(r.tool.records()[0]!.fixed).toBe(true);
-    // Max slope reads the ground: with Snap to surface only.
-    expect(input('Max slope').disabled).toBe(true);
-    await set('Snap to surface', true);
-    expect(input('Max slope').disabled).toBe(false);
-    await set('Max slope', '35');
+    // No Max slope row (2026-12-16: "remove max slope row"); the path's own kept and laid by.
+    expect(r.host.querySelector('input[aria-label="Max slope"]')).toBeNull();
+    await r.tool.setFill(0, { maxSlope: 35 });
     expect(r.tool.records()[0]!.maxSlope).toBe(35);
     await set('Gaps Off', '1');
     await set('Gaps On', '4');
@@ -460,19 +484,22 @@ describe('the path tool', () => {
     expect(pathNextSettings(kept)).toEqual({ ...defaults, assets: ['MP2:a'], mode: 'line' });
     const r = rig();
     const field = (label: string): HTMLInputElement => r.host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
-    field('Offset Z').value = '-6';
-    field('Offset Z').dispatchEvent(new Event('change'));
-    field('Random rotate max Y').value = '45';
-    field('Random rotate max Y').dispatchEvent(new Event('change'));
+    field('Offset min Z').value = '-6';
+    field('Offset min Z').dispatchEvent(new Event('change'));
+    field('Lock rotate').checked = false;
+    field('Lock rotate').dispatchEvent(new Event('change'));
+    field('Rotate max Y').value = '45';
+    field('Rotate max Y').dispatchEvent(new Event('change'));
     r.click(0, 0); r.click(0.5, 0); r.key('Enter');
     await r.settle();
-    expect(r.tool.records()[0]).toMatchObject({ offset: [0, 0, -6], randomRotate: [[0, 0, 0], [0, 45, 0]] });
+    expect(r.tool.records()[0]).toMatchObject({ randomOffset: [[0, 0, -6], [0, 0, -6]], randomRotate: [[0, 0, 0], [0, 45, 0]], rotateLock: false });
     r.key('Escape');                                             // the path let go: the next path's settings
-    expect(field('Offset Z').value).toBe('0');
-    expect(field('Random rotate max Y').value).toBe('0');
+    expect(field('Offset min Z').value).toBe('0');
+    expect(field('Rotate max Y').value).toBe('0');
+    expect(field('Lock rotate').checked).toBe(true);
     r.click(0, 0.5); r.click(0.5, 0.5); r.key('Enter');
     await r.settle();
-    expect(r.tool.records()[1]).toMatchObject({ offset: [0, 0, 0], rotate: [0, 0, 0], scale: [1, 1, 1], randomOffset: [[0, 0, 0], [0, 0, 0]], randomRotate: [[0, 0, 0], [0, 0, 0]], randomScale: [[1, 1, 1], [1, 1, 1]] });
+    expect(r.tool.records()[1]).toMatchObject({ offsetLock: true, rotateLock: true, scaleLock: true, randomOffset: [[0, 0, 0], [0, 0, 0]], randomRotate: [[0, 0, 0], [0, 0, 0]], randomScale: [[1, 1, 1], [1, 1, 1]] });
     expect(r.tool.records()[1]!.assets).toEqual(r.tool.records()[0]!.assets);
   });
 
@@ -556,8 +583,8 @@ describe('the path tool', () => {
     await r.settle();
     r.tool.load([{ ...r.tool.records()[0]!, tangents: [null, null, new Vector3(0, 1, 0)] }]);
     r.tool.select(0);
-    // Alt+click on the first run's line, where it curves (its middle bows to about y -0.55): a point there with none set.
-    r.click(0, -0.0275, { altKey: true });
+    // A double-click on the first run's line, where it curves (its middle bows to about y -0.55): a point there with none set.
+    r.dbl(0, -0.0275);
     await r.settle();
     expect(r.tool.records()[0]!.points).toHaveLength(4);
     expect(r.tool.records()[0]!.tangents.map((h) => h?.y ?? null)).toEqual([null, null, null, 1]);
@@ -667,7 +694,10 @@ describe('the path tool', () => {
     await r.settle();
     expect(r.pts()).toEqual([[-5, 0, 0], [5, 5, 0]]);
     expect(r.edits.at(-1)).toBe('Move path point');
-    r.click(0, 0.25, { altKey: true });                         // on the line: a point there
+    r.click(0, 0.25, { altKey: true });                         // Alt+click on the line: no point now (the camera's orbit)
+    await r.settle();
+    expect(r.pts()).toHaveLength(2);
+    r.dbl(0, 0.25);                                              // double-clicked on the line: a point there
     await r.settle();
     expect(r.pts()).toHaveLength(3);
     expect(r.edits.at(-1)).toBe('Add path point');
@@ -720,34 +750,66 @@ describe('the path tool', () => {
     spacing.dispatchEvent(new Event('change'));
     await r.settle();
     expect(r.tool.records()[0]!.spacing).toBe(12.5);            // not a number: kept as it was
-    // Offset and Rotate (2026-12-12: "as x/y/z widget"): each axis's field, the path laid again with it.
-    for (const [label, key, k, v] of [['Offset', 'offset', 2, -8], ['Offset', 'offset', 1, 3], ['Rotate', 'rotate', 0, 15], ['Scale', 'scale', 0, 2.5]] as const) {
-      const f = r.host.querySelector<HTMLInputElement>(`.fx-path-xyz input[aria-label="${label} ${'XYZ'[k]}"]`)!;
+    // Offset, Rotate and Scale (2026-12-16: "Remove the offset/rotate/scale params. Instead we will use the min/max row"):
+    // locked (the default), a Min field sets Min and Max alike and the Max row is disabled.
+    for (const [label, key, k, v] of [['Offset', 'randomOffset', 2, -8], ['Offset', 'randomOffset', 1, 3], ['Rotate', 'randomRotate', 0, 15], ['Scale', 'randomScale', 0, 2.5]] as const) {
+      const f = r.host.querySelector<HTMLInputElement>(`.fx-path-xyz input[aria-label="${label} min ${'XYZ'[k]}"]`)!;
       f.value = String(v);
       f.dispatchEvent(new Event('change'));
       await r.settle();
-      expect(r.tool.records()[0]![key][k]).toBe(v);
-      expect(r.fills.at(-1)![key][k]).toBe(v);
+      expect(r.tool.records()[0]![key][0][k]).toBe(v);
+      expect(r.tool.records()[0]![key][1][k]).toBe(v);
+      expect(r.fills.at(-1)![key][1][k]).toBe(v);
+      expect(r.host.querySelector<HTMLInputElement>(`input[aria-label="${label} max ${'XYZ'[k]}"]`)!.disabled).toBe(true);
     }
-    expect(r.tool.records()[0]!.offset).toEqual([0, 3, -8]);
-    expect(r.tool.records()[0]!.scale).toEqual([2.5, 1, 1]);
-    // Offset, Rotate and Scale together, in that order.
-    const heads = Array.from(r.host.querySelectorAll('.fx-path-panel > .fx-tool-popup-row > span:first-child')).map((s) => s.textContent);
-    expect(heads.slice(heads.indexOf('Offset'), heads.indexOf('Offset') + 3)).toEqual(['Offset', 'Rotate', 'Scale']);
+    expect(r.tool.records()[0]!.randomOffset).toEqual([[0, 3, -8], [0, 3, -8]]);
+    expect(r.tool.records()[0]!.randomScale).toEqual([[2.5, 1, 1], [2.5, 1, 1]]);
+    // Each lock its own row above the Min (2026-12-16); off, the Max row its own (and back on, Max takes Min's values).
+    for (const label of ['offset', 'rotate', 'scale']) {
+      const lockRow = r.host.querySelector(`input[aria-label="Lock ${label}"]`)!.closest('.fx-tool-popup-row')!;
+      expect(lockRow.nextElementSibling!.querySelector(`input[aria-label="${label[0]!.toUpperCase()}${label.slice(1)} min X"]`)).not.toBeNull();
+    }
+    const rotLock = (): HTMLInputElement => r.host.querySelector<HTMLInputElement>('input[aria-label="Lock rotate"]')!;
+    rotLock().checked = false;
+    rotLock().dispatchEvent(new Event('change'));
+    await r.settle();
+    expect(r.tool.records()[0]!.rotateLock).toBe(false);
+    expect(r.host.querySelector<HTMLInputElement>('input[aria-label="Rotate max Y"]')!.disabled).toBe(false);
+    r.host.querySelector<HTMLInputElement>('input[aria-label="Rotate max Y"]')!.value = '40';
+    r.host.querySelector<HTMLInputElement>('input[aria-label="Rotate max Y"]')!.dispatchEvent(new Event('change'));
+    await r.settle();
+    expect(r.tool.records()[0]!.randomRotate).toEqual([[15, 0, 0], [15, 40, 0]]);
+    rotLock().checked = true;
+    rotLock().dispatchEvent(new Event('change'));
+    await r.settle();
+    expect(r.tool.records()[0]).toMatchObject({ rotateLock: true, randomRotate: [[15, 0, 0], [15, 0, 0]] });
+    // Each Min and Max row its Reset: Rotate min back to [0, 0, 0] (locked, Max with it); locked, Max's Reset unseen.
+    const rotMinReset = (): HTMLButtonElement => r.host.querySelector<HTMLButtonElement>('button[aria-label="Reset rotate min"]')!;
+    expect(r.host.querySelector<HTMLButtonElement>('button[aria-label="Reset rotate max"]')!.hidden).toBe(true);
+    expect(rotMinReset().hidden).toBe(false);
+    rotMinReset().click();
+    await r.settle();
+    expect(r.tool.records()[0]!.randomRotate).toEqual([[0, 0, 0], [0, 0, 0]]);
+    expect(rotMinReset().hidden).toBe(true);
+    // No row says Random (2026-12-16: "Remove the \"Random\" text on the rows").
+    const heads = Array.from(r.host.querySelectorAll('.fx-path-panel > .fx-tool-popup-row > span:first-child')).map((s) => s.textContent ?? '');
+    expect(heads.filter((h) => /random/i.test(h))).toEqual([]);
+    // Unlocked and as made, for the Min and Max rows below.
+    await r.tool.setFill(0, { offsetLock: false, rotateLock: false, scaleLock: false, randomOffset: [[0, 0, 0], [0, 0, 0]], randomRotate: [[0, 0, 0], [0, 0, 0]], randomScale: [[1, 1, 1], [1, 1, 1]] });
     // Random variety and trim (2026-12-12): Order, Random rotate, Random scale, Seed (and New seed), Trim; each lays it again.
     const order = r.host.querySelector<HTMLSelectElement>('select[aria-label="Order"]')!;
     expect([...order.options].map((o) => o.value)).toEqual(['alternate', 'random']);
     // The rows in order (2026-12-12: "move the seed row above the random rotate").
     const rows = Array.from(r.host.querySelectorAll('.fx-path-panel > .fx-tool-popup-row > span:first-child')).map((s) => s.textContent);
-    expect(rows.slice(rows.indexOf('Order'))).toEqual(['Order', 'Seed', 'Random offset min', 'Random offset max', 'Random rotate min', 'Random rotate max',
-      'Random scale min', 'Random scale max', 'Inset', 'Skip', 'Gaps', 'Rows', 'Bake']);
+    expect(rows.slice(rows.indexOf('Order'))).toEqual(['Order', 'Seed', 'Spacing lock', 'Spacing', 'Offset lock', 'Offset min', 'Offset max', 'Rotate lock', 'Rotate min', 'Rotate max',
+      'Scale lock', 'Scale min', 'Scale max', 'Trim', 'Skip', 'Gaps', 'Rows', 'Bake']);
     order.value = 'random';
     order.dispatchEvent(new Event('change'));
     await r.settle();
     expect(r.tool.records()[0]!.order).toBe('random');
     const field = (label: string): HTMLInputElement => r.host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
-    for (const [label, v] of [['Random offset min Z', '-1'], ['Random offset max Z', '1.5'], ['Random rotate max Y', '30'], ['Random scale min X', '0.9'],
-      ['Random scale max X', '1.2'], ['Seed', '7'], ['Inset Start', '2'], ['Inset End', '5'], ['Skip First', '1'], ['Skip Last', '2']] as const) {
+    for (const [label, v] of [['Offset min Z', '-1'], ['Offset max Z', '1.5'], ['Rotate max Y', '30'], ['Scale min X', '0.9'],
+      ['Scale max X', '1.2'], ['Seed', '7'], ['Trim Start', '2'], ['Trim End', '5'], ['Skip First', '1'], ['Skip Last', '2']] as const) {
       field(label).value = v;
       field(label).dispatchEvent(new Event('change'));
       await r.settle();
@@ -756,14 +818,23 @@ describe('the path tool', () => {
     expect(r.tool.records()[0]).toMatchObject(want);
     expect(r.fills.at(-1)).toMatchObject(want);
     // A min raised past its max takes the max with it (and a max lowered past its min, the min): never min above max.
-    field('Random scale min X').value = '3';
-    field('Random scale min X').dispatchEvent(new Event('change'));
+    field('Scale min X').value = '3';
+    field('Scale min X').dispatchEvent(new Event('change'));
     await r.settle();
     expect(r.tool.records()[0]!.randomScale).toEqual([[3, 1, 1], [3, 1, 1]]);
-    field('Random rotate max Y').value = '-20';
-    field('Random rotate max Y').dispatchEvent(new Event('change'));
+    field('Rotate max Y').value = '-20';
+    field('Rotate max Y').dispatchEvent(new Event('change'));
     await r.settle();
     expect(r.tool.records()[0]!.randomRotate).toEqual([[0, -20, 0], [0, -20, 0]]);
+    // Each of Trim to Rows its own Reset (2026-12-16): Trim [2, 5] back to [0, 0], one edit; at its default, disabled.
+    const trimReset = (): HTMLButtonElement => r.host.querySelector<HTMLButtonElement>('button[aria-label="Reset trim"]')!;
+    expect(trimReset().disabled).toBe(false);
+    trimReset().click();
+    await r.settle();
+    expect(r.tool.records()[0]!.trim).toEqual([0, 0]);
+    expect(r.edits.at(-1)).toBe('Edit path');
+    expect(trimReset().disabled).toBe(true);
+    for (const l of ['skip', 'gaps', 'rows']) expect(r.host.querySelector(`button[aria-label="Reset ${l}"]`)).not.toBeNull();
     r.host.querySelector<HTMLButtonElement>('button[aria-label="New seed"]')!.click();
     await r.settle();
     expect(r.tool.records()[0]!.seed).not.toBe(7);
@@ -773,11 +844,11 @@ describe('the path tool', () => {
     expect([...fit2.options].map((o) => o.value)).toEqual(['stretch', 'repeat', 'spaced', 'count']);
     // With none selected, the panel sets the next path's (kept).
     r.key('Escape');
-    const yaw = r.host.querySelector<HTMLInputElement>('.fx-path-xyz input[aria-label="Rotate Y"]')!;
+    const yaw = r.host.querySelector<HTMLInputElement>('.fx-path-xyz input[aria-label="Rotate min Y"]')!;
     yaw.value = '90';
     yaw.dispatchEvent(new Event('change'));
-    expect(JSON.parse(r.kv.get('forge.path.settings')!)).toMatchObject({ rotate: [0, 90, 0] });
-    expect(r.tool.records()[0]!.rotate).toEqual([15, 0, 0]);
+    expect(JSON.parse(r.kv.get('forge.path.settings')!)).toMatchObject({ randomRotate: [[0, 90, 0], [0, 90, 0]] });
+    expect(r.tool.records()[0]!.randomRotate).toEqual([[0, -20, 0], [0, -20, 0]]);
   });
 
   it('never lets a path go by a hand edit (2026-12-13: "it must go through the button"): one edited is named to be put back, kept; its folder deleted, it goes with it', async () => {
@@ -831,7 +902,7 @@ describe('the path tool', () => {
     const f = new Object3D();
     r.folders.push(f);
     r.pieces.set(f, 'as loaded');
-    r.tool.load([{ name: 'Fence', folder: f, points: [new Vector3(0, 0, 0), new Vector3(5, 0, 0)], mode: 'line', placeAs: 'prop', count: 10, tangents: [new Vector3(1, 0, 0), null], closed: false, assets: ['MP2:a'], fit: 'stretch', rotate: [0, 0, 0], offset: [0, 0, 0], scale: [1, 1, 1], tilt: false, slope: false, spacing: 0, order: 'alternate', seed: 1, randomOffset: [[0, 0, 0], [0, 0, 0]], randomRotate: [[0, 0, 0], [0, 0, 0]], randomScale: [[1, 1, 1], [1, 1, 1]], trim: [0, 0], fixed: false, maxSlope: 90, gaps: [1, 0], rows: [1, 100], skip: [0, 0] }]);
+    r.tool.load([{ name: 'Fence', folder: f, points: [new Vector3(0, 0, 0), new Vector3(5, 0, 0)], mode: 'line', placeAs: 'prop', count: 10, tangents: [new Vector3(1, 0, 0), null], closed: false, assets: ['MP2:a'], fit: 'stretch', tilt: false, slope: false, spacing: 0, spacingMax: 0, order: 'alternate', seed: 1, randomOffset: [[0, 0, 0], [0, 0, 0]], randomRotate: [[0, 0, 0], [0, 0, 0]], randomScale: [[1, 1, 1], [1, 1, 1]], trim: [0, 0], fixed: false, maxSlope: 90, gaps: [1, 0], rows: [1, 100], skip: [0, 0], spacingLock: true, offsetLock: true, rotateLock: true, scaleLock: true }]);
     expect(r.tool.tampered()).toEqual([]);
     expect(r.tool.records()[0]!.name).toBe('Fence');
     r.tool.reset();
@@ -851,18 +922,18 @@ describe('the path tool\'s agent operations', () => {
   it('path.draw lays a path with the Tool panel\'s settings, one edit; path.list reads it back in the same words', async () => {
     const r = rig();
     const edits = r.edits.length;
-    const out = await runAgentPath(r.tool, 'path.draw', { points: [[0, 0, 0], [10, 0, 0], [10, 0, 10]], assets: ['MP2:b_wall'], fit: 'spaced', spacing: 50, snapToSurface: true, turnWithPath: false, inset: [5, 0], rows: [2, 80] }) as { index: number; name: string };
+    const out = await runAgentPath(r.tool, 'path.draw', { points: [[0, 0, 0], [10, 0, 0], [10, 0, 10]], assets: ['MP2:b_wall'], fit: 'spaced', spacing: 50, snapToSurface: true, turnWithPath: false, trim: [5, 0], rows: [2, 80] }) as { index: number; name: string };
     expect(out).toEqual({ index: 0, name: 'Path 1' });
     expect(r.edits.slice(edits)).toEqual(['Draw path']);
     const rec = r.tool.records()[0]!;
     expect(rec).toMatchObject({ assets: ['MP2:b_wall'], fit: 'spaced', spacing: 50, tilt: false, fixed: true, trim: [5, 0], rows: [2, 80] });
     const list = await runAgentPath(r.tool, 'path.list', {}) as { paths: Record<string, unknown>[] };
     expect(list.paths[0]).toMatchObject({ index: 0, name: 'Path 1', closed: false, points: [[0, 0, 0], [10, 0, 0], [10, 0, 10]], assets: ['MP2:b_wall'],
-      fit: 'spaced', spacing: 50, snapToSurface: true, turnWithPath: false, inset: [5, 0], rows: [2, 80] });
+      fit: 'spaced', spacing: 50, snapToSurface: true, turnWithPath: false, trim: [5, 0], rows: [2, 80] });
     // The next path from the defaults again, as a person's next path is; the Tool panel's own piece, not the one the
     // agent named for that path alone.
     await runAgentPath(r.tool, 'path.draw', { points: [[0, 0, 0], [5, 0, 0]] });
-    expect(r.tool.records()[1]).toMatchObject({ fit: 'stretch', tilt: true, fixed: false, trim: [0, 0], assets: ['MP2:a_fence'] });
+    expect(r.tool.records()[1]).toMatchObject({ fit: 'repeat', tilt: true, fixed: false, trim: [0, 0], assets: ['MP2:a_fence'] });
   });
 
   it('path.set changes points, closed, mode and settings in one edit, held to the panel\'s bounds; reverse, bake and delete', async () => {

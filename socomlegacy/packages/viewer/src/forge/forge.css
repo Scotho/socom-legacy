@@ -26,11 +26,12 @@ body.forge-page {
      `var(--fx-divider)` to bring it back. */
   --fx-col-rule: transparent;
   --fx-status: 24px;
-  --fx-control-h: 24px;
-  --fx-tool-h: 24px;
-  --fx-row-h: 26px;
-  --fx-tab-h: 26px;
-  --fx-outline-h: 22px;                  /* the Outliner's rows */
+  /* Thinner again (the owner, 2026-12-16: "thin and sharp"; were control 24, tool 24, row 26, tab 26, outline 22). */
+  --fx-control-h: 22px;
+  --fx-tool-h: 22px;
+  --fx-row-h: 22px;
+  --fx-tab-h: 24px;
+  --fx-outline-h: 20px;                  /* the Outliner's rows */
   --fx-left: 270px;
   --fx-right: 360px;                       /* the Inspector's transform rows whole: caption, three fields, reset */
   --fx-dock-top: 0px;
@@ -443,10 +444,10 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
   flex: 0 0 auto;
   display: flex;
   align-items: flex-end;
-  gap: 4px;
+  gap: 0;
   flex-wrap: nowrap;
   overflow-x: auto;
-  padding: 3px 4px 0;
+  padding: 0;
   background: var(--fx-panel);
   border-bottom: 1px solid var(--fx-edge);
   z-index: var(--fx-z-local);
@@ -456,24 +457,22 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
   flex: 0 0 auto;
   min-width: 0;
   max-width: 180px;
-  min-height: 28px;
-  padding: 0 var(--s2u-space-2);
+  min-height: var(--fx-tab-h);
+  padding: 0 10px;
   overflow: hidden;
-  border: 1px solid var(--fx-edge);
-  border-bottom-color: transparent;
-  border-radius: var(--fx-radius) var(--fx-radius) 0 0;
+  border: 0;
+  border-right: 1px solid var(--fx-edge);
+  border-radius: 0;
   background: var(--fx-panel-2);
   color: var(--fx-dim);
-  font: var(--fx-type-caption);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font: var(--fx-type-control);
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: grab;
 }
 .fx-panel-dragging .fx-dock-tab { cursor: grabbing; }
 .fx-dock-tab:hover { color: var(--fx-text); background: var(--fx-hover); }
-.fx-dock-tab[aria-selected="true"] { color: var(--fx-text); background: var(--fx-panel); border-color: var(--fx-edge); border-bottom-color: var(--fx-panel); }
+.fx-dock-tab[aria-selected="true"] { color: var(--fx-text-strong); background: var(--fx-panel); box-shadow: inset 0 2px 0 var(--fx-gold); }
 /* FUI-1 fix-up: a card registered into a dock (the starters') takes the dock's width (290 px, 240 px at 760 px), not the
    dialog's 420 px; nothing in it runs past the dock's edge. The dialog's cards (`.fx-modal .fx-card`) are unchanged. */
 :is(.fx-dock, .fx-workbench) .fx-card {
@@ -523,7 +522,7 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
   color: var(--fx-text);
 }
 .fx-panel-head .fx-dim { font: var(--fx-type-caption); }
-.fx-chip { display: inline-flex; align-items: center; gap: var(--s2u-space-1); height: 24px; padding: 0 10px; border-color: var(--fx-control-edge); border-radius: var(--fx-radius-pill); }
+.fx-chip { display: inline-flex; align-items: center; gap: var(--s2u-space-1); height: var(--fx-control-h); padding: 0 8px; border-color: var(--fx-control-edge); border-radius: var(--fx-radius-pill); }
 /* A chip a tab does not use (the Props tab's All and Favourites, the Programs tab's filter) is gone, its `inline-flex` notwithstanding. */
 .fx-chip[hidden] { display: none; }
 .fx-chip:hover { background: var(--fx-hover); }
@@ -2217,7 +2216,7 @@ body .fx-tool-popup.fx-tool-menu-list > .fx-tool > .fx-billboard-icon { display:
 
 /* Other's More... (`moreTools`): its tools in a popup under the button. */
 .fx-more-tools { position: relative; display: inline-flex; }
-.fx-more-popup { position: fixed; z-index: var(--fx-z-more-popup); display: flex; flex-direction: column; gap: 2px; padding: 4px; background: var(--fx-panel); border: 1px solid var(--fx-divider); border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,0.4); }
+.fx-more-popup { position: fixed; z-index: var(--fx-z-more-popup); display: flex; flex-direction: column; gap: 2px; padding: 4px; background: var(--fx-panel); border: 1px solid var(--fx-divider); border-radius: var(--fx-radius); box-shadow: 0 6px 18px rgba(0,0,0,0.4); }
 .fx-more-popup[hidden] { display: none; }
 .fx-more-popup .fx-tool { justify-content: flex-start; white-space: nowrap; }
 /* An ambient effect's tile: its sound's play button where a prop's star is. */
@@ -2251,19 +2250,43 @@ body .fx-tool-popup.fx-tool-menu-list > .fx-tool > .fx-billboard-icon { display:
 }
 .fx-dg-tab:hover { opacity: 1; background: var(--fx-hover); }
 .fx-dg-tab[aria-selected="true"] { opacity: 1; color: var(--fx-text); background: var(--fx-panel); box-shadow: inset 0 2px 0 var(--fx-gold); }
-/* Each tab outlined (the owner, 2026-11-11: "they all blend in with each other"): its own edge on top and both sides,
-   a face a step off the strip's, the chosen one joined to its body below (no bottom edge, the panel's colour). */
-.fx-dg-tabs { gap: 2px; padding: 3px 3px 0; }
+/* Lean and square (the owner, 2026-12-16: "not as round and bubbly ... more lean and squareish"; were outlined, rounded
+   tabs with gaps on a padded strip, 2026-11-11): flush square tabs split by a hairline, the open one the panel's face with a
+   thin accent rule on top and joined to its body below. */
+.fx-dg-tabs { gap: 0; padding: 0; min-height: var(--fx-tab-h); }
 .fx-dg-tab {
-  height: var(--fx-control-h); opacity: 0.88; border: 1px solid color-mix(in srgb, var(--fx-edge) 70%, var(--fx-text) 30%); border-bottom: 0;
-  border-radius: var(--fx-radius) var(--fx-radius) 0 0; background: color-mix(in srgb, var(--fx-panel-2) 70%, var(--fx-panel) 30%);
+  height: var(--fx-tab-h); gap: 5px; padding: 0 10px; border: 0; border-right: 1px solid var(--fx-edge); border-radius: 0;
+  opacity: 1; color: var(--fx-dim); background: transparent; font: var(--fx-type-control); letter-spacing: 0;
 }
-.fx-dg-tab[aria-selected="true"] { border-color: color-mix(in srgb, var(--fx-gold) 45%, var(--fx-edge)); margin-bottom: -1px; height: calc(var(--fx-tab-h) + 1px); }
-/* A little larger and roomier (the owner, 2026-11-11: "a bit large and ... more room to breathe, not too large"): 13 px
-   words (the body's), wider padding, a taller tab and strip. */
-.fx-dg-tabs { min-height: calc(var(--fx-tab-h) + 4px); }
-.fx-dg-tab { height: var(--fx-tab-h); gap: 6px; padding: 0 10px; font: var(--fx-type-body); letter-spacing: 0.02em; }
-.fx-dg-tab-icon > .fx-ico { width: 15px; height: 15px; }
+.fx-dg-tab:hover { color: var(--fx-text); background: var(--fx-hover); }
+.fx-dg-tab[aria-selected="true"] { color: var(--fx-text-strong); background: var(--fx-panel); box-shadow: inset 0 2px 0 var(--fx-gold); margin-bottom: -1px; height: calc(var(--fx-tab-h) + 1px); }
+.fx-dg-tab-icon > .fx-ico { width: 13px; height: 13px; }
+/* A strip past its group's width (the owner, 2026-12-16: "Dont have a horizontal scroll bar. It should just overflow ...
+   have a gradient fade at the end, to show that there is more"): no scroll bar (the wheel scrolls it, `dockShell.ts`
+   `wireStrip`); a fade held at whichever end hides tabs (`is-more-start` / `is-more-end`), the strip's own face over its
+   last tabs. `position: relative` makes the strip its tabs' offset parent (the drag reads their untouched place). */
+.fx-dg-tabs { position: relative; scrollbar-width: none; }
+.fx-dg-tabs::-webkit-scrollbar { display: none; }
+.fx-dg-tabs::before, .fx-dg-tabs::after {
+  content: ""; position: sticky; z-index: 2; flex: none; align-self: stretch; width: 28px; pointer-events: none;
+  opacity: 0; transition: opacity 120ms;
+}
+.fx-dg-tabs::before { order: -1; left: 0; margin-right: -28px; background: linear-gradient(to right, var(--fx-panel-2), transparent); }
+.fx-dg-tabs::after { order: 9999; right: 0; margin-left: -28px; background: linear-gradient(to left, var(--fx-panel-2), transparent); }
+.fx-dg-tabs.is-more-start::before, .fx-dg-tabs.is-more-end::after { opacity: 1; }
+/* Reordering (the owner, 2026-12-16: "don't show a line, instead animate the tabs moving to their positions"): the tabs
+   ease aside to open the gap a drop would fill; the dragged one rides under the pointer, over them, and dims where it
+   was while it is over another strip. */
+.fx-dg-tab { transition: transform 140ms ease; }
+.fx-dg-tab.is-drag-source { opacity: 0.4; }
+/* Where a tab from another strip would land: its outline in gold in the gap, its word in it (`dockShell.ts` `slot`). */
+.fx-dg-slot {
+  position: absolute; top: 0; bottom: 0; z-index: 1; box-sizing: border-box; display: flex; align-items: center; padding: 0 10px;
+  overflow: hidden; border: 1px dashed var(--fx-gold); color: var(--fx-gold); background: color-mix(in srgb, var(--fx-gold) 14%, var(--fx-panel));
+  box-shadow: inset 0 2px 0 var(--fx-gold); font: var(--fx-type-control); white-space: nowrap; pointer-events: none;
+  transition: left 140ms ease, width 140ms ease;
+}
+.fx-dg-tab.is-lifted { z-index: 1; opacity: 1; transition: none; color: var(--fx-text-strong); background: var(--fx-panel); box-shadow: inset 0 2px 0 var(--fx-gold), var(--fx-lift); }
 /* The toolbar's menu bar (File, Edit, Window): flat titles; an open menu's list stands in the body, under its title. */
 .fx-menubar { display: flex; align-items: center; gap: 0; height: calc(var(--fx-tool-h) + 2px); padding-right: 6px; border-right: 1px solid var(--fx-edge); }
 .fx-menubar-menu { position: relative; }
@@ -2324,7 +2347,7 @@ body .fx-tool-popup.fx-tool-menu-list > .fx-tool > .fx-billboard-icon { display:
 /* A tab dragged: its word under the pointer, where it would dock drawn in gold. */
 .fx-dg-preview { position: absolute; z-index: var(--fx-z-menu); border: 2px solid var(--fx-gold); border-radius: var(--fx-radius); background: color-mix(in srgb, var(--fx-gold) 18%, transparent); pointer-events: none; transition: left 80ms, top 80ms, width 80ms, height 80ms; }
 .fx-dg-preview[hidden] { display: none; }
-.fx-dg-preview.is-bar { border: 0; border-radius: 2px; background: var(--fx-gold); transition: none; }
+.fx-dg-ghost[hidden] { display: none; }
 .fx-dg-ghost { position: fixed; z-index: var(--fx-z-menu); padding: 4px 10px; border: 1px solid var(--fx-gold); border-radius: var(--fx-radius); color: var(--fx-text); background: var(--fx-panel); box-shadow: var(--fx-lift); font: var(--fx-type-control); pointer-events: none; }
 body.fx-dg-dragging, body.fx-dg-dragging * { cursor: grabbing !important; user-select: none; }
 
@@ -2337,7 +2360,7 @@ body.fx-dg-dragging, body.fx-dg-dragging * { cursor: grabbing !important; user-s
 }
 .fx-dg-compass[hidden] { display: none; }
 .fx-dg-target {
-  display: grid; place-items: center; border: 1px solid var(--fx-edge); border-radius: 6px; color: var(--fx-text);
+  display: grid; place-items: center; border: 1px solid var(--fx-edge); border-radius: var(--fx-radius); color: var(--fx-text);
   background: color-mix(in srgb, var(--fx-panel) 92%, transparent); box-shadow: var(--fx-lift); font: var(--fx-type-caption); font-weight: 600;
 }
 .fx-dg-target--top { grid-column: 2; grid-row: 1; }
@@ -2493,7 +2516,7 @@ body.forge-page:not(.is-playing) > .mu-touch-menu { display: none; }
 .fx-asset-picker {
   position: fixed; z-index: 1000; display: flex; flex-direction: column; width: 380px; height: min(560px, 80vh);
   padding: 0 8px 8px; box-sizing: border-box; background: var(--fx-panel); border: 1px solid var(--fx-edge);
-  border-radius: 6px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5); overflow: hidden;
+  border-radius: var(--fx-radius); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5); overflow: hidden;
   /* Resized by its corner (the Forge's owner (crispy, OT.R112), 2026-11-13: "movable and resizable"). */
   resize: both; min-width: 260px; min-height: 240px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
 }
@@ -2540,7 +2563,7 @@ body.forge-page option[value="*custom"]:is(:hover, :focus-visible) { color: var(
 
 /* A node: its command, its number, its remove; then its own rows (the Inspector's editors). */
 .fx-sg-node { --fam: var(--sg-flow); position: relative; flex: 0 0 auto; width: 290px; box-sizing: border-box; background: var(--fx-panel-2);
-  border: 1px solid color-mix(in srgb, var(--fam) 55%, var(--fx-edge)); border-top: 4px solid var(--fam); border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--fam) 55%, var(--fx-edge)); border-top: 4px solid var(--fam); border-radius: var(--fx-radius);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4); cursor: default; text-align: left; }
 .fx-sg-node.is-on { outline: 2px solid var(--fx-gold); outline-offset: 2px; }
 .fx-sg-fam-media { --fam: var(--sg-media); }
@@ -2599,7 +2622,7 @@ body.forge-page option[value="*custom"]:is(:hover, :focus-visible) { color: var(
 
 /* The + menu. */
 .fx-sg-menu { position: absolute; z-index: 5; display: flex; flex-direction: column; min-width: 230px; padding: 4px; background: var(--fx-panel-2);
-  border: 1px solid var(--fx-edge); border-radius: 6px; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5); cursor: default; }
+  border: 1px solid var(--fx-edge); border-radius: var(--fx-radius); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5); cursor: default; }
 .fx-sg-menu-sep { height: 1px; margin: 4px 6px; background: var(--fx-edge); }
 .fx-sg-menu-item { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 0; border-radius: 4px; background: transparent; color: var(--fx-text); text-align: left; cursor: pointer; font: var(--fx-type-control); }
 .fx-sg-menu-item .fx-sg-cmd { min-width: 62px; }
@@ -2646,7 +2669,7 @@ body.forge-page option[value="*custom"]:is(:hover, :focus-visible) { color: var(
 
 /* The Script editor's switch: the map's script or the selected object's. */
 .fx-sg-bar-left { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
-.fx-sg-views { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--fx-edge); border-radius: 6px; }
+.fx-sg-views { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--fx-edge); border-radius: var(--fx-radius); }
 .fx-sg-view { height: 22px; padding: 0 10px; font-size: 12px; }
 .fx-sg-view.is-on { color: var(--fx-on-accent); background: var(--fx-gold); }
 /* The Map panel's Script row: the map script's button and its count. */
@@ -3061,6 +3084,19 @@ body .fx-paint-tools > button.fx-paint-apply > canvas.fx-paint-apply-picture[hid
 .fx-tool-settings .fx-tool-popup-row.fx-shape-setting > button.fx-shape-reset,
 .fx-tool-popup-row.fx-shape-setting > button.fx-shape-reset { justify-self: start; width: auto; max-width: 100%; padding: 1px 12px; }
 :is(.fx-inspector, .fx-prop-table, .fx-inspect-data) dd .fx-tool.fx-inspect-button { width: auto; max-width: 100%; justify-self: start; padding: 0 12px; }
+/* Every action button in the accent (the owner, 2026-12-16: "all action buttons in the app should not be black on a black
+   background, they should use the accent color"): a press that does a thing -- a heading's Reset, Preset, Reverse, New;
+   the paint tools' Apply; the Saves rows' and the workspace's Back (`.fx-action`) -- as `.fx-tool.fx-primary` is. Tabs,
+   toggles, filters and pickers keep their own faces. `body` and the paint row's own selector outweigh each one's rule. */
+body :is(.fx-shape-reset, .fx-chip.fx-setting-reset, .fx-tool.fx-action, .fx-paint-tools > button.fx-paint-apply) {
+  color: var(--fx-on-accent); background: var(--fx-gold); border-color: var(--fx-gold);
+}
+body :is(.fx-shape-reset, .fx-chip.fx-setting-reset, .fx-tool.fx-action, .fx-paint-tools > button.fx-paint-apply):hover:not(:disabled) {
+  color: var(--fx-on-accent); background: var(--fx-gold-hi); border-color: var(--fx-gold-hi);
+}
+body :is(.fx-shape-reset, .fx-chip.fx-setting-reset, .fx-tool.fx-action):disabled { opacity: 0.45; cursor: default; }
+/* What Apply lays, after its word: in the accent's ink, not the dim grey (unreadable on the accent). */
+body .fx-paint-tools > button.fx-paint-apply > .fx-paint-apply-what { color: inherit; opacity: 0.8; }
 .fx-shape-setting { grid-template-columns: 110px 1fr; font: var(--fx-type-caption); }
 .fx-shape-num { display: flex; align-items: center; gap: var(--s2u-space-1); }
 .fx-shape-num .fx-num { width: 80px; }
@@ -3146,6 +3182,13 @@ body .fx-tool-mode .fx-mode-section .fx-asset-tabs { flex-wrap: wrap; height: au
 .fx-tool-settings .fx-tool-popup-row.fx-shape-setting > :not(:first-child) { align-self: center; justify-self: stretch; min-width: 0; margin: 2px 6px; }
 .fx-tool-settings .fx-tool-popup-row.fx-shape-setting > input[type="checkbox"] { justify-self: start; }
 .fx-tool-settings .fx-tool-popup-row.fx-shape-setting > .fx-select { width: auto; }
+/* One row height for every row (the owner, 2026-12-16: "the row height/padding inconsistent ... make sure all row heights
+   are consistent"): each row a control's height and its margins, whatever it holds -- a select (was 24px, its row 29), a
+   number or X/Y/Z field (22, 27), a checkbox (14, 22) or a button -- its controls held to the control height. */
+.fx-tool-settings .fx-tool-popup-row.fx-shape-setting { box-sizing: border-box; min-height: calc(var(--fx-control-h) + 5px); }
+.fx-tool-settings .fx-tool-popup-row.fx-shape-setting :is(select, input:not([type="checkbox"]):not([type="range"]), button) {
+  box-sizing: border-box; height: var(--fx-control-h); min-height: 0;
+}
 :where(.fx-tool-settings .fx-tool-popup-row.fx-shape-setting:nth-child(even of .fx-shape-setting:not([hidden]))) { background: var(--fx-row-stripe); }
 .fx-tool-settings > .fx-ai-legend > :not(:first-child):not(.fx-shape-setting) { margin: var(--s2u-space-1) var(--s2u-space-3); }
 .fx-tool-settings .fx-shape-settings-head:not(:first-child) { padding: var(--s2u-space-1) 0; }
@@ -3303,7 +3346,7 @@ body.forge-page .fx-tool-settings > .fx-texture-section .fx-texture-row > .fx-fi
 /* Appearance's themes (`./theme`): a card each, the editor drawn small in its own colours (`./themes.css` sets them). */
 .fx-theme-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--s2u-space-3); margin-top: var(--s2u-space-2); }
 .fx-theme-card { display: flex; flex-direction: column; gap: var(--s2u-space-2); padding: 8px; text-align: left; color: var(--fx-text); background: var(--fx-panel-2);
-  border: 2px solid transparent; border-radius: calc(var(--fx-radius) + 4px); cursor: pointer; transition: border-color var(--s2u-dur-fast) var(--s2u-ease), transform var(--s2u-dur-fast) var(--s2u-ease); }
+  border: 2px solid transparent; border-radius: var(--fx-radius); cursor: pointer; transition: border-color var(--s2u-dur-fast) var(--s2u-ease), transform var(--s2u-dur-fast) var(--s2u-ease); }
 .fx-theme-card:hover { border-color: var(--fx-edge-hi); transform: translateY(-1px); }
 .fx-theme-card.is-on { border-color: var(--fx-gold); }
 .fx-theme-words { display: flex; flex-direction: column; gap: 2px; padding: 0 2px 2px; }
@@ -3399,7 +3442,7 @@ body.forge-page .fx-tool-settings > .fx-texture-section .fx-texture-row > .fx-fi
   color: var(--fx-text);
   background: color-mix(in srgb, var(--fx-gold) 16%, var(--fx-panel));
   border: 1.5px dashed var(--fx-gold);
-  border-radius: 6px;
+  border-radius: var(--fx-radius);
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.45);
   cursor: pointer;
   white-space: nowrap;
@@ -3454,6 +3497,9 @@ body.forge-page .fx-tool-settings > .fx-texture-section .fx-texture-row > .fx-fi
 /* The Path tool's two-number rows (Random scale's Min / Max, Trim's Start / End) and its seed with its New button. */
 .fx-path-xyz.is-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .fx-path-xyz.is-pair .fx-field > span { width: auto; padding: 0 5px; }   /* "Min", "Start": wider than an axis letter */
+/* Spacing's row (2026-12-16): its Min and Max fields, the lock at the end of the same line. */
+.fx-path-spacing > .fx-path-xyz { flex: 1 1 auto; min-width: 0; }
+.fx-path-spacing > input[type="checkbox"] { flex: none; }
 .fx-path-seed { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .fx-path-seed .fx-num { flex: 1 1 auto; min-width: 0; }
 :where(.fx-inspector .fx-fields > .fx-field-row:nth-child(even of :not([hidden]))),
@@ -3474,7 +3520,7 @@ body.forge-page .fx-tool-settings > .fx-texture-section .fx-texture-row > .fx-fi
 .fx-assets[data-view="grid"] > li[data-asset] {
   background: color-mix(in srgb, var(--fx-panel-2) 55%, transparent);
   border: 1px solid transparent;
-  border-radius: calc(var(--fx-radius) + 2px);
+  border-radius: var(--fx-radius);
   transition: background var(--s2u-dur-fast) var(--s2u-ease), border-color var(--s2u-dur-fast) var(--s2u-ease);
 }
 .fx-assets[data-view="grid"] > li[data-asset]:hover { background: var(--fx-hover); border-color: var(--fx-edge-hi); }
@@ -3659,7 +3705,7 @@ body.forge-page .fx-tool-settings > .fx-texture-section .fx-texture-row > .fx-fi
 .fx-subfold {
   margin: 0 0 6px;
   border: 1px solid var(--fx-divider);
-  border-radius: calc(var(--fx-radius) + 2px);
+  border-radius: var(--fx-radius);
   background: color-mix(in srgb, var(--fx-panel-2) 35%, transparent);
   overflow: hidden;
 }
@@ -3859,6 +3905,9 @@ body.fx-dg-popout-page { margin: 0; height: 100vh; overflow: hidden; background:
 .fx-scatter-count { font: var(--fx-type-caption); color: var(--fx-dim); }
 .fx-scatter-count.is-near { color: var(--fx-gold); }
 .fx-scatter-count.is-full { color: var(--fx-alert); }
+/* Clear: the accent's button (`.fx-tool.fx-primary`) across the panel, under its last row. */
+.fx-scatter-clear { display: flex; justify-content: center; align-items: center; width: 100%; margin-top: 8px; }
+.fx-scatter-clear:disabled { opacity: 0.45; cursor: default; }
 /* One row of square cards (the Forge's owner (OT.R112), 2026-12-01: "smaller ... a 1:1 ratio ... max 1 row, after that overflow scroll"):
    the name its tooltip. */
 .fx-scatter-tiles { display: flex; flex-wrap: nowrap; gap: 4px; flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; padding-bottom: 4px; scrollbar-width: thin; }
@@ -3982,6 +4031,9 @@ body.fx-dg-popout-page { margin: 0; height: 100vh; overflow: hidden; background:
   pointer-events: auto;   /* its layer passes clicks through; a handle takes them */
 }
 .fx-path-tangent[hidden] { display: none; }
+/* The picked point's tangent stems, from it to each handle, under the handles (`pathTool.ts` `tangentSvg`). */
+.fx-path-tangent-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.fx-path-tangent-lines > line { stroke: var(--fx-text-strong); stroke-width: 1; }
 .fx-path-tangent:hover, .fx-path-tangent.is-dragging { background: var(--fx-text); cursor: grabbing; }
 .fx-measure-handle:hover, .fx-measure-handle.is-dragging { background: var(--fx-text); border-color: var(--fx-gold); }
 /* Alt over a selected path's line: where Alt+click adds a point (a hollow dot; the click passes through to the viewport). */
@@ -4012,3 +4064,4 @@ body.fx-dg-popout-page { margin: 0; height: 100vh; overflow: hidden; background:
   background: linear-gradient(var(--fx-gold), var(--fx-gold)) center / 2px 100% no-repeat,
               linear-gradient(var(--fx-gold), var(--fx-gold)) center / 100% 2px no-repeat; }
 .fx-measure-snap.is-surface { border-radius: 50%; }
+

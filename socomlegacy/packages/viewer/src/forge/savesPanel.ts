@@ -73,7 +73,7 @@ export function savesCard(doc: Document, h: SavesPanelHandlers): HTMLElement {
     const button = (label: string, act: () => void): HTMLButtonElement => {
       const b = doc.createElement('button');
       b.type = 'button';
-      b.className = 'fx-tool';
+      b.className = 'fx-tool fx-action';
       b.textContent = label;
       b.addEventListener('click', act);
       return b;
@@ -96,7 +96,7 @@ export function savesCard(doc: Document, h: SavesPanelHandlers): HTMLElement {
     if (u.whole && h.onSetAside) {
       const b = doc.createElement('button');
       b.type = 'button';
-      b.className = 'fx-tool';
+      b.className = 'fx-tool fx-action';
       b.textContent = 'Set aside';
       b.title = 'Keep this list as it was, under its own name in this browser, so saving works again';
       b.addEventListener('click', () => h.onSetAside?.());
@@ -130,7 +130,7 @@ export function savesCard(doc: Document, h: SavesPanelHandlers): HTMLElement {
       const button = (label: string, act: () => void): HTMLButtonElement => {
         const b = doc.createElement('button');
         b.type = 'button';
-        b.className = 'fx-tool';
+        b.className = 'fx-tool fx-action';
         b.textContent = label;
         b.addEventListener('click', act);
         return b;
@@ -155,7 +155,7 @@ export function savesCard(doc: Document, h: SavesPanelHandlers): HTMLElement {
   const footButton = (label: string, primary: boolean, act: () => void): HTMLButtonElement => {
     const b = doc.createElement('button');
     b.type = 'button';
-    b.className = primary ? 'fx-tool fx-primary' : 'fx-tool';
+    b.className = primary ? 'fx-tool fx-primary' : 'fx-tool fx-action';
     b.textContent = label;
     b.dataset['padItem'] = '';
     b.addEventListener('click', act);

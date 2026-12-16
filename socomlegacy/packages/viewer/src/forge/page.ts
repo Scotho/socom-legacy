@@ -194,9 +194,9 @@ import { BoundsView, mapPropBoxes } from './boundsView';
 import { orderChildren, setAttr, setHidden } from './domWrite';
 import { MEASURE_GROUND_GAP, MEASURE_KEYS_HELP, MEASURE_MODES, MEASURE_RADIUS_MAX, MEASURE_RADIUS_MIN, MEASURE_UNITS, MeasureTool, measureOf, measureSettingsOf, SNAP_LABELS, SNAP_ORDER, type MeasureMode, type MeasureSettings, type MeasureUnits } from './measureTool';
 import { ScatterBrush } from './scatterBrush';
-import { PATH_DEFAULTS, PathTool, pathCorners, pathVarietyOf, type PathRecord } from './pathTool';
-import { alongAxis, groundYsWithout, offsetPoints, pieceAsClutter, groundNormal, slotSkipped, slotAtEnds, rowOffsets, tooSteep, pathRandom, pathSeat, pieceAt, pieceStretch, pieceTurn, slotNudge, slotVariety, type LengthAxis } from './pathFill';
-import { countSlots, fillCurve, sampleSpline, splitRuns, trimLine } from './pathSpline';
+import { PATH_DEFAULTS, PathTool, pathCorners, pathSpacingMaxOf, pathVarietyOf, type PathRangeXyz, type PathRecord } from './pathTool';
+import { PATH_SEAT_REACH, alongAxis, pathFootprint, groundYsWithout, offsetPoints, pieceAsClutter, groundNormal, slotSkipped, slotAtEnds, rowOffsets, tooSteep, pathRandom, pathSeat, pieceAt, pieceStretch, pieceTurn, slotNudge, slotVariety, type LengthAxis } from './pathFill';
+import { countSlots, fillCurve, joinRuns, sampleSpline, splitRuns, trimLine } from './pathSpline';
 import { ViewportClaim } from './viewportClaim';
 import { buildSurfaceInspector } from './panels/surfaceInspector';
 import { buildScriptGraph, type FlagUse, type GraphStep, type LegendFlag, type LegendSequence, type ScriptView } from './panels/scriptGraph';
@@ -4211,6 +4211,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       return r;
     },
     erase: (rs) => { for (const r of rs) removeRoot(r); refreshBox(); },
+    // Everything placed in the Outliner's Scatter folder (its sub-folders' too); the folder itself kept for the next stroke.
+    scattered: () => {
+      const f = folders.find((x) => folderName(x) === SCATTER_FOLDER_NAME);
+      return f ? descendantsOf(f).filter((o) => roots.includes(o)) : [];
+    },
     commit: (placed, erased) => {
       const asProps = scatterAsProps;
       scatterAsProps = 0;
@@ -4797,7 +4802,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    */
   /** Why a hand edit of a path's pieces is refused (`names`: their paths), and the way to edit them. */
   const pathBrokenWords = (names: readonly string[]): string =>
-    `${names.length === 1 ? `${names[0]} is a path` : `${names.join(', ')} are paths`}: edit ${names.length === 1 ? 'it' : 'them'} with the Path tool (Inspector: Edit path), or Bake as Objects to edit the pieces by hand`;
+    `${names.length === 1 ? `${names[0]} is a path` : `${names.join(', ')} are paths`}: edit ${names.length === 1 ? 'it' : 'them'} with the Path tool (pick its folder), or Bake as Objects to edit the pieces by hand`;
   /** The path holding `o` (its folder or one above it), by name; null where none does. */
   const pathHolding = (o: Object3D): string | null => {
     for (let f = parentOf.get(o); f; f = parentOf.get(f)) { const n = paths?.pathOfFolder(f); if (n) return n; }
@@ -7143,9 +7148,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         name: p.name, folder, points: p.points.map((q) => [q.x, q.y, q.z] as [number, number, number]), ...(p.closed ? { closed: true as const } : {}),
         ...(p.mode === 'line' ? { line: true as const } : {}),
         ...(p.tangents.some((h) => h) ? { tangents: p.tangents.flatMap((h, i) => (h ? [[i, h.x, h.y, h.z] as [number, number, number, number]] : [])) } : {}),
-        assets: [...p.assets], fit: p.fit, ...(p.fit === 'count' ? { count: p.count } : {}), ...(p.spacing ? { spacing: p.spacing } : {}), ...(p.offset.some((c) => c !== 0) ? { offset: [...p.offset] as [number, number, number] } : {}),
-        ...(p.scale.some((c) => c !== 1) ? { scale: [...p.scale] as [number, number, number] } : {}),
-        ...(p.rotate.some((c) => c !== 0) ? { rotate: [...p.rotate] as [number, number, number] } : {}),
+        assets: [...p.assets], fit: p.fit, ...(p.fit === 'count' ? { count: p.count } : {}), ...(p.spacing ? { spacing: p.spacing } : {}), ...(p.spacingMax > p.spacing ? { spacingMax: p.spacingMax } : {}),
+        // Spacing's lock kept only where it is off with its Min and Max the same: unset, it reads on exactly there (`pathVarietyOf`).
+        ...(!p.spacingLock && p.spacingMax === p.spacing ? { spacingLock: false as const } : {}),
+        // Offset's, Rotate's and Scale's locks likewise (2026-12-16): kept only where off with Min and Max the same.
+        ...(!p.offsetLock && p.randomOffset[0].every((c, k) => c === p.randomOffset[1][k]) ? { offsetLock: false as const } : {}),
+        ...(!p.rotateLock && p.randomRotate[0].every((c, k) => c === p.randomRotate[1][k]) ? { rotateLock: false as const } : {}),
+        ...(!p.scaleLock && p.randomScale[0].every((c, k) => c === p.randomScale[1][k]) ? { scaleLock: false as const } : {}),
         ...(p.order === 'random' ? { order: 'random' as const } : {}), ...(p.seed !== 1 ? { seed: p.seed } : {}),
         ...(p.randomOffset.flat().some((c) => c !== 0) ? { randomOffset: [[...p.randomOffset[0]], [...p.randomOffset[1]]] as [[number, number, number], [number, number, number]] } : {}),
         ...(p.randomRotate.flat().some((c) => c !== 0) ? { randomRotate: [[...p.randomRotate[0]], [...p.randomRotate[1]]] as [[number, number, number], [number, number, number]] } : {}),
@@ -10581,22 +10590,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         : `${todo.length} map objects moved: this layout's own places (the disc's map is unchanged)`);
     }, true);
   }
-  /**
-   * A path's folder selected (one folder, the Path tool's): an Edit path button, the tool on with that path selected
-   * (2026-12-13: "in the inspector for the path folder, add a edit path").
-   */
-  const pathFolderEditors = (): InspectorEditor[] => {
-    // The folders picked that no other picked folder holds (one: that one).
-    const fs = [...folderPicks].filter((x) => { for (let p = parentOf.get(x); p; p = parentOf.get(p)) if (folderPicks.has(p)) return false; return true; });
-    const f = fs.length === 1 ? fs[0]! : null;
-    if (!f || !paths?.hasFolder(f)) return [];
-    return [{ label: 'Path', kind: 'button', value: 'Edit path', covers: ['path.edit'], disabled: editsLocked(),
-      title: 'Open this path in the Path tool: drag its points, change its pieces and settings',
-      set: () => { paths?.editFolder(f); } },
-    { label: 'Bake', kind: 'button', value: 'Bake as Objects', covers: ['path.bake'], disabled: editsLocked(),
-      title: 'Let the path go: its pieces stay as ordinary objects in a folder "Baked \u2026", to move, delete and edit by hand. The path cannot be edited after (Undo brings it back)',
-      set: () => { if (!refuseEdit()) paths?.bakeFolder(f); } }];
-  };
   const refreshInspector = (): void => {
     refreshInspectorFields();
     drawGeoInspector();                                        // which of the two Inspectors the selection is (2026-12-04)
@@ -10608,7 +10601,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const propPicked = !!selected?.userData['forgePiece'];
     const rows = dataRows(inspectorData()).filter(([k]) => k !== 'lock' && k !== 'parent' && !k.startsWith('parent.') && !/^(hull|paths)(\.|$)/.test(k)
       && !(propPicked && (k === 'piece' || k === 'asset')));
-    showInspectorData(inspectorDom, rows, [...pathFolderEditors(), ...withAssetDrop(inspectorEditors())]);
+    // A path's folder has no Edit path or Bake rows (2026-12-16: "Remove these fields from the inspector for a path"):
+    // picking it opens the Path tool on it, whose panel bakes it.
+    showInspectorData(inspectorDom, rows, withAssetDrop(inspectorEditors()));
     drawScriptGraph();
   };
   /**
@@ -12170,7 +12165,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         if (entityPicked !== null) { entityPicked = null; drawRulesScene(); }
         showSelection();
         // A path's folder picked on its own opens the path in the Path tool (2026-12-13: "when we select a path folder in
-        // the outliner, switch to the path tool"), as the Inspector's Edit path does; a second click still renames.
+        // the outliner, switch to the path tool"); a second click still renames.
         if (!toggle && paths?.hasFolder(f) && !editsLocked()) paths.editFolder(f);
       });
       addCaret(li, f);
@@ -15773,8 +15768,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         return folder ? [{ name: p.name, folder, points: p.points.map((q) => new Vector3(q[0], q[1], q[2])), closed: p.closed === true, assets: [...p.assets],
           mode: p.line === true ? 'line' : 'spline', placeAs: p.clutter === true ? 'clutter' : 'prop',
           tangents: p.points.map((_, i) => { const h = p.tangents?.find((x) => x[0] === i); return h ? new Vector3(h[1], h[2], h[3]) : null; }),
-          fit: p.fit, count: p.count ?? PATH_DEFAULTS.count, rotate: p.rotate ? [...p.rotate] : [0, 0, 0], offset: p.offset ? [...p.offset] : [0, 0, 0], scale: p.scale ? [...p.scale] : [1, 1, 1],
-          tilt: p.tilt === true, slope: p.slope ?? p.tilt === true, spacing: p.spacing ?? 0, ...pathVarietyOf(p as unknown as Record<string, unknown>) }] : [];
+          // Offset, Rotate and Scale kept fixed before 2026-12-16: folded into their Min / Max (`pathVarietyOf`).
+          fit: p.fit, count: p.count ?? PATH_DEFAULTS.count,
+          tilt: p.tilt === true, slope: p.slope ?? p.tilt === true, spacing: p.spacing ?? 0, spacingMax: pathSpacingMaxOf(p.spacingMax, p.spacing ?? 0), ...pathVarietyOf(p as unknown as Record<string, unknown>) }] : [];
       }));
       outlineOrder = (l.order ?? []).flatMap((id) => { const o = placed.get(id); return o ? [o] : []; });
       outlineOrdered = outlineOrder.length > 0;
@@ -16334,18 +16330,28 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * (`./viewportClaim`), and lays its pieces as ordinary placements in a folder of the path's own (`fillPath`).
    */
   const pathDown = new Raycaster();
-  /** The ground straight under `at` (the world, the placements not of `folder`), or `at` where there is none. */
-  const groundUnder = (at: Vector3, folder: Object3D, grid: Grid | null): Vector3 => {
+  /**
+   * The ground under `at` (the world, the placements not of `folder`): the highest under any of `around` (a piece's
+   * footprint, `pathFootprint`; else its centre), from just above the line (`PATH_SEAT_REACH`) down however far; `at`
+   * where there is none.
+   */
+  const groundUnder = (at: Vector3, folder: Object3D, grid: Grid | null, around?: readonly (readonly [number, number])[]): Vector3 => {
     // The editor's ground grid's surface under it, as every placement rests (`pathSeat`), the path's own pieces left
     // out (`groundYsWithout`); no grid (no map ground): the drawn one.
     if (grid) {
       const own = (owner: string): boolean => { const r = gridOwners.get(owner); return !!r && parentOf.get(r) === folder; };
-      return pathSeat(at, (x, z) => groundYsWithout(probeGround(grid, x, z), own));
+      return pathSeat(at, (x, z) => groundYsWithout(probeGround(grid, x, z), own), PATH_SEAT_REACH, around);
     }
-    pathDown.set(new Vector3(at.x, at.y + 200, at.z), new Vector3(0, -1, 0));
-    pathDown.far = 4000;
-    const hit = pathDown.intersectObjects([...roots.filter((r) => parentOf.get(r) !== folder), ...worldTargets()], true).find((h) => shown(h.object));
-    return hit ? hit.point.clone() : at.clone();
+    // No grid: a ray down from just above the line at each place, never from a roof over it; the highest hit.
+    const targets = [...roots.filter((r) => parentOf.get(r) !== folder), ...worldTargets()];
+    let best: Vector3 | null = null;
+    for (const [x, z] of around ?? [[at.x, at.z] as const]) {
+      pathDown.set(new Vector3(x, at.y + PATH_SEAT_REACH, z), new Vector3(0, -1, 0));
+      pathDown.far = 4000;
+      const hit = pathDown.intersectObjects(targets, true).find((h) => shown(h.object));
+      if (hit && (!best || hit.point.y > best.y)) best = new Vector3(at.x, hit.point.y, at.z);
+    }
+    return best ?? at.clone();
   };
   /** The path's pieces laid again (`PathToolDeps.fill`): every placement in its folder replaced with its fill (`./pathFill`). */
   /** Each piece's own size, unturned (measured once a session: a model does not change). */
@@ -16382,7 +16388,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         spares.set(asset, probe);
       }
       const longAxis: LengthAxis = size.x >= size.z ? 'x' : 'z';
-      const along = alongAxis(longAxis, rec.rotate[1]);
+      // Measured at Rotate's middle Y (its one value, locked): which of its sides runs along the path.
+      const along = alongAxis(longAxis, (rec.randomRotate[0][1] + rec.randomRotate[1][1]) / 2);
       sizes.set(asset, { longAxis, along, length: Math.max(1e-3, along === 'x' ? size.x : size.z) });
     }
     // The layout's pieces outside this path, counted once (the limit's).
@@ -16405,17 +16412,17 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const size = sizes.get(asset)!;
       // Stretch as the slot asks; heading one way for every piece (Turn with path off), at its own length.
       const stretch = rec.fixed ? 1 : pieceStretch(rec.fit, slotStretch, first.length, size.length);
-      // Scale times Random scale, in the path's frame: its X on the piece's side along the run, its Z on the other, its
-      // Y up. Scale's X already in the slots (`fillRun` measured the pieces at it), so Stretch still ends at the point.
-      const [sx, sy, sz] = [0, 1, 2].map((k) => rec.scale[k]! * scale[k]!) as [number, number, number];
+      // Scale as drawn between its Min and Max (`slotVariety`), in the path's frame: its X on the piece's side along the
+      // run, its Z on the other, its Y up. The slots measured at its X's middle (`slotScale`).
+      const [sx, sy, sz] = scale;
       const scaled: [number, number, number] = [size.along === 'x' ? stretch * sx : sz, sy, size.along === 'z' ? stretch * sx : sz];
       // On the ground, its slope read across its own footprint (`groundNormal`) where Follow slope or Max slope asks:
       // steeper than Max slope, no piece there (`tooSteep`).
       let n: Vector3 | null = null;
+      const own = pathPieceSizes.get(asset)!;
+      const half = (own[size.along] * (size.along === 'x' ? scaled[0] : scaled[2])) / 2;
+      const depth = (size.along === 'x' ? own.z * scaled[2] : own.x * scaled[0]) / 2;
       if (upright && (rec.slope || rec.maxSlope < 90)) {
-        const own = pathPieceSizes.get(asset)!;
-        const half = (own[size.along] * (size.along === 'x' ? scaled[0] : scaled[2])) / 2;
-        const depth = (size.along === 'x' ? own.z * scaled[2] : own.x * scaled[0]) / 2;
         n = groundNormal((x, z) => groundUnder(new Vector3(x, at.y, z), rec.folder, ground).y, at, face ?? dir, Math.max(half, 1e-3), Math.max(depth, 1e-3));
         if (tooSteep(n, rec.maxSlope)) { steep++; return; }
       }
@@ -16451,12 +16458,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         delete r.userData['forgeClutter'];
         if (rec.placeAs === 'clutter') asProps++;
       }
-      const seat = upright ? groundUnder(at, rec.folder, ground) : at.clone();
+      // On the ground (Snap to surface): the highest under its whole footprint (2026-12-16: "Make the change"), so one
+      // half over a ledge's edge stands on the ledge, not the street below.
+      const seat = upright ? groundUnder(at, rec.folder, ground, pathFootprint(at, face ?? dir, half, depth)) : at.clone();
       if (aligned) {
-        // Its foot on the ground, Offset's Y (and Random offset's) along the normal, as Snap to Surface Normal raises.
-        r.position.copy(seat).sub(aligned.foot).addScaledVector(aligned.n, rec.offset[1] + lift);
+        // Its foot on the ground, Offset's Y along the normal, as Snap to Surface Normal raises.
+        r.position.copy(seat).sub(aligned.foot).addScaledVector(aligned.n, lift);
       } else {
-        seat.y += rec.offset[1] + lift;                        // Offset's Y (and Random offset's): from where it would stand
+        seat.y += lift;                                        // Offset's Y: from where it would stand
         seatOn(r, seat);
       }
       r.updateMatrixWorld(true);
@@ -16468,7 +16477,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       placed++;
     };
     // The line through its points: Spline curved through them, Line straight between (`./pathSpline`, 2026-12-12:
-    // "make it a smooth spline"; "2 modes, spline and line mode"). Inset (kept as `trim`): an open path's first and last stretch left empty; nothing left, nothing laid.
+    // "make it a smooth spline"; "2 modes, spline and line mode"). Trim: an open path's first and last stretch left empty; nothing left, nothing laid.
     const drawn = sampleSpline(rec.points, rec.closed, pathCorners(rec.mode, rec.points.length), rec.tangents);
     const line = rec.closed ? drawn : trimLine(drawn, rec.trim[0], rec.trim[1]);
     const leftovers = (): void => {
@@ -16479,22 +16488,32 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     };
     if (!line) {
       leftovers();
-      say(`Path: ${rec.name} is shorter than its Inset; nothing laid`, true);
+      say(`Path: ${rec.name} is shorter than its Trim; nothing laid`, true);
       drawOutliner();
       return 0;
     }
-    // Offset's Z: the line moved off the drawn one, its corners mitred (`offsetPoints`); the line drawn stays where it
-    // is. Then its runs: Line's from point to point, Spline's one curve (`splitRuns`), each filled along it.
+    // Offset's Z: the line moved off the drawn one by its middle, its corners mitred (`offsetPoints`), each piece then
+    // drawn about it (`slotNudge`); the line drawn stays where it is. Then its runs: Line's from point to point, Spline's
+    // one curve (`splitRuns`), each filled along it.
     // Rows (2026-12-13: "ok do 4 - 8"): that many lines, each its own move across (`rowOffsets`), laid alike.
-    const rowRuns = rowOffsets(rec.rows).map((across) => splitRuns({ ...line, pts: offsetPoints(line.pts, rec.closed, rec.offset[2] + across) }, rec.closed));
+    const sideMid = (rec.randomOffset[0][2] + rec.randomOffset[1][2]) / 2;
+    const nudgeRange: PathRangeXyz = [[rec.randomOffset[0][0], rec.randomOffset[0][1], rec.randomOffset[0][2] - sideMid], [rec.randomOffset[1][0], rec.randomOffset[1][1], rec.randomOffset[1][2] - sideMid]];
+    const slotScale = (rec.randomScale[0][0] + rec.randomScale[1][0]) / 2;
+    const rowRuns = rowOffsets(rec.rows).map((across) => splitRuns({ ...line, pts: offsetPoints(line.pts, rec.closed, sideMid + across) }, rec.closed));
     // Random variety: each slot's draws from the path's seed (`slotVariety`), so it is laid the same again.
     const rng = pathRandom(rec.seed);
     // Random offset: its own stream of the seed (`pathRandom(seed, 1)`), so turning it on reshuffles nothing else.
     const nudges = pathRandom(rec.seed, 1);
+    // Random spacing (2026-12-16): each gap drawn between Spacing's Min and Max from stream 2 of the seed, so turning it
+    // on reshuffles neither the pieces nor their offsets; Min = Max, no spread and nothing drawn.
+    const gapsRng = pathRandom(rec.seed, 2);
+    const spread = Math.max(0, rec.spacingMax - rec.spacing);
     for (const runs of rowRuns) {
       // Count: that many along the whole path (`countSlots`); else each run filled on its own (`fillCurve`).
-      const slotRuns = rec.fit === 'count' ? [countSlots(runs, rec.count, lineSlope, rec.closed)]
-        : runs.map((run, i) => fillCurve(run, first.length * rec.scale[0], rec.fit, lineSlope, rec.spacing, !rec.closed && i === runs.length - 1));
+      const slotRuns = rec.fit === 'count' ? [countSlots(runs, rec.count, lineSlope, rec.closed, { length: first.length * slotScale, spacing: rec.spacing, spread, rng: gapsRng })]
+        // Repeat: the whole path one line, its pieces Spacing apart round its corners (`joinRuns`, 2026-12-16).
+        : rec.fit === 'repeat' ? [fillCurve(joinRuns(runs), first.length * slotScale, rec.fit, lineSlope, rec.spacing, false, { spread, rng: gapsRng })]
+        : runs.map((run, i) => fillCurve(run, first.length * slotScale, rec.fit, lineSlope, rec.spacing, !rec.closed && i === runs.length - 1, { spread, rng: gapsRng }));
       // Each row's slots counted from its start: its pieces and Gaps in the same order as its neighbours'. Skip: its
       // first and last left out (`slotAtEnds`) of all it has.
       const total = slotRuns.reduce((n, r) => n + r.length, 0);
@@ -16502,17 +16521,16 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       for (const slots of slotRuns) {
         // The pieces alternated slot by slot along the whole path, not each run afresh (`pieceAt`).
         for (const s of slots) {
-          // Offset's X: each slot moved along the line where it is (flat: an upright piece is stood on the ground after).
-          const along = s.dir.clone().multiplyScalar(rec.offset[0]);
           const v = slotVariety(rng, pieces.length, rec);
-          const turn = [rec.rotate[0] + v.rotate[0], rec.rotate[1] + v.rotate[1], rec.rotate[2] + v.rotate[2]] as const;
-          // Random offset in the path's frame: X along the run, Z to its right across the ground, Y up (on the seat).
-          const [nx, ny, nz] = slotNudge(nudges, rec.randomOffset);
+          const turn = v.rotate;
+          // Offset in the path's frame: X along the run (flat: an upright piece is stood on the ground after), Z to its
+          // right across the ground (about the moved line), Y up (on the seat).
+          const [nx, ny, nz] = slotNudge(nudges, nudgeRange);
           // Gaps: the slot left empty, its draws still taken so the rest stay where they were.
           if (slotSkipped(j, rec.gaps) || slotAtEnds(j, total, rec.skip)) { j++; continue; }
           const right = new Vector3(-s.dir.z, 0, s.dir.x);
           if (right.lengthSq() > 1e-12) right.normalize();
-          const at = s.at.add(along).addScaledVector(s.dir, nx).addScaledVector(right, nz);
+          const at = s.at.addScaledVector(s.dir, nx).addScaledVector(right, nz);
           await lay(rec.order === 'random' ? pieces[v.pick]! : pieceAt(pieces, j), at, s.dir, s.stretch, !rec.tilt, turn, v.scale, ny);
           j++;
         }
@@ -16551,7 +16569,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
 
   const pathTool = new PathTool({
-    doc, viewport, input, scene, say,
+    doc, viewport, input, scene, say, resetIcon: icon('reset'),
     camera: () => fly.viewportCamera(),
     active: () => !navOn && !geometry?.isActive() && !playing && match === null && !editsLocked(),
     held: () => busy || playing,
