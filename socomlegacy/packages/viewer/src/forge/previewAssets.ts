@@ -195,6 +195,8 @@ export interface AmbientPlayOptions {
    * adaptation, FG.R2): a share of the viewer's own listening gain (`LISTENING_GAIN_PLACEHOLDER`); the game's mix untouched.
    */
   volume?: number;
+  /** Phase 3: the sound data to play from (a project's own bank, `../forge/projectSound`) in place of `stem`'s read. */
+  data?: { data: SoundData; loops: unknown[] };
 }
 
 /**
@@ -205,7 +207,7 @@ export interface AmbientPlayOptions {
 const previewVolume = (volume: number): number => { const v = Math.max(0, Math.min(1, volume)); return v * v; };
 
 export async function playAmbientSounds(source: SourceRequest, stem: string, names: readonly string[], options: AmbientPlayOptions = {}): Promise<{ played: number; stop(): void; timeline(): SoundTimeline | null; setVolume(volume: number): void }> {
-  const got = await previewSounds(source, stem);
+  const got = options.data ?? await previewSounds(source, stem);
   if (!got) return { played: 0, stop: () => {}, timeline: () => null, setVolume: () => {} };
   const out = new TimedAudioOut();
   const game = new GameAudio(out, undefined, { inline: false });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { emptyLayout, parseLayout, serializeLayout, type Layout } from '../../src/forge/layout';
 import {
-  fovForVertical, SURFACE_CHOICES, verticalDegrees, withExtrasSettings, withLoadingTitle, withWorldSettings,
+  fovForVertical, SURFACE_CHOICES, verticalDegrees, withExtrasSettings, withLoadingPicture, withLoadingTitle, withWorldSettings,
 } from '../../src/forge/worldSettings';
 import { settingsDelta } from '../../src/forge/settings';
 import { DEFAULT_SETTINGS } from '../../src/forge/layout';
@@ -108,5 +108,39 @@ describe('the loading screen\'s words', () => {
     const out = withLoadingTitle(screen as never, { from: null, title: 'COLD FRONT', description: null }) as unknown as typeof screen;
     expect([out.binding.title, out.binding.vars.get('mission_title'), out.binding.description]).toEqual(['COLD FRONT', 'COLD FRONT', 'X']);
     expect(screen.binding.vars.get('mission_title')).toBe('FROSTFIRE');
+  });
+});
+
+// The Forge's owner (crispy, OT.R112), 2026-12-17: "add a custom loading image" (a browser adaptation, display only): the
+// project's image drawn in the place of the binding's `load_picture` bitmap, the layout's rectangle unchanged.
+describe('withLoadingPicture', () => {
+  const own = { width: 2, height: 1, data: new Uint8ClampedArray(8) };
+  const mine = { width: 4, height: 4, data: new Uint8ClampedArray(64).fill(200) };
+  const screen = {
+    map: 'RUN/MP5.ZDB', layout: null, libraries: [], spin: null, fade: null, fonts: [], strings: [], unheld: ['ld_mp5_prog.tif'], missing: [],
+    binding: { title: 'ABANDONED', description: ' ', picture: 'LD_MP5_PROG.tif', library: 'l', stem: 'S', vars: new Map([['load_picture', 'LD_MP5_PROG.tif']]) },
+    bitmaps: [['littleblack.tif', own], ['ld_mp5_prog.tif', own]] as [string, typeof own][],
+  };
+  it("replaces the picture's bitmap by its name (lower case), every other bitmap kept, the screen given unchanged", () => {
+    const out = withLoadingPicture(screen as never, mine);
+    expect(out.bitmaps).toEqual([['littleblack.tif', own], ['ld_mp5_prog.tif', mine]]);
+    expect(screen.bitmaps[1]![1]).toBe(own);
+  });
+  it('adds it when no library held the picture, and drops it from the unheld', () => {
+    const out = withLoadingPicture({ ...screen, bitmaps: [['littleblack.tif', own]] } as never, mine);
+    expect(out.bitmaps).toContainEqual(['ld_mp5_prog.tif', mine]);
+    expect(out.unheld).toEqual([]);
+  });
+  it('leaves the screen as it is with no picture, or no picture slot in its binding', () => {
+    expect(withLoadingPicture(screen as never, null)).toBe(screen);
+    const none = { ...screen, binding: { ...screen.binding, picture: null } };
+    expect(withLoadingPicture(none as never, mine)).toBe(none);
+  });
+});
+
+describe('the loading picture through a save', () => {
+  it('a layout written and read back keeps Map Settings\' loading picture', () => {
+    const l = { ...emptyLayout({ kind: 'blank', library: 'MP5' } as never), settings: { ...DEFAULT_SETTINGS, loading: { from: null, title: 'Yard', description: null, picture: 'shot.png' } } } as Layout;
+    expect(parseLayout(serializeLayout(l)).settings?.loading).toEqual({ from: null, title: 'Yard', description: null, picture: 'shot.png' });
   });
 });

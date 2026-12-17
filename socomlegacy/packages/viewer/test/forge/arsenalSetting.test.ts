@@ -130,12 +130,17 @@ describe('editing the setting', () => {
 
   it('the presets are valve and kit edits through the same helpers (a browser adaptation)', () => {
     const ids = ARSENAL_PRESETS.map((p) => p.id);
-    expect(ids).toEqual(['breach', 'launchers', 'c4-kit']);
+    expect(ids).toEqual(['breach', 'launchers', 'grenade-launchers', 'c4-kit']);
     const breach = ARSENAL_PRESETS[0]!.apply(EMPTY_ARSENAL, map.valves);
     expect(breach.valves).toEqual({ Enable_c4: 9 });
     const launchers = ARSENAL_PRESETS[1]!.apply(EMPTY_ARSENAL, map.valves);
     expect(launchers.valves).toEqual({ Enable_LAW: 9, Enable_RPG: 9 });
-    const kit = ARSENAL_PRESETS[2]!.apply(EMPTY_ARSENAL, map.valves);
+    // The grenade launchers (items 142, 143): both sides' bits on, over whatever the map's own already holds.
+    const gl = ARSENAL_PRESETS[2]!.apply(EMPTY_ARSENAL, map.valves);
+    expect(Object.keys(gl.valves).sort()).toEqual(['Enable_m79', 'Enable_mglmk1']);
+    for (const n of ['Enable_m79', 'Enable_mglmk1']) expect(gl.valves[n]! & 9).toBe(9);
+    expect(ARSENAL_PRESETS[2]!.isOn(gl, map.valves)).toBe(true);
+    const kit = ARSENAL_PRESETS[3]!.apply(EMPTY_ARSENAL, map.valves);
     expect(kit.kits).toEqual({ seal: [{ slot: 4, id: ITEM.C4 }], terrorist: [{ slot: 4, id: ITEM.C4 }] });
     expect(kit.valves).toEqual({ Enable_c4: 9 });
     const out = arsenalWith(kits, kit);
@@ -144,10 +149,10 @@ describe('editing the setting', () => {
   });
 
   it('each preset is a toggle: on once what it does holds, off back to the map\'s own', () => {
-    const [breach, launchers, c4kit] = ARSENAL_PRESETS;
-    expect(ARSENAL_PRESETS.map((p) => p.isOn(EMPTY_ARSENAL, map.valves))).toEqual([false, false, false]);
+    const [breach, launchers, grenadeLaunchers, c4kit] = ARSENAL_PRESETS;
+    expect(ARSENAL_PRESETS.map((p) => p.isOn(EMPTY_ARSENAL, map.valves))).toEqual([false, false, false, false]);
     const both = breach!.apply(c4kit!.apply(EMPTY_ARSENAL, map.valves), map.valves);
-    expect([breach!.isOn(both, map.valves), launchers!.isOn(both, map.valves), c4kit!.isOn(both, map.valves)]).toEqual([true, false, true]);
+    expect([breach!.isOn(both, map.valves), launchers!.isOn(both, map.valves), grenadeLaunchers!.isOn(both, map.valves), c4kit!.isOn(both, map.valves)]).toEqual([true, false, false, true]);
     // On by hand too: both sides' C4 switches in the grid light the C4 in ARMORY button.
     const byHand = setSideBit(setSideBit(EMPTY_ARSENAL, map.valves, 'Enable_c4', 'seal', true), map.valves, 'Enable_c4', 'terrorist', true);
     expect(breach!.isOn(byHand, map.valves)).toBe(true);

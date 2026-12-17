@@ -29,10 +29,10 @@ const archiveLoad = vi.hoisted(() => vi.fn<(stem: string) => Promise<LoadedMap>>
 const archiveEntries = vi.hoisted(() => [] as { stem: string; path: string; label: string; campaign: boolean }[]);
 vi.mock('../../src/forge/archives', () => ({ Archives: class {
   onProgress = null;
+  census = async () => null;   // the asset browser's counts (`Archives.census`): none here
   clips = async () => null;
   list = async () => ({ entries: archiveEntries, problems: [] });
   load = archiveLoad;
-  census = async () => null;
   props = async () => null;
   scriptNames = async () => null;
   sourceRequest = () => ({ kind: 'http', baseUrl: '/maps' });
@@ -97,53 +97,21 @@ describe('R6 fix-up: a content base whose pack is not here is not held at the lo
     history.replaceState(null, '', `/forge#forge=${code}`);
   };
 
-  it('with a disc: a share on an authored map, opened over earlier work, opens the earlier layout and never writes over it', async () => {
-    archiveEntries.push({ stem: 'MP2', path: 'synthetic/MP2', label: 'Frostfire', campaign: false });
-    seedAutosave(work({ kind: 'map', archive: 'MP2' }, 'My work'));
-    await shareOnTheYard();
-    const api = await mount({ openLink: true });
-    expect(api.read().layout!.name).toBe('My work');
-    expect(statusLine()).toContain(`This layout needs pack ${MAP_PACK.id}@${MAP_PACK.version}`);
-    expect(statusLine()).toContain('your earlier layout is open');
-    await pastTheAutosave();
-    expect(await storedName()).toBe('My work');
-  }, 90_000);
-
-  it('with a disc: an own autosave on an authored map whose pack has gone opens a fallback and is kept until the player edits', async () => {
-    archiveEntries.push({ stem: 'MP2', path: 'synthetic/MP2', label: 'Frostfire', campaign: false });
-    seedAutosave(work(onTheYard(), 'On the yard'));
-    const api = await mount();
-    expect(api.status().map).toBe('MP2');
-    expect(statusLine()).toContain(`This layout needs pack ${MAP_PACK.id}@${MAP_PACK.version}`);
-    expect(statusLine()).toContain('kept until you edit');
-    await pastTheAutosave();
-    expect(await storedName()).toBe('On the yard');
-    // the player's own edit: theirs to keep from now
-    expect(await api.execute('layout.name', { name: 'Fresh' }, api.read().revision)).toMatchObject({ ok: true });
-    await vi.waitFor(async () => expect(await storedName()).toBe('Fresh'), { timeout: 3000 });
-  }, 90_000);
-
-  it('without a disc: a share on an authored map, opened over earlier work, opens the earlier layout and never writes over it', async () => {
-    seedAutosave(work({ kind: 'blank', library: 'MP2' }, 'My work'));
-    await shareOnTheYard();
-    const api = await mount({ openLink: true });
-    expect(api.read().layout!.name).toBe('My work');
-    expect(statusLine()).toContain(`This layout needs pack ${MAP_PACK.id}@${MAP_PACK.version}`);
-    expect(statusLine()).toContain('your earlier layout is open');
-    await pastTheAutosave();
-    expect(await storedName()).toBe('My work');
-  }, 90_000);
-
-  it('without a disc: an own autosave on an authored map whose pack has gone opens the blank floor and is kept until the player edits', async () => {
-    seedAutosave(work(onTheYard(), 'On the yard'));
-    const api = await mount();
-    expect(api.status().map).toMatch(/^blank:/);
-    expect(statusLine()).toContain(`This layout needs pack ${MAP_PACK.id}@${MAP_PACK.version}`);
-    await pastTheAutosave();
-    expect(await storedName()).toBe('On the yard');
-    expect(await api.execute('layout.name', { name: 'Fresh' }, api.read().revision)).toMatchObject({ ok: true });
-    await vi.waitFor(async () => expect(await storedName()).toBe('Fresh'), { timeout: 3000 });
-  }, 90_000);
+  // The boot opens a share link alone (the owner, 2026-11-27: no autosave, no fallback layout): one on an authored map
+  // whose pack is not here names the pack and leaves the start page -- never a layout without a project.
+  for (const disc of [true, false]) {
+    it(`${disc ? 'with' : 'without'} a disc: a share on an authored map whose pack is not here names it, opens nothing, and leaves the start page`, async () => {
+      if (disc) archiveEntries.push({ stem: 'MP2', path: 'synthetic/MP2', label: 'Frostfire', campaign: false });
+      await shareOnTheYard();
+      // Nothing to keep, so the link is not asked about; nothing opens, so the page is not "ready" (no map).
+      const { mountForge } = await import('../../src/forge/page');
+      let api!: ForgeAgentApi;
+      await mountForge(document, { onAgentReady: (a) => { api = a; } });
+      expect(statusLine()).toContain(`This layout needs pack ${MAP_PACK.id}@${MAP_PACK.version}`);
+      await vi.waitFor(() => expect(document.querySelector<HTMLElement>('.fx-no-project')?.hidden).toBe(false));
+      expect(api.read().layout ?? null).toBeNull();
+    }, 90_000);
+  }
 
   // OT.R112 (the Forge's UI is its contributor's): no base select on the toolbar (the owner, 2026-11-06, daed4f539) --
   // the base is named on the forge menu's "New layout" row and another is chosen from New's own card, which asks it
@@ -160,8 +128,8 @@ describe('R6 fix-up: a content base whose pack is not here is not held at the lo
     expect(menuBaseLabel()).toContain('Yard');
     closeMenu();
     pressNew(document);                                           // EDITOR-MAP T2: File > New...
-    await vi.waitFor(() => expect(document.querySelector('.fx-card select[aria-label="New layout"]')).not.toBeNull());
-    const sel = document.querySelector<HTMLSelectElement>('.fx-card select[aria-label="New layout"]')!;
+    await vi.waitFor(() => expect(document.querySelector('.fx-card select[aria-label="Start from"]')).not.toBeNull());
+    const sel = document.querySelector<HTMLSelectElement>('.fx-card select[aria-label="Start from"]')!;
     expect([...sel.options].map((o) => o.value)).not.toContain(own);
     expect(api.status().map).toBe(own);                                // the card asks: nothing changed yet
     sel.value = 'blank';

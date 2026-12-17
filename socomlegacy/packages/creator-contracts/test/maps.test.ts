@@ -386,6 +386,22 @@ describe("FP-4: content map version 2", () => {
     expect(codes(v2({ visual: { member: "visuals/yard.glb", includesProps: "no" } }))).toEqual([CONTENT_MAP_CODES.visualInvalid]);
   });
 
+  it("reads the disc geometry a blank map's build carries -- a patch member and the disc maps it is rebuilt from -- as gameplay", async () => {
+    // The owner, 2026-11-28: copies of a disc map's sections in a custom map, built as references the player's own disc
+    // rebuilds (never the disc's mesh in the pack).
+    const disc = { member: "geometry/copies.patch", sha256: "a".repeat(64), maps: ["MP2", "MP72"] };
+    expect(read(minimalMapJson({ discGeometry: disc })).discGeometry).toEqual(disc);
+    const ok = "a".repeat(64);
+    for (const bad of [{ member: "../x.patch", sha256: ok, maps: ["MP2"] }, { member: "geometry/copies.patch", sha256: ok, maps: [] },
+      { member: "geometry/copies.patch", sha256: ok, maps: ["mp 2"] }, { member: "geometry/copies.patch", maps: ["MP2"] }, { member: "geometry/copies.patch", sha256: "x", maps: ["MP2"] }]) {
+      expect(codes(minimalMapJson({ discGeometry: bad }))).toEqual([CONTENT_MAP_CODES.discGeometryInvalid]);
+    }
+    // It changes what players stand on: the gameplay digest names it.
+    const plain = await gameplayDigest(read(minimalMapJson()));
+    expect(await gameplayDigest(read(minimalMapJson({ discGeometry: disc })))).not.toBe(plain);
+    expect(await gameplayDigest(read(minimalMapJson({ discGeometry: { ...disc, sha256: "b".repeat(64) } })))).not.toBe(await gameplayDigest(read(minimalMapJson({ discGeometry: disc }))));
+  });
+
   it("digests a v1 and a v2 copy of the same map equal: the version and the visual are not gameplay", async () => {
     const one = await gameplayDigest(read(minimalMapJson({ visual: { member: "visuals/yard.glb" } })));
     expect(await gameplayDigest(read(v2()))).toBe(one);

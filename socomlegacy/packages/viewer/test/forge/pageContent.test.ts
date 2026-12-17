@@ -12,7 +12,7 @@ import { recordOfLayout } from '../../src/forge/record';
 import { encodeShare } from '../../src/forge/share';
 import { readAssetDefinition, type AssetDefinition } from '../../src/packs/content/assets';
 import { CONTENT_METRES_PER_UNIT_ADAPTATION } from '../../src/packs/content/collision';
-import { FORGE_LAYOUT_KEY } from '../../src/pageStore';
+import { openLayoutFile } from './helpers/openLayout';
 import type { LoadedMap } from '../../src/loadMap';
 import { MAP_PACK, minimalMapJson } from '../../../creator-contracts/test/contentMapFixtures';
 import { REF, solidJson, visualJson } from '../packs/contentFixtures';
@@ -40,10 +40,10 @@ vi.mock('../../src/renderer', () => ({ createRenderer: async () => ({
 const archiveLoad = vi.hoisted(() => vi.fn<(stem: string) => Promise<LoadedMap>>());
 vi.mock('../../src/forge/archives', () => ({ Archives: class {
   onProgress = null;
+  census = async () => null;   // the asset browser's counts (`Archives.census`): none here
   clips = async () => null;
   list = async () => ({ entries: [], problems: [] });
   load = archiveLoad;
-  census = async () => null;
   props = async () => null;
   scriptNames = async () => null;
   sourceRequest = () => ({ kind: 'http', baseUrl: '/maps' });
@@ -104,11 +104,22 @@ const menuBaseLabel = (): string => {
   return document.querySelector('.fx-menu li[data-forge-menu-row="base"] .fx-menu-value')?.textContent ?? '';
 };
 const closeMenu = (): void => { window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', bubbles: true })); };
-/** New's card: its base list (a select labelled "New layout"), its Cancel and its Next. */
+/** New's card: its base list (a select labelled "Start from"), its Cancel and its Next. */
 const newCard = (): { sel: HTMLSelectElement; cancel: HTMLButtonElement; next: HTMLButtonElement } => {
-  const sel = document.querySelector<HTMLSelectElement>('.fx-card select[aria-label="New layout"]')!;
+  const sel = document.querySelector<HTMLSelectElement>('.fx-card select[aria-label="Start from"]')!;
   const card = sel.closest('.fx-card')!;
   return { sel, cancel: [...card.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!, next: card.querySelector<HTMLButtonElement>('button.fx-primary')! };
+};
+
+
+/** The layout a test starts on (the owner, 2026-11-27: no autosave the boot opens): opened by the next mount, as a file. */
+let seeded: string | null = null;
+const seed = (text: string): void => { seeded = text; };
+const openSeeded = async (api: () => ForgeAgentApi | null): Promise<void> => {
+  if (seeded === null) return;
+  const text = seeded;
+  seeded = null;
+  await openLayoutFile(document, api, text);
 };
 
 describe('R6: creator content on the mounted Forge', () => {
@@ -133,6 +144,7 @@ describe('R6: creator content on the mounted Forge', () => {
     const probe: ForgePanel = { id: 'probe', title: 'Probe', dock: 'right', order: 70, defaultOpen: false, padLegend: [],
       mount: (_host, c) => { ctx = c; return { dispose: () => undefined }; } };
     await mountForge(document, { onAgentReady: (a) => { api = a; }, availablePacks: () => packs, panels: [probe], ...(content ? { content } : {}) });
+    await openSeeded(() => api);
     await vi.waitFor(() => expect(ctx).not.toBeNull());
     for (const e of document.querySelectorAll<HTMLElement>('.fx-viewport, .fx-input')) e.getBoundingClientRect = () => RECT;
     return { api, ctx: ctx as unknown as ForgePanelContext };
@@ -154,7 +166,7 @@ describe('R6: creator content on the mounted Forge', () => {
   };
 
   it('3: a solid pack piece is drawn from its GLB, scaled once to game units under its place and turn, and a probe over it rests on its hull', async () => {
-    localStorage.setItem(FORGE_LAYOUT_KEY, JSON.stringify(recordOfLayout(withCrate(), 'Crated')));
+    seed(JSON.stringify(recordOfLayout(withCrate(), 'Crated')));
     const source = memorySource(defOf(solidJson()));
     const { api, ctx } = await mount(source, [REF.pack]);
     expect(api.read().layout!.pieces).toHaveLength(1);
@@ -180,14 +192,14 @@ describe('R6: creator content on the mounted Forge', () => {
   }, 90_000);
 
   it('3: a visual-only pack piece is drawn with no hull: the drop over it rests on the floor', async () => {
-    localStorage.setItem(FORGE_LAYOUT_KEY, JSON.stringify(recordOfLayout(withCrate(), 'Crated')));
+    seed(JSON.stringify(recordOfLayout(withCrate(), 'Crated')));
     const { api, ctx } = await mount(memorySource(defOf(visualJson())), [REF.pack]);
     await vi.waitFor(() => { frame(); expect(tagged()).toHaveLength(1); });
     expect(await restAt(api, ctx)).toBeCloseTo(0, 3);
   }, 90_000);
 
   it('3: with no resolver (the page\'s default) the piece is the stand-in and the Check sheet lists the miss beside the missing pack', async () => {
-    localStorage.setItem(FORGE_LAYOUT_KEY, JSON.stringify(recordOfLayout(withCrate(), 'Crated')));
+    seed(JSON.stringify(recordOfLayout(withCrate(), 'Crated')));
     await mount();
     frame();
     expect(tagged()).toHaveLength(0);
@@ -203,7 +215,7 @@ describe('R6: creator content on the mounted Forge', () => {
   it('FX-9 (T10): a pack piece keeps a turn about the vertical at its own size: its Pitch, Roll and Scale are off, said, and refused', async () => {
     // A pack piece tilted or scaled would be neither drawn nor solid in the composed match map (`pieceYaw`), so the
     // Inspector refuses it in words; its Yaw stays.
-    localStorage.setItem(FORGE_LAYOUT_KEY, JSON.stringify(recordOfLayout(withCrate(), 'Crated')));
+    seed(JSON.stringify(recordOfLayout(withCrate(), 'Crated')));
     const { api } = await mount(memorySource(defOf(solidJson())), [REF.pack]);
     await vi.waitFor(() => { frame(); expect(tagged()).toHaveLength(1); });
     expect(await api.execute('selection.set', { refs: ['piece:0'] }, api.read().revision)).toMatchObject({ ok: true });
@@ -243,7 +255,7 @@ describe('R6: creator content on the mounted Forge', () => {
       props: [{ modelName: 'crate', parts: [floorMesh(4)], matrices: new Float32Array(IDENTITY_M), order: 0, alternate: false, facade: 0, lod: null, paths: ['world/crate'] }] } as LoadedMap;
     archiveLoad.mockReset().mockImplementation(async (stem) => { if (stem === 'MP2') return disc; throw new Error('No disc supplied'); });
     const layout: Layout = { ...withCrate(), pieces: [...withCrate().pieces, { asset: 'MP2:crate', m: IDENTITY_M }], tree: [['piece:0', 'piece:1']] };
-    localStorage.setItem(FORGE_LAYOUT_KEY, JSON.stringify(recordOfLayout(layout, 'Crated')));
+    seed(JSON.stringify(recordOfLayout(layout, 'Crated')));
     const { api } = await mount(memorySource(defOf(solidJson())), [REF.pack]);
     await vi.waitFor(() => { frame(); expect(tagged()).toHaveLength(1); });
     expect((api.read().layout as { tree?: unknown }).tree, 'the pack piece under the disc prop').toEqual([['piece:0', 'piece:1']]);
@@ -301,7 +313,7 @@ describe('R6: creator content on the mounted Forge', () => {
 
   /** Opens `record` through the toolbar's Open, as a person chooses a file. */
   const openFile = (record: unknown): void => {
-    const input = document.querySelector<HTMLInputElement>('input[type="file"][accept=".json,application/json"]')!;
+    const input = document.querySelector<HTMLInputElement>('input[type="file"][accept^=".json,application/json"]')!;
     Object.defineProperty(input, 'files', { configurable: true, value: [new File([JSON.stringify(record)], 'yard.json', { type: 'application/json' })] });
     input.dispatchEvent(new Event('change'));
   };
@@ -330,7 +342,7 @@ describe('R6: creator content on the mounted Forge', () => {
     expect(api.read().layout).toEqual(before);
   }, 90_000);
 
-  it('7: a share code with an authored map opens it when its pack is here; one whose pack is not here is refused in words and the floor opens', async () => {
+  it('7: a share code with an authored map opens it when its pack is here; one whose pack is not here is refused in words, the start page left', async () => {
     const code = await encodeShare(recordOfLayout(contentBase(), 'On the yard'));
     history.replaceState(null, '', `/forge?floor#forge=${code}`);
     const { api } = await mount(memorySource(null, minimalMapJson()), [MAP_PACK]);
@@ -342,7 +354,9 @@ describe('R6: creator content on the mounted Forge', () => {
     history.replaceState(null, '', `/forge?floor#forge=${code}`);
     const refused = await mount(memorySource(null, null));
     await vi.waitFor(() => expect(statusLine()).toContain(`This layout needs pack ${MAP_PACK.id}@${MAP_PACK.version}`));
-    expect(refused.api.status().map).toBe(`blank:${BLANK_LIBRARY}`);
+    // Never a layout without a project (the owner, 2026-11-27): the start page, not a fallback floor.
+    await vi.waitFor(() => expect(document.querySelector<HTMLElement>('.fx-no-project')?.hidden).toBe(false));
+    expect(refused.api.read().layout ?? null).toBeNull();
   }, 90_000);
 
   /** The authored map with the pack's crate as its own prop at (5, 0, 5) m: (50, 0, 50) in game units. */
@@ -362,7 +376,7 @@ describe('R6: creator content on the mounted Forge', () => {
     expect(api.read().layout!.pieces).toHaveLength(0);
     // The blank floor chosen from it (New, its card's base list; OT.R112): the base's props go with its world.
     pressNew(document);                                           // EDITOR-MAP T2: File > New...
-    await vi.waitFor(() => expect(document.querySelector('.fx-card select[aria-label="New layout"]')).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector('.fx-card select[aria-label="Start from"]')).not.toBeNull());
     const card = newCard();
     card.sel.value = 'blank';
     card.next.click();
@@ -381,12 +395,12 @@ describe('R6: creator content on the mounted Forge', () => {
     expect(menuBaseLabel()).toContain('Yard');
     closeMenu();
     pressNew(document);                                           // EDITOR-MAP T2: File > New...
-    await vi.waitFor(() => expect(document.querySelector('.fx-card select[aria-label="New layout"]')).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector('.fx-card select[aria-label="Start from"]')).not.toBeNull());
     const card = newCard();
     expect([...card.sel.options].map((o) => o.value)).not.toContain(own);
     card.sel.value = 'blank';
     card.cancel.click();
-    await vi.waitFor(() => expect(document.querySelector('.fx-card select[aria-label="New layout"]')).toBeNull());
+    await vi.waitFor(() => expect(document.querySelector('.fx-card select[aria-label="Start from"]')).toBeNull());
     expect(api.status().map).toBe(own);
   }, 90_000);
 });

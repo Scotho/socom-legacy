@@ -10,7 +10,7 @@ import { placeAsRow, propsArea, scatterRng, toggleRow } from './scatterBrush';
  * scatter code if needed. Keep the parameters that make sense"; a browser adaptation, FG.R2 -- the game has no editor).
  *
  * A click places one prop under the pointer, a click another: each one of the props chosen (at random where there are
- * several), turned at random about the vertical (Random yaw) or facing as a drop faces, one scale (Scale lock) or a
+ * several), turned at random about the vertical (Random yaw) or square to the grid's axes, one scale (Scale lock) or a
  * random one between Scale's Min and Max, as clutter or a prop (Place as). Where it lands is the drop's own (`PlaceDeps.place`:
  * the page's `seatPiece`, the one way a placement is seated -- Snap by, Snap to Surface Normal, a wall prop on its wall,
  * the workplane), so it never disagrees with a prop dragged in from the asset browser (the old place tool's trouble,
@@ -74,12 +74,13 @@ export function placeSettingsOf(text: string | null): PlaceSettings {
 
 /**
  * One click's draw: which prop (Alternate: the `turn`th click's, in order; Random: one at random), its yaw (radians;
- * null: as a drop faces) and its scale.
+ * 0, square to the grid's axes, with Random yaw off: the owner, 2026-12-17, "when random yaw is turned off, don't align
+ * it towards the camera, align it towards the grid axis") and its scale.
  */
-export function placeDraw(s: PlaceSettings, count: number, rng: () => number, turn = 0): { pick: number; yaw: number | null; scale: number } {
+export function placeDraw(s: PlaceSettings, count: number, rng: () => number, turn = 0): { pick: number; yaw: number; scale: number } {
   const drawn = Math.min(count - 1, Math.floor(rng() * count));
   const pick = s.order === 'random' ? drawn : ((turn % count) + count) % count;
-  const yaw = s.randomYaw ? rng() * Math.PI * 2 : null;
+  const yaw = s.randomYaw ? rng() * Math.PI * 2 : 0;
   const scale = s.scaleLock ? s.scaleMin : s.scaleMin + (s.scaleMax - s.scaleMin) * rng();
   return { pick, yaw, scale };
 }
@@ -97,11 +98,11 @@ export interface PlaceDeps {
   /** Where a prop would land under the pointer at `ndc` (the drop's own seat point) and the surface's normal there, or null (nothing there). */
   landing(ndc: Vector2): { at: Vector3; normal: Vector3 } | null;
   /**
-   * One prop of `asset` placed at `target` as a drop places it (`seatPiece`), its yaw `yaw` (radians; null: as a drop
-   * faces) and its scale, as clutter where `asClutter` and it can be; tilted onto the surface under it where `align`
+   * One prop of `asset` placed at `target` as a drop places it (`seatPiece`), its yaw `yaw` (radians; 0: square to
+   * the grid's axes) and its scale, as clutter where `asClutter` and it can be; tilted onto the surface under it where `align`
    * (as Snap to Surface Normal tilts a drop); one edit. False where none was placed.
    */
-  place(asset: string, target: PlaceTarget, yaw: number | null, scale: number, asClutter: boolean, align: boolean): Promise<boolean>;
+  place(asset: string, target: PlaceTarget, yaw: number, scale: number, asClutter: boolean, align: boolean): Promise<boolean>;
   /** The props the layout placed (the map's own never) within `radius` of `at`, as the Scatter brush's erase finds them. */
   nearby(at: Vector3, radius: number): readonly import('three').Object3D[];
   /** Those props taken out of the scene (a drag's; its edit made by `commitErase`). */
@@ -373,7 +374,7 @@ export class PlaceTool {
     }));
     panel.append(placeAsRow(doc, this.settings.placeAs, (v) => this.set({ placeAs: v })));
     panel.append(this.orderRow(doc));                         // below Place as (2026-12-16)
-    panel.append(toggleRow(doc, 'Random yaw', 'Each prop turned at random about the vertical; off, it faces as a dropped prop does (the way you look, on the turn step)',
+    panel.append(toggleRow(doc, 'Random yaw', 'Each prop turned at random about the vertical; off, it stands square to the grid axes',
       this.settings.randomYaw, (on) => this.set({ randomYaw: on })));
     panel.append(toggleRow(doc, 'Align to surface', 'Each prop tilted to stand square on the surface under it (and the marker laid on it); off, upright',
       this.settings.alignToSurface, (on) => this.set({ alignToSurface: on })));

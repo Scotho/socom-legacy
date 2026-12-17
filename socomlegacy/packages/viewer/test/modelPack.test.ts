@@ -349,7 +349,10 @@ describe('the test-room gate', () => {
     // FP-6 item 5: testroomContent.ts draws an authored map's pack props in the test room the same way, and installs none.
     expect(hits).toEqual(['forge/page.ts', 'main.ts', 'packs/registry.ts', 'testroom/agent/packs.ts', 'testroomContent.ts']);
     const forgePage = readFileSync(join(src, 'forge/page.ts'), 'utf8');
-    expect(forgePage).toMatch(/await import\('\.\.\/modelPackRuntime'\)\)\.parseGlb\(/);
+    // By a dynamic import (its module kept in a local, or called on at once), and through `parseGlb`; never imported statically.
+    expect(forgePage).toMatch(/await import\('\.\.\/modelPackRuntime'\)/);
+    expect(forgePage).toMatch(/\bruntime\.parseGlb\(|modelPackRuntime'\)\)\.parseGlb\(/);
+    expect(forgePage).not.toMatch(/^import[^;]*modelPackRuntime/m);
     const roomContent = readFileSync(join(src, 'testroomContent.ts'), 'utf8');
     expect(roomContent).toMatch(/await import\('\.\/modelPackRuntime'\)\)\.parseGlb\(/);
     expect(roomContent).not.toMatch(/^import[^;]*modelPackRuntime/m);

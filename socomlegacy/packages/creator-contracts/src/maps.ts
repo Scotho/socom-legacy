@@ -217,6 +217,8 @@ export const CONTENT_MAP_CODES = {
    */
   propOwnPackRef: "map.PROP_OWN_PACK_REF",
   visualInvalid: "map.VISUAL_INVALID",
+  /** `discGeometry` is not {member, sha256, maps} as `ContentMapDiscGeometry` reads it. */
+  discGeometryInvalid: "map.DISC_GEOMETRY_INVALID",
   /** The loader's: the map member was not there, or the expected gameplay digest differs. */
   mapUnavailable: "map.MAP_UNAVAILABLE",
   digestMismatch: "map.DIGEST_MISMATCH",
@@ -320,7 +322,17 @@ export interface ContentMapDefinition {
   readonly visual?: { readonly member: string; readonly includesProps?: boolean };
   /** Every pack the map needs beside its own, each once (an own-pack prop needs no entry: S3d). */
   readonly dependencies: readonly PackRef[];
+  /**
+   * Geometry copied off disc maps (the owner, 2026-11-28: a custom map built with sections of the disc's maps): a patch
+   * member of the pack (the viewer's `forge/geometry/geometryPatch`, gzipped), its SHA-256, and the disc maps each
+   * player's own disc rebuilds it from -- never the disc's mesh in the pack. Its draws and its hull join the map's.
+   * Gameplay: it is in the digest.
+   */
+  readonly discGeometry?: ContentMapDiscGeometry;
 }
+
+/** A content map's disc geometry (`ContentMapDefinition.discGeometry`). */
+export interface ContentMapDiscGeometry { readonly member: string; readonly sha256: string; readonly maps: readonly string[] }
 
 export interface ReadContentMapOptions {
   /** The packs this device holds (the registry's). Absent: dependencies are not checked against a device. */
@@ -329,7 +341,9 @@ export interface ReadContentMapOptions {
   readonly versions?: readonly ContentMapVersion[];
 }
 
-const FIELDS = ["schema", "version", "mapId", "name", "units", "up", "bounds", "regions", "spawns", "objectives", "navigation", "props", "visual", "dependencies"];
+const FIELDS = ["schema", "version", "mapId", "name", "units", "up", "bounds", "regions", "spawns", "objectives", "navigation", "props", "visual", "dependencies", "discGeometry"];
+/** A disc map's stem (`MP2`, `M51`): what a content map's disc geometry is rebuilt from. */
+const DISC_MAP_STEM = /^[A-Z0-9_]{1,16}$/;
 const REGION_ID = /^[A-Za-z0-9_.-]{1,64}$/;
 const POINT_NAME = /^[A-Za-z0-9_]{1,31}$/;
 const MEMBER = /^[A-Za-z0-9_./-]{1,240}$/;
@@ -403,11 +417,22 @@ export function readContentMapDefinition(json: unknown, ref: ContentRef, options
       r.add(CONTENT_MAP_CODES.versionField, `visual.includesProps is a field of ${CONTENT_MAP_SCHEMA} version 2; this member is version ${version}.`, "visual.includesProps", String(version), String(CONTENT_MAP_VERSION_2));
     } else visual = { member: v["member"], ...(v["includesProps"] !== undefined ? { includesProps: v["includesProps"] as boolean } : {}) };
   }
+  let discGeometry: ContentMapDiscGeometry | undefined;
+  if (raw["discGeometry"] !== undefined) {
+    const d = raw["discGeometry"];
+    const maps = isObject(d) ? d["maps"] : undefined;
+    if (!isObject(d) || extraKey(d, ["member", "sha256", "maps"]) || typeof d["member"] !== "string" || !MEMBER.test(d["member"]) || d["member"].split("/").includes("..")
+      || typeof d["sha256"] !== "string" || !/^[0-9a-f]{64}$/.test(d["sha256"])
+      || !Array.isArray(maps) || maps.length === 0 || maps.length > 32 || !maps.every((m) => typeof m === "string" && DISC_MAP_STEM.test(m)) || new Set(maps).size !== maps.length) {
+      r.add(CONTENT_MAP_CODES.discGeometryInvalid, "A map's discGeometry is {member, sha256, maps}: a pack member path, its SHA-256 (64 lower-case hex), and 1-32 disc map stems, each once.", "discGeometry");
+    } else discGeometry = { member: d["member"], sha256: d["sha256"], maps: [...maps as string[]] };
+  }
   if (r.list.length > 0) return r.list;
   const def: ContentMapDefinition = {
     schema: CONTENT_MAP_SCHEMA, version: version!, ref: cloneRef(ref), name: name as string, units: "metre", up: "+Y",
     bounds: bounds!, regions: regions!, spawns: spawns!, dependencies: dependencies!,
     ...(objectives ? { objectives } : {}), ...(navigation ? { navigation } : {}), ...(props ? { props } : {}), ...(visual ? { visual } : {}),
+    ...(discGeometry ? { discGeometry } : {}),
   };
   return def;
 }
@@ -767,6 +792,8 @@ export function gameplayCanonical(def: ContentMapDefinition): string {
     props: (def.props ?? []).map((p) => ({
       content: { id: p.content.pack.id, version: p.content.pack.version, assetId: p.content.assetId }, at: [...p.at], yaw: p.yaw,
     })),
+    // Disc geometry where a map has some (absent, the digest is as it was): what it is, and the maps it is rebuilt from.
+    ...(def.discGeometry ? { discGeometry: { sha256: def.discGeometry.sha256, maps: [...def.discGeometry.maps] } } : {}),
   });
 }
 

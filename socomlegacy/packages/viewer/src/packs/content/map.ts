@@ -1,6 +1,6 @@
 import {
   CONTENT_MAP_CODES, contentAssetKey, contentBaseRef, contentMapMember, diagnostic, gameplayDigest, readContentMapDefinition,
-  type ContentLayoutBase, type ContentMapDefinition, type ContentRef, type Diagnostic, type MapVec3,
+  type ContentLayoutBase, type ContentMapDefinition, type ContentMapDiscGeometry, type ContentRef, type Diagnostic, type MapVec3,
 } from '@s2u/creator-contracts';
 import { collisionLines, DEFAULT_GRID_PARAMS, type AiMaps, type AiNamedPoint, type AiRow, type AiSubMap, type CollisionOwner, type GridParams, type SpawnSlot, type WorldPoly } from '@s2u/scene';
 import type { LoadedMap } from '../../loadMap';
@@ -79,6 +79,21 @@ export interface LoadContentMapOptions {
    * floor's match takes its library's; none of its world, hull, spawns or objectives. Absent: none.
    */
   readonly library?: LoadedMap;
+  /**
+   * A map's disc geometry rebuilt (`ContentMapDefinition.discGeometry`; the owner, 2026-11-28: a custom map built with
+   * sections of the disc's maps): the caller reads the patch member from the map's pack and lays it over the disc maps it
+   * names from this device's own disc, giving the copies' draws, their hull and the textures they borrow. Absent, a map
+   * with disc geometry is refused (`map.DISC_GEOMETRY_UNAVAILABLE`): it never loads without the floors it stands on.
+   */
+  readonly discGeometry?: (dg: ContentMapDiscGeometry, ref: ContentRef, signal?: AbortSignal) => Promise<DiscGeometryBuilt>;
+}
+
+/** A map's disc geometry rebuilt (`LoadContentMapOptions.discGeometry`): its draws, its hull, the textures it borrows. */
+export interface DiscGeometryBuilt {
+  readonly world: LoadedMap['world'];
+  readonly ground: GroundData | null;
+  /** The textures it borrows from other maps (`texture.<map>.<name>` asset ids), lent by the page. */
+  readonly lent: readonly string[];
 }
 
 /** What the page shows of an authored map beside the `LoadedMap`: its reference, its gameplay digest and its visual. */
@@ -86,6 +101,8 @@ export interface ContentMapInfo {
   readonly ref: ContentRef;
   readonly digest: string;
   readonly visual: { readonly member: string } | null;
+  /** Its disc geometry's draws and borrowed textures, rebuilt (its hull is in the map's ground): drawn over the visual. */
+  readonly disc?: { readonly world: LoadedMap['world']; readonly lent: readonly string[] };
 }
 export interface LoadedContentMap extends LoadedMap {
   readonly content: ContentMapInfo;
@@ -230,6 +247,13 @@ export function compileContentWorld(def: ContentMapDefinition, resolve: ContentR
   return { stem: contentMapStem(def.ref), ground, slots: contentMapSlots(def, ground), ai: contentMapAi(def), objectives: contentMapObjectives(def) };
 }
 
+/** Two hulls as one: `a`'s owners and polygons, then `b`'s after them (its owners renumbered), on `a`'s grid. */
+export function joinGround(a: GroundData, b: GroundData): GroundData {
+  const polys = [...groundPolygons(a), ...groundPolygons(b)];
+  const first = a.fields.length / 6;
+  return packGround(a.grid, polys, [...a.owners.map((o) => ({ ...o })), ...b.owners.map((o) => ({ ...o, first: o.first + first }))]);
+}
+
 /** The region polygons as one untextured draw (the blank floor's, `../../forge/matchMap` `floorMesh`), a fan a polygon. */
 function regionsMesh(def: ContentMapDefinition): LoadedMap['world'][number] {
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
@@ -301,7 +325,22 @@ export async function loadContentMap(def: ContentMapDefinition, options: LoadCon
   }
 
   stage('collision');
-  const world = compileContentWorld(checked, (ref) => resolved.get(contentAssetKey(ref)) ?? null);
+  let world = compileContentWorld(checked, (ref) => resolved.get(contentAssetKey(ref)) ?? null);
+  // Its disc geometry: rebuilt by the caller from this device's own disc, its hull joined to the map's.
+  let disc: DiscGeometryBuilt | null = null;
+  if (checked.discGeometry) {
+    if (!options.discGeometry) {
+      throw new ContentMapLoadError([diagnostic({
+        source: 'pack', severity: 'error', code: CONTENT_MAP_CODES.discGeometryInvalid, field: 'discGeometry', evidence: 'validation',
+        actual: checked.discGeometry.maps.join(', '), text: `${checked.name} is built with sections of ${checked.discGeometry.maps.join(', ')}, which this page cannot rebuild.`,
+      })]);
+    }
+    disc = await options.discGeometry(checked.discGeometry, checked.ref, signal);
+    if (disc.ground) {
+      const ground = joinGround(world.ground, disc.ground);
+      world = { ...world, ground, slots: contentMapSlots(checked, ground) };
+    }
+  }
   await checkpoint(signal);
   stage('navigation');
   await checkpoint(signal);
@@ -338,7 +377,7 @@ export async function loadContentMap(def: ContentMapDefinition, options: LoadCon
     diagnostics: [],
     loadMs: Date.now() - started,
     timings: { fetch: 0, decode: Date.now() - started, postedAt: 0 },
-    content: { ref: checked.ref, digest, visual: checked.visual ?? null },
+    content: { ref: checked.ref, digest, visual: checked.visual ?? null, ...(disc ? { disc: { world: disc.world, lent: disc.lent } } : {}) },
   };
   stage('ready');
   return map;

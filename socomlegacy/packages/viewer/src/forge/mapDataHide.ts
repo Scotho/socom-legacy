@@ -11,6 +11,12 @@ import { ACTION_TYPE_CODES } from '../mapActions';
  * - `zone:<name>`: an extraction zone (the AI maps' kind-1 zones and the tactical map's, by name)
  * - `slot:<A|B><n>`: a spawn slot (`LoadedMap.slots`, by its side and number, as its billboard's key)
  * - `respawn:<A|B><n>`: a respawn point (`LoadedMap.respawns`, likewise)
+ * - `tacpoint:<i>`: a tactical map point, by its place in the disc's list (the AI map's point there with it)
+ * - `taczone:<name>`: a tactical zone of a kind other than extraction (HUD_VISIBLE), the AI map's zone of its name and
+ *   kind with it (the owner, 2026-11-28: "be able to delete them")
+ * - `view:<i>`: a spectator view, by its place in the disc's list
+ * A kept tactical point and view carries its place in the disc's list (`src`), so its own keys (`./mapDataMove`, the
+ * Outliner's rows) stay the same when one before it is taken out.
  */
 
 /** A spawn slot's or respawn point's name: its side's letter and its number from 1 (`A1`, `B12`). */
@@ -23,7 +29,8 @@ export function hiddenDataKeyOf(row: { key: string; data?: unknown }): string | 
   if (/^(slot|respawn):[AB]\d{1,3}$/.test(row.key)) return row.key;
   if (row.key.startsWith('hostage:') && typeof data.name === 'string') return `hostage:${data.name}`;
   if (row.key.startsWith('action:') && typeof data.node === 'string' && typeof data.type === 'string' && data.type.toUpperCase() === 'MPBOMB') return `site:${data.node}`;
-  if (row.key.startsWith('taczone:') && typeof data.name === 'string' && data.kind === 1) return `zone:${data.name}`;
+  if (row.key.startsWith('taczone:') && typeof data.name === 'string' && data.name) return data.kind === 1 ? `zone:${data.name}` : `taczone:${data.name}`;
+  if (/^(tacpoint|view):\d{1,4}$/.test(row.key)) return row.key;
   return null;
 }
 
@@ -36,8 +43,9 @@ interface HideableMap {
   meta?: { actions: readonly { node: string; typeCode: number }[] } | null;
   /** The editor's own list of the map's actions (`LoadedMap.actions`, its context actions with their places). */
   actions?: readonly { node: string; type: string }[];
-  ai?: { maps: readonly { zones: readonly { name: string; kind: number }[] }[] } | null;
-  tac?: { zones: readonly { name: string; kind: number }[] } | null;
+  ai?: { maps: readonly { zones: readonly { name: string; kind: number }[]; points?: readonly unknown[] }[] } | null;
+  tac?: { zones: readonly { name: string; kind: number }[]; points?: readonly { x: number; src?: number }[] } | null;
+  scenicViews?: readonly { at: readonly number[]; src?: number }[];
 }
 
 /** `map` with the taken-out objectives (`keys`) left out; `map` itself where none are. */
@@ -54,8 +62,16 @@ export function withoutHiddenData<T extends HideableMap>(map: T, keys: ReadonlyS
     out['meta'] = { ...map.meta, actions: map.meta.actions.filter((a) => !(a.typeCode === ACTION_TYPE_CODES['MPBOMB'] && k.has(`site:${a.node}`))) };
   }
   if (map.actions) out['actions'] = map.actions.filter((a) => !(a.type.toUpperCase() === 'MPBOMB' && k.has(`site:${a.node}`)));
-  const zoneKept = (z: { name: string; kind: number }): boolean => !(z.kind === 1 && k.has(`zone:${z.name}`));
-  if (map.ai) out['ai'] = { ...map.ai, maps: map.ai.maps.map((m) => ({ ...m, zones: m.zones.filter(zoneKept) })) };
-  if (map.tac) out['tac'] = { ...map.tac, zones: map.tac.zones.filter(zoneKept) };
+  const zoneKept = (z: { name: string; kind: number }): boolean => !(z.kind === 1 ? k.has(`zone:${z.name}`) : k.has(`taczone:${z.name}`));
+  // The AI map's points in the tactical map's order (`../tacMap` `readTacData`: each sub-map's in turn), so `tacpoint:<i>`
+  // takes out the one the tactical map shows.
+  let point = 0;
+  const pointKept = (): boolean => !k.has(`tacpoint:${point++}`);
+  if (map.ai) out['ai'] = { ...map.ai, maps: map.ai.maps.map((m) => ({ ...m, zones: m.zones.filter(zoneKept), ...(m.points ? { points: m.points.filter(pointKept) } : {}) })) };
+  /** A list less its taken-out members by their place in it, each kept one with that place (`src`). */
+  const kept = <E extends { src?: number }>(list: readonly E[], kind: string): E[] =>
+    list.flatMap((e, i) => { const at = e.src ?? i; return k.has(`${kind}:${at}`) ? [] : [{ ...e, src: at }]; });
+  if (map.tac) out['tac'] = { ...map.tac, zones: map.tac.zones.filter(zoneKept), ...(map.tac.points ? { points: kept(map.tac.points, 'tacpoint') } : {}) };
+  if (map.scenicViews) out['scenicViews'] = kept(map.scenicViews, 'view');
   return out as T;
 }

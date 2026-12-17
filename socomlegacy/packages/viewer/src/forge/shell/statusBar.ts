@@ -185,9 +185,10 @@ export function lobbyChip(lobby: { open: boolean; role?: 'host' | 'joiner' }): S
 /**
  * What became of the last edit in this browser: written (`saved`), its 300 ms write due (`saving`), refused by the
  * record's bounds (`refused`), an earlier autosave kept aside until the player edits (`kept`), or a joiner's page that
- * never writes over this browser's autosave (`off`). FUI-9 adds the named save's own state beside it.
+ * never writes over this browser's autosave (`off`), or no project open (`none`: the empty start; the owner, 2026-11-27,
+ * it read "Host's layout" there). FUI-9 adds the named save's own state beside it.
  */
-export type ForgeSaveState = 'saved' | 'saving' | 'refused' | 'kept' | 'off';
+export type ForgeSaveState = 'saved' | 'saving' | 'refused' | 'kept' | 'off' | 'none';
 
 export function saveChip(state: ForgeSaveState): StatusChipView {
   switch (state) {
@@ -196,6 +197,7 @@ export function saveChip(state: ForgeSaveState): StatusChipView {
     case 'refused': return { text: 'Not saved', tone: 'alert', title: 'This layout is over the record’s bounds: the status line says which' };
     case 'kept': return { text: 'Not saved yet', tone: 'wait', title: 'An earlier autosave is kept until you edit this layout' };
     case 'off': return { text: 'Host’s layout', tone: 'empty', title: 'A lobby’s layout is not written over this browser’s autosave' };
+    case 'none': return { text: 'No project', tone: 'empty', title: 'No project is open: New Project or Open Project' };
   }
 }
 

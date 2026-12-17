@@ -10,6 +10,7 @@ import { turretTemplates } from './turrets';
 import { flareTemplates } from './placedFlares';
 import { scriptEffectsOf, scriptSoundsOf } from './scriptAssets';
 import { skyPartsOf } from './skyDome';
+import { worldSectionsOf } from './geometry/world';
 
 /**
  * Which disc maps hold doors, turrets and hostages (a browser adaptation, FG.R2, no original): the Inspector's Map choice
@@ -59,7 +60,14 @@ export function censusOf(map: Pick<LoadedMap, 'doors' | 'turrets' | 'types'>): M
 const programsOf = (map: object): EffectProgram[] => ('meta' in map ? ((map as LoadedMap).meta?.scene?.programs ?? []).map((p) => p.program) : []);
 
 /** Each kind's copies on a map, `[name, label]`: what its Door, Turret or Character choice lists. */
-export type MapCopies = Record<CopyKind, (readonly [string, string])[]>;
+export type MapCopies = Record<CopyKind, (readonly [string, string])[]> & {
+  /**
+   * Its world's sections (`./geometry/world` `worldSectionsOf`: a node of its world model that draws, a building, a terrain
+   * section), each `[node key, name]`: the asset browser's Geometry tab (the owner, 2026-11-27). Absent on a census read
+   * before it was counted.
+   */
+  geometry?: (readonly [string, string])[];
+};
 
 /**
  * A map's doors (labelled with their model and swing), turrets (with their weapon) and hostage characters, each by the
@@ -87,6 +95,7 @@ export function copiesOf(map: LoadedMap): MapCopies {
     ambient: ambientProgramsOf(map).map((a) => [a.name, `${a.name} · ${[a.particles ? 'particles' : '', a.sound ? 'sound' : '', a.light ? 'light' : ''].filter(Boolean).join(' + ')} · ${a.root ?? 'whole map'}`] as const),
     // Its sky dome's parts (`./skyDome` `skyPartsOf`): a part each, by its texture -- the Sky choice greys a map with none.
     sky: (map.world ? skyPartsOf(map) : []).map((p, i) => [String(i), p.textureName ?? ''] as const),
+    geometry: (map.world ? worldSectionsOf(map) : []).map((x) => [x.id, x.name] as const),
   };
 }
 

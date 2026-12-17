@@ -2,7 +2,7 @@ import type { LoadedMap, LoadedMesh } from '../../loadMap';
 import type { GroundData } from '../../mover';
 import type { CollisionOwner, GridParams } from '@s2u/scene';
 import { commonGroundSurface, floorOrWall, hullOfMesh, importCollision, isGroundWords, packCollision, surfaceMatcher, type CollisionMesh, type HullPoly, type Surface } from './collision';
-import { addCorner, addFace, addVert, cloneMesh, compact, copyDisplacement, cornerAttrs, dot, emptyMesh, facePoints, faceVerts, polygonNormal, triangulate, vertPos, type EditMesh, type Vec3 } from './editMesh';
+import { addCorner, addFace, addVert, cloneMesh, compact, copyDisplacement, cornerAttrs, dot, emptyMesh, facePoints, faceVerts, polygonNormal, setSrc, srcOf, triangulate, vertPos, type EditMesh, type Vec3 } from './editMesh';
 import { applyMat, transformVerts } from './ops';
 import type { TextureSize } from './texturing';
 import { compileMesh, importWorld, NO_NODE, type DrawCache, type DrawSources } from './worldMesh';
@@ -67,6 +67,13 @@ export interface GeoObject {
    * shows and edits (the Forge's owner (crispy, OT.R112), 2026-11-15). The points carry it; this only says how much.
    */
   scale?: [number, number, number];
+  /**
+   * Faces copied off a disc map's world (the asset browser's Geometry tab: `map`'s node `node`, the owner, 2026-11-27):
+   * the disc's own mesh, so a project file and a build never carry them (no game data ships, `@s2u/creator-contracts`
+   * `packs.ts` provenance `extracted`); this browser's own save keeps them, as it keeps a disc map's edits. Carried by
+   * every copy, piece and merge made of them.
+   */
+  from?: { map: string; node: string };
 }
 
 export interface WorldGeometry {
@@ -94,8 +101,10 @@ export const newObjectId = (): string => `geo${Date.now().toString(36)}${(nextId
  * scene graph's own pieces: a building, a terrain section), all over the world's one mesh; the faces under no node one
  * more. A load without the node tags has the whole world one object. The hull is the layer.
  */
-export function geometryOfMap(map: Pick<LoadedMap, 'world' | 'ground' | 'worldNodes' | 'ownerNodes'> & { grid?: GridParams }): WorldGeometry {
+export function geometryOfMap(map: Pick<LoadedMap, 'world' | 'ground' | 'worldNodes' | 'ownerNodes'> & { grid?: GridParams; archive?: string }): WorldGeometry {
   const mesh = importWorld(map.world, map.grid);
+  // A disc map's world: every element of it the disc's own, by index (`EditMesh.origin`): what a copy names its source by.
+  if (map.archive && map.world.length) mesh.origin = { map: map.archive, nv: mesh.verts.length / 3, nc: mesh.cVert.length, nf: mesh.faces.length, ns: mesh.styles.length };
   const counts = new Map<number, number>();
   for (const f of mesh.faces) if (f && f.group !== undefined) counts.set(f.group, (counts.get(f.group) ?? 0) + 1);
   const objects: GeoObject[] = [];
@@ -399,6 +408,8 @@ export function removeObject(g: WorldGeometry, id: string): void {
 export function transformObject(o: GeoObject, mat: ArrayLike<number>, size?: TextureSize): void {
   transformVerts(o.mesh, objectVerts(o), mat, { textureLock: true, ...(size ? { size } : {}) });
   if (o.group !== undefined) o.moved = mul4(Array.from(mat), o.moved ?? IDENTITY);
+  // A copy of the disc's moved whole: its placement with it, so a patch writes the move as one matrix.
+  else if (o.mesh.prov) o.mesh.prov.m = mul4(Array.from(mat), o.mesh.prov.m ?? IDENTITY);
   // Its axes and its scale along them carried through the change: the frame's columns' lengths, then the frame made square.
   const [sx, sy, sz] = o.scale ?? [1, 1, 1];
   const scaled = [sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0, 0, 0, 0, 1];
@@ -437,10 +448,13 @@ export type GeoObjectCopy = Omit<GeoObject, 'id'>;
 /** A whole object's copy (`objectCopy`'s), not yet added: a node of the world's faces alone, a plain mesh then. */
 export function objectCopy(g: WorldGeometry, o: GeoObject, name = `${o.name} copy`): GeoObjectCopy {
   const mesh = o.group === undefined ? cloneMesh(o.mesh) : compact(cloneMesh({ ...o.mesh, faces: o.mesh.faces.map((f) => (f && f.group === o.group ? f : null)) }));
-  for (const f of mesh.faces) if (f) delete f.group;
+  const disc = ofDisc(o);
+  for (const f of mesh.faces) if (f) { delete f.group; if (disc) f.disc = true; }
+  // A node's copy starts where the node stands: its matrix (`moved`) the one its disc points are placed by.
+  if (o.group !== undefined && o.moved && mesh.prov) mesh.prov.m = [...o.moved];
   // A copy of a node of the world is solid on the node's own commonest surface (its hull made from its faces at Build).
   const surface = o.solid ? [...o.solid] as Surface : o.group !== undefined ? nodeSurface(g, o) : null;
-  return { name, kind: o.kind === 'world' ? 'mesh' : o.kind, mesh, ...(surface ? { solid: surface } : {}) };
+  return { name, kind: o.kind === 'world' ? 'mesh' : o.kind, mesh, ...(surface ? { solid: surface } : {}), ...(o.from ? { from: { ...o.from } } : {}) };
 }
 
 /** A copy of an object (Ctrl-drag in object mode), moved by `mat` when given. */
@@ -459,6 +473,10 @@ export function facesCopy(g: WorldGeometry, from: GeoObject, faces: readonly num
   if (!live.length) return null;
   const src = from.mesh;
   const m = emptyMesh(src.styles.map(({ unused: _unused, ...s }) => ({ ...s, style: { ...s.style } })));
+  // Each element's source kept (`srcOf`): a copy of the disc's is written as references to it, never its points.
+  src.styles.forEach((_, i) => setSrc(m, 's', i, srcOf(src, 's', i)));
+  const placed = from.group !== undefined ? from.moved : src.prov?.m;
+  if (placed && m.prov) m.prov.m = [...placed];
   const vMap = new Map<number, number>(), cMap = new Map<number, number>();
   for (const f of live) {
     const face = src.faces[f]!;
@@ -467,21 +485,32 @@ export function facesCopy(g: WorldGeometry, from: GeoObject, faces: readonly num
       if (nc === undefined) {
         const v = src.cVert[c]!;
         let nv = vMap.get(v);
-        if (nv === undefined) { nv = addVert(m, vertPos(src, v)); vMap.set(v, nv); }
+        if (nv === undefined) { nv = addVert(m, vertPos(src, v)); vMap.set(v, nv); setSrc(m, 'v', nv, srcOf(src, 'v', v)); }
         nc = addCorner(m, nv, cornerAttrs(src, c));
+        setSrc(m, 'c', nc, srcOf(src, 'c', c));
         cMap.set(c, nc);
       }
       return nc;
     });
     const nf = addFace(m, corners, face.style, face.normal);
+    setSrc(m, 'f', nf, srcOf(src, 'f', f));
+    if (placed && m.prov && !m.prov.m) m.prov.m = [...placed];
     const copy = m.faces[nf]!;
+    if (face.disc || ofDisc(from)) copy.disc = true;
     if (face.mapping) copy.mapping = { ...face.mapping };
     if (face.disp) copy.disp = copyDisplacement(face.disp);
   }
   // Solid on the source's surface (a node's commonest), as a separated piece is.
   const surface = from.solid ? [...from.solid] as Surface : from.group !== undefined ? nodeSurface(g, from) : null;
-  return { name, kind: 'mesh', mesh: m, ...(surface ? { solid: surface } : {}) };
+  return { name, kind: 'mesh', mesh: m, ...(surface ? { solid: surface } : {}), ...(from.from ? { from: { ...from.from } } : {}) };
 }
+
+/**
+ * Whether an object's faces are the disc's own (`Face.disc`): a node of a disc map's world, or the collision layer's object
+ * of one (`hullNode`, its polygons the disc's) -- a copy of either is marked, and a patch refuses it (`./geometryPatch`).
+ * A blank base's floor is no disc's: its world is empty (`geometryOfMap`).
+ */
+const ofDisc = (o: GeoObject): boolean => o.kind === 'world' || o.hullNode !== undefined;
 
 /** A copy of a copy, in place (a paste's, a duplicate's): its own mesh and surface, so the clipboard pastes again unchanged. */
 export function inPlaceCopy(c: GeoObjectCopy): GeoObjectCopy {
@@ -508,15 +537,26 @@ export function mergeObjects(g: WorldGeometry, ids: readonly string[]): GeoObjec
   const objs = ids.map((id) => g.objects.find((o) => o.id === id)).filter((o): o is GeoObject => !!o);
   if (objs.length < 2) return objs[0] ?? null;
   const into = objs[0]!;
+  // A merge holding faces copied off a disc map is still the disc's (`GeoObject.from`).
+  const disc = objs.find((o) => o.from)?.from;
+  if (disc && !into.from) into.from = { ...disc };
   for (const o of objs.slice(1)) {
     const m = into.mesh, src = o.mesh;
-    const styleMap = src.styles.map(({ base: _base, ...s }) => { m.styles.push({ ...s, style: { ...s.style }, rank: m.styles.length }); return m.styles.length - 1; });
+    const styleMap = src.styles.map(({ base: _base, ...s }, i) => { m.styles.push({ ...s, style: { ...s.style }, rank: m.styles.length }); setSrc(m, 's', m.styles.length - 1, srcOf(src, 's', i)); return m.styles.length - 1; });
     const vBase = m.verts.length / 3;
     m.verts.push(...src.verts);
+    for (let v = 0; v < src.verts.length / 3; v++) setSrc(m, 'v', vBase + v, srcOf(src, 'v', v));
     const cBase = m.cVert.length;
     m.cVert.push(...src.cVert.map((v) => v + vBase));
     m.cUv.push(...src.cUv); m.cColor.push(...src.cColor); m.cNormal.push(...src.cNormal); m.cCentroid.push(...src.cCentroid);
-    for (const f of src.faces) if (f) m.faces.push({ ...f, corners: f.corners.map((c) => c + cBase), style: styleMap[f.style]!, ...(into.group !== undefined ? { group: into.group } : {}) });
+    for (let c = 0; c < src.cVert.length; c++) setSrc(m, 'c', cBase + c, srcOf(src, 'c', c));
+    src.faces.forEach((f, i) => {
+      if (!f) return;
+      setSrc(m, 'f', m.faces.length, srcOf(src, 'f', i));
+      m.faces.push({ ...f, corners: f.corners.map((c) => c + cBase), style: styleMap[f.style]!, ...(into.group !== undefined ? { group: into.group } : {}) });
+    });
+    // A copy merged in keeps its own placement where the mesh it joins has none (one placement a mesh).
+    if (src.prov?.m && m.prov && !m.prov.m && !m.origin) m.prov.m = [...src.prov.m];
     removeObject(g, o.id);
   }
   return into;
@@ -524,3 +564,32 @@ export function mergeObjects(g: WorldGeometry, ids: readonly string[]): GeoObjec
 
 /** The point an object's mesh puts `p` at after `mat` (a gizmo preview). */
 export const movedPoint = (mat: ArrayLike<number>, p: readonly number[]): readonly number[] => applyMat(mat, p);
+
+/**
+ * A whole object of another map's geometry copied for this one (the asset browser's Geometry tab, the owner, 2026-11-27:
+ * "see disc geometry too in the asset browser"; a browser adaptation, FG.R2): its faces as `facesCopy` takes them, each
+ * draw style less what belongs to its own map's draw -- its grid cells, its place in the scene walk, its switch, scroll
+ * and reflection paths, its node -- so it draws as a shape made here does (`newStyleSlot`'s order), its textures still
+ * named as there (the page lends them). Marked as the disc's (`GeoObject.from`). Null when it has no faces.
+ */
+export function foreignCopy(g: WorldGeometry, o: GeoObject, from: { map: string; node: string }): GeoObjectCopy | null {
+  const c = facesCopy(g, o, objectFaces(o), o.name);
+  if (!c) return null;
+  c.mesh.styles = c.mesh.styles.map((s, i) => {
+    const { covered: _covered, triNodes: _triNodes, unused: _unused, ...slot } = s;
+    const { cells: _cells, switchPath: _switch, scrollPath: _scroll, reflect: _reflect, worldNode: _node, ...style } = s.style as typeof s.style & Record<string, unknown>;
+    return { ...slot, rank: i, style: { ...style, order: Number.MAX_SAFE_INTEGER, orderEnd: Number.MAX_SAFE_INTEGER } as typeof s.style };
+  });
+  return { ...c, from: { ...from } };
+}
+
+/**
+ * The ids of the objects of `g` holding any face of a disc map's (copied, separated, pasted, merged in, or taken off
+ * another map: `Face.disc`, a known source): a blank map's build ships them as a patch, the rest as its own mesh.
+ */
+export function discCopyIds(g: WorldGeometry | null | undefined): Set<string> {
+  return new Set((g?.objects ?? []).filter((o) => o.kind !== 'world' && (o.from || o.mesh.faces.some((f, i) => f && (f.disc || srcOf(o.mesh, 'f', i))))).map((o) => o.id));
+}
+
+/** The objects of `g` copied off a disc map's world (`GeoObject.from`), by name: what a project file or a build refuses. */
+export const discCopies = (g: WorldGeometry | null | undefined): GeoObject[] => (g?.objects ?? []).filter((o) => o.from || (o.kind !== 'world' && o.mesh.faces.some((f) => f?.disc)));

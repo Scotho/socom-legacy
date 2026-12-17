@@ -157,6 +157,41 @@ export function placementOwners(map: Pick<LoadedMap, 'props'>, ground: GroundDat
   return n > 1 && owners.length % n === 0 ? owners.slice(k * share, k * share + share) : owners;
 }
 
+/**
+ * Which of the hull's polygons a prop owns (1) and which the world's (0), polygon by polygon (the owner, 2026-11-27: the
+ * collision view draws a prop's as its edges alone; a browser adaptation): a map prop's -- an owner at or under one of
+ * its placements' paths, as `groundWithout` takes a hidden one's (the world's facades none, as there) -- and a layout
+ * piece's (`./ground` `layoutGround`'s `forge/piece_<i>`). `map` null (a blank base): the pieces' alone.
+ */
+export function propPolygons(map: Pick<LoadedMap, 'props'> | null, ground: GroundData): Uint8Array {
+  const count = ground.fields.length / 6;
+  const out = new Uint8Array(count);
+  const isProp = propOwnerTest(map);
+  for (const o of ground.owners) if (o.count > 0 && isProp(o.path)) out.fill(1, o.first, Math.min(count, o.first + o.count));
+  return out;
+}
+
+/**
+ * Whether a hull owner's path is a prop's (`propPolygons`' test, the Collision layer's too: `../geometry/editor`
+ * `collisionPolys`): at or under a map prop's placement path (its facades none), or a layout piece's `forge/piece_<i>`.
+ */
+export function propOwnerTest(map: Pick<LoadedMap, 'props'> | null): (path: string) => boolean {
+  const exact = new Set<string>(), under: string[] = [];
+  for (const p of map?.props ?? []) {
+    if (isWorldFacadeProp(p)) continue;
+    for (const path of p.paths ?? []) {
+      if (!path || exact.has(path)) continue;
+      exact.add(path);
+      under.push(`${path}/`);
+      const eq = path.lastIndexOf('='), slash = path.lastIndexOf('/');
+      // The placement's node too (`worldmodel/watch_tower` of `worldmodel/watch_tower=watch_tower`): MP62's watch towers,
+      // canopies and palms file their polygons under both, as many under the one as the other (a browser run, 2026-11-27).
+      if (eq > slash) { exact.add(path.slice(0, eq)); under.push(`${path.slice(0, eq)}/`); }
+    }
+  }
+  return (path) => path.startsWith('forge/piece_') || exact.has(path) || under.some((u) => path.startsWith(u));
+}
+
 export function groundWithout(map: Pick<LoadedMap, 'props'>, ground: GroundData, hidden: ReadonlySet<string>): GroundData {
   if (hidden.size === 0) return ground;
   const drop = new Set<CollisionOwner>();

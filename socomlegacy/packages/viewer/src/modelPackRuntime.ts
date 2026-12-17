@@ -174,7 +174,7 @@ export function unlitMaterial(material: Material): Material {
  * mesh keeps the GLB's base-colour texture and is drawn with an unlit material. Emissive is added on top when the
  * source has it. The geometry is the GLB's.
  */
-function showUnlit(root: Object3D): void {
+export function showUnlit(root: Object3D): void {
   root.traverse((obj) => {
     const mesh = obj as Mesh;
     if (!mesh.isMesh) return;

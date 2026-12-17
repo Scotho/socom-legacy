@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { probeGround } from '@s2u/scene';
 import { groundGrid, groundPolygons, packGround } from '../../src/mover';
 import type { LoadedMap } from '../../src/loadMap';
-import { groundWithout, linesWithout, placementOf, placementsOf, propsWithout } from '../../src/forge/hide';
+import { groundWithout, linesWithout, placementOf, placementsOf, propOwnerTest, propPolygons, propsWithout } from '../../src/forge/hide';
+import { HULL_PROP_COLOUR, hullViewBuffers } from '../../src/forge/hull';
 import { placementKey } from '../../src/forge/layout';
 
 /**
@@ -141,5 +142,40 @@ describe('FACADES-2 F1: a world-model facade node is not a hideable base prop', 
   it('placementOf finds none, and placementsOf takes no key of it', () => {
     expect(placementOf(withWorld, 'worldmodel', at(700, 700))).toBeNull();
     expect([...placementsOf(withWorld, [placementKey('worldmodel', 700, 0, 700), placementKey('barrel', 50, 0, 50)])]).toEqual(['1:0']);
+  });
+});
+
+/**
+ * The collision view's props (the owner, 2026-11-27: "don't props have collisions as well? ... just show the wireframe";
+ * a browser adaptation): which of the hull's polygons a prop owns -- a map prop's (at or under its placement's path), a
+ * layout piece's (`forge/piece_<i>`) -- drawn as edges only, the world's own filled.
+ */
+describe("FORGE: the hull's prop polygons", () => {
+  it("marks a map prop's and a layout piece's polygons, never the world's", () => {
+    expect([...propPolygons(map, map.ground!)]).toEqual([0, 1, 1, 1]);
+    const pieces = packGround(grid, [...groundPolygons(map.ground!), poly('crate', 'forge/piece_0', top(0, 0, 5))],
+      [...map.ground!.owners, { modelName: 'crate', path: 'forge/piece_0', first: 4, count: 1 }]);
+    expect([...propPolygons(null, pieces)]).toEqual([0, 0, 0, 0, 1]);
+  });
+
+  it("counts the placement node's own owner as the prop's (MP62's watch_tower: its polygons filed under both)", () => {
+    const isProp = propOwnerTest(map);
+    expect(isProp('worldmodel/barrel')).toBe(true);                    // the node of `worldmodel/barrel=barrel`
+    expect(isProp('worldmodel/barrel=barrel/lid')).toBe(true);
+    expect(isProp('worldmodel/crate/climb')).toBe(true);               // under the node of `${P}`
+    expect(isProp('worldmodel')).toBe(false);
+    expect(isProp('worldmodel/barrels')).toBe(false);
+  });
+
+  it('draws a prop polygon as its edges alone', () => {
+    const [world, crate] = groundPolygons(map.ground!);
+    const b = hullViewBuffers([world!, { ...crate!, outline: true }]);
+    expect(b.faces.positions.length).toBe(2 * 9);                     // the world's square: two triangles
+    expect(b.edges.positions.length).toBe(2 * 4 * 6);                 // both squares' four edges
+    // One colour for every prop's edges (the owner, 2026-11-27), whatever its type, counted as a prop.
+    expect(b.counts.get('floor')).toBe(1);
+    expect(b.counts.get('prop')).toBe(1);
+    const c = [((HULL_PROP_COLOUR >> 16) & 255) / 255, ((HULL_PROP_COLOUR >> 8) & 255) / 255, (HULL_PROP_COLOUR & 255) / 255];
+    expect([...b.edges.colors.slice(8 * 3, 8 * 3 + 3)].map((x) => +x.toFixed(4))).toEqual(c.map((x) => +x.toFixed(4)));
   });
 });

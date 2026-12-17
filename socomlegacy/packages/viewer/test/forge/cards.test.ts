@@ -22,10 +22,10 @@ vi.mock('../../src/renderer', () => ({ createRenderer: async () => ({
 const archiveLoad = vi.hoisted(() => vi.fn<(stem: string) => Promise<LoadedMap>>());
 vi.mock('../../src/forge/archives', () => ({ Archives: class {
   onProgress = null;
+  census = async () => null;   // the asset browser's counts (`Archives.census`): none here
   clips = async () => null;
   list = async () => ({ entries: [], problems: [] });
   load = archiveLoad;
-  census = async () => null;
   props = async () => null;
   scriptNames = async () => null;
   sourceRequest = () => ({ kind: 'http', baseUrl: '/maps' });
@@ -343,54 +343,14 @@ describe('the mounted Forge: its cards on the stack (FUI-2)', () => {
     return api;
   }
 
-  it('Saves from START: a dialog the d-pad walks; Square renames and Triangle deletes behind a Cancel-first confirm; Circle backs out', async () => {
-    await mounted();
-    menuTo('Saves');
-    press(CROSS);
-    const card = savesCard()!;
-    expect(card.getAttribute('role')).toBe('dialog');
-    expect(card.getAttribute('aria-modal')).toBe('true');
-    expect(document.getElementById(card.getAttribute('aria-labelledby')!)?.textContent).toBe('Saves');
-    press(DOWN);
-    const row = (): HTMLElement | null => savesCard()?.querySelector<HTMLElement>('.is-pad-focused') ?? null;
-    const first = card.querySelector<HTMLElement>('li[data-save-id]')!;
-    const id = first.dataset['saveId'];
-    expect(row()).toBe(first);
-    // Square: Rename, a text card over Saves (a dialog too); Circle backs out of it to the same row.
-    press(SQUARE);
-    expect(topHeading()).toBe('Rename this save');
-    expect(topCard()!.getAttribute('role')).toBe('dialog');
-    expect(savesCard(), 'Saves out of the host while covered').toBeNull();
-    press(CIRCLE);
-    await flush();
-    expect(topHeading()).toBe('Saves');
-    expect(row()?.dataset['saveId']).toBe(id);
-    // Triangle: Delete asks, Cancel focused first; Cross presses Cancel -- the save is kept.
-    press(TRIANGLE);
-    expect(topHeading()).toBe('Delete this save?');
-    expect(document.activeElement?.textContent).toBe('Cancel');
-    press(CROSS);
-    await flush();
-    expect((await storedSaves()).map((s) => s.id).sort()).toEqual(['dock', 'yard']);
-    expect(topHeading()).toBe('Saves');
-    // Circle closes Saves; the pad is the editor's again (START opens the menu).
-    press(CIRCLE);
-    expect(savesCard()).toBeNull();
-    press(START);
-    expect(document.querySelector<HTMLElement>('.fx-padmenu')!.hidden).toBe(false);
-    press(START);
-  }, 90_000);
-
-  // OT.R112 (the Forge's UI is its contributor's): the menu's base row is "New layout", which opens New's card (a base
-  // list, Cancel, Next); over an edited layout Next asks "Save this layout first?" (Cancel, Don't save, Save first), its
-  // focus on Save first (daed4f539, `askSaveFirst`). No Cross from there drops the layout: the second opens the name card.
-  it('New over an edited layout (START > New layout, Cross, Next) asks to save first: the next Cross does not drop the layout', async () => {
+  // The Saves dialog (START > Saves) is gone with the browser's saves (the owner, 2026-11-27: merged into projects).
+  it('New over an edited project (START > New project, Cross, Create) asks to save first: the next Cross does not drop it', async () => {
     const api = await mounted();
     expect(await api.execute('spawn.place', { team: 'A', at: [0, 0, 0] }, api.read().revision)).toMatchObject({ ok: true });
-    menuTo('New layout');
+    menuTo('New project');
     press(CROSS);
-    expect(topHeading()).toBe('New layout');
-    topCard()!.querySelector<HTMLButtonElement>('button.fx-primary')!.click();       // Next, the base as it is
+    await vi.waitFor(() => expect(topHeading()).toBe('New project'));                // drawn once its kits are read
+    topCard()!.querySelector<HTMLButtonElement>('button.fx-primary')!.click();       // Create, on the base it offers first
     await vi.waitFor(() => expect(topHeading()).toBe('Save this layout first?'));
     const ask = topCard()!;
     expect([...ask.querySelectorAll('footer button')].map((b) => b.textContent)).toEqual(['Cancel', 'Don’t save', 'Save first']);
@@ -399,7 +359,7 @@ describe('the mounted Forge: its cards on the stack (FUI-2)', () => {
     press(CROSS);
     await flush();
     await flush();
-    expect(topHeading()).toBe('Save this layout');                                    // the name card: nothing dropped yet
+    expect(topHeading()).toBe('Save project');                                        // the project's name card: nothing dropped yet
     expect(api.read().layout!.spawns).toHaveLength(1);
     press(CIRCLE);
     await flush();

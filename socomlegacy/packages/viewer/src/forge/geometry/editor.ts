@@ -46,7 +46,7 @@ import type { FloorLook } from './blank';
 import type { Surface } from './collision';
 import { adjustMapping, align, alignToView, applyTexture, faceUvs, fitToRect, justify, mappedUv, moveUvs, transformUvs, medianTexelScale, pasteLook, refreshUvs, resetMapping, sampleFace, setDetail, textureState, textureTexelScales, worldAligned, type DetailChange, type FaceLook, type Justify, type MappingChange, type TextureSize, type TextureState } from './texturing';
 import {
-  addObject, buildHull, cloneGeometry, compileDraws, objectFacesIndex, duplicateObject, facesCopy, geometryOfMap, inPlaceCopy, markReshaped, mergeObjects, mul4, objectCopy, objectFaces, objectVerts, removeObject, separateFaces, transformObject, worldSectionsOf,
+  addObject, buildHull, cloneGeometry, compileDraws, discCopies, discCopyIds, objectFacesIndex, duplicateObject, facesCopy, geometryOfMap, inPlaceCopy, markReshaped, mergeObjects, mul4, objectCopy, objectFaces, objectVerts, removeObject, separateFaces, transformObject, worldSectionsOf,
   type GeoObjectCopy,
   type GeoObject, type WorldGeometry,
 } from './world';
@@ -2465,6 +2465,62 @@ export class GeometryEditor {
     return this.makeObjects(items, 'Paste geometry');
   }
 
+  /**
+   * A Geometry asset placed (the asset browser's Geometry tab, the owner, 2026-11-27; a browser adaptation, FG.R2): `copy`
+   * -- a model of the project's taken in as faces (`./glbGeometry`) or another map's node (`foreignCopy`) -- made an object
+   * of its own, its foot's centre at `at` (as it stands when `at` is null), solid on the map's surface words where it has
+   * none (`newSolidSurface`: Build makes its collision from its faces, a floor's or a wall's by their facing), one edit,
+   * selected whole. Geometry mode is entered for it, on the drawn layer. Its id, or null where there is no geometry.
+   */
+  placeAsset(copy: GeoObjectCopy, at: Vec3 | null, label: string, enter = true): string | null {
+    // Out of Geometry mode and not entering it (the owner, 2026-11-27: Object mode's drag "don't switch to geometry mode"):
+    // the base's geometry opened for it (`openBase`), as Object mode's own geometry picks and moves open it.
+    if (!this.active && enter) this.setActive(true);
+    if (!this.active && !this.openBase()) return null;
+    if (!this.geo) return null;
+    if (this.collisionOn) this.leaveCollision();
+    const geo = this.geo;
+    const surface = copy.solid ?? this.newSolidSurface();
+    let made: string | null = null;
+    this.edit(label, () => {
+      const o = addObject(geo, { ...inPlaceCopy(copy), ...(surface ? { solid: [...surface] as Surface } : {}) });
+      if (at) {
+        const vs = [...objectVerts(o)];
+        if (vs.length) {
+          let x0 = Infinity, x1 = -Infinity, y0 = Infinity, z0 = Infinity, z1 = -Infinity;
+          for (const v of vs) {
+            const x = o.mesh.verts[v * 3]!, y = o.mesh.verts[v * 3 + 1]!, z = o.mesh.verts[v * 3 + 2]!;
+            x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); z0 = Math.min(z0, z); z1 = Math.max(z1, z);
+          }
+          const d = [at[0] - (x0 + x1) / 2, at[1] - y0, at[2] - (z0 + z1) / 2];
+          transformObject(o, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, d[0]!, d[1]!, d[2]!, 1], this.size);
+        }
+      }
+      // Geometry mode's selection: the new object, in object mode; out of the mode the page selects it (`geoPicks`).
+      if (this.active) {
+        this.sel = emptySelection('object');
+        this.sel.objects.add(o.id);
+        this.focus = o.id;
+      }
+      made = o.id;
+    }, this.active ? undefined : { selectionTouched: false });
+    if (this.active) this.drawSelection();
+    return made;
+  }
+
+  /** The objects of the drawn layer copied off a disc map (`GeoObject.from`), by name: what a project file or a build refuses. */
+  discCopyNames(): string[] { return discCopies(this.geo).map((o) => o.name); }
+  /** The ids of the drawn layer's objects holding a disc map's faces (`./world` `discCopyIds`), as they stand now. */
+  discCopyIds(): Set<string> { return discCopyIds(this.drawGeometry); }
+  /** The geometry as it stands, edited or not (`savedGeometry`'s shape): a build's copies are read from it. */
+  liveGeometry(): { geo: WorldGeometry; hull: WorldGeometry | null; textures: string[] } | null {
+    const geo = this.drawGeometry;
+    if (!geo) return null;
+    const textures = new Set<string>();
+    for (const o of geo.objects) for (const st of o.mesh.styles) if (st.style.textureName) textures.add(st.style.textureName);
+    return { geo, hull: this.hullGeo, textures: [...textures] };
+  }
+
   /** The objects `ids` copied in place (Object mode's Duplicate), one edit; the copies' ids. */
   duplicateObjects(ids: readonly string[]): string[] {
     const geo = this.geo;
@@ -2727,6 +2783,18 @@ export class GeometryEditor {
    * A blank base's edited geometry for Play and the walk (bug 17): its draws, and the hull of its last Build (null until
    * one: the blank floor's own hull, which the floor plane opens over). Null when the geometry is a disc map's, or unmade.
    */
+  /**
+   * A blank base's edited geometry without the objects `drop` (their ids) and their collision objects: its draws and its
+   * hull, the collision edits over it -- a build's own geometry, the disc's copies apart (`../build/compile` `copies`).
+   */
+  editedBlankWithout(drop: ReadonlySet<string>): { world: LoadedMesh[]; ground: GroundData | null } | null {
+    const geo = this.drawGeometry;
+    if (!geo || !this.forMap || this.forMap.world.length !== 0) return null;
+    const g = { ...geo, objects: geo.objects.filter((o) => !drop.has(o.id)) };
+    const hull = this.hullGeo ? { ...this.hullGeo, objects: this.hullGeo.objects.filter((o) => o.hullOf === undefined || !drop.has(o.hullOf)) } : null;
+    return { world: compileDraws(g), ground: buildHullWith(g, hull) };
+  }
+
   editedBlank(): { world: LoadedMesh[]; ground: GroundData | null } | null {
     this.buildNow();
     if (!this.edited || !this.draws || !this.forMap || this.forMap.world.length !== 0) return null;
@@ -3252,16 +3320,24 @@ export class GeometryEditor {
   /**
    * The hull objects as the page's one collision view draws them (`../hull`; the Forge's owner (crispy, OT.R112), 2026-11-15: "there should not be
    * two different ways to see collision"): each shown face a polygon with its words, null while collision editing is off.
+   * A face a prop's (`isProp` of its owner's path, the disc's owners: the drawn geometry's hull as read) its edges alone
+   * (`outline`), and none while View > Props is off (the owner, 2026-11-27: "also outline map props in the collision
+   * layer, also if we turn props off in the collision layer, don't show the props collision").
    */
-  collisionPolys(): HullViewPoly[] | null {
+  collisionPolys(isProp: ((path: string) => boolean) | null = null): HullViewPoly[] | null {
     if (!this.collisionOn || !this.geo) return null;
+    const owners = this.drawGeo?.collision?.owners ?? [];
+    const propOwner = owners.map((o) => !!isProp?.(o.path));
     const out: HullViewPoly[] = [];
     for (const o of this.geo.objects) {
       if (this.isHidden(o)) continue;
       const words = wordsOf(o, null);
       for (const f of liveFaces(o.mesh)) {
+        const owner = o.mesh.faces[f]!.owner;
+        const prop = owner !== undefined && owner >= 0 && !!propOwner[owner];
+        if (prop && !this.showProps) continue;
         const w = words(f);
-        out.push({ points: facePoints(o.mesh, f).flat(), ditype: w[0], material: w[1], cameratype: w[2], region: w[3], appflags: w[4], inside: (w[4] >> 3) & 1, reverbZone: (w[4] >> 4) & 1, slideKind: slideKindOfFlags(w[4]) });
+        out.push({ points: facePoints(o.mesh, f).flat(), ditype: w[0], material: w[1], cameratype: w[2], region: w[3], appflags: w[4], inside: (w[4] >> 3) & 1, reverbZone: (w[4] >> 4) & 1, slideKind: slideKindOfFlags(w[4]), ...(prop ? { outline: true } : {}) });
       }
     }
     return out;

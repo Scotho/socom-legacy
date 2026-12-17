@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openLayoutFile } from './helpers/openLayout';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ForgeAgentApi } from '../../src/forge/agent/api';
 import { linearShotSampler, poseOfShot, type ShotSpec } from '../../src/forge/camera/driver';
@@ -192,10 +193,10 @@ vi.mock('../../src/renderer', () => ({ createRenderer: async () => ({
 }) }));
 vi.mock('../../src/forge/archives', () => ({ Archives: class {
   onProgress = null;
+  census = async () => null;   // the asset browser's counts (`Archives.census`): none here
   clips = async () => null;
   list = async () => ({ entries: archiveEntries, problems: [] });
   load = archiveLoad;
-  census = async () => null;
   props = async () => null;
   scriptNames = async () => null;
   sourceRequest = () => ({ kind: 'http', baseUrl: '/maps' });
@@ -395,8 +396,8 @@ describe('the mounted Forge page plays an agent camera shot (R5-B)', () => {
   /** The person's own base change: New, its card's base list, Next (`chooseNewBase` -> `layoutForSelect` -> `openLayout`, bare). */
   const applyBase = async (api: ForgeAgentApi, id: string): Promise<void> => {
     pressNew(document);                                           // EDITOR-MAP T2: File > New...
-    await vi.waitFor(() => expect(document.querySelector('.fx-card select[aria-label="New layout"]')).not.toBeNull());
-    const sel = document.querySelector<HTMLSelectElement>('.fx-card select[aria-label="New layout"]')!;
+    await vi.waitFor(() => expect(document.querySelector('.fx-card select[aria-label="Start from"]')).not.toBeNull());
+    const sel = document.querySelector<HTMLSelectElement>('.fx-card select[aria-label="Start from"]')!;
     sel.value = id;
     expect(sel.value, `${id} is in New's base list`).toBe(id);
     sel.closest('.fx-card')!.querySelector<HTMLButtonElement>('button.fx-primary')!.click();
@@ -439,25 +440,15 @@ describe('the mounted Forge page plays an agent camera shot (R5-B)', () => {
     probe.dispose();
   }, 90_000);
 
-  it("FP-15: the page's first bare open sits at the still; a layout with its own camera on a still's map opens at that camera", async () => {
+  it("FP-15: a layout with its own camera on a still's map opens at that camera, not the still", async () => {
+    // The boot opens nothing now (the owner, 2026-11-27): a bare map opens at its still through New (the test above); a
+    // layout of an older Forge opened as a file, with its own camera on MP1, opens at that camera over MP1's still.
     serveEveryStill();
     history.replaceState(null, '', '/forge');
-    // No autosave: the boot opens its fallback map (MP2) bare -- at MP2's still.
-    const bare = await mounted();
-    await vi.waitFor(() => expect((bare.read().layout as { base?: unknown } | null)?.base).toBe('MP2'));   // the record names a map base by its stem
-    exactly(cameraOf(bare), MAP_STILLS['MP2']!, 'boot MP2');
-    window.dispatchEvent(new PageTransitionEvent('pagehide'));
-    // An autosave on MP1 with its own camera: the layout's camera, over MP1's still.
-    freshSavesDb();
-    localStorage.clear();
     const own = { x: 111, y: 222, z: 333, yaw: 44, pitch: -5 };
-    const store = new SavesStore(globalThis.indexedDB);
-    await store.open();
-    const at = await store.read('autosave');
-    expect(await store.write('autosave', JSON.stringify(recordOfLayout({ ...emptyLayout({ kind: 'map', archive: 'MP1' }), camera: own }, 'Autosave')), at.generation)).toBe('written');
-    store.close();
     const api = await mounted();
-    await vi.waitFor(() => expect((api.read().layout as { base?: unknown } | null)?.base).toBe('MP1'));
+    await openLayoutFile(document, () => api, JSON.stringify(recordOfLayout({ ...emptyLayout({ kind: 'map', archive: 'MP1' }), camera: own }, 'Camera')), 'Camera');
+    expect((api.read().layout as { base?: unknown } | null)?.base).toBe('MP1');
     exactly(cameraOf(api), own, 'layout camera on MP1');
   }, 90_000);
 });

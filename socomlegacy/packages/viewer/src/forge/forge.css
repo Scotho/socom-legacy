@@ -160,7 +160,9 @@ body.forge-page [aria-busy="true"] { cursor: progress; }
 /* The toolbar's buttons each a bordered control at rest, on the controls' ground (as its selects and fields): the
    hover, the tool on (`.is-on`, its side's colour) and a disabled one keep their own looks over it. */
 :where(.fx-top) :where(.fx-tool) { background: var(--fx-bg); border-color: var(--fx-control-edge); }
-.fx-top .fx-tool:disabled { background: var(--fx-bg); border-color: var(--fx-edge); opacity: var(--fx-disabled); }
+/* An accent button (Apply, a primary or action) keeps its gold when off, only faded (2026-12-17: "the apply button ... is dark all of a sudden"). */
+.fx-top .fx-tool:disabled:not(.fx-primary, .fx-action, .fx-paint-apply, .fx-inspect-button) { background: var(--fx-bg); border-color: var(--fx-edge); }
+.fx-top .fx-tool:disabled { opacity: var(--fx-disabled); }
 .fx-top .fx-group { gap: 4px; }
 .fx-select, .fx-search, .fx-num {
   font: var(--fx-type-control);
@@ -183,7 +185,8 @@ body.forge-page [aria-busy="true"] { cursor: progress; }
 .fx-top > .fx-group--base > * { flex: 0 0 auto; }
 .fx-top > .fx-group--base::after { content: ''; flex: none; align-self: center; height: calc(var(--fx-tool-h) + 2px); border-right: 1px solid var(--fx-edge); }
 .fx-top > .fx-group--base > .fx-select { flex: 0 1 190px; min-width: 112px; }
-.fx-top > .fx-group--base > .fx-name { flex: 0 1 9em; min-width: 96px; }
+/* The project's name as wide as its words, never squeezed (the owner, 2026-11-27): the page cuts it past 128 characters. */
+.fx-top > .fx-group--base > .fx-name { flex: 0 0 auto; min-width: 96px; }
 .fx-tool--icon > span { display: none; }
 .fx-play {
   display: inline-flex;
@@ -253,6 +256,20 @@ body.forge-page [aria-busy="true"] { cursor: progress; }
   box-shadow: var(--fx-lift);
 }
 .fx-asset-view-popup[hidden] { display: none; }
+/* Phase 3: the asset browser's Import, a word button, and its menu under the chips at their right as the view menu is
+   (the panel clips past its edge); its rows the File menu's own look (`.fx-menubar-row`), never the toolbar's tools. */
+.fx-asset-chips .fx-asset-import-button { padding: 0 var(--s2u-space-2); }
+.fx-asset-import-button[aria-expanded="true"] { color: var(--fx-gold); border-color: var(--fx-gold); }
+.fx-asset-import-popup { gap: 2px; padding: 6px; width: min(200px, calc(100vw - 24px)); }
+.fx-asset-import-row {
+  display: flex; align-items: center; gap: var(--s2u-space-2); width: 100%; min-height: 28px;
+  padding: 0 var(--s2u-space-2); color: var(--fx-text); background: transparent; border: 0; border-radius: var(--fx-radius);
+  font: var(--fx-type-control); text-align: left; cursor: pointer;
+}
+.fx-asset-import-row:hover:not(:disabled) { color: var(--fx-gold); background: var(--fx-hover); }
+.fx-asset-import-row:disabled { opacity: var(--fx-disabled); cursor: default; }
+.fx-asset-import-row .fx-ico { width: 16px; height: 16px; flex: none; }
+.fx-asset-import-row .fx-dim { margin-left: auto; font-size: 0.85em; }
 /* The asset browser's foot, under the list: the format buttons at its left, the size slider at its right. */
 .fx-assets-foot {
   display: flex;
@@ -2083,7 +2100,7 @@ body .fx-tool-popup.fx-tool-menu-list > .fx-tool > .fx-billboard-icon { display:
 .fx-mode-section__label { font: var(--fx-type-caption); letter-spacing: .12em; text-transform: uppercase; color: var(--fx-dim); white-space: nowrap; padding-right: 4px; }
 .fx-tools-row .fx-tool:disabled { opacity: var(--fx-disabled); cursor: not-allowed; }
 /* Select and Place framed whether chosen or not (the owner, 2026-11-06): the tools row's own look, so they read as buttons. */
-.fx-top .fx-group--modes .fx-tool:not(.is-on) { background: var(--fx-bg); border-color: var(--fx-control-edge); }
+.fx-top .fx-group--modes .fx-tool:not(.is-on, .fx-primary, .fx-action, .fx-paint-apply, .fx-inspect-button) { background: var(--fx-bg); border-color: var(--fx-control-edge); }
 /* A new empty map's light rig (`./panels/lightRigEditor`): a block a light, its rows a label and their fields. */
 .fx-light-rig > h3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .fx-light-rig__light { margin: 6px 0 10px; }
@@ -4067,3 +4084,44 @@ body.fx-dg-popout-page { margin: 0; height: 100vh; overflow: hidden; background:
               linear-gradient(var(--fx-gold), var(--fx-gold)) center / 100% 2px no-repeat; }
 .fx-measure-snap.is-surface { border-radius: 50%; }
 
+/* New's one card (askNewMap): each field its label over its control, a note under it where it has one. */
+.fx-new-map { min-width: min(460px, 92vw); }
+.fx-new-map-field { display: flex; flex-direction: column; gap: 4px; margin: 0 0 12px; }
+.fx-new-map-field[hidden] { display: none; }
+.fx-new-map-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.75; }
+.fx-new-map-field .fx-select, .fx-new-map-field .fx-search { width: 100%; box-sizing: border-box; }
+.fx-new-map-note { font-size: 11px; line-height: 1.4; }
+
+/* Unsaved work's mark, right after the toolbar's name with no space: "my_map*" (the owner, 2026-11-27). */
+.fx-name-dirty { color: var(--fx-accent, currentColor); font-weight: 700; }
+.fx-name-dirty[hidden] { display: none; }
+
+/* The empty start (the owner, 2026-11-27): nothing open -- a plain viewport with New Project and Open Project, the docks
+   and tools dimmed and out of reach; the menus stay. */
+.fx-no-project { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; background: var(--fx-panel); }
+.fx-no-project[hidden] { display: none; }
+.fx-no-project-card { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; color: var(--fx-text); }
+.fx-no-project-card h2 { margin: 0; font: var(--fx-type-body); font-weight: 700; }
+.fx-no-project-card p { margin: 0; font: var(--fx-type-caption); }
+.fx-no-project-actions { display: flex; gap: 8px; margin-top: 6px; }
+body.fx-no-project-open .fx-dg-group:not(:has(.fx-viewport)),
+body.fx-no-project-open .fx-tools-row,
+body.fx-no-project-open .fx-top > .fx-group,
+body.fx-no-project-open .fx-top > .fx-play { opacity: 0.45; pointer-events: none; }
+body.fx-no-project-open .fx-top .fx-name-text { visibility: hidden; }
+
+/* The empty start's lists: recent projects (the browser's copies) and the older browser saves. */
+.fx-no-project-lists { width: min(560px, 80vw); margin-top: 14px; text-align: left; }
+.fx-no-project-lists h3 { margin: 12px 0 6px; font: var(--fx-type-caption); color: var(--fx-dim); text-transform: uppercase; letter-spacing: 0.06em; }
+.fx-no-project-note { margin: -2px 0 6px; font: var(--fx-type-caption); }
+.fx-no-project-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--fx-edge); border-radius: var(--fx-radius); max-height: 30vh; overflow: auto; }
+.fx-no-project-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; }
+.fx-no-project-row + .fx-no-project-row { border-top: 1px solid var(--fx-divider); }
+.fx-no-project-row-words { display: flex; flex-direction: column; min-width: 0; }
+.fx-no-project-row-name { font: var(--fx-type-body); color: var(--fx-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fx-no-project-row-words .fx-dim { font: var(--fx-type-caption); }
+.fx-no-project-row.is-unsaved .fx-no-project-row-words .fx-dim { color: var(--fx-gold); }
+.fx-no-project-row-acts { display: flex; gap: 6px; flex: none; }
+
+/* The empty start: every tab but the Viewport's out of reach, so the start's panel stays in front (the owner, 2026-11-27). */
+body.fx-no-project-open .fx-dg-tab:not([data-forge-tab="viewport"]) { opacity: 0.45; pointer-events: none; }

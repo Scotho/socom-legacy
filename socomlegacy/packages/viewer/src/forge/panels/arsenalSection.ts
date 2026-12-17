@@ -3,7 +3,7 @@ import type { SimKits } from '../../loadout';
 import type { ArsenalSetting } from '../layout';
 import { ARSENAL_PRESETS, arsenalWith, EMPTY_ARSENAL, kitSlotOf, setKitSlot, setSideBit, valveOf } from '../arsenalSetting';
 import { forgeEl } from '../shell/panel';
-import { ownButton, propRow, subsection } from './propGrid';
+import { ownButton, presetButton, propRow, subsection } from './propGrid';
 
 /**
  * The Map Settings panel's Weapons & equipment section (a browser adaptation over `../arsenalSetting`; the owner,
@@ -24,6 +24,8 @@ export interface ArsenalSection {
   draw(view: ArsenalView): void;
   /** Told each edit: the next setting, or null for the map's own. */
   onChange(cb: (next: ArsenalSetting | null) => void): void;
+  /** Its Preset pressed: the page asks which disc map's ARMORY lists to copy in. */
+  onPreset(cb: () => void): void;
 }
 
 const GROUPS: readonly (readonly [ItemClass, string])[] = [
@@ -45,6 +47,7 @@ function listed(kits: SimKits): ArsenalItem[] {
 export function buildArsenalSection(doc: Document): ArsenalSection {
   const body = forgeEl(doc, 'div', 'fx-arsenal fx-subfolds');
   let listeners: ((next: ArsenalSetting | null) => void)[] = [];
+  let presetListeners: (() => void)[] = [];
   let view: ArsenalView = { setting: null, kits: null, locked: false };
   let drawn = false, listsOpen = false;
   const tell = (next: ArsenalSetting | null): void => {
@@ -121,7 +124,11 @@ export function buildArsenalSection(doc: Document): ArsenalSection {
     const listsReset = ownButton(doc, 'Back to the map’s own ARMORY lists', Object.keys(s.valves).length > 0, v.locked);
     listsReset.dataset['arsenalListsReset'] = '';
     listsReset.addEventListener('click', () => tell({ ...current(), valves: {} }));
-    const lists = subsection(doc, 'Armory lists', { closed: !listsOpen, reset: listsReset });
+    // Its Preset (the Forge's owner (crispy, OT.R112), 2026-11-27: "add just the preset button on the armory list"): a disc map's lists copied in.
+    const preset = presetButton(doc, 'Use a disc map’s ARMORY lists in this map', v.locked);
+    preset.dataset['arsenalPreset'] = '';
+    preset.addEventListener('click', () => { for (const l of presetListeners) l(); });
+    const lists = subsection(doc, 'Armory lists', { closed: !listsOpen, preset, reset: listsReset });
     lists.fold.addEventListener('toggle', () => { listsOpen = lists.fold.open; });
     const seen = new Set<string>();
     for (const [cls, label] of GROUPS) {
@@ -158,5 +165,6 @@ export function buildArsenalSection(doc: Document): ArsenalSection {
     body,
     draw,
     onChange: (cb) => { listeners = [...listeners, cb]; },
+    onPreset: (cb) => { presetListeners = [...presetListeners, cb]; },
   };
 }

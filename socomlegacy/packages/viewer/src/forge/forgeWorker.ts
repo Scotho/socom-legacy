@@ -156,7 +156,9 @@ ctx.addEventListener('message', (event: MessageEvent<ForgeRequest>) => {
         const buffers = texture ? [texture.rgba, ...(texture.mips ?? [])].map((r) => r.data.buffer as ArrayBuffer) : [];
         ctx.postMessage({ kind: 'texture', id: request.id, texture }, [...new Set(buffers)]);   // each decoded afresh: its own to hand over
       } else if (request.kind === 'census') {
-        const map = await loadMap(sourceFor(request.source), request.path, undefined, { clutterPrototypes: true });   // the Collision and Ladders marks
+        // The world's node tags too (`LoadMapOptions.worldNodes`): the Geometry tab lists a map's geometry objects by them
+        // (`./mapCensus` `copiesOf`, `./geometry/world` `worldSectionsOf`), and an untagged world reads as one.
+        const map = await loadMap(sourceFor(request.source), request.path, undefined, { clutterPrototypes: true, worldNodes: true });   // the Collision and Ladders marks
         ctx.postMessage({ kind: 'census', id: request.id, copies: copiesOf(map), props: libraryProps(map) });   // the asset browser's Shared and All
       } else {
         let last = -1;

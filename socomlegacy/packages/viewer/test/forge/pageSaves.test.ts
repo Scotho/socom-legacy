@@ -27,10 +27,10 @@ vi.mock('../../src/renderer', () => ({ createRenderer: async () => ({
 const archiveLoad = vi.hoisted(() => vi.fn<(stem: string) => Promise<LoadedMap>>());
 vi.mock('../../src/forge/archives', () => ({ Archives: class {
   onProgress = null;
+  census = async () => null;   // the asset browser's counts (`Archives.census`): none here
   clips = async () => null;
   list = async () => ({ entries: [], problems: [] });
   load = archiveLoad;
-  census = async () => null;
   props = async () => null;
   scriptNames = async () => null;
   sourceRequest = () => ({ kind: 'http', baseUrl: '/maps' });
@@ -50,13 +50,20 @@ const memory = (): Store & { data: Map<string, string> } => {
 };
 const floorLayout = () => emptyLayout({ kind: 'blank', library: BLANK_LIBRARY });
 
-async function mount(): Promise<ForgeAgentApi> {
+/**
+ * The Forge mounted. `floor`: on the blank floor (`?floor`, which the boot opens as a project), for a test that needs a
+ * layout open; without it the boot opens nothing (the owner, 2026-11-27) and the start page shows.
+ */
+async function mount(floor = true): Promise<ForgeAgentApi> {
+  history.replaceState(null, '', floor ? '/forge?floor' : '/forge');
   const { mountForge } = await import('../../src/forge/page');
   let api!: ForgeAgentApi;
   await mountForge(document, { onAgentReady: (a) => { api = a; } });
-  expect(api.read().ready).toBe(true);
+  if (floor) expect(api.read().ready).toBe(true);
   return api;
 }
+/** The start page's rows, by name (its older saves and the old autosave among them). */
+const startRows = (): string[] => [...document.querySelectorAll('.fx-no-project-row-name')].map((e) => e.textContent ?? '');
 
 describe('R3-B: the page writes through the one saves writer', () => {
   beforeEach(() => {
@@ -70,7 +77,7 @@ describe('R3-B: the page writes through the one saves writer', () => {
   });
   afterEach(() => { window.dispatchEvent(new PageTransitionEvent('pagehide')); vi.unstubAllGlobals(); });
 
-  it('moves the localStorage lists into the store once at boot: the autosave opens, the saves list, the originals renamed', async () => {
+  it('moves the localStorage lists into the store once at boot: the old autosave and the saves on the start page, the originals renamed', async () => {
     const kept = { ...floorLayout(), name: 'Kept work', spawns: [{ team: 'A' as const, p: [10, 0, 0] as [number, number, number], yaw: 0 },
       { team: 'B' as const, p: [-10, 0, 0] as [number, number, number], yaw: 0 }] };
     const autosave = JSON.stringify(recordOfLayout(kept, 'Kept work'));
@@ -78,10 +85,9 @@ describe('R3-B: the page writes through the one saves writer', () => {
     expect(writeSaves(saveNamed([], 'Named', recordOfLayout(kept, 'Named'), 1, 'named-id').saves, named)).toBe(true);
     localStorage.setItem(FORGE_LAYOUT_KEY, autosave);
     localStorage.setItem(FORGE_SAVES_KEY, named.get(FORGE_SAVES_KEY)!);
-    const api = await mount();
-    expect(api.read().layout!.name).toBe('Kept work');
-    expect(api.read().layout!.spawns).toHaveLength(2);
-    expect((await api.execute('saves.list', {})).data).toMatchObject([{ id: 'named-id', name: 'Named' }]);
+    // The boot opens neither (the owner, 2026-11-27): both are the start page's "From this browser (older)" rows.
+    await mount(false);
+    await vi.waitFor(() => expect(startRows()).toEqual(expect.arrayContaining(['Kept work', 'Named'])));
     // a rename, not a copy: the store holds the lists, the originals are cleared, the recovery copies kept
     expect((await listOf('saves')).text).toBe(named.get(FORGE_SAVES_KEY));
     expect(localStorage.getItem(FORGE_SAVES_KEY) ?? '').toBe('');
@@ -90,13 +96,8 @@ describe('R3-B: the page writes through the one saves writer', () => {
     expect(localStorage.getItem(`${FORGE_LAYOUT_KEY}${RECOVERED_SUFFIX}`)).toBe(autosave);
   }, 90_000);
 
-  it('the autosave is its own list in the store; an edit is written there, never to localStorage', async () => {
-    const api = await mount();
-    expect(await api.execute('spawn.place', { team: 'A', at: [30, 0, 40] }, api.read().revision)).toMatchObject({ ok: true });
-    await vi.waitFor(async () => expect((await listOf('autosave')).text ?? '').toContain('["A",30,0,40'), { timeout: 3000 });
-    expect(localStorage.getItem(FORGE_LAYOUT_KEY)).toBeNull();
-  }, 90_000);
-
+  // The autosave and the named saves this browser wrote are gone (the owner, 2026-11-27: merged into projects): their
+  // writes, refusals and close-time flushes with them. The lists' move into the store and the older rows stay (above).
   it('a named save another tab wrote first is not written over: refused, said, and the list read again', async () => {
     const api = await mount();
     expect(await api.execute('saves.save', { name: 'Mine' }, api.read().revision)).toMatchObject({ ok: true });
@@ -120,103 +121,6 @@ describe('R3-B: the page writes through the one saves writer', () => {
     expect(await api.execute('saves.save', { name: 'Third' }, api.read().revision)).toMatchObject({ ok: true });
     const now = await listOf('saves');
     expect(readSaveList({ get: () => now.text, set: () => undefined }).saves.map((s) => s.name)).toEqual(['Theirs', 'Third']);
-  }, 90_000);
-
-  it('the review (R3-B fix-up): lists the store read again on its own (a refused write) are not the page\'s copy: a save from the old copy is refused, said, never written over', async () => {
-    const api = await mount();
-    expect(await api.execute('saves.save', { name: 'Mine' }, api.read().revision)).toMatchObject({ ok: true });
-    const mine = await listOf('saves');
-    // another tab adds its own save, from the generation it read
-    const other = new SavesStore(factory);
-    await other.open();
-    const both = memory();
-    const read = readSaveList({ get: () => mine.text, set: () => undefined }).saves;
-    expect(writeSaves(saveNamed(read, 'Theirs', recordOfLayout(floorLayout(), 'Theirs'), 2, 'theirs-id').saves, both)).toBe(true);
-    expect(await other.write('saves', both.get(FORGE_SAVES_KEY)!, mine.generation)).toBe('written');
-    other.close();
-    // the page's next autosave is refused by the browser once: the store reads every list again (the other tab's
-    // save with them), while the page's own copy of the saves is the one it read before
-    const proto = FakeDatabase.prototype as unknown as { transaction: (...a: unknown[]) => unknown };
-    const real = proto.transaction;
-    let refusals = 0;
-    proto.transaction = function (this: unknown, ...a: unknown[]): unknown {
-      if (refusals === 0 && a[0] === 'autosave' && a[1] === 'readwrite') { refusals++; throw new DOMException('refused', 'InvalidStateError'); }
-      return real.apply(this, a);
-    };
-    try {
-      expect(await api.execute('spawn.place', { team: 'A', at: [30, 0, 40] }, api.read().revision)).toMatchObject({ ok: true });
-      await vi.waitFor(() => expect(document.body.textContent).toContain('this browser refused the save'), { timeout: 3000 });
-    } finally { proto.transaction = real; }
-    expect(refusals).toBe(1);
-    const third = await api.execute('saves.save', { name: 'Third' }, api.read().revision);
-    expect(third).toMatchObject({ ok: false, code: 'SAVE_REFUSED' });
-    expect(third.message).toContain('Saved elsewhere, reloaded');
-    const kept = await listOf('saves');
-    expect(readSaveList({ get: () => kept.text, set: () => undefined }).saves.map((s) => s.name)).toEqual(['Mine', 'Theirs']);
-    // read again: the next save is written from the list the page now holds, the other tab's save kept
-    expect(await api.execute('saves.save', { name: 'Third' }, api.read().revision)).toMatchObject({ ok: true });
-    const now = await listOf('saves');
-    expect(readSaveList({ get: () => now.text, set: () => undefined }).saves.map((s) => s.name)).toEqual(['Mine', 'Theirs', 'Third']);
-  }, 90_000);
-
-  it('R4 (8, the round 3 review): a re-read that reports no change still takes in a list the page never took (an earlier refused write\'s): the next save goes through at once', async () => {
-    const api = await mount();
-    expect(await api.execute('saves.save', { name: 'Mine' }, api.read().revision)).toMatchObject({ ok: true });
-    const mine = await listOf('saves');
-    const other = new SavesStore(factory);
-    await other.open();
-    const both = memory();
-    const read = readSaveList({ get: () => mine.text, set: () => undefined }).saves;
-    expect(writeSaves(saveNamed(read, 'Theirs', recordOfLayout(floorLayout(), 'Theirs'), 2, 'theirs-id').saves, both)).toBe(true);
-    expect(await other.write('saves', both.get(FORGE_SAVES_KEY)!, mine.generation)).toBe('written');
-    other.close();
-    // the autosave refused once: the store reads every list again on its own, the page's copy left as it was
-    const proto = FakeDatabase.prototype as unknown as { transaction: (...a: unknown[]) => unknown };
-    const real = proto.transaction;
-    let refusals = 0;
-    proto.transaction = function (this: unknown, ...a: unknown[]): unknown {
-      if (refusals === 0 && a[0] === 'autosave' && a[1] === 'readwrite') { refusals++; throw new DOMException('refused', 'InvalidStateError'); }
-      return real.apply(this, a);
-    };
-    try {
-      expect(await api.execute('spawn.place', { team: 'A', at: [30, 0, 40] }, api.read().revision)).toMatchObject({ ok: true });
-      await vi.waitFor(() => expect(document.body.textContent).toContain('this browser refused the save'), { timeout: 3000 });
-    } finally { proto.transaction = real; }
-    expect(refusals).toBe(1);
-    // another writer's word (the agent's refresh): the store's re-read finds nothing new -- but the page's copy is stale
-    api.refreshExternalState();
-    await vi.waitFor(async () => expect(((await api.execute('saves.list', {})).data as { name: string }[]).map((x) => x.name)).toEqual(['Mine', 'Theirs']), { timeout: 3000 });
-    // so the next save is written from the list the store holds, first time
-    expect(await api.execute('saves.save', { name: 'Third' }, api.read().revision)).toMatchObject({ ok: true });
-    const now = await listOf('saves');
-    expect(readSaveList({ get: () => now.text, set: () => undefined }).saves.map((x) => x.name)).toEqual(['Mine', 'Theirs', 'Third']);
-  }, 90_000);
-
-  it('the review (R3-B fix-up): a close with an edit and a camera move both pending writes both before the store is closed', async () => {
-    const frames: FrameRequestCallback[] = [];
-    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frames.push(cb); return frames.length; });
-    // frames at the page's own clock (its `last` is performance.now() at the mount), 100 ms apart
-    let clock = 0;
-    const tick = (): void => { clock = Math.max(clock, performance.now()) + 100; for (const cb of frames.splice(0)) cb(clock); };
-    const api = await mount();
-    tick();
-    expect(await api.execute('spawn.place', { team: 'A', at: [30, 0, 40] }, api.read().revision)).toMatchObject({ ok: true });
-    await vi.waitFor(async () => expect((await listOf('autosave')).text ?? '').toContain('["A",30,0,40'), { timeout: 3000 });
-    const yawOf = (text: string | null): number => (JSON.parse(text ?? '{}') as { camera?: { yaw?: number } }).camera?.yaw ?? NaN;
-    const before = yawOf((await listOf('autosave')).text);
-    // an edit inside its 300 ms, and the camera turned (its own 300 ms of stillness not yet seen)
-    expect(await api.execute('spawn.place', { team: 'B', at: [-30, 0, -40] }, api.read().revision)).toMatchObject({ ok: true });
-    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowLeft', key: 'ArrowLeft' }));
-    tick();
-    tick();
-    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowLeft', key: 'ArrowLeft' }));
-    tick();
-    window.dispatchEvent(new PageTransitionEvent('pagehide'));
-    await vi.waitFor(async () => {
-      const text = (await listOf('autosave')).text;
-      expect(text ?? '').toContain('["B",-30,0,-40');
-      expect(yawOf(text)).not.toBeCloseTo(before, 3);
-    }, { timeout: 3000 });
   }, 90_000);
 
   it('keeps each row\'s authored id across a delete, a place, an undo and a redo (recordV3\'s acceptance, on the page)', async () => {

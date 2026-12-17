@@ -47,7 +47,9 @@ export class Archives {
   private named = new Map<string, Promise<{ sounds: string[]; effects: string[]; soundBanks?: Record<string, SoundBankKind> } | null>>();
   /** The maps being loaded for use now: the census waits on them. */
   private loading = new Set<Promise<unknown>>();
-  private censusQueue: Promise<unknown> = Promise.resolve();
+  /** The censuses asked and not yet begun, in turn (`census`; one asked `first` goes to the front). */
+  private censusWaiting: { stem: string; run: () => Promise<void>; drop: () => void }[] = [];
+  private censusBusy = false;
   /** Each archive's props with their libraries (`libraryProps`), as its census read them: the asset browser's Shared and All. */
   private propLists = new Map<string, LibraryProp[]>();
   onProgress: OnProgress | null = null;
@@ -84,7 +86,7 @@ export class Archives {
     this.counted = new Map();
     this.named = new Map();
     this.guns = null;
-    this.censusQueue = Promise.resolve();
+    for (const w of this.censusWaiting.splice(0)) w.drop();
     this.propLists = new Map();
     this.textureLists = new Map();
     this.textureQueue = Promise.resolve();
@@ -161,24 +163,41 @@ export class Archives {
    * else read by the worker, which keeps only the lists. One at a time, and each after any map being loaded for use
    * (`load`), which goes first. Null where it will not read.
    */
-  census(stem: string): Promise<MapCopies | null> {
+  census(stem: string, first = false): Promise<MapCopies | null> {
     let p = this.counted.get(stem);
-    if (!p) {
-      const path = this.paths.get(stem) ?? `RUN/${stem}.ZDB`;
-      p = this.censusQueue.then(async () => {
+    if (p) {
+      // Asked again first (the Source chosen, the owner 2026-11-27: "make everything lazy loaded"): to the front if it waits.
+      const i = first ? this.censusWaiting.findIndex((w) => w.stem === stem) : -1;
+      if (i > 0) this.censusWaiting.unshift(...this.censusWaiting.splice(i, 1));
+      return p;
+    }
+    const path = this.paths.get(stem) ?? `RUN/${stem}.ZDB`;
+    p = new Promise<MapCopies | null>((resolve) => {
+      const run = async (): Promise<void> => {
         while (this.loading.size) await Promise.allSettled([...this.loading]);
         const loaded = this.loaded.get(stem);
-        if (loaded) return loaded.then((m) => { this.propLists.set(stem, libraryProps(m)); return copiesOf(m); }, () => null);
-        return this.ask((id) => ({ kind: 'census', id, source: this.source, path })).then((r) => {
+        if (loaded) { resolve(await loaded.then((m) => { this.propLists.set(stem, libraryProps(m)); return copiesOf(m); }, () => null)); return; }
+        resolve(await this.ask((id) => ({ kind: 'census', id, source: this.source, path })).then((r) => {
           if (r.kind !== 'census') return null;
           if (r.props) this.propLists.set(stem, r.props);
           return r.copies;
-        }, () => null);
-      });
-      this.censusQueue = p;
-      this.counted.set(stem, p);
-    }
+        }, () => null));
+      };
+      const entry = { stem, run, drop: () => resolve(null) };
+      if (first) this.censusWaiting.unshift(entry); else this.censusWaiting.push(entry);
+    });
+    this.counted.set(stem, p);
+    void this.pumpCensus();
     return p;
+  }
+
+  /** The next census asked, once the one before it is done (the worker holds one map at once). */
+  private async pumpCensus(): Promise<void> {
+    if (this.censusBusy) return;
+    const next = this.censusWaiting.shift();
+    if (!next) return;
+    this.censusBusy = true;
+    try { await next.run(); } catch { /* answered null by its own run */ } finally { this.censusBusy = false; void this.pumpCensus(); }
   }
 
   /** Archive `stem`'s props with their libraries (`libraryProps`), read with its census (`census`); null where it will not read. */

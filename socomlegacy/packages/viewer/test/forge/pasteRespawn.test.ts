@@ -5,7 +5,7 @@ import type { ForgeAgentApi } from '../../src/forge/agent/api';
 import { emptyLayout, type Layout } from '../../src/forge/layout';
 import { BLANK_LIBRARY } from '../../src/forge/matchMap';
 import { recordOfLayout } from '../../src/forge/record';
-import { FORGE_LAYOUT_KEY } from '../../src/pageStore';
+import { openLayoutFile } from './helpers/openLayout';
 import type { LoadedMap } from '../../src/loadMap';
 import { freshSavesDb } from './fakeSaves';
 
@@ -23,10 +23,10 @@ vi.mock('../../src/renderer', () => ({ createRenderer: async () => ({
 const archiveLoad = vi.hoisted(() => vi.fn<(stem: string) => Promise<LoadedMap>>());
 vi.mock('../../src/forge/archives', () => ({ Archives: class {
   onProgress = null;
+  census = async () => null;   // the asset browser's counts (`Archives.census`): none here
   clips = async () => null;
   list = async () => ({ entries: [], problems: [] });
   load = archiveLoad;
-  census = async () => null;
   props = async () => null;
   scriptNames = async () => null;
   sourceRequest = () => ({ kind: 'http', baseUrl: '/maps' });
@@ -47,11 +47,10 @@ type Row = [team: 'A' | 'B', x: number, y: number, z: number, yaw: number];
 type Rows = { spawns: Row[]; respawns?: Row[] };
 
 async function mount(): Promise<ForgeAgentApi> {
-  localStorage.setItem(FORGE_LAYOUT_KEY, JSON.stringify(mixed()));
   const { mountForge } = await import('../../src/forge/page');
   let api!: ForgeAgentApi;
   await mountForge(document, { onAgentReady: (a) => { api = a; }, availablePacks: () => [] });
-  expect(api.read().ready).toBe(true);
+  await openLayoutFile(document, () => api, JSON.stringify(mixed()), 'Respawns');   // the layout opened, as a person does
   return api;
 }
 

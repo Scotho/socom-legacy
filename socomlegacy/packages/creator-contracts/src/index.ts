@@ -15,3 +15,4 @@ export * from "./handlers.js";
 export * from "./rules.js";
 export * from "./mapPack.js";
 export * from "./declared.js";
+export * from "./project.js";

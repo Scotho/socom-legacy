@@ -8,7 +8,7 @@ import { emptyLayout, type Layout } from '../../src/forge/layout';
 import { BLANK_LIBRARY, type ContentPlacement } from '../../src/forge/matchMap';
 import { recordOfLayout } from '../../src/forge/record';
 import { readAssetDefinition, type AssetDefinition } from '../../src/packs/content/assets';
-import { FORGE_LAYOUT_KEY } from '../../src/pageStore';
+import { openLayoutFile } from './helpers/openLayout';
 import type { LoadedMap } from '../../src/loadMap';
 import { REF, solidJson } from '../packs/contentFixtures';
 import { freshSavesDb } from './fakeSaves';
@@ -31,10 +31,10 @@ vi.mock('../../src/renderer', () => ({ createRenderer: async () => ({
 const archiveLoad = vi.hoisted(() => vi.fn<(stem: string) => Promise<LoadedMap>>());
 vi.mock('../../src/forge/archives', () => ({ Archives: class {
   onProgress = null;
+  census = async () => null;   // the asset browser's counts (`Archives.census`): none here
   clips = async () => null;
   list = async () => ({ entries: [], problems: [] });
   load = archiveLoad;
-  census = async () => null;
   props = async () => null;
   scriptNames = async () => null;
   sourceRequest = () => ({ kind: 'http', baseUrl: '/maps' });
@@ -97,11 +97,11 @@ describe('LATER 456: Play\'s content props behind FORGE_PLAY_CONTENT_PROPS_ADAPT
   afterEach(() => { window.dispatchEvent(new PageTransitionEvent('pagehide')); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
   async function play(drawn: boolean | null, ok = true): Promise<Record<string, unknown>> {
-    localStorage.setItem(FORGE_LAYOUT_KEY, JSON.stringify(recordOfLayout(withCrates(), 'Crated')));
     const page = await import('../../src/forge/page');
     if (drawn !== null) vi.spyOn(page.forgePlayContentProps, 'drawn').mockReturnValue(drawn);
     let api!: ForgeAgentApi;
     await page.mountForge(document, { onAgentReady: (a) => { api = a; }, availablePacks: () => [REF.pack], content: source(defOf(solidJson())) });
+    await openLayoutFile(document, () => api, JSON.stringify(recordOfLayout(withCrates(), 'Crated')), 'Crated');
     expect(api.read().layout!.pieces).toHaveLength(2);
     const r = await api.execute('play.start', { allowIssues: true }, api.read().revision);
     if (ok) expect(r, JSON.stringify(r)).toMatchObject({ ok: true });

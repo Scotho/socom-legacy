@@ -183,12 +183,15 @@ export function pressMenubar(doc: Document, menu: string, label: string): void {
   menubarRow(doc, menu, label).click();
 }
 
-/** Map T2, C2: New (File > New...). */
-export const pressNew = (doc: Document): void => pressMenubar(doc, 'File', 'New…');
-/** Map T3, C3: Open (File > Open...). */
-export const pressOpen = (doc: Document): void => pressMenubar(doc, 'File', 'Open…');
-/** Map T4, C1: Saves (File > Saves...). */
-export const pressSaves = (doc: Document): void => pressMenubar(doc, 'File', 'Open…');
+/** Map T2, C2: New (File > New Project: the owner, 2026-11-27, every new map a project). */
+export const pressNew = (doc: Document): void => pressMenubar(doc, 'File', 'New Project');
+/** Map T3, C3: Open (File > Open Project: a `.forgeproj`). */
+export const pressOpen = (doc: Document): void => pressMenubar(doc, 'File', 'Open Project');
+/**
+ * Map T4, C1: Saves -- the browser's saves window is gone (the owner, 2026-11-27: the autosave and the saves merged into
+ * projects); its older saves are the start page's "From this browser (older)" rows. Kept for the map's numbering: Open.
+ */
+export const pressSaves = (doc: Document): void => pressMenubar(doc, 'File', 'Open Project');
 
 /* ---------------- the forge menu (map T1, M1-M3) ---------------- */
 

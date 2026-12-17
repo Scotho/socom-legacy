@@ -43,14 +43,30 @@ describe('Map Settings: surface, sound & view', () => {
     const from = q<HTMLSelectElement>('[data-world="loading-from"]');
     from.value = 'MP61'; from.dispatchEvent(new Event('change'));
     expect(patches.pop()).toEqual({ loading: { from: 'MP61', title: null, description: null } });
-    // A custom picture: not supported yet (a placeholder) -- it says so and writes nothing.
-    const custom = q<HTMLButtonElement>('[data-world="loading-custom"]');
-    const error = s.body.querySelector<HTMLElement>('.fx-world-error')!;
-    expect(error.hidden).toBe(true);
-    custom.click();
-    expect([error.hidden, error.getAttribute('role')]).toEqual([false, 'alert']);
-    expect(error.textContent).toMatch(/not supported yet.*ask a developer/i);
+    // A custom picture (the Forge's owner (crispy, OT.R112), 2026-12-17: "add a custom loading image"): its button asks the page for an
+    // image (`onPicture`) and writes nothing itself; none chosen, no Clear.
+    const asked: number[] = [];
+    s.onPicture(() => asked.push(1));
+    q<HTMLButtonElement>('[data-world="loading-custom"]').click();
+    expect(asked).toEqual([1]);
     expect(patches).toEqual([]);
+    expect(s.body.querySelector('[data-world="loading-picture-clear"]')).toBeNull();
+  });
+
+  it('shows the chosen loading picture by name; Clear drops it, and the words keep it', () => {
+    const s = buildWorldSection(document);
+    const patches: Partial<LayoutSettings>[] = [];
+    s.onChange((p) => patches.push(p));
+    s.draw(view({ loading: { from: null, title: 'YARD', description: null, picture: 'shot.png' } }));
+    expect(s.body.querySelector('[data-world="loading-custom"]')!.textContent).toBe('shot.png');
+    const title = s.body.querySelector<HTMLInputElement>('[data-world="loading-title"]')!;
+    title.value = 'COLD FRONT'; title.dispatchEvent(new Event('change'));
+    expect(patches.pop()).toEqual({ loading: { from: null, title: 'COLD FRONT', description: null, picture: 'shot.png' } });
+    s.body.querySelector<HTMLButtonElement>('[data-world="loading-picture-clear"]')!.click();
+    expect(patches.pop()).toEqual({ loading: { from: null, title: 'YARD', description: null } });
+    s.draw(view({ loading: { from: null, title: null, description: null, picture: 'shot.png' } }));
+    s.body.querySelector<HTMLButtonElement>('[data-world="loading-picture-clear"]')!.click();
+    expect(patches.pop()).toEqual({ loading: null });
   });
 
   it('Map\'s own clears a setting; a lock disables every control', () => {

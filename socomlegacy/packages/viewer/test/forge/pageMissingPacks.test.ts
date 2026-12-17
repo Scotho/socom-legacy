@@ -7,7 +7,7 @@ import { emptyLayout } from '../../src/forge/layout';
 import { BLANK_LIBRARY } from '../../src/forge/matchMap';
 import { FORGE_MATCHING_CLASS } from '../../src/forge/matchState';
 import { recordOfLayout } from '../../src/forge/record';
-import { FORGE_LAYOUT_KEY } from '../../src/pageStore';
+import { openLayoutFile } from './helpers/openLayout';
 import type { LoadedMap } from '../../src/loadMap';
 import { freshSavesDb, readStoredList } from './fakeSaves';
 import { pressMenubar } from './helpers/editor';   // FC2-4: his editor's ways in (EDITOR-MAP.md)
@@ -27,10 +27,10 @@ vi.mock('../../src/renderer', () => ({ createRenderer: async () => ({
 const archiveLoad = vi.hoisted(() => vi.fn<(stem: string) => Promise<LoadedMap>>());
 vi.mock('../../src/forge/archives', () => ({ Archives: class {
   onProgress = null;
+  census = async () => null;   // the asset browser's counts (`Archives.census`): none here
   clips = async () => null;
   list = async () => ({ entries: [], problems: [] });
   load = archiveLoad;
-  census = async () => null;
   props = async () => null;
   scriptNames = async () => null;
   sourceRequest = () => ({ kind: 'http', baseUrl: '/maps' });
@@ -48,11 +48,10 @@ const withPacks = () => recordOfLayout({
 const statusLine = (): string => document.querySelector('.fx-status-msg')?.textContent ?? '';
 
 async function mount(available: readonly PackRef[] = []): Promise<ForgeAgentApi> {
-  localStorage.setItem(FORGE_LAYOUT_KEY, JSON.stringify(withPacks()));         // moved into the store at the boot
   const { mountForge } = await import('../../src/forge/page');
   let api!: ForgeAgentApi;
   await mountForge(document, { onAgentReady: (a) => { api = a; }, availablePacks: () => available });
-  expect(api.read().ready).toBe(true);
+  await openLayoutFile(document, () => api, JSON.stringify(withPacks()));      // the layout opened, as a person does
   return api;
 }
 

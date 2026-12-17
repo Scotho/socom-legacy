@@ -88,6 +88,30 @@ describe('FCW-10 loadContentMap', () => {
   });
 });
 
+describe("a content map's disc geometry (the owner, 2026-11-28: a custom map built with the disc's sections)", () => {
+  const disc = { member: 'geometry/copies.patch', sha256: 'a'.repeat(64), maps: ['MP72'] };
+  it('is refused where the caller cannot rebuild it: never a map without the floors it stands on', async () => {
+    await expect(loadContentMap(defOf(minimalMapJson({ discGeometry: disc })))).rejects.toBeInstanceOf(ContentMapLoadError);
+  });
+  it("joins the rebuilt hull to the map's -- a body stands on it -- and hands its draws back to be drawn", async () => {
+    const { packGround } = await import('../../src/mover');
+    const { floorGround } = await import('../../src/forge/ground');
+    // One raised floor, as a copied section's hull would be: 10 units square at y 50 round (300, 0, 300).
+    const top = { modelName: 'copy', path: 'forge/copy', region: 0, ditype: 3, material: 0, ptcount: 4, cameratype: 0,
+      points: new Float32Array([295, 50, 295, 305, 50, 295, 305, 50, 305, 295, 50, 305]) };
+    const ground = packGround(floorGround(1000).grid, [top], [{ modelName: 'copy', path: 'forge/copy', first: 0, count: 1 }]);
+    const asked: string[][] = [];
+    const map = await loadContentMap(defOf(minimalMapJson({ discGeometry: disc })), {
+      discGeometry: async (dg) => { asked.push([...dg.maps]); return { world: [], ground, lent: ['texture.MP72.rust'] }; },
+    });
+    expect(asked).toEqual([['MP72']]);
+    const tops = probeGround(groundGrid(map.ground!), 300, 300).map((h) => h.y);
+    expect(tops).toContain(50);
+    expect(groundPolygons(map.ground!).length).toBe(groundPolygons((await loadContentMap(defOf())).ground!).length + 1);
+    expect((map as unknown as { content: { disc?: { lent: string[] } } }).content.disc?.lent).toEqual(['texture.MP72.rust']);
+  });
+});
+
 describe('FCW-10 the caller contract: an aborted, stale or partial load leaves the previous world', () => {
   const previous = { name: 'Frostfire', path: 'RUN/MP72.ZDB' } as LoadedMap;
 

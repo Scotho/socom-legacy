@@ -172,6 +172,8 @@ export interface ForgeEditor {
   soundCard?(asset: string): { name: string; art: string } | null;
   /** A flat asset's picture in the preview (a Textures tile has no model): its name and its picture (null while it is read); null for any other. */
   pictureCard?(asset: string): { name: string; url: string | null } | null;
+  /** An asset's name and source as its tile shows them (a Geometry tile's object and map), for the preview's title; null where the id says it. */
+  assetLabel?(asset: string): { name: string; source: string } | null;
   /** A drag over the viewport driven through the page's own Place tool (`../../creator/assetsForgePanel` `dragPlace`). */
   dragPlace?: { enter(asset: string): boolean; over(clientX: number, clientY: number): boolean; drop(clientX: number, clientY: number): boolean; leave(): void };
   /**

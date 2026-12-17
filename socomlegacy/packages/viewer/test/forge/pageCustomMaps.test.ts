@@ -27,10 +27,10 @@ vi.mock('../../src/renderer', () => ({ createRenderer: async () => ({
 const archiveLoad = vi.hoisted(() => vi.fn<(stem: string) => Promise<LoadedMap>>());
 vi.mock('../../src/forge/archives', () => ({ Archives: class {
   onProgress = null;
+  census = async () => null;   // the asset browser's counts (`Archives.census`): none here
   clips = async () => null;
   list = async () => ({ entries: [], problems: [] });
   load = archiveLoad;
-  census = async () => null;
   props = async () => null;
   scriptNames = async () => null;
   sourceRequest = () => ({ kind: 'http', baseUrl: '/maps' });
@@ -52,7 +52,7 @@ function source(opts: { records?: CustomMapRecord[]; index?: IndexRow[] } = {}):
   };
 }
 const RECT = { left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
-const newCardSel = (): HTMLSelectElement | null => document.querySelector<HTMLSelectElement>('.fx-card select[aria-label="New layout"]');
+const newCardSel = (): HTMLSelectElement | null => document.querySelector<HTMLSelectElement>('.fx-card select[aria-label="Start from"]');
 const openNew = async (): Promise<HTMLSelectElement> => {
   pressNew(document);                                           // EDITOR-MAP T2: File > New...
   await vi.waitFor(() => expect(newCardSel()).not.toBeNull());

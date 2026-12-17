@@ -153,6 +153,11 @@ export const ARSENAL_PRESETS: readonly ArsenalPreset[] = [
   { id: 'launchers', label: 'Launchers in ARMORY', title: 'Both sides may pick the LAW and the RPG-7 in the ARMORY',
     apply: (a, v) => bothSides(a, v, ['Enable_LAW', 'Enable_RPG']), isOn: (a, v) => bothOpen(a, v, ['Enable_LAW', 'Enable_RPG']),
     remove: (a) => mapsOwn(a, ['Enable_LAW', 'Enable_RPG']) },
+  // The grenade launchers (the owner, 2026-11-27): the two the ARMORY lists as their own items, 142 and 143, by their valves
+  // (`VALVE_OF_ITEM`, `FUN_003cf1f0`); a rifle's under-barrel launcher is the rifle's, its rounds' valves the menu's own.
+  { id: 'grenade-launchers', label: 'Grenade launchers in ARMORY', title: 'Both sides may pick the grenade launchers (MGL Mk1, M79) in the ARMORY',
+    apply: (a, v) => bothSides(a, v, ['Enable_mglmk1', 'Enable_m79']), isOn: (a, v) => bothOpen(a, v, ['Enable_mglmk1', 'Enable_m79']),
+    remove: (a) => mapsOwn(a, ['Enable_mglmk1', 'Enable_m79']) },
   { id: 'c4-kit', label: 'Spawn with C4', title: 'Every character on both sides spawns with C4 already in equipment slot 3',
     apply: (a, v) => SIDES.reduce((x, s) => setKitSlot(x, v, s, C4_SLOT, ITEM.C4), a), isOn: (a) => c4KitOn(a), remove: (a, v) => c4KitOff(a, v) },
 ];

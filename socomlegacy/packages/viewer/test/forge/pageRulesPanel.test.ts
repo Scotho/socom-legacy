@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ForgeAgentApi } from '../../src/forge/agent/api';
 import { forgeAuthoringText, type ForgeRulesDraft } from '../../src/forge/rulesAuthoring';
 import type { ForgeShellPage } from '../../src/forge/shell/panel';
-import { FORGE_LAYOUT_KEY } from '../../src/pageStore';
+import { openLayoutFile } from './helpers/openLayout';
 import type { LoadedMap } from '../../src/loadMap';
 import { freshSavesDb } from './fakeSaves';
 import { vaultLayout } from './rulesFixture';
@@ -28,10 +28,10 @@ vi.mock('../../src/renderer', () => ({ createRenderer: async () => ({
 const archiveLoad = vi.hoisted(() => vi.fn<(stem: string) => Promise<LoadedMap>>());
 vi.mock('../../src/forge/archives', () => ({ Archives: class {
   onProgress = null;
+  census = async () => null;   // the asset browser's counts (`Archives.census`): none here
   clips = async () => null;
   list = async () => ({ entries: [], problems: [] });
   load = archiveLoad;
-  census = async () => null;
   props = async () => null;
   scriptNames = async () => null;
   sourceRequest = () => ({ kind: 'http', baseUrl: '/maps' });
@@ -66,10 +66,10 @@ const storedVault = async (): Promise<string> => {
   return made.text;
 };
 async function mount(stored?: string): Promise<{ api: ForgeAgentApi; shell: ForgeShellPage }> {
-  if (stored) localStorage.setItem(FORGE_LAYOUT_KEY, stored);
   const page = await import('../../src/forge/page');
   let api!: ForgeAgentApi;
   const shell = await page.mountForge(document, { onAgentReady: (a) => { api = a; } }) as ForgeShellPage;
+  if (stored) await openLayoutFile(document, () => api, stored);              // the layout opened, as a person does
   await vi.waitFor(() => expect(api.read().ready).toBe(true));
   return { api, shell };
 }
@@ -286,8 +286,8 @@ describe('FCW-32 step 4: the Rules panel on the mounted Forge (FUI.R23)', () => 
     await exec(api, 'zone.place', { id: 'gate', shape: 'cylinder', at: [0, 0, 0], radius: 5, height: 3 });
     pressNew(document);                                           // EDITOR-MAP T2: File > New...
     const cardOf = (heading: string): Element | null => [...document.querySelectorAll('.fx-card h2')].find((e) => e.textContent === heading)?.closest('.fx-card') ?? null;
-    const choose = await vi.waitFor(() => { const c = cardOf('New layout'); expect(c, 'the base is asked first').toBeTruthy(); return c!; });
-    choose.querySelector<HTMLButtonElement>('button.fx-primary')!.click();             // Next, on the current base
+    const choose = await vi.waitFor(() => { const c = cardOf('New project'); expect(c, 'the base is asked first').toBeTruthy(); return c!; });
+    choose.querySelector<HTMLButtonElement>('button.fx-primary')!.click();             // Create, on the base it offers first
     const card = await vi.waitFor(() => { const c = cardOf('Save this layout first?'); expect(c, 'the confirm is asked').toBeTruthy(); return c!; });
     expect(card.querySelector('p')!.textContent).toBe('The pieces, rules, zones, markers and spawners now in the layout are dropped. Save first to keep them.');
     [...card.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click();

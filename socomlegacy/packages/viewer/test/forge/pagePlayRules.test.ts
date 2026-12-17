@@ -6,10 +6,10 @@ import { emptyLayout, type Layout } from '../../src/forge/layout';
 import { BLANK_LIBRARY } from '../../src/forge/matchMap';
 import { recordOfLayout } from '../../src/forge/record';
 import { forgeAuthoringText, sealForgeRules, type ForgeLayout } from '../../src/forge/rulesAuthoring';
-import { FORGE_LAYOUT_KEY } from '../../src/pageStore';
+import { openLayoutFile } from './helpers/openLayout';
 import type { LoadedMap } from '../../src/loadMap';
 import { freshSavesDb } from './fakeSaves';
-import { pressSaves } from './helpers/editor';   // FC2-4: his editor's ways in (EDITOR-MAP.md)
+import { pressMenubar } from './helpers/editor';   // FC2-4: his editor's ways in (EDITOR-MAP.md)
 
 /**
  * FCW-32 round 2, held items 1 and 2 (product track; a browser adaptation with no original): the Forge's Play start
@@ -26,10 +26,10 @@ vi.mock('../../src/renderer', () => ({ createRenderer: async () => ({
 const archiveLoad = vi.hoisted(() => vi.fn<(stem: string) => Promise<LoadedMap>>());
 vi.mock('../../src/forge/archives', () => ({ Archives: class {
   onProgress = null;
+  census = async () => null;   // the asset browser's counts (`Archives.census`): none here
   clips = async () => null;
   list = async () => ({ entries: [], problems: [] });
   load = archiveLoad;
-  census = async () => null;
   props = async () => null;
   scriptNames = async () => null;
   sourceRequest = () => ({ kind: 'http', baseUrl: '/maps' });
@@ -67,6 +67,17 @@ async function withRules(): Promise<ForgeLayout> {
   return sealForgeRules(l as ForgeLayout);
 }
 
+
+/** The layout a test starts on (the owner, 2026-11-27: no autosave the boot opens): opened by the next mount, as a file. */
+let seeded: string | null = null;
+const seed = (text: string): void => { seeded = text; };
+const openSeeded = async (api: () => ForgeAgentApi | null): Promise<void> => {
+  if (seeded === null) return;
+  const text = seeded;
+  seeded = null;
+  await openLayoutFile(document, api, text);
+};
+
 describe('FCW-32 round 2: Play runs the layout\'s rules; their messages as text', () => {
   beforeEach(() => {
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -80,10 +91,11 @@ describe('FCW-32 round 2: Play runs the layout\'s rules; their messages as text'
   afterEach(() => { window.dispatchEvent(new PageTransitionEvent('pagehide')); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
   async function play(text: string): Promise<Record<string, unknown>> {
-    localStorage.setItem(FORGE_LAYOUT_KEY, text);
+    seed(text);
     const page = await import('../../src/forge/page');
     let api!: ForgeAgentApi;
     await page.mountForge(document, { onAgentReady: (a) => { api = a; } });
+    await openSeeded(() => api);
     const r = await api.execute('play.start', { allowIssues: true }, api.read().revision);
     expect(r, JSON.stringify(r)).toMatchObject({ ok: true });
     await vi.waitFor(() => expect(started.options).toHaveLength(1));
@@ -163,18 +175,17 @@ describe('FCW-32 round 2: Play runs the layout\'s rules; their messages as text'
     const l = await withRules();
     const made = forgeAuthoringText(l, 'Vault');
     if (!('text' in made)) throw new Error(made.why);
-    localStorage.setItem(FORGE_LAYOUT_KEY, made.text);
+    seed(made.text);
     const page = await import('../../src/forge/page');
     let api!: ForgeAgentApi;
     await page.mountForge(document, { onAgentReady: (a) => { api = a; } });
+    await openSeeded(() => api);
     expect(api.read().rules).toBeTruthy();
     const unhandled = vi.fn();
     window.addEventListener('unhandledrejection', unhandled);
     process.on('unhandledRejection', unhandled);
     try {
-      pressSaves(document);                                         // EDITOR-MAP T4: File > Saves...
-      const share = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Share link')!;
-      share.click();
+      pressMenubar(document, 'File', 'Share link');                // EDITOR-MAP T12: File > Share link
       await vi.waitFor(() => expect(document.body.textContent).toContain('A layout with rules travels as a file'));
       await new Promise((r) => setTimeout(r, 10));
       expect(unhandled).not.toHaveBeenCalled();

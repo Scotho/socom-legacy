@@ -84,13 +84,15 @@ describe('LATER 215: a joiner back from the lobby (ownLayoutOnReturn)', () => {
   // The page's own path: `ownLayoutBack` asks the rule and keeps what it says before anything can write the autosave.
   // The review's F1-F3: the line about a layout kept said only when it is kept; the load's base rule (a blank floor
   // always opens); a lobby match's return not saying 'building' over the joiner's line.
-  it('the page\'s ownLayoutBack reads it and sets keepEarlier from it, with the load\'s base rule and an honest line', () => {
+  it('the page\'s ownLayoutBack opens the project held at the join again, from its browser copy, with an honest line', () => {
     const page = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../src/forge/page.ts'), 'utf8');
-    // R3-B: async -- the autosave read again from the store, the set-aside through it
+    // The owner, 2026-11-27: the autosave merged into projects -- the joiner's own work is the project open at the join,
+    // its browser copy (`./projectRecovery`) opened again as it stood, unsaved work still unsaved.
     const body = /const ownLayoutBack = async \(\): Promise<void> => \{[\s\S]*?\n  \};/.exec(page)?.[0] ?? '';
-    expect(body).toMatch(/await ownLayoutOnReturn\(forgeSaves\.text\('autosave'\), \(l\) => holdsBase\(l\.base\), setAsideAutosaveNow\)/);
-    expect(body).toMatch(/keepEarlier = back\.keepEarlier/);
-    expect(body).toMatch(/back\.unheld && back\.keepEarlier\) say\(/);
+    expect(body).toMatch(/const id = projectBeforeJoin;/);
+    expect(body).toMatch(/await recentProject\(id\)/);
+    expect(body).toMatch(/if \(!p\) \{ say\(/);
+    expect(body).toMatch(/await openProject\(await readProjectZip\(p\.bytes\), `\$\{p\.name\}\.forgeproj`, p\.handle, p\.unsaved\)/);
     expect(page).toMatch(/const holdsBase = \(b: LayoutBase\): boolean => b\.kind === 'blank' \|\|/);
     expect(page).toMatch(/const holds = holdsBase;/);
     const endMatch = /const endMatch = \(\): void => \{[\s\S]*?\n  \};/.exec(page)?.[0] ?? '';

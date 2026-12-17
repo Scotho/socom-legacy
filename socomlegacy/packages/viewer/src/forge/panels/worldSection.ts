@@ -30,6 +30,8 @@ export interface WorldSection {
   onChange(cb: (patch: Partial<LayoutSettings>) => void): void;
   /** Reverb's Preset pressed: the page asks which disc map's reverb to copy in. */
   onPreset(cb: (group: 'reverb') => void): void;
+  /** The loading picture's button pressed: the page asks for an image, takes it into the project and sets it. */
+  onPicture(cb: () => void): void;
 }
 
 /** The slider's ends, full vertical degrees (from the contract's half-angle bounds). */
@@ -47,6 +49,7 @@ export function buildWorldSection(doc: Document, mapTable?: HTMLElement): WorldS
   let mapRows: HTMLElement[] = [];
   let listeners: ((p: Partial<LayoutSettings>) => void)[] = [];
   let presetListeners: ((group: 'reverb') => void)[] = [];
+  let pictureListeners: (() => void)[] = [];
   let stamp = '';
   const tell = (p: Partial<LayoutSettings>): void => { for (const l of listeners) l(p); };
   const option = (value: string, label: string): HTMLOptionElement => { const o = forgeEl(doc, 'option', '', label); o.value = value; return o; };
@@ -150,8 +153,9 @@ export function buildWorldSection(doc: Document, mapTable?: HTMLElement): WorldS
     // The loading screen (research 125): its map, title and description, and the custom picture's button.
     const l: LoadingSetting = s.loading ?? { from: null, title: null, description: null };
     const write = (patch: Partial<LoadingSetting>): void => {
-      const n = { ...l, ...patch };
-      tell({ loading: n.from === null && n.title === null && n.description === null ? null : n });
+      const n: LoadingSetting = { ...l, ...patch };
+      if (!n.picture) delete n.picture;
+      tell({ loading: n.from === null && n.title === null && n.description === null && !n.picture ? null : n });
     };
     const from = forgeEl(doc, 'select', 'fx-select');
     from.dataset['world'] = 'loading-from';
@@ -173,21 +177,27 @@ export function buildWorldSection(doc: Document, mapTable?: HTMLElement): WorldS
       i.addEventListener('change', () => write({ [key]: i.value.trim() === '' ? null : i.value.trim().slice(0, max) }));
       return i;
     };
-    // TODO (the owner, 2026-11-10: a placeholder, "basically a todo"): a custom picture for the loading screen -- a
-    // browser adaptation with no original (the picture is the binding's `load_picture` bitmap, research 125). Its storage
-    // is not decided (in the layout as a data URL, or a content pack's asset), so the button only says so.
-    const custom = forgeEl(doc, 'button', 'fx-chip', 'Custom picture…');
+    // A custom picture for the loading screen (the Forge's owner (crispy, OT.R112), 2026-12-17: "add a custom loading image"; a browser
+    // adaptation with no original): an image of the project's own (`LoadingSetting.picture`) in the place of the
+    // binding's `load_picture` bitmap (research 125). The button asks the page for one (it takes it into the project's
+    // textures, as Import does); with one chosen it shows its name, and Clear puts the map's own picture back.
+    const custom = forgeEl(doc, 'button', 'fx-chip', l.picture ?? 'Custom picture\u2026');
     custom.type = 'button';
     custom.dataset['world'] = 'loading-custom';
-    custom.title = 'Use your own image as the loading screen picture (not supported yet)';
+    custom.title = l.picture ? `The loading screen's picture: the project's ${l.picture} (choose another)` : 'Use your own image as the loading screen picture (.png, .jpg; drawn 580 \u00d7 210)';
     custom.disabled = v.locked;
-    const unsupported = forgeEl(doc, 'p', 'fx-setting-note fx-world-error', '');
-    unsupported.setAttribute('role', 'alert');
-    unsupported.hidden = true;
-    custom.addEventListener('click', () => {
-      unsupported.textContent = 'Custom loading pictures are not supported yet. Ask a developer to implement it.';
-      unsupported.hidden = false;
-    });
+    custom.addEventListener('click', () => { for (const cb of pictureListeners) cb(); });
+    const pictureCell = forgeEl(doc, 'span', 'fx-world-picture');
+    pictureCell.append(custom);
+    if (l.picture) {
+      const clear = forgeEl(doc, 'button', 'fx-chip', 'Clear');
+      clear.type = 'button';
+      clear.dataset['world'] = 'loading-picture-clear';
+      clear.title = 'The map\u2019s own loading picture';
+      clear.disabled = v.locked;
+      clear.addEventListener('click', () => write({ picture: undefined }));
+      pictureCell.append(clear);
+    }
     // The Map group's rows from this section, put back in place of the last draw's (the group has no Reset: a loading
     // screen field cleared is the map's own again).
     const rowsForMap = [
@@ -195,8 +205,7 @@ export function buildWorldSection(doc: Document, mapTable?: HTMLElement): WorldS
       propRow(doc, 'Loading screen', from),
       propRow(doc, 'Loading title', text('title', LOADING_TITLE_MAX, v.own.title ?? 'The map’s own title')),
       propRow(doc, 'Loading description', text('description', LOADING_DESCRIPTION_MAX, 'The map’s own description')),
-      propRow(doc, 'Loading picture', custom),
-      unsupported,
+      propRow(doc, 'Loading picture', pictureCell),
     ];
     for (const r of mapRows) r.remove();
     if (mapTable) mapTable.append(...rowsForMap);
@@ -204,5 +213,5 @@ export function buildWorldSection(doc: Document, mapTable?: HTMLElement): WorldS
     mapRows = rowsForMap;
   };
 
-  return { body, draw, onChange: (cb) => { listeners = [...listeners, cb]; }, onPreset: (cb) => { presetListeners = [...presetListeners, cb]; } };
+  return { body, draw, onChange: (cb) => { listeners = [...listeners, cb]; }, onPreset: (cb) => { presetListeners = [...presetListeners, cb]; }, onPicture: (cb) => { pictureListeners = [...pictureListeners, cb]; } };
 }

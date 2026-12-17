@@ -60,7 +60,9 @@ describe('R7-1: the row fits 1280 and 1440', () => {
     expect(ruleOf(outside, '.fx-top > .fx-group--base')).toMatch(/\bdisplay: contents;/);
     expect(ruleOf(outside, '.fx-top > .fx-group--base::after'), 'the group\'s edge, drawn').toMatch(/border-right: 1px solid var\(--fx-edge\);/);
     const name = ruleOf(outside, '.fx-top > .fx-group--base > .fx-name');
-    expect(name).toMatch(/\bflex: 0 1 [0-9.]+(?:px|em);/);
+    // The project's name grows to fit, never shrinks (the owner, 2026-11-27: "always expand this project title area so that
+    // the text fits without cutting off. up to a maximum of 128 characters"): its label caps it, not the flex item.
+    expect(name).toMatch(/\bflex: 0 0 auto;/);
     expect(name).toMatch(/\bmin-width: 96px;/);
     const select = ruleOf(outside, '.fx-top > .fx-group--base > .fx-select');
     expect(select).toMatch(/\bflex: 0 1 [0-9.]+px;/);
@@ -87,10 +89,10 @@ vi.mock('../../src/renderer', () => ({ createRenderer: async () => ({
 const archiveLoad = vi.hoisted(() => vi.fn<(stem: string) => Promise<LoadedMap>>());
 vi.mock('../../src/forge/archives', () => ({ Archives: class {
   onProgress = null;
+  census = async () => null;   // the asset browser's counts (`Archives.census`): none here
   clips = async () => null;
   list = async () => ({ entries: [], problems: [] });
   load = archiveLoad;
-  census = async () => null;
   props = async () => null;
   scriptNames = async () => null;
   sourceRequest = () => ({ kind: 'http', baseUrl: '/maps' });
@@ -139,7 +141,7 @@ describe('R7-1: the mounted toolbar', () => {
     expect(menubarRow(document, 'File', 'New…').disabled).toBe(false);
     // The layout's name is plain text, no field (the Forge's owner (crispy, OT.R112), 2026-11-25).
     expect(baseGroup.querySelector('input.fx-name')).toBeNull();
-    expect(baseGroup.querySelector('.fx-name-text')?.textContent).toBe('Untitled layout');
+    expect(baseGroup.querySelector('.fx-name-text .fx-name-label')?.textContent).toBe('Untitled layout');
     // The brand's badge keeps its text.
     expect(top.querySelector('.fx-badge')?.textContent).toBe('EXPERIMENT');
   }, 90_000);

@@ -24,6 +24,12 @@ import { groundPolygons, type GroundData } from '../mover';
  */
 export const HULL_COLOURS = { floor: 0x35d07f, wall: 0xe8343a, climb: 0x9b5cff, skip: 0xffffff } as const;
 export type HullKind = keyof typeof HULL_COLOURS;
+/**
+ * A prop's collision edges (`HullViewPoly.outline`; the owner, 2026-11-27: "use one colour for all prop collision edges"),
+ * whatever its type or Colour by: a yellow, clear of the types' green, red, violet and white, the selection's orange and
+ * the hover's sky blue. Its legend row is `prop`.
+ */
+export const HULL_PROP_COLOUR = 0xf2e64a;
 
 /** The legend's rows (the Forge's owner (crispy, OT.R112), 2026-11-15: "a legend at the bottom left, similar to the ai map legend"), in order. */
 export const HULL_LEGEND: readonly { kind: HullKind; label: string; note: string }[] = [
@@ -41,6 +47,8 @@ export interface HullViewPoly {
   material?: number; inside?: number; reverbZone?: number; region?: number;
   /** The slide kind (`@s2u/scene` `WorldPoly.slideKind`; absent the disc's 4). */
   slideKind?: number;
+  /** A prop's (`./hide` `propPolygons`): its edges alone, no fill (the owner, 2026-11-27: "just show the wireframe"). */
+  outline?: boolean;
 }
 
 /**
@@ -163,12 +171,12 @@ export function hullViewBuffers(polys: Iterable<HullViewPoly>, by: HullColourBy 
   for (const p of polys) {
     const n = Math.floor(p.points.length / 3);
     if (n < 2) continue;
-    const k = hullKeyOf(p, by);
+    const k = p.outline ? { key: 'prop', colour: HULL_PROP_COLOUR, faint: false } : hullKeyOf(p, by);
     counts.set(k.key, (counts.get(k.key) ?? 0) + 1);
     const c = rgb(k.colour);
     const at = (i: number): [number, number, number] => [p.points[i * 3]!, p.points[i * 3 + 1]!, p.points[i * 3 + 2]!];
     const [tp, tc] = k.faint ? [qp, qc] : [fp, fc];
-    for (let i = 1; i + 1 < n; i++) { tp.push(...at(0), ...at(i), ...at(i + 1)); tc.push(...c, ...c, ...c); }
+    if (!p.outline) for (let i = 1; i + 1 < n; i++) { tp.push(...at(0), ...at(i), ...at(i + 1)); tc.push(...c, ...c, ...c); }
     for (let i = 0; i < n; i++) { ep.push(...at(i), ...at((i + 1) % n)); ec.push(...c, ...c); }
   }
   return {
@@ -289,6 +297,11 @@ const LEGEND_MATERIALS_SHOWN = 10;
 
 /** The rows a Colour by shows: Type's fixed kinds; Indoors' and the reverb's fixed sides; Material's as the hull has them. */
 function legendRows(counts: ReadonlyMap<string, number>, o: HullLegendOptions): { key: string; colour: number; label: string; note: string }[] {
+  return [...legendRowsBy(counts, o), ...(counts.get('prop') ? [PROP_ROW] : [])];
+}
+/** The props' row, after the Colour by's own: their edges, one colour (`HULL_PROP_COLOUR`). */
+const PROP_ROW = { key: 'prop', colour: HULL_PROP_COLOUR, label: 'Prop', note: 'a prop’s collision, its edges alone, whatever its type' };
+function legendRowsBy(counts: ReadonlyMap<string, number>, o: HullLegendOptions): { key: string; colour: number; label: string; note: string }[] {
   const by = o.by ?? 'type';
   const unread = {
     key: 'unread', colour: HULL_UNREAD_COLOUR, label: 'Not read',

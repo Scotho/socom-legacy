@@ -184,10 +184,11 @@ export function createAssetTiles(list: HTMLElement, ctx: ForgePanelContext, opti
       }
       accepted?.(source);
       const at = asset.indexOf(':');
+      const label = editor.assetLabel?.(asset) ?? null;
       return {
         object: shown.object,
-        name: palette.find(entry => entry.asset === asset)?.model ?? (at > 0 ? asset.slice(at + 1) : asset),
-        source: at > 0 ? asset.slice(0, at) : asset,
+        name: label?.name ?? palette.find(entry => entry.asset === asset)?.model ?? (at > 0 ? asset.slice(at + 1) : asset),
+        source: label?.source ?? (at > 0 ? asset.slice(0, at) : asset),
         collision: 'Collision checked in the world',
         dispose: shown.dispose,
         // An effect's own timeline (`ambientPreview`'s), for the tooltip's bar.
@@ -246,10 +247,11 @@ export function createAssetTiles(list: HTMLElement, ctx: ForgePanelContext, opti
     }
     if (!source) { handle.dispose(); return null; }
     const id = asset.indexOf(':');
+    const label = editor.assetLabel?.(asset) ?? null;
     return {
       object: handle.object,
-      name: palette.find(entry => entry.asset === asset)?.model ?? (id > 0 ? asset.slice(id + 1) : asset),
-      source: id > 0 ? asset.slice(0, id) : asset,
+      name: label?.name ?? palette.find(entry => entry.asset === asset)?.model ?? (id > 0 ? asset.slice(id + 1) : asset),
+      source: label?.source ?? (id > 0 ? asset.slice(0, id) : asset),
       collision: 'Collision checked in the world',
       dispose: handle.dispose,
     };

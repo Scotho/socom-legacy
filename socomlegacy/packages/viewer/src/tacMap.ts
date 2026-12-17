@@ -60,7 +60,8 @@ export const LINKED_ALPHA = 0.3;
 export interface TacData {
   lines: { points: [number, number][]; type: number; sub: number }[];
   zones: { minX: number; minZ: number; maxX: number; maxZ: number; kind: number; name: string }[];
-  points: { name: string; kind: number; x: number; z: number }[];
+  /** `src`: its place in the disc's list, kept when one before it is taken out (`./forge/mapDataHide`). */
+  points: { name: string; kind: number; x: number; z: number; src?: number }[];
   bounds: { minX: number; minZ: number; maxX: number; maxZ: number };
 }
 

@@ -80,6 +80,21 @@ export function withLoadingTitle(screen: LoadingScreen, l: LoadingSetting | null
   };
 }
 
+/**
+ * The loading screen with the layout's own picture (the Forge's owner (crispy, OT.R112), 2026-12-17: "add a custom loading image"; a browser
+ * adaptation, display only): `picture` drawn as the binding's `load_picture` bitmap (by its lower-case name, as the
+ * screen's bitmaps are keyed), so the layout's rectangle for it (580x210 at (30, 120), `../loadingLayout`) is unchanged.
+ * No picture, or a binding naming none: the screen as it is. The screen given is never changed.
+ */
+export function withLoadingPicture(screen: LoadingScreen, picture: LoadingScreen['bitmaps'][number][1] | null | undefined): LoadingScreen {
+  const name = screen.binding?.picture?.toLowerCase();
+  if (!picture || !name) return screen;
+  const bitmaps: LoadingScreen['bitmaps'] = screen.bitmaps.some(([n]) => n === name)
+    ? screen.bitmaps.map(([n, b]) => [n, n === name ? picture : b])
+    : [...screen.bitmaps, [name, picture]];
+  return { ...screen, bitmaps, unheld: screen.unheld.filter((n) => n !== name) };
+}
+
 /** A half-angle (radians) as the panel shows it: the full vertical angle in degrees. */
 export const verticalDegrees = (v: number): number => (2 * v * 180) / Math.PI;
 

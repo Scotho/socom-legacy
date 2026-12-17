@@ -497,7 +497,11 @@ export function alternateDisagreement(paths: readonly string[], hiddenByName: (p
  * places the spectator camera's mode 2 steps through (`FUN_002ab260` over the list, `FUN_00295260` D:L139531-139585;
  * research 91 §12, 190 §2: camera views, not rules). `at` in world units, `pitch` / `yaw` / `roll` in degrees.
  */
-export interface ScenicView { name: string; at: [number, number, number]; pitch: number; yaw: number; roll: number }
+export interface ScenicView {
+  name: string; at: [number, number, number]; pitch: number; yaw: number; roll: number;
+  /** Its place in the disc's list, kept when one before it is taken out (`./forge/mapDataHide`). */
+  src?: number;
+}
 
 /**
  * SCENIC_VIEWS_READING: the `Scenic_Views` layout, as transcribed from the fixtures' `mission.rdr` (MP2's six, MP6's

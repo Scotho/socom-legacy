@@ -193,14 +193,17 @@ export interface Layout {
   /**
    * The base map's own objectives taken out of this layout (the owner, 2026-11-06; a browser adaptation, FG.R2: a custom
    * version of an official map), each by its key: `hostage:<name>` (an escortee), `bomb:start` (StartBomb),
-   * `site:<node>` (an MPBOMB plant site), `zone:<name>` (an extraction zone). The disc's map is untouched; this
+   * `site:<node>` (an MPBOMB plant site), `zone:<name>` (an extraction zone), `slot:` / `respawn:<A|B><n>`, and (the
+   * owner, 2026-11-28) `tacpoint:<i>` / `view:<i>` (by their place in the disc's list) and `taczone:<name>` (a tactical
+   * zone of another kind). The disc's map is untouched; this
    * layout's editor and match leave them out (`viewer/src/forge/mapDataHide`). Absent: none. Online refused.
    */
   hiddenData?: string[];
   /**
    * The base map's own data objects this layout moves (the Forge's owner (crispy, OT.R112), 2026-11-12: "allow all map objects to be moveable";
    * a browser adaptation, FG.R2), each by its key (`MOVED_DATA_KEY`: `slot:A1`, `respawn:B3`, `hostage:<name>`,
-   * `bomb:start`, `tacpoint:<i>`, `taczone:<name>`, `view:<i>`) to its new place. The disc's map is untouched; this
+   * `bomb:start`, `tacpoint:<i>`, `taczone:<name>`, `view:<i>`) to its new place, and (the owner, 2026-11-28: "the whole
+   * transform") its turn and its scale where its kind's record carries them (`MovedMapData`). The disc's map is untouched; this
    * layout's editor and match read them there (`viewer/src/forge/mapDataMove`). Absent: none. Online refused.
    */
   movedData?: Record<string, MovedMapData>;
@@ -459,7 +462,14 @@ export const ROSTER_COLUMNS_MAX = 4;
  */
 /** The cloud speed's top, times the map's own drift (an editor's bound, no game value). */
 export const CLOUD_SPEED_MAX = 4;
-export interface LoadingSetting { from: string | null; title: string | null; description: string | null }
+/**
+ * `picture` (the Forge's owner (crispy, OT.R112), 2026-12-17: "add a custom loading image"; a browser adaptation with no
+ * original): an image of the project's own (its `textures/` file name; a build's pack ships it as its other images), drawn
+ * in the place of the binding's `load_picture` bitmap. Absent: the screen's own picture.
+ */
+export interface LoadingSetting { from: string | null; title: string | null; description: string | null; picture?: string }
+/** The longest loading picture's file name (an editor's bound, no game value). */
+export const LOADING_PICTURE_NAME_MAX = 128;
 export interface ReverbSetting { indoor: [number, number][]; outdoor: [number, number][] }
 /** The bounds (an editor's, no game value): zones a list, ramp seconds, the half-angles, the words' lengths. */
 export const REVERB_ZONES_MAX = 8, REVERB_SECONDS_MAX = 30, FOV_HALF_MIN = 0.1, FOV_HALF_MAX = 1.4, LOADING_TITLE_MAX = 64, LOADING_DESCRIPTION_MAX = 256;
@@ -743,7 +753,7 @@ export function parseSettings(raw: unknown): Partial<LayoutSettings> {
     if (v === null) out.loading = null;
     else {
       const no = (why: string): never => { throw new Error(`settings.loading ${why}`); };
-      if (!isObj(v) || Object.keys(v).some((k) => k !== "from" && k !== "title" && k !== "description")) no("is not a map, a title and a description");
+      if (!isObj(v) || Object.keys(v).some((k) => k !== "from" && k !== "title" && k !== "description" && k !== "picture")) no("is not a map, a title, a description and a picture");
       const l = v as Record<string, unknown>;
       if (l["from"] !== null && (typeof l["from"] !== "string" || !/^MP\d{1,3}$/.test(l["from"]))) no("from is not a disc MP map");
       const words = (k: string, max: number): string | null => {
@@ -751,7 +761,10 @@ export function parseSettings(raw: unknown): Partial<LayoutSettings> {
         if (w !== null && (typeof w !== "string" || w.length > max)) no(`${k} is not text of at most ${max} characters`);
         return w as string | null;
       };
-      out.loading = { from: l["from"] as string | null, title: words("title", LOADING_TITLE_MAX), description: words("description", LOADING_DESCRIPTION_MAX) };
+      const p = l["picture"];
+      // An image file of the project's own (`.png`, `.jpg`): a name alone, no folder.
+      if (p !== undefined && p !== null && (typeof p !== "string" || p.length > LOADING_PICTURE_NAME_MAX || /[\\/]/.test(p) || !/^[^.].*\.(png|jpe?g)$/i.test(p))) no("picture is not an image file of the project");
+      out.loading = { from: l["from"] as string | null, title: words("title", LOADING_TITLE_MAX), description: words("description", LOADING_DESCRIPTION_MAX), ...(typeof p === "string" ? { picture: p } : {}) };
     }
   }
   if (raw["ambience"] !== undefined) {
@@ -996,7 +1009,14 @@ export function objectScriptOf(v: { script?: unknown; audio?: unknown }, c: Swit
   return switchScriptOk(script, c) ? script : false;
 }
 const OBJECT_NAME = /^[A-Za-z0-9_ .=-]{1,48}$/;
-const OBJECT_SOURCE = /^[A-Z]{1,3}\d{1,3}$/;
+/**
+ * The source an emitter and a script's sound name for the open project's own sounds (phase 3 of "Forge: custom map
+ * projects and builds"; a browser adaptation, no original): its bank, not a disc map's (the viewer's `forge/projectSound`).
+ * A project's record only: the Forge build names the built map's own instead (`viewer/src/forge/build`), so no record a
+ * lobby or a server reads carries it.
+ */
+export const FORGE_PROJECT_SOURCE = "_project" as const;
+const OBJECT_SOURCE = /^(?:[A-Z]{1,3}\d{1,3}|_project)$/;
 /** No list of the layout's: a script whose steps name none of its objects (a check before the lists are known). */
 const NO_COUNTS: SwitchCounts = { pieces: 0, barriers: 0, gates: 0, objects: 0 };
 /**
@@ -1148,7 +1168,7 @@ const SWITCH_SOUND = /^[A-Za-z0-9_. -]{1,48}$/;
 /** A sound's name: an effect's rule, and the game's loops' `~` and its other marks (`!`, `^`). */
 const SCRIPT_SOUND = /^[A-Za-z0-9_.~!^ -]{1,48}$/;
 /** A step's `from`: a disc map's archive stem (`MP72`, `M51`). */
-const SWITCH_FROM = /^[A-Z]{1,3}\d{1,3}$/;
+const SWITCH_FROM = /^(?:[A-Z]{1,3}\d{1,3}|_project)$/;   // a disc map, or the project's own (`FORGE_PROJECT_SOURCE`)
 const SWITCH_FLAG = /^[A-Za-z][A-Za-z0-9_]{0,31}$/;
 const SWITCH_MAP_PATH = /^worldmodel(\/[A-Za-z0-9_ .-]+(=[A-Za-z0-9_ .-]+)?)+$/;
 /** The layout's own lists a script's targets index. */
@@ -2677,10 +2697,15 @@ function pathsOf(v: readonly LayoutPath[]): LayoutPath[] {
 }
 
 /** A taken-out map objective's key (`Layout.hiddenData`): its kind and its name (a node, a hostage, a zone). */
-const HIDDEN_DATA_KEY = /^(hostage|site|zone):[A-Za-z0-9_ .=\/-]{1,96}$|^bomb:start$|^(slot|respawn):[AB]\d{1,3}$/;
+const HIDDEN_DATA_KEY = /^(hostage|site|zone|taczone):[A-Za-z0-9_ .=\/-]{1,96}$|^bomb:start$|^(slot|respawn):[AB]\d{1,3}$|^(tacpoint|view):\d{1,4}$/;
 
-/** A moved map data object's new place (`Layout.movedData`), world units. */
-export interface MovedMapData { at: [number, number, number] }
+/**
+ * A moved map data object's transform (`Layout.movedData`; the owner, 2026-11-28: "the whole transform, position,
+ * rotation, scaling"): its place in world units; its turn, `[yaw, pitch, roll]` in degrees (`YXZ`, the port's yaw), where
+ * it has one; its scale an axis, where it has one. Each kind keeps of it what its own record carries
+ * (`viewer/src/forge/mapDataMove`); absent, the disc's own.
+ */
+export interface MovedMapData { at: [number, number, number]; turn?: [number, number, number]; scale?: [number, number, number] }
 /** A moved map data object's key (`Layout.movedData`): its kind and its name or its place among the map's. */
 export const MOVED_DATA_KEY = /^(hostage|taczone):[A-Za-z0-9_ .=\/-]{1,96}$|^bomb:start$|^(slot|respawn):[AB]\d{1,3}$|^(tacpoint|view):\d{1,4}$/;
 /** The bound on a moved object's place (world units): the record's own sanity bound, as a placement's. */
@@ -2692,9 +2717,12 @@ function movedDataWhy(raw: unknown): string | null {
   if (entries.length === 0 || entries.length > RECORD_LIMITS.pieces) return "movedData is not a map of moved objects";
   for (const [key, v] of entries) {
     if (!MOVED_DATA_KEY.test(key)) return `movedData ${key} is not a map data object's key`;
-    const at = (v as { at?: unknown } | null)?.at;
-    if (typeof v !== "object" || v === null || Object.keys(v).some((k) => k !== "at") || !Array.isArray(at) || at.length !== 3
-      || at.some((n) => typeof n !== "number" || !Number.isFinite(n) || Math.abs(n) > MOVED_DATA_BOUND)) return `movedData ${key} is not a place`;
+    const o = v as { at?: unknown; turn?: unknown; scale?: unknown } | null;
+    const three = (a: unknown, ok: (n: number) => boolean): boolean => Array.isArray(a) && a.length === 3 && a.every((n) => typeof n === "number" && Number.isFinite(n) && ok(n));
+    if (typeof o !== "object" || o === null || Array.isArray(o) || !three(o.at, (n) => Math.abs(n) <= MOVED_DATA_BOUND)) return `movedData ${key} is not a place`;
+    if (Object.keys(o).some((k) => k !== "at" && k !== "turn" && k !== "scale")
+      || (o.turn !== undefined && !three(o.turn, (n) => Math.abs(n) <= 360))
+      || (o.scale !== undefined && !three(o.scale, (n) => n >= RECORD_SCALE_MIN_ADAPTATION && n <= RECORD_SCALE_MAX_ADAPTATION))) return `movedData ${key} is not a transform`;
   }
   return null;
 }
@@ -2732,7 +2760,10 @@ function aiSoilOf(raw: Record<string, number>): Record<string, number> {
 }
 /** A checked `movedData` map, copied. */
 function movedDataOf(raw: Record<string, MovedMapData>): Record<string, MovedMapData> {
-  return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, { at: [v.at[0], v.at[1], v.at[2]] as [number, number, number] }]));
+  const three = (a: readonly number[]): [number, number, number] => [a[0]!, a[1]!, a[2]!];
+  return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, {
+    at: three(v.at), ...(v.turn ? { turn: three(v.turn) } : {}), ...(v.scale ? { scale: three(v.scale) } : {}),
+  }]));
 }
 
 const V2_FIELDS = ["v", "name", "base", "assets", "pieces", "spawns", "hidden", "npcs", "settings", "camera", "missing", "objectives"];

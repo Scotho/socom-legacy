@@ -100,6 +100,12 @@ export interface Face {
    * so the probe's one polygon an owner (`probeGround`'s first hit) reads as the disc's. Absent on a face made since.
    */
   owner?: number;
+  /**
+   * A copy of a disc map's face (a node copied, separated or pasted, merged anywhere since): its points and corners are
+   * the disc's, so a project file and a build never carry it (`./geometryPatch`; the owner, 2026-11-27: "we don't store
+   * disc map geometry in our own files"). A face a tool makes from it (`Topo.faceLike`) is the person's own.
+   */
+  disc?: true;
 }
 
 export interface EditMesh {
@@ -114,9 +120,53 @@ export interface EditMesh {
   /** The faces, a deleted one null (its index stays a face's name; `compact` renumbers). */
   faces: (Face | null)[];
   styles: StyleSlot[];
+  /**
+   * A disc map's world as `geometryOfMap` read it: its first `nv` points, `nc` corners, `nf` faces and `ns` styles are
+   * that map's own, by index (an edit never renumbers the world's mesh). Absent on a mesh of its own.
+   */
+  origin?: MeshOrigin;
+  /**
+   * Where the rest came from (the owner, 2026-11-27: copies of the disc's geometry written as references, never its
+   * points): each element copied off a disc map's world -- a node copied, separated, pasted, merged -- by that map and
+   * its index there (`srcOf`); an element made by a tool, none. `m`: the matrix a copy has been moved by whole.
+   */
+  prov?: Provenance;
 }
 
 export type Vec3 = [number, number, number];
+
+/** A disc map's world mesh as read: the map, and how many of each element are its own (`EditMesh.origin`). */
+export interface MeshOrigin { map: string; nv: number; nc: number; nf: number; ns: number }
+/** The four kinds of a mesh's element a copy keeps the source of: points, corners, faces, draw styles. */
+export type ElementKind = 'v' | 'c' | 'f' | 's';
+/**
+ * Each element's source as `index * PROV_MAPS + slot` (`maps[slot]` the map), -1 or past the end for none. A mesh holds
+ * at most `PROV_MAPS` maps' copies; one past that is left with none, and a patch refuses it by name.
+ */
+export interface Provenance { maps: string[]; v: number[]; c: number[]; f: number[]; s: number[]; m?: number[] }
+export const PROV_MAPS = 32;
+
+/** Where element `i` of kind `k` came from: a disc map and its index in that map's world, or null (made, or unknown). */
+export function srcOf(m: EditMesh, k: ElementKind, i: number): { map: string; index: number } | null {
+  const o = m.origin;
+  if (o && i < (k === 'v' ? o.nv : k === 'c' ? o.nc : k === 'f' ? o.nf : o.ns)) return { map: o.map, index: i };
+  const code = m.prov?.[k][i];
+  if (code === undefined || code < 0) return null;
+  return { map: m.prov!.maps[code % PROV_MAPS]!, index: Math.floor(code / PROV_MAPS) };
+}
+
+/** Element `i` of kind `k` given its source (`srcOf` of what it was copied from), or none. */
+export function setSrc(m: EditMesh, k: ElementKind, i: number, src: { map: string; index: number } | null): void {
+  if (!src) { if (m.prov && i < m.prov[k].length) m.prov[k][i] = -1; return; }
+  const p = m.prov ??= { maps: [], v: [], c: [], f: [], s: [] };
+  let slot = p.maps.indexOf(src.map);
+  if (slot < 0) { if (p.maps.length >= PROV_MAPS) return; slot = p.maps.length; p.maps.push(src.map); }
+  while (p[k].length < i) p[k].push(-1);
+  p[k][i] = src.index * PROV_MAPS + slot;
+}
+
+/** A provenance's deep copy (`cloneMesh`'s). */
+const cloneProv = (p: Provenance): Provenance => ({ maps: [...p.maps], v: [...p.v], c: [...p.c], f: [...p.f], s: [...p.s], ...(p.m ? { m: [...p.m] } : {}) });
 
 export const emptyMesh = (styles: StyleSlot[] = []): EditMesh => ({ verts: [], cVert: [], cUv: [], cColor: [], cNormal: [], cCentroid: [], faces: [], styles });
 
@@ -283,6 +333,7 @@ export function cloneMesh(m: EditMesh): EditMesh {
     verts: [...m.verts], cVert: [...m.cVert], cUv: [...m.cUv], cColor: [...m.cColor], cNormal: [...m.cNormal], cCentroid: [...m.cCentroid],
     faces: m.faces.map((f) => f && { ...f, corners: [...f.corners], normal: f.normal && [...f.normal] as Vec3, ...(f.mapping ? { mapping: { ...f.mapping } } : {}), ...(f.disp ? { disp: copyDisplacement(f.disp) } : {}) }),
     styles: m.styles.map((s) => ({ ...s, style: { ...s.style } })),
+    ...(m.origin ? { origin: { ...m.origin } } : {}), ...(m.prov ? { prov: cloneProv(m.prov) } : {}),
   };
 }
 
@@ -300,13 +351,18 @@ export function compact(m: EditMesh): EditMesh {
       if (nc === undefined) {
         const v = m.cVert[c]!;
         let nv = vMap.get(v);
-        if (nv === undefined) { nv = addVert(out, vertPos(m, v)); vMap.set(v, nv); }
+        if (nv === undefined) { nv = addVert(out, vertPos(m, v)); vMap.set(v, nv); setSrc(out, 'v', nv, srcOf(m, 'v', v)); }
         nc = addCorner(out, nv, cornerAttrs(m, c));
+        setSrc(out, 'c', nc, srcOf(m, 'c', c));
         cMap.set(c, nc);
       }
       return nc;
     });
+    setSrc(out, 'f', out.faces.length, srcOf(m, 'f', m.faces.indexOf(f)));
     out.faces.push({ ...f, corners });
   }
+  // Renumbered: its sources kept element by element (its origin's identity no longer holds), its styles' as they stood.
+  m.styles.forEach((_, i) => setSrc(out, 's', i, srcOf(m, 's', i)));
+  if (m.prov?.m) (out.prov ??= { maps: [], v: [], c: [], f: [], s: [] }).m = [...m.prov.m];
   return out;
 }

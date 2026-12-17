@@ -55,7 +55,7 @@ interface FaceTable {
   style: number[];
   /** `Face.group`, `NO_GROUP` when absent. */
   group: number[];
-  /** Bits: 1 normal, 2 mapping, 4 surface, 8 owner. */
+  /** Bits: 1 normal, 2 mapping, 4 surface, 8 owner, 16 a copy of the disc's (`Face.disc`). */
   flags: number[];
   normals: number[];
   mappings: number[];
@@ -78,6 +78,7 @@ function faceTable(faces: readonly (Face | null)[]): FaceTable {
     if (f.mapping) { const m = f.mapping; flags |= 2; t.mappings.push(...m.u, ...m.v, m.scaleU, m.scaleV, m.shiftU, m.shiftV); }
     if (f.surface) { flags |= 4; t.surfaces.push(...f.surface); }
     if (f.owner !== undefined) { flags |= 8; t.owners.push(f.owner); }
+    if (f.disc) flags |= 16;
     t.flags.push(flags);
     if (f.disp) t.disp.push([i, f.disp]);
   });
@@ -104,6 +105,7 @@ function facesOf(t: FaceTable): (Face | null)[] {
     }
     if (flags & 4) { f.surface = [t.surfaces[s]!, t.surfaces[s + 1]!, t.surfaces[s + 2]!, t.surfaces[s + 3]!, t.surfaces[s + 4]!]; s += 5; }
     if (flags & 8) f.owner = t.owners[o++]!;
+    if (flags & 16) f.disc = true;
     const d = disp.get(i);
     if (d) f.disp = { power: d.power, heights: [...d.heights], ...(d.colors ? { colors: [...d.colors] } : {}), ...(d.offsets ? { offsets: [...d.offsets] } : {}) };
     out.push(f);
@@ -133,6 +135,8 @@ export function encodeGeometry(g: SavedGeometry): Uint8Array {
   head.meshes = meshes.map((m) => ({
     verts: m.verts, cVert: m.cVert, cUv: m.cUv, cColor: m.cColor, cNormal: m.cNormal, cCentroid: m.cCentroid,
     faces: faceTable(m.faces), styles: m.styles,
+    // Where its elements came from (`EditMesh.origin`, `prov`): a later patch writes its copies as references by them.
+    ...(m.origin ? { origin: m.origin } : {}), ...(m.prov ? { prov: m.prov } : {}),
   }));
   return pack(head);
 }
@@ -142,12 +146,13 @@ export function decodeGeometry(bytes: Uint8Array): { geo: SavedWorld; hull: Save
   const head = unpack(bytes) as {
     v: number; lent: string[];
     geo: SavedWorldHead; hull: SavedWorldHead | null;
-    meshes: { verts: number[]; cVert: number[]; cUv: number[]; cColor: number[]; cNormal: number[]; cCentroid: number[]; faces: FaceTable; styles: EditMesh['styles'] }[];
+    meshes: { verts: number[]; cVert: number[]; cUv: number[]; cColor: number[]; cNormal: number[]; cCentroid: number[]; faces: FaceTable; styles: EditMesh['styles']; origin?: EditMesh['origin']; prov?: EditMesh['prov'] }[];
   };
   if (head.v !== GEOMETRY_FILE_VERSION) throw new Error(`a geometry file of version ${head.v}, which this build cannot read`);
   const meshes: EditMesh[] = head.meshes.map((m) => ({
     verts: m.verts, cVert: m.cVert, cUv: m.cUv, cColor: m.cColor, cNormal: m.cNormal, cCentroid: m.cCentroid,
     faces: facesOf(m.faces), styles: m.styles,
+    ...(m.origin ? { origin: m.origin } : {}), ...(m.prov ? { prov: m.prov } : {}),
   }));
   const world = (w: SavedWorldHead): SavedWorld => ({
     objects: w.objects.map(({ mesh, ...rest }) => ({ ...rest, mesh: meshes[mesh]! } as GeoObject)),
@@ -159,7 +164,7 @@ export function decodeGeometry(bytes: Uint8Array): { geo: SavedWorld; hull: Save
 type SavedWorldHead = Omit<SavedWorld, 'objects'> & { objects: (Omit<GeoObject, 'mesh'> & { mesh: number })[] };
 
 /** `value` as bytes: its JSON with every typed array and long number array a chunk after it, each 8-byte aligned. */
-function pack(value: unknown): Uint8Array {
+export function pack(value: unknown, magic = MAGIC, version = GEOMETRY_FILE_VERSION): Uint8Array {
   const chunks: ArrayBufferView[] = [];
   const json = JSON.stringify(value, (_k, v: unknown) => {
     if (ArrayBuffer.isView(v)) {
@@ -181,8 +186,8 @@ function pack(value: unknown): Uint8Array {
   for (const l of lens) size += pad8(l);
   const out = new Uint8Array(size);
   const dv = new DataView(out.buffer);
-  dv.setUint32(0, MAGIC, true);
-  dv.setUint32(4, GEOMETRY_FILE_VERSION, true);
+  dv.setUint32(0, magic, true);
+  dv.setUint32(4, version, true);
   dv.setUint32(8, text.byteLength, true);
   dv.setUint32(12, chunks.length, true);
   out.set(text, 16);
@@ -193,9 +198,9 @@ function pack(value: unknown): Uint8Array {
   return out;
 }
 
-function unpack(bytes: Uint8Array): unknown {
+export function unpack(bytes: Uint8Array, magic = MAGIC): unknown {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (bytes.byteLength < 16 || dv.getUint32(0, true) !== MAGIC) throw new Error('not a geometry file');
+  if (bytes.byteLength < 16 || dv.getUint32(0, true) !== magic) throw new Error('not a geometry file');
   const textLen = dv.getUint32(8, true), count = dv.getUint32(12, true);
   const json = new TextDecoder().decode(bytes.subarray(16, 16 + textLen));
   const pad8 = (n: number): number => (n + 7) & ~7;

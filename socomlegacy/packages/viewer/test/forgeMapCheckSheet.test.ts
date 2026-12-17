@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ForgeAgentApi } from '../src/forge/agent/api';
 import type { LoadedMap } from '../src/loadMap';
-import { pressSaves, toolbarButton } from './forge/helpers/editor';   // FC2-4: his editor's ways in (EDITOR-MAP.md)
+import { pressNew, toolbarButton } from './forge/helpers/editor';   // FC2-4: his editor's ways in (EDITOR-MAP.md)
 
 /**
  * FUI-2 (the review's IA-1; a browser adaptation, FG.R2): the map check's list is a sheet beside the editor, not the
@@ -19,10 +19,10 @@ vi.mock('../src/renderer', () => ({ createRenderer: async () => ({
 }) }));
 vi.mock('../src/forge/archives', () => ({ Archives: class {
   onProgress = null;
+  census = async () => null;   // the asset browser's counts (`Archives.census`): none here
   clips = async () => null;
   list = async () => ({ entries: [], problems: [] });
   load = archiveLoad;
-  census = async () => null;
   props = async () => null;
   scriptNames = async () => null;
   sourceRequest = () => ({ kind: 'http', baseUrl: '/maps' });
@@ -30,7 +30,8 @@ vi.mock('../src/forge/archives', () => ({ Archives: class {
 
 const toolbar = (label: string): HTMLButtonElement =>
   toolbarButton(document, label);   // EDITOR-MAP T5-T10: a toolbar button by its word
-const saves = (): HTMLElement | null => document.querySelector<HTMLElement>('.fx-saves');
+/** New's card (File > New Project): the card these tests open beside the check (the Saves card's place, gone 2026-11-27). */
+const newCard = (): HTMLElement | null => document.querySelector<HTMLElement>('.fx-card.fx-new-map');
 const flush = (): Promise<void> => new Promise((done) => { setTimeout(done, 0); });
 
 describe('the map check beside the cards (FUI-2, IA-1)', () => {
@@ -51,7 +52,7 @@ describe('the map check beside the cards (FUI-2, IA-1)', () => {
     return api;
   }
 
-  it('a Check followed by Saves: the check is done (the page ready) and the Saves card sits on a host that takes the pointer', async () => {
+  it('a Check followed by New: the check is done (the page ready) and the New card sits on a host that takes the pointer', async () => {
     const api = await mounted();
     toolbar('Check').click();
     // The empty floor has no spawn (`checkMap`'s spawn-none), so the sheet opens on its problems (FP-1b, REVIEW-C 16:
@@ -60,14 +61,13 @@ describe('the map check beside the cards (FUI-2, IA-1)', () => {
     const sheet = document.querySelector<HTMLElement>('.fx-check-card')!;
     expect(sheet.closest('.fx-modal'), 'the list is a sheet, not the dialog').toBeNull();
     expect(api.read().ready, 'the check is not left running behind its list').toBe(true);
-    pressSaves(document);                                         // EDITOR-MAP T4: File > Saves...
-    expect(saves()).not.toBeNull();
-    const host = saves()!.closest<HTMLElement>('.fx-modal')!;
+    pressNew(document);                                           // EDITOR-MAP T2: File > New Project
+    await vi.waitFor(() => expect(newCard()).not.toBeNull());     // drawn once its kits are read
+    const host = newCard()!.closest<HTMLElement>('.fx-modal')!;
     expect(host.hidden).toBe(false);
-    expect(host.classList.contains('fx-check-modal'), 'no see-through, pointer-less host under Saves').toBe(false);
-    expect(saves()!.getAttribute('role')).toBe('dialog');
-    [...saves()!.querySelectorAll<HTMLButtonElement>('footer button')].find((b) => b.textContent === 'Close')!.click();
-    expect(saves()).toBeNull();
+    expect(host.classList.contains('fx-check-modal'), 'no see-through, pointer-less host under New').toBe(false);
+    [...newCard()!.querySelectorAll<HTMLButtonElement>('footer button')].find((b) => b.textContent === 'Cancel')!.click();
+    await vi.waitFor(() => expect(newCard()).toBeNull());
     expect(api.read().ready).toBe(true);
     // The sheet closes by its own Close (and Esc, Circle: the page's way back with no card open).
     [...sheet.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Close')!.click();
@@ -78,7 +78,7 @@ describe('the map check beside the cards (FUI-2, IA-1)', () => {
     expect(document.querySelector('.fx-check-card')).toBeNull();
   }, 90_000);
 
-  it('the check before Play is a card on the stack: the toolbar refuses Saves over it; Esc goes back and the page is ready', async () => {
+  it('the check before Play is a card on the stack: New is refused over it; Esc goes back and the page is ready', async () => {
     const api = await mounted();
     expect(await api.execute('spawn.place', { team: 'A', at: [0, 80, 0] }, api.read().revision)).toMatchObject({ ok: true });
     document.querySelector<HTMLButtonElement>('.fx-play')!.click();
@@ -87,8 +87,9 @@ describe('the map check beside the cards (FUI-2, IA-1)', () => {
     expect(card.closest('.fx-modal.fx-check-modal')).not.toBeNull();     // see-through, as forgeMapCheck.spec.ts reads it
     expect(card.getAttribute('role')).toBe('dialog');
     expect(document.activeElement?.textContent, 'Go back first, never Play anyway').toBe('Go back');
-    pressSaves(document);                                         // EDITOR-MAP T4: File > Saves...
-    expect(saves(), 'Saves refused while a card is open').toBeNull();
+    pressNew(document);                                           // EDITOR-MAP T2: File > New Project
+    await flush();
+    expect(newCard(), 'New refused while a card is open').toBeNull();
     expect(card.isConnected && !card.hidden).toBe(true);
     expect(document.querySelector('.fx-toast')!.textContent).toMatch(/card/i);
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', bubbles: true }));

@@ -135,7 +135,7 @@ describe('the brushes\' agent operations', () => {
     expect(placeSettingsOf('{"randomScale":true,"scaleMin":0.8,"scaleMax":1.2}')).toMatchObject({ scaleLock: false, scaleMin: 0.8, scaleMax: 1.2 });
     // Alternate (the default): the props in their order, the first again after the last; Random: the draw's.
     expect([0, 1, 2, 3].map((t) => placeDraw(PLACE_DEFAULTS, 3, () => 0.99, t).pick)).toEqual([0, 1, 2, 0]);
-    expect(placeDraw({ ...PLACE_DEFAULTS, order: 'random' }, 3, () => 0.99, 0)).toEqual({ pick: 2, yaw: null, scale: 1 });
+    expect(placeDraw({ ...PLACE_DEFAULTS, order: 'random' }, 3, () => 0.99, 0)).toEqual({ pick: 2, yaw: 0, scale: 1 });
     const d = placeDraw({ ...PLACE_DEFAULTS, randomYaw: true, scaleLock: false, scaleMin: 0.5, scaleMax: 1.5 }, 1, () => 0.5);
     expect(d.pick).toBe(0);
     expect(d.yaw).toBeCloseTo(Math.PI);

@@ -41,9 +41,9 @@ export interface MapDataSource {
    */
   destructibles?: readonly { anim: string; targetPath: string; health: number; shield: number; program: EffectProgram; at?: V3 }[];
   /** `LoadedMap.tac`: the tactical map's named points and zones (ground plane only). */
-  tac?: { points: readonly { name: string; kind: number; x: number; z: number }[]; zones: readonly { name: string; kind: number; minX: number; minZ: number; maxX: number; maxZ: number }[] } | null;
+  tac?: { points: readonly { name: string; kind: number; x: number; z: number; src?: number }[]; zones: readonly { name: string; kind: number; minX: number; minZ: number; maxX: number; maxZ: number }[] } | null;
   /** `LoadedMap.scenicViews`: the spectator camera's fixed views (`mission.rdr`'s `Scenic_Views`). */
-  scenicViews?: readonly { name: string; at: V3; pitch: number; yaw: number; roll: number }[];
+  scenicViews?: readonly { name: string; at: V3; pitch: number; yaw: number; roll: number; src?: number }[];
   /**
    * The map's flares, from its drawn world (`../world` `WorldView.flares`), not the loaded map: every facade placement
    * -- the lamp glows, and the sun, the moon and the stars (`facadeOf`, research 36) -- by its node's name, world space.
@@ -186,7 +186,7 @@ export function mapDataGroups(map: MapDataSource, floorAt: (x: number, z: number
       { ...block, summary: { trigger, ...effectData(effects) } }), kind: 'damage' }];
   }));
   add('tacPoints', 'Tactical Points', (map.tac?.points ?? []).map((p, i) =>
-    at(`tacpoint:${i}`, p.name || `Point ${i + 1}`, [p.x, floorAt(p.x, p.z), p.z], `Tactical map point ${p.name || i + 1}`, p)));
+    at(`tacpoint:${p.src ?? i}`, p.name || `Point ${i + 1}`, [p.x, floorAt(p.x, p.z), p.z], `Tactical map point ${p.name || i + 1}`, p)));
   // Extraction Zone, everywhere (the Forge's owner (OT.R112), 2026-12-04: "don't call it just zone or tactical zone, it should be called Extraction Zone, everywhere in the app"): a zone of
   // another kind (`AI_ZONE_KIND_NAMES`: safe house, guard ...) named by its kind, never called an extraction zone it is not.
   add('tacZones', 'Extraction Zones', (map.tac?.zones ?? []).map((z, i) => {
@@ -197,7 +197,7 @@ export function mapDataGroups(map: MapDataSource, floorAt: (x: number, z: number
     return { ...row, reach: Math.max(z.maxX - z.minX, z.maxZ - z.minZ) };
   }));
   add('scenicViews', 'Spectator Views', (map.scenicViews ?? []).map((v, i) => ({
-    key: `view:${i}`, label: v.name || `View ${i + 1}`,
+    key: `view:${v.src ?? i}`, label: v.name || `View ${i + 1}`,
     view: { x: v.at[0], y: v.at[1], z: v.at[2], yaw: v.yaw, pitch: v.pitch },
     title: `Spectator view ${v.name || i + 1} at ${where(v.at)} · read only · click to look through it`, data: v,
   })));
