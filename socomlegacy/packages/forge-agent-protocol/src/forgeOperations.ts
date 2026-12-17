@@ -145,6 +145,11 @@ export const FORGE_OPERATIONS = [
   }, ['points'])),
   // The Scatter panel's Clear (2026-12-16): everything in the Outliner's Scatter folder taken out, one undo step.
   op('scatter.clear', 'edit', 'Remove every scattered object (everything in the Outliner\'s Scatter folder) as the Scatter panel\'s Clear does, one undo step; returns how many went'),
+  // The Place tool (2026-12-16): one prop at each point as its click places one, each one undo step.
+  op('place.click', 'edit', 'Place one prop at each world point as the Place tool\'s click does (one undo step each): assets (prop refs; else the Place panel\'s), or erase: true to take out the placed props near each point as its Shift+drag does (one undo step). Settings: order (alternate: the assets in their order, a point each; random: one at random per point), placeAs (prop, clutter), randomYaw, alignToSurface (the Place panel\'s; a point given here stands upright), scaleLock (one scale, scaleMin, for every prop; off: random between scaleMin and scaleMax), scaleMin, scaleMax', objectOf({
+    points: brushPath, erase: flag, assets: { type: 'array', items: { ...text, maxLength: 160 }, minItems: 1, maxItems: 64 },
+    placeAs: choice('clutter', 'prop'), order: choice('alternate', 'random'), randomYaw: flag, alignToSurface: flag, scaleLock: flag, scaleMin: { type: 'number', minimum: 0.05, maximum: 20 }, scaleMax: { type: 'number', minimum: 0.05, maximum: 20 },
+  }, ['points'])),
   op('ai.paint', 'edit', 'Paint AI Navigation cells along world points as the AI brush\'s Paint does, one undo step: kind (walkable, stairs, climb, steep, water, blocked, collision), soil (one of that kind\'s; default its first), size (1, 3, 5 or 9 cells across)', objectOf({
     points: brushPath, kind: choice('walkable', 'stairs', 'climb', 'steep', 'water', 'blocked', 'collision'), soil: integer(0, 255), size: integer(1, 9),
   }, ['points', 'kind'])),
@@ -370,6 +375,7 @@ export const FORGE_EXAMPLES: Readonly<Record<ForgeOperationName, unknown>> = {
   'path.list': {},
   'scatter.stroke': { points: [[0, 0, 0], [300, 0, 0]], assets: ['MP2:bush'], radius: 40, density: 6 },
   'scatter.clear': {},
+  'place.click': { points: [[0, 0, 0], [200, 0, 0]], assets: ['MP2:barrel_single'], randomYaw: true },
   'ai.paint': { points: [[0, 0, 0], [100, 0, 0]], kind: 'blocked', size: 3 },
   'folder.list': {},
   'folder.new': { name: 'Yard', refs: ['piece:0', 'piece:1'] },

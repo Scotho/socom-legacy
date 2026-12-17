@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import { AI_BRUSH_SIZES, AI_PAINT_KINDS } from '../aiSoil';
+import type { PlaceSettings } from '../placeTool';
 import type { ScatterSettings } from '../scatterBrush';
 import { ForgeAgentError } from './api';
 
@@ -11,7 +12,7 @@ import { ForgeAgentError } from './api';
  * list are left as the person set them. Nothing here is a new action.
  */
 
-export const AGENT_BRUSH_OPERATIONS = ['scatter.stroke', 'scatter.clear', 'ai.paint'] as const;
+export const AGENT_BRUSH_OPERATIONS = ['scatter.stroke', 'scatter.clear', 'place.click', 'ai.paint'] as const;
 
 /** What the facade asks of the page: the two brushes, null where the page has none. */
 export interface ForgeAgentBrushes {
@@ -20,11 +21,16 @@ export interface ForgeAgentBrushes {
     /** The panel's Clear: everything in the Outliner's Scatter folder taken out, one undo step; how many. */
     clearAll(): Promise<number>;
   } | null;
+  /** The Place tool (2026-12-16): a prop placed at each point as its click places one, each one edit. */
+  place?(): { agentPlace(points: readonly Vector3[], opts: { erase?: boolean; assets?: readonly string[]; settings?: Partial<PlaceSettings> }): Promise<{ placed: number; erased?: number } | null> } | null;
   ai(): { agentPaint(points: readonly (readonly [number, number, number])[], soil: number, size: number): { cells: number } | null } | null;
 }
 
 /** The Scatter panel's settings an agent sets, by their own names (`ScatterSettings`). */
 const SCATTER_FIELDS = ['radius', 'density', 'spacing', 'randomYaw', 'randomScale', 'scaleMin', 'scaleMax', 'alignToSurface', 'noOverlap', 'maxSlope', 'placeAs'] as const;
+
+/** The Place panel's settings an agent sets, by their own names (`PlaceSettings`). */
+const PLACE_FIELDS = ['placeAs', 'order', 'randomYaw', 'alignToSurface', 'scaleLock', 'scaleMin', 'scaleMax'] as const;
 
 const bad = (why: string): never => { throw new ForgeAgentError('INVALID_ARGUMENT', why); };
 type Xyz = [number, number, number];
@@ -45,6 +51,15 @@ export async function runAgentBrush(host: ForgeAgentBrushes, operation: string, 
       // The Scatter panel's Clear (2026-12-16), its own code: everything scattered (the Outliner's Scatter folder) taken out.
       const brush = host.scatter() ?? (() => { throw new ForgeAgentError('UNSUPPORTED', 'The Scatter brush is not available on this page'); })();
       return { erased: await brush.clearAll() };
+    }
+    case 'place.click': {
+      // The Place tool's click at each point (2026-12-16), its own code: one prop each, seated on the point, one edit each.
+      const tool = host.place?.() ?? (() => { throw new ForgeAgentError('UNSUPPORTED', 'The Place tool is not available on this page'); })();
+      const settings: Partial<PlaceSettings> = {};
+      for (const f of PLACE_FIELDS) if (args[f] !== undefined) (settings as Record<string, unknown>)[f] = args[f];
+      const assets = args['assets'] as string[] | undefined;
+      const out = await tool.agentPlace(points.map((p) => new Vector3(p[0], p[1], p[2])), { erase: args['erase'] === true, ...(assets ? { assets } : {}), settings });
+      return out ?? bad('assets: no props to place -- name them (assets.browse lists the props) or choose them in the Place panel');
     }
     case 'ai.paint': {
       const tool = host.ai() ?? (() => { throw new ForgeAgentError('UNSUPPORTED', 'The AI Navigation paint brush is not available on this page'); })();

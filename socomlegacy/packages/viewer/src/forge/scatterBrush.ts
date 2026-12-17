@@ -213,6 +213,137 @@ const TOGGLE_ROWS: readonly { key: 'randomYaw' | 'randomScale' | 'alignToSurface
   { key: 'alignToSurface', label: 'Align to surface', note: 'Each prop tilted to stand square on the surface under it (and the brush laid on it)' },
 ];
 
+/** What the props area (`propsArea`) needs: the list, the tool's word for it, and the page's own pickers. */
+export interface PropsAreaOpts {
+  assets: readonly string[];
+  /** The tool's word ("scatter", "place"), for its titles. */
+  word: string;
+  pieces: { used: number; limit: number };
+  thumbnail?: (asset: string) => Promise<string | null>;
+  browse?: (anchor: HTMLElement, take: (asset: string) => void) => void;
+  dragAsset?: () => string | null;
+  /** A prop added (not there) or taken out (there). */
+  toggle(asset: string): void;
+}
+
+/**
+ * The props a tool places (the Scatter brush's, 2026-12-01: "show the prop/clutter img preview. and also a way to pick
+ * assets"; shared with the Place tool, 2026-12-16: "try to share the same scatter code"): its count of the layout's
+ * pieces, then a well of tiles -- each its picture, its name and its ✕ -- with a + tile opening the asset browser's
+ * props; a prop tile dragged from the asset browser onto it is added.
+ */
+export function propsArea(doc: Document, o: PropsAreaOpts): HTMLElement {
+  const props = doc.createElement('div');
+  props.className = 'fx-scatter-props';
+  const head = doc.createElement('div');
+  head.className = 'fx-scatter-props-head';
+  const label = doc.createElement('span');
+  label.className = 'fx-scatter-props-label';
+  label.textContent = `Props (${o.assets.length})`;
+  head.append(label);
+  props.append(head);
+  // The layout's pieces against what its record holds: a record past it is never saved.
+  const { used, limit } = o.pieces;
+  const count = doc.createElement('span');
+  count.className = `fx-scatter-count${used >= limit ? ' is-full' : used >= limit * 0.9 ? ' is-near' : ''}`;
+  count.textContent = `Pieces ${used} of ${limit}${used >= limit ? ' · full' : ''}`;
+  count.title = `A layout holds at most ${limit} placed pieces (props and clutter); past that it cannot be saved, so the tool stops there`;
+  props.append(count);
+  const well = doc.createElement('div');
+  well.className = `fx-scatter-well${o.assets.length ? '' : ' is-empty'}`;
+  props.append(well);
+  const openPicker = (anchor: HTMLButtonElement): void => {
+    o.browse?.(anchor, (a) => { if (!o.assets.includes(a)) o.toggle(a); });
+    anchor.blur();
+  };
+  const mark = (on: boolean): void => { props.classList.toggle('is-drop', on); };
+  props.addEventListener('pointermove', () => mark(!!o.dragAsset?.()));
+  props.addEventListener('pointerleave', () => mark(false));
+  props.addEventListener('pointerup', () => {
+    mark(false);
+    const a = o.dragAsset?.();
+    if (a && !o.assets.includes(a)) o.toggle(a);
+  });
+  const tiles = doc.createElement('div');
+  tiles.className = 'fx-scatter-tiles';
+  for (const a of o.assets) {
+    const chip = doc.createElement('span');
+    chip.className = 'fx-scatter-chip';
+    chip.title = a;
+    const pic = doc.createElement('span');
+    pic.className = 'fx-scatter-pic';
+    const img = doc.createElement('img');
+    img.alt = '';
+    img.setAttribute('aria-hidden', 'true');
+    img.draggable = false;
+    img.hidden = true;
+    pic.append(img);
+    void o.thumbnail?.(a).then((url) => { if (url) { img.src = url; img.hidden = false; } }, () => undefined);
+    const w = doc.createElement('span');
+    w.className = 'fx-scatter-name';
+    w.textContent = a.split('/').pop() ?? a;
+    const x = doc.createElement('button');
+    x.type = 'button';
+    x.className = 'fx-scatter-chip-x';
+    x.textContent = '✕';
+    x.setAttribute('aria-label', `Take ${a} out of the ${o.word}`);
+    x.addEventListener('click', () => o.toggle(a));
+    chip.append(pic, w, x);
+    tiles.append(chip);
+  }
+  if (o.browse) {
+    const more = doc.createElement('button');
+    more.type = 'button';
+    more.className = 'fx-scatter-chip fx-scatter-more';
+    more.textContent = '+';
+    more.title = o.assets.length ? `Add another prop to ${o.word} (or drag one here from the asset browser)` : `Add a prop to ${o.word} (or drag one here from the asset browser)`;
+    more.setAttribute('aria-label', o.assets.length ? 'Add another prop' : 'Add a prop');
+    more.addEventListener('click', () => openPicker(more));
+    well.append(more);
+  }
+  if (o.assets.length) well.append(tiles);
+  else {
+    const hint = doc.createElement('span');
+    hint.className = 'fx-scatter-hint';
+    hint.textContent = 'No props yet. Drag props here from the asset browser, or click their tiles there';
+    well.append(hint);
+  }
+  return props;
+}
+
+/** Place as (Clutter or Prop), a row (the Scatter brush's, 2026-12-01; the Place tool's too). */
+export function placeAsRow(doc: Document, value: 'clutter' | 'prop', set: (v: 'clutter' | 'prop') => void): HTMLElement {
+  const row = doc.createElement('label');
+  row.className = 'fx-tool-popup-row fx-shape-setting';
+  row.title = 'Clutter: the game clutter -- an instance of its model with no node, colliding as its model does, out of reach of scripts (as the trees and ground cover on the disc). Prop: a node of its own, which scripts, switches and triggers can reach';
+  const word = doc.createElement('span');
+  word.textContent = 'Place as';
+  const sel = doc.createElement('select');
+  sel.className = 'fx-select';
+  sel.setAttribute('aria-label', 'Place as');
+  for (const [v, w] of [['clutter', 'Clutter'], ['prop', 'Prop']] as const) { const opt = doc.createElement('option'); opt.value = v; opt.textContent = w; sel.append(opt); }
+  sel.value = value;
+  sel.addEventListener('change', () => { set(sel.value === 'prop' ? 'prop' : 'clutter'); sel.blur(); });
+  row.append(word, sel);
+  return row;
+}
+
+/** A toggle row (a checkbox, its word and its note): the Scatter brush's and the Place tool's. */
+export function toggleRow(doc: Document, label: string, note: string, on: boolean, set: (on: boolean) => void): HTMLElement {
+  const row = doc.createElement('label');
+  row.className = 'fx-tool-popup-row fx-shape-setting';
+  row.title = note;
+  const word = doc.createElement('span');
+  word.textContent = label;
+  const box = doc.createElement('input');
+  box.type = 'checkbox';
+  box.checked = on;
+  box.setAttribute('aria-label', label);
+  box.addEventListener('change', () => set(box.checked));
+  row.append(word, box);
+  return row;
+}
+
 export class ScatterBrush {
   private settings: ScatterSettings;
   private readonly assets: string[];
@@ -558,128 +689,19 @@ export class ScatterBrush {
     reset.addEventListener('click', () => { this.settings = { ...SCATTER_DEFAULTS }; this.keep(); this.drawPanel(); });
     head.append(title, reset);
     panel.append(head);
-    // First, seen without scrolling (the Forge's owner (OT.R112), 2026-12-04: "move the props area above the place as row. It
-    // should be first"). The props it scatters (the Forge's owner (OT.R112), 2026-12-01: "show the prop/clutter img preview. and also a way to pick assets"):
-    // each its picture and its name, its ✕; the + tile opens the asset browser's props to pick more (a tile's click in the
-    // asset browser itself adds one too).
-    const props = doc.createElement('div');
-    props.className = 'fx-scatter-props';
-    const head2 = doc.createElement('div');
-    head2.className = 'fx-scatter-props-head';
-    const label = doc.createElement('span');
-    label.className = 'fx-scatter-props-label';
-    label.textContent = `Props (${this.assets.length})`;
-    head2.append(label);
-    props.append(head2);
-    // The layout's pieces against what its record holds: a record past it is never saved.
-    const { used, limit } = this.deps.pieces();
-    const count = doc.createElement('span');
-    count.className = `fx-scatter-count${used >= limit ? ' is-full' : used >= limit * 0.9 ? ' is-near' : ''}`;
-    count.textContent = `Pieces ${used} of ${limit}${used >= limit ? ' · full' : ''}`;
-    count.title = `A layout holds at most ${limit} placed pieces (props and clutter); past that it cannot be saved, so the brush stops there`;
-    props.append(count);
-    // Empty: a darker, dashed well asking for props (the Forge's owner (OT.R112), 2026-12-04: "when the prop area is empty ... make it more obvious that I need to add a prop ... a button to add a prop. Or add a little darker area to indicate that a user can drop a prop there from the asset browser") -- a + button (the mini browser), and the asset browser's
-    // tiles dropped in it, or clicked there. The well stays with props in it, the tiles inside (2026-12-04: "keep the black
-    // background area, even if there is props in there").
-    const well = doc.createElement('div');
-    well.className = `fx-scatter-well${this.assets.length ? '' : ' is-empty'}`;
-    props.append(well);
-    // The mini browser opened at `anchor` (the + tile; the head's Browse gone, 2026-12-04: "remove the browse
-    // button from the row, we have a add props button inside anyway").
-    const openPicker = (anchor: HTMLButtonElement): void => {
-      this.deps.browse?.(anchor, (a) => { if (!this.assets.includes(a)) this.toggleAsset(a); });
-      anchor.blur();
-    };
-    // The whole area takes a prop tile dragged onto it (the asset browser's pointer drag, as an Inspector row takes one).
-    const mark = (on: boolean): void => { props.classList.toggle('is-drop', on); };
-    props.addEventListener('pointermove', () => mark(!!this.deps.dragAsset?.()));
-    props.addEventListener('pointerleave', () => mark(false));
-    props.addEventListener('pointerup', () => {
-      mark(false);
-      const a = this.deps.dragAsset?.();
-      if (a && !this.assets.includes(a)) this.toggleAsset(a);
-    });
-    const tiles = doc.createElement('div');
-    tiles.className = 'fx-scatter-tiles';
-    for (const a of this.assets) {
-      const chip = doc.createElement('span');
-      chip.className = 'fx-scatter-chip';
-      chip.title = a;
-      const pic = doc.createElement('span');
-      pic.className = 'fx-scatter-pic';
-      const img = doc.createElement('img');
-      img.alt = '';
-      img.setAttribute('aria-hidden', 'true');
-      img.draggable = false;
-      img.hidden = true;
-      pic.append(img);
-      void this.deps.thumbnail?.(a).then((url) => { if (url) { img.src = url; img.hidden = false; } }, () => undefined);
-      const w = doc.createElement('span');
-      w.className = 'fx-scatter-name';
-      w.textContent = a.split('/').pop() ?? a;
-      const x = doc.createElement('button');
-      x.type = 'button';
-      x.className = 'fx-scatter-chip-x';
-      x.textContent = '✕';
-      x.setAttribute('aria-label', `Take ${a} out of the scatter`);
-      x.addEventListener('click', () => this.toggleAsset(a));
-      chip.append(pic, w, x);
-      tiles.append(chip);
-    }
-    // The + tile at the row's left, outside the scrolling tiles, so it always shows -- empty or not, the same button (2026-12-04:
-    // "when we have props, there should be a placeholder + button"; "move the + button to the left of the row"; "when empty, still
-    // show the default text, but make the button the same as when we have items"). Empty, the hint beside it; else the tiles.
-    if (this.deps.browse) {
-      const more = doc.createElement('button');
-      more.type = 'button';
-      more.className = 'fx-scatter-chip fx-scatter-more';
-      more.textContent = '+';
-      more.title = this.assets.length ? 'Add another prop to scatter (or drag one here from the asset browser)' : 'Add a prop to scatter (or drag one here from the asset browser)';
-      more.setAttribute('aria-label', this.assets.length ? 'Add another prop' : 'Add a prop');
-      more.addEventListener('click', () => openPicker(more));
-      well.append(more);
-    }
-    if (this.assets.length) well.append(tiles);
-    else {
-      const hint = doc.createElement('span');
-      hint.className = 'fx-scatter-hint';
-      hint.textContent = 'No props yet. Drag props here from the asset browser, or click their tiles there';
-      well.append(hint);
-    }
-    panel.append(props);
-    {
-      const row = doc.createElement('label');
-      row.className = 'fx-tool-popup-row fx-shape-setting';
-      row.title = 'Clutter: the game clutter -- an instance of its model with no node, colliding as its model does, out of reach of scripts (as the trees and ground cover on the disc). Prop: a node of its own, which scripts, switches and triggers can reach';
-      const word = doc.createElement('span');
-      word.textContent = 'Place as';
-      const sel = doc.createElement('select');
-      sel.className = 'fx-select';
-      sel.setAttribute('aria-label', 'Place as');
-      for (const [v, w] of [['clutter', 'Clutter'], ['prop', 'Prop']] as const) { const o = doc.createElement('option'); o.value = v; o.textContent = w; sel.append(o); }
-      sel.value = this.settings.placeAs;
-      sel.addEventListener('change', () => { this.set({ placeAs: sel.value === 'prop' ? 'prop' : 'clutter' }); sel.blur(); });
-      row.append(word, sel);
-      panel.append(row);
-    }
+    // The props it scatters, first; then Place as (`propsArea`, `placeAsRow`: the Place tool's too).
+    panel.append(propsArea(doc, {
+      assets: this.assets, word: 'scatter', pieces: this.deps.pieces(), thumbnail: this.deps.thumbnail, browse: this.deps.browse,
+      dragAsset: this.deps.dragAsset, toggle: (a) => this.toggleAsset(a),
+    }));
+    panel.append(placeAsRow(doc, this.settings.placeAs, (v) => this.set({ placeAs: v })));
     for (const d of NUMBER_ROWS) {
       if (d.scaled && !this.settings.randomScale) continue;
       // A slider and its value, as the Vertex brush's (`./brushLook` `brushSliderRow`, 2026-12-04).
       panel.append(brushSliderRow(doc, { label: d.label, note: d.note, scale: SLIDER_SCALES[d.key], value: this.settings[d.key], unit: d.unit, set: (v) => this.set({ [d.key]: v }) }));
     }
     for (const d of TOGGLE_ROWS) {
-      const row = doc.createElement('label');
-      row.className = 'fx-tool-popup-row fx-shape-setting';
-      row.title = d.note;
-      const word = doc.createElement('span');
-      word.textContent = d.label;
-      const box = doc.createElement('input');
-      box.type = 'checkbox';
-      box.checked = this.settings[d.key];
-      box.setAttribute('aria-label', d.label);
-      box.addEventListener('change', () => { this.set({ [d.key]: box.checked }); if (d.key === 'randomScale') this.drawPanel(); });
-      row.append(word, box);
-      panel.append(row);
+      panel.append(toggleRow(doc, d.label, d.note, this.settings[d.key], (on) => { this.set({ [d.key]: on }); if (d.key === 'randomScale') this.drawPanel(); }));
     }
     // Clear, under the last row in the accent's colour (the owner, 2026-12-16: "add the clear button at the bottom as a
     // button under the last row ... the same color as the accent color"): everything scattered (the Outliner's Scatter

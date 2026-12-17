@@ -109,7 +109,7 @@ export function brushDisc(centre: readonly number[], u: readonly number[], w: re
 }
 
 /** What a brush's tip badge says. */
-export type BrushBadge = 'COLOUR' | 'ALPHA' | 'PAINT' | 'ERASE';
+export type BrushBadge = 'COLOUR' | 'ALPHA' | 'PAINT' | 'ERASE' | 'PLACE';
 
 /** The tip beside the pointer: one per brush, made on its first showing. */
 export class PaintTip {

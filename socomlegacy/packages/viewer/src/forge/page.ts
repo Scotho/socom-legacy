@@ -194,6 +194,7 @@ import { BoundsView, mapPropBoxes } from './boundsView';
 import { orderChildren, setAttr, setHidden } from './domWrite';
 import { MEASURE_GROUND_GAP, MEASURE_KEYS_HELP, MEASURE_MODES, MEASURE_RADIUS_MAX, MEASURE_RADIUS_MIN, MEASURE_UNITS, MeasureTool, measureOf, measureSettingsOf, SNAP_LABELS, SNAP_ORDER, type MeasureMode, type MeasureSettings, type MeasureUnits } from './measureTool';
 import { ScatterBrush } from './scatterBrush';
+import { PlaceTool } from './placeTool';
 import { PATH_DEFAULTS, PathTool, pathCorners, pathSpacingMaxOf, pathVarietyOf, type PathRangeXyz, type PathRecord } from './pathTool';
 import { PATH_SEAT_REACH, alongAxis, pathFootprint, groundYsWithout, offsetPoints, pieceAsClutter, groundNormal, slotSkipped, slotAtEnds, rowOffsets, tooSteep, pathRandom, pathSeat, pieceAt, pieceStretch, pieceTurn, slotNudge, slotVariety, type LengthAxis } from './pathFill';
 import { countSlots, fillCurve, joinRuns, sampleSpline, splitRuns, trimLine } from './pathSpline';
@@ -4259,7 +4260,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   objectToolTabs.append(scatter.button);
   scatterOff = () => scatter.setOn(false);
   scatter.onToggle = (on) => {
-    if (on) { select(null); viewportClaim.end(); }           // the brush taken up: Measure, a workplane pick, ended
+    if (on) { select(null); viewportClaim.end(); placeTool.setOn(false); }   // the brush taken up: Measure, a workplane pick, Place ended
     // The tool in use lit: Scatter while it is on, else Select.
     modeBtns.select.classList.toggle('is-on', !on);
     modeBtns.select.setAttribute('aria-selected', String(!on));
@@ -4270,6 +4271,108 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     drawOutliner();
   };
   modeBtns.select.addEventListener('click', () => scatter.setOn(false));
+  /**
+   * The Place tool (`./placeTool`, the Forge's owner (crispy), 2026-12-16: "Lets try to do another place tool, try to
+   * share the same scatter code if needed"): a click places one prop, seated as a drop from the asset browser seats it
+   * (`makeSpawn`, `seatPiece`: one code path, so its snapping never disagrees with a drop's), each click one edit
+   * (`piece.place`). Its props area and rows are the Scatter brush's own.
+   */
+  /** The ids of the props Place's Shift drag has taken out so far, for its one edit. */
+  let placeErased: string[] = [];
+  const placeTool = new PlaceTool({
+    doc, input, scene, say,
+    active: () => !navOn && !geometry?.isActive() && !playing && match === null && !editsLocked(),
+    landing: (ndc) => { const hit = dragSurface(ndc, []); return hit ? { at: placeAt(hit), normal: surfaceUnder(hit).n } : null; },
+    place: async (asset, target, yaw, scale, asClutter, align) => {
+      if (playing || editsLocked() || spawnDrop || refuseEdit()) return false;
+      const s = await makeSpawn({ prop: asset });
+      if (!s) return false;
+      const r = s.r;
+      if (yaw !== null) r.rotation.y = yaw;                   // Random yaw; else the drop's own facing (`spawnYaw`)
+      if (scale !== 1) {
+        r.scale.setScalar(scale);
+        r.updateMatrixWorld(true);
+        const pose = poseOn(r);                                // on the record's lattice, as every placed piece
+        r.quaternion.copy(pose.q);
+        r.scale.set(...pose.s);
+      }
+      // As clutter where it can be (a disc prop), its model's collision read ahead for the hull, as the Scatter brush's.
+      const discProp = !r.userData['forgeContent'] && !r.userData['forgeContentKey'] && asset !== FORGE_BLOCK && !!parseAssetId(asset);
+      if (asClutter && discProp) { r.userData['forgeClutter'] = true; void clutterProtoOf(asset); }
+      const before = selectionIds();
+      addRoot(r);
+      if ('ndc' in target) {
+        // Seated as a drop is: on what is under the pointer past itself (`seatPiece`), the workplane or in front where none.
+        beginSeat(r);
+        const hit = dragSurface(target.ndc, [r]);
+        // Align to surface: tilted onto the face under it as Snap to Surface Normal tilts a drop (`tiltOnto`, its yaw
+        // kept; a pack piece keeps a turn about the vertical alone, `PACK_PIECE_POSE_REFUSAL`); else the drop's seat.
+        if (hit && align && !packPiece(r)) { tiltOnto(r, hit, turnOf(r.quaternion).yaw, surfaceOffset); snapSeatAcross(r); }
+        else if (hit) seatPiece(r, hit); else seatOn(r, placeAt(null));
+        endSeat(r);
+        if (hit && align && !packPiece(r)) { const pose = poseOn(r); r.quaternion.copy(pose.q); r.scale.set(...pose.s); r.updateMatrix(); }
+      } else {
+        seatOn(r, target.at);                                  // an agent's point, as `asset.place` seats one
+      }
+      r.updateMatrixWorld(true);
+      refreshBox();
+      const kept = personEdit(s.record, s.payload, (step) => {
+        s.commit?.();
+        say(`${s.said()}${asClutter && !discProp ? ' (as a prop: only a disc prop can be clutter)' : ''}`);
+        edit(before, step);
+        scheduleHull();                                        // clutter collides as its model does: the hull made again
+        drawOutliner();
+      }, true);
+      if (!kept) { removeRoot(r); refreshBox(); return false; }
+      return true;
+    },
+    // Shift's erase, as the Scatter brush's (`nearby`, `erase`): every prop the layout placed in the ring, whatever placed
+    // it; the map's own stay. Their ids kept as they go, for the one edit at the drag's end (`piece.delete`).
+    nearby: (at, radius) => roots.filter((r) => {
+      if (typeof r.userData['forgePiece'] !== 'string') return false;
+      return Math.hypot(r.position.x - at.x, r.position.z - at.z) <= radius && Math.abs(r.position.y - at.y) <= radius;
+    }),
+    erase: (rs) => {
+      const ids = new Map([...placementIds()].map(([id, r]) => [r, id]));
+      for (const r of rs) { const id = ids.get(r); if (id) placeErased.push(id); removeRoot(r); }
+      refreshBox();
+    },
+    commitErase: (erased) => {
+      const refs = placeErased;
+      placeErased = [];
+      personEdit('piece.delete', { refs }, (step) => {
+        edit(selectionIds(), step);
+        scheduleHull();                                        // clutter collides as its model does: the hull made again
+        drawOutliner();
+        say(`${erased} erased`);
+      }, true);
+    },
+    panelHost: () => toolDock.host(),
+    pieces: () => ({ used: roots.filter((r) => r.userData['forgePiece']).length, limit: RECORD_LIMITS.pieces }),
+    thumbnail: (asset) => scatterThumbnail(asset),
+    browse: (anchor, take) => openAssetPicker(null, 'props', paletteSel.value, anchor, (asset) => (parseObjectAsset(asset) || parseTextureAsset(asset) ? null : () => take(asset))),
+    dragAsset: () => { const a = tileDragAsset(); return a && !parseObjectAsset(a) && !parseTextureAsset(a) ? a : null; },
+    resetIcon: icon('reset'),
+    read: (k) => pageSettings.get(k),
+    write: (k, v) => { pageSettings.set(k, v); },
+  });
+  // A tab of Object mode's Tools, after Select, before Scatter.
+  placeTool.button.className = 'fx-asset-tab';
+  placeTool.button.setAttribute('role', 'tab');
+  placeTool.button.setAttribute('aria-selected', 'false');
+  scatter.button.before(placeTool.button);
+  scatterOff = () => { scatter.setOn(false); placeTool.setOn(false); };
+  placeTool.onToggle = (on) => {
+    if (on) { scatter.setOn(false); select(null); viewportClaim.end(); }   // one tool at a time: Scatter, Path, Measure ended
+    const selectLit = !on && !scatter.isOn();
+    modeBtns.select.classList.toggle('is-on', selectLit);
+    modeBtns.select.setAttribute('aria-selected', String(selectLit));
+    placeTool.button.setAttribute('aria-selected', String(on));
+    // Object mode's commands act on a selection the tool keeps none of: off the floating palette while it places.
+    toolsPalette.classList.toggle('is-scatter', on || scatter.isOn());
+    drawOutliner();
+  };
+  modeBtns.select.addEventListener('click', () => placeTool.setOn(false));
   const navSection = (label: string, ...kids: HTMLElement[]): HTMLDivElement => {
     const sec = el(doc, 'div', 'fx-mode-section fx-geo-section');
     sec.setAttribute('role', 'group');
@@ -4315,7 +4418,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   function setNavigation(on: boolean): void {
     if (on === navOn) return;
     if (on && !discAiNow()) { say('No AI map to edit on this base', true); editModeSel.value = editModePicked(); return; }
-    if (on) { geometry?.setActive(false); scatter.setOn(false); }
+    if (on) { geometry?.setActive(false); scatterOff(); }
     viewportClaim.end();                                       // another mode taken up: Measure, a workplane pick, ended
     navOn = on;
     if (!on) aiPaint.leave(); else aiPaint.enter();          // its Tool Properties (the AI brush) drawn with the mode
@@ -13724,6 +13827,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const refocus = !!doc.activeElement && list.contains(doc.activeElement) && !!doc.activeElement.closest('.fx-asset-pick');
     // The clutter brush on: the tile one of the props it paints (or taken out), none placed (the Forge's owner (OT.R112), 2026-12-01).
     if (scatter.isOn()) { chosen = asset; scatter.toggleAsset(asset); drawAssets(); return; }
+    if (placeTool.isOn()) { chosen = asset; placeTool.toggleAsset(asset); drawAssets(); return; }   // the Place tool's props (2026-12-16)
     chosen = asset; drawAssets(); placePropAtCentre(asset);
     if (refocus) {
       for (const li of Array.from(list.children) as HTMLElement[]) if (li.dataset['asset'] === asset) li.querySelector<HTMLElement>('.fx-asset-pick')?.focus();
@@ -16599,8 +16703,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     onEdit: pathEdit,
     onToggle: (on) => {
       // On, it holds the viewport (the active tool held off, Measure and a workplane pick ended); Select lit again off.
-      if (on) { select(null); scatter.setOn(false); viewportClaim.take('path', () => pathTool.setOn(false)); } else viewportClaim.letGo('path');
-      const selectLit = !on && !scatter.isOn();
+      if (on) { select(null); scatter.setOn(false); placeTool.setOn(false); viewportClaim.take('path', () => pathTool.setOn(false)); } else viewportClaim.letGo('path');
+      const selectLit = !on && !scatter.isOn() && !placeTool.isOn();
       modeBtns.select.classList.toggle('is-on', selectLit);
       modeBtns.select.setAttribute('aria-selected', String(selectLit));
       pathTool.button.setAttribute('aria-selected', String(on));
@@ -19645,6 +19749,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     showChars = false;
     drawAssets();
     if (scatter.isOn()) { scatter.toggleAsset(asset); return; }   // the clutter brush's props (2026-12-01)
+    if (placeTool.isOn()) { placeTool.toggleAsset(asset); return; }   // the Place tool's props (2026-12-16)
     placePropAtCentre(asset);
   };
   /** FUI-3 (PAD-11): the Props screen -- the palette, the filter's tabs, then the props as a grid in pages (L1 / R1 a page). */
@@ -20174,6 +20279,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     offLegendFolds();
     closeToolMenus();
     scatter.dispose();
+    placeTool.dispose();
   }
   /**
    * The review of R3-B: the store is closed once every write this page asked is done -- the pagehide's flushes
@@ -20301,7 +20407,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // The Path tool as the agent drives it (2026-12-13: "ok add the mcp for it"): the tool itself (`./agent/paths`).
     paths: () => paths,
     // The Scatter and AI Navigation paint brushes as the agent drives them (2026-12-13: "Yes, add them"; `./agent/brushes`).
-    brushes: () => ({ scatter: () => scatter, ai: () => aiPaint }),
+    brushes: () => ({ scatter: () => scatter, place: () => placeTool, ai: () => aiPaint }),
     // The Outliner's folders as the agent edits them (2026-12-13: "Yes, add them"; `./agent/folders`): its own functions,
     // a folder by its place in the Outliner's order, a refusal answered as one.
     folders: () => {
@@ -20895,7 +21001,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (view.bounds && now - boundsAt >= BOUNDS_EVERY_MS) { boundsAt = now; refreshBounds(); }
     // The Select tool's section in Tool Properties: shown while Object mode's Select is the tool in use, its switches as the
     // view holds them; written only on a change (the Tool panel's observer hears every write).
-    const selectShown = !navOn && !geometry?.isActive() && !scatter.isOn() && !measureTool.isOn() && !playing && match === null;
+    const selectShown = !navOn && !geometry?.isActive() && !scatter.isOn() && !placeTool.isOn() && !measureTool.isOn() && !playing && match === null;
     if (selectPanel.hidden === selectShown) selectPanel.hidden = !selectShown;
     if (selectMapPropsIn.checked !== selectMapProps) selectMapPropsIn.checked = selectMapProps;
     if (selectUserPropsIn.checked !== selectUserProps) selectUserPropsIn.checked = selectUserProps;

@@ -3281,6 +3281,8 @@ body .fx-paint-tools > button.fx-paint-apply:has(> .fx-tool-ico) { gap: 6px; }
 /* The Scatter brush's (2026-12-04): painting in the gold its ring is, erasing in the alert's red. */
 .fx-paint-tip[data-channel="PAINT"]::before { background: var(--fx-gold); color: #000; }
 .fx-paint-tip[data-channel="ERASE"]::before { background: var(--fx-alert); color: #fff; }
+/* The Place tool's (2026-12-16): the accent, as its marker ring. */
+.fx-paint-tip[data-channel="PLACE"]::before { background: var(--fx-gold); color: var(--fx-on-accent); }
 .fx-paint-tip[data-channel="ALPHA"]::before {
   color: #000;
   background: repeating-conic-gradient(#fff 0% 25%, #bbb 0% 50%) 0 0 / 8px 8px;

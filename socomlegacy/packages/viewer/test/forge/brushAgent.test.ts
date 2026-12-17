@@ -6,6 +6,7 @@ import { FORGE_OPERATIONS } from '@s2u/forge-agent-protocol';
 import { ScatterBrush, SCATTER_ASSETS_KEY } from '../../src/forge/scatterBrush';
 import { AiPaintTool } from '../../src/forge/aiPaint';
 import { AGENT_BRUSH_OPERATIONS, runAgentBrush } from '../../src/forge/agent/brushes';
+import { PlaceTool, PLACE_ASSETS_KEY, placeDraw, placeSettingsOf, PLACE_DEFAULTS } from '../../src/forge/placeTool';
 
 /**
  * The Scatter brush's and the AI Navigation paint brush's agent operations (2026-12-13: "Yes, add them"; FG.R2, a browser
@@ -58,7 +59,7 @@ function aiRig() {
 describe('the brushes\' agent operations', () => {
   it('are in the operation catalogue as edits', () => {
     const byName = new Map(FORGE_OPERATIONS.map((o) => [o.name as string, o]));
-    expect([...AGENT_BRUSH_OPERATIONS]).toEqual(['scatter.stroke', 'scatter.clear', 'ai.paint']);
+    expect([...AGENT_BRUSH_OPERATIONS]).toEqual(['scatter.stroke', 'scatter.clear', 'place.click', 'ai.paint']);
     for (const n of AGENT_BRUSH_OPERATIONS) expect(byName.get(n)?.permission).toBe('edit');
   });
 
@@ -90,6 +91,56 @@ describe('the brushes\' agent operations', () => {
     const commits = r.commits.length;
     expect(await runAgentBrush({ scatter: () => r.brush, ai: () => null }, 'scatter.clear', {})).toEqual({ erased: 0 });
     expect(r.commits).toHaveLength(commits);
+  });
+
+  it('place.click places one prop at each point as the Place tool\'s click (2026-12-16), one edit each; its settings the call\'s alone', async () => {
+    const kv = new Map<string, string>([[PLACE_ASSETS_KEY, JSON.stringify(['MP2:crate'])]]);
+    const placed: { asset: string; at: Vector3 | null; yaw: number | null; scale: number; clutter: boolean }[] = [];
+    // Two props the layout placed, at x 0 and x 500, for the erase.
+    const objects = [0, 500].map((x) => { const o = new Object3D(); o.position.set(x, 0, 0); return o; });
+    const gone: Object3D[] = [];
+    const erases: number[] = [];
+    const tool = new PlaceTool({
+      doc: document, input: document.createElement('div'), scene: new Scene(), say: () => undefined, active: () => true,
+      landing: () => null,
+      place: async (asset, target, yaw, scale, clutter, _align) => { placed.push({ asset, at: 'at' in target ? target.at.clone() : null, yaw, scale, clutter }); return true; },
+      nearby: (at, radius) => objects.filter((o) => !gone.includes(o) && o.position.distanceTo(at) <= radius),
+      erase: (rs) => { gone.push(...rs); },
+      commitErase: (n) => { erases.push(n); },
+      panelHost: () => document.createElement('div'),
+      pieces: () => ({ used: 0, limit: 10000 }),
+      read: (k) => kv.get(k) ?? null, write: (k, v) => { kv.set(k, v); },
+    });
+    const out = await runAgentBrush({ scatter: () => null, place: () => tool, ai: () => null }, 'place.click', { points: [[0, 0, 0], [50, 0, 10]], randomYaw: true, placeAs: 'clutter' });
+    expect(out).toEqual({ placed: 2 });
+    expect(placed.map((p) => [p.asset, p.at?.toArray()])).toEqual([['MP2:crate', [0, 0, 0]], ['MP2:crate', [50, 0, 10]]]);
+    expect(placed.every((p) => p.yaw !== null && p.clutter && p.scale === 1)).toBe(true);
+    expect(tool.settingsNow()).toEqual(PLACE_DEFAULTS);                // the panel's own left as it was
+    await expect(runAgentBrush({ scatter: () => null, place: () => tool, ai: () => null }, 'place.click', { points: [[0, 0, 0]], assets: [] }))
+      .rejects.toThrow(/assets/);
+    // erase: true, as its Shift+drag: the placed props near the points out, one edit; none near, no edit.
+    expect(await runAgentBrush({ scatter: () => null, place: () => tool, ai: () => null }, 'place.click', { points: [[5, 0, 0]], erase: true })).toEqual({ placed: 0, erased: 1 });
+    expect(gone).toEqual([objects[0]]);
+    expect(erases).toEqual([1]);
+    expect(await runAgentBrush({ scatter: () => null, place: () => tool, ai: () => null }, 'place.click', { points: [[250, 0, 0]], erase: true })).toEqual({ placed: 0, erased: 0 });
+    expect(erases).toEqual([1]);
+  });
+
+  it('the Place tool\'s settings and draw (2026-12-16): a prop as a drop makes it by default; Min never over Max', () => {
+    expect(placeSettingsOf(null)).toEqual({ placeAs: 'prop', order: 'alternate', randomYaw: false, alignToSurface: false, scaleLock: true, scaleMin: 1, scaleMax: 1 });
+    expect(placeSettingsOf('{"scaleLock":false,"scaleMin":3,"scaleMax":0.5,"placeAs":"clutter"}')).toMatchObject({ scaleMin: 0.5, scaleMax: 3, placeAs: 'clutter' });
+    // Locked, Max is Min; settings kept before the lock: Random scale off was scale 1, on its range unlocked.
+    expect(placeSettingsOf('{"scaleLock":true,"scaleMin":2,"scaleMax":4}')).toMatchObject({ scaleMin: 2, scaleMax: 2 });
+    expect(placeSettingsOf('{"randomScale":false,"scaleMin":0.8,"scaleMax":1.2}')).toMatchObject({ scaleLock: true, scaleMin: 1, scaleMax: 1 });
+    expect(placeSettingsOf('{"randomScale":true,"scaleMin":0.8,"scaleMax":1.2}')).toMatchObject({ scaleLock: false, scaleMin: 0.8, scaleMax: 1.2 });
+    // Alternate (the default): the props in their order, the first again after the last; Random: the draw's.
+    expect([0, 1, 2, 3].map((t) => placeDraw(PLACE_DEFAULTS, 3, () => 0.99, t).pick)).toEqual([0, 1, 2, 0]);
+    expect(placeDraw({ ...PLACE_DEFAULTS, order: 'random' }, 3, () => 0.99, 0)).toEqual({ pick: 2, yaw: null, scale: 1 });
+    const d = placeDraw({ ...PLACE_DEFAULTS, randomYaw: true, scaleLock: false, scaleMin: 0.5, scaleMax: 1.5 }, 1, () => 0.5);
+    expect(d.pick).toBe(0);
+    expect(d.yaw).toBeCloseTo(Math.PI);
+    expect(d.scale).toBeCloseTo(1);
+    expect(placeDraw({ ...PLACE_DEFAULTS, scaleMin: 2, scaleMax: 2 }, 1, () => 0.9).scale).toBe(2);
   });
 
   it('scatter.stroke with no props to paint is refused by name', async () => {
