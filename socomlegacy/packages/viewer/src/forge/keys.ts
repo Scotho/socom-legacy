@@ -76,7 +76,7 @@ export function forgeLeaseExit(e: ForgeKeyEvent, s: ForgeKeyState): ForgeLeaseEx
 /** The placing tools, in the tools row's order (`./page` `modeSection`): their keys the shortcut list's `forge.tool.*`. */
 export const FORGE_TOOL_ORDER = [
   'spawnA', 'spawnB', 'respawnA', 'respawnB', 'door', 'ladder', 'turret', 'barrier', 'switch', 'gate', 'flare',
-  'bomb', 'siteSeal', 'siteTerrorist', 'hostage', 'zone', 'point', 'view', 'npc',
+  'bomb', 'siteSeal', 'siteTerrorist', 'hostage', 'zone', 'point', 'view',
 ] as const;
 export type ForgeToolKey = 'select' | (typeof FORGE_TOOL_ORDER)[number];
 
@@ -98,7 +98,7 @@ export type ForgeKeyAction =
   | 'undo' | 'redo' | 'copy' | 'paste' | 'cut' | 'openLayout' | 'saves' | 'saveAs' | 'closeLayout' | 'walk' | 'play' | 'stopWalk' | 'door' | 'closeCard'
   | { tool: ForgeToolKey } | 'translate' | 'rotate' | 'scale' | 'snap'
   | 'delete' | 'frame' | 'docks' | 'hide' | 'hideOthers' | 'unhideAll' | 'deselect' | 'space' | 'group' | 'ungroup' | 'selectAll' | 'invert'
-  | 'prevAsset' | 'nextAsset' | 'turnLeft' | 'turnRight' | 'menu'
+  | 'prevAsset' | 'nextAsset' | 'turnLeft' | 'turnRight' | 'menu' | 'editProp'
   | { menu: MenuInput };
 
 /** The forge menu's own keys (fixed: its cursor, as the pad's d-pad, cross and circle). */
@@ -133,6 +133,7 @@ const FORGE: readonly [string, ForgeKeyAction][] = [
   ['app.cut', 'cut'], ['app.copy', 'copy'], ['app.paste', 'paste'],
   ['forge.selectAll', 'selectAll'], ['forge.invert', 'invert'], ['forge.frame', 'frame'], ['forge.group', 'group'], ['forge.ungroup', 'ungroup'], ['forge.delete', 'delete'],
   ['forge.prevAsset', 'prevAsset'], ['forge.nextAsset', 'nextAsset'], ['forge.turnLeft', 'turnLeft'], ['forge.turnRight', 'turnRight'],
+  ['forge.editProp', 'editProp'],
 ];
 
 /** The editor's action for a key, or null (the key is someone else's, or nothing's). */

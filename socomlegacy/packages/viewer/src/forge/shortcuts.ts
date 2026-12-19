@@ -46,7 +46,7 @@ const PLACING: readonly [string, string][] = [
   ['spawnA', 'Spawn A'], ['spawnB', 'Spawn B'], ['respawnA', 'Respawn A'], ['respawnB', 'Respawn B'], ['door', 'Door'],
   ['ladder', 'Ladder'], ['turret', 'Turret'], ['barrier', 'Barrier'], ['switch', 'Switch'], ['gate', 'Gate'], ['flare', 'Flare'],
   ['bomb', 'Bomb'], ['siteSeal', 'Site seal'], ['siteTerrorist', 'Site terrorist'], ['hostage', 'Hostage'], ['zone', 'Extraction Zone'],
-  ['point', 'Point'], ['view', 'View'], ['npc', 'NPC'],
+  ['point', 'Point'], ['view', 'View'],
 ];
 const DIGIT_KEYS = ['Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0',
   'Shift+Digit1', 'Shift+Digit2', 'Shift+Digit3', 'Shift+Digit4', 'Shift+Digit5', 'Shift+Digit6', 'Shift+Digit7', 'Shift+Digit8', 'Shift+Digit9', 'Shift+Digit0'];
@@ -87,6 +87,8 @@ export const SHORTCUT_COMMANDS: readonly ShortcutCommand[] = [
   // Shift+A no Frame (the Forge's owner (OT.R112), 2026-12-05: "just remove shift a as a map frame command"): Shift is the fly boost and
   // A its strafe left, so a boosted strafe threw the camera onto the selection.
   c('forge.frame', 'Frame selection', 'Forge editor', ['forge'], ['KeyF']),
+  // Asset mode on a prop (the Forge's owner (crispy, OT.R112), 2026-12-17): no key of its own; a prop tile's double-click does it too.
+  c('forge.editProp', 'Open in Asset Inspector', 'Forge editor', ['forge'], [], 'mode', 'The selected placed prop, or the picked prop tile, in the Asset Inspector'),
   c('forge.selectAll', 'Select all', 'Forge editor', ['forge'], ['Ctrl+KeyA']),
   c('forge.invert', 'Invert selection', 'Forge editor', ['forge'], ['Ctrl+KeyI']),
   c('forge.group', 'Group into a folder', 'Forge editor', ['forge'], ['KeyG']),

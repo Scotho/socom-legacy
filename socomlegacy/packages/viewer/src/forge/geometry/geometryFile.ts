@@ -159,7 +159,24 @@ export function decodeGeometry(bytes: Uint8Array): { geo: SavedWorld; hull: Save
     original: w.original, collision: w.collision,
     ...(w.clearedNodes ? { clearedNodes: w.clearedNodes } : {}), ...(w.clearedSolids ? { clearedSolids: w.clearedSolids } : {}),
   });
-  return { geo: world(head.geo), hull: head.hull ? world(head.hull) : null, lent: head.lent ?? [] };
+  const geo = world(head.geo), hull = head.hull ? world(head.hull) : null;
+  unlitMadeDraws([...geo.objects, ...(hull?.objects ?? [])]);
+  return { geo, hull, lent: head.lent ?? [] };
+}
+
+/**
+ * A file saved while a made face's draw was lit (`newStyleSlot` before 2026-12-17) read as the game draws it: each draw
+ * the Forge made (`newStyleSlot`'s order) unlit, unless a disc's face wears it -- a copied section (`GeoObject.from`), a
+ * face of the disc's merged in (`Face.disc`) -- whose node's own flag stands. A disc map's own draws keep theirs.
+ */
+function unlitMadeDraws(objects: readonly GeoObject[]): void {
+  const discMeshes = new Set(objects.filter((o) => o.from).map((o) => o.mesh));
+  for (const m of new Set(objects.map((o) => o.mesh))) {
+    if (discMeshes.has(m)) continue;
+    const worn = new Set<number>();
+    for (const f of m.faces) if (f?.disc) worn.add(f.style);
+    m.styles.forEach((s, i) => { if (s.style.order === Number.MAX_SAFE_INTEGER && s.style.lit && !worn.has(i)) s.style.lit = false; });
+  }
 }
 type SavedWorldHead = Omit<SavedWorld, 'objects'> & { objects: (Omit<GeoObject, 'mesh'> & { mesh: number })[] };
 

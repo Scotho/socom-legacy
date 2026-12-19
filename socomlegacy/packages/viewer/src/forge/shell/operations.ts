@@ -252,7 +252,6 @@ export const FORGE_EDIT_OPERATIONS: readonly ForgeEditOperation[] = [
   { id: 'selection.duplicate', domain: 'layout', label: fixed('Duplicate') },
   { id: 'selection.paste', domain: 'layout', label: fixed('Paste') },
   { id: 'spawn.place', domain: 'layout', label: (args) => (args['team'] === 'A' || args['team'] === 'B' ? `Place spawn ${args['team']}` : 'Place spawn') },
-  { id: 'npc.place', domain: 'layout', label: fixed('Place NPC') },
   { id: 'hostage.place', domain: 'layout', label: fixed('Place hostage') },
   { id: 'extraction.place', domain: 'layout', label: fixed('Place extraction zone') },
   { id: 'door.place', domain: 'layout', label: fixed('Place door') },   // a browser adaptation: `Layout.doors`

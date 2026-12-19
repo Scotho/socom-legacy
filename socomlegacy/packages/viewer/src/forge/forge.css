@@ -259,7 +259,8 @@ body.forge-page [aria-busy="true"] { cursor: progress; }
 /* Phase 3: the asset browser's Import, a word button, and its menu under the chips at their right as the view menu is
    (the panel clips past its edge); its rows the File menu's own look (`.fx-menubar-row`), never the toolbar's tools. */
 .fx-asset-chips .fx-asset-import-button { padding: 0 var(--s2u-space-2); }
-.fx-asset-import-button[aria-expanded="true"] { color: var(--fx-gold); border-color: var(--fx-gold); }
+/* Its menu open: the accent's lighter face (an action button's ink stays on the accent). */
+body .fx-asset-import-button.fx-action[aria-expanded="true"] { color: var(--fx-on-accent); background: var(--fx-gold-hi); border-color: var(--fx-gold-hi); }
 .fx-asset-import-popup { gap: 2px; padding: 6px; width: min(200px, calc(100vw - 24px)); }
 .fx-asset-import-row {
   display: flex; align-items: center; gap: var(--s2u-space-2); width: 100%; min-height: 28px;
@@ -930,7 +931,7 @@ body:not(.has-fx-dock-right) .fx-dock-preview[data-zone='bottom'] { right: 0; }
 .fx-rules-editor { display: flex; flex-direction: column; gap: var(--s2u-space-1); flex: 1 1 100%; }
 .fx-rules-error, .fx-rules-said { margin: 0; font: var(--fx-type-body); color: var(--fx-alert); overflow-wrap: anywhere; }
 .fx-rules-finding { width: 100%; text-align: left; font: var(--fx-type-mono); white-space: normal; overflow-wrap: anywhere; }
-/* FG-21: the NPCs by side, in the outliner and the Characters list. */
+/* The bomb markers by side, in the outliner. */
 .fx-outliner li.fx-bomb .fx-ico { color: var(--fx-bomb); }
 .fx-outliner li.fx-side-seal .fx-ico, .fx-assets li.fx-side-seal .fx-ico { color: var(--fx-side-seal); }
 .fx-outliner li.fx-side-terrorist .fx-ico, .fx-assets li.fx-side-terrorist .fx-ico { color: var(--fx-side-terrorist); }
@@ -2328,6 +2329,10 @@ body .fx-tool-popup.fx-tool-menu-list > .fx-tool > .fx-billboard-icon { display:
 .fx-menubar-label { display: inline-flex; align-items: center; gap: var(--s2u-space-2); }
 .fx-menubar-label > .fx-ico { flex: none; width: 15px; height: 15px; color: var(--fx-ico-quiet); }
 .fx-menubar-row:hover:not(:disabled) .fx-menubar-label > .fx-ico { color: var(--fx-gold); }
+/* A row with no icon in a menu where others have one keeps the icon's room, so every row's words line up (the Forge's owner
+   (crispy, OT.R112), 2026-12-18: "everywhere in the app where we have context menus ... an item with no icon ... aligned to the other text"):
+   the menu bar's lists, the right-click menus (`./contextMenu`) and any list drawn with these rows. */
+.fx-menubar-list:has(.fx-menubar-label > .fx-ico) .fx-menubar-label:not(:has(> .fx-ico))::before { content: ''; flex: none; width: 15px; }
 /* A dock tab's icon, left of its word. */
 .fx-dg-tab-icon { display: inline-grid; place-items: center; flex: none; }
 .fx-dg-tab-icon > .fx-ico { width: 15px; height: 15px; }
@@ -2424,6 +2429,8 @@ body.fx-dg-dragging .fx-dg-edges.is-quiet { display: none; }
   text-align: left; cursor: pointer;
 }
 .fx-split-row:hover, .fx-split-row[aria-checked="true"] { color: var(--fx-gold); background: var(--fx-hover); }
+/* The split views' list too: a row with no icon keeps its room (as `.fx-menubar-label` above). */
+.fx-split-list:has(.fx-split-row > .fx-ico) .fx-split-row:not(:has(> .fx-ico))::before { content: ''; flex: none; width: 16px; }
 .fx-split-rule { height: 1px; margin: var(--s2u-space-1) 0; background: var(--fx-edge); }
 /* Maximize: the split menu's first row (and its rule), shown while the viewport is split. */
 .fx-split-maximize[hidden], .fx-split-rule[hidden] { display: none; }
@@ -4125,3 +4132,108 @@ body.fx-no-project-open .fx-top .fx-name-text { visibility: hidden; }
 
 /* The empty start: every tab but the Viewport's out of reach, so the start's panel stays in front (the owner, 2026-11-27). */
 body.fx-no-project-open .fx-dg-tab:not([data-forge-tab="viewport"]) { opacity: 0.45; pointer-events: none; }
+
+/* The 3D Model import window (`askModelImport`): the Export window's fields, scale beside its units, its facts and warnings. */
+.fx-model-import-file { font-weight: 600; margin: 0 0 2px; word-break: break-all; }
+.fx-model-import-size { font: var(--fx-type-body); margin: 6px 0 8px; color: var(--fx-text); }
+.fx-model-import-warnings { margin: 0 0 12px; padding: 6px 8px 6px 22px; font: var(--fx-type-caption); color: var(--fx-gold); border: 1px solid var(--fx-edge); border-radius: var(--fx-radius); }
+.fx-model-import-warnings[hidden] { display: none; }
+.fx-model-import-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.fx-model-import-check { flex-direction: row; align-items: center; gap: 8px; }
+.fx-model-import-check[hidden] { display: none; }
+.fx-model-import-preview { display: block; width: 100%; height: 220px; margin: 8px 0; border: 1px solid var(--fx-edge); border-radius: var(--fx-radius); background: var(--fx-panel-2); cursor: grab; touch-action: none; }
+.fx-model-import-preview:active { cursor: grabbing; }
+/* Asset mode's Inspector (the Forge's owner (crispy, OT.R112), 2026-12-17: "Start Asset mode"; `./assetMode`): the Inspector's
+   own sections and striped rows; a hull's row picks it (lit as a selection, no hover on the stripes); its presses in a
+   wrapping row; Save and Revert at its foot. Built on the --fx-* aliases (SOCOM and Dark themes). */
+.fx-asset-inspector .fx-asset-value { font: var(--fx-type-body); color: var(--fx-text); }
+.fx-asset-inspector .fx-asset-empty { padding: var(--s2u-space-2); }
+.fx-asset-inspector .fx-asset-hull { cursor: pointer; }
+.fx-asset-inspector .fx-asset-hull.is-on, .fx-asset-inspector .fx-asset-hull.is-on:nth-child(even) { background: var(--fx-selected); }
+.fx-asset-inspector .fx-asset-hull:focus-visible { outline: 1px solid var(--fx-accent); outline-offset: -1px; }
+.fx-asset-inspector .fx-asset-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
+.fx-asset-inspector .fx-select { width: 100%; }
+/* Hidden wins over a row's own display (grid, flex): a row or field the picked hull does not have is gone. */
+.fx-asset-foot[hidden], .fx-asset-inspector [hidden] { display: none !important; }
+/* Its X / Y / Z rows have no reset button: the Transform's last column given to the fields. */
+.fx-asset-inspector .fx-field-row { grid-template-columns: var(--fx-prop-label-w) repeat(3, minmax(0, 1fr)); }
+.fx-asset-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: var(--s2u-space-2); border-top: 1px solid var(--fx-edge); background: var(--fx-panel-2); }
+.fx-asset-spacer { flex: 1 1 auto; }
+/* Asset mode hides the viewport's own bars (the map's view switches, gizmo, grid, snaps, Measure, Camera). */
+.fx-viewport.is-asset > .fx-viewport-left-controls, .fx-viewport.is-asset > .fx-camera-hud { display: none; }
+
+/* The Asset Inspector with no asset open (`./assetMode` `drawEmpty`): a quiet note centred over the viewport, never in the pointer's
+   way; built on the --fx-* aliases, so the SOCOM and Dark themes both draw it. */
+.fx-asset-stage-empty {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: var(--s2u-space-2); padding: var(--s2u-space-4); text-align: center; pointer-events: none; z-index: 2;
+}
+.fx-asset-stage-empty[hidden] { display: none; }
+.fx-asset-stage-empty-icon {
+  width: 44px; height: 44px; margin-bottom: var(--s2u-space-1); fill: none; stroke: var(--fx-gold); stroke-width: 1.4;
+  stroke-linejoin: round; stroke-linecap: round; opacity: 0.85;
+}
+.fx-asset-stage-empty-title { font: var(--fx-type-title); color: var(--fx-text); letter-spacing: .06em; }
+.fx-asset-stage-empty-text { max-width: 30ch; font: var(--fx-type-body); color: var(--fx-dim); }
+
+/* A flat asset in the Asset Inspector (`./assetMode` `drawFlat`): a texture's picture whole on a checker, or a sound's speaker,
+   name and timeline -- centred over the stage, never in the pointer's way. */
+.fx-asset-stage-flat {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: var(--s2u-space-2); padding: var(--s2u-space-5); pointer-events: none; z-index: 2;
+}
+.fx-asset-stage-flat[hidden] { display: none; }
+.fx-asset-stage-picture {
+  display: flex; align-items: center; justify-content: center; max-width: 100%; max-height: 100%; min-width: 0; min-height: 0;
+  padding: var(--s2u-space-1); border: 1px solid var(--fx-line); border-radius: 4px;
+  background: repeating-conic-gradient(color-mix(in srgb, var(--fx-text) 14%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px;
+}
+.fx-asset-stage-picture img {
+  display: block; width: min(480px, 60vmin); height: auto; max-width: 100%; max-height: calc(100vh - 220px); object-fit: contain; image-rendering: pixelated;
+}
+.fx-asset-stage-speaker svg {
+  width: 72px; height: 72px; fill: none; stroke: var(--fx-gold); stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round;
+}
+.fx-asset-stage-timeline, .fx-asset-timeline {
+  position: relative; height: 4px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--fx-text) 16%, transparent);
+}
+.fx-asset-stage-timeline { width: min(320px, 70%); }
+.fx-asset-timeline { flex: 1; min-width: 40px; align-self: center; }
+.fx-asset-stage-timeline > span, .fx-asset-timeline > span { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--fx-gold); }
+
+/* Files dragged over the Assets panel from outside (`./page` `importFiles`): a dashed frame over the panel, never in the drop's way. */
+.fx-assets-pane { position: relative; }
+.fx-asset-drop {
+  position: absolute; inset: var(--s2u-space-2); z-index: 6; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: var(--s2u-space-1); pointer-events: none; border: 2px dashed var(--fx-gold); border-radius: var(--fx-radius);
+  background: color-mix(in srgb, var(--fx-panel) 88%, var(--fx-gold));
+}
+.fx-asset-drop[hidden] { display: none; }
+.fx-asset-drop > .fx-ico { width: 36px; height: 36px; color: var(--fx-gold); }
+.fx-asset-drop-title { font: var(--fx-type-title); color: var(--fx-text); }
+.fx-asset-drop-text { font: var(--fx-type-body); color: var(--fx-dim); }
+/* The import window with several files (`./page` `askImports`): the files on the left, the picked one's settings beside them. */
+.fx-model-import.fx-import-batch { width: min(860px, 94vw); }
+.fx-import-body { display: flex; gap: var(--s2u-space-3); min-height: 0; }
+.fx-import-batch .fx-import-body { max-height: min(70vh, 720px); }
+.fx-import-detail { flex: 1 1 auto; min-width: 0; overflow: auto; }
+.fx-import-list {
+  flex: 0 0 220px; margin: 0; padding: var(--s2u-space-1); list-style: none; overflow: auto;
+  border: 1px solid var(--fx-edge); border-radius: var(--fx-radius); background: var(--fx-panel-2);
+}
+.fx-import-row {
+  display: flex; align-items: center; gap: var(--s2u-space-2); min-height: var(--fx-row-h); padding: 2px var(--s2u-space-2);
+  border-radius: var(--fx-radius); cursor: pointer; color: var(--fx-text);
+}
+.fx-import-row.is-on { background: var(--fx-hover); color: var(--fx-gold); }
+.fx-import-row.is-skipped .fx-import-row-words { opacity: var(--fx-disabled); }
+.fx-import-row.is-refused .fx-import-row-kind { color: var(--fx-alert); }
+.fx-import-row-words { display: flex; flex-direction: column; min-width: 0; }
+.fx-import-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fx-import-row-kind { font: var(--fx-type-caption); }
+.fx-import-media { display: flex; flex-direction: column; gap: var(--s2u-space-2); }
+.fx-import-media-picture {
+  display: block; max-width: 100%; max-height: 320px; object-fit: contain; margin: 8px 0; border: 1px solid var(--fx-edge);
+  border-radius: var(--fx-radius); background: var(--fx-panel-2);
+}
+.fx-import-media-sound { width: 100%; margin: 8px 0; }

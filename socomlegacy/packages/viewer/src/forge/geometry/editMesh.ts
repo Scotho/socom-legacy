@@ -314,10 +314,15 @@ export function vertFaces(m: EditMesh): Map<number, number[]> {
   return out;
 }
 
-/** The style slot of a fresh draw: one a tool's new face takes (a browser adaptation; no disc draw stands behind it). */
+/**
+ * The style slot of a fresh draw: one a tool's new face takes (a browser adaptation; no disc draw stands behind it). Unlit,
+ * as the game draws every node with no `m_dynamic_light` / `m_dynamic_motion` (`../../lighting`: command 0x08 copies the
+ * baked colour into RGBAQ untouched, `FUN_003b5f20` / `FUN_003b6d10`): its vertex colour times its texel, never the light
+ * rig (the Forge's owner (crispy, OT.R112), 2026-12-17: "it should work exactly how the game expects it").
+ */
 export function newStyleSlot(textureName: string | null, rank: number): StyleSlot {
   return {
-    style: { textureName, fog: true, lit: true, order: Number.MAX_SAFE_INTEGER, orderEnd: Number.MAX_SAFE_INTEGER, cull: true, alternate: false, scroll: null },
+    style: { textureName, fog: true, lit: false, order: Number.MAX_SAFE_INTEGER, orderEnd: Number.MAX_SAFE_INTEGER, cull: true, alternate: false, scroll: null },
     normals: true, faceNormals: true, centroids: false, rank,
   };
 }

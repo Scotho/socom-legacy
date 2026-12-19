@@ -2471,8 +2471,10 @@ export class GeometryEditor {
    * of its own, its foot's centre at `at` (as it stands when `at` is null), solid on the map's surface words where it has
    * none (`newSolidSurface`: Build makes its collision from its faces, a floor's or a wall's by their facing), one edit,
    * selected whole. Geometry mode is entered for it, on the drawn layer. Its id, or null where there is no geometry.
+   * `solid` false: drawn only, no hull of its own; `{ material }`: solid on that material (a model its import window set
+   * so, `../modelImport`).
    */
-  placeAsset(copy: GeoObjectCopy, at: Vec3 | null, label: string, enter = true): string | null {
+  placeAsset(copy: GeoObjectCopy, at: Vec3 | null, label: string, enter = true, solid: boolean | { material: number } = true): string | null {
     // Out of Geometry mode and not entering it (the owner, 2026-11-27: Object mode's drag "don't switch to geometry mode"):
     // the base's geometry opened for it (`openBase`), as Object mode's own geometry picks and moves open it.
     if (!this.active && enter) this.setActive(true);
@@ -2480,7 +2482,8 @@ export class GeometryEditor {
     if (!this.geo) return null;
     if (this.collisionOn) this.leaveCollision();
     const geo = this.geo;
-    const surface = copy.solid ?? this.newSolidSurface();
+    const base = solid ? copy.solid ?? this.newSolidSurface() : null;
+    const surface = base && typeof solid === 'object' ? [base[0], solid.material, base[2], base[3], base[4]] as Surface : base;
     let made: string | null = null;
     this.edit(label, () => {
       const o = addObject(geo, { ...inPlaceCopy(copy), ...(surface ? { solid: [...surface] as Surface } : {}) });

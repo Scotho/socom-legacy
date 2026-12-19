@@ -52,6 +52,12 @@ import { SKY_DOME_TEXTURE_ADAPTATION } from './forge/skyDome';
 const FLIP_Y = false;
 
 /** A drawn map: the placed group, what it cost, and the extent the camera can frame. */
+/**
+ * The `userData` flag on a wireframe overlay mesh (`WorldView.setWireframe`): the view's own, shown and hidden by it; a
+ * clone of the world's group (the Forge's placed props) leaves it out, or it stays drawn whatever the view's Wireframe.
+ */
+export const WORLD_WIREFRAME_OVERLAY = 'worldWireframeOverlay';
+
 export interface WorldView {
   /** Local experiment; no requests or source scan until explicitly enabled by the testroom. */
   texturePack?: TexturePackTarget;
@@ -711,6 +717,7 @@ export function buildWorld(map: LoadedMap, options: BuildWorldOptions = {}): Wor
         overlay = new Mesh(object.geometry, wireframeMaterial);
       }
       overlay.name = `${object.name} wireframe`;
+      overlay.userData[WORLD_WIREFRAME_OVERLAY] = true;          // a clone of the group leaves it out (`forge/pieces` `cloneWithoutWireframe`)
       overlay.frustumCulled = object.frustumCulled;
       overlay.matrixAutoUpdate = false;
       overlay.matrix.copy(object.matrix);

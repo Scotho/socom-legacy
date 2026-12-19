@@ -2,7 +2,7 @@ import { DEFAULT_LIGHTING } from '../lighting';
 import type { FogSettings } from '../fog';
 import type { LoopbackOptions } from '../net/loopback';
 import { MAX_ROUNDS, RESPAWN_MAX_ROUNDS, RESPAWN_ROUND_SECONDS } from '../net/rules';
-import { DEFAULT_SETTINGS, NPC_BEHAVIOURS, SETTINGS_BOUNDS, type LayoutSettings, type NpcBehaviour } from './layout';
+import { DEFAULT_SETTINGS, SETTINGS_BOUNDS, type LayoutSettings } from './layout';
 
 /**
  * FORGE (FG-24, FG.R18; the owner, 2026-10-14: "a map settings that includes day/night slider, fog distance slider, max
@@ -94,10 +94,6 @@ export function stepSetting(s: LayoutSettings, key: SteppedSetting, dir: 1 | -1,
   if (key === 'respawn') return respawnSetting(s, !s.respawn);
   if (key === 'timeOfDay') return timeSetting(s, boundSetting('timeOfDay', (s.timeOfDay ?? 1) + dir * SETTINGS_BOUNDS.timeOfDay.step));
   if (key === 'friendlyFire') return { ...s, friendlyFire: !s.friendlyFire };
-  if (key === 'npcBehaviour') {                                      // NPB-6: through the words, wrapping either way
-    const at = NPC_BEHAVIOURS.indexOf(s.npcBehaviour);
-    return { ...s, npcBehaviour: NPC_BEHAVIOURS[(at + dir + NPC_BEHAVIOURS.length) % NPC_BEHAVIOURS.length]! };
-  }
   if (key === 'fogFar') {
     const from = s.fogFar ?? snapFog(discFar);
     let next = snapFog(dir > 0 ? from * FOG_STEP_RATIO : from / FOG_STEP_RATIO);
@@ -110,7 +106,7 @@ export function stepSetting(s: LayoutSettings, key: SteppedSetting, dir: 1 | -1,
 }
 
 /** Every row a pad step moves. */
-export type SteppedSetting = NumericSetting | 'friendlyFire' | 'npcBehaviour' | 'respawn';
+export type SteppedSetting = NumericSetting | 'friendlyFire' | 'respawn';
 
 /**
  * CREATE GAME's RESPAWN row (research 348 §1: `refresh_cg_screen` writes `mp_max_round_time` 1200 / `mp_max_rounds` 1 for
@@ -131,11 +127,6 @@ export function respawnSetting(s: LayoutSettings, respawn: boolean): LayoutSetti
  * `FUN_002e1f20` D:L184211-184225; 4 the scripts' No Bombs, which r0004's GAME DETAILS draws as NO BOMBS, lead L381).
  */
 export const EQ_LIMIT_LABEL: readonly string[] = Object.freeze(['None', 'Pistols only', 'Shotguns only', 'Snipers only', 'No bombs']);
-
-/** NPB-6: the words the panel and the pad show for each NPC behaviour (an adaptation, no original). */
-export const NPC_BEHAVIOUR_LABEL: Readonly<Record<NpcBehaviour, string>> = Object.freeze({
-  sentry: 'Sentries (hold position)', patrol: 'Patrol (the bots’ brain)',
-});
 
 /** The settings as the layout keeps them: only the fields that differ from the disc's values. */
 export function settingsDelta(s: LayoutSettings): Partial<LayoutSettings> {

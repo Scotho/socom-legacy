@@ -25,9 +25,8 @@ const entityEdits = ['zone.place', 'marker.place', 'spawner.place'] as const;
  */
 export const RULES_INLINE_BYTES = LIMITS.controlBytes - 4096;
 const rulesEdits = ['rules.new', 'rules.set', 'rules.rule.set', 'rules.rule.delete', 'rules.variable.set', 'rules.variable.delete', 'rules.config.set', 'rules.clear'] as const;
-const starterArguments = objectOf({ id: choice('arena', 'crate-stack', 'frostfire-trees', 'hostile-range', 'static-mood', 'demolition'),
-  coverRef: text, crateRef: text, treeRefs: { type: 'array', items: text, maxItems: 16, uniqueItems: true },
-  hostileType: { type: 'integer', minimum: 0, maximum: 255 } }, ['id']);
+const starterArguments = objectOf({ id: choice('arena', 'crate-stack', 'frostfire-trees', 'static-mood', 'demolition'),
+  coverRef: text, crateRef: text, treeRefs: { type: 'array', items: text, maxItems: 16, uniqueItems: true } }, ['id']);
 /**
  * AX-17 (plan item 17; a browser adaptation, product track): the instrument bounds of `world.probe` (`forge.probe` on the
  * wire). Bounded work only -- the largest `free` radius and `ray` length in game units, the most grid samples a `free`
@@ -166,7 +165,7 @@ export const FORGE_OPERATIONS = [
   op('folder.delete', 'edit', 'Delete a folder by index with everything in it', objectOf({ index: integer(0, 9999) }, ['index'])),
   op('measure.delete', 'edit', 'Delete a saved measurement by its index (measure.list); every one with all: true', objectOf({ index: integer(0, 9999), all: flag }, [])),
   op('layout.batch', 'edit', 'Stage multiple edits as one undo step; destructive ref reindexing is refused before later ref writes', objectOf({ edits: {
-    type: 'array', minItems: 1, maxItems: 100, items: objectOf({ operation: choice('layout.name', 'piece.place', 'piece.move', 'piece.rotate', 'piece.delete', 'piece.lock', 'piece.unlock', 'piece.hide', 'piece.restore', 'spawn.place', 'respawn.place', 'flare.place', 'npc.place', 'hostage.place', 'extraction.place', 'point.place', 'view.place', 'turret.place', 'door.place', 'gate.place', 'barrier.place', 'placement.set', 'bomb.place', 'objectives.set', 'settings.set', 'type.set', ...entityEdits, ...rulesEdits), args: arbitraryObject }),
+    type: 'array', minItems: 1, maxItems: 100, items: objectOf({ operation: choice('layout.name', 'piece.place', 'piece.move', 'piece.rotate', 'piece.delete', 'piece.lock', 'piece.unlock', 'piece.hide', 'piece.restore', 'spawn.place', 'respawn.place', 'flare.place', 'hostage.place', 'extraction.place', 'point.place', 'view.place', 'turret.place', 'door.place', 'gate.place', 'barrier.place', 'placement.set', 'bomb.place', 'objectives.set', 'settings.set', 'type.set', ...entityEdits, ...rulesEdits), args: arbitraryObject }),
   } })),
   op('piece.place', 'edit', 'Place an asset using the existing piece library', objectOf({ asset: text, at: point, yaw: number }, ['asset', 'at'])),
   op('piece.move', 'edit', 'Move revision-scoped refs by a delta', objectOf({ refs, delta: point })),
@@ -193,8 +192,7 @@ export const FORGE_OPERATIONS = [
   op('gate.place', 'edit', "Place a gate: a copy of a disc map's own access object with a sliding gate (its archive and root node; Death Trap's access1 by default) -- its lever prompt at the gate, C4 wrecks it -- at a place, turned yaw radians; a browser adaptation", objectOf({ at: point, yaw: number, source: { type: 'string', maxLength: 8 }, name: { type: 'string', maxLength: 48 } }, ['at'])),
   op('barrier.place', 'edit', "Place a C4 barrier: a copy of a disc map's own access object (its archive and root node; Vigilance's access1 by default) that C4 or an RPG wrecks, at a place, turned yaw radians; a browser adaptation", objectOf({ at: point, yaw: number, source: { type: 'string', maxLength: 8 }, name: { type: 'string', maxLength: 48 } }, ['at'])),
   op('door.place', 'edit', "Place a door: a copy of a disc map's own (its archive and node; Frostfire's bdoor_4 by default), its hinge at a place, turned yaw radians from that door's own; a browser adaptation", objectOf({ at: point, yaw: number, source: { type: 'string', maxLength: 8 }, name: { type: 'string', maxLength: 48 } }, ['at'])),
-  op('placement.set', 'edit', "Set one field a placement keeps: a zone's name, width or depth; a spawn's team; an NPC's side or type; a bomb site's range or elevation; a hostage's character, the base's own key or another disc map's as <map>:<character>; a piece's pitch or roll (whole degrees, the pitch -90..90) or scale (a number or [x, y, z], each 0.1..4 on 0.01), clamped and rounded as the Inspector's (a browser adaptation)", objectOf({ ref: text, field: choice('name', 'character', 'model', 'kind', 'yaw', 'pitch', 'roll', 'scale', 'width', 'depth', 'team', 'side', 'type', 'range', 'elevation'), value: {} })),
-  op('npc.place', 'edit', 'Place an available character marker', objectOf({ side: choice('seal', 'terrorist'), type: { type: 'integer', minimum: 0, maximum: 255 }, at: point, yaw: number }, ['side', 'type', 'at'])),
+  op('placement.set', 'edit', "Set one field a placement keeps: a zone's name, width or depth; a spawn's team; a bomb site's range or elevation; a hostage's character, the base's own key or another disc map's as <map>:<character>; a piece's pitch or roll (whole degrees, the pitch -90..90) or scale (a number or [x, y, z], each 0.1..4 on 0.01), clamped and rounded as the Inspector's (a browser adaptation)", objectOf({ ref: text, field: choice('name', 'character', 'model', 'kind', 'yaw', 'pitch', 'roll', 'scale', 'width', 'depth', 'team', 'side', 'type', 'range', 'elevation'), value: {} })),
   op('bomb.place', 'edit', 'Replace unlocked bomb start or team sites. kind seal is where SEALs plant; terrorist is where Terrorists plant, matching the editor tools.', objectOf({ kind: choice('start', 'seal', 'terrorist'), at: point, yaw: number }, ['kind', 'at'])),
   op('objectives.set', 'edit', 'Validate and set authored objectives', objectOf({ objectives: arbitraryObject })),
   op('settings.set', 'edit', 'Validate and merge existing Forge settings', objectOf({ settings: arbitraryObject })),
@@ -215,11 +213,11 @@ export const FORGE_OPERATIONS = [
   op('camera.status', 'inspect', 'Read the camera shot: its id, seconds elapsed and, once over, why it ended (manual, mode, map, stopped, revoked, disconnected or done)'),
   op('palette.set', 'edit', 'Load an archive palette without changing the layout', objectOf({ archive: text })),
   op('palette.search', 'edit', 'Filter displayed assets', objectOf({ query: text })),
-  op('palette.filter', 'edit', 'Show all, favourites or characters', objectOf({ filter: choice('all', 'favs', 'characters') })),
+  op('palette.filter', 'edit', 'Show all or favourites', objectOf({ filter: choice('all', 'favs') })),
   op('palette.choose', 'edit', 'Choose a palette prop', objectOf({ asset: text })),
   op('palette.favourite', 'edit', 'Set asset favourite', objectOf({ asset: text, on: flag })),
   op('snap.set', 'edit', 'Set snap and optional existing step bounds', objectOf({ on: flag, grid: { type: 'number', minimum: 1, maximum: 500 }, rotation: { type: 'number', minimum: 1, maximum: 180 } }, ['on'])),
-  op('tool.set', 'edit', 'Choose existing tool and optional gizmo', objectOf({ tool: choice('select', 'place', 'spawnA', 'spawnB', 'npc', 'bomb', 'siteSeal', 'siteTerrorist'), gizmo: choice('translate', 'rotate') }, ['tool'])),
+  op('tool.set', 'edit', 'Choose existing tool and optional gizmo', objectOf({ tool: choice('select', 'place', 'spawnA', 'spawnB', 'bomb', 'siteSeal', 'siteTerrorist'), gizmo: choice('translate', 'rotate') }, ['tool'])),
   op('saves.save', 'edit', 'Save current recipe in this browser', objectOf({ name: { ...text, maxLength: 48 } })),
   op('saves.load', 'import', 'Load named browser recipe as one undoable edit on its current base', objectOf({ id: text })),
   op('saves.rename', 'edit', 'Rename a named browser save', objectOf({ id: text, name: { ...text, maxLength: 48 } })),
@@ -416,7 +414,6 @@ export const FORGE_EXAMPLES: Readonly<Record<ForgeOperationName, unknown>> = {
   'barrier.place': { at: [100, 0, 250], yaw: 0 },
   'door.place': { at: [-50, 0, 100], yaw: 1.5708 },
   'placement.set': { ref: 'spawn:0', field: 'team', value: 'B' },
-  'npc.place': { side: 'terrorist', type: 0, at: [220, 0, -80], yaw: 3.1416 },
   'bomb.place': { kind: 'seal', at: [300, 0, -200], yaw: 0 },
   'objectives.set': { objectives: { gameType: 2, bomb: { start: [0, 0, 0], sites: [] } } },
   'settings.set': { settings: { timeOfDay: 0.25 } },

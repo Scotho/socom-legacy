@@ -6,7 +6,7 @@ import {
 import type { LoadedMap } from '../loadMap';
 import { DEFAULT_LIGHTING } from '../lighting';
 import { SLOT_CELL, slotBoxSegments, slotSegments, SPAWN_COLOURS } from '../overlays';
-import { buildWorld, type WorldView } from '../world';
+import { buildWorld, WORLD_WIREFRAME_OVERLAY, type WorldView } from '../world';
 import { facingVector, type GlobalLighting, type SpawnSlot } from '@s2u/scene';
 import { parseAssetId } from './layout';
 import { drawMark } from './markIcons';
@@ -90,8 +90,16 @@ export class PieceLibrary {
     const t = cache.get(key);
     if (!t) return null;
     const g = new Group();
-    g.add(t.group.clone(true));
+    g.add(cloneWithoutWireframe(t.group));
     return g;
+  }
+
+  /** Drops `key`'s template (`modelOf`'s), its view freed: a prop re-imported under a new mark is built anew. */
+  forget(key: string): void {
+    for (const cache of [this.templates, this.previewTemplates]) {
+      cache.get(key)?.view.dispose();
+      cache.delete(key);
+    }
   }
 
   /**
@@ -115,7 +123,7 @@ export class PieceLibrary {
     const t = this.template(asset, map, preview);
     if (!t) return null;
     const g = new Group();
-    g.add(t.clone(true));
+    g.add(cloneWithoutWireframe(t));
     g.userData['forgePiece'] = asset;
     g.name = asset;
     return g;
@@ -206,7 +214,21 @@ export function respawnMarker(team: 'A' | 'B'): Group {
   return g;
 }
 
-/** The NPCs' side colours: the forge's own (no original), SEAL blue and terrorist red. */
+/**
+ * A placed copy of a template (`PieceLibrary.modelOf`, `piece`): its model, sharing the template's geometry and materials,
+ * and never the world's wireframe overlays (`../world` `WORLD_WIREFRAME_OVERLAY`). The template's view shows and hides its
+ * own; a copy that took them kept them drawn in every view and in Play (the Forge's owner (crispy, OT.R112), 2026-12-17: "Why do imported
+ * 3d meshes have their wireframe on them, even shows during gameplay?").
+ */
+export function cloneWithoutWireframe(template: Object3D): Object3D {
+  const copy = template.clone(true);
+  const overlays: Object3D[] = [];
+  copy.traverse((o) => { if (o.userData[WORLD_WIREFRAME_OVERLAY]) overlays.push(o); });
+  for (const o of overlays) o.removeFromParent();
+  return copy;
+}
+
+/** The sides' colours: the forge's own (no original), SEAL blue and terrorist red (NPC spawners, the bomb sites). */
 export const SIDE_COLOUR = { seal: 0x5a9cff, terrorist: 0xe0503c } as const;
 
 /** A bomb marker's kind: the start, or the team that plants at a site (the forge's own drawing, no original). */
@@ -311,33 +333,6 @@ export function zoneOutlines(rects: readonly { minX: number; minZ: number; maxX:
 const STAND_IN_HEIGHT = 72;
 
 /**
- * FG-21: an NPC's marker -- `figure` (the character's own body, built by the caller from the map's types) standing on a
- * ring of its side's colour, an arrow the way it faces; a coloured post where there is no figure. Tagged so a pick finds
- * its root; `userData.dispose` frees the figure's own resources.
- */
-export function npcMarker(side: 'seal' | 'terrorist', type: number, figure: { group: Object3D; dispose(): void } | null): Group {
-  const g = new Group();
-  const mat = new MeshBasicMaterial({ color: SIDE_COLOUR[side], fog: false });
-  const ring = new Mesh(new RingGeometry(14, 18, 24), mat);
-  ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.5;
-  const arrow = new Mesh(new ConeGeometry(4, 10, 8), mat);
-  arrow.rotation.x = -Math.PI / 2;
-  arrow.position.set(0, 1, -24);
-  g.add(ring, arrow);
-  if (figure) g.add(figure.group);
-  else {
-    const post = new Mesh(new CylinderGeometry(6, 6, STAND_IN_HEIGHT, 10), mat);
-    post.position.y = STAND_IN_HEIGHT / 2;
-    g.add(post);
-  }
-  g.userData['forgeNpc'] = { side, type };
-  g.userData['dispose'] = () => { figure?.dispose(); ring.geometry.dispose(); arrow.geometry.dispose(); mat.dispose(); };
-  g.name = `npc ${side} ${type}`;
-  return g;
-}
-
-/**
  * A piece whose prototype this disc does not hold (`MP2:does_not_exist`). It stays in the layout -- the same asset id
  * and, once placed, the same matrix -- so a save does not drop it, and the outliner lists it as missing. A wire box is
  * the forge's own stand-in (no disc geometry).
@@ -359,7 +354,7 @@ export function missingPiece(asset: string): Group {
 export function forgeRootOf(o: Object3D | null): Object3D | null {
   for (let at = o; at; at = at.parent) {
     if (at.userData['forgeGhost']) return null;
-    if (at.userData['forgePiece'] || at.userData['forgeSpawn'] || at.userData['forgeRespawn'] || at.userData['forgeFlare'] || at.userData['forgeNpc'] || at.userData['forgeBomb']
+    if (at.userData['forgePiece'] || at.userData['forgeSpawn'] || at.userData['forgeRespawn'] || at.userData['forgeFlare'] || at.userData['forgeBomb']
       || at.userData['forgeHostage'] || at.userData['forgeZone'] || at.userData['forgePoint'] || at.userData['forgeView'] || at.userData['forgeTurret'] || at.userData['forgeDoor'] || at.userData['forgeGate'] || at.userData['forgeBarrier'] || at.userData['forgeTrigger']) return at;
   }
   return null;
@@ -397,7 +392,6 @@ export function ghostOf(source: Object3D): Object3D {
   g.traverse((o) => {
     delete o.userData['forgePiece'];
     delete o.userData['forgeSpawn'];
-    delete o.userData['forgeNpc'];
     delete o.userData['dispose'];
     if (!(o instanceof Mesh)) return;
     o.geometry = o.geometry.clone();

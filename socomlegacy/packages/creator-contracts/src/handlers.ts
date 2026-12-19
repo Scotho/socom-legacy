@@ -46,7 +46,7 @@ export const HANDLER_SLOTS: readonly HandlerSlot[] = Object.freeze([
  * (`docs/specs/2026-10-27-creator-rules-contract.md` §4; H272: engine code a pack configures, never re-implements).
  * Server-owned (spec §5): the page's extension host publishes `HANDLER_SLOTS` only, so none of these is offered to it;
  * the room's rule host (FCW-31) registers their engine handlers. Catalogue data only: nothing here runs. The NPC brains
- * are the layout's (`layout.ts` `NPC_BEHAVIOURS`: patrol, sentry); the bomb and extraction authorities are the room's
+ * (patrol, sentry) are the ones a rules NPC spawner releases with; the bomb and extraction authorities are the room's
  * own objectives; the zombies' chase and melee are the page's prototype (`viewer/src/zombies/`), reserved until
  * FCW-15/31 make it server-owned. An NPC brain is shared (many packs, many NPCs); an objective authority is one pack's.
  */

@@ -6,7 +6,7 @@ import { Quaternion, Vector3 } from 'three';
  * group's centre (the members' mean place), a move of every member by one offset, a turn of the whole group about its
  * centre, and the box's pick over the members' screen-projected places.
  *
- * The markers rule, as the single selection's (`./page` `select`): a spawn or an NPC marker turns about y only, so a
+ * The markers rule, as the single selection's (`./page` `select`): a spawn marker turns about y only, so a
  * group with a marker in it turns about y only -- a tilt asked of it is reduced to its turn about y (the twist).
  */
 

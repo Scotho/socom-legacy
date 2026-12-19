@@ -5,7 +5,7 @@ import type { ContentResolver } from '../packs/content/collision';
 import { mapWithArsenal } from './arsenalSetting';
 import { withForgeObjects, withMapScript } from './forgeObjects';
 import { hostageCharactersOf, withLentHostageBodies } from './hostages';
-import type { BombSite, Layout, LayoutBase, LayoutSettings, NpcMarker } from './layout';
+import type { BombSite, Layout, LayoutBase, LayoutSettings } from './layout';
 import { composeMatchMap } from './matchMap';
 import { breachReady } from './objectives';
 import { withLayoutEnvironment } from './ownEnvironment';
@@ -39,8 +39,6 @@ export interface LayoutObjectsInput {
   ground: GroundData;
   playerSide: 'seal' | 'terrorist';
   resolveContent: ContentResolver | null;
-  /** The NPCs that fit (`./npcs` `npcsThatFit`): the layout's NPCs in the match. */
-  npcs: NpcMarker[];
   /** The disc maps the placed hostages borrow bodies from, by stem (loaded by the page). */
   lentLibs: ReadonlyMap<string, LoadedMap>;
   /** A blank floor: its library's first escortee lends the team and default character, not the composed map's. */
@@ -64,7 +62,7 @@ export function composeLayoutObjects(i: LayoutObjectsInput) {
   // (`./matchMap`, `./placedAccess` `scriptPrograms`).
   const pieceOwner = (n: number): string => i.pieceOwners[n] ?? `forge/piece_${n}`;
   // R6 (3): the same resolver as the ground's, so a pack piece is solid in the match exactly when it is drawn here.
-  const composed = composeMatchMap(i.baseMap, { ...layout, npcs: i.npcs }, i.libs, i.ground, i.playerSide, i.resolveContent, pieceOwner);
+  const composed = composeMatchMap(i.baseMap, layout, i.libs, i.ground, i.playerSide, i.resolveContent, pieceOwner);
   const type = layout.objectives?.gameType;
   // The bodies placed hostages borrow from other disc maps (`./hostages` `withLentHostageBodies`); one whose map or
   // character is not here wears the default instead, as it would with none named.

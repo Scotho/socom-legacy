@@ -1,6 +1,6 @@
-import { FORGE_GAME_TYPE_NAME, FORGE_GAME_TYPES, NPC_BEHAVIOURS, SETTINGS_BOUNDS, type LayoutSettings } from '../layout';
+import { FORGE_GAME_TYPE_NAME, FORGE_GAME_TYPES, SETTINGS_BOUNDS, type LayoutSettings } from '../layout';
 import type { MenuItem } from '../padMenu';
-import { EQ_LIMIT_LABEL, FOG_SLIDER_STEPS, lightingLabel, NPC_BEHAVIOUR_LABEL, type NumericSetting, type SteppedSetting } from '../settings';
+import { EQ_LIMIT_LABEL, FOG_SLIDER_STEPS, lightingLabel, type NumericSetting, type SteppedSetting } from '../settings';
 import { builtPanel, forgeEl, type ForgePanel } from '../shell/panel';
 import { propRow, subsection } from './propGrid';
 import { buildArsenalSection, type ArsenalSection } from './arsenalSection';
@@ -14,7 +14,7 @@ import { buildWorldSection, type WorldSection } from './worldSection';
  * was (`.fx-settings`, `.fx-setting`, `.fx-setting-nums`, `.fx-toggle`); the page's closure keeps wiring the controls and
  * writes every change as an edit of the layout, as before. The editor's snap settings live in the viewport dropdown.
  */
-export type MapSettingId = 'gameType' | NumericSetting | 'friendlyFire' | 'npcBehaviour' | 'respawn';
+export type MapSettingId = 'gameType' | NumericSetting | 'friendlyFire' | 'respawn';
 export type SettingControl = 'select' | 'range' | 'fog' | 'number' | 'toggle' | 'choice';
 
 export interface SettingRowSpec {
@@ -41,8 +41,8 @@ export const MAP_SETTING_ROWS: readonly SettingRowSpec[] = [
   // Saved Forge Night -> Day (a browser adaptation, no original): the row the legacy dimmer (`light`) held.
   { id: 'timeOfDay', menuId: 'setting-timeOfDay', label: 'Night / day', control: 'range', note: '← → Night to Day · ✕ Original', menuAct: 'original' },
   { id: 'fogFar', menuId: 'setting-fogFar', label: 'Fog distance', control: 'fog', note: '← → a quarter nearer or farther · ✕ the map’s own', menuAct: 'reset' },
-  // The match's own rows (players, rounds, round time, friendly fire, respawn, the equipment limit) and the NPCs'
-  // behaviour are no rows of the map's (the Forge's owner (crispy, OT.R112), 2026-11-25: "the user/lobby creator can define these, doesn't make
+  // The match's own rows (players, rounds, round time, friendly fire, respawn, the equipment limit) are no rows of the
+  // map's (the Forge's owner (crispy, OT.R112), 2026-11-25: "the user/lobby creator can define these, doesn't make
   // sense we define it"): the layout keeps their values as it read them; nothing here sets them.
 ];
 
@@ -56,7 +56,6 @@ export function formatSetting(id: Exclude<MapSettingId, 'gameType'>, s: LayoutSe
     case 'friendlyFire': return s.friendlyFire ? 'On' : 'Off';
     case 'respawn': return s.respawn ? 'On' : 'Off';
     case 'eqLimit': return EQ_LIMIT_LABEL[s.eqLimit] ?? String(s.eqLimit);
-    case 'npcBehaviour': return NPC_BEHAVIOUR_LABEL[s.npcBehaviour];
     default: return String(s[id]);
   }
 }
@@ -82,7 +81,6 @@ export interface SettingsDom {
   fogReset: HTMLButtonElement;
   numIn: Record<'players' | 'rounds' | 'roundSeconds', HTMLInputElement>;
   ffIn: HTMLInputElement;
-  npcSel: HTMLSelectElement;
   respawnIn: HTMLInputElement;
   eqSel: HTMLSelectElement;
   /** The match's weapons and kits (`./arsenalSection`), drawn and wired by the page. */
@@ -133,9 +131,6 @@ function controls(doc: Document): Parts {
   fogReset.title = 'The map’s own fog distance, from the disc';
   const ffIn = forgeEl(doc, 'input');
   ffIn.type = 'checkbox';
-  const npcSel = forgeEl(doc, 'select', 'fx-select fx-npc-behaviour');
-  npcSel.setAttribute('aria-label', 'NPC behaviour');
-  npcSel.append(...NPC_BEHAVIOURS.map((b) => gameOpt(b, NPC_BEHAVIOUR_LABEL[b])));
   const respawnIn = forgeEl(doc, 'input');
   respawnIn.type = 'checkbox';
   const eqSel = forgeEl(doc, 'select', 'fx-select fx-eq-limit');
@@ -157,7 +152,7 @@ function controls(doc: Document): Parts {
   return {
     gameTypeSel, lightIn, lightReset, lightControls,
     lightOut: forgeEl(doc, 'span', 'fx-setting-value'), fogIn: range(doc, 0, FOG_SLIDER_STEPS, 1), fogOut: forgeEl(doc, 'span', 'fx-setting-value'),
-    fogReset, numIn: { players: num('players'), rounds: num('rounds'), roundSeconds: num('roundSeconds') }, ffIn, npcSel, respawnIn, eqSel,
+    fogReset, numIn: { players: num('players'), rounds: num('rounds'), roundSeconds: num('roundSeconds') }, ffIn, respawnIn, eqSel,
   };
 }
 
@@ -203,7 +198,7 @@ function dockRow(doc: Document, spec: SettingRowSpec, p: Parts): HTMLElement {
     case 'fog': { const pair = forgeEl(doc, 'div', 'fx-setting-pair'); pair.append(p.fogIn); return settingRow(doc, label, pair, p.fogOut); }
     case 'number': return settingRow(doc, label, p.numIn[spec.id as 'players' | 'rounds' | 'roundSeconds']);
     case 'toggle': return propRow(doc, label, spec.id === 'respawn' ? p.respawnIn : p.ffIn);
-    case 'choice': return settingRow(doc, label, spec.id === 'eqLimit' ? p.eqSel : p.npcSel);
+    case 'choice': return settingRow(doc, label, p.eqSel);
   }
 }
 

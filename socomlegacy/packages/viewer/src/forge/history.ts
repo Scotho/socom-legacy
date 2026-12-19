@@ -67,8 +67,8 @@ export class History<T> {
 
 /**
  * One undo step of the forge: the layout's text, and the placements selected when that state is shown again. A placement
- * is `piece:N`, `spawn:N` or `npc:N` — the nth of its kind in the layout, which a rebuild keeps (pieces, then spawns,
- * then NPCs). A row index does not: the list is rebuilt in that order, so a row that was last becomes a spawn. The
+ * is `piece:N` or `spawn:N` — the nth of its kind in the layout, which a rebuild keeps (pieces, then
+ * spawns). A row index does not: the list is rebuilt in that order, so a row that was last becomes a spawn. The
  * selection rides with the step (`decodeHistoryStep`); a step from before that, or a bare layout text, has none.
  */
 export interface HistoryStep {
@@ -145,10 +145,10 @@ const metaFields = (v: { label?: unknown; actor?: unknown; domain?: unknown; req
 };
 
 /**
- * `piece:0`, `spawn:1`, `npc:2`, and FG-51's bomb markers `bomb:start:0`, `bomb:seal:1`, `bomb:terrorist:0` (the nth of
+ * `piece:0`, `spawn:1`, and FG-51's bomb markers `bomb:start:0`, `bomb:seal:1`, `bomb:terrorist:0` (the nth of
  * its kind, `page.ts` `placementIds`; a file may name two sites of a team): a placement's identity. A row index is not one.
  */
-const PLACEMENT_ID = /^(?:(?:piece|spawn|npc)|bomb:(?:start|seal|terrorist)):\d+$/;
+const PLACEMENT_ID = /^(?:(?:piece|spawn)|bomb:(?:start|seal|terrorist)):\d+$/;
 
 /** A step: the layout's text and its selection, and (FUI-6) the edit's meta when given; a step without one reads as before. */
 export function encodeHistoryStep(text: string, picked: readonly string[], meta?: Partial<HistoryMeta>, geo?: number, sel?: string): string {
@@ -308,7 +308,7 @@ export function undoAgentRun(history: History<string>, sessionId?: string | null
  * of its kind). FG-51's bomb markers (`bomb:<kind>:N`, under `objectives.bomb`) are not diffed here.
  */
 const PLACEMENT_KINDS: readonly (readonly [string, string])[] = [
-  ['pieces', 'piece'], ['spawns', 'spawn'], ['respawns', 'respawn'], ['flares', 'flare'], ['npcs', 'npc'], ['hostages', 'hostage'],
+  ['pieces', 'piece'], ['spawns', 'spawn'], ['respawns', 'respawn'], ['flares', 'flare'], ['hostages', 'hostage'],
   ['extractionZones', 'xzone'], ['turrets', 'turret'], ['doors', 'door'], ['gates', 'gate'], ['barriers', 'barrier'],
   ['tacPoints', 'point'], ['scenicViews', 'view'],
 ];

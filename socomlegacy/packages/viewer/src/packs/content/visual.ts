@@ -34,7 +34,9 @@ export async function applyBuiltVisual(map: LoadedMap, member: BuiltVisualMember
     const img = await readBuiltImage(member, name, decode);
     if (!img) continue;
     out.textures[name] = img.rgba as LoadedMap['textures'][string];
-    out.textureFlags[name] = { bilinear: true, transparent: !img.opaque, graded: !img.opaque, opaque: img.opaque, gs: null } as LoadedMap['textureFlags'][string];
+    // Solid, a cutout where its alpha is a switch, a blend where it ramps (`../../forge/importAlpha` `imageTextureFlags`).
+    const { alphaOfPixels, imageTextureFlags } = await import('../../forge/importAlpha');
+    out.textureFlags[name] = imageTextureFlags(alphaOfPixels(img.rgba.data)) as LoadedMap['textureFlags'][string];
   }
   return out;
 }

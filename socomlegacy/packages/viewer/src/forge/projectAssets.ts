@@ -133,19 +133,33 @@ export const withProjectPack = (held: readonly PackRef[], assets: ProjectAssets 
 export const propIdOfFile = (fileName: string): string =>
   (fileName.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^[._-]+|[._-]+$/g, '').slice(0, 64)) || 'prop';
 
-/** The smallest extent, in metres, an imported prop's box hull keeps (under it the prop is visual only). */
+/** The smallest extent, in metres, an imported prop's box hull keeps: under it that side is widened (`IMPORT_HULL_THIN_METRES_ADAPTATION`). */
 export const IMPORT_HULL_MIN_METRES_ADAPTATION = 1e-3;
 
 /**
+ * The thickness, in metres, a flat imported prop's box hull is given about its plane (a fence panel, a sign): a browser
+ * adaptation with no original (the disc's props come with their own hulls), so a player stops at it rather than running
+ * through a box with no inside. The Forge's owner (crispy, OT.R112), 2026-12-17: "Add thin box".
+ */
+export const IMPORT_HULL_THIN_METRES_ADAPTATION = 0.1;
+
+/**
  * A definition for a model dropped into the project (`props/<id>.glb`): its bounds as read off the model (metres, +Y
- * up -- glTF's own), solid by one box hull over those bounds, or visual only when the bounds are flat. The maker may
+ * up -- glTF's own), solid by one box hull over those bounds (a flat side widened about its plane to
+ * `IMPORT_HULL_THIN_METRES_ADAPTATION`), or visual only when not solid. The maker may
  * replace the hull with their own convex parts in the file afterwards; the open reads whatever the file says.
  */
-export function importedPropDefinition(assetId: string, bounds: { min: readonly number[]; max: readonly number[] }, solid = true): string {
+export function importedPropDefinition(assetId: string, bounds: { min: readonly number[]; max: readonly number[] }, solid = true, hull?: { vertices: number[][]; faces: number[][] } | null, material?: number | null): string {
   const [x0, y0, z0] = bounds.min as [number, number, number], [x1, y1, z1] = bounds.max as [number, number, number];
   const r = (v: number): number => Math.round(v * 1e6) / 1e6 + 0;
-  const flat = x1 - x0 < IMPORT_HULL_MIN_METRES_ADAPTATION || y1 - y0 < IMPORT_HULL_MIN_METRES_ADAPTATION || z1 - z0 < IMPORT_HULL_MIN_METRES_ADAPTATION;
-  const v = [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]].map((p) => p.map(r));
+  // A side thinner than the least a hull keeps is widened about its middle: the bounds stay as drawn.
+  const side = (lo: number, hi: number): [number, number] => {
+    if (hi - lo >= IMPORT_HULL_MIN_METRES_ADAPTATION) return [lo, hi];
+    const mid = (lo + hi) / 2;
+    return [mid - IMPORT_HULL_THIN_METRES_ADAPTATION / 2, mid + IMPORT_HULL_THIN_METRES_ADAPTATION / 2];
+  };
+  const [[hx0, hx1], [hy0, hy1], [hz0, hz1]] = [side(x0, x1), side(y0, y1), side(z0, z1)];
+  const v = [[hx0, hy0, hz0], [hx1, hy0, hz0], [hx1, hy0, hz1], [hx0, hy0, hz1], [hx0, hy1, hz0], [hx1, hy1, hz0], [hx1, hy1, hz1], [hx0, hy1, hz1]].map((p) => p.map(r));
   // Each face counterclockwise seen from outside (its Newell normal outward): bottom, top, -z, +z, -x, +x.
   const faces = [[0, 1, 2, 3], [4, 7, 6, 5], [0, 4, 5, 1], [3, 2, 6, 7], [0, 3, 7, 4], [1, 5, 6, 2]];
   const glb = `${FORGE_PROJECT_PROPS}${assetId}.glb`;
@@ -153,7 +167,11 @@ export function importedPropDefinition(assetId: string, bounds: { min: readonly 
     schema: FORGE_PROJECT_ASSET_SCHEMA, version: FORGE_PROJECT_ASSET_VERSION, assetId, kind: 'prop', units: 'metre', up: '+Y', transformsBaked: true,
     visual: { member: glb },
     boundsMetres: { min: [x0, y0, z0].map(r), max: [x1, y1, z1].map(r) },
-    collision: solid && !flat ? { intent: 'convex', hulls: [{ vertices: v, faces }], frame: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] } : { intent: 'none' },
+    // Its own convex shape where its import window chose one (`./modelImport` `modelConvexHull`), else the box.
+    // Its surface (`AssetCollision.material`) only where its window chose one: else material 0, as before.
+    collision: solid
+      ? { intent: 'convex', hulls: [hull ?? { vertices: v, faces }], frame: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], ...(material != null ? { material } : {}) }
+      : { intent: 'none' },
   };
   return `${JSON.stringify(def, null, 1)}\n`;
 }

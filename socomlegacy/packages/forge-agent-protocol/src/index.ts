@@ -81,7 +81,7 @@ export const OPERATIONS: Readonly<Record<string, Operation>> = Object.freeze({
   ),
   "forge.assets": op("inspect", ["forge-editor"], false, "Query loaded prototype bounds, sources and actual hull roles with revision/filter-bound paging"),
   "forge.starters": op("inspect", ["forge-editor"], false, "Discover six authored starter experiences and requirements; select the actual loaded base first"),
-  "forge.starter.preview": op("inspect", ["forge-editor"], false, "Read-only plan of a named starter on the current base; bounded args id and optional coverRef/crateRef/treeRefs/hostileType"),
+  "forge.starter.preview": op("inspect", ["forge-editor"], false, "Read-only plan of a named starter on the current base; bounded args id and optional coverRef/crateRef/treeRefs"),
   "forge.starter.apply": op("import", ["forge-editor"], true, "Validate and atomically import a named starter at expectedRevision as one undoable edit"),
   "forge.placement": op("diagnose", ["forge-editor"], false, "Inspect a proposed queried asset placement; sampled diagnostics never certify traversability"),
   // AX-17 (a browser adaptation): ground height, a ray's first hit or free floor, read off the placement check's collision.

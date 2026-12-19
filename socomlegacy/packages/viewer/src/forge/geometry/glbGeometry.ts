@@ -1,3 +1,4 @@
+import { GLTF_ALPHA_DEFAULT, type MaterialAlpha } from '../importAlpha';
 import { addCorner, addFace, addVert, cross, dot, emptyMesh, length, newStyleSlot, polygonNormal, sub, vertPos, type EditMesh } from './editMesh';
 
 /**
@@ -25,12 +26,15 @@ export class GlbGeometryError extends Error { constructor(reason: string) { supe
 export interface GlbImage { index: number; name: string; mime: string; bytes: Uint8Array }
 
 interface Gltf {
+  asset?: { version?: string; extras?: Record<string, unknown> };
+  animations?: unknown[];
+  skins?: unknown[];
   extensionsUsed?: string[];
   scene?: number;
   scenes?: { nodes?: number[] }[];
-  nodes?: { mesh?: number; children?: number[]; matrix?: number[]; translation?: number[]; rotation?: number[]; scale?: number[] }[];
+  nodes?: { name?: string; mesh?: number; children?: number[]; matrix?: number[]; translation?: number[]; rotation?: number[]; scale?: number[] }[];
   meshes?: { primitives: { attributes: Record<string, number>; indices?: number; material?: number; mode?: number }[] }[];
-  materials?: { name?: string; doubleSided?: boolean; pbrMetallicRoughness?: { baseColorFactor?: number[]; baseColorTexture?: { index: number } } }[];
+  materials?: { name?: string; doubleSided?: boolean; alphaMode?: string; alphaCutoff?: number; pbrMetallicRoughness?: { baseColorFactor?: number[]; baseColorTexture?: { index: number } } }[];
   textures?: { source?: number }[];
   images?: { name?: string; mimeType?: string; bufferView?: number; uri?: string }[];
   accessors?: { bufferView?: number; byteOffset?: number; componentType: number; normalized?: boolean; count: number; type: string; sparse?: unknown }[];
@@ -134,6 +138,15 @@ export function glbImages(bytes: Uint8Array): GlbImage[] {
   return out;
 }
 
+/** Each material's glTF alpha (`../importAlpha`), by material index: OPAQUE and a cutoff of 0.5 where the file names none. */
+export function glbMaterialAlpha(bytes: Uint8Array): MaterialAlpha[] {
+  const { json } = readGlb(bytes);
+  return (json.materials ?? []).map((m) => ({
+    mode: m.alphaMode === 'MASK' || m.alphaMode === 'BLEND' ? m.alphaMode : GLTF_ALPHA_DEFAULT.mode,
+    cutoff: typeof m.alphaCutoff === 'number' && m.alphaCutoff >= 0 ? m.alphaCutoff : GLTF_ALPHA_DEFAULT.cutoff,
+  }));
+}
+
 /** The image a material's base colour texture shows (its index in `images`), or null, by material index. */
 export function glbMaterialImages(bytes: Uint8Array): (number | null)[] {
   const { json } = readGlb(bytes);
@@ -197,11 +210,14 @@ function polygonsOf(mesh: EditMesh, tris: readonly { corners: number[]; first: n
   return out;
 }
 
+/** Points closer than this (game units) welded into one, where the import names no other weld. */
+export const GLB_WELD_DEFAULT = 1e-4;
+
 export interface GlbGeometryOptions {
   /** Game units a metre (`1 / metresPerUnit`). */
   unitsPerMetre: number;
-  /** The texture name a model's image is drawn with (by its index in `images`), or null for none. */
-  textureOf?: (image: number) => string | null;
+  /** The texture name a model's image is drawn with (by its index in `images`; `material` the material wearing it), or null for none. */
+  textureOf?: (image: number, material: number) => string | null;
   /** The most triangles taken (more refused). */
   maxTriangles?: number;
   /** Points closer than this (game units) welded into one. */
@@ -216,7 +232,7 @@ export function glbGeometry(bytes: Uint8Array, options: GlbGeometryOptions): { m
   const { json, bin } = readGlb(bytes);
   const ngon = (json.extensionsUsed ?? []).includes('FB_ngon_encoding');
   const k = options.unitsPerMetre;
-  const weld = options.weld ?? 1e-4;
+  const weld = options.weld ?? GLB_WELD_DEFAULT;
   const mesh = emptyMesh();
   const slotOf = new Map<number, number>();
   const materialImage = (json.materials ?? []).map((m) => {
@@ -229,7 +245,7 @@ export function glbGeometry(bytes: Uint8Array, options: GlbGeometryOptions): { m
     let s = slotOf.get(key);
     if (s === undefined) {
       const image = material === undefined ? null : materialImage[material] ?? null;
-      const slotted = newStyleSlot(image === null ? null : options.textureOf?.(image) ?? null, mesh.styles.length);
+      const slotted = newStyleSlot(image === null ? null : options.textureOf?.(image, material!) ?? null, mesh.styles.length);
       if (material !== undefined && json.materials?.[material]?.doubleSided) slotted.style.cull = false;
       mesh.styles.push(slotted);
       s = mesh.styles.length - 1;
@@ -314,10 +330,171 @@ export function glbGeometry(bytes: Uint8Array, options: GlbGeometryOptions): { m
     }
     for (const c of n.children ?? []) visit(c, world, seen);
   };
-  const scene = json.scenes?.[json.scene ?? 0];
-  const roots = scene?.nodes ?? (json.nodes ?? []).map((_, i) => i).filter((i) => !(json.nodes ?? []).some((n) => n.children?.includes(i)));
+  const roots = rootsOf(json);
   const seen = new Set<number>();
   for (const r of roots) visit(r, IDENTITY, seen);
   if (!triangles) throw new GlbGeometryError('the model has no triangles to take');
   return { mesh, triangles, faces };
+}
+
+/** A model's bounds (metres, glTF's own axes): its least and greatest corner. */
+export interface GlbBounds { min: number[]; max: number[] }
+/** What a model holds, as the import window shows it (`glbSummary`). */
+export interface GlbSummary { triangles: number; vertices: number; materials: number; images: number; animations: number; skins: number; bounds: GlbBounds; /** Its primitives with vertex colours (`COLOR_0`). */ coloured: number }
+
+/** The scene's root nodes (the default scene's, else every node no other names a child). */
+const rootsOf = (json: Gltf): number[] => json.scenes?.[json.scene ?? 0]?.nodes
+  ?? (json.nodes ?? []).map((_, i) => i).filter((i) => !(json.nodes ?? []).some((n) => n.children?.includes(i)));
+
+/**
+ * What a model holds (the 3D Model import window's info, a browser adaptation): its triangles (mode 4 alone, as
+ * `glbGeometry` takes), its points, materials, images, animations and skins, and the bounds of its points with every
+ * node's transform applied (metres). Refused (`GlbGeometryError`) when it will not read; empty bounds at the origin.
+ */
+export function glbSummary(bytes: Uint8Array): GlbSummary {
+  const { json, bin } = readGlb(bytes);
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  let triangles = 0, vertices = 0, coloured = 0;
+  const visit = (node: number, parent: Mat, seen: Set<number>): void => {
+    const n = json.nodes?.[node];
+    if (!n || seen.has(node)) return;
+    seen.add(node);
+    const world = mul(parent, localMatrix(n));
+    if (n.mesh !== undefined) for (const prim of json.meshes?.[n.mesh]?.primitives ?? []) {
+      if (prim.attributes['POSITION'] === undefined) continue;
+      const pos = accessor(json, bin, prim.attributes['POSITION']);
+      vertices += pos.count;
+      if (prim.attributes['COLOR_0'] !== undefined) coloured++;
+      if ((prim.mode ?? 4) === 4) triangles += Math.floor((prim.indices !== undefined ? json.accessors?.[prim.indices]?.count ?? 0 : pos.count) / 3);
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.values[i * 3]!, y = pos.values[i * 3 + 1]!, z = pos.values[i * 3 + 2]!;
+        for (let r = 0; r < 3; r++) {
+          const v = world[r]! * x + world[4 + r]! * y + world[8 + r]! * z + world[12 + r]!;
+          if (v < min[r]!) min[r] = v;
+          if (v > max[r]!) max[r] = v;
+        }
+      }
+    }
+    for (const c of n.children ?? []) visit(c, world, seen);
+  };
+  const seen = new Set<number>();
+  for (const r of rootsOf(json)) visit(r, IDENTITY, seen);
+  const empty = !Number.isFinite(min[0]!);
+  return {
+    triangles, vertices, materials: json.materials?.length ?? 0, images: json.images?.length ?? 0,
+    animations: json.animations?.length ?? 0, skins: json.skins?.length ?? 0,
+    bounds: empty ? { min: [0, 0, 0], max: [0, 0, 0] } : { min, max }, coloured,
+  };
+}
+
+/**
+ * The model with its JSON edited by `edit` (its binary chunk as it was), written back as a GLB: the 3D Model import's
+ * settings baked into the file it keeps (`../modelImport` `bakeModelImport`).
+ */
+export function editGlb(bytes: Uint8Array, edit: (json: GltfJson, bin: Uint8Array | null) => void): Uint8Array {
+  const read = readGlb(bytes);
+  const json = read.json;
+  const bin = read.bin ? read.bin.slice() : null;               // a copy: the caller's bytes stay as they were
+  edit(json as GltfJson, bin);
+  let text = new TextEncoder().encode(JSON.stringify(json));
+  const jp = (4 - (text.length % 4)) % 4;
+  if (jp) { const t = new Uint8Array(text.length + jp).fill(0x20); t.set(text); text = t; }
+  const binLen = bin ? bin.length + ((4 - (bin.length % 4)) % 4) : 0;
+  const out = new Uint8Array(12 + 8 + text.length + (bin ? 8 + binLen : 0));
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, GLB_MAGIC, true); dv.setUint32(4, 2, true); dv.setUint32(8, out.length, true);
+  dv.setUint32(12, text.length, true); dv.setUint32(16, CHUNK_JSON, true); out.set(text, 20);
+  if (bin) {
+    const at = 20 + text.length;
+    dv.setUint32(at, binLen, true); dv.setUint32(at + 4, CHUNK_BIN, true); out.set(bin, at + 8);
+  }
+  return out;
+}
+
+/** The model's `asset.extras` (glTF's own place for an application's words), or an empty record. */
+export function glbAssetExtras(bytes: Uint8Array): Record<string, unknown> {
+  const extras = readGlb(bytes).json.asset?.extras;
+  return extras && typeof extras === 'object' ? extras : {};
+}
+
+/** The model's JSON as `editGlb` hands it: glTF's own, any other key kept. */
+export type GltfJson = Gltf & Record<string, unknown>;
+
+/** An accessor's rows in the binary chunk: where row i starts, and its width in bytes. Null for one it does not hold. */
+function rowsOf(json: Gltf, bin: Uint8Array, index: number): { at: (i: number) => number; width: number; count: number; type: number } | null {
+  const a = json.accessors?.[index];
+  if (!a || a.sparse || a.bufferView === undefined) return null;
+  const v = json.bufferViews?.[a.bufferView];
+  const size = SIZE[a.type], w = ({ 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 } as Record<number, number>)[a.componentType];
+  if (!v || !size || !w) return null;
+  const width = size * w, step = v.byteStride ?? width, base = (v.byteOffset ?? 0) + (a.byteOffset ?? 0);
+  if (a.count && base + (a.count - 1) * step + width > bin.length) return null;
+  return { at: (i) => base + i * step, width, count: a.count, type: a.componentType };
+}
+
+/**
+ * Every triangle of the model turned over where it lies in the binary chunk (the 3D Model import's Flip faces, a browser
+ * adaptation): each triangle's second and third corner swapped -- its indices, or its points' rows where it has none --
+ * and its normals negated. Its own inverse: flipped twice, the model is as it was.
+ */
+export function flipGlbFaces(json: Gltf, bin: Uint8Array | null): void {
+  if (!bin) return;
+  const dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  const swapped = new Set<number>(), negated = new Set<number>();
+  const swap = (index: number): void => {
+    if (swapped.has(index)) return;
+    swapped.add(index);
+    const r = rowsOf(json, bin, index);
+    if (!r) return;
+    for (let t = 0; t + 2 < r.count; t += 3) {
+      const a = r.at(t + 1), b = r.at(t + 2);
+      const keep = bin.slice(a, a + r.width);
+      bin.copyWithin(a, b, b + r.width);
+      bin.set(keep, b);
+    }
+  };
+  const negate = (index: number): void => {
+    if (negated.has(index)) return;
+    negated.add(index);
+    const r = rowsOf(json, bin, index);
+    if (!r) return;
+    for (let i = 0; i < r.count; i++) for (let k = 0; k < 3; k++) {
+      if (r.type === 5126) { const o = r.at(i) + k * 4; dv.setFloat32(o, -dv.getFloat32(o, true), true); }
+      else if (r.type === 5122) { const o = r.at(i) + k * 2; dv.setInt16(o, -dv.getInt16(o, true), true); }
+      else if (r.type === 5120) { const o = r.at(i) + k; dv.setInt8(o, -dv.getInt8(o)); }
+    }
+  };
+  for (const m of json.meshes ?? []) for (const prim of m.primitives) {
+    if ((prim.mode ?? 4) !== 4) continue;
+    if (prim.indices !== undefined) swap(prim.indices);
+    else for (const a of Object.values(prim.attributes)) swap(a);
+    if (prim.attributes['NORMAL'] !== undefined) negate(prim.attributes['NORMAL']);
+  }
+}
+
+/**
+ * Every point of the model's meshes with each node's transform applied (metres, glTF's axes), in the order the scene
+ * walks them: what a prop's convex hull is wrapped round (`../modelImport` `modelConvexHull`).
+ */
+export function glbPoints(bytes: Uint8Array): number[][] {
+  const { json, bin } = readGlb(bytes);
+  const out: number[][] = [];
+  const visit = (node: number, parent: Mat, seen: Set<number>): void => {
+    const n = json.nodes?.[node];
+    if (!n || seen.has(node)) return;
+    seen.add(node);
+    const world = mul(parent, localMatrix(n));
+    if (n.mesh !== undefined) for (const prim of json.meshes?.[n.mesh]?.primitives ?? []) {
+      if (prim.attributes['POSITION'] === undefined) continue;
+      const pos = accessor(json, bin, prim.attributes['POSITION']);
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.values[i * 3]!, y = pos.values[i * 3 + 1]!, z = pos.values[i * 3 + 2]!;
+        out.push([0, 1, 2].map((r) => world[r]! * x + world[4 + r]! * y + world[8 + r]! * z + world[12 + r]! + 0));
+      }
+    }
+    for (const c of n.children ?? []) visit(c, world, seen);
+  };
+  const seen = new Set<number>();
+  for (const r of rootsOf(json)) visit(r, IDENTITY, seen);
+  return out;
 }

@@ -22,8 +22,6 @@ export function checkStarterLayout(record: LayoutRecord, base: LoadedMap | null,
   }
   const original = groundWithout(base, base.ground, placementsOf(base, record.hidden ?? []));
   const ground = layoutGround(original, hulls);
-  // NPCs use the same body clearance checks as player starts, on the FULL composed collision ground.
-  for (const n of layout.npcs ?? []) layout.spawns.push({ team: n.side === 'seal' ? 'A' : 'B', p: [...n.p], yaw: n.yaw });
   return checkMap(layout, ground, pieces).issues.flatMap(issue => {
     // The straight-line reach instrument does not certify a route or rule out a normal way around; Play remains owed.
     if (issue.kind === 'spawn-reach') return [];

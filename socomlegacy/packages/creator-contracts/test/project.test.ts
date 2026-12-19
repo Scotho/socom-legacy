@@ -137,6 +137,22 @@ describe("the Forge project's own props (phase 3)", () => {
     expect(read.ok && read.project.props.map((p) => p.path)).toEqual(["props/crate.glb", "props/crate.json"]);
   });
 
+  it("keeps the editor's own files (editor/), which no build reads, and refuses a path there it does not name", async () => {
+    // The Forge's owner (crispy, OT.R112), 2026-12-17: a prop's collision shapes' settings kept in the project, never its pack ("Build the shapes").
+    const layoutText = await placing(["crate"]);
+    const props = [{ path: "props/crate.json", bytes: def("crate") }, { path: "props/crate.glb", bytes: new Uint8Array(8) },
+      { path: "editor/shapes/crate.json", bytes: utf8("[null]") }];
+    const written = await forgeProjectEntries({ name: "Yard", layoutText, geometry: null, props });
+    if (!written.ok) throw new Error(JSON.stringify(written.diagnostics));
+    expect(written.entries.map((e) => e.path)).toContain("editor/shapes/crate.json");
+    const read = await readForgeProject(written.entries);
+    expect(read.diagnostics).toEqual([]);
+    expect(read.ok && read.project.editor.map((p) => p.path)).toEqual(["editor/shapes/crate.json"]);
+    expect(read.ok && read.project.props.map((p) => p.path)).toEqual(["props/crate.glb", "props/crate.json"]);
+    const odd = await readForgeProject([...written.entries, { path: "editor/a/b/c.json", bytes: utf8("{}") }]);
+    expect(errors(odd.diagnostics)).toEqual([FORGE_PROJECT_CODES.memberUnknown]);
+  });
+
   it("refuses a definition naming a model the project lacks, one not its file's name, and a sub-folder", async () => {
     const entries: ProjectEntry[] = [
       { path: FORGE_PROJECT_FILE, bytes: utf8(JSON.stringify({ schema: "s2u.creator/forge-project", version: 1, name: "Yard", base: "blank" })) },

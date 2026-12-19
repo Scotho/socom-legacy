@@ -1,7 +1,7 @@
 import { DEFAULT_GRID_PARAMS, type Grid, type SpawnSlot } from '@s2u/scene';
 import type { LoadedMap } from '../loadMap';
 import { groundGrid, type GroundData } from '../mover';
-import type { Layout, LayoutSettings, NpcMarker } from './layout';
+import type { Layout, LayoutSettings } from './layout';
 import { parseAssetId } from './layout';
 import { floorGround, standingSpot } from './ground';
 import type { AssetDefinition } from '../packs/content/assets';
@@ -23,9 +23,7 @@ import { nearFor } from './settings';
  * - FG-31: the base's doors over that hull (`./hide` `doorsAfter`): a hidden placement's owners are gone from it, so each
  *   door's owners are moved to their new places and a hidden one is dropped, as the server's room does (`forgeSimMap.ts`);
  * - the spawn slots the markers make (team A side 0, team B side 1, the facing in the disc's eighth turns), or the
- *   base's own when none is placed;
- * - FG-21: each NPC's marker a slot of its side, at the place the room's classic round start reads for its seat
- *   (`seatSlots`).
+ *   base's own when none is placed.
  */
 
 export interface PieceSource {
@@ -83,39 +81,6 @@ export function placedRespawns(slots: readonly SpawnSlot[], placed: Layout['resp
   if (!placed?.length) return slots as SpawnSlot[];
   const own = slotsOfSpawns(placed, grid, ground);
   return [...own, ...([0, 1] as const).flatMap((side) => (own.some((s) => s.side === side) ? [] : slots.filter((s) => s.side === side)))];
-}
-
-const sideOfTeam = (t: 'seal' | 'terrorist'): 0 | 1 => (t === 'seal' ? 0 : 1);
-
-/**
- * FG-21: the slots with the NPCs' markers in them. The room's classic round start stands a seat on its side's slots
- * ordered by `index`, at its client index modulo their count (`room.ts` `pick`, `FUN_0052b5c0`: the room's own rule,
- * unchanged); the forge's room seats the player first (client index 0) and NPC i after it (client index i + 1). So a
- * side with NPCs gets one slot per client index up to its last NPC's: each NPC's own marker at its index, the player's
- * start at 0 when the player is on that side, and every other index the side's own starts again (or its first NPC's
- * marker with none). A side with no NPC keeps its slots as they are.
- */
-export function seatSlots(slots: readonly SpawnSlot[], npcs: readonly NpcMarker[], player: 'seal' | 'terrorist'): SpawnSlot[] {
-  if (npcs.length === 0) return [...slots];
-  const out: SpawnSlot[] = [];
-  for (const side of [0, 1] as const) {
-    const own = slots.filter((s) => s.side === side);
-    const mine = npcs.map((n, i) => ({ n, index: i + 1 })).filter((x) => sideOfTeam(x.n.side) === side);
-    if (mine.length === 0) { out.push(...own); continue; }
-    const marker = (n: NpcMarker, index: number): SpawnSlot => {
-      const step = stepOfYaw(n.yaw);
-      return { side, index, position: [n.p[0], n.p[1], n.p[2]], onFloor: true, step, facing: facingOf(step), loc: { map: 0, x: 0, z: 0 } };
-    };
-    const count = mine[mine.length - 1]!.index + 1;
-    let spare = 0;
-    for (let index = 0; index < count; index++) {
-      const npc = mine.find((x) => x.index === index);
-      if (npc) { out.push(marker(npc.n, index)); continue; }
-      const start = own.length ? own[(index === 0 && sideOfTeam(player) === side ? 0 : spare++) % own.length]! : null;
-      out.push(start ? { ...start, index } : marker(mine[0]!.n, index));
-    }
-  }
-  return out;
 }
 
 /**
@@ -199,7 +164,6 @@ export function composeMatchMap(base: LoadedMap, layout: Layout, libraries: Read
       if (!slots.some((s) => s.side === side)) slots = [...slots, ...slots.filter((s) => s.side !== side).map((s, i) => ({ ...s, side, index: i }))];
     }
   }
-  if (layout.npcs?.length) slots = seatSlots(slots, layout.npcs, player);
   // FG-31: `ground` is the base's hull without its hidden owners, the pieces' after them (`layoutGround`), so the doors'
   // owner indices are remapped from the base's own hull onto it.
   const doors = base.doors && base.ground ? doorsAfter(base.ground, ground, base.doors) : base.doors;

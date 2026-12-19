@@ -58,6 +58,13 @@ export const FORGE_PROJECT_RESERVED = Object.freeze(["rules/", "build/"] as cons
 /** The project's own images and sounds (phase 3): flat folders, each file named in `PROJECT_MEDIA_FILE`'s characters. */
 export const FORGE_PROJECT_TEXTURES = "textures/" as const;
 export const FORGE_PROJECT_SOUNDS = "sounds/" as const;
+/**
+ * The editor's own files (a browser adaptation, no original; the Forge's owner (crispy, OT.R112), 2026-12-17, a prop's collision
+ * shapes' settings): what the Forge keeps for itself beside the project's content, read and written as they are, never
+ * built into a pack (the build names the members it ships). One folder deep: `editor/<area>/<name>`.
+ */
+export const FORGE_PROJECT_EDITOR = "editor/" as const;
+export const PROJECT_EDITOR_FILE = /^editor\/[A-Za-z0-9_.-]{1,64}\/[A-Za-z0-9_.-]{1,64}$/;
 /** A texture's or a sound's file name: 1-64 of `A-Z a-z 0-9 _ . -` before its extension. */
 export const PROJECT_TEXTURE_FILE = /^textures\/([A-Za-z0-9_.-]{1,64}\.(?:png|jpe?g))$/i;
 export const PROJECT_SOUND_FILE = /^sounds\/([A-Za-z0-9_.-]{1,64}\.(?:wav|ogg|mp3))$/i;
@@ -166,6 +173,8 @@ export interface ForgeProject {
   readonly sounds: readonly ProjectEntry[];
   /** Every file of `geometry/models/`, its path from the project's root, in path order. */
   readonly geometryModels: readonly ProjectEntry[];
+  /** Every file of `editor/` (`FORGE_PROJECT_EDITOR`), its path from the project's root, in path order. */
+  readonly editor: readonly ProjectEntry[];
 }
 
 export type ForgeProjectRead =
@@ -378,8 +387,14 @@ export async function readForgeProject(entries: readonly ProjectEntry[], options
   }
 
   // The project's own images and sounds: each a file of its folder's kind and names.
-  const textures: ProjectEntry[] = [], sounds: ProjectEntry[] = [], geometryModels: ProjectEntry[] = [];
+  const textures: ProjectEntry[] = [], sounds: ProjectEntry[] = [], geometryModels: ProjectEntry[] = [], editor: ProjectEntry[] = [];
   for (const [path, bytes] of byPath) {
+    if (path.startsWith(FORGE_PROJECT_EDITOR)) {
+      if (!PROJECT_EDITOR_FILE.test(path)) continue;          // named by no rule: refused below, as any unknown file
+      if (bytes.length > PACK_MEMBER_BYTES_ADAPTATION) { out.push(finding(FORGE_PROJECT_CODES.tooLarge, `A file is at most ${PACK_MEMBER_BYTES_ADAPTATION} bytes.`, { file: prefix + path })); continue; }
+      editor.push({ path, bytes });
+      continue;
+    }
     if (path.startsWith(FORGE_PROJECT_GEOMETRY_MODELS)) {
       if (!PROJECT_GEOMETRY_MODEL_FILE.test(path)) { out.push(finding(FORGE_PROJECT_CODES.assetInvalid, "A geometry model is a .glb in geometry/models/ itself, named 1-64 of A-Z a-z 0-9 _ . -", { file: prefix + path })); continue; }
       if (bytes.length > PACK_MEMBER_BYTES_ADAPTATION) { out.push(finding(FORGE_PROJECT_CODES.tooLarge, `A file is at most ${PACK_MEMBER_BYTES_ADAPTATION} bytes.`, { file: prefix + path })); continue; }
@@ -396,17 +411,18 @@ export async function readForgeProject(entries: readonly ProjectEntry[], options
     (isTexture ? textures : sounds).push({ path, bytes });
   }
   const byName = (a: ProjectEntry, b: ProjectEntry): number => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-  textures.sort(byName); sounds.sort(byName); geometryModels.sort(byName);
+  textures.sort(byName); sounds.sort(byName); geometryModels.sort(byName); editor.sort(byName);
 
   // Every other file.
   for (const path of byPath.keys()) {
     if (path === FORGE_PROJECT_FILE || path === FORGE_PROJECT_LAYOUT || path === FORGE_PROJECT_GEOMETRY || path === FORGE_PROJECT_GEOMETRY_PATCH || path.startsWith(FORGE_PROJECT_PROPS)
-      || path.startsWith(FORGE_PROJECT_TEXTURES) || path.startsWith(FORGE_PROJECT_SOUNDS) || path.startsWith(FORGE_PROJECT_GEOMETRY_MODELS)) continue;
+      || path.startsWith(FORGE_PROJECT_TEXTURES) || path.startsWith(FORGE_PROJECT_SOUNDS) || path.startsWith(FORGE_PROJECT_GEOMETRY_MODELS)
+      || PROJECT_EDITOR_FILE.test(path)) continue;
     const reserved = FORGE_PROJECT_RESERVED.find((r) => path.startsWith(r));
     if (reserved) out.push(finding(FORGE_PROJECT_CODES.memberUnsupported, `This build does not read a project's ${reserved} yet.`, { file: prefix + path }));
-    else out.push(finding(FORGE_PROJECT_CODES.memberUnknown, `A project holds ${FORGE_PROJECT_FILE}, ${FORGE_PROJECT_LAYOUT}, ${FORGE_PROJECT_GEOMETRY}, ${FORGE_PROJECT_PROPS}, ${FORGE_PROJECT_TEXTURES}, ${FORGE_PROJECT_SOUNDS} and ${FORGE_PROJECT_GEOMETRY_MODELS} only.`, { file: prefix + path }));
+    else out.push(finding(FORGE_PROJECT_CODES.memberUnknown, `A project holds ${FORGE_PROJECT_FILE}, ${FORGE_PROJECT_LAYOUT}, ${FORGE_PROJECT_GEOMETRY}, ${FORGE_PROJECT_PROPS}, ${FORGE_PROJECT_TEXTURES}, ${FORGE_PROJECT_SOUNDS}, ${FORGE_PROJECT_GEOMETRY_MODELS} and ${FORGE_PROJECT_EDITOR}<area>/<name> only.`, { file: prefix + path }));
   }
 
   if (out.some((d) => d.severity === "error") || !manifest || !record || layoutText === null) return failed();
-  return { ok: true, project: { manifest, layoutText, record, geometry, geometryPatch, props, propIds, textures, sounds, geometryModels }, diagnostics: out };
+  return { ok: true, project: { manifest, layoutText, record, geometry, geometryPatch, props, propIds, textures, sounds, geometryModels, editor }, diagnostics: out };
 }

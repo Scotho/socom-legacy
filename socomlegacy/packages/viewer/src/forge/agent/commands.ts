@@ -32,7 +32,7 @@ export const FORGE_RULES_EDITS: readonly string[] = ['zone.place', 'marker.place
 /** Browser adaptation: prepare a recipe using the existing serializer; the page stages its real pieces before commit. */
 export const FORGE_LAYOUT_OPERATIONS = new Set(['layout.import', 'layout.new', 'layout.base', 'layout.name', 'measure.add', 'measure.set', 'measure.delete', 'layout.batch', 'piece.place', 'piece.move',
   'piece.rotate', 'piece.delete', 'piece.lock', 'piece.unlock', 'piece.hide', 'piece.restore', 'selection.move', 'selection.rotate',
-  'selection.duplicate', 'spawn.place', 'respawn.place', 'flare.place', 'npc.place', 'hostage.place', 'extraction.place', 'point.place', 'view.place', 'turret.place', 'door.place', 'gate.place', 'barrier.place', 'placement.set', 'bomb.place', 'settings.set', 'objectives.set', 'type.set',
+  'selection.duplicate', 'spawn.place', 'respawn.place', 'flare.place', 'hostage.place', 'extraction.place', 'point.place', 'view.place', 'turret.place', 'door.place', 'gate.place', 'barrier.place', 'placement.set', 'bomb.place', 'settings.set', 'objectives.set', 'type.set',
   // FCW-32 (a browser adaptation, the Forge's own authoring): the rules entities and the layout's rules pack.
   ...FORGE_RULES_EDITS]);
 const fail = (code: string, message: string): never => { throw new ForgeAgentError(code, message); };
@@ -135,8 +135,6 @@ export function planForgeLayout(current: ForgeLayout, operation: string, args: R
     (d) => { l.spawns.push({ ...s, p: s.p.map((v, k) => v + d[k]!) as [number, number, number] }); });
   for (const [i, s] of (l.respawns ?? []).entries()) marker(`respawn:${i}`, s, () => { l.respawns!.splice(l.respawns!.indexOf(s), 1); },
     (d) => { l.respawns!.push({ ...s, p: s.p.map((v, k) => v + d[k]!) as [number, number, number] }); });
-  for (const [i, n] of (l.npcs ?? []).entries()) marker(`npc:${i}`, n, () => { l.npcs!.splice(l.npcs!.indexOf(n), 1); },
-    (d) => { l.npcs!.push({ ...n, p: n.p.map((v, k) => v + d[k]!) as [number, number, number] }); });
   // A placed point's or view's row: moved, locked, removed and copied as a marker; never turned (a view's yaw is its field).
   const pointRow = (id: string, m: { at: [number, number, number]; locked?: boolean }, remove: () => void, duplicate: (d: readonly number[]) => void): void => {
     rows.set(id, { locked: !!m.locked, p: [...m.at], move: (p) => { m.at = p as [number, number, number]; }, turn: () => undefined,
@@ -296,11 +294,6 @@ export function planForgeLayout(current: ForgeLayout, operation: string, args: R
       } else if (kind === 'spawn') {
         if (field !== 'team') bad('is not a spawn\'s');
         l.spawns[Number(a)]!.team = value === 'A' || value === 'B' ? value : bad('must be A or B');
-      } else if (kind === 'npc') {
-        const n = l.npcs![Number(a)]!;
-        if (field === 'side') n.side = value === 'seal' || value === 'terrorist' ? value : bad('must be seal or terrorist');
-        else if (field === 'type') n.type = Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 31 ? value as number : bad('must be a character type 0-31');
-        else bad('is not an NPC\'s');
       } else if (kind === 'bomb' && (a === 'seal' || a === 'terrorist')) {
         const site = bombs.filter((m) => m.kind === a)[Number(b)]!;
         if (field === 'range') site.range = above0();
@@ -345,7 +338,6 @@ export function planForgeLayout(current: ForgeLayout, operation: string, args: R
       const taken = (l.hostages ?? []).flatMap((x) => (x.name ? [x.name] : []));
       (l.hostages ??= []).push({ p: at, yaw, name: (args['name'] as string | undefined) ?? nextHostageName(taken) }); break;
     }
-    case 'npc.place': (l.npcs ??= []).push({ side: args['side'] as 'seal' | 'terrorist', type: args['type'] as number, p: at, yaw }); break;
     case 'piece.move': case 'selection.move': {
       const d = args['delta'] as number[];
       targets.forEach((r) => r.move(r.p.map((n, i) => n + d[i]!))); break;

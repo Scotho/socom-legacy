@@ -5,7 +5,7 @@ import { worldGlb } from '../../src/forge/build/glb';
 import { floorAiMaps, withGroundHeights } from '../../src/forge/floorAi';
 import { floorGround } from '../../src/forge/ground';
 import { floorMesh } from '../../src/forge/matchMap';
-import { importedPropDefinition, projectAssetKey, projectAssets, projectRefOfKey, propIdOfFile, withProjectAssets, withProjectPack } from '../../src/forge/projectAssets';
+import { IMPORT_HULL_THIN_METRES_ADAPTATION, importedPropDefinition, projectAssetKey, projectAssets, projectRefOfKey, propIdOfFile, withProjectAssets, withProjectPack } from '../../src/forge/projectAssets';
 import type { ForgeLayout } from '../../src/forge/rulesAuthoring';
 import { readAssetDefinition } from '../../src/packs/content/assets';
 import { NO_CONTENT_SOURCE } from '../../src/forge/page';
@@ -37,12 +37,30 @@ describe('a project\'s own props', () => {
     expect(def.collision.intent).toBe('convex');
   });
 
-  it('writes an imported model\'s definition the pack reader takes (its box hull outward), flat bounds visual only', () => {
+  it('writes an imported model\'s definition the pack reader takes (its box hull outward)', () => {
     const solid = readAssetDefinition({ ...JSON.parse(importedPropDefinition('box', { min: [0, 0, 0], max: [2, 1, 3] })), source: { member: 'props/box.glb', sha256: '0'.repeat(64) } }, projectContentRef('box'));
     expect(Array.isArray(solid)).toBe(false);
-    const flat = JSON.parse(importedPropDefinition('decal', { min: [0, 0, 0], max: [2, 0, 3] })) as { collision: { intent: string } };
-    expect(flat.collision.intent).toBe('none');
     expect(propIdOfFile('My Crate (v2).glb')).toBe('My_Crate_v2');
+  });
+
+  // The Forge's owner (crispy, OT.R112), 2026-12-17 ("Add thin box"): a flat model (a fence panel, a sign) is solid by a
+  // box its thin side widened to IMPORT_HULL_THIN_METRES_ADAPTATION about its plane, never quietly visual only.
+  it('gives a flat model a thin box hull about its plane, its surface kept; its bounds as drawn', () => {
+    const def = JSON.parse(importedPropDefinition('fence', { min: [-1, 0, 0], max: [1, 1.5, 0] }, true, null, 7)) as {
+      collision: { intent: string; material?: number; hulls: { vertices: number[][] }[] }; boundsMetres: { min: number[]; max: number[] };
+    };
+    expect(def.collision.intent).toBe('convex');
+    expect(def.collision.material).toBe(7);
+    const zs = def.collision.hulls[0]!.vertices.map((v) => v[2]!);
+    expect(Math.min(...zs)).toBeCloseTo(-IMPORT_HULL_THIN_METRES_ADAPTATION / 2);
+    expect(Math.max(...zs)).toBeCloseTo(IMPORT_HULL_THIN_METRES_ADAPTATION / 2);
+    expect(def.boundsMetres).toEqual({ min: [-1, 0, 0], max: [1, 1.5, 0] });
+    const read = readAssetDefinition({ ...def, source: { member: 'props/fence.glb', sha256: '0'.repeat(64) } }, projectContentRef('fence'));
+    expect(Array.isArray(read)).toBe(false);
+    const floor = JSON.parse(importedPropDefinition('decal', { min: [0, 0, 0], max: [2, 0, 3] })) as { collision: { hulls: { vertices: number[][] }[] } };
+    const ys = floor.collision.hulls[0]!.vertices.map((v) => v[1]!);
+    expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(IMPORT_HULL_THIN_METRES_ADAPTATION);
+    expect((JSON.parse(importedPropDefinition('off', { min: [-1, 0, 0], max: [1, 1.5, 0] }, false)) as { collision: { intent: string } }).collision.intent).toBe('none');
   });
 
   it('answers the reserved reference from the open project, every other through the page\'s source', async () => {

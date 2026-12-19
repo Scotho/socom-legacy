@@ -106,7 +106,7 @@ export function createForgeAgentRevisions(): ForgeAgentRevisions {
 }
 
 /** The editor clipboard's rows the paste reads (`../page` `ClipItem`). */
-export interface ForgeAgentClip { asset: string | null; team: 'A' | 'B' | null; respawn: 'A' | 'B' | null; npc: { side: Side; type: number } | null; offset: Vec3; q: Quat; s?: Vec3 | null; content: Piece['content'] | null }
+export interface ForgeAgentClip { asset: string | null; team: 'A' | 'B' | null; respawn: 'A' | 'B' | null; offset: Vec3; q: Quat; s?: Vec3 | null; content: Piece['content'] | null }
 type CreatorCatalogue = ReturnType<typeof createCreatorCatalogue>;
 
 /** LATER 422: what the facade needs from the page -- its reads, then its actions (each the page's own code). */
@@ -136,25 +136,19 @@ export interface ForgeAgentEditor {
   layoutNow(): ForgeLayout | null;
   selectionIds(): string[];
   placementIds(): Map<string, Object3D>;
-  npcOf(r: Object3D): { side: Side; type: number } | undefined;
   bombKindOf(r: Object3D): BombMarkerKind | null;
   lockedOf(r: Object3D): boolean;
   entries(): readonly ArchiveEntry[];
   /** The palette archive's props. */
   palette(): PaletteEntry[];
-  characters(): { side: Side; type: number }[];
-  charLabel(side: Side, type: number): string;
   absent(): ReadonlySet<string>;
   paletteArchive(): string;
   chosen(): string | null;
-  npcChoice(): { side: Side; type: number } | null;
   favourites(): ReadonlySet<string>;
   filter(): AssetFilter;
-  showChars(): boolean;
   query(): string;
   hiddenKeys(): ReadonlySet<string>;
   baseMap(): LoadedMap | null;
-  charMap(): LoadedMap | null;
   /** The view's switches (every one the page has, the agent's among them). */
   view(): Readonly<Record<ForgeAgentViewToggle, boolean>>;
   snap(): boolean;
@@ -227,7 +221,7 @@ export interface ForgeAgentEditor {
   lookFrom(from: Vec3, to: Vec3): void;
   focusOn(r: Object3D): void;
   setQuery(query: string): void;
-  setPaletteFilter(showChars: boolean, filter: AssetFilter): void;
+  setPaletteFilter(filter: AssetFilter): void;
   choose(asset: string): void;
   setFavourite(asset: string, on: boolean): void;
   /** The snap's steps set (already bounded) and the snap switched. */
@@ -301,7 +295,7 @@ export function createForgeEditorFacade(editor: ForgeAgentEditor): ForgeEditorFa
   const installed = (): readonly InstalledRulesPack[] => editor.installedRules?.() ?? [];
   /** The view revision as of now: a small print of the view's own state (the fly camera moves it while a human orbits). */
   const agentViewRevision = (): number => revisions.view(JSON.stringify([editor.view(), editor.snap(), editor.gridStep(), editor.turnStep(), editor.tool(),
-    editor.gizmoMode(), editor.chosen(), editor.camera(), editor.paletteArchive(), editor.query(), editor.filter(), editor.showChars(), [...editor.favourites()]]));
+    editor.gizmoMode(), editor.chosen(), editor.camera(), editor.paletteArchive(), editor.query(), editor.filter(), [...editor.favourites()]]));
   const agentReady = (): boolean => !!editor.base() && (!editor.busy() || agentOwnBusy) && !editor.checking();
   const agentStatus = (): ForgeAgentStatus => {
     const ready = agentReady(), mode = editor.mode(), revision = agentLayoutRevision(), viewRevision = agentViewRevision(), base = editor.base();
@@ -316,12 +310,12 @@ export function createForgeEditorFacade(editor: ForgeAgentEditor): ForgeEditorFa
       layout: l ? recordOfLayout(l, l.name || 'Layout') : null,
       selection: editor.selectionIds(), refs: [...editor.placementIds()].map(([ref, r]) => ({ ref, revision,
         scope: 'revision', asset: r.userData['forgePiece'] ?? null, team: r.userData['forgeSpawn'] ?? null,
-        npc: editor.npcOf(r) ?? null, bomb: editor.bombKindOf(r) ?? null, locked: editor.lockedOf(r),
+        bomb: editor.bombKindOf(r) ?? null, locked: editor.lockedOf(r),
         at: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y })),
       catalogue: { archives: editor.entries().map(({ stem, label, campaign }) => ({ stem, label, campaign })),
-        palette: editor.palette(), characters: editor.characters().map((c) => ({ ...c, label: editor.charLabel(c.side, c.type) })),
-        absent: [...editor.absent()], paletteArchive: editor.paletteArchive(), chosen: editor.chosen(), npcChoice: editor.npcChoice(), favourites: [...editor.favourites()],
-        filter: editor.showChars() ? 'characters' : editor.filter(), query: editor.query(), loading: editor.busy(), baseReady: !!editor.base(),
+        palette: editor.palette(),
+        absent: [...editor.absent()], paletteArchive: editor.paletteArchive(), chosen: editor.chosen(), favourites: [...editor.favourites()],
+        filter: editor.filter(), query: editor.query(), loading: editor.busy(), baseReady: !!editor.base(),
         basePlacements: agentBasePlacements(),
         hidden: [...editor.hiddenKeys()], objectives: { bombStart: editor.baseMap()?.bombStart ?? null,
           bombSites: (editor.baseMap()?.actions ?? []).filter((a) => a.type === 'MPBOMB') },
@@ -527,14 +521,12 @@ export function createForgeEditorFacade(editor: ForgeAgentEditor): ForgeEditorFa
         const known = new Set(agentBasePlacements().map((p) => p.key));
         if ((args['keys'] as string[]).some((key) => !known.has(key))) throw new ForgeAgentError('INVALID_REFERENCE', 'Unknown base placement key');
       }
-      if (operation === 'npc.place' && !editor.charMap()?.types?.[args['side'] as Side]?.[args['type'] as number]) throw new ForgeAgentError('ABSENT_ASSET', 'That character is not available on this base');
       const next = await sealed(planForgeLayout(l, operation, args, editor.selectionIds(), [editor.gridStep() * 2, 0, 0], installed()));
       let picked = editor.selectionIds();
       if (operation === 'piece.place') picked = [`piece:${next.pieces.length - 1}`];
       else if (operation === 'spawn.place') picked = [`spawn:${next.spawns.length - 1}`];
       else if (operation === 'flare.place') picked = [`flare:${(next.flares?.length ?? 1) - 1}`];
       else if (operation === 'respawn.place') picked = [`respawn:${(next.respawns?.length ?? 1) - 1}`];
-      else if (operation === 'npc.place') picked = [`npc:${(next.npcs?.length ?? 1) - 1}`];
       else if (operation === 'door.place') picked = [`door:${(next.doors?.length ?? 1) - 1}`];
       else if (operation === 'gate.place') picked = [`gate:${(next.gates?.length ?? 1) - 1}`];
       else if (operation === 'barrier.place') picked = [`barrier:${(next.barriers?.length ?? 1) - 1}`];
@@ -549,7 +541,6 @@ export function createForgeEditorFacade(editor: ForgeAgentEditor): ForgeEditorFa
       else if (operation === 'selection.duplicate') picked = [
         ...next.pieces.slice(l.pieces.length).map((_, i) => `piece:${l.pieces.length + i}`),
         ...next.spawns.slice(l.spawns.length).map((_, i) => `spawn:${l.spawns.length + i}`),
-        ...(next.npcs ?? []).slice(l.npcs?.length ?? 0).map((_, i) => `npc:${(l.npcs?.length ?? 0) + i}`),
       ];
       return agentStage(next, guard, picked, step);
     }
@@ -573,7 +564,6 @@ export function createForgeEditorFacade(editor: ForgeAgentEditor): ForgeEditorFa
         const p = positions[i]!;
         if (c.team) { picked.push(`spawn:${l.spawns.length}`); l.spawns.push({ team: c.team, p: [p[0], p[1], p[2]], yaw: yawOf(c.q) }); }
         else if (c.respawn) { picked.push(`respawn:${l.respawns?.length ?? 0}`); (l.respawns ??= []).push({ team: c.respawn, p: [p[0], p[1], p[2]], yaw: yawOf(c.q) }); }
-        else if (c.npc) { picked.push(`npc:${l.npcs?.length ?? 0}`); (l.npcs ??= []).push({ ...c.npc, p: [p[0], p[1], p[2]], yaw: yawOf(c.q) }); }
         else if (c.asset) {
           const r = new Object3D(); r.position.set(...p); r.quaternion.set(...c.q);
           if (c.s) r.scale.set(...c.s);                              // FX-9's review: the copy's scale, as its turn
@@ -657,7 +647,7 @@ export function createForgeEditorFacade(editor: ForgeAgentEditor): ForgeEditorFa
         case 'camera.look': editor.lookFrom(args['from'] as Vec3, args['to'] as Vec3); editor.saveCamera(); break;
         case 'camera.focus': editor.focusOn(agentRef(args['ref'] as string, true)); editor.saveCamera(); break;
         case 'palette.search': editor.setQuery(args['query'] as string); break;
-        case 'palette.filter': editor.setPaletteFilter(args['filter'] === 'characters', args['filter'] === 'favs' ? 'favs' : 'all'); break;
+        case 'palette.filter': editor.setPaletteFilter(args['filter'] === 'favs' ? 'favs' : 'all'); break;
         case 'palette.choose': editor.choose(args['asset'] as string); break;
         case 'palette.favourite': editor.setFavourite(args['asset'] as string, !!args['on']); break;
         case 'snap.set': {

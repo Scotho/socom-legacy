@@ -71,8 +71,10 @@ export function propModelPolys(def: AssetDefinition): readonly WorldPoly[] {
   const have = modelPolys.get(def);
   if (have) return have;
   const modelName = contentAssetKey(def.ref);
+  const material = def.collision.intent === 'convex' ? def.collision.material ?? CONTENT_MATERIAL_ADAPTATION : CONTENT_MATERIAL_ADAPTATION;
   const out: WorldPoly[] = [];
   for (const hull of bakedHulls(def)) {
+    const own = hull.material ?? material;                    // the hull's own surface, else the prop's
     for (const face of hull.faces) {
       const points = new Float32Array(face.length * 3);
       face.forEach((v, k) => {
@@ -84,7 +86,7 @@ export function propModelPolys(def: AssetDefinition): readonly WorldPoly[] {
       // The import tool's faces wind counterclockwise seen from outside, so `polygonNormal`'s sign is outward.
       const n = polygonNormal(points);
       const ditype = n !== null && n[1] >= WALL_NY ? CONTENT_GROUND_DITYPE_ADAPTATION : CONTENT_WALL_DITYPE_ADAPTATION;
-      out.push({ modelName, path: modelName, region: 0, ditype, material: CONTENT_MATERIAL_ADAPTATION, ptcount: face.length, cameratype: 0, points });
+      out.push({ modelName, path: modelName, region: 0, ditype, material: own, ptcount: face.length, cameratype: 0, points });
     }
   }
   modelPolys.set(def, out);

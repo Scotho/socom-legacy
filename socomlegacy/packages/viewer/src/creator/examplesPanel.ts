@@ -116,7 +116,7 @@ function createExamplesCard(doc: Document, h: ExamplesPanelHandlers, canEdit: ()
       requirements.textContent = `Requirements: ${next.requirements.join('; ')}.`;
       if (next.record) {
         const r = next.record, label = context.archives.find(a => a.stem === r.base)?.label ?? r.base;
-        change.textContent = `${label}: ${r.pieces.length} props, ${r.spawns.length} team starts, ${r.npcs?.length ?? 0} NPCs${r.settings ? ', preset settings' : ''}${r.objectives?.gameType === 2 ? ', a bomb pickup and two planting sites' : ''}. Apply replaces the current layout. One Undo restores it.`;
+        change.textContent = `${label}: ${r.pieces.length} props, ${r.spawns.length} team starts${r.settings ? ', preset settings' : ''}${r.objectives?.gameType === 2 ? ', a bomb pickup and two planting sites' : ''}. Apply replaces the current layout. One Undo restores it.`;
       }
       raw.textContent = JSON.stringify({ diagnostics: next.diagnostics, record: next.record }, null, 2);
     } catch (error) {

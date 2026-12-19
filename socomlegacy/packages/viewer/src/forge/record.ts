@@ -39,13 +39,13 @@ export function checkRecord(r: unknown, options?: CheckRecordOptions): string | 
 }
 
 /**
- * True when `text` is a saved layout with a piece, a spawn, an NPC, or a hidden prop (FCW-32: or a mode, or a rules
+ * True when `text` is a saved layout with a piece, a spawn, or a hidden prop (FCW-32: or a mode, or a rules
  * zone, marker or spawner). Anything else is empty.
  */
 export function savedLayoutHasWork(text: string): boolean {
   try {
     const record = readSaved(text, 'Autosave');
-    return record.pieces.length > 0 || record.spawns.length > 0 || (record.npcs?.length ?? 0) > 0 || (record.hidden?.length ?? 0) > 0
+    return record.pieces.length > 0 || record.spawns.length > 0 || (record.hidden?.length ?? 0) > 0
       || record.objectives !== undefined                        // FG-51: a named type or a bomb marker is the author's too
       || record.mode !== undefined || record.zones !== undefined || record.markers !== undefined || record.spawners !== undefined;   // FCW-32
   } catch {

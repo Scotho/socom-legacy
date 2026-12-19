@@ -19,13 +19,11 @@ export interface ForgeAgentCatalogue {
   archives: { stem: string; label: string; campaign: boolean }[];
   /** The palette archive's props (`../library` `PaletteEntry`). */
   palette: { asset: string; model: string; placed: number }[];
-  characters: { side: 'seal' | 'terrorist'; type: number; label: string }[];
   absent: string[];
   paletteArchive: string;
   chosen: string | null;
-  npcChoice: { side: 'seal' | 'terrorist'; type: number } | null;
   favourites: string[];
-  filter: 'all' | 'favs' | 'characters';
+  filter: 'all' | 'favs';
   query: string;
   loading: boolean;
   baseReady: boolean;
@@ -44,7 +42,7 @@ export type ForgeAgentView = Record<ForgeAgentViewToggle, boolean> & {
   snap: boolean;
   gridStep: number;
   turnStep: number;
-  tool: 'select' | 'place' | 'spawnA' | 'spawnB' | 'respawnA' | 'respawnB' | 'flare' | 'npc' | 'hostage' | 'zone' | 'point' | 'view' | 'turret' | 'door' | 'gate' | 'barrier' | 'ladder' | 'bomb' | 'siteSeal' | 'siteTerrorist' | 'switch' | 'ambient';
+  tool: 'select' | 'place' | 'spawnA' | 'spawnB' | 'respawnA' | 'respawnB' | 'flare' | 'hostage' | 'zone' | 'point' | 'view' | 'turret' | 'door' | 'gate' | 'barrier' | 'ladder' | 'bomb' | 'siteSeal' | 'siteTerrorist' | 'switch' | 'ambient';
   gizmo: string;
   camera: { x: number; y: number; z: number; yaw: number; pitch: number };
   /** The private scenario's status (`./play` `status`), null when none ran. */

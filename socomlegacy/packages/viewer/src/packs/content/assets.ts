@@ -81,12 +81,22 @@ export type Vec3 = readonly [number, number, number];
 export interface AssetHull {
   readonly vertices: readonly Vec3[];
   readonly faces: readonly (readonly number[])[];
+  /**
+   * The `m_material` this hull's faces carry, over the collision's own (`AssetCollision.material`): as each face of a
+   * disc map's hull carries its own. The Forge's owner (crispy, OT.R112), 2026-12-17: the Prop Editor's surface a hull.
+   */
+  readonly material?: number;
 }
 export type AssetCollision =
   /** Visual-only: placed and drawn, never solid. */
   | { readonly intent: 'none' }
-  /** Solid: the hulls in the asset's model space through ONE frame (column-major 4x4, affine, positive), baked once. */
-  | { readonly intent: 'convex'; readonly hulls: readonly AssetHull[]; readonly frame: readonly number[] };
+  /**
+   * Solid: the hulls in the asset's model space through ONE frame (column-major 4x4, affine, positive), baked once.
+   * `material`: the `m_material` every hull face carries (the map's material table, `../../forge/hull` `materialTable`),
+   * as each face of a disc map's hull carries its own; absent, 0 (`./collision` `CONTENT_MATERIAL_ADAPTATION`). The
+   * Forge's owner (crispy, OT.R112), 2026-12-17: a prop's own material sound underfoot.
+   */
+  | { readonly intent: 'convex'; readonly hulls: readonly AssetHull[]; readonly frame: readonly number[]; readonly material?: number };
 
 export interface AssetDefinition {
   readonly ref: ContentRef;
@@ -172,12 +182,18 @@ class Budget {
  */
 function validateHull(hull: unknown, budget: Budget): AssetHull {
   if (!isObject(hull) || !Array.isArray(hull['vertices'])) refuse(ASSET_CODES.collisionCoordinate, 'Hull coordinates must be finite triples.', 'collision.hulls');
-  onlyKeys(hull, ['vertices', 'faces'], 'collision.hulls[]');
-  geometry('collision.hulls', () => checkHull(hull as unknown as GeometryHull, budget, { facePointsMax: ASSET_FACE_POINTS_MAX }));
+  onlyKeys(hull, ['vertices', 'faces', 'material'], 'collision.hulls[]');
+  const material = hull['material'];
+  if (material !== undefined && !isMaterial(material)) refuse(ASSET_CODES.collisionIntent, 'A hull\'s material is a whole number from 0 to 255.', 'collision.hulls[].material');
+  geometry('collision.hulls', () => checkHull({ vertices: hull['vertices'], faces: hull['faces'] } as unknown as GeometryHull, budget, { facePointsMax: ASSET_FACE_POINTS_MAX }));
   const vs = hull['vertices'] as Vec3[];
   const fs = hull['faces'] as number[][];
-  return { vertices: vs.map((p) => [p[0], p[1], p[2]] as Vec3), faces: fs.map((f) => [...f]) };
+  const out = { vertices: vs.map((p) => [p[0], p[1], p[2]] as Vec3), faces: fs.map((f) => [...f]) };
+  return material === undefined ? out : { ...out, material: material as number };
 }
+
+/** A hull face's `m_material` is a byte (`WorldPoly.material`): a whole number 0..255. */
+const isMaterial = (m: unknown): boolean => typeof m === 'number' && Number.isInteger(m) && m >= 0 && m <= 255;
 
 function collisionOf(v: unknown): AssetCollision {
   if (!isObject(v)) refuse(ASSET_CODES.collisionMissing, 'Declare visual-only (intent none) explicitly or supply convex hulls.', 'collision');
@@ -187,17 +203,23 @@ function collisionOf(v: unknown): AssetCollision {
     onlyKeys(v, ['intent'], 'collision');
     return { intent: 'none' };
   }
-  onlyKeys(v, ['intent', 'hulls', 'frame'], 'collision');
+  onlyKeys(v, ['intent', 'hulls', 'frame', 'material'], 'collision');
+  const material = v['material'];
+  if (material !== undefined && !isMaterial(material)) {
+    refuse(ASSET_CODES.collisionIntent, 'A hull\'s material is a whole number from 0 to 255.', 'collision.material');
+  }
   if (!Array.isArray(v['hulls']) || v['hulls'].length === 0) refuse(ASSET_CODES.collisionMissing, 'A convex intent supplies at least one hull.', 'collision.hulls');
   const frame = frameOf(v['frame']);
   const budget = new Budget();
   const hulls = (v['hulls'] as unknown[]).map((h) => validateHull(h, budget));
   // As the tool does: the source hull checked, then the hull the frame bakes checked again.
   for (const h of hulls) validateHull(bakeHull(h, frame), budget);
-  return { intent: 'convex', hulls, frame };
+  return material === undefined ? { intent: 'convex', hulls, frame } : { intent: 'convex', hulls, frame, material: material as number };
 }
 
-const bakeHull = (h: AssetHull, frame: readonly number[]): AssetHull => ({ vertices: h.vertices.map((p) => transform(frame, p)), faces: h.faces.map((f) => [...f]) });
+const bakeHull = (h: AssetHull, frame: readonly number[]): AssetHull => ({
+  vertices: h.vertices.map((p) => transform(frame, p)), faces: h.faces.map((f) => [...f]), ...(h.material === undefined ? {} : { material: h.material }),
+});
 
 /**
  * The definition's hulls with their one frame baked, in metres, in the asset's model space (the identity frame leaves

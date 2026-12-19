@@ -10,7 +10,7 @@ import { agentClick, agentStroke, type AgentPointerArgs, type AgentPointerHost }
  * here is a new action: an operation names one the editor has and runs it.
  */
 
-export const AGENT_EDIT_MODES = ['object', 'geometry', 'navigation'] as const;
+export const AGENT_EDIT_MODES = ['object', 'geometry', 'navigation', 'asset'] as const;
 export const AGENT_EDIT_LAYERS = ['geometry', 'collision'] as const;
 /** The asset browser's tabs an agent lists and places from (`../page` `OBJECT_TABS`; Characters hidden there). */
 export const AGENT_ASSET_TABS = ['props', 'door', 'ladder', 'turret', 'barrier', 'switch', 'gate', 'flare', 'sound', 'effect', 'ambient', 'texture'] as const;

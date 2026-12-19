@@ -72,7 +72,6 @@ function marksOf(l: Layout): Mark[] {
   for (const key of ['turrets', 'doors', 'gates', 'barriers'] as const) for (const t of l[key] ?? []) out.push({ ink: 'piece', at: xz(t.at), px: 2 });
   for (const m of l.markers ?? []) out.push({ ink: 'marker', at: xz(m.at), px: 2 });
   for (const s of l.spawners ?? []) out.push({ ink: 'marker', at: xz(s.at), px: 3, hollow: true });
-  for (const n of l.npcs ?? []) out.push({ ink: 'marker', at: xz(n.p), px: 1 });
   for (const h of l.hostages ?? []) out.push({ ink: 'objective', at: xz(h.p), px: 2 });
   const bomb = l.objectives?.bomb;
   if (bomb?.start) out.push({ ink: 'objective', at: xz(bomb.start), px: 3 });

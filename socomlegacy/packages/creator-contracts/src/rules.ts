@@ -102,7 +102,7 @@ export type RuleValueType = (typeof RULE_VALUE_TYPES)[number];
 /** The players an event carries, by their part in it. */
 export const RULE_SUBJECTS = Object.freeze(["player", "attacker", "victim"] as const);
 export type RuleSubject = (typeof RULE_SUBJECTS)[number];
-/** The two sides (the layout's NPC sides, `NpcMarker.side`). */
+/** The two sides (an NPC spawner's `LayoutSpawner.side`). */
 export const RULE_SIDES = Object.freeze(["seal", "terrorist"] as const);
 export type RuleSide = (typeof RULE_SIDES)[number];
 export const RULE_COMPARE_OPS = Object.freeze(["=", "!=", "<", "<=", ">", ">="] as const);

@@ -13,7 +13,6 @@ export const STARTERS = [
   { id: 'arena', title: 'Campaign cover arena', description: 'Cover and two team starts in the loaded campaign room. Suppression rules; paintball rules are not supplied.', requirements: ['Loaded campaign archive', 'Solid cover prototype', 'Safe team floors and clear placement'] },
   { id: 'crate-stack', title: 'Crate staircase', description: 'Three steps, sized from the selected prototype’s actual collision bounds. Test traversal in normal Play.', requirements: ['Loaded map', 'Solid crate with a ground surface', 'Clear floor for the complete stack'] },
   { id: 'frostfire-trees', title: 'Frostfire tree remix', description: 'Add three inspected tree prototypes to Frostfire. Whole prototypes only.', requirements: ['Loaded archive labelled Frostfire', 'Visually inspected tree selection', 'Solid whole prototype and clear floor'] },
-  { id: 'hostile-range', title: 'Stationary hostile range', description: 'Three hostile seats use the Forge’s existing stationary NPC driver. They can turn and shoot in offline Play.', requirements: ['Loaded map with safe team starts', 'Loaded hostile character type', 'Safe actor floors'] },
   { id: 'static-mood', title: 'Static dusk settings', description: 'A static light and fog preset with room settings. No moving sun, weather or new renderer behaviour.', requirements: ['Loaded map', 'Safe team floors'] },
   { id: 'demolition', title: 'Demolition rehearsal', description: 'A bomb pickup and one planting site for each team, using existing Demolition rules. Complete the route in normal Play.', requirements: ['Loaded map with safe team starts', 'Safe pickup and site floors'] },
 ] as const;
@@ -39,7 +38,6 @@ export interface StarterContext {
   coverRef?: string; crateRef?: string;
   /** Refs visually inspected by a person/agent as trees. The catalogue deliberately makes no semantic tree claim. */
   treeRefs?: readonly string[];
-  hostileType?: number;
   /** Same-revision placement checker. Must check the EXACT proposed transform on the replacement base plus prior
    * proposed hulls. Current editor pieces are replaced by import and must not become support for this recipe. */
   checkPlacement?: (ref: string, transform: { at: V3; yaw?: number }, prior: readonly PieceRow[], assets: readonly string[]) =>
@@ -54,7 +52,7 @@ export interface StarterPreview {
   /** Placement probes and bounds do not establish a playable route. */
   traversability: 'unverified';
 }
-export type StarterChoices = Pick<StarterContext, 'coverRef' | 'crateRef' | 'treeRefs' | 'hostileType'>;
+export type StarterChoices = Pick<StarterContext, 'coverRef' | 'crateRef' | 'treeRefs'>;
 const tenth = (n: number): number => Math.round(n * 10) / 10 + 0;
 const degrees = (n: number): number => ((Math.round(n * 180 / Math.PI) % 360) + 360) % 360;
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -162,20 +160,6 @@ export async function previewStarter(id: StarterId, c: StarterContext): Promise<
       }
     }
   }
-  if (id === 'hostile-range') {
-    const types = map.types?.terrorist ?? [];
-    const type = c.hostileType ?? types.findIndex((v) => v !== null && v !== undefined);
-    if (!Number.isInteger(type) || type < 0 || !types[type]) block('ACTOR_UNAVAILABLE', 'Choose a supported, loaded terrorist character index from this map.');
-    else {
-      record.npcs = [];
-      for (const offset of [-40, 0, 40]) {
-        const p = floor(b.p[0] + offset, b.p[2], b.p[1]);
-        if (!p) block('NO_SAFE_FLOOR', 'A hostile seat has no floor.');
-        else record.npcs.push(['terrorist', type, ...p, degrees(Math.atan2(p[0] - a.p[0], p[2] - a.p[2]))]);
-      }
-    }
-    record.objectives = { gameType: 5 };
-  }
   if (id === 'static-mood') record.settings = { light: 0.5, fogFar: 1000, players: 2, rounds: 3, roundSeconds: 180, friendlyFire: false };
   if (id === 'arena') record.objectives = { gameType: 5 };
   if (id === 'demolition') {
@@ -211,7 +195,6 @@ export async function previewStarter(id: StarterId, c: StarterContext): Promise<
   } else {
     // No props: the loaded base IS the complete collision ground. Use the same existing actor checks directly.
     const bodies = layoutOfRecord(record);
-    for (const n of bodies.npcs ?? []) bodies.spawns.push({ team: n.side === 'seal' ? 'A' : 'B', p: [...n.p], yaw: n.yaw });
     for (const issue of checkMap(bodies, map.ground, []).issues) {
       if (issue.kind === 'spawn-inside' || issue.kind === 'spawn-facing') block('ACTOR_OBSTRUCTED', issue.text);
       if (issue.kind === 'spawn-floor') block('NO_SAFE_FLOOR', issue.text);

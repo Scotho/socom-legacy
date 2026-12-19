@@ -241,27 +241,10 @@ export interface PaletteRow {
 }
 /** R6: an archive the page's palette select offers (its value and its words), and whether it fills the palette now. */
 export interface PaletteArchive { readonly id: string; readonly label: string; readonly chosen: boolean }
-/** R6: one of the base's characters (its player models, FG-21) the page's NPC tool places. */
-export interface CharacterRow {
-  /** `<side>:<type>`. */
-  readonly id: string;
-  /** The page's label ("SEAL 1 · <character>"). */
-  readonly name: string;
-  readonly side: 'seal' | 'terrorist';
-  /** The page's section: "SEALs" or "Terrorists". */
-  readonly group: string;
-  /** Its type on the map (`LoadedMap.types`, `chartype.rdr` order). */
-  readonly type: number;
-  /** The body's model name, or null where the map names none. */
-  readonly model: string | null;
-  /** The character the page's NPC tool places. */
-  readonly chosen: boolean;
-}
 /**
  * R6: the page's palette, owned by the page -- its state, its filter, its favourites store, its chosen row and its tools;
- * a panel renders it and asks through it. `choose` and `chooseCharacter` take the page's own paths (the toolbar list's:
- * the Place tool, the NPC tool). `subscribe` hears any change of the rows, the filter, the favourites, the chosen row or
- * character, the archive and the loading state; its return lets go (a panel's subscription also comes off with its
+ * a panel renders it and asks through it. `choose` takes the page's own path (the toolbar list's: the Place tool).
+ * `subscribe` hears any change of the rows, the filter, the favourites, the chosen row, the archive and the loading state; its return lets go (a panel's subscription also comes off with its
  * signal).
  */
 export interface ForgePalette {
@@ -274,8 +257,6 @@ export interface ForgePalette {
   chosen(): string | null;
   archives(): PaletteArchive[];
   chooseArchive(id: string): void;
-  characters(): CharacterRow[];
-  chooseCharacter(id: string): void;
   /** Loading while the chosen archive is read; the page's own words when no row shows, else null. */
   state(): { loading: boolean; emptyReason: string | null };
   subscribe(listener: () => void): () => void;

@@ -30,8 +30,6 @@ export interface PlayLobbyOptions {
   side: 'seal' | 'terrorist' | null;
   /** The player's name on the seat. */
   player: string;
-  /** The layout's NPCs, a bot seat each (its words and side): the match seats them so. */
-  npcs: readonly { name: string; team: 'seal' | 'terrorist' }[];
   /** The ARMORY's data for the map (`./match` `lobbyArmoryData`), or null where the map has no arsenal. */
   armory(): Promise<ArmoryData> | null;
   paint: ArmoryPaint | null;
@@ -62,9 +60,8 @@ export function openPlayLobby(o: PlayLobbyOptions): PlayLobby {
     type: 'gameLobby', countdown: null, launched: false,
     seats: [
       { id: ME, name: o.player, team: side, ready, host: true, readyIn: 0 },
-      ...o.npcs.map((n, i) => ({ id: ME + 1 + i, name: n.name, team: n.team, ready: true, host: false, readyIn: 0, bot: true as const })),
       // LAUNCH asks both sides seated (`./lobby/lobbyView`): a side nobody plays is shown as an empty seat, as Play has it.
-      ...sides.filter((t) => t !== side && !o.npcs.some((n) => n.team === t))
+      ...sides.filter((t) => t !== side)
         .map((t, i) => ({ id: 990 + i, name: 'Empty side', team: t, ready: true, host: false, readyIn: 0, bot: true as const })),
     ],
   });

@@ -14,12 +14,12 @@
 import { DEFAULT_SETTINGS, LAYOUT_NAME_MAX, LAYOUT_VERSION, type ForgeGameType, type Layout, type LayoutBase, type LayoutSettings } from '@s2u/creator-contracts';
 
 export {
-  BOMB_SITE_REACH, BOMB_SITES_MAX, clutterTargetRefusal, DEFAULT_SETTINGS, evenlyScaled, FORGE_GAME_TYPES, isContentLayout, LAYOUT_NAME_MAX, LAYOUT_VERSION, layoutIds, NPC_BEHAVIOURS, onlineCreatorLayoutRefusal,
+  BOMB_SITE_REACH, BOMB_SITES_MAX, clutterTargetRefusal, DEFAULT_SETTINGS, evenlyScaled, FORGE_GAME_TYPES, isContentLayout, LAYOUT_NAME_MAX, LAYOUT_VERSION, layoutIds, onlineCreatorLayoutRefusal,
   onlineLayoutRefusal, parseAssetId, parseCamera, parseLayout, parseSettings, SETTINGS_BOUNDS, withIds,
 } from '@s2u/creator-contracts';
 export type {
   BombObjectives, BombSite, ContentLayout, ContentLayoutBase, ForgeGameType, ForgeObjectives, Layout, LayoutBase, LayoutCamera, LayoutObjectiveIds,
-  ArsenalPick, ArsenalSetting, CharacterRoster, LoadingSetting, ReverbSetting, RosterPick, ExtractionZone, FlareMarker, HostageMarker, LayoutSettings, LightRigSetting, ScenicViewMarker, TacPointMarker, TurretMarker, DoorMarker, NpcBehaviour, NpcMarker, Piece, RetailLayoutBase, SpawnMarker,
+  ArsenalPick, ArsenalSetting, CharacterRoster, LoadingSetting, ReverbSetting, RosterPick, ExtractionZone, FlareMarker, HostageMarker, LayoutSettings, LightRigSetting, ScenicViewMarker, TacPointMarker, TurretMarker, DoorMarker, Piece, RetailLayoutBase, SpawnMarker,
 } from '@s2u/creator-contracts';
 
 /** The layout's settings whole: what it names over the disc's defaults. */

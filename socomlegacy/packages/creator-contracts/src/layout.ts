@@ -258,12 +258,6 @@ export interface Layout {
    */
   order?: string[];
   /**
-   * FG-21: the layout's NPCs -- each a seat of the offline match on `side`, as that side's character `type` of the map
-   * (`LoadedMap.types`, protocol 9's), standing at `p` facing `yaw`. Hostile when on the side the player is not on.
-   * Absent: none.
-   */
-  npcs?: NpcMarker[];
-  /**
    * The layout's placed hostages (a browser adaptation, FG.R2; no original): each a place `p` facing `yaw`, added to the
    * base map's own escortees for an Escort or Extraction match (the Forge's Play). Absent: none. Online admitted (FP-1a):
    * the lobby's room places them as the page's Play does (`playObjectives`).
@@ -348,7 +342,7 @@ export interface Layout {
    * FCW-07a (the review's F2): the stable authored ids of the bomb's start and its plant sites, parallel to
    * `objectives.bomb` (`bomb` its start, `sites` one per site in order) -- never inside the objectives, where an `id` on a
    * site or a `startId` on the bomb was an unknown key before v3 and stays one (carried inert, `legacyCarry`). The rows'
-   * own ids ride the rows (`Piece.id`, `SpawnMarker.id`, `NpcMarker.id`). Absent, or an entry missing: its default
+   * own ids ride the rows (`Piece.id`, `SpawnMarker.id`). Absent, or an entry missing: its default
    * (`layoutIds`). An editor that deletes or reorders sites makes the ids explicit first (`withIds`) and moves `sites`
    * with them.
    */
@@ -382,19 +376,14 @@ export interface LayoutObjectiveIds {
  * - `players`: the lobby's cap, even, 2..32 -- above the original's 16 a forge lobby's own rule (FG.R20).
  * - `rounds` 1..MAX_ROUNDS (`viewer/src/net/rules`), `roundSeconds` 30..3600, `friendlyFire`: the room's own options
  *   (`RoomOptions.maxRounds`, `roundSeconds`, `allowFriendlyFire`), passed through.
- * - `npcBehaviour` (NPB-6, NPB.R6, NPB.R10; a taste ruling on the product track, no original): how the layout's NPCs
- *   play in offline Play -- `patrol`, the lobby bots' brain (`viewer/src/forge/npcBrain`; the default since the owner's
- *   word of 2026-10-25 that the forge's NPCs and the lobby's bots be the same, so a layout that names none patrols),
- *   which needs the map's prebuilt navigation graph and falls back to `sentry` without one; or `sentry`, the stationary
- *   turret of FG-21. Not the room's option: a lobby-hosted forge match seats no NPC.
+ * - `npcBehaviour`: retired with the placed NPCs (the Forge's owner (crispy, OT.R112), 2026-12-17: "Remove the whole npc object"; old saves "Drop them, say so"): an older save's is read and
+ *   dropped (`RETIRED_SETTINGS`).
  * - `arsenal` (`ArsenalSetting`; the owner, 2026-11-10): the map's `mission.rdr` valves with the layout's over them, and
  *   each side's kit picks -- what a side may pick and spawns with, by the game's own rules.
  * - `eqLimit` 0..4: CREATE GAME's equipment restriction (`EQlimit`, GameStats byte 5, `FUN_002f7c40` D:L196732-196733;
  *   research 362) -- 0 none, 1 pistols, 2 shotguns, 3 snipers, 4 no bombs -- the room's own option (`RoomOptions.eqLimit`).
  * - `respawn`: CREATE GAME's RESPAWN row (`mp_allow_respawn`; research 348), the room's `rules` 'respawn' when on.
  */
-export const NPC_BEHAVIOURS = ["sentry", "patrol"] as const;
-export type NpcBehaviour = (typeof NPC_BEHAVIOURS)[number];
 
 /**
  * A layout's own light rig (the owner, 2026-11-06; a browser adaptation, FG.R2): the disc's `GlobalLighting` record's
@@ -532,11 +521,10 @@ export interface LayoutSettings {
   rounds: number;
   roundSeconds: number;
   friendlyFire: boolean;
-  npcBehaviour: NpcBehaviour;
 }
 
 /** The disc's values: no dimming, the map's own fog, 16 players, the room's default rounds and round time, no FF. */
-export const DEFAULT_SETTINGS: Readonly<LayoutSettings> = Object.freeze({ timeOfDay: null, light: 1, fogFar: null, players: 16, rounds: 11, roundSeconds: 360, friendlyFire: false, npcBehaviour: "patrol", eqLimit: 0, respawn: false });
+export const DEFAULT_SETTINGS: Readonly<LayoutSettings> = Object.freeze({ timeOfDay: null, light: 1, fogFar: null, players: 16, rounds: 11, roundSeconds: 360, friendlyFire: false, eqLimit: 0, respawn: false });
 
 /** The numeric fields' bounds (inclusive) and the step a slider or the pad moves them by. */
 export const SETTINGS_BOUNDS = Object.freeze({
@@ -549,6 +537,8 @@ export const SETTINGS_BOUNDS = Object.freeze({
   eqLimit: { min: 0, max: 4, step: 1 },
 } as const);
 
+/** Settings an older save may hold that no layout keeps now: read, then dropped. */
+const RETIRED_SETTINGS = new Set(["npcBehaviour"]);
 const SETTINGS_FIELDS = new Set(["timeOfDay", "light", "fogFar", "players", "rounds", "roundSeconds", "friendlyFire", "npcBehaviour", "lightRig", "fogColor", "shadowVector", "skyFrom", "cloudSpeed", "fog", "night", "arsenal", "eqLimit", "respawn", "characters", "defaultMaterial", "reverb", "fov", "loading", "ambience"]);
 
 /**
@@ -655,7 +645,7 @@ function parseRoster(v: unknown): CharacterRoster | null {
 export function parseSettings(raw: unknown): Partial<LayoutSettings> {
   if (!isObj(raw)) throw new Error("settings is not an object");
   const out: Partial<LayoutSettings> = {};
-  for (const key of Object.keys(raw)) if (!SETTINGS_FIELDS.has(key)) throw new Error(`settings names no field ${key}`);
+  for (const key of Object.keys(raw)) if (!SETTINGS_FIELDS.has(key) && !RETIRED_SETTINGS.has(key)) throw new Error(`settings names no field ${key}`);
   const bounded = (key: keyof typeof SETTINGS_BOUNDS, v: unknown, integer: boolean): number => {
     const b = SETTINGS_BOUNDS[key];
     if (!isNum(v) || v < b.min || v > b.max || (integer && !Number.isInteger(v))) throw new Error(`settings.${key} is not a number in ${b.min}..${b.max}`);
@@ -710,11 +700,6 @@ export function parseSettings(raw: unknown): Partial<LayoutSettings> {
     const v = settingsTriple(raw["shadowVector"], "shadowVector", (n) => n >= -1000 && n <= 1000);
     if (v && Math.hypot(v[0], v[1], v[2]) === 0) throw new Error("settings.shadowVector is a zero direction");
     out.shadowVector = v;
-  }
-  if (raw["npcBehaviour"] !== undefined) {
-    const v = raw["npcBehaviour"];
-    if (typeof v !== "string" || !(NPC_BEHAVIOURS as readonly string[]).includes(v)) throw new Error(`settings.npcBehaviour is not one of ${NPC_BEHAVIOURS.join(", ")}`);
-    out.npcBehaviour = v as NpcBehaviour;
   }
   if (raw["arsenal"] !== undefined) out.arsenal = parseArsenal(raw["arsenal"]);
   if (raw["characters"] !== undefined) out.characters = parseRoster(raw["characters"]);
@@ -1388,17 +1373,20 @@ export interface HostageMarker {
   source?: string;
 }
 
-export interface NpcMarker {
-  side: "seal" | "terrorist";
-  /** The side's character type on the map: an index into `LoadedMap.types[side]`. */
-  type: number;
-  p: [number, number, number];
-  yaw: number;
-  /** FG-49: a locked marker is not selected or moved. Absent: unlocked. */
-  locked?: boolean;
-  /** FCW-07a: the stable authored id. Absent: its row's default. */
-  id?: string;
+/**
+ * The placed NPC object, retired (the Forge's owner (crispy, OT.R112), 2026-12-17: "Remove the whole npc object"; old saves "Drop them, say so"): an older layout's or record's NPC markers
+ * (`npcs`, its rows `NpcRow`, its ids `RecordIds.npcs`, its Outliner places `npc:N`) are read and dropped; this counts
+ * them, for the page to say. `raw`: a layout file's or a record's parsed JSON. The rules' NPC spawners
+ * (`SPAWNER_SOURCES` 'npc') are not the object and stay.
+ */
+export function retiredNpcCount(raw: unknown): number {
+  return isObj(raw) && Array.isArray(raw["npcs"]) ? raw["npcs"].length : 0;
 }
+/** An Outliner place (`TREE_REF`) of a retired NPC marker: dropped with it. */
+const RETIRED_REF = /^npc:/;
+const withoutRetiredRefs = (order: readonly string[]): string[] => order.filter((r) => !RETIRED_REF.test(r));
+const withoutRetiredPairs = (tree: readonly (readonly [string, string])[]): [string, string][] =>
+  tree.filter(([c, p]) => !RETIRED_REF.test(c) && !RETIRED_REF.test(p)).map(([c, p]) => [c, p]);
 
 /**
  * FCW-30 (`docs/specs/2026-10-27-creator-rules-contract.md` §4; a browser adaptation with no original): the layout's
@@ -1423,7 +1411,7 @@ export interface LayoutMarker {
   yaw: number;
   locked?: true;
 }
-/** `team` for players (`SpawnMarker.team`), `side` and `type` for NPCs (`NpcMarker`'s), neither for items. */
+/** `team` for players (`SpawnMarker.team`), `side` and `type` (a character type of the map) for NPCs, neither for items. */
 export interface LayoutSpawner {
   id: string;
   source: SpawnerSource;
@@ -1662,18 +1650,7 @@ export function parseLayout(text: string): Layout {
       const id = authoredId(s["id"], `spawn ${i}`);
       return { team: s["team"], p: [x!, y!, z!] as [number, number, number], yaw: s["yaw"], ...(locked ? { locked: true as const } : {}), ...(id ? { id } : {}) };
     }),
-    ...(raw["npcs"] === undefined ? {} : {
-      npcs: (Array.isArray(raw["npcs"]) ? raw["npcs"] : [null]).map((n, i): NpcMarker => {
-        if (!isObj(n) || (n["side"] !== "seal" && n["side"] !== "terrorist") || !Number.isInteger(n["type"]) || (n["type"] as number) < 0
-          || (n["type"] as number) > 31 || !Array.isArray(n["p"]) || n["p"].length !== 3 || !n["p"].every(isNum) || !isNum(n["yaw"])) {
-          throw new Error(`npc ${i} is not a side, a character type, a place and a yaw`);
-        }
-        const [x, y, z] = n["p"] as number[];
-        const locked = lockedFlag(n["locked"], `npc ${i} lock`);
-        const id = authoredId(n["id"], `npc ${i}`);
-        return { side: n["side"], type: n["type"] as number, p: [x!, y!, z!] as [number, number, number], yaw: n["yaw"], ...(locked ? { locked: true as const } : {}), ...(id ? { id } : {}) };
-      }),
-    }),
+    // `npcs`: the retired NPC object's (`retiredNpcCount`), read and dropped.
     ...(raw["hostages"] === undefined ? {} : {
       hostages: (Array.isArray(raw["hostages"]) ? raw["hostages"] : [null]).map((h, i): HostageMarker => {
         if (!isObj(h) || !Array.isArray(h["p"]) || h["p"].length !== 3 || !h["p"].every(isNum) || !isNum(h["yaw"])) {
@@ -1858,12 +1835,12 @@ export function parseLayout(text: string): Layout {
     ...(raw["order"] === undefined ? {} : (() => {
       const why = orderWhy(raw["order"]);
       if (why) throw new Error(why);
-      return { order: [...(raw["order"] as string[])] };
+      return { order: withoutRetiredRefs(raw["order"] as string[]) };
     })()),
     ...(raw["tree"] === undefined ? {} : (() => {
       const why = treeWhy(raw["tree"]);
       if (why) throw new Error(why);
-      return { tree: (raw["tree"] as [string, string][]).map(([c, p]) => [c, p] as [string, string]) };
+      return { tree: withoutRetiredPairs(raw["tree"] as [string, string][]) };
     })()),
     ...(raw["hiddenData"] === undefined ? {} : {
       hiddenData: (Array.isArray(raw["hiddenData"]) ? raw["hiddenData"] : [null]).map((h, i) => {
@@ -1978,7 +1955,10 @@ export const AUTHORED_ID = /^[A-Za-z0-9_.-]{1,64}$/;
  */
 export const ID_PREFIX = Object.freeze({ piece: "p", spawn: "s", npc: "n", bomb: "b", site: "bs" } as const);
 
-/** The record's ids, each list in its rows' order. `npcs`, `bomb` and `sites` only when the record has those rows. */
+/**
+ * The record's ids, each list in its rows' order. `bomb` and `sites` only when the record has those rows; `npcs` only in
+ * an older record, its retired NPC rows' (`retiredNpcCount`): read, never written.
+ */
 export interface RecordIds {
   pieces: string[];
   spawns: string[];
@@ -1991,7 +1971,6 @@ function explicitIds(l: Layout): string[] {
   const out: string[] = [];
   for (const p of l.pieces) if (p.id !== undefined) out.push(p.id);
   for (const s of l.spawns) if (s.id !== undefined) out.push(s.id);
-  for (const n of l.npcs ?? []) if (n.id !== undefined) out.push(n.id);
   const bomb = l.objectives?.bomb;
   if (bomb?.start && l.ids?.bomb !== undefined) out.push(l.ids.bomb);
   (bomb?.sites ?? []).forEach((_, i) => { const id = l.ids?.sites?.[i]; if (id !== undefined) out.push(id); });
@@ -2026,7 +2005,6 @@ export function layoutIds(l: Layout): RecordIds {
   const owned = {
     pieces: l.pieces.map((p) => own(p.id)),
     spawns: l.spawns.map((s) => own(s.id)),
-    npcs: (l.npcs ?? []).map((n) => own(n.id)),
     bomb: bomb?.start ? own(l.ids?.bomb) : undefined,
     sites: (bomb?.sites ?? []).map((_, i) => own(l.ids?.sites?.[i])),
   };
@@ -2043,7 +2021,6 @@ export function layoutIds(l: Layout): RecordIds {
     pieces: owned.pieces.map((id, i) => take(ID_PREFIX.piece, i, id)),
     spawns: owned.spawns.map((id, i) => take(ID_PREFIX.spawn, i, id)),
   };
-  if (l.npcs?.length) ids.npcs = owned.npcs.map((id, i) => take(ID_PREFIX.npc, i, id));
   if (bomb?.start) ids.bomb = take(ID_PREFIX.bomb, 0, owned.bomb);
   if (bomb?.sites.length) ids.sites = owned.sites.map((id, i) => take(ID_PREFIX.site, i, id));
   return ids;
@@ -2059,7 +2036,6 @@ export function withIds(l: Layout): Layout {
   const copy = json(l);
   copy.pieces.forEach((p, i) => { p.id = ids.pieces[i]!; });
   copy.spawns.forEach((s, i) => { s.id = ids.spawns[i]!; });
-  copy.npcs?.forEach((n, i) => { n.id = ids.npcs![i]!; });
   delete copy.ids;
   const marks: LayoutObjectiveIds = {};
   if (ids.bomb !== undefined) marks.bomb = ids.bomb;
@@ -2105,7 +2081,7 @@ export const RECORD_LIMITS = { name: 48, assets: 256, pieces: 2000, spawns: 48, 
  * extractionZones); the file's JSON path bounds none, so a lobby's create checks the same number
  * (`placedKindsPast`; central `forgeLobby.ts` `layoutWithinBounds`, `match/src/forgeSimMap.ts` `composeForgeSimMap`),
  * and the page's Check says it first. The rules entities and the bomb's sites are bounded by the parse already
- * (`RECORD_ENTITIES_MAX`, `BOMB_SITES_MAX`); the NPC markers by central (`FORGE_NPCS_MAX`).
+ * (`RECORD_ENTITIES_MAX`, `BOMB_SITES_MAX`).
  */
 export const PLACED_KINDS = [
   "hostages", "extractionZones", "tacPoints", "respawns", "flares", "scenicViews", "turrets", "doors", "gates", "barriers",
@@ -2163,6 +2139,7 @@ export type PieceRow = [asset: number, x: number, y: number, z: number, yaw: num
  */
 export type PoseRow = [piece: number, pitch: number, roll: number, sx: number, sy: number, sz: number];
 export type SpawnRow = [team: "A" | "B", x: number, y: number, z: number, yaw: number, locked?: true];
+/** An older record's NPC marker row: the retired NPC object's (`retiredNpcCount`), read and dropped, never written. */
 export type NpcRow = [side: "seal" | "terrorist", type: number, x: number, y: number, z: number, yaw: number, locked?: true];
 /** A placed hostage's record row (`Layout.hostages`, a browser adaptation): its place on the lattice, whole degrees. */
 export type HostageRow = [x: number, y: number, z: number, yaw: number, more?: { name?: string; character?: string; source?: string; locked?: true }];
@@ -2965,11 +2942,6 @@ export function recordOfLayout(l: Layout, name: string): CreatorLayoutRecord {
   if (l.order?.length) record.order = [...l.order];
   if (l.measurements?.length) record.measurements = measurementsOf(l.measurements);
   if (l.paths?.length) record.paths = pathsOf(l.paths);
-  if (l.npcs?.length) record.npcs = l.npcs.map((n): NpcRow => {
-    const row: NpcRow = [n.side, n.type, tenth(n.p[0]), tenth(n.p[1]), tenth(n.p[2]), wholeDeg(n.yaw)];
-    if (n.locked === true) row[6] = true;
-    return row;
-  });
   if (l.hostages?.length) record.hostages = l.hostages.map((h): HostageRow => {
     const row: HostageRow = [tenth(h.p[0]), tenth(h.p[1]), tenth(h.p[2]), wholeDeg(h.yaw)];
     const more = { ...(h.name ? { name: h.name } : {}), ...(h.character ? { character: h.character } : {}), ...(h.source ? { source: h.source } : {}), ...(h.locked === true ? { locked: true as const } : {}) };
@@ -3098,14 +3070,12 @@ export function layoutOfRecord(r: AnyLayoutRecord): Layout {
   if (!isV2(r) && r.movedData && Object.keys(r.movedData).length) layout.movedData = movedDataOf(r.movedData);
   if (!isV2(r) && r.aiSoil && Object.keys(r.aiSoil).length) layout.aiSoil = aiSoilOf(r.aiSoil);
   if (!isV2(r) && r.geometry) layout.geometry = r.geometry;
-  if (!isV2(r) && r.tree?.length) layout.tree = r.tree.map(([c, p]) => [c, p] as [string, string]);
+  if (!isV2(r) && r.tree?.length) { const tree = withoutRetiredPairs(r.tree); if (tree.length) layout.tree = tree; }
   if (!isV2(r) && r.folders?.length) layout.folders = r.folders.map((f) => ({ name: f.name }));
-  if (!isV2(r) && r.order?.length) layout.order = [...r.order];
+  if (!isV2(r) && r.order?.length) { const order = withoutRetiredRefs(r.order); if (order.length) layout.order = order; }
   if (!isV2(r) && r.measurements?.length) layout.measurements = measurementsOf(r.measurements);
   if (!isV2(r) && r.paths?.length) layout.paths = pathsOf(r.paths);
-  if (r.npcs?.length) layout.npcs = r.npcs.map(([side, type, x, y, z, yaw, locked], i): NpcMarker => ({
-    side, type, p: [x, y, z], yaw: rad(yaw), ...(locked === true ? { locked: true as const } : {}), ...ownId(ids?.npcs?.[i], ID_PREFIX.npc, i),
-  }));
+  // `r.npcs`: an older record's retired NPC rows (`retiredNpcCount`), dropped.
   if (!isV2(r) && r.hostages?.length) layout.hostages = r.hostages.map(([x, y, z, yaw, more]): HostageMarker => ({
     p: [x, y, z], yaw: rad(yaw), ...(more?.locked === true ? { locked: true as const } : {}),
     ...(more?.name ? { name: more.name } : {}), ...(more?.character ? { character: more.character } : {}), ...(more?.source ? { source: more.source } : {}),
@@ -3865,7 +3835,7 @@ export function readCreatorRecord(text: string, options: ReadRecordOptions = {})
     const why = checkCreatorRecord(raw, options);
     if (why) throw new Error(`not a forge layout: ${why}`);
     const r = raw as unknown as AnyLayoutRecord;
-    record = isV2(r) ? recordOfLayout(layoutOfRecord(r), r.name) : json(r);
+    record = isV2(r) ? recordOfLayout(layoutOfRecord(r), r.name) : withoutRetiredNpcs(json(r));
     // FN-4: a version-4 record whose angles are all whole is read leniently and given back as version 3, the one text a
     // whole-degree layout has (`recordOfLayout` writes 4 only for an angle off the whole degree)
     if (record.version === RECORD_VERSION_FINE_ANGLES && !hasFineAngles(record)) record.version = RECORD_VERSION;
@@ -3873,6 +3843,15 @@ export function readCreatorRecord(text: string, options: ReadRecordOptions = {})
   const why = checkCreatorRecord(record, options);
   if (why) throw new Error(`not a forge layout: ${why}`);
   return { record, warnings: carryWarnings(record), missing: missingPackRefs(record.requires ?? [], options.available ?? []) };
+}
+
+/** An older v3 record with the retired NPC object's rows, ids and Outliner places taken out (`retiredNpcCount`). */
+function withoutRetiredNpcs(r: CreatorLayoutRecord): CreatorLayoutRecord {
+  delete r.npcs;
+  delete r.ids.npcs;
+  if (r.order) { r.order = withoutRetiredRefs(r.order); if (!r.order.length) delete r.order; }
+  if (r.tree) { r.tree = withoutRetiredPairs(r.tree); if (!r.tree.length) delete r.tree; }
+  return r;
 }
 
 /**

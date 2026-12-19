@@ -314,7 +314,7 @@ describe('the review\'s F1: a later round\'s released wave is driven by the real
       auto: false, launchCountdownS: 0, roundSeconds: 360, soloSide: seats.sideOf, ruleHost: host,
       beforeStep: () => { seats.flush(); brain?.step(); }, beforeRoundStart: () => seats.beforeRound(),
     });
-    brain = await NpcBrain.create(loop.room, [], { version: 2, map: 'MP99', nodes: [] }, () => 0.5);
+    brain = await NpcBrain.create(loop.room, { version: 2, map: 'MP99', nodes: [] }, () => 0.5);
     const room = loop.room;
     expect(room.hello(1, { send() {}, close() {} }, { type: 'hello', version: PROTOCOL_VERSION, name: 'FORGE', map: 'MP99' })).toBe(true);
     const living = (): number[] => room.lobby.players().filter((m) => m.team === 'terrorist' && room.player(m.id)?.alive).map((m) => m.id);

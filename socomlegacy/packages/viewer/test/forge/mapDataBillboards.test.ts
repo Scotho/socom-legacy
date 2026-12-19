@@ -56,7 +56,7 @@ describe('billboardSpecs', () => {
     expect(MAP_DATA_KIND_TOGGLES.find((t) => t.id === 'slots')!.kinds).toEqual(['slotA', 'slotB', 'userSpawnA', 'userSpawnB']);
     expect(MAP_DATA_KIND_TOGGLES.find((t) => t.id === 'doors')!.kinds).toEqual(['doors', 'userDoors']);
     // Only user data's split: the user's own kinds by their name.
-    expect(['userDoors', 'userNpcs'].every(isUserMarkKind)).toBe(true);
+    expect(['userDoors', 'userProps'].every(isUserMarkKind)).toBe(true);
     expect(['doors', 'slotA', 'mapProps'].some(isUserMarkKind)).toBe(false);
   });
 
@@ -78,7 +78,6 @@ describe('billboardSpecs', () => {
     for (const k of Object.keys(MAP_DATA_MARKS)) expect(MAP_DATA_MARKS[k], k).not.toHaveProperty('shape');   // every mark a disc
     expect(userMarkKind({ piece: true })).toBe('userProps');
     expect(userMarkKind({ team: 'B' })).toBe('userSpawnB');
-    expect(userMarkKind({ npc: true })).toBe('userNpcs');
     expect(user.find((t) => t.id === 'userObjectives')!.kinds).toEqual(['userBombStart']);
     expect(userMarkKind({ bomb: 'start' })).toBe('userBombStart');
     expect(userMarkKind({ bomb: 'terrorist' })).toBe('userSiteTerrorist');
@@ -123,11 +122,10 @@ describe('billboardSpecs', () => {
     const rows = billboardRows();
     const ids = rows.flatMap((r) => ('toggle' in r ? [r.toggle.id] : []));
     expect([...ids].sort()).toEqual(MAP_DATA_KIND_TOGGLES.map((t) => t.id).sort());
-    expect(rows.filter((r) => 'heading' in r).map((r) => ('heading' in r ? r.heading : ''))).toEqual(['Spawn', 'Objects', 'Demolition \u00b7 Breach', 'Escort \u00b7 Extraction', 'Info', 'Other']);
+    expect(rows.filter((r) => 'heading' in r).map((r) => ('heading' in r ? r.heading : ''))).toEqual(['Spawn', 'Objects', 'Demolition \u00b7 Breach', 'Escort \u00b7 Extraction', 'Info']);
     expect(ids.indexOf('damage')).toBe(ids.indexOf('flares') + 1);         // Objects, beside the Triggers dropdown
-    // Emitters with the objects, no cranes (the Forge's owner (OT.R112), 2026-12-02); Other holds the NPCs alone.
+    // Emitters with the objects, no cranes (the Forge's owner (OT.R112), 2026-12-02); the NPC object is retired, so Other is empty.
     expect(ids.indexOf('ambients')).toBe(ids.indexOf('damage') + 1);
     expect(ids).not.toContain('cranes');
-    expect(ids.slice(-1)).toEqual(['userNpcs']);
   });
 });

@@ -30,7 +30,11 @@ import {
 import { builtProjectSounds, decodeSoundFile, PROJECT_SOUND_BANK_FILE, PROJECT_SOUND_LIST, projectSoundBank, projectSoundData, projectSoundNames, shippedSoundFile, wavOf, type ProjectSoundBank } from './projectSound';
 import { floorLookOf } from './geometry/blank';
 import { compileGeometry, discCopyIds, foreignCopy, geometryOfMap, type GeoObjectCopy, type WorldGeometry } from './geometry/world';
-import { glbGeometry, glbImages, type GlbImage } from './geometry/glbGeometry';
+import { glbGeometry, glbImages, glbMaterialAlpha, glbMaterialImages, glbPoints, glbSummary, type GlbImage, type GlbSummary } from './geometry/glbGeometry';
+import { alphaOfPixels, GLTF_ALPHA_DEFAULT, imageTextureFlags, importImageBytes, type MaterialAlpha } from './importAlpha';
+import { bytesMark, importedPropMap } from './importedPropMap';
+import { modelImportPreview } from './modelImportPreview';
+import { bakeModelImport, boundsUnder, defaultModelImport, modelConvexHull, textureStemOf, type ModelHull, MODEL_SCALE_MAX_ADAPTATION, MODEL_SCALE_MIN_ADAPTATION, modelImportGeometry, modelImportMatrix, modelImportWarnings, unbakeModelImport, type ModelImportAs, type ModelImportSettings, type ModelPivot, type ModelSides, type ModelUp, type ModelUnits } from './modelImport';
 import { geometryPreview, type GeometryPreview, type PreviewImage } from './geometry/previewMesh';
 import { MODEL_PACK_LIMITS } from '../modelPack';
 import { CLUTTER_PATH_ROOT, findLadders, materialTable, HOSTAGE_START_LIFT_READING, probeGround, spawnsFor, zonesOfKind, type GlobalLighting, type Grid, type Ladder, type SpawnSlot, type WorldPoly, type EffectProgram, type ClutterPrototype } from '@s2u/scene';
@@ -53,6 +57,10 @@ import { Overlays, slotBoxSegments } from '../overlays';
 import { DoorPage } from '../doorPage';
 import { Play, type PlayClips } from '../play';
 import { createRenderer, type ViewerRenderer } from '../renderer';
+import { droppedFiles, IMPORT_ASSET_ACCEPT, sortImports, type ImportKind } from './importAsset';
+import { swapCopyVisual } from './contentCopies';
+import { bindAssetTilePicks, createAssetMode, type AssetMode, type AssetPlay, type AssetSession } from './assetMode';
+import { definitionWithHulls, hullsOfDefinition, shapeSettings, type ShapeSetting, type V3 } from './propEdit';
 import { visualPostSeams, type VisualPostSeams } from '../visualPostSeam';
 import { createExtensionHost, type ExtensionHost } from '../packs/systems/host';
 import { PackApplier, collectOnHint, pageHintFlags, pageTextureChoice } from '../packs/pagePacks';
@@ -115,7 +123,6 @@ import { LoadingPanel } from '../loadingPanel';
 import { mapStill } from './mapStills';
 import { openingStand, randomStand, standFromHere, walkFeet } from './playFromHere';
 import { checkMap, type CheckedPiece, type MapCheck } from './validate';
-import { npcsThatFit, playerSideOf } from './npcs';
 import { TRAVERSAL_CLIPS } from '../traversal';
 import { THROW_CLIPS } from '../throwPose';
 import { DEATH_CLIPS, FLINCH_CLIPS } from '../net/deaths';
@@ -128,11 +135,11 @@ import {
   createMenuSections, PAD_MENU_INPUT, PadMenu, pagedSections, sectioned, splitAtHeadings, type MenuItem, type MenuSections, type MenuSectionSpec,
 } from './padMenu';
 import { matchBackWords, menuCard, placeMenuCard } from './menuView';
-import { buildHullView, drawHullLegend, HULL_FAINT_OPACITY, hullFaceMaterial, hullLineMaterial, hullViewBuffers, type HullColourBy, type HullViewPoly } from './hull';
+import { buildHullView, drawHullLegend, HULL_FAINT_OPACITY, hullFaceMaterial, hullLineMaterial, hullViewBuffers, MATERIAL_COUNT, materialLabel, type HullColourBy, type HullViewPoly } from './hull';
 import {
-  archiveStem, assetId, DEFAULT_SETTINGS, emptyLayout, newLayout, originalTimeOf, FORGE_GAME_TYPE_NAME, LAYOUT_NAME_MAX, layoutDownloadName, layoutIds, modeCaption, NPC_BEHAVIOURS, parseAssetId, parseCamera,
+  archiveStem, assetId, DEFAULT_SETTINGS, emptyLayout, newLayout, originalTimeOf, FORGE_GAME_TYPE_NAME, LAYOUT_NAME_MAX, layoutDownloadName, layoutIds, modeCaption, parseAssetId, parseCamera,
   serializeLayout, settingsOf, withIds, placementKey, type LightRigSetting, type BombObjectives, type Piece, type ForgeGameType, type Layout, type LayoutBase, type LayoutCamera, type LayoutSettings,
-  type NpcBehaviour, BOMB_SITE_REACH, clutterTargetRefusal, evenlyScaled, } from './layout';
+  BOMB_SITE_REACH, clutterTargetRefusal, evenlyScaled, } from './layout';
 import { blankFloorOf, bombMarkerPlaysIn, breachReady, forgeTypeUnplayable, usesBaseBomb, type ObjectiveMap } from './objectives';
 import { under as mapUnder } from '../mapMeta';
 import type { SoundBankKind, WeaponSoundEntry } from '../soundData';
@@ -179,7 +186,7 @@ import {
 import { createWorkspaceDock, ForgePanelError, optionWithNote, type ForgePanel, type ForgeShell, type ForgeShellPage } from './shell/panel';
 import { createDockShell, type DockNode } from './shell/dockShell';
 import {
-  createFocusLeases, panelContext, type CharacterRow, type ForgeDropProjection, type ForgeEditor, type ForgePageContext, type ForgePalette, type ForgePanelContext, type ForgeUi,
+  createFocusLeases, panelContext, type ForgeDropProjection, type ForgeEditor, type ForgePageContext, type ForgePalette, type ForgePanelContext, type ForgeUi,
   type PaletteRow, type StagedPiece,
 } from './shell/context';
 import { drawLegend, legendFor, type LegendContext } from './shell/legend';
@@ -195,6 +202,7 @@ import { markSvg } from './markIcons';
 import { installTooltips } from './tooltip';
 import { installLegendFolds } from './legendFold';
 import { closeToolMenus, toolMenu, type ToolMenu } from './toolMenu';
+import { closeContextMenu, contextMenuOpen, openContextMenu, preventBrowserMenu, type ContextEntry } from './contextMenu';
 import { onToolsPlaceChange, setToolsPanelExpanded, toolsPanelExpanded, toolsPlace } from './toolsPanel';
 import { createToolSettingsDock, TOOL_SETTINGS_PANEL } from './toolSettingsDock';
 import { buildInspector, inspectorPanel, dataRows, showInspectorData, type InspectorEditor } from './panels/inspectorPanel';
@@ -244,7 +252,7 @@ import { canvasLabel, createRulesGizmos } from './rulesGizmos';
 import { bombOfMarkerStates, bombRestOf, layoutObjectivesOf, markersOfBomb, type BombMarkerState } from './bombMarkers';
 import { autosaveUnreadable, layoutOfRecord, RECORD_LIMITS, recordOfLayout, savedLayoutHasWork, type PieceRow } from './record';
 import {
-  checkForgeRules, FORGE_AUTHORING_SCHEMA, FORGE_AUTHORING_VERSION, forgeAuthoringText, forgeModeList, layoutOfAuthoring, parseForgeLayout, readForgeAuthoring,
+  checkForgeRules, FORGE_AUTHORING_SCHEMA, FORGE_AUTHORING_VERSION, forgeAuthoringText, forgeModeList, layoutOfAuthoring, parseForgeLayout, readForgeAuthoring, retiredNpcsOf,
   refusalWords, shareRefusal, type ForgeLayout, type ForgeRulesDraft,
 } from './rulesAuthoring';
 import { forgePlayRules, forgeRuleHost, playRulesSeed, ruleNamesOf } from './matchRules';
@@ -263,7 +271,6 @@ import {
   timeSetting,
 } from './settings';
 import { libraryProps, palette, type PaletteEntry } from './library';
-import { standingPose } from './figure';
 import { ASSET_DRAG_MIME } from './assetDrag';
 import { forgeKeyAction, forgeLeaseExit, forgeToolKeyHelp, forgeToolKeyLabel, type ForgeKeyState } from './keys';
 import { commandKeyEvent, isShortcut, keyLabel, keysLabel, keysOf, keysPaused, loadKeyboardLayout, onShortcutsChange, SHORTCUT_COMMANDS, shortcutCommand } from './shortcuts';
@@ -272,7 +279,7 @@ import { applyForgeTheme } from './theme';
 import { propRow } from './panels/propGrid';
 import { servedTreeFallsBackToDisc } from './servedFallback';
 import {
-  blockPiece, bombMarker, extractionZoneMarker, ghostRing, hostageMarker, pointMarker, respawnMarker, zoneOutlines, FORGE_BLOCK, forgeRootOf, missingPiece, npcMarker, PieceLibrary, setSlotCellsShown, spawnMarker, type BombMarkerKind,
+  blockPiece, bombMarker, extractionZoneMarker, ghostRing, hostageMarker, pointMarker, respawnMarker, zoneOutlines, FORGE_BLOCK, forgeRootOf, missingPiece, PieceLibrary, setSlotCellsShown, spawnMarker, type BombMarkerKind,
 } from './pieces';
 import {
   clipOf, DEFAULT_GRID_STEP, DEFAULT_TURN_STEP, GRID_STEP_LADDER, onLadder, pastedPlaces, placementGridOf, stepLabel, TURN_STEP_LADDER,
@@ -445,18 +452,15 @@ const parseTextureAsset = (asset: string): { source: string; name: string } | nu
   const m = TEXTURE_ASSET.exec(asset);
   return m ? { source: m[1]!, name: m[2]! } : null;
 };
-type ObjectTab = 'props' | 'geometry' | 'texture' | 'characters' | 'sound' | 'effect' | 'ambient' | 'door' | 'ladder' | 'turret' | 'barrier' | 'switch' | 'gate' | 'flare';
+type ObjectTab = 'props' | 'geometry' | 'texture' | 'sound' | 'effect' | 'ambient' | 'door' | 'ladder' | 'turret' | 'barrier' | 'switch' | 'gate' | 'flare';
 /**
  * The asset browser's tabs (the Forge's owner (crispy, OT.R112), 2026-11-13: "the cleanest separations of asset/object types ... the true asset
  * engine types"): the disc's own kinds of asset -- its props (models), its characters (`chartype`), its sounds (the
  * banks and their `sounds.rdr` entries) and its programs (zAnim: self-starting ambient ones and called effects alike)
  * -- then the scene objects a map's copy is placed whole as (each the Place tool's), kept as they were for now.
  */
-/** The Characters tab shown: off for now (the Forge's owner (crispy, OT.R112), 2026-11-13: "hide the character assets for now"). */
-const CHARACTERS_TAB_SHOWN = false;
 const OBJECT_TABS: readonly (readonly [ObjectTab, string])[] = [
-  // Characters hidden for now (the Forge's owner (crispy, OT.R112), 2026-11-13: placed NPCs are the Forge's own, not a disc object; `CHARACTERS_TAB_SHOWN`).
-  ['props', 'Props'], ...(CHARACTERS_TAB_SHOWN ? [['characters', 'Characters'] as const] : []),
+  ['props', 'Props'],
   // The map geometry a disc map is made of, and the project's own models taken in as geometry (the owner, 2026-11-27:
   // "a new geometry asset type ... for disc maps, we should see all the map's section/geometry in our asset browser").
   ['geometry', 'Geometry'],
@@ -481,6 +485,8 @@ const tabWords = (word: string): string => { const w = word.toLowerCase(); retur
 
 /** A disc object a tile names: its map and its name there. */
 type ObjectRef = { source: string; name: string };
+/** A model its import window took (`importFiles`): its file's name, its name in the project, its bytes with the settings baked in, and solid or not. */
+type ImportedModel = { file: string; name: string; bytes: Uint8Array; solid: boolean; hull: ModelHull | null; textureStem: string | null; surface: number | null };
 /** The object kinds an asset id names (a ladder is a prop: its tile is its prop's own id). */
 type ObjectKind = 'door' | 'turret' | 'gate' | 'barrier' | 'flare' | 'switch' | 'ambient';
 /**
@@ -505,7 +511,7 @@ const parseObjectAsset = (asset: string): { kind: ObjectKind; source: string; na
 const SWITCH_LOOK_SOURCE = 'LOOK';
 const SWITCH_LOOK_TILES: readonly (readonly [SwitchLookId, string])[] = [['lever', "Lever panel (Death Trap's)"], ['radio', "Radio (Sujo's)"]];
 
-type Mode = 'select' | 'spawnA' | 'spawnB' | 'respawnA' | 'respawnB' | 'npc' | 'hostage' | 'zone' | 'point' | 'view' | 'turret' | 'door' | 'ladder' | 'gate' | 'barrier' | 'flare' | 'bomb' | 'siteSeal' | 'siteTerrorist' | 'switch' | 'ambient';
+type Mode = 'select' | 'spawnA' | 'spawnB' | 'respawnA' | 'respawnB' | 'hostage' | 'zone' | 'point' | 'view' | 'turret' | 'door' | 'ladder' | 'gate' | 'barrier' | 'flare' | 'bomb' | 'siteSeal' | 'siteTerrorist' | 'switch' | 'ambient';
 /** An object of the objects' row (and the asset browser's object tiles) that spawns (`spawnAtCentre`). */
 type SpawnKind = Exclude<Mode, 'select'>;
 /** A browser adaptation (an agent instrument): how often, and how long apart, `assets.browse` reads a tab still reading (5 s in all). */
@@ -703,6 +709,9 @@ const ICON: Record<string, string> = {
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
   // The History panel's tab (2026-12-08): a clock turned back.
   panelHistory: '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 2"/>',
+  // The UV Editor's (the Forge's owner (crispy, OT.R112), 2026-12-18: "add an icon for the uv editor window"): the U and V axes, a face's
+  // skewed outline laid on them, its corners the uvs.
+  panelUv: '<path d="M4 3v17h17"/><path d="M8 16l2.5-8 8 2-2.5 6z"/><circle cx="8" cy="16" r="1"/><circle cx="10.5" cy="8" r="1"/><circle cx="18.5" cy="10" r="1"/><circle cx="16" cy="16" r="1"/>',
   redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>',
   lobby: '<circle cx="8" cy="8" r="3"/><circle cx="16" cy="8" r="3"/><path d="M2 20c0-4 3-6 6-6s6 2 6 6M10 20c0-4 3-6 6-6s6 2 6 6"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/>',
@@ -1003,7 +1012,7 @@ export function newLayoutDropWords(pieces: number, rules: boolean, entities: num
 }
 
 /** Each tool's name as the page says it (the status line, the pad's pop, the help card's key rows: `forgeToolKeyHelp`). */
-const TOOL_NAMES: Record<Mode, string> = { ambient: 'Emitter', select: 'Select', spawnA: 'Spawn SEAL', spawnB: 'Spawn Terrorist', respawnA: 'Respawn SEAL', respawnB: 'Respawn Terrorist', npc: 'NPC', hostage: 'Hostage', zone: 'Extraction zone', turret: 'Turret', door: 'Door', gate: 'Gate', barrier: 'Damage trigger', switch: 'Switch', ladder: 'Ladder', flare: 'Flare', point: 'Tactical point', view: 'Spectator view', bomb: 'Bomb', siteSeal: 'Site SEAL', siteTerrorist: 'Site Terrorist' };
+const TOOL_NAMES: Record<Mode, string> = { ambient: 'Emitter', select: 'Select', spawnA: 'Spawn SEAL', spawnB: 'Spawn Terrorist', respawnA: 'Respawn SEAL', respawnB: 'Respawn Terrorist', hostage: 'Hostage', zone: 'Extraction zone', turret: 'Turret', door: 'Door', gate: 'Gate', barrier: 'Damage trigger', switch: 'Switch', ladder: 'Ladder', flare: 'Flare', point: 'Tactical point', view: 'Spectator view', bomb: 'Bomb', siteSeal: 'Site SEAL', siteTerrorist: 'Site Terrorist' };
 
 export async function mountForge(doc: Document = document, options?: MountForgeOptions): Promise<ForgeShell> {
   const held: { shell?: ForgeShell } = {};
@@ -1092,20 +1101,20 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const soundInput = el(doc, 'input');
   soundInput.type = 'file';
   soundInput.accept = '.wav,.ogg,.mp3,audio/wav,audio/ogg,audio/mpeg';
+  // File > Import Asset: one chooser for every kind, each file handed to its kind's own input (`./importAsset`).
+  const assetInput = el(doc, 'input');
+  assetInput.type = 'file';
+  assetInput.accept = IMPORT_ASSET_ACCEPT;
+  assetInput.multiple = true;                                // several assets at once (2026-12-18)
+  assetInput.hidden = true;
   soundInput.multiple = true;
   soundInput.hidden = true;
-  const geometryFileInput = el(doc, 'input');
-  geometryFileInput.type = 'file';
-  geometryFileInput.accept = '.glb,model/gltf-binary';
-  geometryFileInput.multiple = true;
-  geometryFileInput.hidden = true;
   const modeBtns: Record<Mode, HTMLButtonElement> = {
     select: tool('select', 'Select', 'Select'),
     spawnA: tool('spawn', 'Spawn SEAL', 'Place a team A spawn (SEALs)', 'fx-team-a'),
     spawnB: tool('spawn', 'Spawn Terrorist', 'Place a team B spawn (Terrorists)', 'fx-team-b'),
     respawnA: tool('spawn', 'Respawn SEAL', "Place a team A respawn point (SEALs): where the SEALs respawn, beside the map's own", 'fx-team-a'),
     respawnB: tool('spawn', 'Respawn Terrorist', "Place a team B respawn point (Terrorists): where the Terrorists respawn, beside the map's own", 'fx-team-b'),
-    npc: tool('npc', 'NPC', 'Place an NPC: the character chosen under Characters'),
     door: tool('npc', 'Door', "Place a door: a copy of a disc map's own (the palette's, or Frostfire's), its hinge at the view's centre"),
     gate: tool('npc', 'Gate', "Place a gate: a copy of a disc map's own (Death Trap's or Enowapi's), its lever prompt at the gate; it slides on its lever and C4 wrecks it"),
     barrier: tool('npc', 'Damage trigger', "Place a damage trigger: a copy of a disc map's own destructible whose death runs its program -- a C4 barrier (C4 or an RPG wrecks it) or a hit trigger (health 0: any hit sets it off, never C4; Fish Hook's planks)"),
@@ -1131,7 +1140,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   // Each tool's key in its tooltip (`./keys` `forgeToolKeyLabel`: Q, then the number keys in the tools row's order).
   for (const [m, b] of Object.entries(modeBtns)) { if (m === 'select') continue; const base = b.title; keyTitled(b, () => { const k = forgeToolKeyLabel(m); return k ? base + key(k) : base; }); }
   // The tools that place a spawn or a bomb marker wear that placement's billboard (`markBadge`), as its mark and its row do.
-  for (const [mode, kind] of [['spawnA', 'userSpawnA'], ['spawnB', 'userSpawnB'], ['respawnA', 'userRespawnA'], ['respawnB', 'userRespawnB'], ['npc', 'userNpcs'], ['hostage', 'userEscortees'], ['zone', 'userTacZones'], ['turret', 'userTurrets'], ['door', 'userDoors'], ['ladder', 'userLadders'], ['flare', 'userFlares'], ['gate', 'userGates'], ['barrier', 'userBarriers'], ['switch', 'userSwitches'], ['point', 'userTacPoints'], ['view', 'userScenicViews'], ['bomb', 'userBombStart'], ['siteSeal', 'userSiteSeal'],
+  for (const [mode, kind] of [['spawnA', 'userSpawnA'], ['spawnB', 'userSpawnB'], ['respawnA', 'userRespawnA'], ['respawnB', 'userRespawnB'], ['hostage', 'userEscortees'], ['zone', 'userTacZones'], ['turret', 'userTurrets'], ['door', 'userDoors'], ['ladder', 'userLadders'], ['flare', 'userFlares'], ['gate', 'userGates'], ['barrier', 'userBarriers'], ['switch', 'userSwitches'], ['point', 'userTacPoints'], ['view', 'userScenicViews'], ['bomb', 'userBombStart'], ['siteSeal', 'userSiteSeal'],
     ['siteTerrorist', 'userSiteTerrorist'], ['ambient', 'userEmitters']] as const) {
     modeBtns[mode].querySelector('svg.fx-ico')?.insertAdjacentHTML('beforebegin', markBadge(kind));
     modeBtns[mode].querySelector('svg.fx-ico')?.remove();
@@ -1225,8 +1234,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   playSettings.append(el(doc, 'div', 'fx-tool-popup-title', 'Play'));
   const playSpawnIn = playChoice('playSpawn', 'Spawn at', 'Where round 1 stands you: the floor under the camera, or one of your side’s spawns at random',
     [['camera', 'Camera location'], ['random', 'Random spawn']]);
-  const playSideIn = playChoice('playSide', 'Spawn as', 'The side you play; Auto takes the side the NPCs leave you; Spectator watches the round (the NPCs play it), as an online spectator does',
-    [['auto', 'Auto (from the NPCs)'], ['seal', 'SEAL'], ['terrorist', 'Terrorist'], ['spectator', 'Spectator (watch)']]);
+  const playSideIn = playChoice('playSide', 'Spawn as', 'The side you play; Auto the room\'s own seat (SEAL); Spectator watches the round, as an online spectator does',
+    [['auto', 'Auto (SEAL)'], ['seal', 'SEAL'], ['terrorist', 'Terrorist'], ['spectator', 'Spectator (watch)']]);
   // The original's loading screen over the match's load (research 125; the layout's Loading screen setting picks it).
   const playLoadingIn = playChoice('playLoading', 'Start', 'Straight into the match, or through the original’s loading screen while it loads',
     [['direct', 'Straight in'], ['loading', 'Loading screen'], ['lobby', 'Simulate Lobby']]);
@@ -1270,7 +1279,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   // `display: contents`), and Walk sits with Check and Create lobby -- the row's natural width at most 1260 px.
   // No base list on the toolbar (the owner, 2026-11-06): New asks for the base (`askNewMap`). `baseSel` stays, off
   // the page, the list of bases New offers and the row the current base answers to (`baseValue`).
-  const baseGroup = group(newBtn, openBtn, saveBtn, layoutNameText, file, projectFileInput, modelInput, textureInput, pictureInput, soundInput, geometryFileInput);   // Saves beside Open (the owner, 2026-11-06)
+  const baseGroup = group(newBtn, openBtn, saveBtn, layoutNameText, file, projectFileInput, modelInput, textureInput, pictureInput, soundInput);   // Saves beside Open (the owner, 2026-11-06)
   // The editor's modes (the Forge's owner (crispy, OT.R112), 2026-11-15), picked on the toolbar, each setting both bars up: Object mode, Select and
   // Place on the toolbar and the objects to place on the object bar; Modelling mode (`./geometry/editor`), the selection
   // modes (Object, Vertex, Edge, Face) on the toolbar and the modelling tools (Create, Edit, Texture, ...) on the object bar.
@@ -1287,19 +1296,22 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   editModeSel.id = 'fx-edit-mode';
   const editModeLabel = el(doc, 'label', 'fx-mode-section__label fx-bar-label', 'Mode');
   editModeLabel.htmlFor = editModeSel.id;
-  for (const [value, label] of [['object', 'Object'], ['modelling', 'Geometry'], ['navigation', 'AI Navigation']] as const) {
+  for (const [value, label] of [['object', 'Object'], ['modelling', 'Geometry'], ['navigation', 'AI Navigation'], ['asset', 'Asset Inspector']] as const) {   // "call it Asset Inspector" (the Forge's owner (crispy, OT.R112), 2026-12-18)
     const o = el(doc, 'option', '', label);
     o.value = value;
     editModeSel.append(o);
   }
   /** The mode picker's value for the editor as it stands: Object, Geometry, or Collision mode (Geometry's on the collision). */
   /** The editor as it stands: Object mode, or Geometry mode on its Geometry or its Collision layer (`isCollision`). */
-  const editModeNow = (): 'object' | 'modelling' | 'collision' | 'texture' | 'vertex' | 'displacement' | 'navigation' => (navOn ? 'navigation' : !geometry?.isActive() ? 'object'
+  const editModeNow = (): 'object' | 'modelling' | 'collision' | 'texture' | 'vertex' | 'displacement' | 'navigation' | 'asset' => (assetOn ? 'asset' : navOn ? 'navigation' : !geometry?.isActive() ? 'object'
     : geometry.isCollision() ? 'collision' : geometry.isTexturing() ? 'texture' : geometry.isVertexPainting() ? 'vertex' : geometry.isSculpting() ? 'displacement' : 'modelling');
   /** The mode picker's value: Geometry mode on either layer, AI Navigation mode, or Object mode. */
-  const editModePicked = (): 'object' | 'modelling' | 'navigation' => (navOn ? 'navigation' : geometry?.isActive() ? 'modelling' : 'object');
+  const editModePicked = (): 'object' | 'modelling' | 'navigation' | 'asset' => (assetOn ? 'asset' : navOn ? 'navigation' : geometry?.isActive() ? 'modelling' : 'object');
   /** AI Navigation mode on (`setNavigation`). */
   let navOn = false;
+  /** Asset mode on (`setAssetMode`); its stage and Inspector (`./assetMode`), made once the camera is. */
+  let assetOn = false;
+  let assetMode: AssetMode | null = null;
   // "Tools" before Select (the Forge's owner (crispy, OT.R112), 2026-11-16), as Geometry mode's "Select" and "Layer" label theirs.
   // Select as its word, no icon (the Forge's owner (OT.R112), 2026-12-01: "show the select button as text ... similar to all the other
   // modes"): Geometry and AI Navigation mode's Tools are words (`./paintTools` `PaintToolBar`), and a bare word is never
@@ -1342,15 +1354,17 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const FORGE_MODE_LAYOUTS_KEY = 's2u-forge-mode-docks';
   // AI Navigation mode keeps a layout of its own too (the Forge's owner (crispy, OT.R112), 2026-11-16: "hide the asset browser, similar to what we
   // did for the geometry mode"): its first time, the asset browser closed.
-  type EditorMode = 'object' | 'modelling' | 'navigation';
-  const modeLayouts = ((): { now: EditorMode; object?: string; modelling?: string; navigation?: string } => {
+  type EditorMode = 'object' | 'modelling' | 'navigation' | 'asset';
+  const modeLayouts = ((): { now: EditorMode; object?: string; modelling?: string; navigation?: string; asset?: string } => {
     try {
-      const raw = JSON.parse(readKey(FORGE_MODE_LAYOUTS_KEY) ?? 'null') as { now?: unknown; object?: unknown; modelling?: unknown; navigation?: unknown } | null;
+      const raw = JSON.parse(readKey(FORGE_MODE_LAYOUTS_KEY) ?? 'null') as { now?: unknown; object?: unknown; modelling?: unknown; navigation?: unknown; asset?: unknown } | null;
       return {
+        // A visit begins in Object mode, so the layout shown now is never Asset mode's (it is not entered at a load).
         now: raw?.now === 'modelling' || raw?.now === 'navigation' ? raw.now : 'object',
         ...(typeof raw?.object === 'string' ? { object: raw.object } : {}),
         ...(typeof raw?.modelling === 'string' ? { modelling: raw.modelling } : {}),
         ...(typeof raw?.navigation === 'string' ? { navigation: raw.navigation } : {}),
+        ...(typeof raw?.asset === 'string' ? { asset: raw.asset } : {}),
       };
     } catch { return { now: 'object' }; }
   })();
@@ -1361,6 +1375,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     modeLayouts.now = to;
     if (!kept || !shell.restoreLayout(kept)) {
       if (to === 'navigation') for (const w of shell.windowItems?.() ?? []) if (w.key === 'assets' && w.docked) { if (shell.closeTabOf) shell.closeTabOf(w.id); else shell.collapse(w.id); }
+    }
+    // Asset mode shows the Assets dock and the Inspector alone, every time it is entered (the Forge's owner (crispy, OT.R112), 2026-12-17:
+    // "in asset mode, only show the asset panel and the inspector panel"), whatever layout it kept.
+    if (to === 'asset') for (const w of shell.windowItems?.() ?? []) {
+      if (!w.docked || w.key === 'assets' || w.key === 'inspector' || /^(assets|inspector)$/i.test(w.title)) continue;
+      if (shell.closeTabOf) shell.closeTabOf(w.id); else shell.collapse(w.id);
     }
     try { writeKey(FORGE_MODE_LAYOUTS_KEY, JSON.stringify(modeLayouts)); } catch { /* the layouts are this visit's alone */ }
   };
@@ -1430,10 +1450,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const filters = el(doc, 'div', 'fx-asset-filters');
   const chips = el(doc, 'div', 'fx-asset-chips');
   chips.classList.add('fx-asset-chip-row');
-  const chipChars = el(doc, 'button', 'fx-chip');
-  chipChars.innerHTML = `${icon('npc')}<span class="s2u-visually-hidden">Characters</span>`;
-  chipChars.setAttribute('aria-label', 'Characters');
-  chipChars.title = 'Characters: the base map’s own player models, placed as NPCs';
   const assetViewPopupButton = el(doc, 'button', 'fx-chip fx-asset-view-popup-button');
   assetViewPopupButton.type = 'button';
   assetViewPopupButton.innerHTML = `${icon('gear')}<span class="s2u-visually-hidden">Asset view options</span>`;
@@ -1522,9 +1538,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   textureSortLabel.append(el(doc, 'span', 'fx-dim', 'Sort'), textureSortSel);
   textureSortSel.addEventListener('change', () => { writeKey(TEXTURE_SORT_KEY, textureSortSel.value); drawAssets(); });
   // The Textures tab's bar's (`drawTabBar`).
-  chipChars.hidden = true;                                     // a tab now (the Forge's owner (crispy, OT.R112), 2026-11-13): Characters
   // Phase 3 (the owner, 2026-11-26): Import, in the asset browser -- a model now; a texture and a sound later.
-  const importBtn = el(doc, 'button', 'fx-chip fx-asset-import-button', 'Import');
+  // An action button, in the accent (the Forge's owner (crispy, OT.R112), 2026-12-17: "make the import button an action button. So that it
+  // matches the accent color"; `.fx-tool.fx-action`), the asset row's chip size kept.
+  const importBtn = el(doc, 'button', 'fx-chip fx-tool fx-action fx-asset-import-button', 'Import');
   importBtn.type = 'button';
   importBtn.setAttribute('aria-haspopup', 'menu');
   importBtn.setAttribute('aria-expanded', 'false');
@@ -1544,10 +1561,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   const importTextureRow = importRow('Texture', 'texture', 'An image (.png, .jpg) laid on the map\'s geometry faces', false);
   const importSoundRow = importRow('Sound', 'sound', 'A sound (.wav, .ogg, .mp3): converted to the game\'s own sound format, placed as an emitter', false);
-  const importPropRow = importRow('Prop', 'place', 'A model (.glb) placed from the asset browser, solid by a box round it', false);
-  const importGeometryRow = importRow('Geometry', 'geometry', 'A model (.glb) taken in as the map\'s own geometry: editable faces, solid by their own shape', false);
-  importPopup.append(importPropRow, importGeometryRow, importTextureRow, importSoundRow);
-  chips.append(importBtn, chipFav, chipChars, assetViewPopupButton, assetViewPopup, importPopup);
+  // One row for a model (the owner, 2026-12-17: "Instead of having two buttons, one for prop/geometry, just have it say 3D
+  // Model"): a prop or geometry is chosen on its import window (`askModelImport`).
+  const importModelRow = importRow('3D Model', 'place', 'A model (.glb): its import window sets it a prop or the map\'s own geometry, its size, axes and collision', false);
+  importPopup.append(importModelRow, importTextureRow, importSoundRow);
+  chips.append(importBtn, chipFav, assetViewPopupButton, assetViewPopup, importPopup);
   filters.append(search, chips);
   const assetsFoot = el(doc, 'div', 'fx-assets-foot');
   assetsFoot.append(displayModes, sizeLabel);
@@ -1590,7 +1608,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   }, { signal: assetViewEvents.signal });
   /** The Objects tab as the shown kind stands: its icon and word while one of its kinds is shown, else the group's. */
   const drawObjectsTab = (): void => {
-    const shown = !showChars && OBJECT_GROUP.has(objectTab) ? objectTab : null;
+    const shown = OBJECT_GROUP.has(objectTab) ? objectTab : null;
     const word = shown ? OBJECT_TABS.find(([k]) => k === shown)?.[1] ?? '' : '';
     const own = shown ? objectTabButtons.get(shown)?.querySelector('.fx-billboard-icon, svg.fx-ico')?.outerHTML ?? '' : icon('place');
     objectsTab.innerHTML = `${own}<span class="fx-asset-tab-word">${shown ? `Objects: ${word}` : 'Objects'}</span><i class="fx-asset-caret" aria-hidden="true"></i>`;
@@ -1606,18 +1624,17 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     b.type = 'button';
     // Its icon beside its word (the owner, 2026-11-10: "add the icons next to the text"): its toolbar button's own
     // (`markBadge`, the placement's billboard), the props' their mark.
-    const own = key === 'props' ? markBadge('userProps') : key === 'geometry' ? icon('geometry') : key === 'texture' ? icon('texture') : key === 'characters' ? icon('npc') : key === 'sound' ? icon('sound') : key === 'effect' ? icon('particles')
+    const own = key === 'props' ? markBadge('userProps') : key === 'geometry' ? icon('geometry') : key === 'texture' ? icon('texture') : key === 'sound' ? icon('sound') : key === 'effect' ? icon('particles')
       : key === 'ambient' ? markBadge('userEmitters') : modeBtns[key].querySelector('.fx-billboard-icon, svg.fx-ico')?.outerHTML ?? '';
     b.innerHTML = `${own}<span class="fx-asset-tab-word">${word}</span>`;   // its word apart from its badge (a span too)
     b.setAttribute('role', 'tab');
-    b.title = key === 'props' ? "The map's props" : key === 'geometry' ? "The map's geometry, object by object, and the project's own models taken in as geometry: a click places a copy at the view's centre, a drag where it is let go" : key === 'texture' ? "The map's textures, from its asset libraries: chosen for Geometry mode's Texture (Apply, a new shape)" : key === 'characters' ? "The base map's own player models, placed as NPCs"
+    b.title = key === 'props' ? "The map's props" : key === 'geometry' ? "The map's geometry, object by object, and the project's own models taken in as geometry: a click places a copy at the view's centre, a drag where it is let go" : key === 'texture' ? "The map's textures, from its asset libraries: chosen for Geometry mode's Texture (Apply, a new shape)"
       : key === 'sound' ? "The map's sounds: each placed as an emitter that plays it (its program yours to change)"
       : key === 'effect' ? "The map's called effects (explosions, dust, sparks): each placed as an emitter that plays it (its program yours to change)"
       : key === 'ambient' ? "The map's emitters: its self-starting programs (fire, smoke, water, torches, weather) with their particles, sounds and lights, each placed as an emitter"
       : `The map's ${tabWords(word)}: click one to place it, or drag it onto the world`;
-    // Characters: the list the chip showed (`showChars`); any other tab its own list.
     b.addEventListener('click', () => {
-      if (key === 'characters') showChars = true; else { objectTab = key; showChars = false; }
+      objectTab = key;
       search.value = '';
       objectKindMenu.hidden = true;
       drawAssets();
@@ -1693,7 +1710,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   // FG-24 (FG.R18; an adaptation, no original): the layout's map settings -- the light and the fog applied live, the
   // room's options at Play; each change an edit of the layout (saved, undone and redone with it).
   const settingsDom = buildSettings(doc);
-  const { gameTypeSel, lightIn, lightReset, lightOut, fogIn, fogOut, fogReset, numIn, ffIn, npcSel, respawnIn, eqSel } = settingsDom;
+  const { gameTypeSel, lightIn, lightReset, lightOut, fogIn, fogOut, fogReset, numIn, ffIn, respawnIn, eqSel } = settingsDom;
   /**
    * FUI-1 (the review's IA-9, UX-1, UX-7, UX-12): the docks' registry -- order, open state per viewer (one key), frame,
    * visibility and teardown. The facade, the state and the words it hands a panel are the page's, read lazily (they
@@ -1793,7 +1810,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     palette: {
       rows: () => paletteRows(), filter: () => ({ query: search.value, favouritesOnly: filter === 'favs' }),
       setQuery: (q) => { search.value = q; drawAssets(); },
-      setFavouritesOnly: (on) => { filter = on ? 'favs' : 'all'; showChars = false; drawAssets(); },
+      setFavouritesOnly: (on) => { filter = on ? 'favs' : 'all'; drawAssets(); },
       favourite: (asset, on) => {
         if (favs.has(asset) === on || parseAssetId(asset) === null) return;
         favs = toggleFavourite(favs, asset); writeFavourites(favs); drawAssets();
@@ -1805,8 +1822,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         if (![...paletteSel.options].some((o) => o.value === id)) return;
         void showPalette(id).catch((e: unknown) => say(String(e), true));
       },
-      characters: () => characterRows(),
-      chooseCharacter: (id) => { const c = characters().find((k) => `${k.side}:${k.type}` === id); if (c) chooseCharacterRow(c); },
       state: () => ({ loading: paletteLoading !== null, emptyReason: paletteLoading !== null || paletteRows().length ? null : paletteEmptyReason() }),
       subscribe: (fn) => { paletteListeners.add(fn); return () => { paletteListeners.delete(fn); }; },
     } satisfies ForgePalette,
@@ -1833,6 +1848,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     starters: 'panelStarters', content: 'panelContent', 'creator-assets': 'panelContent', agent: 'panelAgent',
     script: 'panelScript', 'script-editor': 'panelScript', 'program-editor': 'panelScript',
     tool: 'panelTool', [TOOL_SETTINGS_PANEL]: 'panelTool', history: 'panelHistory',
+    [UV_EDITOR_PANEL]: 'panelUv',
   };
   const panelIcon = (key: string): string => { const name = PANEL_ICONS[key]; return name ? icon(name) : ''; };
   /*
@@ -2835,6 +2851,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const sSpeed = el(doc, 'span', 'fx-cell fx-cell--speed');
   const sFps = el(doc, 'span', 'fx-cell fx-cell--fps');
   const notifier = createNotifier({ doc, status, toast, onChange: () => statusChips.update() });
+  // Right-click is the Forge's own (the Forge's owner (crispy, OT.R112), 2026-12-18: "disable making right click open the browser
+  // context menu"): its menus (`./contextMenu`) where it has one, nothing elsewhere; a text field keeps the browser's.
+  const offBrowserMenu = preventBrowserMenu(doc);
   notifier.onPulse(forgePulse(() => padActuator()));        // FUI-4, R4: the haptics listen on the one pulse path
   // No mode word and no counts shown (the Forge's owner (crispy, OT.R112), 2026-11-25: "it is old and does not reflect the current active tool
   // usage"): `sMode` and `sCounts` stay in the bar, hidden, kept up to date (the specs read the cells by their order).
@@ -2995,7 +3014,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // Extraction's hostages and zones; each greyed where the layout's game type does not play it (`refreshModeTools`).
     modeMenuSection('Objectives', 'objectives', `Objectives: the bomb’s start and the plant sites (${FORGE_GAME_TYPE_NAME[2]}, ${FORGE_GAME_TYPE_NAME[1]}), hostages and extraction zones (${FORGE_GAME_TYPE_NAME[3]}, ${FORGE_GAME_TYPE_NAME[4]})`, 'bomb', 'siteSeal', 'siteTerrorist', 'hostage', 'zone'),
     modeMenuSection('Info', 'info', 'Info: place a tactical point or a spectator view', 'point', 'view'),
-    modeSection('Other', 'other', group(modeBtns.npc)),
     geometryTools,
     navTools,
   );
@@ -3097,6 +3115,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       { label: 'Save', keys: keyLabel('app.saves'), act: () => { void saveLayout(); }, enabled: () => !playing },
       { label: 'Save as…', keys: keyLabel('app.saveAs'), act: () => { void saveLayoutAs(); }, enabled: () => !playing },
       'rule',
+      // The Assets dock's Import, from the menu (the Forge's owner (crispy, OT.R112), 2026-12-17: "call it "Import Asset", should be next to
+      // export"; "move import asset above the export"): straight from the press, the file chooser needs it.
+      { label: 'Import Asset…', act: () => {
+        if (refuseUnderCard()) return;
+        if (!projectOpen) { notifier.refused('Open or create a project first (File > New Project or Open Project): an imported asset lives in its project file'); return; }
+        assetInput.value = '';
+        assetInput.click();
+      }, enabled: () => !playing },
       // Phase 2: the build a Custom Map plays, saved as a file (Build Map, its install here, off the menu for now).
       { label: 'Export', act: () => { if (!refuseUnderCard()) void buildMap(true); }, enabled: () => !playing && (base?.kind === 'blank' || base?.kind === 'map') },
       'rule',
@@ -3231,7 +3257,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     for (const c of ['is-geometry', 'is-navigation']) for (const h of [toolsPalette, modeHost]) h.classList.toggle(c, toolsRow.classList.contains(c));
     if (toolsInPanel) { if (toolsPalette.parentElement !== viewport) viewport.append(toolsPalette); } else toolsPalette.remove();
     rowWatch.observe(toolsRow, { childList: true, subtree: true });
-    toolsPalette.hidden = !toolsInPanel;
+    toolsPalette.hidden = !toolsInPanel || assetOn;            // Asset mode places nothing: no palette (`setAssetMode`)
     fitToolbar();
   }
   /**
@@ -3484,6 +3510,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // The camera's own return to perspective (a Walk from Top, Front...): the view menu says so (a browser adaptation, FG.R2).
     onViewportViewChange: (view) => { syncViewportViewMenu(view); gizmo.camera = fly.viewportCamera(); },
     constrainMovement: (from, to, radius) => {
+      if (assetOn) return { position: to.clone(), normals: [] };   // Asset mode: no map to bump into
       const camera = fly.viewportCamera();
       camera.updateMatrixWorld();
       const right = new Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize();
@@ -3530,6 +3557,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       return { position, normals };
     },
     panDepthAt: (clientX, clientY) => {
+      if (assetOn && assetMode) {
+        const at = assetMode.pointUnder(clientX, clientY);
+        fly.viewportCamera().updateMatrixWorld();
+        return at ? at.sub(fly.viewportCamera().position).dot(fly.viewportCamera().getWorldDirection(new Vector3())) : null;
+      }
       const rect = input.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
       const hit = pick(new Vector2(
@@ -3547,6 +3579,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       return !!geometry?.gizmoHovered(new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1));
     },
     pivotAt: (clientX, clientY) => {
+      if (assetOn && assetMode) return assetMode.pointUnder(clientX, clientY);   // the asset's stage, not the map
       const rect = input.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
       const ndc = new Vector2(
@@ -4005,6 +4038,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (shell.isShown(UV_EDITOR_PANEL)) uvEditorUi?.refresh();
     const on = !!geometry?.isActive();
     if (on && !geoInspector.body.isConnected && inspectorDom.body.parentElement) inspectorDom.body.after(geoInspector.body);
+    // Asset mode: the Inspector is the asset's alone (`./assetMode`).
+    if (assetOn) { inspectorDom.body.hidden = true; geoInspector.body.hidden = true; return; }
     // The selection alone, never the mode, the layer or the tool (the Forge's owner (OT.R112), 2026-12-04: "the inspector should not
     // mention anything about the current mode/tool. if nothing is selected, then showing nothing in the inspector. it
     // always should reflect the current object selection"), and in every mode (the same day: "the inspector should still
@@ -4171,9 +4206,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   // goes back to Object mode).
   editModeSel.addEventListener('change', () => {
     const to = editModeSel.value;
+    if (to !== 'asset') setAssetMode(false);
     if (to !== 'navigation') setNavigation(false);
     geometry?.setActive(to === 'modelling');
     if (to === 'navigation') setNavigation(true);
+    if (to === 'asset') setAssetMode(true);
     editModeSel.value = editModePicked();
     editModeSel.blur();                                        // the keys go back to the viewport
   });
@@ -4537,7 +4574,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   function setNavigation(on: boolean): void {
     if (on === navOn) return;
     if (on && !discAiNow()) { say('No AI map to edit on this base', true); editModeSel.value = editModePicked(); return; }
-    if (on) { geometry?.setActive(false); scatterOff(); }
+    if (on) { setAssetMode(false); geometry?.setActive(false); scatterOff(); }
     viewportClaim.end();                                       // another mode taken up: Measure, a workplane pick, ended
     navOn = on;
     if (!on) aiPaint.leave(); else aiPaint.enter();          // its Tool Properties (the AI brush) drawn with the mode
@@ -4556,6 +4593,44 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     drawNavToggles();
     fitToolbar();
     if (on) say('AI Navigation: select cells and Apply a soil, or Paint them; hover a cell for its soil');
+  }
+  /**
+   * Asset mode on or off (the Forge's owner (crispy, OT.R112), 2026-12-17: "Start Asset mode"; `./assetMode`): the map
+   * set aside -- the viewport draws the mode's stage instead, the camera's place kept to come back to -- the selection
+   * let go, the Inspector the asset's, and the Assets dock's tiles opening an asset rather than placing it. `open`: the
+   * asset opened on entering (the selected prop's, or the tile's).
+   */
+  let assetCameraKept: ReturnType<typeof fly.pose> | null = null;
+  function setAssetMode(on: boolean, open: string | null = null): void {
+    if (on === assetOn) { if (on && open) void assetMode?.open(open); return; }
+    if (!assetMode) return;
+    if (on && (playing || match)) { editModeSel.value = editModePicked(); return; }
+    if (on) { setNavigation(false); geometry?.setActive(false); scatterOff(); }
+    viewportClaim.end();
+    if (on) assetCameraKept = fly.pose();
+    select(null);
+    assetOn = on;
+    if (on && !assetMode.inspector.isConnected && inspectorDom.body.parentElement) inspectorDom.body.after(assetMode.inspector);
+    assetMode.setActive(on);
+    // The asset at the disc's own brightness, whatever the map's day / night (`lighting.brighten`); the map's put back.
+    pieces.setBrighten(on ? DEFAULT_LIGHTING.brighten : lighting.brighten);
+    placeGroup.hidden = on;
+    toolsPalette.hidden = on || toolsPalette.parentElement === null;   // the viewport's placing palette: nothing is placed here
+    toolsRow.classList.toggle('is-asset', on);
+    // The viewport's own bars (Display, Overlays, the view, the gizmo, grid, snaps, Measure, Camera) are the map's: hidden
+    // here (the Forge's owner (crispy, OT.R112), 2026-12-17: "Hide these toggles in the viewport when we are in asset mode").
+    viewport.classList.toggle('is-asset', on);
+    swapModeLayout(on ? 'asset' : 'object');
+    editModeSel.value = editModePicked();
+    drawGeoInspector();
+    if (!on && assetCameraKept) { fly.setPose(assetCameraKept); assetCameraKept = null; }
+    applyView();
+    fitToolbar();
+    if (on) {
+      if (open) void assetMode.open(open);
+      else if (assetMode.current()) assetMode.frame();
+      say('Asset: pick a prop in the Assets dock to view it; a project prop\'s collision is edited here');
+    }
   }
   /**
    * FG-47: a group's gizmo sits on a pivot at the group's centre (`./group` `centreOf`); its drag is applied to every
@@ -5903,7 +5978,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     textureCatalogAsked.add(stem);
     void archives.textureCatalog(stem).then((c) => {
       textureCatalogs.set(stem, c ?? []);
-      if (objectTab === 'texture' && !showChars) drawAssets();
+      if (objectTab === 'texture') drawAssets();
     });
   };
   /** Every map's catalog asked (All, Common, Weapons, the counts): the base's first. */
@@ -5943,7 +6018,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     }
     if (on) {
       if (objectTab !== 'texture' && objectTab !== 'geometry') tabBeforeGeometry = objectTab;
-      objectTab = 'texture'; showChars = false; search.value = '';
+      objectTab = 'texture'; search.value = '';
       if (!shell.isShown('asset-browser')) shell.reveal('asset-browser');
       const home = textureHome();
       if (paletteStem() !== home && Array.from(paletteSel.options).some((o) => o.value === home)) { paletteSel.value = home; paletteSel.dispatchEvent(new Event('change')); return; }
@@ -5956,11 +6031,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * default (`defaultDoor` and the others: the palette's first, else the disc's named one).
    */
   const objectChoice: { door?: ObjectRef; turret?: ObjectRef; gate?: ObjectRef; barrier?: ObjectRef; flare?: ObjectRef; ambient?: ObjectRef; ladder?: string; switch?: SwitchLookId } = {};
-  /** FG-21: the assets dock lists the base map's characters (its player models) instead of its props. */
-  let showChars = false;
-
-  /** FG-21: the character the NPC tool places: a side and its type on the map (`LoadedMap.types`). */
-  let npcChoice: { side: 'seal' | 'terrorist'; type: number } | null = null;
   /** FG-21: the map whose characters the NPCs are (the base's; the blank floor's library's). */
   let charMap: LoadedMap | null = null;
   /**
@@ -6412,11 +6482,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const applyWorld = (v: WorldView): void => {
     v.setDetailDistance(detailDistanceFor(view.ps2 ? 'ps2' : 'modern', detailDistance.get()));   // PF.R60: PS2 keeps the original
     // Geometry mode draws the faces' own edges in place of the GPU's triangles (`./geometry/editor` `setWireframe`).
-    v.setWireframe(view.wireframe && !(geometry?.isActive() && !geometry.isCollision()));
+    // Asset mode: its View section's switches over the Display menu's (`./assetMode` `look`), the map's again on leaving.
+    const asset = assetOn && assetMode ? assetMode.look() : null;
+    v.setWireframe(!asset && view.wireframe && !(geometry?.isActive() && !geometry.isCollision()));   // Asset mode draws its own
     v.setGeometry(view.geometry);
-    v.setTextured(texturedOn);
+    v.setTextured(asset ? asset.textured : texturedOn);
     v.setUvChecker(view.uvchecker);
-    v.setUnlit(!litOn);
+    v.setUnlit(!(asset ? asset.lit : litOn));
     v.setUntexturedHighlight(view.untextured);
     v.setShadows(view.shadows);
     v.setDetail(view.detail);
@@ -6497,7 +6569,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     applyBillboards();
     // A new empty map fogs too (the owner, 2026-11-06): its fog the built-from map's, its own colour and distance over it.
     // A map's fog on as the view has it, unless the layout turns it off (its own environment); an empty map's as its own.
-    fog.enabled = view.fog && (base?.kind === 'map' ? settings.fog?.on ?? true : base?.kind === 'blank' && (settings.fog?.on ?? discFog.enabled));
+    // Asset mode shows an asset as it is, unfogged: the map's fog is the map's (`setAssetMode`).
+    fog.enabled = !assetOn && view.fog && (base?.kind === 'map' ? settings.fog?.on ?? true : base?.kind === 'blank' && (settings.fog?.on ?? discFog.enabled));
     // A new empty map's own fog colour is kept over Day / night's tint (`lightingFog` `keepColour`).
     liftForgeFog(scene, fog, lighting, created.setClearColor, settings.timeOfDay, envEditable() && !!settings.fogColor);
     if (base?.kind === 'blank' && settings.timeOfDay === null) created.setClearColor([12, 20, 24]);
@@ -6728,7 +6801,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     fogReset.disabled = settings.fogFar === null || editsLocked();
     for (const key of ['players', 'rounds', 'roundSeconds'] as const) if (active !== numIn[key]) numIn[key].value = String(settings[key]);
     ffIn.checked = settings.friendlyFire;
-    npcSel.value = settings.npcBehaviour;
     respawnIn.checked = settings.respawn;
     eqSel.value = String(settings.eqLimit);
     // The match's weapons and kits over the map's own arsenal (a blank floor's: its library's, as Play plays it).
@@ -6840,7 +6912,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     baseView?.setLighting(lighting);
     geometry?.view()?.setLighting(lighting);                   // the edited world lit as the base's
     pieces.setRig(customRig());                                // a new empty map's own rig over the pieces' own (a blank base only)
-    pieces.setBrighten(lighting.brighten);
+    pieces.setBrighten(assetOn ? DEFAULT_LIGHTING.brighten : lighting.brighten);   // Asset mode: the disc's own (`setAssetMode`)
     if (base?.kind === 'blank') {
       // The rig it plays drawn as the Light directions arrows, across the floor's middle; the editor with it.
       lightArrows.set((customRig() ?? libraryRig()) as GlobalLighting | null, [0, 0, 0], BLANK_RIG_ARROWS_SPAN, blankShadow());
@@ -6958,11 +7030,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     settingsEdit(() => { settings = { ...settings, characters }; edit(); drawSettings(); });
     say(`Characters copied from ${stem}`);
   })(); });
-  npcSel.addEventListener('change', () => settingsEdit(() => {
-    const v = (NPC_BEHAVIOURS as readonly string[]).includes(npcSel.value) ? npcSel.value as NpcBehaviour : DEFAULT_SETTINGS.npcBehaviour;
-    settings = { ...settings, npcBehaviour: v };
-    edit();
-  }));
   /**
    * FG-51: the map the room's tests read before the layout's objectives (`composeForMatch`'s base): a map base's own; a
    * blank floor its library's, with no escortees (the server's `forgeSimMap` drops them too).
@@ -7425,10 +7492,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         l.pieces.push({ asset: r.userData['forgePiece'] as string, m: Array.from(r.matrix.elements), ...(inactiveOf(r) ? { active: false as const } : {}), ...(r.userData['forgeNoCollision'] === true ? { collision: false as const } : {}), ...(isClutterPiece(r) ? { clutter: true as const } : {}), ...idOf(r), ...(content ? { content } : {}) });
       } else if (r.userData['forgeRespawn']) (l.respawns ??= []).push({ team: r.userData['forgeRespawn'] as 'A' | 'B', p: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y });
       else if (r.userData['forgeSpawn']) l.spawns.push({ team: r.userData['forgeSpawn'] as 'A' | 'B', p: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y, ...idOf(r) });
-      else if (r.userData['forgeNpc']) {
-        const n = r.userData['forgeNpc'] as { side: 'seal' | 'terrorist'; type: number };
-        (l.npcs ??= []).push({ side: n.side, type: n.type, p: [r.position.x, r.position.y, r.position.z], yaw: r.rotation.y, ...idOf(r) });
-      } else if (r.userData['forgeTrigger']) {
+      else if (r.userData['forgeTrigger']) {
         // A custom damage trigger: its place, its link (a prop of yours by its place among the pieces, or a map object's
         // path; a prop since deleted, none), its numbers and its death's steps.
         const t = pieceTrigger.get(r);
@@ -7546,11 +7610,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (mapFile.steps.length || mapFile.sequences?.length) l.mapScript = mapFile;
     const out: ForgeLayout = withIds(l);
     // the ids written back on their objects: a row placed since keeps the one it took now
-    let pi = 0, si = 0, ni = 0;
+    let pi = 0, si = 0;
     for (const r of roots) {
       if (r.userData['forgePiece']) r.userData['forgeId'] = out.pieces[pi++]!.id;
       else if (r.userData['forgeSpawn']) r.userData['forgeId'] = out.spawns[si++]!.id;
-      else if (r.userData['forgeNpc']) r.userData['forgeId'] = out.npcs![ni++]!.id;
     }
     if (marks.start && out.ids?.bomb !== undefined) marks.start.userData['forgeId'] = out.ids.bomb;
     marks.sites.forEach((r, i) => { const id = out.ids?.sites?.[i]; if (id !== undefined) r.userData['forgeId'] = id; });
@@ -7959,7 +8022,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    */
   const placementIds = (): Map<string, Object3D> => {
     const map = new Map<string, Object3D>();
-    let piece = 0, spawn = 0, respawn = 0, flare = 0, npc = 0, hostage = 0, zone = 0, point = 0, views = 0, turret = 0, door = 0, gate = 0, barrier = 0, switches = 0, triggers = 0, objects = 0;
+    let piece = 0, spawn = 0, respawn = 0, flare = 0, hostage = 0, zone = 0, point = 0, views = 0, turret = 0, door = 0, gate = 0, barrier = 0, switches = 0, triggers = 0, objects = 0;
     const bombs = { start: 0, seal: 0, terrorist: 0 };
     for (const r of roots) {
       const bomb = bombKindOf(r);
@@ -7968,7 +8031,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       else if (r.userData['forgeSpawn']) map.set(`spawn:${spawn++}`, r);
       else if (r.userData['forgeRespawn']) map.set(`respawn:${respawn++}`, r);
       else if (r.userData['forgeFlare']) map.set(`flare:${flare++}`, r);
-      else if (r.userData['forgeNpc']) map.set(`npc:${npc++}`, r);
       else if (r.userData['forgeHostage']) map.set(`hostage:${hostage++}`, r);
       else if (r.userData['forgeZone']) map.set(`xzone:${zone++}`, r);   // `xzone:`, a rules zone's `zone:<id>` apart (FP-1b)
       else if (r.userData['forgeTurret']) map.set(`turret:${turret++}`, r);
@@ -8119,7 +8181,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     return found ? { ...found, model, object: o, instance: o instanceof InstancedMesh && chose.instanceId !== undefined ? chose.instanceId : null, matrix: m, box: wholePropBox(found, o, m) } : null;
   };
   /** FG-47: a member's place and turn (`./group` `Pose`); a marker's turn is its yaw. */
-  const isMarker = (r: Object3D): boolean => !!r.userData['forgeObject'] || !!r.userData['forgeSpawn'] || !!r.userData['forgeRespawn'] || !!r.userData['forgeFlare'] || !!r.userData['forgeNpc'] || !!r.userData['forgeBomb'] || !!r.userData['forgeHostage'] || !!r.userData['forgeZone'] || !!r.userData['forgePoint'] || !!r.userData['forgeView'] || !!r.userData['forgeTurret'] || !!r.userData['forgeDoor'] || !!r.userData['forgeGate'] || !!r.userData['forgeBarrier'] || !!r.userData['forgeSwitch'] || !!r.userData['forgeTrigger'];
+  const isMarker = (r: Object3D): boolean => !!r.userData['forgeObject'] || !!r.userData['forgeSpawn'] || !!r.userData['forgeRespawn'] || !!r.userData['forgeFlare'] || !!r.userData['forgeBomb'] || !!r.userData['forgeHostage'] || !!r.userData['forgeZone'] || !!r.userData['forgePoint'] || !!r.userData['forgeView'] || !!r.userData['forgeTurret'] || !!r.userData['forgeDoor'] || !!r.userData['forgeGate'] || !!r.userData['forgeBarrier'] || !!r.userData['forgeSwitch'] || !!r.userData['forgeTrigger'];
   const poseOf = (r: Object3D): Pose => ({
     p: [r.position.x, r.position.y, r.position.z],
     q: isMarker(r) ? yawQuat(r.rotation.y) : [r.quaternion.x, r.quaternion.y, r.quaternion.z, r.quaternion.w],
@@ -8172,7 +8234,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const b = charMap?.types?.[side]?.[type];
     return `${side === 'seal' ? 'SEAL' : 'Terrorist'} ${type + 1}${b?.character ? ` · ${b.character}` : ''}`;
   };
-  const npcOf = (r: Object3D): { side: 'seal' | 'terrorist'; type: number } | undefined => r.userData['forgeNpc'] as { side: 'seal' | 'terrorist'; type: number } | undefined;
   /** A placed hostage's own name, character and the map lending it (`HostageMarker`), kept on its marker; each may be absent. */
   const hostageOf = (r: Object3D): { name?: string; character?: string; source?: string } => {
     const v = r.userData['forgeHostage'];
@@ -8955,8 +9016,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     return `Custom \u00b7 ${t && t.health > 0 ? 'C4' : 'hit'} \u00b7 ${on}`;
   };
   const nameOf = (r: Object3D): string => {
-    const n = npcOf(r);
-    if (n) return `NPC · ${charLabel(n.side, n.type)}`;
     const bomb = bombKindOf(r);
     if (bomb) return bombLabel(bomb);
     if (r.userData['forgeHostage']) return hostageOf(r).name ?? 'Hostage';
@@ -8976,7 +9035,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     return piece ?? `Spawn ${r.userData['forgeSpawn'] as string}`;
   };
   /** FUI-22 (D2): the Inspector head's kind word for a placement. */
-  const kindOf = (r: Object3D): string => (objectOf(r) ? 'Emitter' : bombKindOf(r) ? 'Objective' : r.userData['forgeHostage'] ? 'Hostage' : r.userData['forgeZone'] ? 'Extraction Zone' : r.userData['forgePoint'] ? 'Tactical point' : r.userData['forgeView'] ? 'Spectator view' : r.userData['forgeTurret'] ? 'Turret' : r.userData['forgeDoor'] ? 'Door' : r.userData['forgeGate'] ? 'Gate' : r.userData['forgeBarrier'] || r.userData['forgeTrigger'] ? 'Damage trigger' : r.userData['forgeSwitch'] ? 'Switch' : npcOf(r) ? 'NPC' : r.userData['forgeFlare'] !== undefined ? 'Flare' : r.userData['forgeRespawn'] ? 'Respawn point' : r.userData['forgeSpawn'] ? 'Spawn' : 'Piece');
+  const kindOf = (r: Object3D): string => (objectOf(r) ? 'Emitter' : bombKindOf(r) ? 'Objective' : r.userData['forgeHostage'] ? 'Hostage' : r.userData['forgeZone'] ? 'Extraction Zone' : r.userData['forgePoint'] ? 'Tactical point' : r.userData['forgeView'] ? 'Spectator view' : r.userData['forgeTurret'] ? 'Turret' : r.userData['forgeDoor'] ? 'Door' : r.userData['forgeGate'] ? 'Gate' : r.userData['forgeBarrier'] || r.userData['forgeTrigger'] ? 'Damage trigger' : r.userData['forgeSwitch'] ? 'Switch' : r.userData['forgeFlare'] !== undefined ? 'Flare' : r.userData['forgeRespawn'] ? 'Respawn point' : r.userData['forgeSpawn'] ? 'Spawn' : 'Piece');
   /**
    * The Inspector's pitch, roll and scale (a browser adaptation, FG.R2; FX-9, FX.R3: made real). A single piece shows its
    * own values, read in the `YXZ` order (`./transformStubs` `turnOf`, so yaw stays the turn about Y) -- FN-4: off its turn
@@ -9263,7 +9322,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * so each kind shows the whole of what it keeps. Null for none (a bomb marker's record is the objectives' own).
    */
   const LAYOUT_LIST_OF: Record<string, string> = {
-    piece: 'pieces', spawn: 'spawns', respawn: 'respawns', flare: 'flares', npc: 'npcs', hostage: 'hostages', xzone: 'extractionZones',
+    piece: 'pieces', spawn: 'spawns', respawn: 'respawns', flare: 'flares', hostage: 'hostages', xzone: 'extractionZones',
     turret: 'turrets', door: 'doors', gate: 'gates', barrier: 'barriers', switch: 'switches', point: 'tacPoints', object: 'objects',
     view: 'scenicViews', trigger: 'triggers',
   };
@@ -10255,7 +10314,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     s: Object3D | null; popup: HTMLDivElement; home: HTMLElement | null; ghost: HTMLElement | null; scroll: number;
     /** What a pick does: the object's drop (`assetDropPlan`) unless the opener gave its own (a script step's). */
     take: (asset: string) => (() => void) | null;
-    tab: ObjectTab; source: string; query: string; filter: AssetFilter; chars: boolean;
+    tab: ObjectTab; source: string; query: string; filter: AssetFilter;
     off: () => void;
   } | null = null;
   const closeAssetPicker = (): void => {
@@ -10271,7 +10330,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     else assetsSurface.remove();
     p.ghost?.remove();
     p.popup.remove();
-    objectTab = p.tab; showChars = p.chars; search.value = p.query; filter = p.filter;
+    objectTab = p.tab; search.value = p.query; filter = p.filter;
     if (paletteSel.value !== p.source && Array.from(paletteSel.options).some((o) => o.value === p.source)) {
       paletteSel.value = p.source;
       paletteSel.dispatchEvent(new Event('change'));
@@ -10368,10 +10427,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     pdoc.addEventListener('pointerdown', onDown, true);
     close.addEventListener('click', () => closeAssetPicker());
     assetPick = {
-      s, popup, home, ghost, scroll, take: take ?? ((asset) => (s ? assetDropPlan(s, asset) : null)), tab: objectTab, source: paletteSel.value, query: search.value, filter, chars: showChars,
+      s, popup, home, ghost, scroll, take: take ?? ((asset) => (s ? assetDropPlan(s, asset) : null)), tab: objectTab, source: paletteSel.value, query: search.value, filter,
       off: () => { pdoc.removeEventListener('keydown', onKey, true); pdoc.removeEventListener('pointerdown', onDown, true); },
     };
-    objectTab = tab; showChars = false; search.value = ''; filter = 'all';
+    objectTab = tab; search.value = ''; filter = 'all';
     // Its Source the object's own map where the browser lists it (Custom, or a map not listed: as it is).
     if (source && paletteSel.value !== source && Array.from(paletteSel.options).some((o) => o.value === source)) {
       paletteSel.value = source;
@@ -10601,7 +10660,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const out: InspectorEditor[] = [];
     const zone = s.userData['forgeZone'] as { w: number; d: number; name: string } | undefined;
     const team = s.userData['forgeSpawn'] as 'A' | 'B' | undefined;
-    const npc = npcOf(s), bomb = bombKindOf(s);
+    const bomb = bombKindOf(s);
     if (zone) {
       out.push({ label: 'Name', kind: 'text', value: zone.name, covers: ['zone.name'], disabled: off, title: 'Safety, Safety2...: the escort script finds its zones by name', set: set('name') });
       // A scrub's live size: the marker's outline and pick box stretched (no edit; put back at 1 before the release's).
@@ -10997,12 +11056,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       out.push({ label: 'Pitch °', kind: 'number', value: Math.round(view.pitch * 10) / 10, covers: ['view.pitch'], disabled: off, title: 'Down negative (degrees)', set: set('pitch') });
     }
     if (team) out.push({ label: 'Team', kind: 'select', value: team, options: [['A', 'SEAL (A)'], ['B', 'Terrorist (B)']], covers: ['spawn'], disabled: off, set: set('team') });
-    if (npc) {
-      out.push({ label: 'Side', kind: 'select', value: npc.side, options: [['seal', 'SEAL'], ['terrorist', 'Terrorist']], covers: ['npc.side'], disabled: off, set: set('side') });
-      const types = charMap?.types?.[npc.side] ?? [];
-      out.push({ label: 'Character', kind: 'select', value: String(npc.type), covers: ['npc.type'], disabled: off,
-        options: types.map((b, i) => [String(i), b ? charLabel(npc.side, i) : `Type ${i + 1} (not on this base)`] as const), set: (v) => set('type')(Number(v)) });
-    }
     if (bomb && bomb !== 'start') {
       const file = s.userData['forgeBombFile'] as { range?: number; elevation?: number } | undefined;
       // A scrub's live reach: the gizmo redrawn at the scrubbed value (no edit; the file's again before the release's).
@@ -11945,7 +11998,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   /** A placement's outliner words (FUI-3: the dock's row and the START menu's Outliner screen read the same). */
   const placedLabel = (r: Object3D): string => {
-    const team = r.userData['forgeSpawn'] as string | undefined, npc = npcOf(r), bomb = bombKindOf(r);
+    const team = r.userData['forgeSpawn'] as string | undefined, bomb = bombKindOf(r);
     if (r.userData['forgeHostage']) return hostageOf(r).name ?? 'Hostage';
     if (r.userData['forgeZone']) return zoneNameOf(r);
     if (objectOf(r)) return objectLabel(r);
@@ -11957,7 +12010,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (r.userData['forgeRespawn']) return `Respawn ${r.userData['forgeRespawn'] as string}`;
     if (r.userData['forgeFlare']) return `Flare · ${(r.userData['forgeFlare'] as { name: string }).name}`;
     if (r.userData['forgeSwitch'] && r.userData['forgePiece'] === undefined) return switchPropLabel(r);
-    return bomb ? bombLabel(bomb) : npc ? `NPC · ${npc.side === 'seal' ? 'SEAL' : 'Terrorist'} ${npc.type + 1}` : team ? `Spawn ${team}` : (parseAssetId(nameOf(r))?.model ?? nameOf(r));
+    return bomb ? bombLabel(bomb) : team ? `Spawn ${team}` : (parseAssetId(nameOf(r))?.model ?? nameOf(r));
   };
   /** A map prop hidden in this layout shown again (the outliner's hidden row; FUI-3: the menu's Cross or Triangle on it). */
   const showHiddenProp = (k: string): void => {
@@ -12404,6 +12457,39 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     }
   };
   let outlinerDropWired = false;
+  /** An Outliner row's placement or folder (its right-click menu's, `outlinerMenu`). */
+  const outlinerRowObject = new WeakMap<Element, Object3D>();
+  /**
+   * The Outliner's right-click menu (the Forge's owner (crispy, OT.R112), 2026-12-18: "Show, Group, Ungroup(on folders), Copy, Delete,
+   * etc."): a row not selected is selected first, as a click selects it, so every row acts on the selection as the Edit
+   * and View menus' do.
+   */
+  const outlinerMenu = (e: MouseEvent): void => {
+    const li = (e.target as Element | null)?.closest<HTMLLIElement>('li');
+    const o = li ? outlinerRowObject.get(li) : undefined;
+    if (!li || !o) return;
+    e.preventDefault();
+    const folder = isFolder(o);
+    if (folder ? !folderPicks.has(o) : !picks.has(o)) li.click();
+    const busy = (): boolean => playing || editsLocked();
+    const rows: ContextEntry[] = [
+      { label: 'Rename', shown: folder, enabled: () => !busy(), act: () => { const w = li.querySelector<HTMLElement>('.fx-row-label'); if (w) renameFolderInline(o, w); } },
+      { label: 'Frame', keys: keyLabel('forge.frame'), act: () => frameSelection(), enabled: () => !playing },
+      { label: 'Hide', icon: icon('quickHidden'), keys: keyLabel('app.hide'), act: () => quickHideSelection('selected'), enabled: () => !playing },
+      { label: 'Show All', keys: keyLabel('app.unhideAll'), shown: !quickHideLine.hidden, act: () => quickUnhideAll(), enabled: () => !playing },
+      'rule',
+      { label: 'Group', icon: icon('folder'), keys: keyLabel('forge.group'), act: () => groupSelection(), enabled: () => !busy() },
+      { label: 'Ungroup', keys: keyLabel('forge.ungroup'), shown: folder, act: () => ungroupSelection(), enabled: () => !busy() },
+      'rule',
+      { label: 'Cut', icon: icon('cut'), keys: keyLabel('app.cut'), act: () => cutSelection(), enabled: () => !busy() },
+      { label: 'Copy', icon: icon('copy'), keys: keyLabel('app.copy'), act: () => copySelection(), enabled: () => !playing },
+      { label: 'Paste', icon: icon('paste'), keys: keyLabel('app.paste'), act: () => pasteClipboard(), enabled: () => !busy() && clipboard.length > 0 },
+      { label: 'Duplicate', icon: icon('duplicate'), act: () => duplicate(), enabled: () => !busy() && picks.size > 0 },
+      'rule',
+      { label: 'Delete', icon: icon('trash'), keys: keyLabel('forge.delete'), act: () => remove(), enabled: () => !busy() && !delBtn.disabled },
+    ];
+    openContextMenu(doc, e.clientX, e.clientY, rows);
+  };
   const drawOutliner = (): void => {
     // A row being renamed in place: drawn again once the typing is done (`renameFolderInline`), never under it.
     if (outlinerRenaming) { outlinerRedrawWaiting = true; return; }
@@ -12444,6 +12530,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         endTileDrag();
         dropTileInOutline(asset, null, 'top');
       });
+      outliner.addEventListener('contextmenu', outlinerMenu);
       // A click on the list's empty space, past every row: nothing selected (the owner, 2026-11-11).
       outliner.addEventListener('click', (e) => {
         if ((e.target as HTMLElement | null)?.closest('li')) return;
@@ -12587,23 +12674,23 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const userRow = (r: Object3D, depth: number): HTMLLIElement => {
       const i = roots.indexOf(r);
       const team = r.userData['forgeSpawn'] as string | undefined;
-      const npc = npcOf(r);
       const bomb = bombKindOf(r);
       const missing = r.userData['forgeMissing'] === true;
       const li = el(doc, 'li');
       li.dataset['userProp'] = String(i);
       li.dataset['userKind'] = kindIdOf(r);                   // its kind
+      outlinerRowObject.set(li, r);
       // Its depth in the tree (`parentOf`), indented under its parent's row.
       if (depth > 0) treeDepth(li, depth);
-      // A row wears its placement's billboard (`markBadge`: an NPC's N too); a missing piece keeps its warning.
+      // A row wears its placement's billboard (`markBadge`); a missing piece keeps its warning.
       const markKind = missing ? null : userKindOfRoot(r);
       const label = placedLabel(r);
       li.innerHTML = markKind ? markBadge(markKind) : icon('place');
       li.classList.toggle('fx-team-a', team === 'A');
       li.classList.toggle('fx-team-b', team === 'B');
       li.classList.toggle('fx-bomb', bomb === 'start');
-      li.classList.toggle('fx-side-seal', npc?.side === 'seal' || bomb === 'seal');
-      li.classList.toggle('fx-side-terrorist', npc?.side === 'terrorist' || bomb === 'terrorist');
+      li.classList.toggle('fx-side-seal', bomb === 'seal');
+      li.classList.toggle('fx-side-terrorist', bomb === 'terrorist');
       li.classList.toggle('fx-missing', missing);
       // Its words: a double-click on them frames it (the owner, 2026-11-11: "only frame if I double click the text").
       const words = el(doc, 'span', 'fx-row-label', label);
@@ -12652,6 +12739,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
      */
     const folderRow = (f: Object3D, depth: number): HTMLLIElement => {
       const li = el(doc, 'li', 'fx-folder-row');
+      outlinerRowObject.set(li, f);
       if (depth > 0) treeDepth(li, depth);
       const held = descendantsOf(f).filter((o) => roots.includes(o));
       li.innerHTML = icon('folder');
@@ -13255,10 +13343,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const refreshCounts = (): void => {
     const placed = roots.filter((r) => r.userData['forgePiece']);
     const n = placed.length;
-    const npcs = roots.filter((r) => r.userData['forgeNpc']).length;
     const bombs = roots.filter((r) => bombKindOf(r)).length;
-    const spawns = roots.length - n - npcs - bombs;
-    sCounts.textContent = `${n} piece${n === 1 ? '' : 's'} · ${spawns} spawn${spawns === 1 ? '' : 's'} · ${npcs} NPC${npcs === 1 ? '' : 's'}${bombs ? ` · ${bombs} objective${bombs === 1 ? '' : 's'}` : ''}`;
+    const spawns = roots.length - n - bombs;
+    sCounts.textContent = `${n} piece${n === 1 ? '' : 's'} · ${spawns} spawn${spawns === 1 ? '' : 's'}${bombs ? ` · ${bombs} objective${bombs === 1 ? '' : 's'}` : ''}`;
     input.dataset['pieces'] = placed.map((r) => `${r.position.x.toFixed(2)},${r.position.y.toFixed(2)},${r.position.z.toFixed(2)}`).join(';');
   };
   // FUI-3 (PAD-5, FUI.R6; OT.R68): the hint line is retired for the legend strip (`./shell/legend`): one function of what
@@ -13476,6 +13563,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (b) focusOnBounds(b.expandByScalar(Math.max(gridStep, 1)));
   };
   const frameSelection = (): void => {
+    if (assetOn) { assetMode?.frame(); return; }                // Asset mode: the asset framed
     // Geometry mode: its own selection framed -- the objects, faces, edges or points (`./geometry/editor`).
     if (geometry?.isActive()) {
       const b = geometry.selectionBounds();
@@ -13756,34 +13844,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       t[side].flatMap((b, type) => (b ? [{ side, type }] : []));
     return [...of('terrorist'), ...of('seal')];
   };
-  const drawCharacters = (): void => {
-    const q = search.value.trim().toLowerCase();
-    const items: HTMLElement[] = [];
-    let last: string | null = null;
-    for (const c of characters()) {
-      const label = charLabel(c.side, c.type);
-      if (q && !label.toLowerCase().includes(q)) continue;
-      if (tabFilters.charSide !== 'all' && c.side !== tabFilters.charSide) continue;   // the Side filter (`drawTabBar`)
-      if (last !== c.side) { items.push(el(doc, 'li', 'fx-group-head', c.side === 'seal' ? 'SEALs' : 'Terrorists')); last = c.side; }
-      const li = el(doc, 'li', `fx-char fx-side-${c.side}`);
-      const preview = el(doc, 'span', 'fx-asset-thumbnail fx-char-thumbnail');
-      preview.innerHTML = icon('npc');
-      const b = charMap?.types?.[c.side]?.[c.type];
-      li.append(preview, el(doc, 'span', 'fx-asset-name', `${c.side === 'seal' ? 'SEAL' : 'Terrorist'} ${c.type + 1}`), el(doc, 'span', 'fx-dim', b?.character ?? b?.model ?? ''));
-      li.title = `${label}: placed as an NPC on the ${c.side === 'seal' ? 'SEAL' : 'terrorist'} side`;
-      li.classList.toggle('is-on', npcChoice?.side === c.side && npcChoice.type === c.type);
-      li.addEventListener('click', () => chooseCharacterRow(c));
-      items.push(li);
-    }
-    if (items.length === 0) items.push(el(doc, 'li', 'fx-empty', characters().length ? 'No characters match' : 'This base carries no player models'));
-    list.replaceChildren(...items);
-    assetTiles?.tooltip.hide();
-    updateAssetThumbnailObservations();
-  };
-  /** R6 (the palette seam): the page's NPC tool on character `c` -- the Characters list's click and the seam's `chooseCharacter`. */
-  const chooseCharacterRow = (c: { side: 'seal' | 'terrorist'; type: number }): void => {
-    npcChoice = c; spawnAtCentre({ kind: 'npc' });              // spawned at the view's centre, as every tile's object
-  };
   /**
    * The one way anything is spawned (the Forge's owner (crispy, OT.R112), 2026-11-17: "everything should go through a single unified code path ...
    * click to spawn object/asset in viewport ... it should not do the ghost stuff anymore or have any of the left over place
@@ -13832,11 +13892,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       case 'respawnA': case 'respawnB': {
         const team = kind === 'respawnA' ? 'A' : 'B';
         return { r: yawed(respawnMarker(team), kind), record: 'respawn.place', payload: { team }, said: () => `respawn point ${team} placed` };
-      }
-      case 'npc': {
-        if (!npcChoice) { showChars = true; drawAssets(); notifier.refused('choose a character under Characters first'); return null; }
-        const who = npcChoice;
-        return { r: yawed(newNpc(who.side, who.type), kind), record: 'npc.place', payload: { side: who.side, type: who.type }, said: () => `NPC placed: ${charLabel(who.side, who.type)}` };
       }
       case 'door': {
         // A copy of a disc door (any game type): the palette's archive's first door, else Frostfire's bdoor_4 (`DEFAULT_DOOR`).
@@ -14043,12 +14098,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * A browser adaptation (an agent instrument, `editor.mode`): the mode picker's choice (`editModeSel`'s change: Object,
    * Geometry, AI Navigation) made, then Geometry mode's layer (Geometry, Collision, Texture, Vertex Paint) as its picker sets it.
    */
-  const agentEditMode = (mode: 'object' | 'geometry' | 'navigation', layer?: 'geometry' | 'collision'): { mode: string; layer: string | null } => {
+  const agentEditMode = (mode: 'object' | 'geometry' | 'navigation' | 'asset', layer?: 'geometry' | 'collision'): { mode: string; layer: string | null } => {
     if (playing || match) throw new ForgeAgentError('PLAYING', 'Stop Play before changing modes');
     const to = mode === 'geometry' ? 'modelling' : mode;
+    if (to !== 'asset') setAssetMode(false);
     if (to !== 'navigation') setNavigation(false);
     geometry?.setActive(to === 'modelling');
     if (to === 'navigation') setNavigation(true);
+    if (to === 'asset') setAssetMode(true);
     if (to === 'modelling' && !geometry?.isActive()) throw new ForgeAgentError('REFUSED', status.textContent || 'Geometry mode would not open on this base');
     if (layer) {
       if (to !== 'modelling') throw new ForgeAgentError('INVALID_ARGUMENT', 'A layer is Geometry mode\'s: mode "geometry"');
@@ -14057,7 +14114,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     editModeSel.value = editModePicked();
     const now = editModeNow();
     // The layer alone (Geometry or Collision): the Texture, Vertex Paint and Displacement tools are the Geometry layer's (`geometry.read` tool).
-    return { mode: now === 'object' || now === 'navigation' ? now : 'geometry', layer: now === 'object' || now === 'navigation' ? null : now === 'collision' ? 'collision' : 'geometry' };
+    return { mode: now === 'object' || now === 'navigation' || now === 'asset' ? now : 'geometry', layer: now === 'object' || now === 'navigation' || now === 'asset' ? null : now === 'collision' ? 'collision' : 'geometry' };
   };
   /**
    * A browser adaptation (an agent instrument, `editor.command`): command `id` of the shortcut list run as a press of its
@@ -14075,7 +14132,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const agentTiles = async (tab: ObjectTab): Promise<{ id: string; name: string; meta: string }[]> => {
     for (let tries = 0; tries < AGENT_TILES_TRIES; tries++) {
       const got = tab === 'props' ? entriesOfPalette.map((e) => ({ id: e.asset, name: e.model, meta: `placed ${e.placed}` }))
-        : tab === 'characters' ? [] : objectTiles(tab);
+        : objectTiles(tab);
       if (got) return got;
       await new Promise((r) => setTimeout(r, AGENT_TILES_WAIT_MS));
     }
@@ -14094,7 +14151,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   /** A drag from the asset browser reaching the viewport: its spawn begun at the pointer. False: not here (Play, a held layout, the characters). */
   const dragPlaceEnter = (asset: string): boolean => {
-    if (playing || editsLocked() || showChars) return false;
+    if (playing || editsLocked()) return false;
     return dropStart(spawnOfAsset(asset), lastNdc);
   };
   /** A drag over the viewport moved to `ndc`: the spawn moved with it. */
@@ -14193,9 +14250,62 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     void lendTexture(id).then((name) => { if (hoverTex === id && name) geometry?.previewTextureName(name); });
   });
   list.addEventListener('pointerleave', endHoverTexture);
+  // The asset browser's right-click menu (the Forge's owner (crispy, OT.R112), 2026-12-18: "Edit/View, Reimport, Add to Level ... only
+  // add the edit/view, reimport for assets that support it"): Edit a project prop in Asset mode, View a disc prop there
+  // (read-only); Reimport a project model (a prop's or a geometry model's, `reimportModel`); Add to Level what a tile's
+  // click places, at the view's centre.
+  list.addEventListener('contextmenu', (e) => {
+    const tile = (e.target as Element | null)?.closest<HTMLElement>('[data-asset]');
+    const id = tile && list.contains(tile) ? tile.dataset['asset'] ?? '' : '';
+    if (!id) return;
+    e.preventDefault();
+    const own = !!projectRefOfKey(id);
+    const disc = !own && !!parseAssetId(id);
+    const geo = parseGeometryAsset(id);
+    const object = !!parseObjectAsset(id);
+    const placeable = (own || disc || object) && !assetOn;
+    openContextMenu(doc, e.clientX, e.clientY, [
+      { label: own ? 'Edit in Asset Inspector' : 'View in Asset Inspector', icon: icon(own ? 'gear' : 'eye'), shown: inspectable(id), enabled: () => !playing, act: () => setAssetMode(true, id) },
+      { label: 'Reimport…', shown: own || geo?.source === PROJECT_TEXTURE_SOURCE, enabled: () => !playing,
+        act: () => { void reimportModel(id).catch((err: unknown) => say(err instanceof Error ? err.message : String(err), true)); } },
+      'rule',
+      { label: 'Add to Level', icon: icon('place'), shown: placeable, enabled: () => !playing && !editsLocked(),
+        act: () => { if (object) spawnAtCentre(spawnOfAsset(id)); else choosePaletteRow(id); } },
+    ]);
+  });
+  // Files dropped on the Assets panel from outside the page (the Forge's owner (crispy, OT.R112), 2026-12-18: "Allow drag and dropping of external files
+  // into the asset browser to import. So glb files, texture files, sounds, etc."): the panel marked while they are over
+  // it, then every one taken to the import (`importFiles`). A drag of the page's own (a tile's) is left alone.
+  const fileDropHint = el(doc, 'div', 'fx-asset-drop');
+  fileDropHint.innerHTML = `${icon('panelAssets')}<span class="fx-asset-drop-title">Drop to import</span><span class="fx-asset-drop-text">3D models, textures and sounds</span>`;
+  fileDropHint.hidden = true;
+  assetsSurface.append(fileDropHint);
+  let fileDropDepth = 0;
+  const endFileDrop = (): void => { fileDropDepth = 0; fileDropHint.hidden = true; };
+  const fileDragOn = (e: DragEvent): boolean => droppedFiles(e.dataTransfer) && !playing;
+  assetsSurface.addEventListener('dragenter', (e) => { if (!fileDragOn(e)) return; e.preventDefault(); fileDropDepth++; fileDropHint.hidden = false; });
+  assetsSurface.addEventListener('dragover', (e) => { if (!fileDragOn(e)) return; e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; });
+  assetsSurface.addEventListener('dragleave', (e) => { if (!fileDragOn(e)) return; if (--fileDropDepth <= 0) endFileDrop(); });
+  assetsSurface.addEventListener('drop', (e) => {
+    if (!droppedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    endFileDrop();
+    const files = [...(e.dataTransfer?.files ?? [])];
+    if (files.length && !playing) void importFiles(files).catch((err: unknown) => say(err instanceof Error ? err.message : String(err), true));
+  });
+  // Asset mode from a double-click on a prop's tile, a disc prop's (read-only) or the project's (the owner, 2026-12-17).
+  list.addEventListener('dblclick', (e) => {
+    const tile = (e.target as Element | null)?.closest<HTMLElement>('[data-asset]');
+    const id = tile && list.contains(tile) ? tile.dataset['asset'] ?? '' : '';
+    if (!id || playing || (!projectRefOfKey(id) && !parseAssetId(id))) return;
+    e.preventDefault();
+    setAssetMode(true, id);
+  });
+  // In Asset mode a tile only picks the asset shown: its press and click never place it (`./assetMode` `bindAssetTilePicks`).
+  bindAssetTilePicks(list, () => assetOn, (id) => { void assetMode?.open(id); });
   list.addEventListener('pointerdown', endHoverTexture, true);
   // No browser drag from a tile (the Characters' aside): the pointer's own instead.
-  list.addEventListener('dragstart', (e) => { if (!showChars) { e.preventDefault(); e.stopPropagation(); } }, true);
+  list.addEventListener('dragstart', (e) => { e.preventDefault(); e.stopPropagation(); }, true);
   // An asset taken (a click to place it, or a drag) in Modelling mode goes back to Object mode first (the Forge's owner (crispy, OT.R112),
   // 2026-11-15): placing is Object mode's. Capture, so the tile's own pick and drag run in Object mode.
   list.addEventListener('pointerdown', (e) => {
@@ -14207,7 +14317,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     geometry.setActive(false);
   }, true);
   list.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || showChars || assetPick || playing) return;
+    if (e.button !== 0 || assetPick || playing) return;
     const t = e.target as Element | null;
     const tile = t?.closest<HTMLElement>('[data-asset]');
     if (!tile || !list.contains(tile) || t?.closest('.fx-star, .fx-asset-play')) return;
@@ -14642,7 +14752,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * effects (the script's "Play an effect": `scriptNamesOf`, each one not an ambient effect already) and its sounds --
    * each placed as one effect object (`./forgeObjects` `scriptObjectData`: run, wait, again).
    */
-  const objectTiles = (kind: Exclude<ObjectTab, 'props' | 'characters'>): { id: string; name: string; meta: string }[] | null => {
+  const objectTiles = (kind: Exclude<ObjectTab, 'props'>): { id: string; name: string; meta: string }[] | null => {
     // Phase 3: Local assets -- the project's own images and sounds; nothing else is a project's yet.
     if (paletteSel.value === PALETTE_LOCAL) {
       if (!projectProps) return [];
@@ -14774,7 +14884,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     return textureCatalogs.has(stem) ? own(stem) : null;
   };
   /** A tab's own tiles: the chosen map's copies of the kind (`copyList`), a ladder's as its prop, the switch's looks. */
-  const objectTilesOwn = (kind: Exclude<ObjectTab, 'props' | 'geometry' | 'texture' | 'characters' | 'sound' | 'effect'>): { id: string; name: string; meta: string }[] | null => {
+  const objectTilesOwn = (kind: Exclude<ObjectTab, 'props' | 'geometry' | 'texture' | 'sound' | 'effect'>): { id: string; name: string; meta: string }[] | null => {
     const stem = paletteStem();
     if (kind === 'switch') {
       // Each look under the map whose object it copies (the Forge's owner (crispy, OT.R112), 2026-11-13: "these assets don't belong to every map"):
@@ -14845,20 +14955,23 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * the project's model's own images (`textures/<model>_<n>`), or a disc section's textures off its map. A refusal's words
    * when it will not read. `unitsPerMetre` the map's (a model's metres to game units).
    */
-  const geometryAssetCopy = async (g: { source: string; name: string }, unitsPerMetre: number): Promise<{ copy: GeoObjectCopy; textures: Map<string, string> } | string> => {
+  const geometryAssetCopy = async (g: { source: string; name: string }, unitsPerMetre: number): Promise<{ copy: GeoObjectCopy; textures: Map<string, string>; solid?: false | { material: number } } | string> => {
     const textures = new Map<string, string>();
     if (g.source === PROJECT_TEXTURE_SOURCE) {
       const bytes = projectProps?.member(`${GEOMETRY_MODELS}${g.name}`) ?? null;
       if (!bytes) return `${g.name} is not in the project`;
       const model = g.name.replace(/\.glb$/i, '');
       try {
+        // Welded, solid or drawn only, on the material and under the texture names its import window set (`modelImportGeometry`).
+        const placed = modelImportGeometry(bytes);
         const files = new Map<number, string>();
         for (const im of glbImages(bytes)) {
-          const file = geometryImageFile(model, im);
+          const file = geometryImageFile(placed.textureName ?? model, im);
           if (file && projectProps?.textures.includes(file)) { files.set(im.index, file); textures.set(file, projectTextureId(file)); }
         }
-        const mesh = glbGeometry(bytes, { unitsPerMetre, textureOf: (i) => files.get(i) ?? null, maxTriangles: MODEL_PACK_LIMITS.triangles }).mesh;
-        return { copy: { name: model, kind: 'mesh', mesh }, textures };
+        const mesh = glbGeometry(bytes, { unitsPerMetre, weld: placed.weld, textureOf: (i) => files.get(i) ?? null, maxTriangles: MODEL_PACK_LIMITS.triangles }).mesh;
+        const solid = !placed.solid ? false as const : placed.surface !== null ? { material: placed.surface } : undefined;
+        return { copy: { name: model, kind: 'mesh', mesh }, textures, ...(solid !== undefined ? { solid } : {}) };
       } catch (e) { return `${g.name} did not read as geometry: ${e instanceof Error ? e.message : String(e)}`; }
     }
     const other = await discGeometryOf(g.source);
@@ -14904,7 +15017,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // In Geometry mode, placed there and selected; in Object mode, Object mode kept (the owner, 2026-11-27: "don't switch
     // to geometry mode") and nothing selected -- geometry is selected in Geometry mode only (the owner, 2026-11-28).
     const inGeometry = geometry.isActive();
-    const made = geometry.placeAsset(copy, at, `Place ${copy.name}`, inGeometry);
+    const made = geometry.placeAsset(copy, at, `Place ${copy.name}`, inGeometry, got.solid ?? true);
     if (!made) { say('The geometry could not be placed here', true); return; }
     say(g.source === PROJECT_TEXTURE_SOURCE ? `Placed ${copy.name}: its faces are the map's geometry now, edited as any shape is`
       // Saved as references to its map, rebuilt from each player's own disc (the owner, 2026-11-27: copies as patch data).
@@ -14931,7 +15044,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     return geometryPreview(got.copy.mesh, (name) => images.get(name) ?? null);
   };
   /** An object tile's click: that object chosen (`objectChoice`) and spawned at the view's centre (`spawnAtCentre`). */
-  const chooseObject = (kind: Exclude<ObjectTab, 'props' | 'characters'>, id: string): void => {
+  const chooseObject = (kind: Exclude<ObjectTab, 'props'>, id: string): void => {
     if (kind === 'texture') { void chooseTexture(id); return; }
     if (kind === 'geometry') { void placeGeometry(id); assetTiles?.activate(id); return; }
     if (kind === 'ladder') objectChoice.ladder = id;
@@ -14947,7 +15060,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     assetTiles?.activate(id);
   };
   /** Whether an object tile is lit as chosen: a texture, the one Geometry mode lays (an object spawns at once, nothing stays chosen). */
-  const objectChosen = (kind: Exclude<ObjectTab, 'props' | 'characters'>, id: string): boolean => {
+  const objectChosen = (kind: Exclude<ObjectTab, 'props'>, id: string): boolean => {
     if (kind === 'texture') { const t = parseTextureAsset(id); return !!t && !!geometry?.isActive() && geometry.currentTexture() === t.name.toLowerCase(); }
     return false;
   };
@@ -14993,7 +15106,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (!img) return 'failed';
       if (!still()) return 'stale';
       map.textures[name] = img.rgba;
-      map.textureFlags[name] = { bilinear: true, transparent: !img.opaque, graded: !img.opaque, opaque: img.opaque, gs: null };
+      map.textureFlags[name] = imageTextureFlags(alphaOfPixels(img.rgba.data));   // solid, a switch's cutout, a ramp's blend
       let lent = lentTextures.get(map.textures);
       if (!lent) lentTextures.set(map.textures, lent = new Map());
       lent.set(name, id);
@@ -15042,7 +15155,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /** An emitter tile's kinds, its census's words (`./mapCensus`: "particles + sound + light"). */
   const emitterDoes = (t: { meta: string }): string => t.meta.split(' \u00b7 ').find((s) => /\b(particles|sound|light)\b/.test(s)) ?? '';
   /** A tab's tiles through its own filters (`tabFilters`); null (still reading) as it is. */
-  const tabFiltered = <T extends { name: string; meta: string; tex?: TextureCatalogEntry; cat?: SoundCategory }>(kind: Exclude<ObjectTab, 'props' | 'characters'>, tiles: T[] | null): T[] | null => {
+  const tabFiltered = <T extends { name: string; meta: string; tex?: TextureCatalogEntry; cat?: SoundCategory }>(kind: Exclude<ObjectTab, 'props'>, tiles: T[] | null): T[] | null => {
     if (!tiles) return tiles;
     const f = tabFilters;
     switch (kind) {
@@ -15094,12 +15207,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   /**
    * The tab's own filters under the search (the Forge's owner (OT.R112), 2026-12-01): Props -- props or clutter, collision,
-   * order (its Ladders chip taken out: the Forge's owner (OT.R112), 2026-12-01, "remove the ladder collision tag"); Textures -- used on this map, alpha, size, order; Characters -- side; Sounds -- loops or one-shots, with the
+   * order (its Ladders chip taken out: the Forge's owner (OT.R112), 2026-12-01, "remove the ladder collision tag"); Textures -- used on this map, alpha, size, order; Sounds -- loops or one-shots, with the
    * sound switches; Effects -- the loop switch; Emitters -- what it does, with the sound switches; Turrets -- the gun.
    * The other tabs have none: the bar is hidden.
    */
   const drawTabBar = (): void => {
-    const tab: ObjectTab = showChars ? 'characters' : objectTab;
+    const tab: ObjectTab = objectTab;
     const parts: HTMLElement[] = [];
     if (tab === 'props') {
       parts.push(
@@ -15115,8 +15228,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         tabChoice('Size', 'By the longer edge: up to 64, 128, or 256 and over', 'texSize', [['all', 'All'], ['small', '\u226464'], ['medium', '128'], ['large', '\u2265256']]),
         textureSortLabel,
       );
-    } else if (tab === 'characters') {
-      parts.push(tabChoice('Side', 'SEALs, terrorists, or both', 'charSide', [['all', 'All'], ['seal', 'SEAL'], ['terrorist', 'Terrorist']]));
     } else if (tab === 'sound') {
       parts.push(tabSelect('Category', 'Where the sound comes from: the map\u2019s ambience, effects or voice bank, its music or spoken lines (streams), the guns\u2019, or a name only its scripts play', 'soundCategory',
           [['all', 'All'], ...SOUND_CATEGORIES.map((c) => [c, SOUND_CATEGORY_WORDS[c]] as const)]),
@@ -15147,7 +15258,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     tabBar.replaceChildren(...parts);
     tabBar.hidden = parts.length === 0;
   };
-  const drawObjects = (kind: Exclude<ObjectTab, 'props' | 'characters'>): void => {
+  const drawObjects = (kind: Exclude<ObjectTab, 'props'>): void => {
     const q = search.value.trim().toLowerCase();
     const unfiltered = objectTiles(kind);
     const tiles = tabFiltered(kind, unfiltered);
@@ -15290,16 +15401,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     assetId: a.asset, name: a.model, archive: a.archive, group: filter === 'all' && a.fav ? 'Favourites' : null, placed: a.placed,
     favourite: a.fav, chosen: chosen === a.asset,
   }));
-  /** R6: the base's characters as the Characters list shows them (its search applied), each with the page's own metadata. */
-  const characterRows = (): CharacterRow[] => {
-    const q = search.value.trim().toLowerCase();
-    return characters().flatMap((c): CharacterRow[] => {
-      const name = charLabel(c.side, c.type);
-      if (q && !name.toLowerCase().includes(q)) return [];
-      return [{ id: `${c.side}:${c.type}`, name, side: c.side, group: c.side === 'seal' ? 'SEALs' : 'Terrorists', type: c.type,
-        model: charMap?.types?.[c.side]?.[c.type]?.model ?? null, chosen: npcChoice?.side === c.side && npcChoice.type === c.type }];
-    });
-  };
   /** R6: the palette seam's listeners, told at every redraw of the assets list (the rows, filter, favourites, chosen, archive). */
   const paletteListeners = new Set<() => void>();
   /** R6: the archive the palette is being read from, or null. */
@@ -15318,11 +15419,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * sounds and called effects (none every map has: Common's), its ambient programs, its copies of a scene object's kind,
    * a switch look's map. All and Common as they are.
    */
-  const PALETTE_WORDS: Readonly<Record<Exclude<ObjectTab, 'characters'>, readonly [string, string]>> = {
+  const PALETTE_WORDS: Readonly<Record<ObjectTab, readonly [string, string]>> = {
     props: ['prop', 'props'], geometry: ['geometry object', 'geometry objects'], texture: ['texture', 'textures'], sound: ['sound', 'sounds'], effect: ['effect', 'effects'], ambient: ['emitter', 'emitters'], door: ['door', 'doors'], ladder: ['ladder', 'ladders'],
     turret: ['turret', 'turrets'], barrier: ['damage trigger', 'damage triggers'], switch: ['switch', 'switches'], gate: ['gate', 'gates'], flare: ['flare', 'flares'],
   };
-  const paletteCountOf = (stem: string, tab: Exclude<ObjectTab, 'characters'>): number | null => {
+  const paletteCountOf = (stem: string, tab: ObjectTab): number | null => {
     if (absent.has(stem)) return 0;
     const census = censusKnown.get(stem);
     switch (tab) {
@@ -15350,7 +15451,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   let paletteCountsAsked = false;
   const drawPaletteCounts = (): void => {
     if (!paletteCountsAsked) return;
-    const tab: Exclude<ObjectTab, 'characters'> = showChars || objectTab === 'characters' ? 'props' : objectTab;
+    const tab: ObjectTab = objectTab;
     // What the tab's counts read: every map's census, and its sounds and effects (with the guns') for those tabs.
     if (tab === 'sound' || tab === 'effect') { askScriptNames(); if (tab === 'sound') weaponSoundsNow(); }
     if (tab === 'texture') askTextureCatalogs(); else askCensus();
@@ -15369,21 +15470,18 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     drawPaletteCounts();
     drawTabBar();
     applyAssetDisplay();
-    chipFav.classList.toggle('is-on', !showChars && filter === 'favs');
-    chipFav.setAttribute('aria-pressed', String(!showChars && filter === 'favs'));
-    chipChars.classList.toggle('is-on', showChars);
+    chipFav.classList.toggle('is-on', filter === 'favs');
+    chipFav.setAttribute('aria-pressed', String(filter === 'favs'));
     for (const [k, b] of objectTabButtons) {
-      const on = k === 'characters' ? showChars : !showChars && objectTab === k;
+      const on = objectTab === k;
       b.classList.toggle('is-on', on); b.setAttribute('aria-selected', String(on));
       // Geometry mode: Geometry and Textures alone (nothing else is placed in it).
       b.disabled = !!geometry?.isActive() && k !== 'texture' && k !== 'geometry';
     }
     drawObjectsTab();
     // Favourites (on or off) every tab's (the Forge's owner (crispy, OT.R112), 2026-11-13); the program filter Programs'.
-    chipFav.hidden = showChars;
-    search.placeholder = showChars ? 'Search characters…' : objectTab === 'props' ? 'Search props…' : `Search ${tabWords(OBJECT_TABS.find(([k]) => k === objectTab)?.[1] ?? '')}…`;
-    if (showChars) { drawCharacters(); return; }
-    if (objectTab !== 'props' && objectTab !== 'characters') {
+    search.placeholder = objectTab === 'props' ? 'Search props…' : `Search ${tabWords(OBJECT_TABS.find(([k]) => k === objectTab)?.[1] ?? '')}…`;
+    if (objectTab !== 'props') {
       drawObjects(objectTab);
       return;
     }
@@ -15471,17 +15569,17 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     closeAssetViewPopup();
     importPopup.hidden = !importPopup.hidden;
     importBtn.setAttribute('aria-expanded', String(!importPopup.hidden));
-    if (!importPopup.hidden) importPropRow.focus();
+    if (!importPopup.hidden) importModelRow.focus();
   });
   importPopup.addEventListener('click', (event) => event.stopPropagation());
   doc.addEventListener('pointerdown', (event) => { if (!importBtn.contains(event.target as Node) && !importPopup.contains(event.target as Node)) closeImportPopup(); }, { signal: assetViewEvents.signal });
-  importPropRow.addEventListener('click', () => {
+  importModelRow.addEventListener('click', () => {
     closeImportPopup();
     if (refuseUnderCard()) return;
-    if (!projectOpen) { notifier.refused('Open or create a project first (File > New Project or Open Project): an imported prop lives in its project file'); return; }
+    if (!projectOpen) { notifier.refused('Open or create a project first (File > New Project or Open Project): an imported model lives in its project file'); return; }
     modelInput.click();                                        // straight from the press: the file chooser needs it
   });
-  for (const [row, input, what] of [[importGeometryRow, geometryFileInput, 'geometry model'], [importTextureRow, textureInput, 'texture'], [importSoundRow, soundInput, 'sound']] as const) {
+  for (const [row, input, what] of [[importTextureRow, textureInput, 'texture'], [importSoundRow, soundInput, 'sound']] as const) {
     row.addEventListener('click', () => {
       closeImportPopup();
       if (refuseUnderCard()) return;
@@ -15535,8 +15633,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     writeView();
   });
   // The All chip gone (the Forge's owner (crispy, OT.R112), 2026-11-13: "useless now"): Favourites a toggle, off is every prop.
-  chipFav.addEventListener('click', () => { filter = filter === 'favs' && !showChars ? 'all' : 'favs'; showChars = false; drawAssets(); });
-  chipChars.addEventListener('click', () => { showChars = true; drawAssets(); });
+  chipFav.addEventListener('click', () => { filter = filter === 'favs' ? 'all' : 'favs'; drawAssets(); });
   /**
    * R6 (the rendered pass's case 8): a palette loaded -- the open START menu redrawn (its Props screen reads the palette at
    * each draw), so it shows the new props without another press. Set once the menu is made.
@@ -15646,6 +15743,22 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * group's matrix). Its hull is not carried here: the ground composes it from the reference (`layoutGround`). A GLB that
    * will not read draws the bounds' stand-in. Null when the definition does not resolve (the caller's stand-in, counted).
    */
+  /** Each content prop's map for the disc props' builder (`./importedPropMap`), by its key: the GLB's mark it was made of. */
+  const contentPropMaps = new Map<string, { mark: string; map: LoadedMap | null; ready: Promise<string | null> }>();
+  /** Content prop `key`'s template key in `pieces` (its GLB's mark in it), made once a GLB; null when it will not read. */
+  const contentPropModel = (key: string, bytes: Uint8Array): Promise<string | null> => {
+    const mark = bytesMark(bytes);
+    const had = contentPropMaps.get(key);
+    if (had?.mark === mark) return had.ready;
+    if (had) pieces.forget(`content:${key}:${had.mark}`);    // re-imported: the old template freed
+    const entry: { mark: string; map: LoadedMap | null; ready: Promise<string | null> } = { mark, map: null, ready: Promise.resolve(null) };
+    entry.ready = importedPropMap(bytes, key, decodeImageRgba, (reason) => say(`${key} could not be drawn as the disc's props are: ${reason}`, true)).then((map) => {
+      entry.map = map;
+      return map ? `content:${key}:${mark}` : null;
+    }).catch(() => null);
+    contentPropMaps.set(key, entry);
+    return entry.ready;
+  };
   const newContentPiece = async (ref: ContentRef): Promise<Object3D | null> => {
     const def = resolveContent(ref);
     if (!def) return null;
@@ -15656,15 +15769,18 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     g.userData['forgeContentKey'] = key;
     g.userData['forgeContent'] = JSON.parse(JSON.stringify(def.ref)) as Piece['content'];   // every place, copy and redo writes it
     let visual: Object3D | null = null;
+    let standIn = false;
     const bytes = await Promise.resolve(contentSource.member(def.ref.pack, def.visual.member)).catch(() => null);
     if (bytes) {
-      // Drawn unlit, as a model pack's GLB is (`showUnlit`): the world has no scene lights, so a GLB's PBR material
-      // would draw black; its base colour and texture are kept.
-      try { const runtime = await import('../modelPackRuntime'); visual = await runtime.parseGlb(bytes); runtime.showUnlit(visual); }
-      catch (e) { console.warn(`forge: ${key}'s visual would not read`, e); visual = null; }
+      // Drawn as the disc's props are (`./importedPropMap`): its GLB made the world's own draws, built once by the disc
+      // props' builder (`pieces.modelOf`) and cloned -- the world's shader, unlit, in game units already.
+      const model = await contentPropModel(key, bytes);
+      try { visual = model ? pieces.modelOf(model, contentPropMaps.get(key)!.map!) : null; }
+      catch (e) { say(`${key} could not be built: ${e instanceof Error ? e.message : String(e)}`, true); visual = null; }
+      if (!visual) console.warn(`forge: ${key}'s visual would not read`);
     }
-    if (visual) visual.scale.setScalar(1 / CONTENT_METRES_PER_UNIT_ADAPTATION);
-    else {
+    if (!visual) {
+      standIn = true;
       const { min, max } = def.boundsMetres;
       const u = 1 / CONTENT_METRES_PER_UNIT_ADAPTATION;
       const box = new Mesh(new BoxGeometry(Math.max((max[0] - min[0]) * u, 1), Math.max((max[1] - min[1]) * u, 1), Math.max((max[2] - min[2]) * u, 1)),
@@ -15674,7 +15790,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     }
     g.add(visual);
     const drawn = visual;
+    // A clone of a template shares its geometry and materials with every copy (the template's own view frees them): only
+    // the stand-in is this copy's own.
     g.userData['dispose'] = () => {
+      if (!standIn) return;
       drawn.traverse((o) => {
         const m = o as Mesh;
         if (!m.isMesh) return;
@@ -15710,29 +15829,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     creatorPieceMaps.set(r, map);
     return r;
   };
-  /** FG-21: the walk's clips, read once for the NPC markers' standing pose (`./figure`); null where they will not read. */
-  let figureClipsAsk: Promise<PlayClips | null> | null = null;
-  const figureClips = (): Promise<PlayClips | null> => (figureClipsAsk ??= archives.clips(PLAY_CLIPS).catch(() => null));
-  /** FG-21: an NPC's marker, its character's own body standing on it (a post where the map has no body for it). */
-  const newNpc = (side: 'seal' | 'terrorist', type: number, map = charMap): Object3D => {
-    const b = map?.types?.[side]?.[type] ?? null;
-    let figure: { group: Object3D; dispose(): void } | null = null;
-    let relight: ((brighten: number) => void) | null = null;
-    if (map && b) {
-      const v = buildBody(b, map, { ...DEFAULT_LIGHTING, rig: map.lightRig, brighten: lighting.brighten });
-      relight = (brighten) => v.setLighting({ ...DEFAULT_LIGHTING, rig: map.lightRig, brighten });   // FG-24: the day / night
-      v.place([0, 0, 0], 0);
-      v.setVisible(true);
-      let gone = false;
-      // Stood in the game's own idle once the walk's clips are read (the bind pose until then, or for good without them).
-      void figureClips().then((c) => { const pose = c && !gone ? standingPose(b, c) : null; if (pose) v.setPose(pose); });
-      figure = { group: v.group, dispose: () => { gone = true; v.dispose(); } };
-    }
-    const marker = npcMarker(side, type, figure);
-    if (relight) marker.userData['forgeBrighten'] = relight;
-    return marker;
-  };
-
   /* ---------- the hull: the base's and every piece's (`./ground`) ---------- */
   /** The hull placements rest on: the base, plus each placed piece's collision (`userData.forgeHull`, model space). */
   let placementGrid: Grid | null = null;
@@ -15922,7 +16018,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /** A placement's mark kind (`./mapDataBillboards` `userMarkKind`): what its View switch is. */
   function userKindOfRoot(r: Object3D): string | null {
     return userMarkKind({
-      piece: !!r.userData['forgePiece'], npc: !!npcOf(r), bomb: bombKindOf(r), hostage: !!r.userData['forgeHostage'], zone: !!r.userData['forgeZone'],
+      piece: !!r.userData['forgePiece'], bomb: bombKindOf(r), hostage: !!r.userData['forgeHostage'], zone: !!r.userData['forgeZone'],
       point: !!r.userData['forgePoint'], view: !!r.userData['forgeView'], turret: !!r.userData['forgeTurret'], door: !!r.userData['forgeDoor'],
       ladder: !!r.userData['forgeLadder'], flare: r.userData['forgeFlare'] !== undefined, gate: !!r.userData['forgeGate'], barrier: !!r.userData['forgeBarrier'] || !!r.userData['forgeTrigger'], switch: !!r.userData['forgeSwitch'], object: !!objectOf(r),
       ...(r.userData['forgeSpawn'] === 'A' || r.userData['forgeSpawn'] === 'B' ? { team: r.userData['forgeSpawn'] as 'A' | 'B' } : {}),
@@ -15956,7 +16052,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       userMarksOf = [...roots];
       mapBillboards.setUser(roots.flatMap((r): UserMark[] => {
         const kind = userMarkKind({
-          piece: !!r.userData['forgePiece'], npc: !!npcOf(r), bomb: bombKindOf(r), hostage: !!r.userData['forgeHostage'], zone: !!r.userData['forgeZone'], point: !!r.userData['forgePoint'], view: !!r.userData['forgeView'], turret: !!r.userData['forgeTurret'], door: !!r.userData['forgeDoor'], ladder: !!r.userData['forgeLadder'], flare: r.userData['forgeFlare'] !== undefined, gate: !!r.userData['forgeGate'], barrier: !!r.userData['forgeBarrier'] || !!r.userData['forgeTrigger'], switch: !!r.userData['forgeSwitch'], object: !!objectOf(r),
+          piece: !!r.userData['forgePiece'], bomb: bombKindOf(r), hostage: !!r.userData['forgeHostage'], zone: !!r.userData['forgeZone'], point: !!r.userData['forgePoint'], view: !!r.userData['forgeView'], turret: !!r.userData['forgeTurret'], door: !!r.userData['forgeDoor'], ladder: !!r.userData['forgeLadder'], flare: r.userData['forgeFlare'] !== undefined, gate: !!r.userData['forgeGate'], barrier: !!r.userData['forgeBarrier'] || !!r.userData['forgeTrigger'], switch: !!r.userData['forgeSwitch'], object: !!objectOf(r),
           ...(r.userData['forgeSpawn'] === 'A' || r.userData['forgeSpawn'] === 'B' ? { team: r.userData['forgeSpawn'] as 'A' | 'B' } : {}),
           ...(r.userData['forgeRespawn'] === 'A' || r.userData['forgeRespawn'] === 'B' ? { respawn: r.userData['forgeRespawn'] as 'A' | 'B' } : {}),
         });
@@ -16444,15 +16540,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       r.userData['forgeId'] = ids.spawns[i];
       staged.push(r);
     }
-    let npcAt = 0, siteAt = 0;
-    for (const n of l.npcs ?? []) {
-      if (strict && !(stagedBase?.map ?? charMap)?.types?.[n.side]?.[n.type]) throw new ForgeAgentError('ABSENT_ASSET', 'A character in this layout is not available on the base');
-      const r = newNpc(n.side, n.type, stagedBase?.map ?? charMap);
-      r.position.set(...n.p);
-      r.rotation.y = n.yaw;
-      r.userData['forgeId'] = ids.npcs?.[npcAt++];
-      staged.push(r);
-    }
+    let siteAt = 0;
     const stagedGates: Object3D[] = [];
     for (const [kind, list] of [['gate', l.gates], ['barrier', l.barriers]] as const) {
       for (const t of list ?? []) {
@@ -16655,8 +16743,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   // Bug 20: one history in every mode -- the toolbar's Undo and Redo, the keys and the menus take its steps, the
   // geometry's among them (`recordGeometryStep`).
   // The words name the step taken back or made again, read before the history moves.
-  const undo = (): void => { if (refuseEdit()) return; const m = undoMeta(history); restore(history.undo(busy || playing), m ? `Undone: ${historyCaption(m)}` : 'Undone'); };
-  const redo = (): void => { if (refuseEdit()) return; const m = redoMeta(history); restore(history.redo(busy || playing), m ? `Redone: ${historyCaption(m)}` : 'Redone'); };
+  const undo = (): void => { if (assetOn) { assetMode?.undo(); return; } if (refuseEdit()) return; const m = undoMeta(history); restore(history.undo(busy || playing), m ? `Undone: ${historyCaption(m)}` : 'Undone'); };
+  const redo = (): void => { if (assetOn) { assetMode?.redo(); return; } if (refuseEdit()) return; const m = redoMeta(history); restore(history.redo(busy || playing), m ? `Redone: ${historyCaption(m)}` : 'Redone'); };
   /**
    * AX-15 (a browser adaptation, FG.R2): the agent's run undone -- the history's pointer moved past each of the agent's
    * top steps (one redo each), then the scene restored once, as a normal undo restores it; the words say how many and
@@ -17740,7 +17828,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   const placeEntity = (kind: RulesEntityKind, p: Vector3): void => {
     const l = layoutNow(false);
-    const used = l ? [...l.pieces.map((x) => x.id), ...l.spawns.map((x) => x.id), ...(l.npcs ?? []).map((x) => x.id), l.ids?.bomb, ...(l.ids?.sites ?? []),
+    const used = l ? [...l.pieces.map((x) => x.id), ...l.spawns.map((x) => x.id), l.ids?.bomb, ...(l.ids?.sites ?? []),
       ...rulesEntityRefs().map((e) => e.ref.slice(e.ref.indexOf(':') + 1))].filter((x): x is string => typeof x === 'string') : [];
     const id = freshEntityId(kind, used);
     const at = [p.x, p.y, p.z].map((n) => Math.round(n * 10) / 10) as [number, number, number];
@@ -17915,6 +18003,86 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     return new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   };
   input.addEventListener('contextmenu', (e) => e.preventDefault());
+  /*
+   * The viewport's right-click menus (the Forge's owner (crispy, OT.R112), 2026-12-18: "add the viewport right-click menus, but don't add the
+   * lock stuff"): a browser adaptation (FG.R2), Object mode's only. The right button is also the fly's look (OT.R68), so
+   * a press is a menu only when it is a click: the mouse not moved past `VIEWPORT_MENU_SLOP` and no key pressed while it
+   * was held (WASD flies); any other is the camera's. On a placement or a map prop: it is selected first (a click's own
+   * pick, `selectTargetAt`), then the selection's rows; on nothing: Paste Here, the chosen asset placed here, Select All.
+   */
+  const VIEWPORT_MENU_SLOP = 6;   // px of mouse travel, a browser adaptation's own value (a click's, not a look's)
+  let rightPress: { x: number; y: number; ndc: Vector2; moved: number; keyed: boolean } | null = null;
+  input.addEventListener('pointerdown', (e) => {
+    rightPress = e.button === 2 ? { x: e.clientX, y: e.clientY, ndc: ndcOf(e), moved: 0, keyed: false } : null;
+  }, true);
+  doc.addEventListener('pointermove', (e) => { if (rightPress) rightPress.moved += Math.abs(e.movementX) + Math.abs(e.movementY); }, true);
+  doc.addEventListener('keydown', () => { if (rightPress) rightPress.keyed = true; }, true);
+  doc.defaultView?.addEventListener('pointerup', (e) => {
+    if (e.button !== 2 || !rightPress) return;
+    const press = rightPress;
+    rightPress = null;
+    if (press.moved > VIEWPORT_MENU_SLOP || press.keyed) return;
+    // After the look's lock lets go (its exit runs on this release), so the menu has the pointer.
+    setTimeout(() => openViewportMenu(press.x, press.y, press.ndc), 0);
+  }, true);
+  /** The asset a tile last chose, by its name (a disc prop's model, a project prop's own). */
+  const chosenName = (): string | null => {
+    if (!chosen) return null;
+    return parseAssetId(chosen)?.model ?? projectRefOfKey(chosen)?.assetId ?? parseObjectAsset(chosen)?.kind ?? chosen;
+  };
+  const openViewportMenu = (x: number, y: number, ndc: Vector2): void => {
+    if (playing || busy || assetOn || navOn || geometry?.isActive()) return;
+    const t = selectTargetAt(ndc);
+    const pickedNow = (): boolean => picks.size > 0 || basePicks.size > 0 || dataPicks.size > 0;
+    if (t && !(t.kind === 'root' && picks.has(t.r))) applySelect(t, 'only');
+    const locked = (): boolean => playing || editsLocked();
+    const pasteHere = (): void => { lastNdc = ndc.clone(); pasteClipboard(); };
+    if (!t) {
+      const name = chosenName();
+      const asset = chosen;
+      openContextMenu(doc, x, y, [
+        { label: 'Paste Here', icon: icon('paste'), keys: keyLabel('app.paste'), act: pasteHere, enabled: () => !locked() && clipboard.length > 0 },
+        { label: `Place ${name ?? ''} Here`, icon: icon('place'), shown: !!asset, enabled: () => !locked(),
+          act: () => {
+            if (!asset) return;
+            const what: SpawnWhat = parseObjectAsset(asset) ? spawnOfAsset(asset) : { prop: asset };
+            if (dropStart(what, ndc)) dropEnd(true);
+          } },
+        'rule',
+        { label: 'Select All', keys: keyLabel('forge.selectAll'), act: () => selectAllPlaced(false) },
+        { label: 'Deselect', shown: pickedNow(), act: () => select(null) },
+        { label: 'Show All', keys: keyLabel('app.unhideAll'), shown: !quickHideLine.hidden, act: () => quickUnhideAll() },
+      ]);
+      return;
+    }
+    const root = t.kind === 'root' ? t.r : null;
+    const asset = root?.userData['forgePiece'] as string | undefined;
+    const canInspect = !root?.userData['forgeMissing'] && inspectable(asset);
+    const parent = root ? parentOf.get(root) : undefined;
+    openContextMenu(doc, x, y, [
+      { label: projectRefOfKey(asset ?? '') ? 'Edit in Asset Inspector' : 'View in Asset Inspector', icon: icon('eye'), shown: canInspect,
+        act: () => { if (asset) setAssetMode(true, asset); } },
+      { label: 'Select in Outliner', icon: icon('panelOutliner'), shown: !!root, act: () => {
+        const li = Array.from(outliner.querySelectorAll('li')).find((x) => outlinerRowObject.get(x) === root);
+        li?.scrollIntoView({ block: 'nearest' });
+        if (!li) say('Not in the Outliner as it is filtered now', true);
+      } },
+      'rule',
+      { label: 'Frame', keys: keyLabel('forge.frame'), act: () => frameSelection() },
+      { label: 'Hide', icon: icon('quickHidden'), keys: keyLabel('app.hide'), act: () => quickHideSelection('selected') },
+      { label: 'Show All', keys: keyLabel('app.unhideAll'), shown: !quickHideLine.hidden, act: () => quickUnhideAll() },
+      'rule',
+      { label: 'Group', icon: icon('folder'), keys: keyLabel('forge.group'), shown: !!root, act: () => groupSelection(), enabled: () => !locked() },
+      { label: 'Ungroup', keys: keyLabel('forge.ungroup'), shown: !!parent && isFolder(parent), act: () => ungroupSelection(), enabled: () => !locked() },
+      'rule',
+      { label: 'Cut', icon: icon('cut'), keys: keyLabel('app.cut'), act: () => cutSelection(), enabled: () => !locked() && pickedNow() },
+      { label: 'Copy', icon: icon('copy'), keys: keyLabel('app.copy'), act: () => copySelection(), enabled: () => pickedNow() },
+      { label: 'Paste Here', icon: icon('paste'), keys: keyLabel('app.paste'), act: pasteHere, enabled: () => !locked() && clipboard.length > 0 },
+      { label: 'Duplicate', icon: icon('duplicate'), act: () => duplicate(), enabled: () => !locked() && picks.size > 0 },
+      'rule',
+      { label: 'Delete', icon: icon('trash'), keys: keyLabel('forge.delete'), act: () => remove(), enabled: () => !locked() && !delBtn.disabled },
+    ]);
+  };
   // A double-click on a geometry object in Object mode (the Forge's owner (crispy, OT.R112), 2026-11-16: "double clicking geo to go geo mode is
   // good"): Geometry mode on, that object selected in it -- as its Outliner row's double-click.
   input.addEventListener('dblclick', (e) => {
@@ -18133,6 +18301,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (scrubbing(doc)) return;                               // a number field's drag: its Escape is its own (`./scrub`)
     if (typingTarget(e.target)) return;                       // FG.R23: the lobby chat's typing, the docks' fields: no shortcut
     if (e.key === 'Escape' && scrubLive(doc)) return;         // FX-9: a scrub's Escape puts its field back (`./scrub`), no deselect
+    if (e.key === 'Escape' && contextMenuOpen()) return;      // a right-click menu's Escape closes it alone (`./contextMenu`), no deselect
     // Capture, so P and Esc reach the forge before the match's own window listener. A lobby match keeps the pad chord.
     if (import.meta.env.DEV && match && !matchOfLobby && (e.code === 'KeyP' || e.code === 'Escape')) {
       endMatch();
@@ -18176,6 +18345,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       case 'hideOthers': if (!playing) quickHideSelection('others'); break;
       case 'unhideAll': if (!playing) quickUnhideAll(); break;
       case 'frame': frameSelection(); break;
+      case 'editProp': if (!playing) setAssetMode(true, propToEdit()); break;
       // Not mid-drag: a gizmo drag keeps the mode it began in (the camera keeps W / E / R itself while it navigates).
       case 'translate': case 'rotate': case 'scale':
         // FC-1 (main): R picks no scale gizmo while the stubs are hidden (`./transformStubs`).
@@ -18190,7 +18360,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       case 'invert': if (!playing) selectAllPlaced(true); break;
       case 'group': if (!playing) groupSelection(); break;
       case 'ungroup': if (!playing) ungroupSelection(); break;
-      case 'delete': remove(); break;
+      case 'delete': if (assetOn) assetMode?.remove(); else remove(); break;
       // FUI-2: the check's sheet first. FUI-22 (D1, D4): Escape lets the tooltip go; with a prop queued it cancels the
       // queue and keeps the selection, and the next Escape deselects.
       // Escape (the owner, 2026-11-06): any tool back to Select and the selection let go; a queued placement cancelled
@@ -18225,7 +18395,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     team: 'A' | 'B' | null;
     /** A placed respawn point's team (`userData.forgeRespawn`): built afresh at the paste, as the duplicate paths do. */
     respawn: 'A' | 'B' | null;
-    npc: { side: 'seal' | 'terrorist'; type: number } | null;
     offset: Vec3;
     q: Quat;
     /** FX-9's review: a piece's scale (a marker has none), so a paste is the size its copy was, as a duplicate is. */
@@ -18263,7 +18432,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       asset: (r.userData['forgePiece'] as string | undefined) ?? null,
       team: (r.userData['forgeSpawn'] as 'A' | 'B' | undefined) ?? null,
       respawn: (r.userData['forgeRespawn'] as 'A' | 'B' | undefined) ?? null,
-      npc: npcOf(r) ?? null,
       offset: clip[i]!.offset,
       q: clip[i]!.q,
       s: isMarker(r) ? null : [r.scale.x, r.scale.y, r.scale.z] as Vec3,
@@ -18313,7 +18481,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (c.clone) return Promise.resolve(markerClone(c.clone));
       if (c.respawn) return Promise.resolve(respawnMarker(c.respawn));
       if (c.team) return Promise.resolve(spawnMarker(c.team));
-      if (c.npc) return Promise.resolve(newNpc(c.npc.side, c.npc.type));
       if (c.asset && c.missing) return Promise.resolve(contentOf(missingPiece(c.asset), c.content));
       return c.asset ? newPiece(c.asset, c.content ?? undefined).then((r) => r && contentOf(r, c.content)).catch(() => null) : Promise.resolve(null);
     })).then((made) => {
@@ -18381,11 +18548,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   }
   function markerClone(s: Object3D): Object3D | null {
     const u = s.userData;
-    // Built afresh: a spawn, a respawn point, an NPC (their looks are made, not copied).
+    // Built afresh: a spawn, a respawn point (their looks are made, not copied).
     if (u['forgeRespawn']) return respawnMarker(u['forgeRespawn'] as 'A' | 'B');
     if (u['forgeSpawn']) return spawnMarker(u['forgeSpawn'] as 'A' | 'B');
-    const npc = npcOf(s);
-    if (npc) return newNpc(npc.side, npc.type);
     const fo = objectOf(s);
     if (fo) return newForgeObject({ ...fo });   // a Forge object (its script copied)
     if (!cloneable(s)) return null;
@@ -18411,13 +18576,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const copyOf = async (s: Object3D): Promise<Object3D | null> => {
     const asset = s.userData['forgePiece'] as string | undefined;
     const team = s.userData['forgeSpawn'] as 'A' | 'B' | undefined;
-    const npc = npcOf(s);
     if (bombKindOf(s)) return null;                           // one of each bomb marker: move the one placed
     const cloned = markerClone(s);
     if (cloned) return cloned;
     if (s.userData['forgeRespawn']) return respawnMarker(s.userData['forgeRespawn'] as 'A' | 'B');
     if (team) return spawnMarker(team);
-    if (npc) return newNpc(npc.side, npc.type);
     if (asset && s.userData['forgeMissing']) return contentOf(missingPiece(asset), s.userData['forgeContent']);
     return asset ? newPiece(asset, s.userData['forgeContent']).then((r) => r && contentOf(r, s.userData['forgeContent'])).catch(() => null) : null;
   };
@@ -18460,7 +18623,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const before = selectionIds();
     const asset = s.userData['forgePiece'] as string | undefined;
     const team = s.userData['forgeSpawn'] as 'A' | 'B' | undefined;
-    const npc = npcOf(s);
     if (bombKindOf(s)) { say('one of each bomb marker: move the one placed'); return; }
     personEdit('selection.duplicate', {}, (step) => {
       const place = (r: Object3D): void => {
@@ -18477,7 +18639,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (cloned) place(cloned);
       else if (s.userData['forgeRespawn']) place(respawnMarker(s.userData['forgeRespawn'] as 'A' | 'B'));
       else if (team) place(spawnMarker(team));
-      else if (npc) place(newNpc(npc.side, npc.type));
       else if (asset && s.userData['forgeMissing']) place(contentOf(missingPiece(asset), s.userData['forgeContent']));
       else if (asset) void newPiece(asset, s.userData['forgeContent']).then((r) => { if (r) place(contentOf(r, s.userData['forgeContent'])); });
     }, true);
@@ -18861,6 +19022,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   const toggleWalk = (): void => {
     if (playing) { stopPlay(); return; }
+    setAssetMode(false);                                        // Walk is the map's
     // The mouse's look (OT.R68: the editor's Walk, every build) is asked here, in the press itself: a pointer lock wants the user's
     // gesture, and Play's loads (the hull, the clips, a SEAL from another archive) can outlast the gesture's window.
     if (import.meta.env.DEV) mouseSite('s2u-mouse-pointer-lock');
@@ -18979,10 +19141,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   matchBack.addEventListener('click', endMatch);
   /**
    * The layout composed into the match's map (`./matchMap`): the base's world less its hidden props (the blank floor's
-   * own), the pieces, their hull, the spawn slots, the settings' fog and light. `npcs` false (FG-26, the lobby's match:
-   * a forge lobby's room seats no NPC, `forgeLobby.ts`) composes none.
+   * own), the pieces, their hull, the spawn slots, the settings' fog and light. `play`: Play's own match (its side and
+   * every setting); false, the lobby's (FG-26, `forgeLobby.ts`).
    */
-  const composeForMatch = async (npcs: boolean) => {
+  const composeForMatch = async (play: boolean) => {
     if (!base) return null;
     const c = await composeGround();
     if (!c) return null;
@@ -19004,16 +19166,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         // The map's own objectives this layout takes out (`./mapDataHide`): the room's rules never see them.
         return mapDataShown({ ...c.groundMap, props: propsWithout(c.groundMap, hiddenNow), lines: linesWithout(c.groundMap, hiddenNow) } as LoadedMap);
       })();
-    const markers = npcs ? layout.npcs ?? [] : [];
-    // The Play settings' side (Play's own: `npcs`), else the side the NPCs leave the player (`./npcs` `playerSideOf`).
-    // A spectator (Play's Spectator) has no side: the NPCs' sides as Auto leaves them.
-    const playerSide = npcs && (playSide === 'seal' || playSide === 'terrorist') ? playSide : playerSideOf(markers);
-    // FC2.R8 (ONLINE_HELD_SETTINGS_ADAPTATION, a hold of ours): the lobby's match (`npcs` false) plays none of the Map
+    // The Play settings' side (Play's own), else the room's own seat, SEAL (Auto; a spectator's too).
+    const playerSide: 'seal' | 'terrorist' = play && (playSide === 'seal' || playSide === 'terrorist') ? playSide : 'seal';
+    // FC2.R8 (ONLINE_HELD_SETTINGS_ADAPTATION, a hold of ours): the lobby's match (`play` false) plays none of the Map
     // Settings the match server does not apply yet, the creator's as a joiner's (central's copy holds none); Play all.
     // FN-1a: the arsenal, EQlimit and RESPAWN are off the list -- the room applies them -- so they compose here too;
     // FN-1b: the character roster too (the room lends its kits and hit skeletons, `forgeRoomRoster`).
-    const own = settingsOf(npcs ? layout : withoutHeldSettings(layout));
-    const fit = npcsThatFit(markers, playerSide, own.players);
+    const own = settingsOf(play ? layout : withoutHeldSettings(layout));
     // Each piece's name in the hull (`composeGround`'s `forge/piece_<its place among the roots>`): its drawn placements
     // take it too, so a switch's script hides or shows both (`./composeLayout`, `./matchMap`, `./placedAccess`).
     const pieceOwners = roots.flatMap((r, i) => (r.userData['forgePiece'] ? [pieceOwnerOf(r, i)] : []));
@@ -19039,7 +19198,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const flaresNow = new Map<string, FlareTemplate>();
     for (const f of layout.flares ?? []) { const found = await flareTemplate(f.source, f.name); if (found) flaresNow.set(`${f.source}:${f.name}`, found); }
     const { composed, played, why, turreted, doored, flared } = composeLayoutObjects({
-      baseMap, layout, libs, ground: c.ground, playerSide, resolveContent, npcs: fit.kept, lentLibs,
+      baseMap, layout, libs, ground: c.ground, playerSide, resolveContent, lentLibs,
       blank: base.kind === 'blank', libraryEscortee: c.groundMap.escortees?.[0], blocked: type === undefined ? null : blankWhy(type), pieceOwners,
       turretOf: (s, n) => templates.get(`${s}:${n}`) ?? null, doorOf: (s, n) => doorTemplatesNow.get(`${s}:${n}`) ?? null,
       accessOf: (m) => accessNow.get(`${m.kind}:${m.source}:${m.name}`) ?? null, switchLookOf: switchLookNow, flareOf: (src, n) => flaresNow.get(`${src}:${n}`) ?? null,
@@ -19307,13 +19466,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const l = layoutNow(false);
     if (!l) return null;
     const stem = lobbyMapStem(l);
-    const npcs = (l.npcs ?? []).map((n, i) => ({ name: `NPC ${i + 1}`, team: n.side === 'terrorist' ? 'terrorist' as const : 'seal' as const }));
-    // Spectator: a watcher's seat (no side, no ARMORY); else the Play settings' side, Auto the one the NPCs leave.
-    const side = playSide === 'spectator' ? null : playSide === 'seal' || playSide === 'terrorist' ? playSide : playerSideOf(l.npcs ?? []);
+    // Spectator: a watcher's seat (no side, no ARMORY); else the Play settings' side, Auto the room's own (SEAL).
+    const side = playSide === 'spectator' ? null : playSide === 'seal' || playSide === 'terrorist' ? playSide : 'seal';
     let armory: Promise<ArmoryData> | null = null;
     const painter = armoryPainter();
     const pl = openPlayLobby({
-      doc, name: `Simulate Lobby · ${layoutNameIn.value.trim() || 'Untitled'}`, map: stem, players: settings.players, side, player: 'You', npcs,
+      doc, name: `Simulate Lobby · ${layoutNameIn.value.trim() || 'Untitled'}`, map: stem, players: settings.players, side, player: 'You',
       // The ARMORY as Play's match plays it: the layout's Characters (`./rosterSetting`) and then its arsenal
       // (`./arsenalSetting`) over the map's -- the composed map's world and kits, the columns, portraits and kits put over
       // the disc's read (`./lobbyArmoryRoster`), a lent type's from its own map's read.
@@ -19390,7 +19548,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       enterMatchScope();
       const started = await startForgeMatch(matchHost, {
         normalInput: agentPlay.port,
-        map: mapForMatch, clips, effects: extras.effects, sound: extras.sound, name: 'FORGE', npcs: fit.kept, npcBehaviour: own.npcBehaviour, side: playerSide,
+        map: mapForMatch, clips, effects: extras.effects, sound: extras.sound, name: 'FORGE', side: playerSide,
         ...(playSide === 'spectator' ? { watch: true } : {}),                         // Play's Spectator: a watcher's hello
         ...(lobbyChoice?.kit ? { kit: lobbyChoice.kit } : {}),                         // Start: Simulate Lobby -- its ARMORY's type and kit
         room: { ...roomOptionsOf(own), onRoundStart: (round) => { if (round === 1) opening?.restore(); } },
@@ -19418,10 +19576,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         ...(m.turretsLeft ? [`${m.turretsLeft} turret${m.turretsLeft === 1 ? '' : 's'} not on this disc, left out`] : []),
         ...(m.zonesLeft ? [`${m.zonesLeft} extraction zone${m.zonesLeft === 1 ? '' : 's'} off the AI grid, left out`] : []),
         ...hostagesLeftNotes(m.hostagesOffGrid, m.hostagesPastBound),     // off the AI grid; past the room's 16 (`./hostages`)
-        ...(fit.dropped ? [`${fit.dropped} NPC${fit.dropped === 1 ? '' : 's'} sit out (8 a side, ${Math.min(own.players, 16)} in all)`] : []),
       ];
-      const against = fit.kept.length ? ` against ${fit.kept.length} NPC${fit.kept.length === 1 ? '' : 's'}` : '';
-      say(`playing the layout${against}${notes.length ? ` · ${notes.join(' · ')}` : ''}`, fit.dropped > 0 || m.unplayable !== undefined);
+      say(`playing the layout${notes.length ? ` · ${notes.join(' · ')}` : ''}`, m.unplayable !== undefined);
     } catch (e) {
       const unowned = unownedProps as Object3D | null;
       unownedProps = null;
@@ -19468,6 +19624,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   const togglePlay = (): void => {
     if (match) { endMatch(); return; }
+    setAssetMode(false);                                        // Play is the map's
     if (refuseMissingPacks('Play')) return;
     void proceedIfClear('Play anyway').then((ok) => { if (ok) void startMatch(); });
   };
@@ -19497,7 +19654,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const v = playSideIn.value;
     playSide = v === 'seal' || v === 'terrorist' || v === 'spectator' ? v : 'auto';
     writeView();
-    say(playSide === 'auto' ? 'Play: your side from the NPCs' : playSide === 'spectator' ? 'Play: you watch as a spectator (the NPCs play the round)'
+    say(playSide === 'auto' ? 'Play: the room\'s own side (SEAL)' : playSide === 'spectator' ? 'Play: you watch as a spectator'
       : `Play: you spawn as ${playSide === 'seal' ? 'a SEAL' : 'a Terrorist'}`);
   });
   playLoadingIn.addEventListener('change', () => {
@@ -19593,7 +19750,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     lobbyBtn.classList.toggle('is-on', lobby?.shown === true && lobby.popup !== null);
     saveMapBtn.hidden = !(lobby && lobby.role === 'joiner' && !lobby.ended && lobby.layout);
     playBtn.disabled = editsLocked();
-    for (const i of [gameTypeSel, lightIn, lightReset, fogIn, fogReset, numIn.players, numIn.rounds, numIn.roundSeconds, ffIn, npcSel, respawnIn, eqSel, fx, fy, fz, fyaw]) i.disabled = editsLocked() || (i === fogReset && settings.fogFar === null);
+    for (const i of [gameTypeSel, lightIn, lightReset, fogIn, fogReset, numIn.players, numIn.rounds, numIn.roundSeconds, ffIn, respawnIn, eqSel, fx, fy, fz, fyaw]) i.disabled = editsLocked() || (i === fogReset && settings.fogFar === null);
     settingsDom.arsenal.draw({ setting: settings.arsenal, kits: (baseMap ?? charMap)?.arsenal ?? null, locked: editsLocked() });   // redrawn only on a change
     drawRoster();
     fillStubFields();                                         // pitch, roll, scale: off under the lobby's lock too
@@ -20562,11 +20719,21 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * as any layout file is -- its base, its geometry restored over it (`restoreLayoutGeometry`). `handle`: the file, where
    * the browser lets Save write it again.
    */
+  /**
+   * A kept layout as the page opens it (`./rulesAuthoring` `layoutOfAuthoring`), saying how many placed NPCs it dropped:
+   * the NPC object is retired (the Forge's owner (crispy, OT.R112), 2026-12-17: "Remove the whole npc object"; old saves "Drop them, say so").
+   */
+  const openedAuthoring = (read: Parameters<typeof layoutOfAuthoring>[0] & { retiredNpcs?: number }): ForgeLayout => {
+    const l = layoutOfAuthoring(read);
+    const n = retiredNpcsOf(read);
+    if (n) say(`${n} placed NPC${n === 1 ? '' : 's'} dropped: the NPC object is no longer in the Forge`, true);
+    return l;
+  };
   const openProject = async (read: ProjectReadResult, label: string, handle: ProjectFileHandle | null, restored = false): Promise<void> => {
     if (!read.ok) { say(`${label} did not open: ${read.reason}`, true); return; }
     const { project } = read;
     // Phase 3: its own props read first, so its pieces draw from them as the layout opens.
-    const assets = await projectAssets([...project.props, ...project.textures, ...project.sounds, ...project.geometryModels]);
+    const assets = await projectAssets([...project.props, ...project.textures, ...project.sounds, ...project.geometryModels, ...project.editor]);
     if (project.geometry) await putGeometry(project.geometry);
     projectProps = assets.files.length ? assets : null;
     projectFile = handle;
@@ -20579,7 +20746,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // name"): its file's, without `.forgeproj` -- a file renamed on disk its name now, written into it at the next Save.
     // The map's own name is its Loading title (Map Settings).
     const projectName = projectNameOfFile(label) || project.manifest.name;
-    const opened = layoutOfAuthoring(readForgeAuthoring(project.layoutText, projectName));
+    const opened = openedAuthoring(readForgeAuthoring(project.layoutText, projectName));
     opened.name = projectName;
     if (project.geometryPatch && (opened.base.kind === 'map' || opened.base.kind === 'blank')) projectPatches.set(opened, project.geometryPatch);
     // A disc map's geometry edits, kept in this browser for the project (its file never holds them): its copy's own on
@@ -20622,7 +20789,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (isProjectFile(name, bytes.subarray(0, 2))) { await openProject(await readProjectZip(bytes), name, handle); return; }
     const stem = name.replace(/\.json$/i, '') || 'Untitled';
     let l: Layout;
-    try { l = layoutOfAuthoring(readForgeAuthoring(new TextDecoder().decode(bytes), stem)); }
+    try { l = openedAuthoring(readForgeAuthoring(new TextDecoder().decode(bytes), stem)); }
     catch (e) { say(`${name} did not open: ${e instanceof Error ? e.message : String(e)}`, true); return; }
     await openOlderLayout(l, l.name?.trim() || stem);
   };
@@ -20689,7 +20856,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (!added.length) return added;
     projectProps = await projectAssets(now);
     invalidateAssetThumbnails();
-    if (!quiet) { showChars = false; objectTab = kind; paletteSel.value = PALETTE_LOCAL; localChosen = true; }
+    if (!quiet) { objectTab = kind; paletteSel.value = PALETTE_LOCAL; localChosen = true; }
     drawAssets();
     if (!quiet) pop(`Added ${added.join(', ')} to the project: Save writes ${added.length === 1 ? 'it' : 'them'} into its ${folder} folder`);
     return added;
@@ -20700,28 +20867,37 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * as a project texture (`geometryImageFile`), so its faces wear them and the build ships them as it ships any. Held
    * until Save writes the folder; listed under Local assets' Geometry.
    */
-  const importGeometry = async (files: readonly File[]): Promise<void> => {
+  /** Models taken in as the map's geometry (`geometry/models/<name>.glb`), their import's settings baked in (`bakeModelImport`). */
+  /**
+   * The glTF alpha an imported geometry model's image is kept under (`./importAlpha`): the first material wearing it's.
+   * Its texture is the project's, read later by its texels alone, so the mode is baked into them (`importImageBytes`).
+   */
+  const imageAlphaOf = (bytes: Uint8Array, image: number): MaterialAlpha => {
+    const wearer = glbMaterialImages(bytes).indexOf(image);
+    return wearer >= 0 ? glbMaterialAlpha(bytes)[wearer] ?? GLTF_ALPHA_DEFAULT : GLTF_ALPHA_DEFAULT;
+  };
+  const importGeometry = async (models: readonly ImportedModel[]): Promise<void> => {
     const now = [...(projectProps?.files ?? [])];
     const put = (path: string, bytes: Uint8Array): void => { const at = now.findIndex((e) => e.path === path); if (at >= 0) now.splice(at, 1); now.push({ path, bytes }); };
     const added: string[] = [];
-    for (const f of files) {
-      if (!/\.glb$/i.test(f.name)) { say(`${f.name}: a geometry model is a .glb`, true); continue; }
-      const bytes = new Uint8Array(await f.arrayBuffer());
+    for (const f of models) {
+      const bytes = f.bytes;
       let images: GlbImage[];
       try { glbGeometry(bytes, { unitsPerMetre: 1, maxTriangles: MODEL_PACK_LIMITS.triangles }); images = glbImages(bytes); }
-      catch (e) { say(`${f.name} did not read as geometry: ${e instanceof Error ? e.message : String(e)}`, true); continue; }
-      const model = mediaFileName(f.name).replace(/\.glb$/i, '').slice(0, 60) || 'model';
+      catch (e) { say(`${f.file} did not read as geometry: ${e instanceof Error ? e.message : String(e)}`, true); continue; }
+      const model = mediaFileName(`${f.name}.glb`).replace(/\.glb$/i, '').slice(0, 60) || 'model';
       put(`${GEOMETRY_MODELS}${model}.glb`, bytes);
       for (const im of images) {
-        const t = geometryImageFile(model, im);
-        if (t && await decodeImageRgba(im.bytes, im.mime)) put(`textures/${t}`, im.bytes);
+        const t = geometryImageFile(f.textureStem ?? model, im);
+        const img = t ? await decodeImageRgba(im.bytes, im.mime) : null;
+        if (t && img) put(`textures/${t}`, await importImageBytes(im.bytes, img.rgba, imageAlphaOf(bytes, im.index)));
       }
       added.push(model);
     }
     if (!added.length) return;
     projectProps = await projectAssets(now);
     invalidateAssetThumbnails();
-    showChars = false; objectTab = 'geometry'; paletteSel.value = PALETTE_LOCAL; localChosen = true;
+    objectTab = 'geometry'; paletteSel.value = PALETTE_LOCAL; localChosen = true;
     drawAssets();
     pop(`Added ${added.join(', ')} to the project: click ${added.length === 1 ? 'its tile' : 'a tile'} to place it, and Save writes it into the project file`);
   };
@@ -20740,22 +20916,23 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * `props/<id>.json` (`importedPropDefinition`: its bounds as read, one box hull) -- held in the open project until
    * Save writes its folder, and listed first under Props. No pack is made: only the build makes one.
    */
-  const importModels = async (files: readonly File[]): Promise<void> => {
+  const importModels = async (models: readonly ImportedModel[]): Promise<void> => {
     const runtime = await import('../modelPackRuntime');
     const now = [...(projectProps?.files ?? [])];
     const taken = new Set(projectProps?.ids ?? []);
     const added: string[] = [];
-    for (const f of files) {
-      if (!/\.glb$/i.test(f.name)) { say(`${f.name}: a project's prop is a .glb model`, true); continue; }
-      const bytes = new Uint8Array(await f.arrayBuffer());
+    for (const f of models) {
+      const bytes = f.bytes;
       let root: Object3D;
-      try { root = await runtime.parseGlb(bytes); } catch (e) { say(`${f.name} did not read as a model: ${e instanceof Error ? e.message : String(e)}`, true); continue; }
+      try { root = await runtime.parseGlb(bytes); } catch (e) { say(`${f.file} did not read as a model: ${e instanceof Error ? e.message : String(e)}`, true); continue; }
       const box = new Box3().setFromObject(root);
-      if (box.isEmpty()) { say(`${f.name} has nothing to draw`, true); continue; }
-      let id = propIdOfFile(f.name);
-      for (let n = 2; taken.has(id); n++) id = `${propIdOfFile(f.name).slice(0, 60)}_${n}`;
+      if (box.isEmpty()) { say(`${f.file} has nothing to draw`, true); continue; }
+      const stem = propIdOfFile(`${f.name}.glb`);
+      let id = stem;
+      for (let n = 2; taken.has(id); n++) id = `${stem.slice(0, 60)}_${n}`;
       taken.add(id);
-      const def = new TextEncoder().encode(importedPropDefinition(id, { min: box.min.toArray(), max: box.max.toArray() }));
+      // Its collision as its import window set it (`ModelImportSettings.solid`): a box round it, or none.
+      const def = new TextEncoder().encode(importedPropDefinition(id, { min: box.min.toArray(), max: box.max.toArray() }, f.solid, f.hull, f.surface));
       const glbPath = `props/${id}.glb`, defPath = `props/${id}.json`;
       for (const [path, data] of [[glbPath, bytes], [defPath, def]] as const) {
         const at = now.findIndex((e) => e.path === path);
@@ -20768,9 +20945,607 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const assets = await projectAssets(now);
     projectProps = assets;
     for (const d of assets.diagnostics) say(`${d.file ? `${d.file}: ` : ''}${d.text}`, true);
-    showChars = false; objectTab = 'props'; filter = 'all';
+    objectTab = 'props'; filter = 'all';
     drawAssets();
     pop(`Added ${added.join(', ')} to the project: Save writes it into the project file`);
+  };
+  /** One model's settings in the import window (`askImports`): its form, built the first time its row is shown. */
+  type ModelImportForm = {
+    element: HTMLElement; read(): ModelImportSettings; valid(): boolean; name: HTMLInputElement; items: HTMLElement[]; focusFirst: HTMLElement; dispose(): void;
+  };
+  /**
+   * The 3D Model import window's settings for one model (the Forge's owner (crispy, OT.R112), 2026-12-17: "When we import a mesh (prop/geometry),
+   * it should open an import window that has bunch of properties", the first set; a browser adaptation, no original):
+   * what the model becomes, its name, size, up axis, pivot, collision and textures (`./modelImport`), its size and what it
+   * holds read off the file (`glbSummary`) and shown as the settings change, with what the import leaves out or refuses.
+   */
+  const modelImportForm = (bytes: Uint8Array, summary: GlbSummary, first: ModelImportSettings, again?: { texturesDropped: boolean }): ModelImportForm => {
+    const form = el(doc, 'div', 'fx-model-import-form');
+    const field = (label: string, control: HTMLElement, note?: string): HTMLLabelElement => {
+      const l = el(doc, 'label', 'fx-new-map-field');
+      l.append(el(doc, 'span', 'fx-new-map-label', label), control, ...(note ? [el(doc, 'span', 'fx-dim fx-new-map-note', note)] : []));
+      return l;
+    };
+    const choice = <T extends string>(label: string, options: readonly (readonly [T, string])[], value: T): HTMLSelectElement => {
+      const sel = el(doc, 'select', 'fx-select');
+      sel.setAttribute('aria-label', label);
+      for (const [v, words] of options) { const o = el(doc, 'option', '', words); o.value = v; sel.append(o); }
+      sel.value = value;
+      return sel;
+    };
+    const asIn = choice<ModelImportAs>('Import as', [['prop', 'Prop — placed whole from the asset browser'], ['geometry', 'Geometry — the map\'s own editable faces']], first.as);
+    const nameIn = el(doc, 'input', 'fx-search');
+    nameIn.type = 'text';
+    nameIn.value = first.name;
+    nameIn.maxLength = 60;
+    nameIn.required = true;
+    nameIn.setAttribute('aria-label', 'Name');
+    const scaleIn = el(doc, 'input', 'fx-search');
+    scaleIn.type = 'number';
+    scaleIn.min = String(MODEL_SCALE_MIN_ADAPTATION);
+    scaleIn.max = String(MODEL_SCALE_MAX_ADAPTATION);
+    scaleIn.step = 'any';
+    scaleIn.value = String(first.scale);
+    scaleIn.setAttribute('aria-label', 'Scale');
+    const unitsIn = choice<ModelUnits>('File units', [['metre', 'Metres (glTF\'s own)'], ['centimetre', 'Centimetres'], ['inch', 'Inches'], ['gameUnit', 'Game units']], first.units);
+    const upIn = choice<ModelUp>('Up axis', [['+Y', '+Y (glTF\'s own)'], ['+Z', '+Z'], ['+X', '+X']], first.up);
+    const pivotIn = choice<ModelPivot>('Pivot', [['keep', 'As in the file'], ['bottomCentre', 'Bottom centre'], ['centre', 'Centre']], first.pivot);
+    const sidesIn = choice<ModelSides>('Double-sided', [['file', 'As in the file'], ['on', 'On (both sides drawn)'], ['off', 'Off (front only)']], first.doubleSided);
+    const coloursIn = el(doc, 'input');
+    coloursIn.type = 'checkbox';
+    coloursIn.checked = first.vertexColors;
+    coloursIn.setAttribute('aria-label', 'Keep vertex colours');
+    const coloursRow = el(doc, 'label', 'fx-new-map-field fx-model-import-check');
+    coloursRow.append(coloursIn, el(doc, 'span', '', 'Keep its vertex colours (off: some files carry ones that tint it)'));
+    coloursRow.hidden = !summary.coloured && first.vertexColors;
+    const textureNameIn = el(doc, 'input', 'fx-search');
+    textureNameIn.type = 'text';
+    textureNameIn.maxLength = 50;
+    textureNameIn.value = first.textureName ?? '';
+    textureNameIn.placeholder = first.name.toLowerCase();
+    textureNameIn.setAttribute('aria-label', 'Texture names');
+    const textureNameRow = field('Texture names', textureNameIn, 'Its images are kept as <name>_0.png, <name>_1.png…: a name of its own keeps two models\' apart.');
+    // Re-import keeps the names its textures were taken under: what is placed names them.
+    if (again) textureNameIn.disabled = true;
+    // The preview (`./modelImportPreview`): the model as these settings bake it, its collision's outline.
+    const preview = modelImportPreview(doc);
+    let previewTimer: ReturnType<typeof setTimeout> | undefined;
+    const redraw = (s: ModelImportSettings): void => {
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(() => {
+        let baked: Uint8Array;
+        try { baked = bakeModelImport(bytes, s, summary.bounds); } catch { return; }
+        let outline: ModelHull | null = null;
+        if (s.as === 'prop' && s.solid) {
+          if (s.hull === 'convex') { try { outline = modelConvexHull(glbPoints(baked)); } catch { outline = null; } }
+          if (!outline) {
+            const b = boundsUnder(summary.bounds, modelImportMatrix(s, summary.bounds));
+            const [x0, y0, z0] = b.min as [number, number, number], [x1, y1, z1] = b.max as [number, number, number];
+            outline = { vertices: [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]], faces: [[0, 1, 2, 3], [4, 7, 6, 5], [0, 4, 5, 1], [3, 2, 6, 7], [0, 3, 7, 4], [1, 5, 6, 2]] };
+          }
+        }
+        void preview.show(baked, outline);
+      }, 120);
+    };
+    const solidIn = el(doc, 'select', 'fx-select');
+    solidIn.setAttribute('aria-label', 'Collision');
+    // Its surface (the owner, 2026-12-17: "when I walk over it I want it to have a specific material sound"): the
+    // `m_material` its collision's faces carry, from the map's material table (`./hull`), as a disc hull face's does.
+    // Default: a prop's material 0, geometry's as a shape made here is (`newSolidSurface`).
+    const surfaceIn = el(doc, 'select', 'fx-select');
+    surfaceIn.setAttribute('aria-label', 'Surface');
+    {
+      const o = el(doc, 'option', '', 'Default'); o.value = ''; surfaceIn.append(o);
+      const mapDefault = hullLegendWords().defaultMaterial;
+      for (let i = 0; i < MATERIAL_COUNT; i++) { const m = el(doc, 'option', '', materialLabel(i, mapDefault)); m.value = String(i); surfaceIn.append(m); }
+    }
+    surfaceIn.value = first.surface === null ? '' : String(first.surface);
+    const surfaceRow = field('Surface', surfaceIn, 'The material its collision is: what a step on it or a shot into it sounds like.');
+    const texturesIn = el(doc, 'input');
+    texturesIn.type = 'checkbox';
+    texturesIn.checked = first.textures;
+    texturesIn.setAttribute('aria-label', 'Import its textures');
+    const texturesRow = el(doc, 'label', 'fx-new-map-field fx-model-import-check');
+    texturesRow.append(texturesIn, el(doc, 'span', '', again?.texturesDropped ? 'Its textures were not imported: import the file again to take them' : `Import its texture${summary.images === 1 ? '' : 's'} (${summary.images})`));
+    texturesRow.hidden = !summary.images && !again?.texturesDropped;
+    if (again?.texturesDropped) { texturesIn.checked = false; texturesIn.disabled = true; }
+    // Re-import keeps what the model is and its name (placed copies name it).
+    if (again) { asIn.disabled = true; nameIn.disabled = true; }
+    const pivotRow = field('Pivot', pivotIn, 'Where the prop\'s origin is put: the point it is placed and turned by.');
+    const facts = el(doc, 'div', 'fx-dim fx-new-map-note');
+    const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
+    facts.textContent = [plural(summary.triangles, 'triangle'), plural(summary.vertices, 'point'), plural(summary.materials, 'material'), plural(summary.images, 'image')].join(' · ');
+    const size = el(doc, 'div', 'fx-model-import-size');
+    const warnings = el(doc, 'ul', 'fx-model-import-warnings');
+    let validNow = true;
+    const read = (): ModelImportSettings => {
+      const scale = Number(scaleIn.value);
+      return {
+        as: asIn.value as ModelImportAs, name: nameIn.value.trim(),
+        scale: Number.isFinite(scale) ? Math.min(MODEL_SCALE_MAX_ADAPTATION, Math.max(MODEL_SCALE_MIN_ADAPTATION, scale)) : 1,
+        units: unitsIn.value as ModelUnits, up: upIn.value as ModelUp, rotate: first.rotate, pivot: pivotIn.value as ModelPivot,
+        solid: solidIn.value !== 'none', textures: texturesIn.checked, flip: first.flip, doubleSided: sidesIn.value as ModelSides,
+        // Rotate, flip faces and weld are not asked (the owner, 2026-12-17: "I think we can simplify this"): kept
+        // as they were -- the file's own, or a Re-import's recorded ones.
+        weld: first.weld, surface: surfaceIn.value === '' ? null : Number(surfaceIn.value),
+        hull: solidIn.value === 'convex' ? 'convex' : 'box', vertexColors: coloursIn.checked, textureName: textureStemOf(textureNameIn.value),
+      };
+    };
+    let shownAs: ModelImportAs | null = null;
+    let propCollision = first.hull === 'convex' ? 'convex' : 'solid';
+    const show = (): void => {
+      const s = read();
+      // Collision's one field (the owner, 2026-12-17: "I thought convex hull should be an option in collision"): a prop's
+      // box or its own convex shape, geometry's own faces, or none. What it is now kept across a change of Import as.
+      const now = solidIn.value || (!first.solid ? 'none' : first.hull === 'convex' ? 'convex' : 'solid');
+      if (shownAs === 'prop') propCollision = now;                 // a prop's box or hull, kept for its return from Geometry
+      shownAs = s.as;
+      solidIn.replaceChildren();
+      const solidWords: readonly (readonly [string, string])[] = s.as === 'prop'
+        ? [['solid', 'Box round it'], ['convex', 'Convex hull (its own shape; its hollows stay solid)'], ['none', 'None (visual only)']]
+        : [['solid', 'Solid (its own faces)'], ['none', 'None (drawn only)']];
+      for (const [v, words] of solidWords) {
+        const o = el(doc, 'option', '', words); o.value = v; solidIn.append(o);
+      }
+      solidIn.value = now === 'none' ? 'none' : s.as === 'prop' ? (now === 'solid' ? propCollision : now) : 'solid';
+      pivotRow.hidden = s.as !== 'prop';
+      surfaceRow.hidden = !s.solid;
+      textureNameRow.hidden = s.as !== 'geometry' || !summary.images || !s.textures;
+      redraw(s);
+      const b = boundsUnder(summary.bounds, modelImportMatrix(s, summary.bounds));
+      const d = [0, 1, 2].map((a) => b.max[a]! - b.min[a]!);
+      const m = (v: number): string => (v >= 10 ? v.toFixed(1) : v.toFixed(2));
+      size.textContent = `Size ${d.map(m).join(' × ')} m (${d.map((v) => Math.round(v / CONTENT_METRES_PER_UNIT_ADAPTATION)).join(' × ')} game units), width × height × depth`;
+      const warn = modelImportWarnings(summary, s, MODEL_PACK_LIMITS.triangles);
+      warnings.replaceChildren(...warn.map((w) => el(doc, 'li', '', w)));
+      warnings.hidden = !warn.length;
+      validNow = !(summary.triangles > MODEL_PACK_LIMITS.triangles || !summary.triangles);
+    };
+    for (const c of [asIn, unitsIn, upIn, pivotIn, solidIn, surfaceIn, texturesIn, sidesIn, coloursIn]) c.addEventListener('change', show);
+    scaleIn.addEventListener('input', show);
+    const scaleRow = el(doc, 'div', 'fx-model-import-pair');
+    scaleRow.append(field('Scale', scaleIn), field('File units', unitsIn));
+    form.append(preview.element, facts, size, warnings,
+      field('Import as', asIn), field('Name', nameIn, 'Its name in the project and the asset browser.'),
+      scaleRow, field('Up axis', upIn, 'The axis the file stands on: glTF\'s is +Y; some tools write +Z or +X.'),
+      pivotRow, field('Double-sided', sidesIn, 'Thin things (leaves, fences, cloth) need both sides drawn.'),
+      field('Collision', solidIn), surfaceRow, coloursRow, texturesRow, textureNameRow);
+    show();
+    const items = [asIn, nameIn, scaleIn, unitsIn, upIn, pivotIn, sidesIn, solidIn, surfaceIn, coloursIn, texturesIn, textureNameIn];
+    return {
+      element: form, read, items, name: nameIn, focusFirst: again ? scaleIn : nameIn,
+      valid: () => validNow,
+      dispose: () => { clearTimeout(previewTimer); preview.dispose(); },
+    };
+  };
+  /** A file in the import window: a model read (its bytes, what it holds, its first settings), or a texture or a sound as it is. */
+  type ImportEntry = { name: string; kind: ImportKind; file: File | null; bytes?: Uint8Array; summary?: GlbSummary; first?: ModelImportSettings };
+  const IMPORT_KIND_WORDS: Readonly<Record<ImportKind, string>> = { model: '3D model', texture: 'Texture', sound: 'Sound' };
+  /**
+   * The import window for one asset or several (the Forge's owner (crispy, OT.R112), 2026-12-18: "our import tool needs to be able to import multiple
+   * assets at once ... the import window needs to work with multiple assets"): with more than one, a list of the files
+   * on its left -- each ticked to import, or not -- and the one picked shown beside it: a model's own settings
+   * (`modelImportForm`, each kept as it was left), a texture's picture or a sound to play. Import takes every ticked one
+   * at once. The choice (each model's settings; null for a texture or a sound), or null: cancelled.
+   */
+  const askImports = (entries: readonly ImportEntry[], again?: { texturesDropped: boolean }): Promise<Map<ImportEntry, ModelImportSettings | null> | null> => new Promise((resolve) => {
+    const many = entries.length > 1;
+    const firstKind = entries[0]!.kind;
+    const heading = again ? 'Re-import 3D model' : many ? `Import ${entries.length} assets` : `Import ${IMPORT_KIND_WORDS[firstKind].replace(/^T|^S/, (c) => c.toLowerCase())}`;
+    const card = el(doc, 'form', `fx-card fx-new-map fx-model-import${many ? ' fx-import-batch' : ''}`);
+    const included = new Set(entries);
+    const forms = new Map<ImportEntry, ModelImportForm>();
+    const panes = new Map<ImportEntry, HTMLElement>();
+    const urls: string[] = [];
+    const fileLine = el(doc, 'div', 'fx-model-import-file');
+    const paneHost = el(doc, 'div', 'fx-import-pane');
+    const list = el(doc, 'ul', 'fx-import-list');
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', 'Files to import');
+    const rows = new Map<ImportEntry, HTMLLIElement>();
+    const no = el(doc, 'button', 'fx-tool', 'Cancel');
+    no.type = 'button';
+    const ok = el(doc, 'button', 'fx-tool fx-primary', 'Import');
+    ok.type = 'submit';
+    const foot = el(doc, 'footer');
+    foot.append(no, ok);
+    /** A model's triangles within what a pack takes: its form's own check once built, else the file's count. */
+    const fits = (e: ImportEntry): boolean => forms.get(e)?.valid() ?? (!!e.summary && e.summary.triangles > 0 && e.summary.triangles <= MODEL_PACK_LIMITS.triangles);
+    const drawFoot = (): void => {
+      ok.textContent = again ? 'Re-import' : many ? `Import ${included.size}` : 'Import';
+      ok.disabled = included.size === 0 || [...included].some((e) => e.kind === 'model' && !fits(e));
+      for (const [e, li] of rows) li.classList.toggle('is-refused', e.kind === 'model' && !fits(e));
+    };
+    const mediaPane = (e: ImportEntry): HTMLElement => {
+      const pane = el(doc, 'div', 'fx-import-media');
+      if (e.file) {
+        const url = URL.createObjectURL(e.file);
+        urls.push(url);
+        if (e.kind === 'texture') { const img = el(doc, 'img', 'fx-import-media-picture'); img.src = url; img.alt = e.name; pane.append(img); }
+        else { const a = el(doc, 'audio', 'fx-import-media-sound'); a.controls = true; a.src = url; pane.append(a); }
+      }
+      const kb = e.file ? Math.max(1, Math.round(e.file.size / 1024)) : 0;
+      pane.append(el(doc, 'div', 'fx-dim fx-new-map-note',
+        `${IMPORT_KIND_WORDS[e.kind]} · ${kb} KB · taken into the project's ${e.kind === 'texture' ? 'textures' : 'sounds'} as it is`));
+      return pane;
+    };
+    const paneOf = (e: ImportEntry): { element: HTMLElement; focus: HTMLElement | null } => {
+      if (e.kind === 'model') {
+        let f = forms.get(e);
+        if (!f) {
+          f = modelImportForm(e.bytes!, e.summary!, e.first!, again);
+          forms.set(e, f);
+          padItems(...f.items);
+          for (const c of f.items) c.addEventListener('change', drawFoot);
+        }
+        return { element: f.element, focus: f.focusFirst };
+      }
+      let pane = panes.get(e);
+      if (!pane) { pane = mediaPane(e); panes.set(e, pane); }
+      return { element: pane, focus: null };
+    };
+    const show = (e: ImportEntry): HTMLElement | null => {
+      const p = paneOf(e);
+      fileLine.textContent = e.name;
+      paneHost.replaceChildren(p.element);
+      for (const [x, li] of rows) { li.classList.toggle('is-on', x === e); li.setAttribute('aria-selected', String(x === e)); }
+      drawFoot();
+      return p.focus;
+    };
+    for (const e of entries) {
+      const li = el(doc, 'li', 'fx-import-row');
+      li.setAttribute('role', 'option');
+      li.tabIndex = 0;
+      const tick = el(doc, 'input');
+      tick.type = 'checkbox';
+      tick.checked = true;
+      tick.setAttribute('aria-label', `Import ${e.name}`);
+      tick.addEventListener('click', (ev) => ev.stopPropagation());
+      tick.addEventListener('change', () => {
+        if (tick.checked) included.add(e); else included.delete(e);
+        li.classList.toggle('is-skipped', !tick.checked);
+        drawFoot();
+      });
+      const words = el(doc, 'span', 'fx-import-row-words');
+      words.append(el(doc, 'span', 'fx-import-row-name', e.name), el(doc, 'span', 'fx-dim fx-import-row-kind', IMPORT_KIND_WORDS[e.kind]));
+      li.append(tick, words);
+      li.addEventListener('click', () => { show(e); });
+      li.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); show(e); } });
+      padItems(li, tick);
+      rows.set(e, li);
+      list.append(li);
+    }
+    const detail = el(doc, 'div', 'fx-import-detail');
+    detail.append(fileLine, paneHost);
+    const body = el(doc, 'div', 'fx-import-body');
+    if (many) body.append(list);
+    body.append(detail);
+    card.append(el(doc, 'h2', '', heading), body, foot);
+    padItems(no, ok);
+    const focus = show(entries[0]!);
+    let handle: CardHandle | null = null;
+    const done = (v: Map<ImportEntry, ModelImportSettings | null> | null): void => {
+      for (const f of forms.values()) f.dispose();
+      for (const u of urls) URL.revokeObjectURL(u);
+      handle?.close();
+      resolve(v);
+    };
+    no.addEventListener('click', () => done(null));
+    card.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const out = new Map<ImportEntry, ModelImportSettings | null>();
+      for (const e of entries) {
+        if (!included.has(e)) continue;
+        if (e.kind !== 'model') { out.set(e, null); continue; }
+        const f = forms.get(e);
+        const s = f ? f.read() : e.first!;
+        // A model's name left blank: its own settings shown, the name asked for.
+        if (!s.name) { show(e); forms.get(e)?.name.focus(); return; }
+        out.set(e, s);
+      }
+      done(out);
+    });
+    handle = cards.open(card, { onBack: () => done(null), initialFocus: focus ?? ok, label: heading });
+    if (!again && focus instanceof HTMLInputElement) focus.select();
+  });
+  /** One model's import window (a Re-import's): its settings, or null. */
+  const askModelImport = async (fileName: string, bytes: Uint8Array, summary: GlbSummary, first: ModelImportSettings, again?: { texturesDropped: boolean }): Promise<{ s: ModelImportSettings; skipAll: boolean } | null> => {
+    const e: ImportEntry = { name: fileName, kind: 'model', file: null, bytes, summary, first };
+    const s = (await askImports([e], again))?.get(e);
+    return s ? { s, skipAll: false } : null;
+  };
+  /**
+   * The 3D Model import (the owner, 2026-12-17: one 3D Model row, the file chosen, then its import window): each file's
+   * window in turn (`askModelImport`), its settings baked into it (`bakeModelImport`), then the props and the geometry
+   * taken into the project as each was set.
+   */
+  /** A prop's convex hull where its window chose one (`modelConvexHull`); null (a box) for none, said when it would not wrap. */
+  const convexOf = (file: string, bytes: Uint8Array, s: ModelImportSettings): ModelHull | null => {
+    if (s.as !== 'prop' || !s.solid || s.hull !== 'convex') return null;
+    let hull: ModelHull | null = null;
+    try { hull = modelConvexHull(glbPoints(bytes)); } catch { hull = null; }
+    if (!hull) say(`${file}: its convex hull would not wrap it (flat, or too detailed to check): a box round it instead`, true);
+    return hull;
+  };
+  /**
+   * Files taken into the project, any mix of kinds and any number (the Forge's owner (crispy, OT.R112), 2026-12-18: "Allow drag and dropping of external
+   * files into the asset browser to import ... our import tool needs to be able to import multiple assets at once"): the
+   * Assets dock's Import rows, File > Import Asset and a drop on the Assets panel all come here. Sorted by kind
+   * (`./importAsset` `sortImports`; another kind's file is named and left); a model, or more than one file, opens the
+   * import window (`askImports`); a lone texture or sound goes straight in, as it did. Then each kind's own import.
+   */
+  const importFiles = async (files: readonly File[]): Promise<void> => {
+    if (refuseUnderCard()) return;
+    if (!projectOpen) { notifier.refused('Open or create a project first (File > New Project or Open Project): an imported asset lives in its project file'); return; }
+    const batch = sortImports(files);
+    if (batch.refused.length) {
+      notifier.refused(`${batch.refused.map((f) => f.name).join(', ')}: not imported. The Forge takes 3D models (.glb), textures (.png, .jpg) and sounds (.wav, .ogg, .mp3)`);
+    }
+    const entries: ImportEntry[] = [];
+    for (const f of batch.models) {
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      let summary: GlbSummary;
+      try { summary = glbSummary(bytes); } catch (e) { say(`${f.name} did not read as a model: ${e instanceof Error ? e.message : String(e)}`, true); continue; }
+      entries.push({ name: f.name, kind: 'model', file: f, bytes, summary, first: defaultModelImport(f.name, objectTab === 'geometry' ? 'geometry' : 'prop') });
+    }
+    for (const f of batch.textures) entries.push({ name: f.name, kind: 'texture', file: f });
+    for (const f of batch.sounds) entries.push({ name: f.name, kind: 'sound', file: f });
+    if (!entries.length) return;
+    const windowed = entries.length > 1 || entries[0]!.kind === 'model';
+    const chosen = windowed ? await askImports(entries) : new Map(entries.map((e) => [e, null] as const));
+    if (!chosen) return;
+    const props: ImportedModel[] = [], geometryModels: ImportedModel[] = [];
+    for (const [e, s] of chosen) {
+      if (e.kind !== 'model' || !s) continue;
+      const baked = bakeModelImport(e.bytes!, s, e.summary!.bounds);
+      const model: ImportedModel = { file: e.name, name: s.name, bytes: baked, solid: s.solid, hull: convexOf(e.name, baked, s), textureStem: s.textureName, surface: s.surface };
+      (s.as === 'geometry' ? geometryModels : props).push(model);
+    }
+    const media = (kind: 'texture' | 'sound'): File[] => [...chosen.keys()].filter((e) => e.kind === kind && e.file).map((e) => e.file!);
+    if (props.length) await importModels(props);
+    if (geometryModels.length) await importGeometry(geometryModels);
+    const textures = media('texture'), sounds = media('sound');
+    if (textures.length) await importMedia('texture', textures);
+    if (sounds.length) await importMedia('sound', sounds);
+  };
+  /**
+   * Re-import (the owner, 2026-12-17): a project model's import window again, on the settings it was baked with, the model
+   * taken back to its file first (`unbakeModelImport`) and baked anew. What it is and its name stay (placed copies name
+   * it). A prop's definition is written again (its box over its new bounds) and its placed copies drawn anew; geometry
+   * already placed is the map's own faces, so only what is placed after takes the new settings.
+   */
+  const reimportModel = async (asset: string): Promise<void> => {
+    if (refuseUnderCard() || !projectProps) return;
+    const own = projectRefOfKey(asset);
+    const geo = own ? null : parseGeometryAsset(asset);
+    const path = own ? `props/${own.assetId}.glb` : geo?.source === PROJECT_TEXTURE_SOURCE ? `${GEOMETRY_MODELS}${geo.name}` : null;
+    const held = path ? projectProps.member(path) : null;
+    if (!path || !held) return;
+    const name = own ? own.assetId : geo!.name.replace(/\.glb$/i, '');
+    const back = unbakeModelImport(held);
+    let summary: GlbSummary;
+    try { summary = glbSummary(back.bytes); } catch (e) { say(`${name} did not read as a model: ${e instanceof Error ? e.message : String(e)}`, true); return; }
+    const first: ModelImportSettings = { ...back.settings, as: own ? 'prop' : 'geometry', name };
+    const asked = await askModelImport(`${name}.glb`, back.bytes, summary, first, { texturesDropped: back.texturesDropped });
+    if (!asked || asked.skipAll) return;
+    const s: ModelImportSettings = { ...asked.s, as: first.as, name, textureName: first.textureName };
+    const bytes = bakeModelImport(back.bytes, s, summary.bounds);
+    const now = [...projectProps.files];
+    const put = (p: string, b: Uint8Array): void => { const at = now.findIndex((e) => e.path === p); if (at >= 0) now.splice(at, 1); now.push({ path: p, bytes: b }); };
+    put(path, bytes);
+    if (own) {
+      const runtime = await import('../modelPackRuntime');
+      let root: Object3D;
+      try { root = await runtime.parseGlb(bytes); } catch (e) { say(`${name} did not read as a model: ${e instanceof Error ? e.message : String(e)}`, true); return; }
+      const box = new Box3().setFromObject(root);
+      if (box.isEmpty()) { say(`${name} has nothing to draw`, true); return; }
+      put(`props/${own.assetId}.json`, new TextEncoder().encode(importedPropDefinition(own.assetId, { min: box.min.toArray(), max: box.max.toArray() }, s.solid, convexOf(name, bytes, s), s.surface)));
+    } else {
+      // Its images as project textures, as its first import took them (left as they are when they are not imported now).
+      for (const im of s.textures ? glbImages(bytes) : []) {
+        const t = geometryImageFile(s.textureName ?? name, im);
+        const img = t ? await decodeImageRgba(im.bytes, im.mime) : null;
+        if (t && img) put(`textures/${t}`, await importImageBytes(im.bytes, img.rgba, imageAlphaOf(bytes, im.index)));
+      }
+    }
+    const assets = await projectAssets(now);
+    projectProps = assets;
+    for (const d of assets.diagnostics) say(`${d.file ? `${d.file}: ` : ''}${d.text}`, true);
+    invalidateAssetThumbnails();
+    drawAssets();
+    if (own) {
+      const placed = await redrawContentCopies(own);
+      pop(`Re-imported ${name}: ${placed.length ? `its ${placed.length} placed cop${placed.length === 1 ? 'y is' : 'ies are'} drawn anew, and ` : ''}Save writes it into the project file`);
+    } else {
+      pop(`Re-imported ${name}: what is placed from now takes the new settings (geometry already placed is the map's own faces); Save writes it into the project file`);
+    }
+  };
+  /** A project prop's placed copies drawn anew from its files: each keeps where it stands, its turn and its selection. Their count. */
+  const redrawContentCopies = async (own: ContentRef): Promise<Object3D[]> => {
+    const key = projectAssetKey(own.assetId);
+    const placed: Object3D[] = [];
+    scene.traverse((o) => { if (o.userData['forgeContentKey'] === key) placed.push(o); });
+    for (const o of placed) {
+      const fresh = await newContentPiece(own);
+      if (!fresh) continue;
+      swapCopyVisual(o, fresh);                                // frees the old copy's own alone: its model is the template's (`./contentCopies`)
+    }
+    return placed;
+  };
+  /**
+   * Prop `asset` made ready for Asset mode (`./assetMode` `AssetSession`), or null (said why): a project prop's hulls to
+   * edit and save into its definition (`./propEdit`), its placed copies and the placement hull then made anew; a disc
+   * prop read-only (the Forge's owner (crispy, OT.R112), 2026-12-17: "Yes, read-only"), its model and hull the disc's.
+   */
+  const propSession = async (asset: string): Promise<AssetSession | null> => {
+    const own = projectRefOfKey(asset);
+    const disc = own ? null : asset === FORGE_BLOCK ? null : parseAssetId(asset);
+    if (!own && !disc) { say('The Asset Inspector opens props so far: pick a disc prop or one of the project\'s', true); return null; }
+    const model = own ? await newContentPiece(own) : await newPiece(asset);
+    if (!model) { say(`${asset} could not be drawn in the Asset Inspector`, true); return null; }
+    const unitsPerMetre = 1 / CONTENT_METRES_PER_UNIT_ADAPTATION;
+    if (!own) {
+      const polys = (await hullOf(asset)) ?? [];
+      return { asset, title: `${disc!.model} (${disc!.archive})`, kind: 'Disc prop', model, unitsPerMetre, readOnly: { polys } };
+    }
+    const defPath = `props/${own.assetId}.json`, glbPath = `props/${own.assetId}.glb`;
+    const held = projectProps?.member(defPath);
+    if (!held) { say(`${own.assetId} has no definition to edit`, true); return null; }
+    let text = new TextDecoder().decode(held);
+    let def: { boundsMetres?: { min: V3; max: V3 } };
+    try { def = JSON.parse(text) as typeof def; } catch { say(`${own.assetId}'s definition does not read`, true); return null; }
+    // Its collision shapes' settings, the editor's own beside it (`editor/shapes/<id>.json`, never built into a pack): a hull
+    // still its setting's points comes back as that shape (`hullsOfDefinition`).
+    const shapesPath = `editor/shapes/${own.assetId}.json`;
+    let kept: (ShapeSetting | null)[] = [];
+    try { const b = projectProps?.member(shapesPath); if (b) kept = JSON.parse(new TextDecoder().decode(b)) as (ShapeSetting | null)[]; } catch { kept = []; }
+    if (!Array.isArray(kept)) kept = [];
+    return {
+      asset, title: own.assetId, kind: 'Project prop', model, unitsPerMetre,
+      edit: {
+        hulls: hullsOfDefinition(def, kept),
+        bounds: def.boundsMetres ?? { min: [0, 0, 0], max: [0, 0, 0] },
+        wrap: () => {
+          const glb = projectProps?.member(glbPath);
+          let hull: ModelHull | null = null;
+          try { hull = glb ? modelConvexHull(glbPoints(glb)) : null; } catch { hull = null; }
+          if (!hull) { say(`${own.assetId}: a convex hull would not wrap it (flat, or too detailed to check)`, true); return null; }
+          return { kind: 'convex', vertices: hull.vertices.map((p) => [p[0]!, p[1]!, p[2]!] as V3), faces: hull.faces.map((f) => [...f]), material: null };
+        },
+        save: async (hulls) => {
+          if (!projectProps) return false;
+          const now = [...projectProps.files];
+          const next = definitionWithHulls(text, hulls);
+          const shapes = shapeSettings(hulls);
+          for (let at = now.length - 1; at >= 0; at--) if (now[at]!.path === defPath || now[at]!.path === shapesPath) now.splice(at, 1);
+          now.push({ path: defPath, bytes: new TextEncoder().encode(next) });
+          if (shapes.some((x) => x !== null)) now.push({ path: shapesPath, bytes: new TextEncoder().encode(JSON.stringify(shapes)) });
+          const assets = await projectAssets(now);
+          const bad = assets.diagnostics.filter((d) => d.file === defPath);
+          if (bad.length) { for (const d of bad) say(`${d.file}: ${d.text}`, true); return false; }
+          text = next;
+          projectProps = assets;
+          invalidateAssetThumbnails();
+          drawAssets();
+          const placed = await redrawContentCopies(own);
+          refreshPlacementGround();
+          drawPieceHulls();
+          pop(`Saved ${own.assetId}'s collision${placed.length ? ` (its ${placed.length} placed cop${placed.length === 1 ? 'y' : 'ies'} too)` : ''}; Save writes it into the project file`);
+          return true;
+        },
+        reimport: () => { void reimportModel(asset).catch((err: unknown) => say(err instanceof Error ? err.message : String(err), true)); },
+      },
+    };
+  };
+  /**
+   * Whether the Asset Inspector opens asset `asset` (the Forge's owner (crispy, OT.R112), 2026-12-18: "basically all the
+   * assets that have a hover preview should be viewable here"): a prop (the disc's or the project's), a Geometry tile, a
+   * texture, a sound, an effect, an emitter and every scene object the asset browser's tiles preview.
+   */
+  const inspectable = (asset: string | null | undefined): boolean => !!asset && asset !== FORGE_BLOCK
+    && (!!projectRefOfKey(asset) || !!parseAssetId(asset) || !!parseGeometryAsset(asset) || !!parseTextureAsset(asset) || !!parseObjectAsset(asset));
+  /**
+   * The asset browser's words on asset `asset`'s tile (its hover preview's tags), less what the Inspector's other rows say:
+   * its kind's word (or its tab's), its map (`source`) and what `said` holds already; null with no tile shown.
+   */
+  const tileWords = (asset: string, kind: string, source: string, said = ''): string | null => {
+    const li = Array.from(list.querySelectorAll<HTMLElement>('[data-asset]')).find((x) => x.dataset['asset'] === asset);
+    const bare = (t: string): string => t.toLowerCase().replace(/\s+/g, '');
+    const k = kind.toLowerCase();
+    const parts = (li?.dataset['assetInfo'] ?? '').split(' \u00b7 ').map((t) => t.trim())
+      .filter((t, i, all) => !!t && all.indexOf(t) === i && ![k, `${k}s`, tabWords(kind)].includes(t.toLowerCase()) && t !== source
+        && !bare(said).includes(bare(t)));
+    return parts.length ? parts.join(' \u00b7 ') : null;
+  };
+  /** The words an object kind's tile is filed under (`OBJECT_TABS`), for the Inspector's head. */
+  const OBJECT_KIND_WORDS: Record<Exclude<ObjectKind, 'ambient'>, string> = { door: 'Door', turret: 'Turret', gate: 'Gate', barrier: 'Damage trigger', flare: 'Flare', switch: 'Switch' };
+  /**
+   * Asset `asset` made ready for the Asset Inspector: a prop as `propSession` makes it; every other kind the asset
+   * browser previews shown as its hover preview shows it, read-only -- a Geometry tile's faces, a scene object built as
+   * its tool builds it, an effect's or an emitter's particles live (looping), a texture's picture whole, a sound's card
+   * with its Play (the asset browser's own player: its Loop sounds and volume).
+   */
+  const assetSession = async (asset: string): Promise<AssetSession | null> => {
+    // A prop last: `parseAssetId` reads any `<source>:<name>`, the other kinds' ids among them.
+    if (projectRefOfKey(asset) || (!parseTextureAsset(asset) && !parseObjectAsset(asset) && !parseGeometryAsset(asset))) return propSession(asset);
+    const unitsPerMetre = 1 / CONTENT_METRES_PER_UNIT_ADAPTATION;
+    const own = (source: string): boolean => source === PROJECT_TEXTURE_SOURCE;
+    const sourceWords = (source: string): string => (own(source) ? 'The project\'s' : source === SWITCH_LOOK_SOURCE ? 'Every map\'s, read-only' : `${source}, read-only`);
+    const facts = (kind: string, source: string, more: readonly (readonly [string, string])[] = []): (readonly [string, string])[] => {
+      const w = tileWords(asset, kind, source, more.map(([, v]) => v).join(' '));
+      return [...more, ...(w ? [['Details', w] as const] : [])];
+    };
+    const t = parseTextureAsset(asset);
+    if (t) {
+      const url = await textureThumbnail(asset, undefined).catch(() => null);
+      if (!url) { say(`${t.name} could not be read for the Asset Inspector`, true); return null; }
+      const info = textureInfos.get(asset);
+      return { asset, title: t.name, kind: 'Texture', model: new Group(), unitsPerMetre, flat: { picture: url }, source: sourceWords(t.source),
+        facts: facts('Texture', t.source, info ? [['Format', info]] : []),
+        dispose: () => { if (url.startsWith('blob:')) URL.revokeObjectURL(url); } };
+    }
+    const o = parseObjectAsset(asset);
+    const solo = o?.kind === 'ambient' ? soundOfAssetName(o.name) : null;
+    /** The asset browser's player on this sound or emitter (`previewAmbientSound`), its ▶ the Inspector's Play. */
+    const playOf = (source: string, name: string): AssetPlay => {
+      const key = `${source}:${name}`;
+      return {
+        start: () => { void previewAmbientSound(source, name); },
+        stop: () => { if (ambientPlaying === key || !ambientAudio) stopAmbientPreview(); },
+        playing: () => ambientPlaying === key,
+        progress: () => (ambientPlaying === key ? ambientAudio?.timeline?.()?.fraction ?? null : null),
+      };
+    };
+    if (o && solo !== null) {
+      return { asset, title: solo.trim(), kind: 'Sound', model: new Group(), unitsPerMetre, flat: { sound: solo.trim() }, source: sourceWords(o.source),
+        facts: facts('Sound', o.source), play: playOf(o.source, o.name), autoplay: assetHoverSound };
+    }
+    if (o?.kind === 'ambient') {
+      const effect = effectOfAssetName(o.name);
+      const kind = effect !== null ? 'Effect' : 'Emitter';
+      // Its particles live, played again as each run ends (the Inspector's look round, as an emitter runs on its map).
+      const live = await ambientPreview(archives.sourceRequest(), o.source, effect ?? o.name, false, () => true).catch(() => null);
+      if (!live) { say(`${effect ?? o.name} could not be drawn in the Asset Inspector`, true); return null; }
+      const words = tileWords(asset, kind, o.source) ?? '';
+      const sounds = effect === null && /\bsound\b/.test(words);
+      return { asset, title: (effect ?? o.name).trim(), kind, model: live.object, unitsPerMetre, source: sourceWords(o.source),
+        facts: facts(kind, o.source), progress: live.progress, ...(sounds ? { play: playOf(o.source, o.name), autoplay: assetHoverSound } : {}), dispose: live.dispose };
+    }
+    const g = parseGeometryAsset(asset);
+    if (!o && !g) { say(`${asset} is not an asset the Asset Inspector opens`, true); return null; }
+    const shown = await shellEditor?.previewPiece?.(asset).catch(() => null) ?? null;
+    if (!shown) { say(`${asset} could not be drawn in the Asset Inspector`, true); return null; }
+    const label = g ? pageContext.editor?.assetLabel?.(asset) ?? null : null;
+    const kind = g ? 'Geometry' : OBJECT_KIND_WORDS[o!.kind as Exclude<ObjectKind, 'ambient'>];
+    const source = g?.source ?? o!.source;
+    return { asset, title: label?.name ?? g?.name ?? o!.name, kind, model: shown.object, unitsPerMetre, source: sourceWords(source),
+      facts: facts(kind, source), dispose: shown.dispose };
+  };
+  // Asset mode's stage and Inspector (`./assetMode`), on the viewport's camera, pointer layer and renderer.
+  {
+    const words = hullLegendWords();
+    assetMode = createAssetMode({
+      doc, pointer: input,
+      camera: () => fly.viewportCamera(),
+      navigating: () => fly.navigating(),
+      lookFrom: (from, to, near, far) => { fly.setClipPlanes(near, far); fly.lookFrom(from, to); },
+      setLook: () => { applyView(); },                         // its world views drawn with the View section's switches (`applyWorld`)
+      prepare: (objects, stage) => { void created.prepare(objects, stage, fly.viewportCamera()).catch(() => undefined); },
+      materials: Array.from({ length: MATERIAL_COUNT }, (_, i) => ({ index: i, label: materialLabel(i, words.defaultMaterial) })),
+      session: assetSession,
+      confirmDiscard: () => askConfirm('Discard changes?', 'The collision edits made in the Asset Inspector are not saved.', 'Discard', true),
+    });
+  }
+  /** The prop Asset mode opens on entering: the one placed prop selected, else the asset browser's chosen tile. */
+  const propToEdit = (): string | null => {
+    const one = picks.items.length === 1 ? picks.items[0]! : null;
+    if (one) {
+      const key = one.userData['forgeContentKey'] as string | undefined;
+      if (key) return key;
+      const piece = one.userData['forgePiece'];
+      if (typeof piece === 'string' && piece !== FORGE_BLOCK) return piece;
+    }
+    return inspectable(chosen) ? chosen : null;
   };
   /**
    * Export's one window (the Forge's owner (crispy, OT.R112), 2026-12-16: "Make all the export properties in a single popup. Dont have next
@@ -21099,23 +21874,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       await openPickedFile(new Uint8Array(await f.arrayBuffer()), f.name, null);
     })().catch((e: unknown) => say(e instanceof Error ? e.message : String(e), true));
   });
-  for (const [input, kind] of [[textureInput, 'texture'], [soundInput, 'sound']] as const) {
+  // Every import chooser (a kind's row, File > Import Asset, several files each) to one import (`importFiles`).
+  for (const input of [textureInput, soundInput, modelInput, assetInput]) {
     input.addEventListener('change', () => {
       const files = [...(input.files ?? [])];
       input.value = '';
-      if (files.length) void importMedia(kind, files).catch((e: unknown) => say(e instanceof Error ? e.message : String(e), true));
+      if (files.length) void importFiles(files).catch((e: unknown) => say(e instanceof Error ? e.message : String(e), true));
     });
   }
-  geometryFileInput.addEventListener('change', () => {
-    const files = [...(geometryFileInput.files ?? [])];
-    geometryFileInput.value = '';
-    if (files.length) void importGeometry(files).catch((e: unknown) => say(e instanceof Error ? e.message : String(e), true));
-  });
-  modelInput.addEventListener('change', () => {
-    const files = [...(modelInput.files ?? [])];
-    modelInput.value = '';
-    if (files.length) void importModels(files).catch((e: unknown) => say(e instanceof Error ? e.message : String(e), true));
-  });
   file.addEventListener('change', () => {
     const f = file.files?.[0];
     file.value = '';
@@ -21126,7 +21892,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const t = new TextDecoder().decode(bytes);
       // FCW-32: a kept text's rules too; opened as a new project, as an older save is (no layout without a project).
       const name = f.name.replace(/\.json$/i, '') || 'Untitled';
-      await openOlderLayout(layoutOfAuthoring(readForgeAuthoring(t, name)), name);
+      await openOlderLayout(openedAuthoring(readForgeAuthoring(t, name)), name);
     })().catch((e: unknown) => say(e instanceof Error ? e.message : String(e), true));
   });
 
@@ -21190,7 +21956,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   const chooseProp = (asset: string): void => {
     chosen = asset;
-    showChars = false;
     drawAssets();
     if (scatter.isOn()) { scatter.toggleAsset(asset); return; }   // the clutter brush's props (2026-12-01)
     if (placeTool.isOn()) { placeTool.toggleAsset(asset); return; }   // the Place tool's props (2026-12-16)
@@ -21283,9 +22048,6 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         { id: 'base', label: 'New project', value: optionLabel(baseSel), note: '✕ chooses a preset or a map to start from', act: () => newBtn.click() },
         { id: 'props', label: 'Props', value: chosen ? parseAssetId(chosen)?.model ?? chosen : 'Choose',
           note: 'Every prop as a grid: L1 / R1 a page, the filter as tabs, the recent ones', grid: PROPS_COLUMNS, page: propsScreen },
-        { id: 'npc', label: 'NPC character', value: npcChoice ? charLabel(npcChoice.side, npcChoice.type) : characters().length ? 'Choose' : 'None on this base',
-          note: '← → another character · ✕ spawns it at the centre: a foe in Play', disabled: characters().length === 0, keepOpen: true,
-          left: () => stepCharacter(-1), right: () => stepCharacter(1), act: () => { if (!npcChoice) stepCharacter(1); else spawnAtCentre({ kind: 'npc' }); } },
         { id: 'palette', label: 'Palette', value: optionLabel(paletteSel), note: 'Whose props the d-pad steps through', keepOpen: true, left: () => cycleSelect(paletteSel, -1), right: () => cycleSelect(paletteSel, 1), act: () => cycleSelect(paletteSel, 1) },
         { id: 'filter', label: 'Props shown', value: filter === 'all' ? 'All' : 'Favourites', keepOpen: true,
           act: () => { filter = filter === 'all' ? 'favs' : 'all'; drawAssets(); }, left: () => { filter = 'all'; drawAssets(); }, right: () => { filter = 'favs'; drawAssets(); } },
@@ -21405,7 +22167,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const s = named.find((x) => `${SAVE_VALUE_PREFIX}${x.id}` === v);
       if (!s) { say('That save is no longer in this browser', true); return null; }
       await packsReady(customMapRequires(s.record as Parameters<typeof customMapRequires>[0]));
-      return layoutOfAuthoring(s);
+      return openedAuthoring(s);
     }
     if (v.startsWith('content:') && !(base?.kind === 'content' && v === contentBaseValue(base))) {
       const m = customIndex().find((x) => `content:${x.ref.pack.id}@${x.ref.pack.version}/${x.ref.assetId}` === v);
@@ -21510,20 +22272,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     for (const g of pads) if (g?.connected && (!best || (g.mapping === 'standard' && best.mapping !== 'standard'))) best = g;
     return best;
   };
-  /** FG-21: the next or previous character chosen (the NPC an NPC spawn makes), the dock on its Characters. */
-  const stepCharacter = (by: number): void => {
-    const all = characters();
-    if (all.length === 0) { notifier.refused('this base carries no player models'); return; }
-    const at = all.findIndex((c) => c.side === npcChoice?.side && c.type === npcChoice.type);
-    npcChoice = all[(at < 0 ? (by > 0 ? 0 : all.length - 1) : (at + by + all.length) % all.length)]!;
-    showChars = true;
-    drawAssets();
-    list.querySelector('li.is-on')?.scrollIntoView({ block: 'nearest' });
-    say(`NPC character: ${charLabel(npcChoice.side, npcChoice.type)}`);
-  };
   /** The next or previous asset of the list as shown, chosen (its tile's click spawns it). */
   const stepAsset = (by: number): void => {
-    if (showChars) { stepCharacter(by); return; }
     const shown = assetsShown(paletteShown(), favs, filter, search.value);
     if (shown.length === 0) return;
     const at = shown.findIndex((a) => a.asset === chosen);
@@ -21607,7 +22357,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       case 'act': act(new Vector2(0, 0)); break;
       case 'pick': act(new Vector2(0, 0), true); break;     // FG-47: Cross held: add or take out what is at the centre
       case 'deselect': select(null); break;
-      case 'delete': remove(); break;
+      case 'delete': if (assetOn) assetMode?.remove(); else remove(); break;
       case 'prevAsset': stepAsset(-1); break;
       case 'nextAsset': stepAsset(1); break;
       case 'turnLeft': turnSelected(turnStep); break;
@@ -21738,6 +22488,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     offTooltips();
     offLegendFolds();
     closeToolMenus();
+    closeContextMenu();
+    offBrowserMenu();
     scatter.dispose();
     placeTool.dispose();
   }
@@ -21830,12 +22582,12 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const agentFacade = createForgeEditorFacade({
     revisions: agentRevisions, play: agentPlay, operations, shotDriver: shot.driver, mapBounds: shotBounds, savedElsewhereWords: SAVED_ELSEWHERE,
     mode: agentMode, picks: () => picks.items, base: () => base, busy: () => busy, checking: () => checking, layoutName: () => layoutName,
-    layoutNow: () => layoutNow(), selectionIds, placementIds, npcOf, bombKindOf,
+    layoutNow: () => layoutNow(), selectionIds, placementIds, bombKindOf,
     lockedOf: () => false,                                     // no lock in the editor (the Forge's owner (OT.R112), 2026-12-02): nothing refuses LOCKED
     entries: () => entries, palette: () => entriesOfPalette,
-    characters, charLabel, absent: () => absent, paletteArchive: () => paletteStem(), chosen: () => chosen, npcChoice: () => npcChoice,
-    favourites: () => favs, filter: () => filter, showChars: () => showChars, query: () => search.value, hiddenKeys: () => hiddenKeys,
-    baseMap: () => baseMap, charMap: () => charMap, view: () => view, snap: () => snap, gridStep: () => gridStep, turnStep: () => turnStep,
+    absent: () => absent, paletteArchive: () => paletteStem(), chosen: () => chosen,
+    favourites: () => favs, filter: () => filter, query: () => search.value, hiddenKeys: () => hiddenKeys,
+    baseMap: () => baseMap, view: () => view, snap: () => snap, gridStep: () => gridStep, turnStep: () => turnStep,
     tool: () => 'select', gizmoMode: () => gizmo.mode, camera: cameraNow, named: () => named, namedAt: () => namedAt, history, measureWords: (i: number) => measures?.wordsOf(i) ?? null,
     inMatch: () => !!match, matchOfLobby: () => matchOfLobby, playing: () => playing, statusText: () => status.textContent ?? '',
     clipboard: () => clipboard,
@@ -21854,10 +22606,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         },
         frame: () => new Promise<void>((res) => { requestAnimationFrame(() => res()); }),
       }),
-      controlRoots: () => ({ toolbar: top, tools: toolsRow, palette: toolsPalette, panel: toolDock.root }),
+      // Asset mode's Inspector too while it is on (its hulls' rows and presses, `./assetMode`).
+      controlRoots: () => ({ toolbar: top, tools: toolsRow, palette: toolsPalette, panel: toolDock.root, ...(assetOn && assetMode ? { asset: assetMode.inspector } : {}) }),
       where: () => {
         const now = editModeNow();
-        return now === 'object' || now === 'navigation' ? { mode: now, layer: null } : { mode: 'geometry', layer: now === 'modelling' ? 'geometry' : now };
+        return now === 'object' || now === 'navigation' || now === 'asset' ? { mode: now, layer: null } : { mode: 'geometry', layer: now === 'modelling' ? 'geometry' : now };
       },
     }),
     // The Path tool as the agent drives it (2026-12-13: "ok add the mcp for it"): the tool itself (`./agent/paths`).
@@ -21971,7 +22724,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     setView: (toggle, on) => { view[toggle as ViewToggle] = on; applyView(); },
     setCameraPose: (pose) => { fly.setPose(pose); }, lookFrom: (from, to) => { fly.lookFrom(from, to); }, focusOn,
     setQuery: (query) => { search.value = query; drawAssets(); },
-    setPaletteFilter: (chars, only) => { showChars = chars; filter = only; drawAssets(); },
+    setPaletteFilter: (only) => { filter = only; drawAssets(); },
     choose: (asset) => { chosen = asset; drawAssets(); },
     setFavourite: (asset, on) => { if (on) favs.add(asset); else favs.delete(asset); writeFavourites(favs); drawAssets(); },
     setSnap: (grid, turn, on) => { gridStep = grid; turnStep = turn; setSnap(on); },
@@ -22324,14 +23077,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * turned over, as the world's draw shows it: the decoder's row 0 is what GL calls V = 0 (`@s2u/gs` `decode`,
    * `../world` `FLIP_Y`), the image's foot, and a canvas puts row 0 at its top.
    */
-  const textureThumbnail = async (asset: string): Promise<string | null> => {
+  const textureThumbnail = async (asset: string, thumb: number | undefined = 128): Promise<string | null> => {
     const own = projectTextureOfId(asset);
     if (own !== null) {                                          // phase 3: the project's image as it is
       const bytes = projectProps?.member(`textures/${own}`);
       return bytes ? URL.createObjectURL(new Blob([bytes as BlobPart], { type: mediaType(own, TEXTURE_TYPES) })) : null;
     }
     const t = parseTextureAsset(asset);
-    const got = t ? await archives.texture(t.source, t.name.toLowerCase(), 128) : null;
+    const got = t ? await archives.texture(t.source, t.name.toLowerCase(), thumb) : null;
     if (!got) return null;
     noteTextureInfo(asset, got.info);
     const c = doc.createElement('canvas');
@@ -22555,7 +23308,11 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     measureTool.frame();
     pathTool.frame();
     ratioDefer.apply(ratioTarget);                           // B1-RATIO-ORDER: last frame's resolution step, before this frame's draw
-    if (splitDraws.length) {
+    if (assetOn && assetMode) {
+      // Asset mode: the asset's stage in the map's place (`./assetMode`), its face handles sized for this frame.
+      assetMode.frameTick();
+      created.render(assetMode.scene, fly.viewportCamera());
+    } else if (splitDraws.length) {
       // Each view as its own camera sees the map: the world's camera-facing work (facades, LOD fades, the sky) for it,
       // the placed flares turned to it, its marks, the one gizmo sized for it; the active view last, so the scene is
       // left as its camera sees it (picking). The clocks advance once a frame, with the first view drawn.
@@ -22933,7 +23690,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /** A layout saved in this browser before projects, opened as a new project: unsaved until Save writes its file. */
   const openOlderSave = async (s: NamedSave): Promise<void> => {
     let l: Layout;
-    try { l = layoutOfAuthoring(s); } catch (e) { say(`${s.name} would not open: ${e instanceof Error ? e.message : String(e)}`, true); return; }
+    try { l = openedAuthoring(s); } catch (e) { say(`${s.name} would not open: ${e instanceof Error ? e.message : String(e)}`, true); return; }
     await openOlderLayout(l, s.name);
   };
   /** An older layout (a browser save, the last autosave) opened as a new project: unsaved until Save writes its file. */

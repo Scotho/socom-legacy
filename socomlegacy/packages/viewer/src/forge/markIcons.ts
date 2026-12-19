@@ -16,8 +16,6 @@ export const MARK_ICON_PATHS: Record<string, string> = {
   // A hostage: an H, as the game's own hostage icon (the Forge's owner (OT.R112), 2026-12-03: "revert it back to the
   // \"H\" icon ... to resemeble the in game icons").
   hostage: 'M7 4.5v15 M17 4.5v15 M7 12h10',
-  // An NPC: a figure's head and shoulders in a frame.
-  npc: 'M5 4h14v16H5z M12 7.5a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 1 0 0-4.4z M8 17a4 4 0 0 1 8 0',
   // A tactical or extraction zone: an X, as the game's own extraction icon (the Forge's owner (OT.R112),
   // 2026-12-03: "make the extraction icon a \"X\" to resemeble the in game icons").
   zone: 'M6 6l12 12 M18 6L6 18',

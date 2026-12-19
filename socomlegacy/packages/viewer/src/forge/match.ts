@@ -23,16 +23,16 @@ import type { SoundData } from '../soundData';
 import { frontEndSoundData, makeUiSoundHost, readUiSoundFiles } from '../uiSoundHost';
 import type { ViewerRequest, ViewerResponse } from '../worker';
 import { ARMORY_COLUMNS, ARMORY_TYPES_PER_SIDE, type ArmoryCharacter, type Side } from '@s2u/scene';
-import { DEFAULT_SETTINGS, type CharacterRoster, type NpcBehaviour, type NpcMarker } from './layout';
+import { type CharacterRoster } from './layout';
 import type { LentScriptAssets } from './scriptAssets';
 import type { ContentPlacement } from './matchMap';
 import type { ForgeLobbyHandOff } from './lobbyClient';
 import type { GameLobbyEvent } from './lobby/deps';
 import { matchHandOff } from './lobbyPage';
 import { forgeMatchSounds, setForgeMatchSounds } from './matchState';
-import { ForgeNpcs, forgePlayNpcSeats, soloSideOption } from './npcs';
+import { forgePlayNpcSeats, soloSideOption } from './npcs';
 import type { ForgePlayPort } from './agent/play';
-import { brainFor, fetchNpcNavigation, NpcBrain } from './npcBrain';
+import { fetchNpcNavigation, NpcBrain } from './npcBrain';
 import type { RuleHost, RuleLayout } from '../../../match/src/creator/rules';
 import { forgeRuleHost, ruleMapNames } from './matchRules';
 import type { RulesCueAudio } from './rulesCues';
@@ -226,18 +226,7 @@ export async function startForgeMatch(target: HTMLElement, o: {
   sound: MatchAssets['sound'];
   /** The player's name in the room. */
   name: string;
-  /**
-   * FG-21: the layout's NPCs, each a seat of the room on its side (`./npcs`, FORGE_HOSTILE_DRIVER_ADAPTATION), the
-   * player on the side opposite most of them; `o.map`'s slots carry their markers (`./matchMap` `seatSlots`).
-   */
-  npcs?: readonly NpcMarker[];
-  /**
-   * NPB-6 (NPB.R6, a browser adaptation, no original): how the NPCs play -- the layout's `npcBehaviour` (`./layout`).
-   * `patrol` (unset, NPB.R10): the lobby bots' brain (`./npcBrain`) where the map has its prebuilt navigation graph,
-   * else sentries; `sentry`: FG-21's stationary driver.
-   */
-  npcBehaviour?: NpcBehaviour;
-  /** FG-21: the player's side (`./npcs` `playerSideOf` of the whole layout's, as `o.map`'s slots were composed for). */
+  /** The player's side: the Play settings' Spawn as (`./npcs` `soloSideOption`); unset, the room's own seat. */
   side?: 'seal' | 'terrorist';
   /**
    * The Play settings' Spectator (the Forge's owner (crispy, OT.R112), 2026-11-13: "a setting in the play settings, to play as spectator"; a
@@ -296,18 +285,15 @@ export async function startForgeMatch(target: HTMLElement, o: {
    */
   kit?: { type: number; picks: readonly { slot: number; id: number }[] };
 }): Promise<ForgeMatch> {
-  const markers = o.npcs ?? [];
   // NPB-5: the brain steps with the room (`RoomOptions.beforeStep`, the lobby's own hook), once it is ready.
   let brain: NpcBrain | null = null;
-  // A rules release seats on this room (`forgePlayNpcSeats`), the same hello a marker NPC uses. No rules: the match
-  // is the one it was, marker NPCs only. The host is built before the hull is read, so a pack the map cannot satisfy
-  // is refused before `no hull`. Marker NPCs take the first seats; a release starts after them.
+  // A rules release seats on this room (`forgePlayNpcSeats`). No rules: no NPC. The host is built before the hull is
+  // read, so a pack the map cannot satisfy is refused before `no hull`.
   let loop!: LoopbackMatch;
   let stemName = '';
   const releaseNpcs = (o.rules?.layout?.spawners ?? []).some((s) => s.source === 'npc');
   const playSeats = o.rules ? forgePlayNpcSeats({
-    room: () => loop.room, stem: () => stemName, baseSide: soloSideOption(markers, o.side).soloSide, brain: () => brain,
-    reserved: markers.length,
+    room: () => loop.room, stem: () => stemName, baseSide: soloSideOption(o.side).soloSide, brain: () => brain,
   }) : null;
   const ruleHost: RuleHost | null = o.rules ? forgeRuleHost({ layout: {}, params: {}, ...o.rules }, o.rules.names ?? ruleMapNames(o.map), playSeats ? { npcs: playSeats.npcs } : {}) : null;
   const simMap = simMapOfLoaded(o.map);
@@ -318,7 +304,7 @@ export async function startForgeMatch(target: HTMLElement, o: {
     // and the brain issues its NPCs the lobby bots' role kits. A map without them (a mission, the blank floor) keeps the baked pair.
     kits: o.map.arsenal ?? null,
     ...(o.room ?? {}),
-    ...(playSeats ? { soloSide: playSeats.sideOf } : soloSideOption(markers, o.side)),
+    ...(playSeats ? { soloSide: playSeats.sideOf } : soloSideOption(o.side)),
     // RB-47 (RB.R4, RB.R6; OT.R114, a browser adaptation): the test room's -- the mouse's turn cap off for the page's player
     // (`../net/lookGate` 'free'; an NPC seat keeps the law), where the page reads the mouse (`kbm: 'forge'` below).
     ...(kbmAllowed('forge', 'loopback:') ? { lookRate: 'free' as const } : {}),
@@ -326,13 +312,12 @@ export async function startForgeMatch(target: HTMLElement, o: {
     beforeRoundStart: (newMatch) => { playSeats?.beforeRound(); o.room?.beforeRoundStart?.(newMatch); },
     ...(ruleHost ? { ruleHost } : {}),
   });
-  let npcs: ForgeNpcs | null = null;
   const stem = o.map.archive;
-  // A rules NPC spawner and no marker NPCs: the patrol brain before the player is seated, so a round-start release
-  // can adopt it. A map with no graph stands the release where the spawner put it (the marker path's own fallback).
-  if (!markers.length && releaseNpcs) {
+  // A rules NPC spawner: the patrol brain before the player is seated, so a round-start release can adopt it. A map
+  // with no graph stands the release where the spawner put it.
+  if (releaseNpcs) {
     const nav = await fetchNpcNavigation(import.meta.env.BASE_URL, stem);
-    if (nav) { try { brain = await NpcBrain.create(loop.room, [], nav); } catch { brain = null; } }
+    if (nav) { try { brain = await NpcBrain.create(loop.room, nav); } catch { brain = null; } }
   }
   const kit = o.watch ? undefined : o.kit;
   const client = new NetClient({ url: 'loopback:', map: stem, name: o.name, socket: loop.socket, ...(o.watch ? { watch: true } : {}),
@@ -359,20 +344,11 @@ export async function startForgeMatch(target: HTMLElement, o: {
   }
   // The lobby's kit (`kit`): the room's `loadout` while the seat is held, before the match's `ready` spawns it.
   if (kit) client.send({ type: 'loadout', picks: kit.picks.map((p) => ({ slot: p.slot, id: p.id })), char: kit.type });
-  // The NPCs join after the player's welcome: the player holds client index 0, NPC i index i + 1 (`seatSlots`).
-  if (markers.length) {
-    npcs = new ForgeNpcs(loop, markers, simMap);
-    // NPB-5: `patrol` NPCs play as the lobby bots do, on the map's prebuilt graph; without one (or with `sentry`) they stay
-    // sentries. The graph is asked for only when it can be used, and a failure of either is the sentry's fallback.
-    const behaviour = o.npcBehaviour ?? DEFAULT_SETTINGS.npcBehaviour;
-    brain = await brainFor(behaviour, loop.room, npcs.npcs, behaviour === 'patrol' ? await fetchNpcNavigation(import.meta.env.BASE_URL, stem) : null);
-    npcs.start();
-  }
   playSeats?.flush();
   // A development build's readout for checking a layout's match from the console (no original; never in a release):
   // each seat's side, feet, facing and health, and the room's round.
   if (import.meta.env.DEV) {
-    const ids = [client.id, ...(npcs?.npcs.map((n) => n.id) ?? [])];
+    const ids = [client.id];
     (globalThis as { __forgeMatch?: unknown }).__forgeMatch = {
       seats: () => ids.map((id) => {
         const p = loop.room.player(id);
@@ -384,7 +360,6 @@ export async function startForgeMatch(target: HTMLElement, o: {
       loop, map: simMap,
       // Development readout of the same options passed below; normal Settings e2e can inspect saved propagation.
       lighting: o.forgeLighting ?? null,
-      npcs: () => npcs?.npcs.map((n) => ({ id: n.id, state: n.client.state, role: n.client.role, team: n.client.team, sent: n.client.lastSeq() })) ?? [],
     };
   }
   const out = new WebAudioOut();
@@ -429,7 +404,6 @@ export async function startForgeMatch(target: HTMLElement, o: {
     player.stop();
     audio.release();
     brain?.close();
-    npcs?.close();
     client.close();
     loop.stop();
     throw e;
@@ -449,7 +423,6 @@ export async function startForgeMatch(target: HTMLElement, o: {
       player.stop();
       brain?.close();
       (o.extraWorld?.userData['dispose'] as (() => void) | undefined)?.();   // LATER 456: off the scene with the mount, freed here
-      npcs?.close();
       if (import.meta.env.DEV) delete (globalThis as { __forgeMatch?: unknown }).__forgeMatch;
       loop.stop();
       audio.release();

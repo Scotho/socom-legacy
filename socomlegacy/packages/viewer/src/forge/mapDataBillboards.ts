@@ -44,7 +44,7 @@ export const MAP_DOOR_COLOUR = '#f2d14b';
  * letter (`glyph`) is kept as its words' short form.
  */
 export const MAP_DATA_MARKS: Record<string, { glyph: string; icon: string; colour: string; word: string }> = {
-  // The user's own placements: their props, their spawns by team, their NPCs, their bomb markers -- each its map
+  // The user's own placements: their props, their spawns by team, their bomb markers -- each its map
   // counterpart's mark (props M, spawns S, the bomb start B).
   userProps: { glyph: 'M', icon: 'prop', colour: '#9aa5b1', word: 'User prop' },
   // A placed spawn in the disc spawn slot's colours (`../overlays` SPAWN_COLOURS).
@@ -55,7 +55,6 @@ export const MAP_DATA_MARKS: Record<string, { glyph: string; icon: string; colou
   userRespawnB: { glyph: 'Rt', icon: 'respawn', colour: '#ffa27f', word: 'Respawn point B (Terrorists)' },
   // A placed flare: a disc facade prop (`./mapCensus` `flarePropsOf`), the map's flares' F.
   userFlares: { glyph: 'F', icon: 'flare', colour: '#fff2a8', word: 'Flare' },
-  userNpcs: { glyph: 'N', icon: 'npc', colour: '#b9a6ff', word: 'NPC' },
   // The bomb's markers as `./pieces` colours them: the start sand, a site its planting team's (`SIDE_COLOUR`).
   userEscortees: { glyph: 'H', icon: 'hostage', colour: MAP_HOSTAGE_COLOUR, word: 'Hostage' },
   userTacZones: { glyph: 'Z', icon: 'zone', colour: MAP_ZONE_COLOUR, word: 'Extraction zone' },
@@ -133,14 +132,13 @@ export const MAP_DATA_KIND_TOGGLES: readonly { id: string; label: string; kinds:
   // Under Objects, with the Triggers dropdown that places them (the owner, 2026-11-08).
   { id: 'damage', label: 'Damage triggers', kinds: ['damage', 'userBarriers'] },
   { id: 'ambients', label: 'Emitters', kinds: ['ambients', 'userEmitters'] },
-  { id: 'userNpcs', label: 'NPCs', kinds: ['userNpcs'] },
 ];
 
 /** Whether a mark kind is one of the user's own placements' (`user*`), not the map's own data's. */
 export const isUserMarkKind = (kind: string): boolean => kind.startsWith('user');
 
-/** A user placement's mark kind by what it is (the page's `userData`: a piece, a spawn's team, an NPC, a bomb marker's kind). */
-export function userMarkKind(r: { piece?: boolean; team?: 'A' | 'B'; respawn?: 'A' | 'B'; npc?: boolean; bomb?: 'start' | 'seal' | 'terrorist' | null; hostage?: boolean; zone?: boolean; point?: boolean; view?: boolean; turret?: boolean; door?: boolean; ladder?: boolean; gate?: boolean; barrier?: boolean; switch?: boolean; flare?: boolean; object?: boolean }): string | null {
+/** A user placement's mark kind by what it is (the page's `userData`: a piece, a spawn's team, a bomb marker's kind). */
+export function userMarkKind(r: { piece?: boolean; team?: 'A' | 'B'; respawn?: 'A' | 'B'; bomb?: 'start' | 'seal' | 'terrorist' | null; hostage?: boolean; zone?: boolean; point?: boolean; view?: boolean; turret?: boolean; door?: boolean; ladder?: boolean; gate?: boolean; barrier?: boolean; switch?: boolean; flare?: boolean; object?: boolean }): string | null {
   if (r.object) return 'userEmitters';   // a Forge object (`./forgeObjects`): an emitter, whatever it plays
   if (r.hostage) return 'userEscortees';
   if (r.zone) return 'userTacZones';
@@ -156,7 +154,6 @@ export function userMarkKind(r: { piece?: boolean; team?: 'A' | 'B'; respawn?: '
   if (r.bomb) return r.bomb === 'start' ? 'userBombStart' : r.bomb === 'seal' ? 'userSiteSeal' : 'userSiteTerrorist';
   if (r.respawn) return r.respawn === 'A' ? 'userRespawnA' : 'userRespawnB';
   if (r.team) return r.team === 'A' ? 'userSpawnA' : 'userSpawnB';
-  if (r.npc) return 'userNpcs';
   if (r.piece) return 'userProps';
   return null;
 }
@@ -491,8 +488,8 @@ type KindToggle = (typeof MAP_DATA_KIND_TOGGLES)[number];
 
 /**
  * The View dropdown's sections (the owner, 2026-11-06): the placing toolbar's own headers (`./page` `modeSection`), each its
- * switches in this order; Other the kinds no tool places (cranes), the ambient effects and NPCs. A switch no section names
- * goes to Other.
+ * switches in this order; Other the kinds no tool places (cranes); a switch no section names
+ * goes to Other, and Other is drawn only when it has one.
  */
 export const BILLBOARD_SECTIONS: readonly { heading: string; ids: readonly string[] }[] = [
   { heading: 'Spawn', ids: ['slots', 'respawns'] },
@@ -501,7 +498,7 @@ export const BILLBOARD_SECTIONS: readonly { heading: string; ids: readonly strin
   { heading: 'Demolition · Breach', ids: ['bombStart', 'actions'] },
   { heading: 'Escort · Extraction', ids: ['escortees', 'tacZones'] },
   { heading: 'Info', ids: ['tacPoints', 'scenicViews'] },
-  { heading: 'Other', ids: ['userNpcs'] },
+  { heading: 'Other', ids: [] },
 ];
 
 /** The View dropdown's rows, by section (`BILLBOARD_SECTIONS`): a section's heading, then its switches, one list. */
