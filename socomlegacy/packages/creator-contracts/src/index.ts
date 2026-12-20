@@ -16,3 +16,4 @@ export * from "./rules.js";
 export * from "./mapPack.js";
 export * from "./declared.js";
 export * from "./project.js";
+export * from "./forgeAsset.js";

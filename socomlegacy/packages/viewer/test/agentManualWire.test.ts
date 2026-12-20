@@ -87,7 +87,9 @@ describe('REVIEW-2 20: the manual\'s wire entries agree with what the page targe
     expect((await send('forge.import.begin', { ...(begin.example as object), size: data.length, digest })).outcome).toBe('ok');
     expect((await send('forge.import.chunk', { ...(chunk.example as object), data: btoa(String.fromCharCode(...data)) })).outcome).toBe('ok');
     expect((await send('forge.import.finish', finish.example)).outcome).toBe('ok');
-    expect(r.execute.mock.calls.map(([op]) => op)).toEqual(finish.runs);
+    // finish runs layout.import for a layout; its runs also names asset.import and asset.reimport (an asset's transfer).
+    expect(r.execute.mock.calls.map(([op]) => op)).toEqual(['layout.import']);
+    expect(finish.runs).toContain('layout.import');
     validateForgeAgentArguments('layout.import', r.execute.mock.calls[0]![1]);
   });
 

@@ -1,5 +1,8 @@
+import { PROJECT_SOUND_FILE, PROJECT_SOUND_LEGACY_FILE, projectAssetStem, readForgeAsset, writeForgeAsset, type ForgeAsset, type ForgeAssetSource, type ProjectEntry } from '@s2u/creator-contracts';
+import { encodeOpusPackets, readOggOpus, writeOggOpus, type OpusStream } from './opusOgg';
 import { decodeVag, OUTPUT_RATE, parseBankFile, SOUND_DEFAULT_RANGE, soundHash, type SoundParams } from '@s2u/sound';
 import type { SoundData } from '../soundData';
+import { forgeAssetSourceOf } from './projectTexture';
 
 /**
  * A project's own sounds as the engine already plays them (phase 3 of "Forge: custom map projects and builds"; the owner,
@@ -256,22 +259,147 @@ export interface ProjectSoundBank {
   failed: string[];
 }
 
-/** The project's sound files as one bank (`writeSoundBank`) and their entries. */
+/** Sound files as one bank (`writeSoundBank`) and their entries, each decoded and encoded (a built map's WAVs). */
 export async function projectSoundBank(files: readonly { file: string; bytes: Uint8Array }[]): Promise<ProjectSoundBank> {
-  const names = projectSoundNames(files.map((f) => f.file));
-  const sounds: { name: string; vag: Uint8Array }[] = [];
+  const samples: { file: string; vag: Uint8Array }[] = [];
   const failed: string[] = [];
-  for (const f of [...files].sort((a, b) => (a.file < b.file ? -1 : 1))) {
+  for (const f of files) {
     const pcm = await decodeSoundFile(f.bytes);
     if (!pcm) { failed.push(f.file); continue; }
-    sounds.push({ name: names.get(f.file)!, vag: encodeVag(pcm) });
+    samples.push({ file: f.file, vag: encodeVag(pcm) });
   }
+  return { ...projectSoundBankOf(samples), failed: failed.sort() };
+}
+
+/**
+ * Samples already the engine's (each sound `.forgeasset`'s, `soundSampleOf`) joined into one bank and their entries:
+ * nothing decoded or encoded. Named by their files (`projectSoundNames`), in file order.
+ */
+export function projectSoundBankOf(samples: readonly { file: string; vag: Uint8Array }[]): ProjectSoundBank {
+  const names = projectSoundNames(samples.map((f) => f.file));
+  const sounds = [...samples].sort((a, b) => (a.file < b.file ? -1 : 1)).map((f) => ({ name: names.get(f.file)!, vag: f.vag }));
   return {
     bytes: sounds.length ? writeSoundBank(PROJECT_SOUND_BLOCK, sounds) : null,
-    names: new Map([...names].filter(([file]) => !failed.includes(file))),
+    names,
     params: sounds.map((s) => [s.name, projectSoundParams(s.name)]),
-    failed,
+    failed: [],
   };
+}
+
+/**
+ * A project's sound as its `.forgeasset` (`@s2u/creator-contracts` `forgeAsset.ts`; a browser adaptation, no original).
+ * The Forge's owner (crispy, OT.R112), 2026-12-19: "All assets we import must save as a .forgeasset file", and of its
+ * payload: "Use Opus". Kind version 2: its audio (`audio`, `audio/ogg`, its `data.codec` `opus`) Opus in Ogg (`./opusOgg`) at
+ * `PROJECT_SOUND_OPUS_BITRATE_ADAPTATION`, mono at the mixer's rate -- the sound the bank plays, before its PS2 sample is
+ * made; its `data` the rate, the channels, its length in samples and the bit rate. Decoded once a project opens (the
+ * browser's `decodeAudioData`), the PS2 sample made from it (`encodeVag`), and kept by the audio's digest.
+ *
+ * Kind version 1 held that PS2 sample itself (`sample`, `audio/x-vag`): still read, and turned into version 2 on open
+ * (`convertLegacySounds`).
+ */
+export const PROJECT_SOUND_AUDIO_BLOB = 'audio';
+export const PROJECT_SOUND_AUDIO_TYPE = 'audio/ogg';
+/** Kind version 1's sample: the PS2's SPU ADPCM. */
+export const PROJECT_SOUND_SAMPLE_BLOB = 'sample';
+export const PROJECT_SOUND_SAMPLE_TYPE = 'audio/x-vag';
+/**
+ * The Opus bit rate a project sound is kept at, in bits a second (an adaptation): 64 kbps mono, where Opus is held
+ * transparent for speech and effects -- far above the PS2 sample the engine plays from it.
+ */
+export const PROJECT_SOUND_OPUS_BITRATE_ADAPTATION = 64_000;
+/** The sound's file in the project: `sounds/<name without its extension>.forgeasset`; its name (`alarm.wav`, inside it) the one its bank names it by. */
+export const projectSoundPath = (name: string): string => `sounds/${projectAssetStem(name)}.forgeasset`;
+
+/** An encoder of 16-bit mono at a rate to Opus packets (the browser's own, `encodeOpusPackets`); null where there is none. */
+export type OpusEncode = (pcm: Int16Array, rate: number, bitrate: number) => Promise<OpusStream | null>;
+
+/** A sound's `.forgeasset`: `pcm` (16-bit mono at `PROJECT_SOUND_RATE`) as Opus in Ogg; null where the browser cannot encode Opus. */
+export async function soundForgeAsset(input: { name: string; pcm: Int16Array; source?: ForgeAssetSource | null; encode?: OpusEncode }): Promise<Uint8Array | null> {
+  const stream = await (input.encode ?? encodeOpusPackets)(input.pcm, PROJECT_SOUND_RATE, PROJECT_SOUND_OPUS_BITRATE_ADAPTATION);
+  if (!stream) return null;
+  return writeForgeAsset({
+    kind: 'sound', name: input.name, source: input.source ?? null,
+    data: { codec: 'opus', rate: PROJECT_SOUND_RATE, channels: 1, samples: input.pcm.length, bitrate: PROJECT_SOUND_OPUS_BITRATE_ADAPTATION },
+    blobs: [{ name: PROJECT_SOUND_AUDIO_BLOB, type: PROJECT_SOUND_AUDIO_TYPE, bytes: writeOggOpus(stream, input.pcm.length) }],
+  });
+}
+
+/** A sound `.forgeasset`'s Ogg Opus (kind version 2), or null. */
+export const soundAudioOf = (asset: ForgeAsset): Uint8Array | null =>
+  (asset.kind === 'sound' ? asset.blob(PROJECT_SOUND_AUDIO_BLOB)?.bytes : undefined) ?? null;
+/** Whether a sound `.forgeasset` holds audio this build reads: its Opus, or an older one's PS2 sample. */
+export const soundReadable = (asset: ForgeAsset): boolean =>
+  asset.kind === 'sound' && (!!asset.blob(PROJECT_SOUND_AUDIO_BLOB) || !!asset.blob(PROJECT_SOUND_SAMPLE_BLOB));
+
+/** A decoder of an Ogg Opus file to 16-bit mono at `PROJECT_SOUND_RATE` (the browser's own, `decodeSoundFile`). */
+export type SoundDecode = (bytes: Uint8Array) => Promise<Int16Array | null>;
+
+/** Decoded sounds by their audio's digest: a sound is decoded once a page, whatever the project's files do after. */
+const decoded = new Map<string, Promise<Int16Array | null>>();
+
+/**
+ * A sound `.forgeasset`'s samples, 16-bit mono at its rate, cut to its own length: its Opus decoded (by the browser's
+ * decoder, once a page by the audio's digest), or an older one's PS2 sample decoded. Null when it does not decode.
+ */
+export function soundPcmOf(asset: ForgeAsset, decode?: SoundDecode): Promise<Int16Array | null> {
+  const samples = typeof asset.data['samples'] === 'number' ? asset.data['samples'] : Infinity;
+  const cut = (pcm: Int16Array | null): Int16Array | null => (pcm ? pcm.subarray(0, Math.min(samples, pcm.length)) : null);
+  const vag = asset.kind === 'sound' ? asset.blob(PROJECT_SOUND_SAMPLE_BLOB) : null;
+  const audio = asset.kind === 'sound' ? asset.blob(PROJECT_SOUND_AUDIO_BLOB) : null;
+  if (!audio) return Promise.resolve(vag ? cut(decodeVag(vag.bytes).pcm) : null);
+  if (decode) return decode(audio.bytes).then(cut).catch(() => null);
+  let got = decoded.get(audio.sha256);
+  if (!got) decoded.set(audio.sha256, got = (readOggOpus(audio.bytes) ? decodeSoundFile(audio.bytes.slice()) : Promise.resolve(null)).catch(() => null));
+  return got.then(cut);
+}
+
+/** A sound `.forgeasset` as the sample its bank plays (`encodeVag` over `soundPcmOf`): an older one's PS2 sample as it is. */
+export async function soundSampleOf(asset: ForgeAsset, decode?: SoundDecode): Promise<Uint8Array | null> {
+  const vag = asset.kind === 'sound' && !asset.blob(PROJECT_SOUND_AUDIO_BLOB) ? asset.blob(PROJECT_SOUND_SAMPLE_BLOB) : null;
+  if (vag) return vag.bytes;
+  const pcm = await soundPcmOf(asset, decode);
+  return pcm ? encodeVag(pcm) : null;
+}
+
+/** A sound `.forgeasset` as the build's WAV (`wavOf`): its samples, cut to the sound's own length. Null when it does not decode. */
+export async function soundWavOf(asset: ForgeAsset, decode?: SoundDecode): Promise<Uint8Array | null> {
+  const pcm = await soundPcmOf(asset, decode);
+  return pcm ? wavOf(pcm) : null;
+}
+
+/**
+ * An older project's sounds turned into this build's `.forgeasset`s, each named as it was, written back on the next
+ * save: its loose files (`sounds/<name>.wav|ogg|mp3`, `PROJECT_SOUND_LEGACY_FILE`, decoded by `decode`) and its kind
+ * version 1 sounds (their PS2 sample decoded, its source and settings kept), each encoded to Opus by `encode`. One that
+ * will not decode or encode is kept as it is and named in `failed`, never lost (a version 1 sound still plays).
+ */
+export async function convertLegacySounds(
+  files: readonly ProjectEntry[],
+  decode: (bytes: Uint8Array) => Promise<Int16Array | null> = decodeSoundFile,
+  encode?: OpusEncode,
+): Promise<{ files: ProjectEntry[]; converted: string[]; failed: string[] }> {
+  const converted: string[] = [], failed: string[] = [];
+  const made = new Map<string, Uint8Array>();
+  const drop = new Set<string>();
+  for (const f of files) {
+    const loose = PROJECT_SOUND_LEGACY_FILE.exec(f.path)?.[1];
+    if (loose) {
+      const pcm = await decode(f.bytes);
+      const bytes = pcm ? await soundForgeAsset({ name: loose, pcm, source: await forgeAssetSourceOf(loose, f.bytes), encode }) : null;
+      if (!bytes) { failed.push(loose); continue; }
+      made.set(projectSoundPath(loose), bytes); drop.add(f.path); converted.push(loose);
+      continue;
+    }
+    if (!PROJECT_SOUND_FILE.test(f.path)) continue;
+    const asset = readForgeAsset(f.bytes, f.path);
+    if (Array.isArray(asset) || asset.kind !== 'sound' || asset.kindVersion !== 1) continue;
+    const pcm = await soundPcmOf(asset);
+    const bytes = pcm ? await soundForgeAsset({ name: asset.name, pcm, source: asset.source, encode }) : null;
+    if (!bytes) { failed.push(asset.name); continue; }
+    made.set(projectSoundPath(asset.name), bytes); drop.add(f.path); converted.push(asset.name);
+  }
+  if (!made.size) return { files: [...files], converted, failed };
+  return { files: [...files.filter((f) => !drop.has(f.path) && !made.has(f.path)), ...[...made].map(([path, bytes]) => ({ path, bytes }))], converted, failed };
 }
 
 /** The decoder reading a written sample back (for a caller's own check). */

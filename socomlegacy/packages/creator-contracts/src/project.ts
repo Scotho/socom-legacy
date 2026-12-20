@@ -11,16 +11,20 @@
  *   geometry/world.slge   the edited geometry (`viewer/src/forge/geometry/geometryFile`, gzipped), present exactly when
  *                         the record names one (`Layout.geometry`, `geometry:<sha256>`): the member's SHA-256 is that name
  *
- *   props/<id>.json       a prop of the project's own (phase 3): an asset definition, the pack member's format
- *                         (`s2u.creator/asset-definition`, the viewer's `packs/content/assets`), its `visual.member` a
- *   props/<file>.glb      file of `props/` named from the project's root. It lives in the project, never in a pack: a
- *                         layout's piece names it by `projectContentRef(id)` (the reserved `PROJECT_PACK_REF`), and only
- *                         the build copies it into the built map's pack and names that pack instead.
+ *   props/<id>.forgeasset a prop of the project's own (phase 3): its glb, its asset definition (the pack member's format,
+ *                         `s2u.creator/asset-definition`, the viewer's `packs/content/assets`) and its collision shapes'
+ *                         settings in one file (`PROJECT_PROP_FILE`). An older project's `props/<id>.json` naming a
+ *                         `props/<file>.glb` is still read, converted by the editor on open. It lives in the project,
+ *                         never in a pack: a layout's piece names it by `projectContentRef(id)` (the reserved
+ *                         `PROJECT_PACK_REF`), and only the build copies it into the built map's pack and names that pack instead.
  *
- *   textures/<file>       an image of the project's own (`.png`, `.jpg`): laid on Forge-made geometry faces by its file
- *                         name, which is the texture's name; the build copies those the world wears into its pack
- *   sounds/<file>         a sound of the project's own (`.wav`, `.ogg`, `.mp3`), converted to the engine's bank where it plays
- *   geometry/models/<file>  a model (`.glb`) of the project's own taken in as map geometry: placed, it becomes editable faces
+ *   textures/<name>.forgeasset  an image of the project's own (an older project's loose `.png`, `.jpg` still read, converted
+ *                         by the editor on open): laid on Forge-made geometry faces by its name, which is the texture's
+ *                         name; the build copies those the world wears into its pack
+ *   sounds/<name>.forgeasset  a sound of the project's own, its sample already the engine's (an older project's loose
+ *                         `.wav`, `.ogg`, `.mp3` still read, converted by the editor on open), joined into the bank it plays from
+ *   geometry/models/<name>.forgeasset  a model of the project's own taken in as map geometry, its glb inside (an older
+ *                         project's loose `.glb` still read, converted on open): placed, it becomes editable faces
  *
  * Reserved, refused by name until a build reads them (`FORGE_PROJECT_RESERVED`): `rules/` and `build/` -- the plan's
  * later members (rules files, a build cache).
@@ -41,6 +45,10 @@ import { canonicalJson, sha256Hex, type Sha256 } from "./digest.js";
 import { CONTENT_ASSET_ID, samePackRef, type ContentRef } from "./content.js";
 import { GEOMETRY_REF, LAYOUT_NAME_MAX, readCreatorRecord, type CreatorLayoutRecord } from "./layout.js";
 import { PACK_BYTES_ADAPTATION, PACK_MANIFEST_BYTES_ADAPTATION, PACK_MEMBER_BYTES_ADAPTATION, type PackRef } from "./packs.js";
+import { readForgeAsset } from "./forgeAsset.js";
+
+/** A prop's or a geometry model's glb in its `.forgeasset`. */
+export const PROJECT_MODEL_GLB_BLOB = "glb" as const;
 
 export const FORGE_PROJECT_SCHEMA = "s2u.creator/forge-project" as const;
 export const FORGE_PROJECT_VERSION = 1 as const;
@@ -66,14 +74,43 @@ export const FORGE_PROJECT_SOUNDS = "sounds/" as const;
 export const FORGE_PROJECT_EDITOR = "editor/" as const;
 export const PROJECT_EDITOR_FILE = /^editor\/[A-Za-z0-9_.-]{1,64}\/[A-Za-z0-9_.-]{1,64}$/;
 /** A texture's or a sound's file name: 1-64 of `A-Z a-z 0-9 _ . -` before its extension. */
-export const PROJECT_TEXTURE_FILE = /^textures\/([A-Za-z0-9_.-]{1,64}\.(?:png|jpe?g))$/i;
-export const PROJECT_SOUND_FILE = /^sounds\/([A-Za-z0-9_.-]{1,64}\.(?:wav|ogg|mp3))$/i;
+/**
+ * A texture of the project's own: `textures/<name>.forgeasset` (`./forgeAsset`), its name (`brick.jpg`) the one its
+ * faces give it. The Forge's owner (crispy, OT.R112), 2026-12-19: "All assets we import must save as a .forgeasset file".
+ */
+export const PROJECT_TEXTURE_FILE = /^textures\/([A-Za-z0-9_.-]{1,64})\.forgeasset$/i;
+/** An older project's loose image (`textures/<name>.png|jpg`): still read, so the editor converts it to its `.forgeasset` on open. */
+export const PROJECT_TEXTURE_LEGACY_FILE = /^textures\/([A-Za-z0-9_.-]{1,64}\.(?:png|jpe?g))$/i;
+/** A sound of the project's own: `sounds/<name>.forgeasset` (`./forgeAsset`), its name (`alarm.wav`) the one its bank names it by. */
+export const PROJECT_SOUND_FILE = /^sounds\/([A-Za-z0-9_.-]{1,64})\.forgeasset$/i;
+/** An older project's loose sound (`sounds/<name>.wav|ogg|mp3`): still read, so the editor converts it to its `.forgeasset` on open. */
+export const PROJECT_SOUND_LEGACY_FILE = /^sounds\/([A-Za-z0-9_.-]{1,64}\.(?:wav|ogg|mp3))$/i;
 /**
  * The project's own geometry models (phase 3, the owner, 2026-11-27): a `.glb` taken in as map geometry rather than a prop,
  * kept as imported under `geometry/models/` and made editable faces when it is placed (the map's geometry then holds them).
  */
 export const FORGE_PROJECT_GEOMETRY_MODELS = "geometry/models/" as const;
-export const PROJECT_GEOMETRY_MODEL_FILE = /^geometry\/models\/([A-Za-z0-9_.-]{1,64}\.glb)$/i;
+/**
+ * A geometry model of the project's own: `geometry/models/<name>.forgeasset` (`./forgeAsset`, kind `geometry-model`,
+ * its glb inside), its name (`bunker.glb`) the one its tile and placed faces give it. The Forge's owner (crispy, OT.R112),
+ * 2026-12-19: "All assets we import must save as a .forgeasset file", and "Keep the glb".
+ */
+export const PROJECT_GEOMETRY_MODEL_FILE = /^geometry\/models\/([A-Za-z0-9_.-]{1,64})\.forgeasset$/i;
+/**
+ * The file name a project asset's `.forgeasset` takes: its name (`brick.jpg`, the one inside the file and the one faces,
+ * the bank and the tiles name it by) without its extension -- `textures/brick.forgeasset`. The Forge's owner (crispy,
+ * OT.R112), 2026-12-19: "I don't want to see .png.forgeasset, or .glb.forgeasset, or .wav.forgeasset. I just want to
+ * see filename.forgeasset." An older project's `<name>.<ext>.forgeasset` is still read, by the name inside it.
+ */
+export const projectAssetStem = (name: string): string => name.replace(/\.[^.]*$/, "") || name;
+/** An older project's loose geometry model (`geometry/models/<name>.glb`): still read, so the editor converts it on open. */
+export const PROJECT_GEOMETRY_MODEL_LEGACY_FILE = /^geometry\/models\/([A-Za-z0-9_.-]{1,64}\.glb)$/i;
+/**
+ * A prop of the project's own: `props/<id>.forgeasset` (`./forgeAsset`, kind `prop`): its glb, and in its data its
+ * definition (`definition`, the pack member's format) and its collision shapes' settings (`shapes`, the editor's own).
+ * An older project's `props/<id>.json` and the files it names are still read, and converted by the editor on open.
+ */
+export const PROJECT_PROP_FILE = /^props\/([A-Za-z0-9_.-]{1,64})\.forgeasset$/i;
 /** A prop definition's schema and version (the viewer's `ASSET_DEFINITION_SCHEMA`, restated: this package imports no viewer). */
 export const FORGE_PROJECT_ASSET_SCHEMA = "s2u.creator/asset-definition" as const;
 export const FORGE_PROJECT_ASSET_VERSION = 1 as const;
@@ -355,6 +392,20 @@ export async function readForgeProject(entries: readonly ProjectEntry[], options
   props.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const present = new Set(props.map((p) => p.path));
   for (const p of props) {
+    // A prop as its `.forgeasset`: its definition in its data, its glb inside; the file is the prop, so it names itself.
+    const packed = PROJECT_PROP_FILE.exec(p.path)?.[1];
+    if (packed !== undefined) {
+      namedFiles.add(p.path);
+      const asset = readForgeAsset(p.bytes, prefix + p.path);
+      const definition = Array.isArray(asset) ? null : asset.data["definition"];
+      const why = Array.isArray(asset) ? asset.map((d) => d.text).join(" ")
+        : asset.kind !== "prop" || !asset.blob(PROJECT_MODEL_GLB_BLOB) || !isObject(definition) ? `${p.path} holds no prop.`
+          : definition["schema"] !== FORGE_PROJECT_ASSET_SCHEMA || definition["version"] !== FORGE_PROJECT_ASSET_VERSION ? `A prop definition is ${FORGE_PROJECT_ASSET_SCHEMA} version ${FORGE_PROJECT_ASSET_VERSION}.`
+            : definition["assetId"] !== packed ? `The definition's assetId is its file's name, ${packed}.` : null;
+      if (why) { out.push(finding(FORGE_PROJECT_CODES.assetInvalid, why, { file: prefix + p.path })); continue; }
+      propIds.push(packed);
+      continue;
+    }
     const id = PROP_DEFINITION.exec(p.path)?.[1];
     if (id === undefined) continue;
     const bad = (text: string, field?: string): void => { out.push(finding(FORGE_PROJECT_CODES.assetInvalid, text, { file: prefix + p.path, ...(field ? { field } : {}) })); };
@@ -396,15 +447,15 @@ export async function readForgeProject(entries: readonly ProjectEntry[], options
       continue;
     }
     if (path.startsWith(FORGE_PROJECT_GEOMETRY_MODELS)) {
-      if (!PROJECT_GEOMETRY_MODEL_FILE.test(path)) { out.push(finding(FORGE_PROJECT_CODES.assetInvalid, "A geometry model is a .glb in geometry/models/ itself, named 1-64 of A-Z a-z 0-9 _ . -", { file: prefix + path })); continue; }
+      if (!PROJECT_GEOMETRY_MODEL_FILE.test(path) && !PROJECT_GEOMETRY_MODEL_LEGACY_FILE.test(path)) { out.push(finding(FORGE_PROJECT_CODES.assetInvalid, "A geometry model is a .forgeasset in geometry/models/ itself, named 1-64 of A-Z a-z 0-9 _ . -", { file: prefix + path })); continue; }
       if (bytes.length > PACK_MEMBER_BYTES_ADAPTATION) { out.push(finding(FORGE_PROJECT_CODES.tooLarge, `A file is at most ${PACK_MEMBER_BYTES_ADAPTATION} bytes.`, { file: prefix + path })); continue; }
       geometryModels.push({ path, bytes });
       continue;
     }
     const isTexture = path.startsWith(FORGE_PROJECT_TEXTURES), isSound = path.startsWith(FORGE_PROJECT_SOUNDS);
     if (!isTexture && !isSound) continue;
-    if (!(isTexture ? PROJECT_TEXTURE_FILE : PROJECT_SOUND_FILE).test(path)) {
-      out.push(finding(FORGE_PROJECT_CODES.assetInvalid, isTexture ? "A texture is a .png or .jpg in textures/ itself, named 1-64 of A-Z a-z 0-9 _ . -" : "A sound is a .wav, .ogg or .mp3 in sounds/ itself, named 1-64 of A-Z a-z 0-9 _ . -", { file: prefix + path }));
+    if (!(isTexture ? PROJECT_TEXTURE_FILE.test(path) || PROJECT_TEXTURE_LEGACY_FILE.test(path) : PROJECT_SOUND_FILE.test(path) || PROJECT_SOUND_LEGACY_FILE.test(path))) {
+      out.push(finding(FORGE_PROJECT_CODES.assetInvalid, isTexture ? "A texture is a .forgeasset in textures/ itself, named 1-64 of A-Z a-z 0-9 _ . -" : "A sound is a .forgeasset in sounds/ itself, named 1-64 of A-Z a-z 0-9 _ . -", { file: prefix + path }));
       continue;
     }
     if (bytes.length > PACK_MEMBER_BYTES_ADAPTATION) { out.push(finding(FORGE_PROJECT_CODES.tooLarge, `A file is at most ${PACK_MEMBER_BYTES_ADAPTATION} bytes.`, { file: prefix + path })); continue; }

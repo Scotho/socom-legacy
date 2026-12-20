@@ -24,6 +24,7 @@ import { AGENT_PATH_OPERATIONS, AGENT_PATH_READS, runAgentPath, type ForgeAgentP
 import { AGENT_BRUSH_OPERATIONS, runAgentBrush, type ForgeAgentBrushes } from './brushes';
 import { AGENT_FOLDER_OPERATIONS, AGENT_FOLDER_READS, runAgentFolder, type ForgeAgentFolders } from './folders';
 import { AGENT_EDITOR_OPERATIONS, AGENT_EDITOR_READS, runAgentEditorOp, type ForgeAgentEditorOps } from './editorOps';
+import { AGENT_IMPORT_OPERATIONS, runAgentImportOp, type ForgeAgentImportOps } from './importOps';
 import {
   checkForgeRecord, checkForgeRules, exportRulesPack, FORGE_AUTHORING_SCHEMA, FORGE_AUTHORING_VERSION, forgeModeList, importRulesPack, layoutOfAuthoring,
   parseForgeLayout, RulesPackError, sealForgeRules, spawnerSources, type ForgeLayout, type RulesPackFile,
@@ -183,6 +184,8 @@ export interface ForgeAgentEditor {
   geometry?(): ForgeAgentGeometry | null;
   /** A browser adaptation (FG.R2): the editor's modes, commands and asset placing as the agent drives them (`./editorOps`). */
   editorOps?(): ForgeAgentEditorOps | null;
+  /** A project's asset import and re-import as the agent drives them (`./importOps`). */
+  importOps?(): ForgeAgentImportOps | null;
   /** The Path tool (`./paths`; 2026-12-13): its paths drawn, changed, reversed, baked and deleted by its own code. */
   paths?(): ForgeAgentPaths | null;
   /** The Scatter and AI Navigation paint brushes (`./brushes`; 2026-12-13): a stroke along world points by each brush's own code. */
@@ -471,6 +474,12 @@ export function createForgeEditorFacade(editor: ForgeAgentEditor): ForgeEditorFa
       return immediate(async () => { const out = await runAgentEditorOp(ops, operation, args); revisions.changed(); return out; });
     }
     // The Path tool (2026-12-13: "ok add the mcp for it"; FG.R2): its own code, an edit one step of the page's history.
+    // A project's asset import and re-import (`./importOps`): the page's own import; the project's files change, the layout's revision with them.
+    if ((AGENT_IMPORT_OPERATIONS as readonly string[]).includes(operation)) {
+      const ops = editor.importOps?.() ?? null;
+      if (!ops) throw new ForgeAgentError('UNSUPPORTED', 'The asset import is not available on this page');
+      return immediate(async () => { const out = await runAgentImportOp(ops, operation, args); revisions.changed(); return out; });
+    }
     if ((AGENT_PATH_OPERATIONS as readonly string[]).includes(operation)) {
       const tool = editor.paths?.() ?? null;
       if (!tool) throw new ForgeAgentError('UNSUPPORTED', 'The Path tool is not available on this page');

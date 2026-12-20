@@ -144,6 +144,10 @@ export const OPERATIONS: Readonly<Record<string, Operation>> = Object.freeze({
   "forge.rules": op("inspect", ["forge-editor"], false, "Discover and read rules: args section vocabulary, spec, modes or entities"),
   "forge.rules.check": op("diagnose", ["forge-editor"], false, "Validate the layout's rules: diagnostics name the bad event, action or field"),
   "forge.rules.export": op("inspect", ["forge-editor"], false, "Export the layout's rules as a v2 rules pack: its reference and files"),
+  // A project's asset import and re-import (a browser adaptation; FORGE asset.import / asset.reimport): inline while the
+  // request fits the control channel, past it ASSET_TOO_LARGE, and the chunked import (forge.import.begin) carries the file.
+  "forge.asset.import": op("import", ["forge-editor"], true, "Import files into the open project as its .forgeassets, as the Assets panel's Import does; past the control channel, ASSET_TOO_LARGE"),
+  "forge.asset.reimport": op("import", ["forge-editor"], true, "Re-import a project asset from its remembered file, or one sent, as a tile's Reimport does"),
   "forge.rules.import": op("import", ["forge-editor"], true, "Import a rules pack's files as the layout's rules, as one undoable edit at expectedRevision; the whole request (every member, JSON-escaped) must fit the control channel: past it, RULES_TOO_LARGE"),
   // FCW-32 round 2 (the review's F2): a scripted run of the layout's rules on the room's rule host; nothing is applied.
   "forge.rules.test": op("test", ["forge-editor"], false, "Run the layout's rules mode on the room's rule host over a scripted run: args seed, players, ticks"),
@@ -504,7 +508,8 @@ export type SignalToPage =
  * (`LIMITS.controlBytes`): the rules import is refused by name (`RULES_TOO_LARGE`, whose route is the layout's chunked
  * export), every other operation as `CONTROL_TOO_LARGE`.
  */
-export function oversizeRefusal(operation: unknown): "RULES_TOO_LARGE" | "CONTROL_TOO_LARGE" {
+export function oversizeRefusal(operation: unknown): "RULES_TOO_LARGE" | "ASSET_TOO_LARGE" | "CONTROL_TOO_LARGE" {
+  if (operation === "forge.asset.import" || operation === "forge.asset.reimport") return "ASSET_TOO_LARGE";
   return operation === "forge.rules.import" ? "RULES_TOO_LARGE" : "CONTROL_TOO_LARGE";
 }
 export function bytes(value: unknown): number {
@@ -662,6 +667,10 @@ export const REFUSAL_HINTS: Readonly<Record<string, string>> = Object.freeze({
   OUTPUT_TOO_LARGE: "The answer would not fit the channel: ask for a smaller page (a limit or cursor) or a narrower section.",
   CONTROL_TOO_LARGE: `The request exceeds ${LIMITS.controlBytes} bytes: send it in smaller pieces (an import transfer or several edits).`,
   RULES_TOO_LARGE: "The rules pack is too large to send inline: use the chunked route (forge.import.begin/chunk/finish) or a smaller pack.",
+  ASSET_TOO_LARGE: "The file is too large to send inline: send it alone through forge.import.begin (its asset: {name, settings}, or reimport: {asset, name}), then forge.import.chunk and forge.import.finish.",
+  NO_PROJECT: "No project is open in the Forge, and an imported asset lives in its project: ask the player to create or open a project (File > New Project or Open Project).",
+  IMPORT_FAILED: "Nothing was imported: data.refused names each file and why (not a model, image or sound the browser reads, or a kind the Forge does not take). Fix the file or its settings and send it again.",
+  REIMPORT_FILE_UNAVAILABLE: "The page has no file to re-import from (none remembered from its import, or the player has not let the page read it again): send the file's bytes in file, or ask the player to use Reimport on the tile.",
   DIAGNOSTICS_LIMIT: "Diagnostics were cut at their bound: fix the first issues reported and check again.",
   CATALOGUE_TRUNCATED: "The catalogue page was cut at its bound: follow nextCursor or filter the query.",
   // Page state.

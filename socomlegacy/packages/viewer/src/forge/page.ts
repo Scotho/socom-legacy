@@ -25,13 +25,21 @@ import { isProjectFile, projectFileName, readProjectZip, writeProjectZip, type P
 import { discarded, forgetRecentProject, geometryRefsOf, keepBrowserCopies, putRecentProject, recentOffer, recentProject, recentProjects, type RecentProject } from './projectRecovery';
 import {
   decodeImageRgba, importedPropDefinition, mediaFileName, mediaType, PROJECT_TEXTURE_SOURCE, projectAssetKey, projectAssets, projectRefOfKey,
-  projectTextureId, projectTextureOfId, propIdOfFile, SOUND_TYPES, TEXTURE_TYPES, withProjectAssets, withProjectPack, type ProjectAssets,
+  projectSoundId, projectSoundOfId, projectTextureId, projectTextureOfId, propIdOfFile, SOUND_TYPES, TEXTURE_TYPES, withProjectAssets, withProjectPack, type ProjectAssets,
 } from './projectAssets';
-import { builtProjectSounds, decodeSoundFile, PROJECT_SOUND_BANK_FILE, PROJECT_SOUND_LIST, projectSoundBank, projectSoundData, projectSoundNames, shippedSoundFile, wavOf, type ProjectSoundBank } from './projectSound';
+import { renameProjectAssetFiles } from './projectAssets';
+import {
+  builtProjectSounds, convertLegacySounds, decodeSoundFile, PROJECT_SOUND_BANK_FILE, PROJECT_SOUND_LIST, PROJECT_SOUND_RATE, projectSoundBankOf, projectSoundData, projectSoundNames,
+  projectSoundPath, shippedSoundFile, soundForgeAsset, soundWavOf, type ProjectSoundBank,
+} from './projectSound';
 import { floorLookOf } from './geometry/blank';
 import { compileGeometry, discCopyIds, foreignCopy, geometryOfMap, type GeoObjectCopy, type WorldGeometry } from './geometry/world';
 import { glbGeometry, glbImages, glbMaterialAlpha, glbMaterialImages, glbPoints, glbSummary, type GlbImage, type GlbSummary } from './geometry/glbGeometry';
-import { alphaOfPixels, GLTF_ALPHA_DEFAULT, imageTextureFlags, importImageBytes, type MaterialAlpha } from './importAlpha';
+import { alphaOfPixels, bakeImageAlpha, GLTF_ALPHA_DEFAULT, imageTextureFlags, type MaterialAlpha } from './importAlpha';
+import { convertLegacyTextures, forgeAssetSourceOf, projectTexturePath, textureForgeAsset } from './projectTexture';
+import { packModelFiles, projectGeometryModelPath, projectPropAssetPath } from './projectModel';
+import type { AgentImportResult, AgentReimportResult } from './agent/importOps';
+import { importSourceStore, pickerAcceptOf, readReimportFile, rememberImportFiles, type ImportFileHandle, type ReimportFile } from './importSource';
 import { bytesMark, importedPropMap } from './importedPropMap';
 import { modelImportPreview } from './modelImportPreview';
 import { bakeModelImport, boundsUnder, defaultModelImport, modelConvexHull, textureStemOf, type ModelHull, MODEL_SCALE_MAX_ADAPTATION, MODEL_SCALE_MIN_ADAPTATION, modelImportGeometry, modelImportMatrix, modelImportWarnings, unbakeModelImport, type ModelImportAs, type ModelImportSettings, type ModelPivot, type ModelSides, type ModelUp, type ModelUnits } from './modelImport';
@@ -182,6 +190,7 @@ import { playObjectives } from './playObjectives';
 import {
   contentAssetKey, contentBaseRef, heldSettingsOf, layoutPackNeeds, missingPackRefs, onlineRecordRefusal, withoutHeldSettings, withoutTree, readContentMapDefinition, TRIGGER_STAT_MAX, type ContentLayoutBase, type ContentMapDefinition,
   type ContentRef, type InstalledRulesPack, type PackRef, type RecordMode, RECORD_SCALE_MAX_ADAPTATION, RECORD_SCALE_MIN_ADAPTATION,
+  projectAssetStem,
 } from '@s2u/creator-contracts';
 import { createWorkspaceDock, ForgePanelError, optionWithNote, type ForgePanel, type ForgeShell, type ForgeShellPage } from './shell/panel';
 import { createDockShell, type DockNode } from './shell/dockShell';
@@ -230,6 +239,7 @@ import { mapDataGroups, type MapDataSource } from './mapData';
 import { aimPointOf, linkSegments, linkTargets, programEffects } from './actionSummary';
 import { FORGE_SWITCH_REACH, leverLook, SCRIPT_BLAST_DAMAGE, SCRIPT_BLAST_RADIUS, lookModelMap, mapActionTargets, radioLook, type SwitchLook, type SwitchLookId } from './placedAccess';
 import type { ScriptFlagTest, ScriptGameValue, ScriptLogic, ScriptSequence, ScriptStep, ScriptSteps, ScriptTarget, ScriptTerm } from '@s2u/creator-contracts';
+import type { ForgeAssetSource, ProjectEntry } from '@s2u/creator-contracts';
 import { LOADING_DESCRIPTION_MAX, LOADING_TITLE_MAX, ROSTER_COLUMNS_MAX, AUDIO_LOOP_MAX, AUDIO_VOLUME_MAX, SCRIPT_BRACKETS_MAX, SCRIPT_FLAG_TESTS, SCRIPT_GAME_VALUES, SCRIPT_SEQUENCE_NAME, SCRIPT_SEQUENCES_MAX, SCRIPT_TERMS_MAX, SWITCH_WAIT_MAX } from '@s2u/creator-contracts';
 import { ACTION_ICONS } from '../hud';
 import { bitmapWords } from './actionSummary';
@@ -486,7 +496,7 @@ const tabWords = (word: string): string => { const w = word.toLowerCase(); retur
 /** A disc object a tile names: its map and its name there. */
 type ObjectRef = { source: string; name: string };
 /** A model its import window took (`importFiles`): its file's name, its name in the project, its bytes with the settings baked in, and solid or not. */
-type ImportedModel = { file: string; name: string; bytes: Uint8Array; solid: boolean; hull: ModelHull | null; textureStem: string | null; surface: number | null };
+type ImportedModel = { file: string; name: string; bytes: Uint8Array; original: Uint8Array; solid: boolean; hull: ModelHull | null; textureStem: string | null; surface: number | null };
 /** The object kinds an asset id names (a ladder is a prop: its tile is its prop's own id). */
 type ObjectKind = 'door' | 'turret' | 'gate' | 'barrier' | 'flare' | 'switch' | 'ambient';
 /**
@@ -3120,8 +3130,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       { label: 'Import Asset…', act: () => {
         if (refuseUnderCard()) return;
         if (!projectOpen) { notifier.refused('Open or create a project first (File > New Project or Open Project): an imported asset lives in its project file'); return; }
-        assetInput.value = '';
-        assetInput.click();
+        chooseImports(assetInput);
       }, enabled: () => !playing },
       // Phase 2: the build a Custom Map plays, saved as a file (Build Map, its install here, off the menu for now).
       { label: 'Export', act: () => { if (!refuseUnderCard()) void buildMap(true); }, enabled: () => !playing && (base?.kind === 'blank' || base?.kind === 'map') },
@@ -3480,7 +3489,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * FUI-4 (`./shell/notify`; the review's IA-12, UX-5): the line (`say`, an error kept until replaced) and the toast
    * (`pop`, a passing event) are the notifier's: every notice also reaches the message log and the live region.
    */
-  const say = (line: string, bad = false): void => { notifier.say(line, bad); };
+  /** An agent's import listening to what the page says while it runs (`agentImport`): its refusals answered by file. */
+  let sayHeard: ((line: string, bad: boolean) => void) | null = null;
+  const say = (line: string, bad = false): void => { sayHeard?.(line, bad); notifier.say(line, bad); };
   const pop = (line: string): void => { notifier.toast(line); };
 
   /* ================= the renderer, the camera, the scene ================= */
@@ -7933,6 +7944,53 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   let drawUnsavedSoon = (): void => {};
   /** The browser's copy of the open project written a moment after a change (`writeRecoveryNow`); a no-op before it stands. */
   let recoverySoon = (): void => {};
+  /**
+   * The project's own files changed (an import, a reimport, the Asset Inspector's save): the toolbar's unsaved mark redrawn
+   * and the browser's copy written soon, as a layout edit's is -- else a reload straight after an import lost it.
+   */
+  const projectFilesChanged = (): void => { drawUnsavedSoon(); recoverySoon(); };
+  /** The files imported assets came from, remembered in this browser for re-import (`./importSource`). */
+  const importSources = importSourceStore();
+  /**
+   * The browser's file picker for an import chooser's kinds (Chromium's `showOpenFilePicker`), each file with its handle
+   * to remember (`./importSource`); null where the browser has none, empty when none is chosen.
+   */
+  const pickImportFiles = async (accept: string, multiple: boolean): Promise<{ file: File; handle: ImportFileHandle | null }[] | null> => {
+    const w = doc.defaultView as unknown as { showOpenFilePicker?: (o: object) => Promise<ImportFileHandle[]> } | null;
+    if (!w?.showOpenFilePicker) return null;
+    try {
+      const handles = await w.showOpenFilePicker.call(w, { multiple, types: [{ description: 'Assets', accept: pickerAcceptOf(accept) }] });
+      return await Promise.all(handles.map(async (handle) => ({ file: await handle.getFile(), handle })));
+    } catch (e) { if (e instanceof DOMException && e.name === 'AbortError') return []; throw e; }
+  };
+  /** An import chooser opened straight from the press: the file picker (its files remembered), else `input`, whose change imports. */
+  const chooseImports = (input: HTMLInputElement): void => {
+    if (!(doc.defaultView as unknown as { showOpenFilePicker?: unknown } | null)?.showOpenFilePicker) { input.value = ''; input.click(); return; }
+    void pickImportFiles(input.accept, input.multiple).then((picked) => {
+      if (picked?.length) return importFiles(picked.map((x) => x.file), picked.map((x) => x.handle));
+    }).catch((e: unknown) => say(e instanceof Error ? e.message : String(e), true));
+  };
+  /** One file for a re-import: the file picker, else a plain chooser (its file with no handle); null when none is chosen. */
+  const pickReimportFile = async (accept: string): Promise<{ file: File; handle: ImportFileHandle | null } | null> => {
+    const picked = await pickImportFiles(accept, false);
+    if (picked) return picked[0] ?? null;
+    return new Promise((resolve) => {
+      const input = el(doc, 'input');
+      input.type = 'file'; input.accept = accept; input.hidden = true;
+      input.addEventListener('change', () => { const f = input.files?.[0]; input.remove(); resolve(f ? { file: f, handle: null } : null); });
+      input.addEventListener('cancel', () => { input.remove(); resolve(null); });
+      doc.body.append(input);
+      input.click();
+    });
+  };
+  /** Why a re-import asked for its file, said beside its result. */
+  const reimportNote = (got: ReimportFile): string =>
+    got.from === 'remembered' ? (got.changed ? `from ${got.file.name}, changed since its import` : `from ${got.file.name}, unchanged`)
+      : got.missed === 'missing' ? `from ${got.file.name} (its first file was not found)`
+        : got.missed === 'denied' ? `from ${got.file.name} (reading its first file was not allowed)` : `from ${got.file.name}`;
+  /** The project's files read, its loose model files written by an edit packed first (`./projectModel`): a project holds only `.forgeasset`s. */
+  const packedProjectAssets = async (files: readonly ProjectEntry[], sources?: ReadonlyMap<string, ForgeAssetSource>): Promise<ProjectAssets> =>
+    projectAssets((await packModelFiles(files, sources)).files);
   const refreshUndo = (): void => {
     drawUnsavedSoon();
     recoverySoon();
@@ -14263,11 +14321,16 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const disc = !own && !!parseAssetId(id);
     const geo = parseGeometryAsset(id);
     const object = !!parseObjectAsset(id);
+    const ownTexture = projectTextureOfId(id), ownSound = projectSoundOfId(id);
     const placeable = (own || disc || object) && !assetOn;
     openContextMenu(doc, e.clientX, e.clientY, [
       { label: own ? 'Edit in Asset Inspector' : 'View in Asset Inspector', icon: icon(own ? 'gear' : 'eye'), shown: inspectable(id), enabled: () => !playing, act: () => setAssetMode(true, id) },
-      { label: 'Reimport…', shown: own || geo?.source === PROJECT_TEXTURE_SOURCE, enabled: () => !playing,
-        act: () => { void reimportModel(id).catch((err: unknown) => say(err instanceof Error ? err.message : String(err), true)); } },
+      // A project texture or sound too (2026-12-19: "re-importing should still work"), but not an image a model carried: its model's re-import makes it.
+      { label: 'Reimport…', shown: own || geo?.source === PROJECT_TEXTURE_SOURCE || !!ownSound || (!!ownTexture && projectProps?.texture(ownTexture)?.settings['image'] === undefined), enabled: () => !playing,
+        act: () => {
+          const go = ownTexture ? reimportMedia('texture', ownTexture) : ownSound ? reimportMedia('sound', ownSound) : reimportModel(id);
+          void go.catch((err: unknown) => say(err instanceof Error ? err.message : String(err), true));
+        } },
       'rule',
       { label: 'Add to Level', icon: icon('place'), shown: placeable, enabled: () => !playing && !editsLocked(),
         act: () => { if (object) spawnAtCentre(spawnOfAsset(id)); else choosePaletteRow(id); } },
@@ -14291,7 +14354,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     e.preventDefault();
     endFileDrop();
     const files = [...(e.dataTransfer?.files ?? [])];
-    if (files.length && !playing) void importFiles(files).catch((err: unknown) => say(err instanceof Error ? err.message : String(err), true));
+    // Each file's handle asked for now, while the drop's data can be read (Chromium's `getAsFileSystemHandle`): remembered for re-import.
+    const items = [...(e.dataTransfer?.items ?? [])].filter((it) => it.kind === 'file') as (DataTransferItem & { getAsFileSystemHandle?: () => Promise<{ kind: string } | null> })[];
+    const handles = items.length === files.length ? items.map((it) => it.getAsFileSystemHandle?.().catch(() => null) ?? Promise.resolve(null)) : [];
+    if (files.length && !playing) {
+      void Promise.all(handles).then((hs) => importFiles(files, hs.map((h) => (h?.kind === 'file' ? h as unknown as ImportFileHandle : null))))
+        .catch((err: unknown) => say(err instanceof Error ? err.message : String(err), true));
+    }
   });
   // Asset mode from a double-click on a prop's tile, a disc prop's (read-only) or the project's (the owner, 2026-12-17).
   list.addEventListener('dblclick', (e) => {
@@ -15027,8 +15096,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const geometryPreviewTexture = async (asset: string): Promise<PreviewImage | null> => {
     const own = projectTextureOfId(asset);
     if (own !== null) {
-      const bytes = projectProps?.member(`textures/${own}`) ?? null;
-      return bytes ? (await decodeImageRgba(bytes, mediaType(own, TEXTURE_TYPES)))?.rgba ?? null : null;
+      return (await projectProps?.textureRgba(own))?.rgba ?? null;
     }
     const t = parseTextureAsset(asset);
     return t ? (await archives.texture(t.source, t.name.toLowerCase(), 128).catch(() => null))?.rgba ?? null : null;
@@ -15099,10 +15167,10 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const t = parseTextureAsset(id);
     if (!t) return 'failed';
     const name = t.name.toLowerCase();
-    // Phase 3: the project's own image (`textures/<file>`), decoded by the browser -- bilinear, its alpha its own.
+    // Phase 3: the project's own texture (`textures/<name>.forgeasset`, `./projectTexture`), its texels as the import
+    // decoded them -- bilinear, its alpha its own.
     if (t.source === PROJECT_TEXTURE_SOURCE) {
-      const bytes = projectProps?.member(`textures/${t.name}`) ?? null;
-      const img = bytes ? await decodeImageRgba(bytes, mediaType(t.name, TEXTURE_TYPES)) : null;
+      const img = await projectProps?.textureRgba(t.name) ?? null;
       if (!img) return 'failed';
       if (!still()) return 'stale';
       map.textures[name] = img.rgba;
@@ -15577,14 +15645,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     closeImportPopup();
     if (refuseUnderCard()) return;
     if (!projectOpen) { notifier.refused('Open or create a project first (File > New Project or Open Project): an imported model lives in its project file'); return; }
-    modelInput.click();                                        // straight from the press: the file chooser needs it
+    chooseImports(modelInput);                                 // straight from the press: the file chooser needs it
   });
   for (const [row, input, what] of [[importTextureRow, textureInput, 'texture'], [importSoundRow, soundInput, 'sound']] as const) {
     row.addEventListener('click', () => {
       closeImportPopup();
       if (refuseUnderCard()) return;
       if (!projectOpen) { notifier.refused(`Open or create a project first (File > New Project or Open Project): an imported ${what} lives in its project file`); return; }
-      input.click();
+      chooseImports(input);
     });
   }
   assetViewPopupButton.addEventListener('click', () => {
@@ -19617,8 +19685,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       : settings.loading;
     // Map Settings' loading picture (the Forge's owner (crispy, OT.R112), 2026-12-17): the project's image in the picture's place.
     const pictureName = settings.loading?.picture;
-    const pictureBytes = pictureName ? projectProps?.member(`textures/${pictureName}`) ?? null : null;
-    const picture = pictureBytes && pictureName ? (await decodeImageRgba(pictureBytes, mediaType(pictureName, TEXTURE_TYPES)))?.rgba ?? null : null;
+    const picture = pictureName ? (await projectProps?.textureRgba(pictureName))?.rgba ?? null : null;
     if (screen?.layout) playLoadingPanel.show(withLoadingPicture(withLoadingTitle(screen, words), picture));
     else { playLoadingPanel.hide(); say(`no loading screen to show for ${stem ?? path}${screen?.missing.length ? `: ${screen.missing[0]}` : ''}`, true); }
   };
@@ -20732,8 +20799,16 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   const openProject = async (read: ProjectReadResult, label: string, handle: ProjectFileHandle | null, restored = false): Promise<void> => {
     if (!read.ok) { say(`${label} did not open: ${read.reason}`, true); return; }
     const { project } = read;
+    // An older project's loose images and sounds, each turned into its `.forgeasset` (the owner, 2026-12-19): written on its next save.
+    const legacyTextures = await convertLegacyTextures(project.textures, async (b, type) => (await decodeImageRgba(b, type))?.rgba ?? null);
+    const legacySounds = await convertLegacySounds(project.sounds);
+    // Its loose props and geometry models (a definition, its glb and its shapes' settings; a model's glb) each packed into its `.forgeasset`.
+    const legacyModels = await packModelFiles([...project.props, ...project.geometryModels, ...project.editor]);
+    // Then every `.forgeasset` named plainly (`brick.forgeasset`, not `brick.jpg.forgeasset`; the owner, 2026-12-19): written on its next save.
+    const plain = renameProjectAssetFiles([...legacyTextures.files, ...legacySounds.files, ...legacyModels.files]);
+    const legacy = { converted: [...legacyTextures.converted, ...legacySounds.converted, ...legacyModels.converted, ...plain.renamed], failed: [...legacyTextures.failed, ...legacySounds.failed, ...legacyModels.failed] };
     // Phase 3: its own props read first, so its pieces draw from them as the layout opens.
-    const assets = await projectAssets([...project.props, ...project.textures, ...project.sounds, ...project.geometryModels, ...project.editor]);
+    const assets = await projectAssets(plain.files);
     if (project.geometry) await putGeometry(project.geometry);
     projectProps = assets.files.length ? assets : null;
     projectFile = handle;
@@ -20760,10 +20835,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     finally { projectOpening = false; }
     projectOpen = true;
     projectSaved = projectStateNow();                              // as its file holds it
+    if (legacy.converted.length) projectSaved = `${projectSaved}\nconverted`;   // its converted assets not yet in its file
     drawUnsavedSoon();
     void writeRecoveryNow(restored, undefined, !restored);         // into the recent list, as it stands (its file's, unless restored)
     drawAssets();
     for (const d of [...read.diagnostics, ...assets.diagnostics]) say(`${d.file ? `${d.file}: ` : ''}${d.text}`, d.severity === 'error');
+    if (legacy.converted.length) say(`${legacy.converted.length} asset${legacy.converted.length === 1 ? '' : 's'} converted to .forgeasset: Save writes ${legacy.converted.length === 1 ? 'it' : 'them'} into the project`);
+    if (legacy.failed.length) say(`${legacy.failed.join(', ')} did not read in this browser: kept as ${legacy.failed.length === 1 ? 'it is' : 'they are'}`, true);
     pop(`Opened ${label}${assets.ids.length ? `: ${assets.ids.length} props of its own, under Props` : ''}`);
   };
   const openProjectBytes = async (bytes: Uint8Array, fileName: string): Promise<void> => openProject(await readProjectZip(bytes), fileName, null);
@@ -20795,17 +20873,22 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   /**
    * Phase 3 (the owner, 2026-11-26: "convert our imported sound into a format the engine can read"): the open project's
-   * sounds as one bank of the disc's layout (`./projectSound`), made once for the files as they stand. Null with none.
+   * sounds as one bank of the disc's layout (`./projectSound`), joined from the samples their `.forgeasset`s keep (the
+   * owner, 2026-12-19: nothing decoded again on open) once for the sounds as they stand. Null with none.
    */
   let projectBankMade: { key: string; bank: Promise<ProjectSoundBank> } | null = null;
   const projectBankNow = (): Promise<ProjectSoundBank> | null => {
-    const files = (projectProps?.sounds ?? []).map((f) => ({ file: f, bytes: projectProps!.member(`sounds/${f}`)! })).filter((f) => f.bytes);
-    if (!files.length) return null;
-    const key = files.map((f) => `${f.file}:${f.bytes.length}`).join(',');
+    const own = projectProps;
+    const files = own?.sounds ?? [];
+    if (!own || !files.length) return null;
+    // Each sound's PS2 sample made from its Opus (decoded once a page, by its audio's digest), the bank joined from them.
+    const key = files.map((f) => `${f}:${own.sound(f)?.blobs.map((b) => b.sha256).join('+') ?? ''}`).join(',');
     if (projectBankMade?.key !== key) {
-      const bank = projectSoundBank(files);
-      projectBankMade = { key, bank };
-      void bank.then((b) => { if (b.failed.length) say(`${b.failed.join(', ')}: this browser could not decode ${b.failed.length === 1 ? 'it' : 'them'}`, true); });
+      projectBankMade = { key, bank: (async () => {
+        const samples: { file: string; vag: Uint8Array }[] = [];
+        for (const f of files) { const vag = await own.soundSample(f); if (vag) samples.push({ file: f, vag }); }
+        return projectSoundBankOf(samples);
+      })() };
     }
     return projectBankMade.bank;
   };
@@ -20833,28 +20916,45 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     return extras;
   };
   /**
-   * Phase 3 (the owner, 2026-11-26): images and sounds taken into the open project -- `textures/<file>` (an image this
-   * browser reads) and `sounds/<file>` -- held until Save writes its folder, and listed under Local assets' Textures and
-   * Sounds. A file of the same name is replaced.
+   * Phase 3 (the owner, 2026-11-26): images and sounds taken into the open project -- each decoded once and saved as its
+   * `.forgeasset` (`textures/<name>.forgeasset`, `sounds/<name>.forgeasset`; the owner, 2026-12-19), the file itself not
+   * kept -- held until Save writes its folder, and listed under Local assets' Textures and Sounds. One of the same name is replaced.
    */
-  const importMedia = async (kind: 'texture' | 'sound', files: readonly File[], quiet = false): Promise<string[]> => {
+  const importMedia = async (kind: 'texture' | 'sound', files: readonly File[], quiet = false, keepName?: string): Promise<string[]> => {
     const types = kind === 'texture' ? TEXTURE_TYPES : SOUND_TYPES;
     const folder = kind === 'texture' ? 'textures' : 'sounds';
     const now = [...(projectProps?.files ?? [])];
     const added: string[] = [];
     for (const f of files) {
-      const name = mediaFileName(f.name);
-      if (!(name.slice(name.lastIndexOf('.')) in types)) { say(`${f.name}: a project ${kind} is ${Object.keys(types).join(', ')}`, true); continue; }
-      const bytes = new Uint8Array(await f.arrayBuffer());
-      if (kind === 'texture' && !(await decodeImageRgba(bytes, mediaType(name, types)))) { say(`${f.name} did not read as an image`, true); continue; }
-      const path = `${folder}/${name}`;
-      const at = now.findIndex((e) => e.path === path);
-      if (at >= 0) now.splice(at, 1);
+      const name = keepName ?? mediaFileName(f.name);
+      if (!(mediaFileName(f.name).slice(mediaFileName(f.name).lastIndexOf('.')) in types)) { say(`${f.name}: a project ${kind} is ${Object.keys(types).join(', ')}`, true); continue; }
+      // Its file named plainly (`brick.forgeasset`): another of its kind already there under that name is not written over.
+      const taken = projectProps?.plainNameTaken(kind, name) ?? added.find((n) => n.toLowerCase() !== name.toLowerCase() && projectAssetStem(n).toLowerCase() === projectAssetStem(name).toLowerCase()) ?? null;
+      if (taken) { say(`${f.name}: the project already has a ${kind} named ${projectAssetStem(name)} (${taken}): rename the file to import it`, true); continue; }
+      let bytes = new Uint8Array(await f.arrayBuffer());
+      let path = `${folder}/${name}`;
+      // Saved as its `.forgeasset` (the owner, 2026-12-19): decoded once here, never again on open; the file itself not kept.
+      if (kind === 'texture') {
+        const img = await decodeImageRgba(bytes, mediaType(name, types));
+        if (!img) { say(`${f.name} did not read as an image`, true); continue; }
+        bytes = (await textureForgeAsset({ name, rgba: img.rgba, source: await forgeAssetSourceOf(f.name, bytes) })) as Uint8Array<ArrayBuffer>;
+        path = projectTexturePath(name);
+      } else {
+        const pcm = await decodeSoundFile(bytes);
+        if (!pcm) { say(`${f.name}: this browser could not decode it`, true); continue; }
+        // Kept as Opus (the owner, 2026-12-19: "Use Opus"), by the browser's own encoder.
+        const made = await soundForgeAsset({ name, pcm, source: await forgeAssetSourceOf(f.name, bytes) });
+        if (!made) { say(`${f.name}: this browser cannot save sound as Opus (Chrome, Edge and Firefox can)`, true); continue; }
+        bytes = made as Uint8Array<ArrayBuffer>;
+        path = projectSoundPath(name);
+      }
+      for (const p of [path, `${folder}/${name}`, `${folder}/${name}.forgeasset`]) { const at = now.findIndex((e) => e.path === p); if (at >= 0) now.splice(at, 1); }
       now.push({ path, bytes });
       added.push(name);
     }
     if (!added.length) return added;
     projectProps = await projectAssets(now);
+    projectFilesChanged();                                         // into the browser's copy, as any edit goes
     invalidateAssetThumbnails();
     if (!quiet) { objectTab = kind; paletteSel.value = PALETTE_LOCAL; localChosen = true; }
     drawAssets();
@@ -20870,14 +20970,23 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   /** Models taken in as the map's geometry (`geometry/models/<name>.glb`), their import's settings baked in (`bakeModelImport`). */
   /**
    * The glTF alpha an imported geometry model's image is kept under (`./importAlpha`): the first material wearing it's.
-   * Its texture is the project's, read later by its texels alone, so the mode is baked into them (`importImageBytes`).
+   * Its texture is the project's, read later by its texels alone, so the mode is baked into them (`geometryImageAsset`).
    */
   const imageAlphaOf = (bytes: Uint8Array, image: number): MaterialAlpha => {
     const wearer = glbMaterialImages(bytes).indexOf(image);
     return wearer >= 0 ? glbMaterialAlpha(bytes)[wearer] ?? GLTF_ALPHA_DEFAULT : GLTF_ALPHA_DEFAULT;
   };
-  const importGeometry = async (models: readonly ImportedModel[]): Promise<void> => {
+  /**
+   * A model's image as its project texture's `.forgeasset` (`./projectTexture`): its texels with the material's alpha mode
+   * baked in (`bakeImageAlpha`; a solid image as it is), its source the model it came out of and the image's place in it.
+   */
+  const geometryImageAsset = async (name: string, rgba: { width: number; height: number; data: Uint8ClampedArray }, a: MaterialAlpha, file: string, glb: Uint8Array, image: number): Promise<Uint8Array> => {
+    const baked = alphaOfPixels(rgba.data).opaque ? null : bakeImageAlpha(rgba.data, a);
+    return textureForgeAsset({ name, rgba: baked ? { ...rgba, data: baked } : rgba, source: await forgeAssetSourceOf(file, glb), settings: { image, alpha: a.mode, cutoff: a.cutoff } });
+  };
+  const importGeometry = async (models: readonly ImportedModel[]): Promise<string[]> => {
     const now = [...(projectProps?.files ?? [])];
+    const sources = new Map<string, ForgeAssetSource>();
     const put = (path: string, bytes: Uint8Array): void => { const at = now.findIndex((e) => e.path === path); if (at >= 0) now.splice(at, 1); now.push({ path, bytes }); };
     const added: string[] = [];
     for (const f of models) {
@@ -20887,40 +20996,34 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       catch (e) { say(`${f.file} did not read as geometry: ${e instanceof Error ? e.message : String(e)}`, true); continue; }
       const model = mediaFileName(`${f.name}.glb`).replace(/\.glb$/i, '').slice(0, 60) || 'model';
       put(`${GEOMETRY_MODELS}${model}.glb`, bytes);
+      sources.set(`${model}.glb`, await forgeAssetSourceOf(f.file, f.original));
       for (const im of images) {
         const t = geometryImageFile(f.textureStem ?? model, im);
         const img = t ? await decodeImageRgba(im.bytes, im.mime) : null;
-        if (t && img) put(`textures/${t}`, await importImageBytes(im.bytes, img.rgba, imageAlphaOf(bytes, im.index)));
+        if (t && img) put(projectTexturePath(t), await geometryImageAsset(t, img.rgba, imageAlphaOf(bytes, im.index), `${f.name}.glb`, bytes, im.index));
       }
       added.push(model);
     }
-    if (!added.length) return;
-    projectProps = await projectAssets(now);
+    if (!added.length) return added;
+    projectProps = await packedProjectAssets(now, sources);
+    projectFilesChanged();                                         // into the browser's copy, as any edit goes
     invalidateAssetThumbnails();
     objectTab = 'geometry'; paletteSel.value = PALETTE_LOCAL; localChosen = true;
     drawAssets();
     pop(`Added ${added.join(', ')} to the project: click ${added.length === 1 ? 'its tile' : 'a tile'} to place it, and Save writes it into the project file`);
-  };
-  /** An image as a PNG (the browser's own encode), for the pack: its texture members are PNGs. Null when it will not read. */
-  const pngOf = async (bytes: Uint8Array, type: string): Promise<Uint8Array | null> => {
-    try {
-      const bitmap = await createImageBitmap(new Blob([bytes as BlobPart], { type }));
-      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-      canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
-      bitmap.close();
-      return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
-    } catch { return null; }
+    return added;
   };
   /**
    * Phase 3: a model (`.glb`) taken into the open project as a prop of its own -- `props/<id>.glb` and its definition
    * `props/<id>.json` (`importedPropDefinition`: its bounds as read, one box hull) -- held in the open project until
    * Save writes its folder, and listed first under Props. No pack is made: only the build makes one.
    */
-  const importModels = async (models: readonly ImportedModel[]): Promise<void> => {
+  const importModels = async (models: readonly ImportedModel[]): Promise<string[]> => {
     const runtime = await import('../modelPackRuntime');
     const now = [...(projectProps?.files ?? [])];
     const taken = new Set(projectProps?.ids ?? []);
     const added: string[] = [];
+    const sources = new Map<string, ForgeAssetSource>();
     for (const f of models) {
       const bytes = f.bytes;
       let root: Object3D;
@@ -20939,15 +21042,18 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         if (at >= 0) now.splice(at, 1);
         now.push({ path, bytes: data });
       }
+      sources.set(id, await forgeAssetSourceOf(f.file, f.original));
       added.push(id);
     }
-    if (!added.length) return;
-    const assets = await projectAssets(now);
+    if (!added.length) return added;
+    const assets = await packedProjectAssets(now, sources);
     projectProps = assets;
+    projectFilesChanged();                                         // into the browser's copy, as any edit goes
     for (const d of assets.diagnostics) say(`${d.file ? `${d.file}: ` : ''}${d.text}`, true);
     objectTab = 'props'; filter = 'all';
     drawAssets();
     pop(`Added ${added.join(', ')} to the project: Save writes it into the project file`);
+    return added;
   };
   /** One model's settings in the import window (`askImports`): its form, built the first time its row is shown. */
   type ModelImportForm = {
@@ -21166,7 +21272,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       }
       const kb = e.file ? Math.max(1, Math.round(e.file.size / 1024)) : 0;
       pane.append(el(doc, 'div', 'fx-dim fx-new-map-note',
-        `${IMPORT_KIND_WORDS[e.kind]} · ${kb} KB · taken into the project's ${e.kind === 'texture' ? 'textures' : 'sounds'} as it is`));
+        `${IMPORT_KIND_WORDS[e.kind]} · ${kb} KB · saved into the project's ${e.kind === 'texture' ? 'textures' : 'sounds'} as a .forgeasset`));
       return pane;
     };
     const paneOf = (e: ImportEntry): { element: HTMLElement; focus: HTMLElement | null } => {
@@ -21274,10 +21380,18 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * (`./importAsset` `sortImports`; another kind's file is named and left); a model, or more than one file, opens the
    * import window (`askImports`); a lone texture or sound goes straight in, as it did. Then each kind's own import.
    */
-  const importFiles = async (files: readonly File[]): Promise<void> => {
-    if (refuseUnderCard()) return;
-    if (!projectOpen) { notifier.refused('Open or create a project first (File > New Project or Open Project): an imported asset lives in its project file'); return; }
+  /**
+   * `agent` (`./agent/importOps`): an agent's import -- its settings in place of the import window, any left out the
+   * window's default for the file -- answered with what each file became and what was refused.
+   */
+  const importFiles = async (files: readonly File[], handles: readonly (ImportFileHandle | null)[] = [], agent?: Partial<ModelImportSettings>): Promise<AgentImportResult> => {
+    const result: AgentImportResult = { added: [], refused: [] };
+    if (refuseUnderCard()) return result;
+    if (!projectOpen) { notifier.refused('Open or create a project first (File > New Project or Open Project): an imported asset lives in its project file'); return result; }
+    // Each file's handle remembered by its bytes' digest, the one its `.forgeasset` names: a re-import reads it again (`./importSource`).
+    if (handles.some((h) => h)) void Promise.all(files.map(async (f, i) => ({ bytes: new Uint8Array(await f.arrayBuffer()), handle: handles[i] ?? null }))).then((list) => rememberImportFiles(importSources, list));
     const batch = sortImports(files);
+    for (const f of batch.refused) result.refused.push({ file: f.name, why: 'not a model (.glb), texture (.png, .jpg) or sound (.wav, .ogg, .mp3)' });
     if (batch.refused.length) {
       notifier.refused(`${batch.refused.map((f) => f.name).join(', ')}: not imported. The Forge takes 3D models (.glb), textures (.png, .jpg) and sounds (.wav, .ogg, .mp3)`);
     }
@@ -21286,27 +21400,48 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const bytes = new Uint8Array(await f.arrayBuffer());
       let summary: GlbSummary;
       try { summary = glbSummary(bytes); } catch (e) { say(`${f.name} did not read as a model: ${e instanceof Error ? e.message : String(e)}`, true); continue; }
-      entries.push({ name: f.name, kind: 'model', file: f, bytes, summary, first: defaultModelImport(f.name, objectTab === 'geometry' ? 'geometry' : 'prop') });
+      const first = defaultModelImport(f.name, agent?.as ?? (objectTab === 'geometry' ? 'geometry' : 'prop'));
+      entries.push({ name: f.name, kind: 'model', file: f, bytes, summary, first: agent ? { ...first, ...agent } : first });
     }
     for (const f of batch.textures) entries.push({ name: f.name, kind: 'texture', file: f });
     for (const f of batch.sounds) entries.push({ name: f.name, kind: 'sound', file: f });
-    if (!entries.length) return;
-    const windowed = entries.length > 1 || entries[0]!.kind === 'model';
-    const chosen = windowed ? await askImports(entries) : new Map(entries.map((e) => [e, null] as const));
-    if (!chosen) return;
+    if (!entries.length) return result;
+    const windowed = !agent && (entries.length > 1 || entries[0]!.kind === 'model');
+    const chosen = windowed ? await askImports(entries) : new Map(entries.map((e) => [e, e.kind === 'model' ? e.first! : null] as const));
+    if (!chosen) return result;
     const props: ImportedModel[] = [], geometryModels: ImportedModel[] = [];
     for (const [e, s] of chosen) {
       if (e.kind !== 'model' || !s) continue;
       const baked = bakeModelImport(e.bytes!, s, e.summary!.bounds);
-      const model: ImportedModel = { file: e.name, name: s.name, bytes: baked, solid: s.solid, hull: convexOf(e.name, baked, s), textureStem: s.textureName, surface: s.surface };
+      const model: ImportedModel = { file: e.name, name: s.name, bytes: baked, original: e.bytes!, solid: s.solid, hull: convexOf(e.name, baked, s), textureStem: s.textureName, surface: s.surface };
       (s.as === 'geometry' ? geometryModels : props).push(model);
     }
     const media = (kind: 'texture' | 'sound'): File[] => [...chosen.keys()].filter((e) => e.kind === kind && e.file).map((e) => e.file!);
-    if (props.length) await importModels(props);
-    if (geometryModels.length) await importGeometry(geometryModels);
+    // What each kind's import took, by the order it took them (a name it was not given back is a file it refused).
+    const took = (kind: AgentImportResult['added'][number]['kind'], from: readonly string[], names: readonly string[], asset: (n: string) => string): void => {
+      names.forEach((name, i) => result.added.push({ file: from[i] ?? name, kind, name, asset: asset(name) }));
+    };
+    if (props.length) { const ids = await importModels(props); took('prop', props.filter((m) => ids.some((id) => id.startsWith(propIdOfFile(`${m.name}.glb`)))).map((m) => m.file), ids, (id) => projectAssetKey(id)); }
+    if (geometryModels.length) { const names = await importGeometry(geometryModels); took('geometry', geometryModels.map((m) => m.file), names, (n) => geometryAssetId(PROJECT_TEXTURE_SOURCE, `${n}.glb`)); }
     const textures = media('texture'), sounds = media('sound');
-    if (textures.length) await importMedia('texture', textures);
-    if (sounds.length) await importMedia('sound', sounds);
+    if (textures.length) { const names = await importMedia('texture', textures); took('texture', textures.filter((f) => names.includes(mediaFileName(f.name))).map((f) => f.name), names, projectTextureId); }
+    if (sounds.length) { const names = await importMedia('sound', sounds); took('sound', sounds.filter((f) => names.includes(mediaFileName(f.name))).map((f) => f.name), names, projectSoundId); }
+    return result;
+  };
+  /**
+   * An agent's import (`./agent/importOps`): `importFiles` with its settings, and each line the page says against a file
+   * while it runs (its "did not read", "could not decode") answered as that file's refusal.
+   */
+  const agentImport = async (files: File[], settings: Partial<ModelImportSettings>): Promise<AgentImportResult> => {
+    const heard: string[] = [];
+    sayHeard = (line, bad) => { if (bad) heard.push(line); };
+    let out: AgentImportResult;
+    try { out = await importFiles(files, [], settings); } finally { sayHeard = null; }
+    for (const f of files) {
+      if (out.added.some((a) => a.file === f.name) || out.refused.some((r) => r.file === f.name)) continue;
+      out.refused.push({ file: f.name, why: heard.find((l) => l.startsWith(f.name)) ?? 'not imported' });
+    }
+    return out;
   };
   /**
    * Re-import (the owner, 2026-12-17): a project model's import window again, on the settings it was baked with, the model
@@ -21314,51 +21449,132 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * it). A prop's definition is written again (its box over its new bounds) and its placed copies drawn anew; geometry
    * already placed is the map's own faces, so only what is placed after takes the new settings.
    */
-  const reimportModel = async (asset: string): Promise<void> => {
-    if (refuseUnderCard() || !projectProps) return;
+  /**
+   * A project texture or sound re-imported from its file (`./importSource`: the one remembered, else one the maker picks),
+   * converted again and kept under its name, so the faces and the bank that name it take it.
+   */
+  /** `agent`: an agent's re-import (`./agent/importOps`) -- the file it sent, else the one remembered, never a picker; answered with what it did. */
+  const reimportMedia = async (kind: 'texture' | 'sound', name: string, agent?: { file: File | null }): Promise<AgentReimportResult | null> => {
+    if (refuseUnderCard() || !projectProps) return null;
+    const asset = kind === 'texture' ? projectProps.texture(name) : projectProps.sound(name);
+    if (!asset) return null;
+    const got = agent?.file ? await sentReimportFile(agent.file, asset.source)
+      : await readReimportFile({ source: asset.source, store: importSources, pick: agent ? async () => null : () => pickReimportFile(kind === 'texture' ? textureInput.accept : soundInput.accept) });
+    if (!got) return null;
+    const done = await importMedia(kind, [got.file], true, asset.name);
+    if (!done.length) throw new ForgeAgentError('IMPORT_FAILED', `${got.file.name} did not import as a ${kind}`);
+    let later = '';
+    if (kind === 'texture') { if (!(await refreshProjectTexture(asset.name))) later = ' (a new size: faces already wearing it show it when the map is opened again)'; }
+    else projectBankMade = null;                                   // its bank joined anew, its sample changed
+    const said = `Re-imported ${asset.name} ${reimportNote(got)}${later}; Save writes it into the project file`;
+    pop(said);
+    return { asset: kind === 'texture' ? projectTextureId(asset.name) : projectSoundId(asset.name), name: asset.name, from: agent?.file ? 'sent' : 'remembered', changed: got.changed, said };
+  };
+  /** A file an agent sent to re-import from, as a picked one reads: changed when its bytes are not the ones the asset was imported from. */
+  const sentReimportFile = async (file: File, source: ForgeAssetSource | null): Promise<ReimportFile> => {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return { file, bytes, handle: null, from: 'picked', changed: !!source && (await forgeAssetSourceOf(file.name, bytes)).sha256 !== source.sha256, missed: null };
+  };
+  /**
+   * A project texture's new texels into the geometry's map where it is lent, written over the old ones in place, so every
+   * drawn face wearing it (its GPU texture made over those texels) is drawn anew. False when its size changed: then only
+   * the map's table takes it, and the faces drawn already keep the old picture until it is drawn again.
+   */
+  const refreshProjectTexture = async (name: string): Promise<boolean> => {
+    const map = geometry?.textureMap() ?? null;
+    const key = name.toLowerCase();
+    const was = map?.textures[key];
+    if (!map || !was) return true;
+    const img = await projectProps?.textureRgba(name) ?? null;
+    if (!img) return true;
+    map.textureFlags[key] = imageTextureFlags(alphaOfPixels(img.rgba.data));
+    if (img.rgba.width !== was.width || img.rgba.height !== was.height) { map.textures[key] = img.rgba; return false; }
+    was.data.set(img.rgba.data);
+    const buffer = was.data.buffer;
+    scene.traverse((o) => {
+      const m = (o as Mesh).material as Material | Material[] | undefined;
+      for (const mat of Array.isArray(m) ? m : m ? [m] : []) {
+        for (const v of Object.values(mat)) {
+          const data = (v as { isTexture?: boolean; image?: { data?: ArrayBufferView } } | null)?.isTexture ? (v as { image?: { data?: ArrayBufferView } }).image?.data : undefined;
+          if (data && data.buffer === buffer) (v as { needsUpdate: boolean }).needsUpdate = true;
+        }
+      }
+    });
+    return true;
+  };
+  /** `agent`: an agent's re-import (`./agent/importOps`) -- the file it sent, else the one remembered, never a picker; its settings in place of the window. */
+  const reimportModel = async (asset: string, agent?: { file: File | null; settings: Partial<ModelImportSettings> }): Promise<AgentReimportResult | null> => {
+    if (refuseUnderCard() || !projectProps) return null;
     const own = projectRefOfKey(asset);
     const geo = own ? null : parseGeometryAsset(asset);
     const path = own ? `props/${own.assetId}.glb` : geo?.source === PROJECT_TEXTURE_SOURCE ? `${GEOMETRY_MODELS}${geo.name}` : null;
     const held = path ? projectProps.member(path) : null;
-    if (!path || !held) return;
+    if (!path || !held) return null;
     const name = own ? own.assetId : geo!.name.replace(/\.glb$/i, '');
     const back = unbakeModelImport(held);
+    // Its file read again (`./importSource`): the one remembered, else one the maker picks; none picked, the copy the
+    // project keeps (`unbakeModelImport`), its settings alone to change.
+    const assetPath = own ? projectPropAssetPath(own.assetId) : projectGeometryModelPath(geo!.name);
+    const got = agent?.file ? await sentReimportFile(agent.file, projectProps.sourceOf(assetPath))
+      : await readReimportFile({ source: projectProps.sourceOf(assetPath), store: importSources, pick: agent ? async () => null : () => pickReimportFile(modelInput.accept) });
+    if (agent && !got) return null;
+    if (!projectProps) return null;
+    const original = got?.bytes ?? back.bytes;
     let summary: GlbSummary;
-    try { summary = glbSummary(back.bytes); } catch (e) { say(`${name} did not read as a model: ${e instanceof Error ? e.message : String(e)}`, true); return; }
+    const unread = (e: unknown): never => { throw new ForgeAgentError('IMPORT_FAILED', `${got?.file.name ?? name} did not read as a model: ${e instanceof Error ? e.message : String(e)}`); };
+    try { summary = glbSummary(original); } catch (e) { if (agent) unread(e); say(`${got?.file.name ?? name} did not read as a model: ${e instanceof Error ? e.message : String(e)}`, true); return null; }
     const first: ModelImportSettings = { ...back.settings, as: own ? 'prop' : 'geometry', name };
-    const asked = await askModelImport(`${name}.glb`, back.bytes, summary, first, { texturesDropped: back.texturesDropped });
-    if (!asked || asked.skipAll) return;
+    const asked = agent ? { s: { ...first, ...agent.settings }, skipAll: false }
+      : await askModelImport(got?.file.name ?? `${name}.glb`, original, summary, first, got ? undefined : { texturesDropped: back.texturesDropped });
+    if (!asked || asked.skipAll || !projectProps) return null;
     const s: ModelImportSettings = { ...asked.s, as: first.as, name, textureName: first.textureName };
-    const bytes = bakeModelImport(back.bytes, s, summary.bounds);
+    const bytes = bakeModelImport(original, s, summary.bounds);
+    const sources = got ? new Map([[own ? own.assetId : geo!.name, await forgeAssetSourceOf(got.file.name, got.bytes)]]) : undefined;
     const now = [...projectProps.files];
     const put = (p: string, b: Uint8Array): void => { const at = now.findIndex((e) => e.path === p); if (at >= 0) now.splice(at, 1); now.push({ path: p, bytes: b }); };
     put(path, bytes);
     if (own) {
       const runtime = await import('../modelPackRuntime');
       let root: Object3D;
-      try { root = await runtime.parseGlb(bytes); } catch (e) { say(`${name} did not read as a model: ${e instanceof Error ? e.message : String(e)}`, true); return; }
+      try { root = await runtime.parseGlb(bytes); } catch (e) { if (agent) unread(e); say(`${name} did not read as a model: ${e instanceof Error ? e.message : String(e)}`, true); return null; }
       const box = new Box3().setFromObject(root);
-      if (box.isEmpty()) { say(`${name} has nothing to draw`, true); return; }
+      if (box.isEmpty()) { if (agent) throw new ForgeAgentError('IMPORT_FAILED', `${name} has nothing to draw`); say(`${name} has nothing to draw`, true); return null; }
       put(`props/${own.assetId}.json`, new TextEncoder().encode(importedPropDefinition(own.assetId, { min: box.min.toArray(), max: box.max.toArray() }, s.solid, convexOf(name, bytes, s), s.surface)));
     } else {
       // Its images as project textures, as its first import took them (left as they are when they are not imported now).
       for (const im of s.textures ? glbImages(bytes) : []) {
         const t = geometryImageFile(s.textureName ?? name, im);
         const img = t ? await decodeImageRgba(im.bytes, im.mime) : null;
-        if (t && img) put(`textures/${t}`, await importImageBytes(im.bytes, img.rgba, imageAlphaOf(bytes, im.index)));
+        if (t && img) put(projectTexturePath(t), await geometryImageAsset(t, img.rgba, imageAlphaOf(bytes, im.index), got?.file.name ?? `${name}.glb`, got?.bytes ?? bytes, im.index));
       }
     }
-    const assets = await projectAssets(now);
+    const assets = await packedProjectAssets(now, sources);
+    const from = got ? reimportNote(got) : 'from the copy the project keeps (no file chosen)';
     projectProps = assets;
+    projectFilesChanged();                                         // into the browser's copy, as any edit goes
     for (const d of assets.diagnostics) say(`${d.file ? `${d.file}: ` : ''}${d.text}`, true);
     invalidateAssetThumbnails();
     drawAssets();
+    let said: string;
     if (own) {
       const placed = await redrawContentCopies(own);
-      pop(`Re-imported ${name}: ${placed.length ? `its ${placed.length} placed cop${placed.length === 1 ? 'y is' : 'ies are'} drawn anew, and ` : ''}Save writes it into the project file`);
+      said = `Re-imported ${name} ${from}: ${placed.length ? `its ${placed.length} placed cop${placed.length === 1 ? 'y is' : 'ies are'} drawn anew, and ` : ''}Save writes it into the project file`;
     } else {
-      pop(`Re-imported ${name}: what is placed from now takes the new settings (geometry already placed is the map's own faces); Save writes it into the project file`);
+      said = `Re-imported ${name} ${from}: what is placed from now takes the new settings (geometry already placed is the map's own faces); Save writes it into the project file`;
     }
+    pop(said);
+    return { asset, name, from: agent?.file ? 'sent' : 'remembered', changed: got?.changed ?? false, said };
+  };
+  /** An agent's re-import (`./agent/importOps`), routed as a tile's Reimport is: a texture's, a sound's, else a model's. */
+  const agentReimport = async (asset: string, file: File | null, settings: Partial<ModelImportSettings>): Promise<AgentReimportResult | null> => {
+    const texture = projectTextureOfId(asset), sound = projectSoundOfId(asset);
+    if (texture && projectProps?.texture(texture)?.settings['image'] !== undefined) throw new ForgeAgentError('INVALID_ARGUMENT', `${texture} came out of a model: re-import its model`);
+    const known = texture ? !!projectProps?.texture(texture) : sound ? !!projectProps?.sound(sound)
+      : !!projectRefOfKey(asset) || parseGeometryAsset(asset)?.source === PROJECT_TEXTURE_SOURCE;
+    if (!known) throw new ForgeAgentError('INVALID_ARGUMENT', `${asset} is not one of the project's own assets (assets.browse on the local assets lists them)`);
+    if (texture) return reimportMedia('texture', texture, { file });
+    if (sound) return reimportMedia('sound', sound, { file });
+    return reimportModel(asset, { file, settings });
   };
   /** A project prop's placed copies drawn anew from its files: each keeps where it stands, its turn and its selection. Their count. */
   const redrawContentCopies = async (own: ContentRef): Promise<Object3D[]> => {
@@ -21419,12 +21635,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
           const shapes = shapeSettings(hulls);
           for (let at = now.length - 1; at >= 0; at--) if (now[at]!.path === defPath || now[at]!.path === shapesPath) now.splice(at, 1);
           now.push({ path: defPath, bytes: new TextEncoder().encode(next) });
-          if (shapes.some((x) => x !== null)) now.push({ path: shapesPath, bytes: new TextEncoder().encode(JSON.stringify(shapes)) });
-          const assets = await projectAssets(now);
+          // Always written, so a prop's packed shapes are replaced (none set: kept as none, `./projectModel`).
+          now.push({ path: shapesPath, bytes: new TextEncoder().encode(JSON.stringify(shapes)) });
+          const assets = await packedProjectAssets(now);
           const bad = assets.diagnostics.filter((d) => d.file === defPath);
           if (bad.length) { for (const d of bad) say(`${d.file}: ${d.text}`, true); return false; }
           text = next;
           projectProps = assets;
+          projectFilesChanged();                                         // into the browser's copy, as any edit goes
           invalidateAssetThumbnails();
           drawAssets();
           const placed = await redrawContentCopies(own);
@@ -21480,8 +21698,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const url = await textureThumbnail(asset, undefined).catch(() => null);
       if (!url) { say(`${t.name} could not be read for the Asset Inspector`, true); return null; }
       const info = textureInfos.get(asset);
+      // A project texture's own facts off its `.forgeasset` (`./projectTexture`): its size, and the file it was imported from (File).
+      const own = t.source === PROJECT_TEXTURE_SOURCE ? projectProps?.texture(t.name) ?? null : null;
+      const ownFacts: [string, string][] = own ? [
+        ['Size', `${String(own.data['width'])} \u00d7 ${String(own.data['height'])}`],
+        ...(own.source ? [['File', own.source.file] as [string, string]] : []),
+      ] : [];
       return { asset, title: t.name, kind: 'Texture', model: new Group(), unitsPerMetre, flat: { picture: url }, source: sourceWords(t.source),
-        facts: facts('Texture', t.source, info ? [['Format', info]] : []),
+        facts: facts('Texture', t.source, [...(info ? [['Format', info] as [string, string]] : []), ...ownFacts]),
         dispose: () => { if (url.startsWith('blob:')) URL.revokeObjectURL(url); } };
     }
     const o = parseObjectAsset(asset);
@@ -21497,8 +21721,17 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       };
     };
     if (o && solo !== null) {
+      // A project sound's own facts off its `.forgeasset` (`./projectSound`): its length, and the file it was imported from.
+      const names = o.source === PROJECT_TEXTURE_SOURCE ? projectSoundNames(projectProps?.sounds ?? []) : null;
+      const file = names ? [...names].find(([, n]) => n === solo.trim())?.[0] : undefined;
+      const own = file ? projectProps?.sound(file) ?? null : null;
+      const samples = own && typeof own.data['samples'] === 'number' ? own.data['samples'] : null;
+      const ownFacts: [string, string][] = own ? [
+        ...(samples !== null ? [['Length', `${(samples / PROJECT_SOUND_RATE).toFixed(2)} s`] as [string, string]] : []),
+        ...(own.source ? [['File', own.source.file] as [string, string]] : []),
+      ] : [];
       return { asset, title: solo.trim(), kind: 'Sound', model: new Group(), unitsPerMetre, flat: { sound: solo.trim() }, source: sourceWords(o.source),
-        facts: facts('Sound', o.source), play: playOf(o.source, o.name), autoplay: assetHoverSound };
+        facts: facts('Sound', o.source, ownFacts), play: playOf(o.source, o.name), autoplay: assetHoverSound };
     }
     if (o?.kind === 'ambient') {
       const effect = effectOfAssetName(o.name);
@@ -21677,15 +21910,14 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // each image that is not a PNG as one.
     const projectSounds: { file: string; bytes: Uint8Array }[] = [];
     for (const [file, name] of ownBank?.names ?? []) {
-      const src = projectProps?.member(`sounds/${file}`);
-      const pcm = src ? await decodeSoundFile(src) : null;
-      if (pcm) projectSounds.push({ file: shippedSoundFile(name), bytes: wavOf(pcm) });
+      const own = projectProps?.sound(file);
+      const wav = own ? await soundWavOf(own) : null;              // its `.forgeasset`'s Opus decoded, as the WAV the pack takes
+      if (wav) projectSounds.push({ file: shippedSoundFile(name), bytes: wav });
     }
+    // Each project texture's PNG as its `.forgeasset` keeps it (`./projectTexture`): nothing decoded or encoded again.
     const projectTexturePng = new Map<string, Uint8Array>();
     for (const f of projectProps?.textures ?? []) {
-      if (/\.png$/i.test(f)) continue;
-      const src = projectProps!.member(`textures/${f}`);
-      const png = src ? await pngOf(src, mediaType(f, TEXTURE_TYPES)) : null;
+      const png = projectProps!.texturePng(f);
       if (png) projectTexturePng.set(f.toLowerCase(), png);
     }
     const r = discBase
@@ -22613,6 +22845,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         return now === 'object' || now === 'navigation' || now === 'asset' ? { mode: now, layer: null } : { mode: 'geometry', layer: now === 'modelling' ? 'geometry' : now };
       },
     }),
+    // A project's asset import and re-import as the agent drives them (`./agent/importOps`): the Import's and Reimport's own code.
+    importOps: () => ({ projectOpen: () => projectOpen, importFiles: agentImport, reimport: agentReimport }),
     // The Path tool as the agent drives it (2026-12-13: "ok add the mcp for it"): the tool itself (`./agent/paths`).
     paths: () => paths,
     // The Scatter and AI Navigation paint brushes as the agent drives them (2026-12-13: "Yes, add them"; `./agent/brushes`).
@@ -23079,9 +23313,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    */
   const textureThumbnail = async (asset: string, thumb: number | undefined = 128): Promise<string | null> => {
     const own = projectTextureOfId(asset);
-    if (own !== null) {                                          // phase 3: the project's image as it is
-      const bytes = projectProps?.member(`textures/${own}`);
-      return bytes ? URL.createObjectURL(new Blob([bytes as BlobPart], { type: mediaType(own, TEXTURE_TYPES) })) : null;
+    if (own !== null) {                                          // phase 3: the PNG the project's `.forgeasset` keeps
+      const png = projectProps?.texturePng(own);
+      return png ? URL.createObjectURL(new Blob([png as BlobPart], { type: 'image/png' })) : null;
     }
     const t = parseTextureAsset(asset);
     const got = t ? await archives.texture(t.source, t.name.toLowerCase(), thumb) : null;

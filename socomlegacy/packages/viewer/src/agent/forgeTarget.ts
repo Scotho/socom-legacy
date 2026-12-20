@@ -22,7 +22,7 @@ function text(value: unknown, maximum = 256): string { if (typeof value !== 'str
 export function createForgePageTarget(options: ForgePageTargetOptions): PageAgentTarget {
   const { api } = options;
   const imports = new ChunkAssembler();
-  let imported: { id: string; revision: number; digest: string } | undefined;
+  let imported: { id: string; revision: number; digest: string; asset?: Record<string, unknown>; reimport?: Record<string, unknown> } | undefined;
   let exported: { id: string; revision: number; data: Uint8Array; at: number } | undefined;
   // Browser adaptation: the connection reads this per request and per capture chunk; the cheap status, never a cloned snapshot.
   const read = (): ReturnType<PageAgentTarget['read']> => {
@@ -167,13 +167,19 @@ export function createForgePageTarget(options: ForgePageTargetOptions): PageAgen
           return { requestId: request.requestId, revision: api.status().revision, outcome: 'refused', code: 'RULES_TOO_LARGE', data: { bytes: size, limit: RULES_INLINE_BYTES,
             message: `The rules pack's files are ${size} bytes JSON-escaped; forge.rules.import carries at most ${RULES_INLINE_BYTES} inline. Import the layout with forge.import.begin (chunked): its envelope carries the rules.` } };
         }
+        // A project's asset import and re-import (`../forge/agent/importOps`); past the control channel the gateway refused it ASSET_TOO_LARGE.
+        case 'forge.asset.import': return execute('asset.import', args);
+        case 'forge.asset.reimport': return execute('asset.reimport', args);
         case 'forge.play': return execute('play.start');
         case 'play.stop': return execute('play.stop');
         case 'request.receipt': return execute('request.receipt', { requestId: text(args['requestId']) });
         case 'forge.import.begin': {
           const id = text(args['transferId']);
           if (!Number.isSafeInteger(args['size']) || !/^[a-f0-9]{64}$/.test(String(args['digest']))) return fail('INVALID_ARGUMENT');
-          imports.begin(id, Number(args['size'])); imported = { id, revision: status.revision, digest: String(args['digest']) };
+          // An asset file (`asset`) or the file to re-import one from (`reimport`) rides the same transfer as a layout.
+          const asset = args['asset'] && typeof args['asset'] === 'object' ? args['asset'] as Record<string, unknown> : undefined;
+          const reimport = args['reimport'] && typeof args['reimport'] === 'object' ? args['reimport'] as Record<string, unknown> : undefined;
+          imports.begin(id, Number(args['size'])); imported = { id, revision: status.revision, digest: String(args['digest']), ...(asset ? { asset } : {}), ...(reimport ? { reimport } : {}) };
           return success({ transferId: id });
         }
         case 'forge.import.chunk': {
@@ -188,6 +194,9 @@ export function createForgePageTarget(options: ForgePageTargetOptions): PageAgen
           const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(data).buffer))].map(b => b.toString(16).padStart(2, '0')).join('');
           if (digest !== staged.digest) return fail('DIGEST_MISMATCH');
           if (signal.aborted) return fail('CANCELLED');
+          const settings = (o: Record<string, unknown>): Record<string, unknown> => (o['settings'] ? { settings: o['settings'] } : {});
+          if (staged.asset) return execute('asset.import', { files: [{ name: text(staged.asset['name']), data: encodeBase64(data) }], ...settings(staged.asset) });
+          if (staged.reimport) return execute('asset.reimport', { asset: text(staged.reimport['asset']), file: { name: text(staged.reimport['name']), data: encodeBase64(data) }, ...settings(staged.reimport) });
           const layout: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data));
           return execute('layout.import', { layout });
         }

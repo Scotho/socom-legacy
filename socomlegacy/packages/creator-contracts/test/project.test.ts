@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  FORGE_PROJECT_CODES, FORGE_PROJECT_FILE, FORGE_PROJECT_GEOMETRY, FORGE_PROJECT_GEOMETRY_PATCH, FORGE_PROJECT_LAYOUT, forgeProjectEntries, parseLayout, readForgeProject,
+  FORGE_PROJECT_CODES, FORGE_PROJECT_FILE, FORGE_PROJECT_GEOMETRY, FORGE_PROJECT_GEOMETRY_PATCH, FORGE_PROJECT_LAYOUT, forgeProjectEntries, parseLayout, PROJECT_SOUND_FILE, PROJECT_SOUND_LEGACY_FILE, PROJECT_TEXTURE_FILE, PROJECT_TEXTURE_LEGACY_FILE, readForgeProject,
   isProjectPackRef, projectContentRef, recordOfLayout, sha256Hex, contentAssetKey, type ProjectEntry,
+  FORGE_PROJECT_ASSET_SCHEMA, FORGE_PROJECT_ASSET_VERSION, PROJECT_GEOMETRY_MODEL_FILE, PROJECT_PROP_FILE, projectAssetStem, writeForgeAsset,
 } from "../src/index.js";
 
 /**
@@ -190,6 +191,53 @@ describe("the Forge project's own images and sounds (phase 3)", () => {
     expect(good.ok && good.project.sounds.map((t) => t.path)).toEqual(["sounds/tone.wav"]);
     const bad = await readForgeProject([...base, { path: "textures/notes.txt", bytes: new Uint8Array(1) }, { path: "sounds/kit/tone.wav", bytes: new Uint8Array(1) }]);
     expect(errors(bad.diagnostics)).toEqual([FORGE_PROJECT_CODES.assetInvalid, FORGE_PROJECT_CODES.assetInvalid]);
+  });
+
+  // The Forge's owner (crispy, OT.R112), 2026-12-19: "All assets we import must save as a .forgeasset file": a texture is
+  // `textures/<name>.forgeasset`; an image of an older project is still read, so the editor can convert it on open.
+  it("reads a texture or a sound saved as its .forgeasset, and an older project's loose image or sound", async () => {
+    const base = [
+      { path: FORGE_PROJECT_FILE, bytes: utf8(JSON.stringify({ schema: "s2u.creator/forge-project", version: 1, name: "Yard", base: "blank" })) },
+      { path: FORGE_PROJECT_LAYOUT, bytes: utf8(await recordText({ kind: "blank", library: "MP2" })) },
+    ];
+    const good = await readForgeProject([...base, { path: "textures/brick.jpg.forgeasset", bytes: new Uint8Array(8) }, { path: "textures/old.png", bytes: new Uint8Array(8) }]);
+    expect(good.diagnostics).toEqual([]);
+    expect(good.ok && good.project.textures.map((t) => t.path)).toEqual(["textures/brick.jpg.forgeasset", "textures/old.png"]);
+    expect(PROJECT_TEXTURE_FILE.exec("textures/brick.jpg.forgeasset")?.[1]).toBe("brick.jpg");
+    expect(PROJECT_TEXTURE_FILE.test("textures/brick.jpg")).toBe(false);
+    expect(PROJECT_TEXTURE_LEGACY_FILE.exec("textures/brick.jpg")?.[1]).toBe("brick.jpg");
+    const sounds = await readForgeProject([...base, { path: "sounds/tone.wav.forgeasset", bytes: new Uint8Array(8) }, { path: "sounds/old.ogg", bytes: new Uint8Array(8) }]);
+    expect(sounds.diagnostics).toEqual([]);
+    expect(sounds.ok && sounds.project.sounds.map((t) => t.path)).toEqual(["sounds/old.ogg", "sounds/tone.wav.forgeasset"]);
+    expect(PROJECT_SOUND_FILE.exec("sounds/tone.wav.forgeasset")?.[1]).toBe("tone.wav");
+    expect(PROJECT_SOUND_FILE.test("sounds/tone.wav")).toBe(false);
+    expect(PROJECT_SOUND_LEGACY_FILE.exec("sounds/tone.wav")?.[1]).toBe("tone.wav");
+    const bad = await readForgeProject([...base, { path: "textures/brick.gif.forgeasset/x", bytes: new Uint8Array(1) }]);
+    expect(errors(bad.diagnostics)).toEqual([FORGE_PROJECT_CODES.assetInvalid]);
+  });
+
+  it("reads a prop saved as props/<id>.forgeasset and a geometry model as its .glb.forgeasset, and refuses a prop file holding no prop", async () => {
+    const base = [
+      { path: FORGE_PROJECT_FILE, bytes: utf8(JSON.stringify({ schema: "s2u.creator/forge-project", version: 1, name: "Yard", base: "blank" })) },
+      { path: FORGE_PROJECT_LAYOUT, bytes: utf8(await recordText({ kind: "blank", library: "MP2" })) },
+    ];
+    const definition = { schema: FORGE_PROJECT_ASSET_SCHEMA, version: FORGE_PROJECT_ASSET_VERSION, assetId: "crate", kind: "prop", visual: { member: "props/crate.glb" } };
+    const prop = await writeForgeAsset({ kind: "prop", name: "crate", data: { definition }, blobs: [{ name: "glb", type: "model/gltf-binary", bytes: new Uint8Array(8) }] });
+    const model = await writeForgeAsset({ kind: "geometry-model", name: "bunker.glb", blobs: [{ name: "glb", type: "model/gltf-binary", bytes: new Uint8Array(8) }] });
+    const good = await readForgeProject([...base, { path: "props/crate.forgeasset", bytes: prop }, { path: "geometry/models/bunker.forgeasset", bytes: model }]);
+    expect(good.diagnostics).toEqual([]);
+    expect(good.ok && good.project.propIds).toEqual(["crate"]);
+    expect(good.ok && good.project.geometryModels.map((t) => t.path)).toEqual(["geometry/models/bunker.forgeasset"]);
+    expect(PROJECT_PROP_FILE.exec("props/crate.forgeasset")?.[1]).toBe("crate");
+    expect(PROJECT_GEOMETRY_MODEL_FILE.test("geometry/models/bunker.forgeasset")).toBe(true);
+    // An older one's name, its extension before .forgeasset, still read (the editor renames it on open).
+    expect(PROJECT_GEOMETRY_MODEL_FILE.test("geometry/models/bunker.glb.forgeasset")).toBe(true);
+    expect(projectAssetStem("bunker.glb")).toBe("bunker");
+    expect(projectAssetStem("hazard_stripes_128.png")).toBe("hazard_stripes_128");
+    expect(projectAssetStem("a.b.wav")).toBe("a.b");
+    expect(projectAssetStem("noext")).toBe("noext");
+    const bad = await readForgeProject([...base, { path: "props/crate.forgeasset", bytes: model }]);
+    expect(errors(bad.diagnostics)).toEqual([FORGE_PROJECT_CODES.assetInvalid]);
   });
 
   it("reads geometry/models/ .glb files by name, and refuses another kind or a sub-folder", async () => {

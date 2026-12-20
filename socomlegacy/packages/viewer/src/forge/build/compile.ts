@@ -114,7 +114,7 @@ export interface ForgeBuildInput {
    * built map converts to its bank as it opens. Given when the layout plays one.
    */
   readonly projectSounds?: readonly { file: string; bytes: Uint8Array }[] | null;
-  /** A PNG of each project image that is not one (a `.jpg`), by the name the faces give it: a pack's texture is PNG. */
+  /** Each project texture's PNG as its `.forgeasset` keeps it (`../projectTexture`), by its name lower-cased: a pack's texture is PNG. */
   readonly projectTexturePng?: ReadonlyMap<string, Uint8Array> | null;
   /**
    * Sections copied off disc maps (the owner, 2026-11-28): a patch of them alone against the blank base
@@ -472,9 +472,10 @@ async function ownMembers(input: Pick<ForgeBuildInput, 'layout' | 'project' | 'p
   const wornOwn = [...new Set([...worn, ...(picture ? [picture] : [])].flatMap((t) => (ownTextures.has(t.toLowerCase()) ? [t.toLowerCase()] : [])))].sort();
   const textureFiles: ForgeBuildFile[] = [];
   for (const name of wornOwn) {
-    // A pack's texture is a PNG (`packs.ts` `ROLE_TYPES`): a PNG as it is, any other image as its PNG at `<name>.png`.
+    // A pack's texture is a PNG (`packs.ts` `ROLE_TYPES`): the PNG its `.forgeasset` keeps (`../projectTexture`), at its
+    // own name when that is a `.png`'s, else at `<name>.png` -- the pack's paths as before the project kept `.forgeasset`s.
     const png = /\.png$/i.test(name);
-    const bytes = png ? input.project!.member(`textures/${ownTextures.get(name)!}`) : input.projectTexturePng?.get(name) ?? null;
+    const bytes = input.projectTexturePng?.get(name) ?? null;
     if (bytes) textureFiles.push({ path: png ? `textures/${name}` : `textures/${name}.png`, bytes });
   }
   const soundFiles: ForgeBuildFile[] = (input.projectSounds ?? []).map((f) => ({ path: `sounds/${f.file}`, bytes: f.bytes })).sort((a, b) => (a.path < b.path ? -1 : 1));

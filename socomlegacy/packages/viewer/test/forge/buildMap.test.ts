@@ -222,10 +222,11 @@ describe('exportZipName', () => {
 describe("the export's loading picture", () => {
   const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
   const JPG_AS_PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 9]);
+  // A project's texture is its `.forgeasset` (the owner, 2026-12-19): the page hands the build each one's stored PNG.
   const projectOf = (textures: string[]) => ({
-    ids: [], files: [], textures, sounds: [], geometryModels: [], diagnostics: [], asset: () => null,
-    member: (p: string) => (p === 'textures/Shot.png' ? PNG : p === 'textures/photo.jpg' ? new Uint8Array([0xff, 0xd8]) : null),
+    ids: [], files: [], textures, sounds: [], geometryModels: [], diagnostics: [], asset: () => null, member: () => null,
   });
+  const pngs = new Map([['shot.png', PNG], ['photo.jpg', JPG_AS_PNG]]);
   const withPicture = (picture: string) => layoutOf({ settings: { loading: { from: null, title: 'Yard', description: null, picture } } });
   const bundleLayout = async (zip: Uint8Array) => {
     const z = await openZip(bytesSource(zip));
@@ -233,22 +234,22 @@ describe("the export's loading picture", () => {
     return JSON.parse(new TextDecoder().decode(await z.read(m))) as { layout: { settings?: { loading?: { picture?: string } } } };
   };
 
-  it('ships a PNG picture as it is, and the layout names it', async () => {
-    const r = await buildForgeMap({ ...inputOf(withPicture('Shot.png')), project: projectOf(['Shot.png']) as never });
+  it('ships a .png picture at its own name, and the layout names it', async () => {
+    const r = await buildForgeMap({ ...inputOf(withPicture('Shot.png')), project: projectOf(['Shot.png']) as never, projectTexturePng: pngs });
     if (!r.ok) throw new Error(`refused: ${errors(r.diagnostics)}`);
     const f = r.files.find((x) => x.path === `${BUILD_PACK_ROOT}textures/shot.png`);
     expect(f?.bytes).toEqual(PNG);
     expect((await bundleLayout(r.zip)).layout.settings?.loading?.picture).toBe('Shot.png');
   });
   it('ships any other image as its PNG at <name>.png', async () => {
-    const r = await buildForgeMap({ ...inputOf(withPicture('photo.jpg')), project: projectOf(['photo.jpg']) as never, projectTexturePng: new Map([['photo.jpg', JPG_AS_PNG]]) });
+    const r = await buildForgeMap({ ...inputOf(withPicture('photo.jpg')), project: projectOf(['photo.jpg']) as never, projectTexturePng: pngs });
     if (!r.ok) throw new Error('refused');
     expect(r.files.find((x) => x.path === `${BUILD_PACK_ROOT}textures/photo.jpg.png`)?.bytes).toEqual(JPG_AS_PNG);
   });
   it("ships it on a disc map's build too", async () => {
     const disc = parseLayout(JSON.stringify({ forge: 1, base: { kind: 'map', archive: 'MP2' }, name: 'Frost Edit', pieces: [], spawns: [],
       settings: { loading: { from: null, title: null, description: null, picture: 'Shot.png' } } })) as ForgeLayout;
-    const r = await buildDiscMap({ layout: disc, patch: null, project: projectOf(['Shot.png']) as never });
+    const r = await buildDiscMap({ layout: disc, patch: null, project: projectOf(['Shot.png']) as never, projectTexturePng: pngs });
     if (!r.ok) throw new Error(`refused: ${errors(r.diagnostics)}`);
     expect(r.files.some((x) => x.path === `${BUILD_PACK_ROOT}textures/shot.png`)).toBe(true);
   });

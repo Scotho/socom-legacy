@@ -89,6 +89,23 @@ const pathSettings = {
   order: choice('alternate', 'random'), seed: integer(0, 2147483647), trim: pathPair, skip: pathPair, gaps: pathPair, rows: pathPair,
 };
 const pathIndex = objectOf({ index: integer(0, 9999) }, ['index']);
+/**
+ * A project asset's file as an agent sends it (a browser adaptation, no original): its own name (its extension says its
+ * kind: .glb a model, .png/.jpg a texture, .wav/.ogg/.mp3 a sound) and its bytes as standard base64 -- inline while the
+ * whole request fits the control channel, else up to `LIMITS.transferBytes` through the chunked import's envelope.
+ */
+export const ASSET_FILE_SCHEMA = objectOf({ name: { type: 'string', minLength: 1, maxLength: 160 }, data: { type: 'string', maxLength: Math.ceil(LIMITS.transferBytes / 3) * 4 } });
+/**
+ * A model's import-window settings (`viewer/src/forge/modelImport.ts` `ModelImportSettings`), each its window's own
+ * values; any left out is the window's default for the file. A geometry model's surface and texture stem are set in
+ * the window alone.
+ */
+export const MODEL_IMPORT_SETTINGS_SCHEMA = objectOf({
+  as: choice('prop', 'geometry'), name: { type: 'string', minLength: 1, maxLength: 60 }, scale: { type: 'number', minimum: 0.0001, maximum: 10_000 },
+  units: choice('metre', 'centimetre', 'inch', 'gameUnit'), up: choice('+Y', '+Z', '+X'), rotate: { type: 'integer', enum: [0, 90, 180, 270] },
+  pivot: choice('keep', 'bottomCentre', 'centre'), solid: flag, textures: flag, flip: flag, doubleSided: choice('file', 'on', 'off'),
+  weld: { type: 'number', minimum: 0, maximum: 1000 }, hull: choice('box', 'convex'), vertexColors: flag,
+}, []);
 const op = <Name extends string>(name: Name, permission: ForgePermission, description: string, inputSchema = objectOf()) =>
   ({ name, permission, description, inputSchema, mutates: permission !== 'inspect' && permission !== 'diagnose' });
 /** This is the complete dispatch allowlist; no property names, global hooks or server-backed commands pass through. */
@@ -338,6 +355,14 @@ export const FORGE_OPERATIONS = [
   }, [])),
   op('rules.check', 'diagnose', 'Validate the layout\'s rules against the layout: every diagnostic names its code and field'),
   op('rules.export', 'inspect', 'Export the layout\'s rules as a v2 rules pack: its reference and its files (s2u-pack.json and the rules member); an imported pack unedited as it came'),
+  // A project's assets imported and re-imported as the Assets panel's Import and a tile's Reimport do (a browser adaptation,
+  // the owner's rule that every asset kind gets an agent operation): the page's own import, its window's settings given.
+  op('asset.import', 'import', 'Import files into the open project as the Assets panel\'s Import does, each saved as its .forgeasset: models (.glb) as props or geometry (settings: the import window\'s, any left out its default; as: prop or geometry), textures (.png, .jpg) and sounds (.wav, .ogg, .mp3, kept as Opus). files: up to 16, each its name and base64 bytes; inline while the whole request fits the control channel, else ASSET_TOO_LARGE and forge.import.begin carries one file. Answers what each became (its tile id for assets.browse and asset.place) and what was refused', objectOf({
+    files: { type: 'array', items: ASSET_FILE_SCHEMA, minItems: 1, maxItems: 16 }, settings: MODEL_IMPORT_SETTINGS_SCHEMA,
+  }, ['files'])),
+  op('asset.reimport', 'import', 'Re-import a project asset as a tile\'s Reimport does: asset its tile id (assets.browse, the local assets: a prop, a geometry model, a texture or a sound). Its file is the one the page remembers from its import, unchanged or changed since, else file (name and base64 bytes) when sent; with neither, REIMPORT_FILE_UNAVAILABLE. A model keeps what it is and its name; settings change its import window\'s others. Placed copies of a prop are drawn anew', objectOf({
+    asset: text, file: ASSET_FILE_SCHEMA, settings: MODEL_IMPORT_SETTINGS_SCHEMA,
+  }, ['asset'])),
   // FCW-32 round 2 (the review's F2; RULES_TEST_ADAPTATION, `../matchRules`): a scripted run of the layout's rules mode on the
   // room's rule host -- seats, moves and the room's events per tick -- with nothing applied; it reads, so it changes no revision.
   { ...op('rules.test', 'test', 'Run the layout\'s rules mode on the room\'s rule host over a scripted run (seed; players id, team, at; ticks of move, alive and events); nothing is applied: answers the rules fired, variables, phase, shows and room actions. The recording room\'s limits: door() is always true and no door moves; round and match ends are only recorded, never applied', objectOf({
@@ -484,6 +509,8 @@ export const FORGE_EXAMPLES: Readonly<Record<ForgeOperationName, unknown>> = {
   'rules.read': { section: 'vocabulary' },
   'rules.check': {},
   'rules.export': {},
+  'asset.import': { files: [{ name: 'crate.glb', data: 'Z2xURgIAAAAMAAAA' }], settings: { as: 'prop', units: 'metre', solid: true, hull: 'box' } },
+  'asset.reimport': { asset: 'sound._project:alarm.wav' },
   'rules.test': { seed: 1, players: [{ id: 0, team: 'seal', at: [0, 0, 0] }], ticks: [{ move: {} }, { events: [] }] },
 };
 

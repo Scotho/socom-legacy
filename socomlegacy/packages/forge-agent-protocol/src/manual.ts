@@ -1,6 +1,6 @@
 import type { Permission, Surface, Operation } from './index.js';
 import { LIMITS } from './limits.js';
-import { FORGE_EXAMPLES, FORGE_INPUT_OPERATIONS, FORGE_OPERATIONS, FORGE_PROBE_EXAMPLES, FORGE_PROBE_LIMITS, type ForgeOperationName } from './forgeOperations.js';
+import { ASSET_FILE_SCHEMA, FORGE_EXAMPLES, FORGE_INPUT_OPERATIONS, MODEL_IMPORT_SETTINGS_SCHEMA, FORGE_OPERATIONS, FORGE_PROBE_EXAMPLES, FORGE_PROBE_LIMITS, type ForgeOperationName } from './forgeOperations.js';
 import { arbitraryObject, choice, flag, integer, objectOf, text, type JsonSchema } from './schema.js';
 import { CAPTURE_ARGS_SCHEMA, CAPTURE_SMALL_WIDTH_ADAPTATION } from './capture.js';
 import { TESTROOM_INNER_OPERATIONS, TESTROOM_INPUT_OPERATIONS, TESTROOM_SETTINGS_OPERATIONS } from './testroomOperations.js';
@@ -146,14 +146,16 @@ const WIRE: Readonly<Record<string, WireEntry>> = {
   'forge.undo': { summary: 'Undo one editor edit', area: 'forge-edit', args: empty, example: {}, runs: ['undo'], description: 'Undo one editor edit (the person\'s or an agent\'s) at expectedRevision.' },
   'forge.redo': { summary: 'Redo one undone editor edit', area: 'forge-edit', args: empty, example: {}, runs: ['redo'], description: 'Redo one undone editor edit at expectedRevision.' },
   'forge.import.begin': { summary: 'Begin a chunked layout import (size, SHA-256 digest)', area: 'forge-edit',
-    args: objectOf({ transferId, size: integer(0, LIMITS.transferBytes), digest: { type: 'string', pattern: '^[a-f0-9]{64}$' } }),
+    args: objectOf({ transferId, size: integer(0, LIMITS.transferBytes), digest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+      asset: objectOf({ name: ASSET_FILE_SCHEMA.properties!['name']!, settings: MODEL_IMPORT_SETTINGS_SCHEMA }, ['name']),
+      reimport: objectOf({ asset: text, name: ASSET_FILE_SCHEMA.properties!['name']!, settings: MODEL_IMPORT_SETTINGS_SCHEMA }, ['asset', 'name']) }, ['transferId', 'size', 'digest']),
     example: { transferId: 'import-1', size: 18342, digest: 'a'.repeat(64) },
-    description: `Begin a chunked import of a layout file (a v1 layout, a v2 recipe or a Forge authoring envelope with rules): its byte size (at most ${LIMITS.transferBytes}) and SHA-256 hex digest. Then forge.import.chunk in order and forge.import.finish, all at the same revision.` },
+    description: `Begin a chunked import of a layout file (a v1 layout, a v2 recipe or a Forge authoring envelope with rules): its byte size (at most ${LIMITS.transferBytes}) and SHA-256 hex digest; or, with asset {name, settings}, one project asset file to import (forge.asset.import's), or with reimport {asset, name, settings}, the file to re-import a project asset from (forge.asset.reimport's). Then forge.import.chunk in order and forge.import.finish, all at the same revision.` },
   'forge.import.chunk': { summary: 'Send the next base64 import chunk', area: 'forge-edit',
     args: objectOf({ transferId, index: integer(0, LIMITS.transferBytes - 1), data: { type: 'string', maxLength: Math.ceil(LIMITS.chunkBytes / 3) * 4 } }),
     example: { transferId: 'import-1', index: 0, data: 'eyJ2IjoyfQ==' },
     description: `Send the next chunk: index from 0 in order, data base64 of at most ${LIMITS.chunkBytes} bytes.` },
-  'forge.import.finish': { summary: 'Check the digest and import the layout as one edit', area: 'forge-edit', args: objectOf({ transferId }), example: { transferId: 'import-1' }, runs: ['layout.import'],
+  'forge.import.finish': { summary: 'Check the digest and import the layout as one edit', area: 'forge-edit', args: objectOf({ transferId }), example: { transferId: 'import-1' }, runs: ['layout.import', 'asset.import', 'asset.reimport'],
     description: 'Check the digest and import the assembled layout and its base as one undoable edit at expectedRevision.' },
   'forge.import.cancel': { summary: 'Discard the staged import', area: 'forge-edit', args: empty, example: {}, description: 'Discard the staged import.' },
   'forge.export.begin': { summary: 'Begin a chunked layout export', area: 'forge', args: empty, example: {},
@@ -172,6 +174,10 @@ const WIRE: Readonly<Record<string, WireEntry>> = {
     description: 'Export the layout\'s rules as a v2 rules pack (its reference and files); past the inline bound it is RULES_TOO_LARGE, and forge.export.begin carries it.' },
   'forge.rules.import': { summary: "Import a rules pack's files as one undoable edit", area: 'forge-edit', args: forgeDef('rules.import').inputSchema, example: FORGE_EXAMPLES['rules.import'], runs: ['rules.import'],
     description: 'Import a rules pack\'s files (as forge.rules.export gives them) as the layout\'s rules, one undoable edit at expectedRevision; the whole request must fit the control channel, else RULES_TOO_LARGE (use forge.import.*).' },
+  'forge.asset.import': { summary: 'Import files into the open project as its .forgeassets', area: 'forge-edit', args: forgeDef('asset.import').inputSchema, example: FORGE_EXAMPLES['asset.import'], runs: ['asset.import'],
+    description: 'Import models (.glb, as a prop or geometry, the import window\'s settings given or its defaults), textures (.png, .jpg) and sounds (.wav, .ogg, .mp3) into the open project, each saved as its .forgeasset, as the Assets panel\'s Import does. Each file is its name and base64 bytes; past the control channel ASSET_TOO_LARGE, and forge.import.begin (its asset) carries one file chunked. Answers each file\'s tile id and what was refused.' },
+  'forge.asset.reimport': { summary: 'Re-import a project asset from its file', area: 'forge-edit', args: forgeDef('asset.reimport').inputSchema, example: FORGE_EXAMPLES['asset.reimport'], runs: ['asset.reimport'],
+    description: 'Re-import a project asset (its tile id from forge.browse on the local assets) as a tile\'s Reimport does: from the file the page remembers from its import, else the file sent (name and base64 bytes); with neither, REIMPORT_FILE_UNAVAILABLE. A model keeps what it is and its name; settings change the rest of its import window. A larger file travels through forge.import.begin (its reimport).' },
   'forge.rules.test': { summary: 'Run the rules over a scripted run; nothing applied', area: 'forge', args: forgeDef('rules.test').inputSchema, example: FORGE_EXAMPLES['rules.test'], runs: ['rules.test'],
     description: 'Run the layout\'s rules mode on the room\'s rule host over a scripted run (seed, players, ticks); nothing is applied.' },
   'forge.play': { summary: 'Start private offline Play from Build', area: 'play', args: empty, example: {}, runs: ['play.start'],

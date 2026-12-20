@@ -1,8 +1,12 @@
 import {
   contentAssetKey, CONTENT_ASSET_ID, diagnostic, FORGE_PROJECT_SOURCE, FORGE_PROJECT_ASSET_SCHEMA, FORGE_PROJECT_ASSET_VERSION, FORGE_PROJECT_PROPS,
-  isProjectPackRef, PROJECT_PACK_REF, PROJECT_GEOMETRY_MODEL_FILE, PROJECT_SOUND_FILE, PROJECT_TEXTURE_FILE, projectContentRef, projectPropPath, sha256Hex,
-  type ContentRef, type Diagnostic, type PackRef, type ProjectEntry,
+  isProjectPackRef, PROJECT_PACK_REF, PROJECT_GEOMETRY_MODEL_FILE, PROJECT_GEOMETRY_MODEL_LEGACY_FILE, PROJECT_PROP_FILE, PROJECT_SOUND_FILE, PROJECT_TEXTURE_FILE,
+  FORGE_PROJECT_GEOMETRY_MODELS, projectAssetStem, projectContentRef, projectPropPath, readForgeAsset, sha256Hex,
+  type ContentRef, type Diagnostic, type ForgeAsset, type ForgeAssetSource, type PackRef, type ProjectEntry,
 } from '@s2u/creator-contracts';
+import { geometryModelGlbOf, projectGeometryModelPath, propPartsOf } from './projectModel';
+import { projectTexturePath, textureOfForgeAsset, TEXTURE_IMAGE_BLOB, type TextureRgba } from './projectTexture';
+import { projectSoundPath, soundReadable, soundSampleOf } from './projectSound';
 import { readAssetDefinition, type AssetDefinition } from '../packs/content/assets';
 import type { ForgeContentSource } from './page';
 
@@ -24,16 +28,33 @@ export interface ProjectAssets {
    * back, and what the build copies).
    */
   readonly files: readonly ProjectEntry[];
-  /** The images of `textures/`, by file name (the texture's name on a face), in name order. */
+  /** The textures of `textures/` (each its `.forgeasset`, `./projectTexture`), by name (the texture's name on a face), in name order. */
   readonly textures: readonly string[];
-  /** The sounds of `sounds/`, by file name, in name order. */
+  /** A texture's `.forgeasset` by its name (case aside), or null. */
+  texture(name: string): ForgeAsset | null;
+  /** A texture's texels (row 0 the image's foot) and whether it is solid, read once while this project is open; null when it does not read. */
+  textureRgba(name: string): Promise<{ rgba: TextureRgba; opaque: boolean } | null>;
+  /** A texture's PNG as its `.forgeasset` keeps it (a picture to show, the build's pack member), or null. */
+  texturePng(name: string): Uint8Array | null;
+  /** The sounds of `sounds/` (each its `.forgeasset`, `./projectSound`), by name (`alarm.wav`), in name order. */
   readonly sounds: readonly string[];
+  /** A sound's `.forgeasset` by its name (case aside), or null. */
+  sound(name: string): ForgeAsset | null;
+  /** A sound's sample as the engine plays it (VAG, made from its Opus once a page: `./projectSound` `soundSampleOf`), or null. */
+  soundSample(name: string): Promise<Uint8Array | null>;
   /** The geometry models of `geometry/models/` (a `.glb` placed as map geometry), by file name, in name order. */
   readonly geometryModels: readonly string[];
   /** A prop's definition, or null. */
   asset(assetId: string): AssetDefinition | null;
   /** A file of the project's `props/` by its path from the project's root, or null. */
   member(path: string): Uint8Array | null;
+  /** The file a `.forgeasset` of the project names as its import's (by the `.forgeasset`'s path), or null. */
+  sourceOf(path: string): ForgeAssetSource | null;
+  /**
+   * Another asset of `kind` already filed under `name`'s plain file name (`projectAssetStem`: `brick.png` and `brick.jpg`
+   * both `textures/brick.forgeasset`): that asset's name, or null (none, or `name` itself, case aside).
+   */
+  plainNameTaken(kind: 'texture' | 'sound' | 'geometry', name: string): string | null;
   /** Why a prop did not read (each an error naming its `props/<id>.json`). */
   readonly diagnostics: readonly Diagnostic[];
 }
@@ -45,38 +66,142 @@ export async function projectAssets(files: readonly ProjectEntry[]): Promise<Pro
   const byPath = new Map(files.map((f) => [f.path, f.bytes] as const));
   const defs = new Map<string, AssetDefinition>();
   const diagnostics: Diagnostic[] = [];
+  const invalid = (file: string, text: string): void => { diagnostics.push(diagnostic({ source: 'pack', severity: 'error', code: 'project.ASSET_INVALID', text, file, evidence: 'validation' })); };
+  // A prop or a geometry model packed as its `.forgeasset` (`./projectModel`) is answered at its old paths: the prop's
+  // glb, definition and shapes, the model's glb -- what placing, the Asset Inspector and the build read.
+  const unpacked = new Map<string, Uint8Array>();
+  const sources = new Map<string, ForgeAssetSource | null>();
+  const definitions: { id: string; file: string; raw: unknown }[] = [];
+  const geometryNames = new Set<string>();
+  for (const f of files) {
+    const prop = PROJECT_PROP_FILE.exec(f.path)?.[1];
+    const geometry = PROJECT_GEOMETRY_MODEL_FILE.exec(f.path)?.[1];
+    if (prop === undefined && geometry === undefined) continue;
+    const read = readForgeAsset(f.bytes, f.path);
+    if (Array.isArray(read)) { diagnostics.push(...read); continue; }
+    sources.set(f.path, read.source);
+    if (prop !== undefined) {
+      const parts = propPartsOf(read);
+      if (!parts) { invalid(f.path, `${f.path} holds no prop.`); continue; }
+      unpacked.set(`props/${prop}.glb`, parts.glb);
+      unpacked.set(`props/${prop}.json`, new TextEncoder().encode(`${JSON.stringify(parts.definition, null, 1)}\n`));
+      if (parts.shapes) unpacked.set(`editor/shapes/${prop}.json`, new TextEncoder().encode(JSON.stringify(parts.shapes)));
+      definitions.push({ id: prop, file: f.path, raw: parts.definition });
+    } else {
+      // Named by the name inside it (`wall.glb`), its file plain (`wall.forgeasset`) or an older one's (`wall.glb.forgeasset`).
+      const glb = geometryModelGlbOf(read);
+      if (!glb || !/\.glb$/i.test(read.name)) { invalid(f.path, `${f.path} holds no geometry model.`); continue; }
+      unpacked.set(`${FORGE_PROJECT_GEOMETRY_MODELS}${read.name}`, glb);
+      geometryNames.add(read.name);
+    }
+  }
+  const bytesAt = (path: string): Uint8Array | undefined => byPath.get(path) ?? unpacked.get(path);
   for (const f of files) {
     const m = /^props\/([^/]+)\.json$/i.exec(f.path);
     if (!m || !CONTENT_ASSET_ID.test(m[1]!)) continue;
-    const id = m[1]!;
     let raw: unknown;
     try { raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(f.bytes)); } catch { raw = null; }
+    definitions.push({ id: m[1]!, file: f.path, raw });
+  }
+  for (const { id, file, raw: given } of definitions) {
+    if (defs.has(id)) continue;
+    let raw = given;
     if (isObject(raw)) {
       const visual = isObject(raw['visual']) ? raw['visual']['member'] : undefined;
       const sourceMember = isObject(raw['source']) && typeof raw['source']['member'] === 'string' ? raw['source']['member'] : visual;
-      const bytes = typeof sourceMember === 'string' ? byPath.get(sourceMember) : undefined;
+      const bytes = typeof sourceMember === 'string' ? bytesAt(sourceMember) : undefined;
       if (typeof sourceMember === 'string' && bytes) raw = { ...raw, source: { member: sourceMember, sha256: await sha256Hex(bytes) } };
     }
     const read = readAssetDefinition(raw, projectContentRef(id));
-    if (Array.isArray(read)) { for (const d of read) diagnostics.push({ ...d, file: f.path }); continue; }
-    if (!byPath.has(read.visual.member)) {
-      diagnostics.push(diagnostic({ source: 'pack', severity: 'error', code: 'asset.ASSET_INVALID', text: `The definition's model ${read.visual.member} is not in the project.`, file: f.path, field: 'visual.member', evidence: 'validation' }));
+    if (Array.isArray(read)) { for (const d of read) diagnostics.push({ ...d, file }); continue; }
+    if (!bytesAt(read.visual.member)) {
+      diagnostics.push(diagnostic({ source: 'pack', severity: 'error', code: 'asset.ASSET_INVALID', text: `The definition's model ${read.visual.member} is not in the project.`, file, field: 'visual.member', evidence: 'validation' }));
       continue;
     }
     defs.set(id, read);
   }
   const ids = [...defs.keys()].sort();
   const named = (re: RegExp): string[] => files.flatMap((f) => { const m = re.exec(f.path); return m ? [m[1]!] : []; }).sort();
+  // The textures and sounds: each `.forgeasset` read (its header and its blobs' places; a texture's PNG inflated only
+  // when first asked for, a sound's sample joined into the bank as it is).
+  const readKind = (re: RegExp, kind: 'texture' | 'sound', ok: (a: ForgeAsset) => boolean): Map<string, ForgeAsset> => {
+    const out = new Map<string, ForgeAsset>();
+    for (const f of files) {
+      const m = re.exec(f.path);
+      if (!m) continue;
+      const read = readForgeAsset(f.bytes, f.path);
+      if (Array.isArray(read)) { diagnostics.push(...read); continue; }
+      if (read.kind !== kind || !ok(read)) {
+        diagnostics.push(diagnostic({ source: 'pack', severity: 'error', code: 'project.ASSET_INVALID', text: `${f.path} holds no ${kind}.`, file: f.path, evidence: 'validation' }));
+        continue;
+      }
+      // Named by the name inside it (`brick.jpg`, what faces and the bank name it by), not its file's (`brick.forgeasset`).
+      out.set(read.name, read);
+      sources.set(f.path, read.source);
+    }
+    return out;
+  };
+  const byName = (all: Map<string, ForgeAsset>): ((name: string) => ForgeAsset | null) => {
+    const lower = new Map([...all.keys()].map((n) => [n.toLowerCase(), n] as const));
+    return (name) => all.get(name) ?? all.get(lower.get(name.toLowerCase()) ?? '') ?? null;
+  };
+  const textures = readKind(PROJECT_TEXTURE_FILE, 'texture', (a) => !!a.blob(TEXTURE_IMAGE_BLOB));
+  const sounds = readKind(PROJECT_SOUND_FILE, 'sound', soundReadable);
+  const textureOf = byName(textures), soundOf = byName(sounds);
+  const texels = new Map<string, Promise<{ rgba: TextureRgba; opaque: boolean } | null>>();
   return {
     ids,
-    textures: named(PROJECT_TEXTURE_FILE),
-    sounds: named(PROJECT_SOUND_FILE),
-    geometryModels: named(PROJECT_GEOMETRY_MODEL_FILE),
+    textures: [...textures.keys()].sort(),
+    texture: textureOf,
+    textureRgba: (name) => {
+      const a = textureOf(name);
+      if (!a) return Promise.resolve(null);
+      let got = texels.get(a.name);
+      if (!got) texels.set(a.name, got = textureOfForgeAsset(a));
+      return got;
+    },
+    texturePng: (name) => textureOf(name)?.blob(TEXTURE_IMAGE_BLOB)?.bytes.slice() ?? null,
+    sounds: [...sounds.keys()].sort(),
+    sound: soundOf,
+    soundSample: async (name) => { const a = soundOf(name); return a ? (await soundSampleOf(a))?.slice() ?? null : null; },
+    geometryModels: [...new Set([...geometryNames, ...named(PROJECT_GEOMETRY_MODEL_LEGACY_FILE)])].sort(),
     files: [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
     asset: (assetId) => defs.get(assetId) ?? null,
-    member: (path) => byPath.get(path)?.slice() ?? null,
+    member: (path) => bytesAt(path)?.slice() ?? null,
+    sourceOf: (path) => sources.get(path) ?? null,
+    plainNameTaken: (kind, name) => {
+      const all = kind === 'texture' ? textures.keys() : kind === 'sound' ? sounds.keys() : geometryNames.values();
+      const stem = projectAssetStem(name).toLowerCase();
+      for (const n of all) if (n.toLowerCase() !== name.toLowerCase() && projectAssetStem(n).toLowerCase() === stem) return n;
+      return null;
+    },
     diagnostics,
   };
+}
+
+/**
+ * An older project's `.forgeasset` files renamed to their plain names (`textures/brick.jpg.forgeasset` to
+ * `textures/brick.forgeasset`; the Forge's owner (crispy, OT.R112), 2026-12-19: "I just want to see
+ * filename.forgeasset"), each by the name inside it, written back on the next save. One whose plain name another file
+ * already holds keeps its name (`kept`); it still reads, by the name inside it.
+ */
+export function renameProjectAssetFiles(files: readonly ProjectEntry[]): { files: ProjectEntry[]; renamed: string[]; kept: string[] } {
+  const renamed: string[] = [], kept: string[] = [];
+  const taken = new Set(files.map((f) => f.path.toLowerCase()));
+  const out = files.map((f) => {
+    const plain = PROJECT_TEXTURE_FILE.test(f.path) ? projectTexturePath : PROJECT_SOUND_FILE.test(f.path) ? projectSoundPath
+      : PROJECT_GEOMETRY_MODEL_FILE.test(f.path) ? projectGeometryModelPath : null;
+    if (!plain) return f;
+    const read = readForgeAsset(f.bytes, f.path);
+    if (Array.isArray(read)) return f;
+    const to = plain(read.name);
+    if (to === f.path) return f;
+    if (taken.has(to.toLowerCase())) { kept.push(read.name); return f; }
+    taken.delete(f.path.toLowerCase()); taken.add(to.toLowerCase());
+    renamed.push(read.name);
+    return { path: to, bytes: f.bytes };
+  });
+  return { files: out, renamed, kept };
 }
 
 /** The layout key a project prop's piece carries (`contentAssetKey` of its reference). */
