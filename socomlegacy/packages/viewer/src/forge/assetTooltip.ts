@@ -57,6 +57,15 @@ export function createAssetTooltip(doc: Document, options: AssetTooltipOptions) 
   let hoverTimer: ReturnType<typeof setTimeout> | null = null, pressTimer: ReturnType<typeof setTimeout> | null = null;
   let press: { x: number; y: number } | null = null, pinned = false, eatClick = false;
   /**
+   * Whether a tile's focus is the keyboard's or the pad's (the Forge's owner (crispy, OT.R112), 2026-12-20: "the hover
+   * window tooltip still shows sometimes, even if I am not hovering over it anymore"): a mouse press (a pick, a
+   * right-click's menu) focuses its tile too, and that focus kept the tip up once the pointer had left. A press of a
+   * tile marks the focus the pointer's until the next key; only a key's focus keeps the tip past a leave.
+   */
+  let pointerFocus = false;
+  const keyFocus = (): void => { pointerFocus = false; };
+  doc.addEventListener('keydown', keyFocus, true);
+  /**
    * FC2 (ours): the scroll the tooltip's own show caused. The contributor's dock gives the asset list a short height,
    * so the prop step's `scrollIntoView` (`page.ts` `stepAsset`, just before `activate`) and a keyboard or pad focus
    * scroll the list, and the browser dispatches that scroll event at the next frame -- after the tip was shown -- where
@@ -166,7 +175,7 @@ export function createAssetTooltip(doc: Document, options: AssetTooltipOptions) 
         const tile = tileOf(list, e.target);
         if (!tile || tileOf(list, e.relatedTarget) === tile) return;
         stopHover();
-        if (anchor === tile && !pinned && !tile.contains(doc.activeElement)) hide();
+        if (anchor === tile && !pinned && (pointerFocus || !tile.contains(doc.activeElement))) hide();
       }, on);
       list.addEventListener('focusin', (e) => {
         const tile = tileOf(list, e.target);
@@ -190,7 +199,7 @@ export function createAssetTooltip(doc: Document, options: AssetTooltipOptions) 
         hoverTimer = pending;
       }, on);
       list.addEventListener('pointerdown', (e) => {
-        if (e.pointerType !== 'touch') return;
+        if (e.pointerType !== 'touch') { pointerFocus = true; return; }   // its tile's focus is the mouse's
         if (pinned) hide();                                            // the next tap: away, and the tap is the list's
         const tile = tileOf(list, e.target);
         if (!tile) return;
@@ -235,6 +244,7 @@ export function createAssetTooltip(doc: Document, options: AssetTooltipOptions) 
     dispose(): void {
       if (disposed) return;
       disposed = true; hide();
+      doc.removeEventListener('keydown', keyFocus, true);
       lists.clear(); preview.dispose(); root.remove();
     },
   };

@@ -674,10 +674,17 @@ export class Effects {
    * commands) -- rooted at `node`, at `matrix`, an ambient run. `silent`: it and what it calls play no sound.
    */
   playProgram(program: EffectProgram, node: string, matrix: Matrix4, opts: { silent?: boolean } = {}): EffectHandle {
+    // A root naming one of the effect's own models (a weapon's flash, a tracer, a trail: MP2 `flash_fire` rooted at
+    // `muzzle_flash_m4`) is no place of a map: it is the model the run draws (`instanceOf`), and its own commands put it
+    // at the caller (-6, `place.node` here). Only a place's root is renamed to `node`.
+    // Its place then is a weapon's (`playRound`: the caller's node, and the point in it -- here the node's own origin):
+    // its TRANSLATE carries that point through the node's matrix, so the world point is never added twice.
     const nodes = program.nodes.slice();
-    nodes[program.root] = node;
+    const rootName = program.nodes[program.root];
+    const modelRoot = program.root > 0 && !!rootName && this.models.has(rootName);
+    if (!modelRoot) nodes[program.root] = node;
     this.sceneNodes.set(node, matrix);
-    const place: EffectPlace = { node: matrix, position: [matrix.elements[12]!, matrix.elements[13]!, matrix.elements[14]!] };
+    const place: EffectPlace = { node: matrix, position: modelRoot ? [0, 0, 0] : [matrix.elements[12]!, matrix.elements[13]!, matrix.elements[14]!] };
     // An ambient effect's run, as the map's own (`ambient`): its looping (`~`) sounds are the audio's emitters
     // (`./forge/forgeObjects` `forgeAmbientEmitters`), never a one-off play here; its other sounds play as they come.
     // FC2/FN-6 (ours; LATER 1041): `silent` goes into the run's context before its first update -- `start` runs every
@@ -1016,6 +1023,20 @@ export class Effects {
 
   /** Holds every effect where it is (the hook's, for a picture of a flash that lives three frames). */
   paused = false;
+
+  /**
+   * The Forge preview's observer (a browser adaptation, its Asset Inspector's timeline: `./forge/previewAssets`
+   * `effectPlayback`): told each command as a run begins it, the program's name with it. Null in the game; it changes
+   * nothing a run does.
+   */
+  onBegin: ((op: EffectOp, program: string) => void) | null = null;
+  /** The Forge preview's ear (the same adaptation): told each sound as it plays, its name fixed. Null in the game. */
+  onSound: ((name: string, at: Vec3, volume: number) => void) | null = null;
+
+  /** The particles drawn again for `camera` with no time passing (a paused preview turned round: its sprites face it). */
+  redraw(camera: Camera | null): void {
+    this.particles.redraw(camera);
+  }
 
   /** Every run and particle still ticks; only particle drawing preparation may wait for the next displayed frame. */
   update(dt: number, camera: Camera | null, drawFrame = true): void {
@@ -1373,6 +1394,7 @@ export class Effects {
   }
 
   private begin(op: EffectOp, run: EffectRun): OpTick | void {
+    this.onBegin?.(op, run.program.name);
     const ctx = run.context as RunContext;
     switch (op.op) {
       case 'fireWeapon': {
@@ -1507,6 +1529,7 @@ export class Effects {
     this.sounds.push(name);
     if (this.sounds.length > 64) this.sounds.splice(0, this.sounds.length - 64);
     this.sound(name, at, volume);
+    this.onSound?.(name, at, volume);
   }
 
   /** `OBJECT_MOTION` on a run's node: the launch now, the flight in its tick. */
@@ -1559,3 +1582,52 @@ function heightOf(object: Object3D): number {
 }
 
 
+
+/**
+ * Whether effect `name` (in `programs`, by name, case aside) puts out particles only as its caller moves: each particle
+ * command it runs -- its own and those of what it CALLs -- a source that follows the caller or its own root (-6, -7) and
+ * emits by distance moved (`perDistance`), and at least one. A tracer's puffs, a rocket's trail, a muzzle's smoke: the
+ * game moves their node (the round, the gun); standing still they put out nothing, in the original too. The Forge's
+ * preview (`./forge/previewAssets` `ambientPreview`) carries such an effect across its frame so it shows; the game's own
+ * play is unchanged.
+ */
+export function emitsOnlyByDistance(programs: readonly EffectProgram[], name: string): boolean {
+  const byName = new Map(programs.map((p) => [p.name.toLowerCase(), p]));
+  let byDistance = 0, other = 0;
+  const seen = new Set<string>();
+  const walk = (n: string): void => {
+    const key = n.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    const p = byName.get(key);
+    if (!p) return;
+    for (const s of p.sequences) for (const op of s.ops) {
+      if (op.op === 'call') walk(op.anim);
+      else if (op.op === 'particles') {
+        const src = op.source;
+        if (src.perDistance && src.follow && (src.node === NODE_CALLER || src.node === NODE_ROOT)) byDistance++; else other++;
+      }
+    }
+  };
+  walk(name);
+  return byDistance > 0 && other === 0;
+}
+
+/**
+ * Whether the program `name` holds a zAnim `LIGHT`, itself or through the programs it calls (case aside, each once):
+ * the Forge's preview lays a floor under such an effect (`./forge/previewAssets` `FORGE_PREVIEW_LIGHT_FLOOR_ADAPTATION`),
+ * since a light draws only as a pass over the surfaces in its reach (`./effectLights`, research 89 §10).
+ */
+export function holdsLight(programs: readonly EffectProgram[], name: string): boolean {
+  const byName = new Map(programs.map((p) => [p.name.toLowerCase(), p]));
+  const seen = new Set<string>();
+  const walk = (n: string): boolean => {
+    const key = n.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    const p = byName.get(key);
+    if (!p) return false;
+    return p.sequences.some((s) => s.ops.some((op) => op.op === 'light' || (op.op === 'call' && walk(op.anim))));
+  };
+  return walk(name);
+}

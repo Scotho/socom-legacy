@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Box3, BoxGeometry, Group, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, Vector3 } from 'three';
+import { Box3, BoxGeometry, Group, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, Vector3, type Object3D } from 'three';
 import { FsAssetSource } from '@s2u/archive/node';
 import { buildGrid, type CollisionOwner, type EffectOp, type EffectProgram, type GridParams, type WorldPoly, type ZAnimLight } from '@s2u/scene';
 import { fixture, FIXTURES_ABSENT } from '../../archive/test/fixtures';
 import { effectsFromDisc, type EffectData } from '../src/effectData';
 import { soundFor } from '@s2u/sound';
-import { Effects, impactAnimation, markTable, MAX_EFFECT_RUNS_ADAPTATION, muzzleAnimation, rangeTestHolds, RIPPLES, speedClass, valveApply, valveTest } from '../src/effects';
+import { Effects, emitsOnlyByDistance, impactAnimation, markTable, MAX_EFFECT_RUNS_ADAPTATION, muzzleAnimation, rangeTestHolds, RIPPLES, speedClass, valveApply, valveTest } from '../src/effects';
 import { flatCorners, rotatedCorners } from '../src/particles';
 import { EffectLights } from '../src/effectLights';
 
@@ -689,5 +689,75 @@ describe('FN-6: playProgram({ silent: true }) is silent from its first update, a
     fx.playProgram(caller, 'node_y', new Matrix4());
     tick();
     expect(heard).toEqual(['ONE_OFF', 'CALLED']);
+  });
+});
+
+describe("a program rooted at a model plays in place with its model (the Forge's preview, its emitters: `playProgram`)", () => {
+  // The disc's weapon flashes, tracers and trails (MP2 `flash_fire`: root `muzzle_flash_m4`, its `fire_fix` moving the
+  // root (-7) onto the caller (-6) and turning it on): the root names the effect's own model, not a place of the map.
+  const prog: EffectProgram = {
+    name: 'flash_like', root: 1, flags: 0, nodes: ['NA', 'flash_model'],
+    sequences: [{ name: 'fix', activation: 1, ops: [
+      { op: 'translate', node: -7, ref: -6, flags: 2, xyz: [0, 0, 0] } as EffectOp,
+      { op: 'active', node: -7, on: true } as EffectOp,
+      { op: 'wait', seconds: 100, range: 0, frames: null },
+    ] }],
+  };
+  const rig = (): Effects => {
+    const fx = new Effects(() => 0.5, () => {});
+    fx.setData({
+      archive: 'T', models: [{ name: 'flash_model', parts: [] }], textures: [], absent: [], materials: ['UNKNOWN'], defaultMaterial: 0, marks: [], footprints: [],
+      ambient: [], sceneNodes: [], hitAnims: [], missing: [], programs: [prog],
+    });
+    return fx;
+  };
+  const shown = (fx: Effects): Object3D[] => {
+    const out: Object3D[] = [];
+    fx.object.traverseVisible((o) => { if (o.name === 'flash_model') out.push(o); });
+    return out;
+  };
+
+  it('its model is drawn at the place it is played', () => {
+    const fx = rig();
+    expect(fx.playProgram(prog, 'forge_preview', new Matrix4().makeTranslation(5, 0, 7))).not.toBeNull();
+    fx.update(1 / 30, new PerspectiveCamera());
+    const [model] = shown(fx);
+    expect(model, 'the model drawn').toBeDefined();
+    model!.updateWorldMatrix(true, false);
+    expect(new Vector3().setFromMatrixPosition(model!.matrixWorld).toArray()).toEqual([5, 0, 7]);
+  });
+
+  it('playAt by name: the same', () => {
+    const fx = rig();
+    expect(fx.playAt('flash_like', 'forge_preview', new Matrix4())).not.toBeNull();
+    fx.update(1 / 30, new PerspectiveCamera());
+    expect(shown(fx)).toHaveLength(1);
+  });
+});
+
+describe("emitsOnlyByDistance: an effect whose particles come only as its caller moves (the Forge's preview carries it)", () => {
+  const src = (perDistance: boolean, node = -6, follow = true) => ({ op: 'particles', source: { name: 'p', node, follow, perDistance, setActive: true } }) as unknown as EffectOp;
+  const prog = (name: string, ops: EffectOp[]): EffectProgram => ({ name, root: 0, flags: 0, nodes: ['NA'], sequences: [{ name: 's0', activation: 1, ops }] });
+  const list = [
+    prog('trail', [src(true)]),
+    prog('puff', [src(false)]),
+    prog('mixed', [src(true), src(false)]),
+    prog('calls_trail', [{ op: 'call', anim: 'trail' } as EffectOp]),
+    prog('calls_self', [{ op: 'call', anim: 'calls_self' } as EffectOp]),
+    prog('fixed_node', [src(true, 1, false)]),
+    prog('nothing', [{ op: 'wait', seconds: 1, range: 0, frames: null }]),
+  ];
+  it('names the trail, and an effect that calls one; not one that also emits in place, nor one with no particles', () => {
+    expect(emitsOnlyByDistance(list, 'trail')).toBe(true);
+    expect(emitsOnlyByDistance(list, 'TRAIL')).toBe(true);
+    expect(emitsOnlyByDistance(list, 'calls_trail')).toBe(true);
+    expect(emitsOnlyByDistance(list, 'puff')).toBe(false);
+    expect(emitsOnlyByDistance(list, 'mixed')).toBe(false);
+    expect(emitsOnlyByDistance(list, 'nothing')).toBe(false);
+    expect(emitsOnlyByDistance(list, 'calls_self')).toBe(false);
+    expect(emitsOnlyByDistance(list, 'missing')).toBe(false);
+  });
+  it('a source held at a node of its own that does not follow it is no trail of its caller', () => {
+    expect(emitsOnlyByDistance(list, 'fixed_node')).toBe(false);
   });
 });

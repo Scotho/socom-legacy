@@ -4201,6 +4201,59 @@ body.fx-no-project-open .fx-dg-tab:not([data-forge-tab="viewport"]) { opacity: 0
 .fx-asset-timeline { flex: 1; min-width: 40px; align-self: center; }
 .fx-asset-stage-timeline > span, .fx-asset-timeline > span { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--fx-gold); }
 
+/* An effect's timeline bar along the Asset Inspector's viewport foot (`./assetMode` `transport`): restart, a frame back,
+   play / pause, a frame on, loop, speed, the track with the effect's steps marked by kind, the time. Built on the --fx-*
+   aliases, so the SOCOM and Dark themes both draw it; its presses are its own. */
+.fx-asset-transport {
+  position: absolute; left: 50%; bottom: var(--s2u-space-3); transform: translateX(-50%); z-index: 3;
+  display: flex; align-items: center; gap: 2px; width: min(760px, calc(100% - 180px)); min-width: 360px;
+  padding: 4px var(--s2u-space-2); border: 1px solid var(--fx-edge); border-radius: var(--fx-radius);
+  background: color-mix(in srgb, var(--fx-panel) 92%, transparent); box-shadow: var(--fx-lift); pointer-events: auto;
+}
+.fx-asset-transport[hidden] { display: none; }
+.fx-asset-transport-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; flex: none;
+  border: 0; border-radius: var(--fx-radius); background: transparent; color: var(--fx-ico-quiet); cursor: pointer;
+}
+.fx-asset-transport-btn .fx-ico { width: 16px; height: 16px; }
+.fx-asset-transport-btn:hover { background: var(--fx-hover); color: var(--fx-text); }
+.fx-asset-transport-btn.is-on { color: var(--fx-gold); }
+.fx-asset-transport-btn:focus-visible, .fx-asset-transport-speed:focus-visible, .fx-asset-transport-scrub:focus-visible {
+  outline: 2px solid var(--fx-gold); outline-offset: 1px;
+}
+.fx-asset-transport-speed {
+  flex: none; height: 24px; margin: 0 var(--s2u-space-1); padding: 0 4px; font: var(--fx-type-control); color: var(--fx-text);
+  border: 1px solid var(--fx-control-edge); border-radius: var(--fx-radius); background: var(--fx-panel-2);
+}
+.fx-asset-transport-track { position: relative; flex: 1 1 auto; min-width: 80px; height: 26px; margin: 0 var(--s2u-space-1); }
+.fx-asset-transport-marks { position: absolute; inset: 0; pointer-events: none; }
+/* A step's mark: a tick above the track, coloured by kind (sound, light, particles, a call, the model). */
+.fx-asset-transport-mark {
+  position: absolute; top: 2px; width: 3px; height: 8px; margin-left: -1px; border-radius: 1px; background: var(--fx-dim);
+  pointer-events: auto; cursor: default;
+}
+.fx-asset-transport-mark[data-kind="sound"] { background: color-mix(in srgb, var(--fx-gold) 40%, #3d8bff); }
+.fx-asset-transport-mark[data-kind="light"] { background: var(--fx-gold-hi, var(--fx-gold)); }
+.fx-asset-transport-mark[data-kind="particles"] { background: color-mix(in srgb, var(--fx-text) 70%, #35d07f); }
+.fx-asset-transport-mark[data-kind="call"] { background: var(--fx-text); opacity: .55; }
+.fx-asset-transport-mark[data-kind="model"] { background: var(--fx-danger); }
+.fx-asset-transport-scrub {
+  --fx-progress: 0%;
+  position: absolute; left: 0; right: 0; bottom: 3px; width: 100%; height: 12px; margin: 0; background: transparent;
+  -webkit-appearance: none; appearance: none; cursor: pointer;
+}
+.fx-asset-transport-scrub::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px;
+  background: linear-gradient(to right, var(--fx-gold) var(--fx-progress), color-mix(in srgb, var(--fx-text) 16%, transparent) var(--fx-progress));
+}
+.fx-asset-transport-scrub::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--fx-text) 16%, transparent); }
+.fx-asset-transport-scrub::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--fx-gold); }
+.fx-asset-transport-scrub::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 10px; height: 10px; margin-top: -3px; border-radius: 50%; border: 0; background: var(--fx-text-strong, var(--fx-text));
+}
+.fx-asset-transport-scrub::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; border: 0; background: var(--fx-text-strong, var(--fx-text)); }
+.fx-asset-transport-time { flex: none; min-width: 92px; text-align: right; font: var(--fx-type-mono); color: var(--fx-dim); font-variant-numeric: tabular-nums; }
+
 /* Files dragged over the Assets panel from outside (`./page` `importFiles`): a dashed frame over the panel, never in the drop's way. */
 .fx-assets-pane { position: relative; }
 .fx-asset-drop {

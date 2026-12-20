@@ -155,7 +155,7 @@ import type { SoundBankKind, WeaponSoundEntry } from '../soundData';
 import { SOUND_CATEGORIES, SOUND_CATEGORY_WORDS, soundCategoryOf, type SoundCategory } from './soundCategory';
 import { COMMON_SCRIPT_EFFECTS, commonScriptNames, lentAccessAssets, lentScriptAssets, mergeLent, scriptEffectsOf, scriptSoundsOf, scriptSteps, type LentScriptAssets } from './scriptAssets';
 import { ambientProgramsOf, programRepeatOf, programWorkOf, EFFECT_ASSET_PREFIX, effectOfAssetName, FORGE_SCRIPT_LOOP_WAIT_ADAPTATION, FORGE_SCRIPT_OBJECT, forgeAmbientEmitters, isScriptObject, withMapScript, scriptOfProgram, SOUND_ASSET_PREFIX, scriptObjectData, soundOfAssetName, withForgeObjects, type AmbientProgram } from './forgeObjects';
-import { ambientPreview, playAmbientSounds, previewSounds } from './previewAssets';
+import { ambientPreview, playAmbientSounds, previewSounds, previewVoice } from './previewAssets';
 import { createAssetPreview } from './assetPreview';
 import { censusOfCopies, censusOptions, copiesOf, DEFAULT_LADDER, ladderPropsOf, type CopyKind, type MapCensus, type MapCopies } from './mapCensus';
 import { turnFacade } from '../facade';
@@ -21912,13 +21912,17 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (o?.kind === 'ambient') {
       const effect = effectOfAssetName(o.name);
       const kind = effect !== null ? 'Effect' : 'Emitter';
-      // Its particles live, played again as each run ends (the Inspector's look round, as an emitter runs on its map).
-      const live = await ambientPreview(archives.sourceRequest(), o.source, effect ?? o.name, false, () => true).catch(() => null);
-      if (!live) { say(`${effect ?? o.name} could not be drawn in the Asset Inspector`, true); return null; }
-      const words = tileWords(asset, kind, o.source) ?? '';
-      const sounds = effect === null && /\bsound\b/.test(words);
+      // Its particles live, played again as each run ends (the Inspector's look round, as an emitter runs on its map) --
+      // until its timeline's Loop says otherwise; dry-run a game frame at a time, for its timeline's marks.
+      // Its sounds from its own steps, as its timeline reaches them (the Forge's owner (crispy, OT.R112), 2026-12-20: "can we
+      // control sound in the slider as well for effects that have sound"), at the asset browser's preview volume; heard
+      // from the start under its Sound on hover, as the old Play started an emitter's.
+      const voice = await previewVoice(archives.sourceRequest(), o.source, () => assetPreviewVolume).catch(() => null);
+      const live = await ambientPreview(archives.sourceRequest(), o.source, effect ?? o.name, false, () => true, true, voice ?? undefined).catch(() => null);
+      if (!live) { voice?.dispose(); say(`${effect ?? o.name} could not be drawn in the Asset Inspector`, true); return null; }
+      live.playback.setMuted(!assetHoverSound);
       return { asset, title: (effect ?? o.name).trim(), kind, model: live.object, unitsPerMetre, source: sourceWords(o.source),
-        facts: facts(kind, o.source), progress: live.progress, ...(sounds ? { play: playOf(o.source, o.name), autoplay: assetHoverSound } : {}), dispose: live.dispose };
+        facts: facts(kind, o.source), playback: live.playback, dispose: () => { live.dispose(); voice?.dispose(); } };
     }
     const g = parseGeometryAsset(asset);
     if (!o && !g) { say(`${asset} is not an asset the Asset Inspector opens`, true); return null; }
@@ -23018,7 +23022,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         frame: () => new Promise<void>((res) => { requestAnimationFrame(() => res()); }),
       }),
       // Asset mode's Inspector too while it is on (its hulls' rows and presses, `./assetMode`).
-      controlRoots: () => ({ toolbar: top, tools: toolsRow, palette: toolsPalette, panel: toolDock.root, ...(assetOn && assetMode ? { asset: assetMode.inspector } : {}) }),
+      controlRoots: () => ({ toolbar: top, tools: toolsRow, palette: toolsPalette, panel: toolDock.root, ...(assetOn && assetMode ? { asset: assetMode.inspector, timeline: assetMode.timeline } : {}) }),
       where: () => {
         const now = editModeNow();
         return now === 'object' || now === 'navigation' || now === 'asset' ? { mode: now, layer: null } : { mode: 'geometry', layer: now === 'modelling' ? 'geometry' : now };

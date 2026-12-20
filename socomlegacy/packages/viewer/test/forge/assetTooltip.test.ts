@@ -74,6 +74,29 @@ describe('FUI-22 D1: the asset list\'s one tooltip preview', () => {
     expect(r.tip.shown()).toBeNull();
   });
 
+  it('a tile the mouse pressed (a click, a right-click) is not a keyboard focus: leaving it hides the tooltip', async () => {
+    // The Forge's owner (crispy, OT.R112), 2026-12-20: "the hover window tooltip still shows sometimes, even if I am not
+    // hovering over it anymore". A press focuses its tile's button; the focus kept the tip up after the pointer left (to
+    // its context menu, the viewport, the Asset Inspector).
+    vi.useFakeTimers();
+    const r = rig();
+    const button = r.tiles[0]!.querySelector('button')!;
+    r.pointer('pointerover', button);
+    vi.advanceTimersByTime(ASSET_TIP_HOVER_MS);
+    r.pointer('pointerdown', button, { button: 2 });
+    button.focus();
+    r.tip.activate('MP2:crate');                                        // the page's pick of the pressed tile
+    expect(r.tip.root.hidden).toBe(false);
+    r.pointer('pointerout', button, { relatedTarget: document.body });
+    expect(r.tip.root.hidden, 'left with the mouse').toBe(true);
+    // A keyboard focus after it is the keyboard's again: kept while the pointer is elsewhere.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    r.tiles[1]!.querySelector('button')!.focus();
+    expect(r.tip.root.hidden).toBe(false);
+    r.pointer('pointerout', r.tiles[1]!.firstElementChild!, { relatedTarget: document.body });
+    expect(r.tip.root.hidden, 'a keyboard focus stays').toBe(false);
+  });
+
   it('the asset picked for placement is shown beside its tile at once (activate)', async () => {
     const r = rig();
     r.tip.activate('MP2:barrel');

@@ -125,12 +125,22 @@ function shadowTexture(): DataTexture {
  * What of a staged prop is drawn: its visible meshes' bounds alone -- an unseen pick box, a hidden guide or an editor
  * mark would make a small prop a speck in its tile (the owner, 2026-11-11: small props "hard to see").
  */
+/**
+ * A preview's own frame (`./previewAssets` `ambientPreview`'s unseen box, `forgePreviewFrame`), or null: an effect's
+ * particles come and go -- and its batches still hold its dry run's cloud when it is shown -- so the hover and the
+ * Asset Inspector (`./assetMode`) frame on this box, never on what the effect has drawn.
+ */
+export function previewFrameOf(object: Object3D): Object3D | null {
+  let framed: Object3D | null = null;
+  object.traverse((child) => { if (!framed && child.userData['forgePreviewFrame'] === true) framed = child; });
+  return framed;
+}
+
 function drawnBounds(object: Object3D): Box3 {
   const box = new Box3(), part = new Box3();
   object.updateMatrixWorld(true);
   // A preview that names its own frame (an effect's: its particles come and go) is framed on that.
-  let framed: Object3D | null = null;
-  object.traverse((child) => { if (!framed && child.userData['forgePreviewFrame'] === true) framed = child; });
+  const framed = previewFrameOf(object);
   if (framed) return new Box3().setFromObject(framed, true);
   const seen = (o: Object3D): boolean => { for (let at: Object3D | null = o; at; at = at.parent) if (!at.visible) return false; return true; };
   object.traverse((child) => {

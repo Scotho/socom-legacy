@@ -574,6 +574,11 @@ export class ParticleGeometry<M extends ParticleMaterial> {
     return g;
   }
 
+  /** The batches written again for `camera`, nothing stepped (`Effects.redraw`). */
+  redraw(camera: Camera | null): void {
+    this.draw(camera);
+  }
+
   private draw(camera: Camera | null): void {
     for (const pool of this.meshes.values()) for (const { mesh } of pool) mesh.visible = false;
     if (!camera || this.particles.length === 0) { this.clearDrawReferences(); return; }

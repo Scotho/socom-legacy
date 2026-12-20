@@ -4,6 +4,9 @@ import type { WorldPoly } from '@s2u/scene';
 import { HULL_PROP_COLOUR, hullViewBuffers } from './hull';
 import { EditHistory, fitShape, hullPoints, moveBoxFace, SHAPE_KINDS, SHAPE_NAMES, SHAPE_SIDES_DEFAULT, SHAPE_SIDES_MAX, SHAPE_SIDES_MIN, type PropHullEdit, type ShapeKind, type V3 } from './propEdit';
 import { scrubNumber } from './scrub';
+import { previewFrameOf } from './assetPreview';
+import type { EffectPlayback } from './previewAssets';
+import { GAME_FRAME_DT } from '@s2u/scene';
 
 /**
  * Asset mode (the Forge's owner (crispy, OT.R112), 2026-12-17: "should we generalize this to just be an asset
@@ -41,6 +44,8 @@ export interface AssetSession {
    * sound in the viewport"): as its hover preview plays it, under the asset browser's Sound on hover.
    */
   readonly autoplay?: boolean;
+  /** An effect's play (`./previewAssets` `effectPlayback`): the viewport's timeline bar, its steps marked. */
+  readonly playback?: EffectPlayback;
   /** Where its own run stands, 0 to 1, or null (an effect's particles): the Asset section's timeline while nothing else plays. */
   progress?(): number | null;
   /** The Asset section's Source words; by default the disc's (`readOnly`) or the project's. */
@@ -130,6 +135,8 @@ export interface AssetMode {
   pointUnder(clientX: number, clientY: number): Vector3 | null;
   /** Once a frame before the draw: the face handles kept their size on the screen. */
   frameTick(): void;
+  /** The viewport's timeline bar for an effect (its controls an agent's, `editor.controls` area `timeline`). */
+  readonly timeline: HTMLElement;
   dispose(): void;
 }
 
@@ -195,13 +202,130 @@ export function createAssetMode(host: AssetModeHost): AssetMode {
     tag(host.doc, 'div', 'fx-asset-stage-empty-text', 'Select an asset in the Assets panel to view it, or one of your project\u2019s to edit it.'));
   emptyNote.hidden = true;
   host.pointer.append(emptyNote);
-  const drawEmpty = (): void => { emptyNote.hidden = !on || session !== null; flatCard.hidden = !on || !session?.flat; };
+  const drawEmpty = (): void => { emptyNote.hidden = !on || session !== null; flatCard.hidden = !on || !session?.flat; transport.hidden = !on || !session?.playback; };
   // A flat asset's card over the stage (`AssetSession.flat`): a texture's picture on a checker, or a sound's speaker,
   // its name and its timeline -- never in the pointer's way (its Play is the Inspector's).
   const flatCard = tag(host.doc, 'div', 'fx-asset-stage-flat');
   flatCard.hidden = true;
   host.pointer.append(flatCard);
   const flatBar = tag(host.doc, 'span');
+  // An effect's timeline bar along the viewport's foot (the Forge's owner (crispy, OT.R112), 2026-12-20: "just do 1 and
+  // 2 for now": play / pause, restart, a frame's step, speed, loop; a timeline with the effect's steps marked). A browser
+  // adaptation: the game plays an effect once at its pace; this is the preview's play only (`./previewAssets`
+  // `effectPlayback`). Its presses are its own -- the viewport's camera and picks never hear them.
+  const transport = tag(host.doc, 'div', 'fx-asset-transport');
+  transport.setAttribute('role', 'group');
+  transport.setAttribute('aria-label', 'Timeline');
+  transport.hidden = true;
+  for (const type of ['pointerdown', 'pointerup', 'click', 'dblclick', 'wheel', 'contextmenu'] as const) transport.addEventListener(type, (e) => e.stopPropagation());
+  const svg = (d: string): string => `<svg class="fx-ico" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+  const ICONS = {
+    play: svg('<path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/>'),
+    pause: svg('<path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor" stroke="none"/>'),
+    restart: svg('<path d="M6 5v14"/><path d="M19 5v14L9 12z" fill="currentColor" stroke="none"/>'),
+    back: svg('<path d="M17 6v12l-8-6z" fill="currentColor" stroke="none"/><path d="M7 6v12"/>'),
+    forward: svg('<path d="M7 6v12l8-6z" fill="currentColor" stroke="none"/><path d="M17 6v12"/>'),
+    loop: svg('<path d="M4 11V9a3 3 0 0 1 3-3h11l-3-3M20 13v2a3 3 0 0 1-3 3H6l3 3"/>'),
+    sound: svg('<path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>'),
+    muted: svg('<path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5"/>'),
+  };
+  const tbtn = (label: string, icon: string, title: string): HTMLButtonElement => {
+    const b = tag(host.doc, 'button', 'fx-asset-transport-btn');
+    b.type = 'button';
+    b.setAttribute('aria-label', label);
+    b.title = title;
+    b.innerHTML = icon;
+    return b;
+  };
+  const restartBtn = tbtn('Restart', ICONS.restart, 'Back to its start');
+  const backBtn = tbtn('Step back a frame', ICONS.back, 'One game frame back (the original\u2019s 29.97 Hz frame), paused');
+  const playPause = tbtn('Pause', ICONS.pause, 'Pause it');
+  const forwardBtn = tbtn('Step forward a frame', ICONS.forward, 'One game frame on (the original\u2019s 29.97 Hz frame), paused');
+  const loopBtn = tbtn('Loop', ICONS.loop, 'Play it again at its end');
+  loopBtn.setAttribute('aria-pressed', 'true');
+  // Its sounds as the playhead reaches them (`EffectPlayback.muted`): on, or silenced.
+  const soundBtn = tbtn('Sound', ICONS.sound, 'Its sounds, as the timeline reaches them (the asset browser\u2019s preview volume)');
+  soundBtn.setAttribute('aria-pressed', 'true');
+  const speedSel = tag(host.doc, 'select', 'fx-asset-transport-speed');
+  speedSel.setAttribute('aria-label', 'Speed');
+  speedSel.title = 'Its speed';
+  const track = tag(host.doc, 'div', 'fx-asset-transport-track');
+  const marksLayer = tag(host.doc, 'div', 'fx-asset-transport-marks');
+  const scrub = tag(host.doc, 'input', 'fx-asset-transport-scrub');
+  scrub.type = 'range';
+  scrub.min = '0';
+  scrub.step = String(GAME_FRAME_DT);
+  scrub.setAttribute('aria-label', 'Time');
+  track.append(marksLayer, scrub);
+  const timeWords = tag(host.doc, 'span', 'fx-asset-transport-time');
+  transport.append(restartBtn, backBtn, playPause, forwardBtn, loopBtn, soundBtn, speedSel, track, timeWords);
+  host.pointer.append(transport);
+  const secs = (t: number): string => t.toFixed(2);
+  let shownPlaying: boolean | null = null, shownTime = '', scrubbing = false;
+  /** The bar as the playback stands, each frame (`frameTick`). */
+  const drawTransport = (): void => {
+    const pb = session?.playback;
+    if (!pb || transport.hidden) return;
+    const now = pb.playing();
+    if (now !== shownPlaying) {
+      shownPlaying = now;
+      playPause.setAttribute('aria-label', now ? 'Pause' : 'Play');
+      playPause.title = now ? 'Pause it' : 'Play it';
+      playPause.innerHTML = now ? ICONS.pause : ICONS.play;
+    }
+    const t = Math.min(pb.time(), pb.span());
+    const words = `${secs(t)} / ${pb.length() === null ? `${secs(pb.span())}+` : secs(pb.span())} s`;
+    if (words !== shownTime) { shownTime = words; timeWords.textContent = words; }
+    if (!scrubbing) scrub.value = String(t);
+    scrub.style.setProperty('--fx-progress', `${Math.round(pb.progress() * 1000) / 10}%`);
+    loopBtn.setAttribute('aria-pressed', String(pb.looping()));
+    loopBtn.classList.toggle('is-on', pb.looping());
+    const heard = !pb.muted();
+    if (soundBtn.getAttribute('aria-pressed') !== String(heard)) {
+      soundBtn.setAttribute('aria-pressed', String(heard));
+      soundBtn.classList.toggle('is-on', heard);
+      soundBtn.innerHTML = heard ? ICONS.sound : ICONS.muted;
+    }
+  };
+  /** The bar made for a session's playback: its marks, its span, its speeds. */
+  const buildTransport = (pb: EffectPlayback | undefined): void => {
+    shownPlaying = null; shownTime = '';
+    marksLayer.replaceChildren();
+    speedSel.replaceChildren();
+    if (!pb) return;
+    const span = pb.span();
+    scrub.max = String(span);
+    for (const m of pb.markers) {
+      const mark = tag(host.doc, 'span', 'fx-asset-transport-mark');
+      mark.dataset['kind'] = m.kind;
+      mark.style.left = `${Math.round((span > 0 ? m.t / span : 0) * 1000) / 10}%`;
+      mark.title = `${secs(m.t)} s \u2014 ${m.kind}: ${m.labels.join(', ')}`;
+      marksLayer.append(mark);
+    }
+    for (const v of pb.speeds) {
+      const o = tag(host.doc, 'option', '', `${v}\u00d7`);
+      o.value = String(v);
+      speedSel.append(o);
+    }
+    speedSel.value = String(pb.speed());
+    drawTransport();
+  };
+  const withPlayback = (f: (pb: EffectPlayback) => void) => (): void => { const pb = session?.playback; if (pb) { f(pb); drawTransport(); } };
+  playPause.addEventListener('click', withPlayback((pb) => pb.setPlaying(!pb.playing())));
+  restartBtn.addEventListener('click', withPlayback((pb) => pb.restart()));
+  forwardBtn.addEventListener('click', withPlayback((pb) => pb.step()));
+  backBtn.addEventListener('click', withPlayback((pb) => { pb.setPlaying(false); pb.seek(Math.max(0, pb.time() - GAME_FRAME_DT)); }));
+  loopBtn.addEventListener('click', withPlayback((pb) => pb.setLooping(!pb.looping())));
+  soundBtn.addEventListener('click', withPlayback((pb) => pb.setMuted(!pb.muted())));
+  speedSel.addEventListener('change', withPlayback((pb) => pb.setSpeed(Number(speedSel.value))));
+  // A drag along the track: paused while it is held, the run replayed to the time under it (`EffectPlayback.seek`).
+  let resume = false;
+  scrub.addEventListener('pointerdown', () => { const pb = session?.playback; if (!pb) return; scrubbing = true; resume = pb.playing(); pb.setPlaying(false); });
+  const endScrub = (): void => { if (!scrubbing) return; scrubbing = false; if (resume) session?.playback?.setPlaying(true); resume = false; drawTransport(); };
+  scrub.addEventListener('pointerup', endScrub);
+  scrub.addEventListener('pointercancel', endScrub);
+  scrub.addEventListener('change', endScrub);
+  scrub.addEventListener('input', withPlayback((pb) => pb.seek(Number(scrub.value))));
   const drawFlat = (s: AssetSession | null): void => {
     flatCard.replaceChildren();
     flatCard.classList.remove('is-picture', 'is-sound');
@@ -629,7 +753,8 @@ export function createAssetMode(host: AssetModeHost): AssetMode {
     zoomRow.hidden = !session?.flat || !('picture' in session.flat);
     hullSec.fold.hidden = !session || (!session.readOnly && !session.edit);
     assetSizeRow.hidden = !session || !!session.flat;
-    playRow.hidden = !session?.play && !session?.progress;
+    // An effect's play is its timeline bar over the viewport: no Preview row beside it.
+    playRow.hidden = (!session?.play && !session?.progress) || !!session?.playback;
     playBtn.hidden = !session?.play;
     factRows.replaceChildren();
     for (const [k, v] of session?.facts ?? []) row(factRows, k, words(v));
@@ -781,6 +906,7 @@ export function createAssetMode(host: AssetModeHost): AssetMode {
   // the camera's buttons (right, middle, Alt) pass to the camera.
   const onDown = (e: PointerEvent): void => {
     if (!on || e.button !== 0 || e.altKey || host.navigating()) return;
+    if (transport.contains(e.target as Node)) return;                // the timeline bar's own press (a drag along its track)
     e.stopImmediatePropagation();
     e.preventDefault();
     down = { x: e.clientX, y: e.clientY };
@@ -849,6 +975,7 @@ export function createAssetMode(host: AssetModeHost): AssetMode {
     release();
     session = s;
     drawFlat(s);
+    buildTransport(s?.playback);
     zoom = 1; panX = 0; panY = 0; panFrom = null;
     drawZoom();
     playingNow = !playingNow;                    // the Play row drawn anew (`drawPlay`)
@@ -857,7 +984,8 @@ export function createAssetMode(host: AssetModeHost): AssetMode {
     if (s) {
       upm = s.unitsPerMetre;
       modelHolder.add(s.model);
-      bounds.setFromObject(s.model);
+      // An effect's on its preview's own frame, as the hover frames it (`previewFrameOf`); any other asset on itself.
+      bounds.setFromObject(previewFrameOf(s.model) ?? s.model);
       size.copy(bounds.isEmpty() ? new Vector3(10, 10, 10) : bounds.getSize(new Vector3()));
       reach = Math.max(size.x, size.y, size.z, 1e-3);
       const cell = 10 ** Math.floor(Math.log10(reach / 2));
@@ -911,7 +1039,8 @@ export function createAssetMode(host: AssetModeHost): AssetMode {
     redo: () => { if (session?.edit) restore(history.redo()); },
     remove: () => { if (session?.edit && picked >= 0) remove.click(); },
     pointUnder,
-    frameTick: () => { for (const m of handles) handleScale(m); drawPlay(); },
+    frameTick: () => { for (const m of handles) handleScale(m); drawPlay(); drawTransport(); },
+    timeline: transport,
     dispose() {
       host.pointer.removeEventListener('pointerdown', onDown, true);
       host.pointer.removeEventListener('pointermove', onMove, true);

@@ -331,8 +331,8 @@ export const FORGE_OPERATIONS = [
   }, ['asset', 'at'])),
   // A browser adaptation (FG.R2): the editor's own controls (toolbar, palette, Tool panel) and the viewport's pointer, so
   // every tool, brush and setting runs its own code (viewer/src/forge/agent/controls.ts, pointer.ts).
-  op('editor.controls', 'inspect', 'List the controls drawn now -- the toolbar\'s tools, the viewport palette, the Tool panel\'s Mode and Tool Properties (brush size, strength, scatter, Create\'s shape, Clip, Mirror, vertex colour, surface, the AI map\'s brush) -- each with its key, kind, value, options and range; area (toolbar, tools, palette, panel) and query narrow it', objectOf({
-    area: choice('toolbar', 'tools', 'palette', 'panel'), query: text,
+  op('editor.controls', 'inspect', 'List the controls drawn now -- the toolbar\'s tools, the viewport palette, the Tool panel\'s Mode and Tool Properties (brush size, strength, scatter, Create\'s shape, Clip, Mirror, vertex colour, surface, the AI map\'s brush), and in the Asset Inspector its sections (asset) and an effect\'s timeline bar (timeline: Play/Pause, Restart, a frame\'s step either way, Loop, Speed, Time) -- each with its key, kind, value, options and range; area and query narrow it', objectOf({
+    area: choice('toolbar', 'tools', 'palette', 'panel', 'asset', 'timeline'), query: text,
   }, [])),
   op('editor.control', 'edit', 'Work one control by its key (editor.controls) as a hand does: press a button or a tool, tick a box, set a field or a list (value); a toggle is pressed only where value differs', objectOf({
     key: { type: 'string', maxLength: 240 }, value: {},

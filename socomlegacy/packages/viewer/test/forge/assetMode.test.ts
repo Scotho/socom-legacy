@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { BoxGeometry, Color, Group, Mesh, MeshBasicMaterial, PerspectiveCamera } from 'three';
-import type { WorldPoly } from '@s2u/scene';
+import { GAME_FRAME_DT, type WorldPoly } from '@s2u/scene';
 import { bindAssetTilePicks, createAssetMode, type AssetModeHost, type AssetSession } from '../../src/forge/assetMode';
 import { AGENT_EDIT_MODES } from '../../src/forge/agent/editorOps';
+import type { EffectPlayback } from '../../src/forge/previewAssets';
+import { readControls } from '../../src/forge/agent/controls';
 
 /**
  * Asset mode (the Forge's owner (crispy, OT.R112), 2026-12-17: "Start Asset mode"): one asset alone on a stage of its
@@ -293,5 +295,94 @@ describe('Asset mode', () => {
     expect(sectionShown(m, 'Collision')).toBe(false);
     expect(visible(pointer.querySelector('.fx-asset-stage-flat'))).toBe(false);
     expect(rows(m.inspector)).toContain('Size (m): 2.00 × 1.00 × 0.40');
+  });
+  it('plays an effect from a timeline over the viewport: play / pause, restart, a frame\'s step either way, speed, loop, its steps marked', async () => {
+    let time = 0.4, playing = true, speed = 1, looping = true, muted = false;
+    const pb: EffectPlayback = {
+      markers: [{ t: 0, kind: 'sound', labels: ['.BANG'] }, { t: 0.5, kind: 'particles', labels: ['smoke on', 'fire on'] }],
+      speeds: [0.25, 0.5, 1, 2], length: () => 1, span: () => 1, time: () => time, progress: () => time,
+      playing: () => playing, setPlaying: vi.fn((on: boolean) => { playing = on; }), speed: () => speed, setSpeed: vi.fn((v: number) => { speed = v; }),
+      looping: () => looping, setLooping: vi.fn((on: boolean) => { looping = on; }),
+      muted: () => muted, setMuted: vi.fn((on: boolean) => { muted = on; }),
+      step: vi.fn(() => { playing = false; time += GAME_FRAME_DT; }), seek: vi.fn((t: number) => { time = t; }), restart: vi.fn(() => { time = 0; }), tick: vi.fn(),
+    };
+    const { m, pointer } = mode({
+      'MP5:=effect:fx': () => ({ asset: 'MP5:=effect:fx', title: 'fx', kind: 'Effect', model: new Group(), unitsPerMetre: 10, playback: pb,
+        play: { start: vi.fn(), stop: vi.fn(), playing: () => false, progress: () => null } }),
+      'MP5:crate': () => ({ asset: 'MP5:crate', title: 'crate', kind: 'Disc prop', model: model(), unitsPerMetre: 10 }),
+    });
+    const bar = pointer.querySelector<HTMLElement>('.fx-asset-transport')!;
+    expect(bar.hidden).toBe(true);
+    m.setActive(true);
+    await m.open('MP5:=effect:fx');
+    m.frameTick();
+    expect(bar.hidden).toBe(false);
+    expect(bar.querySelector('.fx-asset-transport-time')!.textContent).toBe('0.40 / 1.00 s');
+    // An agent's, as `editor.controls` area `timeline` reads them (the buttons' own code run by `editor.control`).
+    expect(m.timeline).toBe(bar);
+    expect(readControls({ timeline: m.timeline }).map((c) => `${c.control.key} ${c.control.kind}`)).toEqual([
+      'timeline/timeline/restart button', 'timeline/timeline/step back a frame button', 'timeline/timeline/pause button',
+      'timeline/timeline/step forward a frame button', 'timeline/timeline/loop toggle', 'timeline/timeline/sound toggle', 'timeline/timeline/speed select',
+      'timeline/timeline/time range',
+    ]);
+    // The bar is its preview: the Inspector's Preview row (Play and its little timeline) is not shown beside it.
+    expect(rows(m.inspector).some((r) => r.startsWith('Preview'))).toBe(false);
+    press('Sound', bar);
+    expect(muted).toBe(true);
+    m.frameTick();
+    expect(bar.querySelector('button[aria-label="Sound"]')!.getAttribute('aria-pressed')).toBe('false');
+    const marks = [...bar.querySelectorAll<HTMLElement>('.fx-asset-transport-mark')];
+    expect(marks.map((x) => [x.dataset['kind'], x.style.left])).toEqual([['sound', '0%'], ['particles', '50%']]);
+    expect(marks[1]!.title).toBe('0.50 s \u2014 particles: smoke on, fire on');
+    press('Pause', bar);
+    expect(playing).toBe(false);
+    m.frameTick();
+    expect(bar.querySelector('button[aria-label="Play"]')).not.toBeNull();
+    press('Step forward a frame', bar);
+    expect(pb.step).toHaveBeenCalled();
+    press('Step back a frame', bar);
+    expect(pb.seek).toHaveBeenLastCalledWith(expect.closeTo(0.4, 6));
+    press('Restart', bar);
+    expect(pb.restart).toHaveBeenCalled();
+    press('Loop', bar);
+    expect(looping).toBe(false);
+    const sp = bar.querySelector<HTMLSelectElement>('select[aria-label="Speed"]')!;
+    sp.value = '0.25'; sp.dispatchEvent(new Event('change'));
+    expect(speed).toBe(0.25);
+    const scrub = bar.querySelector<HTMLInputElement>('input[type="range"][aria-label="Time"]')!;
+    scrub.value = '0.75'; scrub.dispatchEvent(new Event('input'));
+    expect(pb.seek).toHaveBeenLastCalledWith(0.75);
+    // A press on the bar is the bar's: the viewport's camera and picks never hear it.
+    const heard = vi.fn();
+    pointer.addEventListener('pointerdown', heard);
+    bar.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    expect(heard).not.toHaveBeenCalled();
+    // ...and the bar's own controls do hear it (a drag along the track: the mode's own press on the stage never takes it).
+    const scrubHeard = vi.fn();
+    scrub.addEventListener('pointerdown', scrubHeard);
+    scrub.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    expect(scrubHeard).toHaveBeenCalled();
+    await m.open('MP5:crate');
+    expect(bar.hidden).toBe(true);
+  });
+  it('frames an effect on its preview\'s own frame, as the hover does, not on particles left far off by its dry run', async () => {
+    // `./previewAssets` `ambientPreview`: an unseen 60-unit box marked `forgePreviewFrame`, beside the particle batches,
+    // whose buffers still hold the dry run's cloud (a fire's smoke 360 units up) when the Inspector opens it. Framed on
+    // that cloud, the camera stood ~600 units off -- past the flames' far fade (280-600), so they drew nothing.
+    const effect = new Group();
+    const frame = new Mesh(new BoxGeometry(60, 60, 60), new MeshBasicMaterial({ visible: false }));
+    frame.position.y = 30;
+    frame.userData['forgePreviewFrame'] = true;
+    const smoke = new Mesh(new BoxGeometry(10, 10, 10), new MeshBasicMaterial());
+    smoke.position.set(0, 360, 0);
+    effect.add(frame, smoke);
+    const { m, host } = mode({ 'fx': () => ({ asset: 'fx', title: 'fire_med', kind: 'Effect', model: effect, unitsPerMetre: 10 }) });
+    m.setActive(true);
+    await m.open('fx');
+    expect(rows(m.inspector)).toContain('Size (m): 6.00 × 6.00 × 6.00');
+    // The camera looks at the frame's centre (0, 30, 0) from about as far as the 60-unit frame asks.
+    const [from, to] = (host.lookFrom as ReturnType<typeof vi.fn>).mock.calls.at(-1)! as [number[], number[]];
+    expect(to).toEqual([0, 30, 0]);
+    expect(Math.hypot(from[0]! - to[0]!, from[1]! - to[1]!, from[2]! - to[2]!)).toBeLessThan(200);
   });
 });
