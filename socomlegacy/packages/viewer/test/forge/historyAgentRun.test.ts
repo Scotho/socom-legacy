@@ -108,11 +108,11 @@ describe('AX-15: the refs the agent changed', () => {
   it('drops a row the person changed since, and the steps an undo took back; filters by session', () => {
     const r = rig();
     r.step(layout([piece('a', 0)]), agent('s1'));
-    r.step(layout([piece('a', 0)], [], { npcs: [{ side: 'seal', type: 1, p: [1, 0, 1], yaw: 0 }] }), agent('s2'));
-    expect(agentChangedRefs(r.h).sort()).toEqual(['npc:0', 'piece:0']);
+    r.step(layout([piece('a', 0)], [{ team: 0, p: [1, 0, 1], yaw: 0 }]), agent('s2'));
+    expect(agentChangedRefs(r.h).sort()).toEqual(['piece:0', 'spawn:0']);
     expect(agentChangedRefs(r.h, 's1')).toEqual(['piece:0']);
-    r.step(layout([piece('a', 5)], [], { npcs: [{ side: 'seal', type: 1, p: [1, 0, 1], yaw: 0 }] }), human);
-    expect(agentChangedRefs(r.h)).toEqual(['npc:0']);
+    r.step(layout([piece('a', 5)], [{ team: 0, p: [1, 0, 1], yaw: 0 }]), human);
+    expect(agentChangedRefs(r.h)).toEqual(['spawn:0']);
     r.h.undo(); r.h.undo();
     expect(agentChangedRefs(r.h)).toEqual(['piece:0']);
     r.h.undo();

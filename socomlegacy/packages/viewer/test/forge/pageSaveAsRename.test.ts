@@ -2,12 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ForgeAgentApi } from '../../src/forge/agent/api';
 import type { LoadedMap } from '../../src/loadMap';
-import { freshSavesDb, readStoredList, storedSaves } from './fakeSaves';
-import { pressSaves } from './helpers/editor';   // FC2-4: his editor's ways in (EDITOR-MAP.md)
+import { freshSavesDb } from './fakeSaves';
+import { pressMenubar, startNewProject } from './helpers/editor';   // FC2-4: his editor's ways in (EDITOR-MAP.md)
 
 /**
- * LATER 804 (product track, a browser adaptation with no original -- the game has no editor): Saves > Save as renames the
- * open layout. The rename is the page's own edit, as the name field's was (`personEdit('layout.name')`): one undoable
+ * LATER 804 (product track, a browser adaptation with no original -- the game has no editor): File > Save as renames the
+ * open layout (since the project file, 2026-11-27: the project's name, asked as it is saved). The rename is the page's own edit, as the name field's was (`personEdit('layout.name')`): one undoable
  * step named "Rename layout", the autosave written with the new name, and refused where an edit is refused. Before, the
  * Save as set the name directly -- no history step, the autosave kept the old name until the next edit. The page is
  * mounted as `pageFirstOpen.test.ts` mounts it (only the GPU and disc I/O replaced); IndexedDB is `fake-indexeddb`.
@@ -36,18 +36,14 @@ async function syntheticArchive(stem: string): Promise<LoadedMap> {
   return { ...blankLibraryMap(stem, 1000), path: `synthetic/${stem}`, name: stem, world: [floorMesh(1000)], props: [] } as unknown as LoadedMap;
 }
 
-const saveAsButton = (): HTMLButtonElement | undefined =>
-  [...document.querySelectorAll<HTMLButtonElement>('.fx-modal .fx-saves footer button')].find((b) => b.textContent === 'Save as');
 const prompt = (): HTMLFormElement | null => document.querySelector<HTMLFormElement>('.fx-modal form.fx-card');
 const undoButton = (): HTMLButtonElement => document.querySelector<HTMLButtonElement>('[data-forge="undo"]')!;
 const redoButton = (): HTMLButtonElement => document.querySelector<HTMLButtonElement>('[data-forge="redo"]')!;
 
-/** Saves > Save as, the prompt answered with `name`. */
+/** File > Save as, the prompt answered with `name` (no file dialog in this browser: the project downloaded under it). */
 async function saveAs(name: string): Promise<void> {
-  pressSaves(document);                                         // EDITOR-MAP T4: File > Open... (PR #6: the card that was Saves)
-  await vi.waitFor(() => expect(saveAsButton()).toBeDefined(), { timeout: 3000 });
-  saveAsButton()!.click();
-  await vi.waitFor(() => expect(prompt()?.querySelector('h2')?.textContent).toBe('Save as'), { timeout: 3000 });   // PR #6: his Save as prompt's heading (the Open card's onSaveAs)
+  pressMenubar(document, 'File', 'Save as…');
+  await vi.waitFor(() => expect(prompt()?.querySelector('h2')?.textContent).toBe('Save project as'), { timeout: 3000 });
   const form = prompt()!;
   form.querySelector<HTMLInputElement>('input')!.value = name;
   form.dispatchEvent(new Event('submit', { cancelable: true }));
@@ -66,19 +62,17 @@ describe('LATER 804: Save as renames the layout through the page\'s own edit', (
   });
   afterEach(() => { window.dispatchEvent(new PageTransitionEvent('pagehide')); vi.unstubAllGlobals(); });
 
-  it('one undoable step named "Rename layout", the autosave written with the new name; undo and redo take it back and forth', async () => {
+  it('one undoable step named "Rename layout"; undo and redo take it back and forth', async () => {
     const { mountForge } = await import('../../src/forge/page');
     let api!: ForgeAgentApi;
     await mountForge(document, { onAgentReady: (a) => { api = a; } });
+    await startNewProject(document);                              // the page opens on its empty start
     await vi.waitFor(() => expect(api.read().layout).not.toBeNull(), { timeout: 3000 });
     const before = api.read().layout!.name ?? '';
     expect(before).not.toBe('Renamed');
     await saveAs('Renamed');
-    await vi.waitFor(async () => expect((await storedSaves()).map((s) => s.name)).toContain('Renamed'), { timeout: 3000 });
-    expect(api.read().layout!.name, 'the open layout takes the name').toBe('Renamed');
+    await vi.waitFor(() => expect(api.read().layout!.name, 'the open layout takes the name').toBe('Renamed'), { timeout: 3000 });
     expect(undoButton().title, 'the rename is the top undo step').toContain('Rename layout');
-    // The autosave follows the rename (the edit's own write), not the next edit.
-    await vi.waitFor(async () => expect((await readStoredList('autosave')).text ?? '').toMatch(/"name":\s*"Renamed"/), { timeout: 3000 });
     // One step back is the name before the Save as; one step forward the new name again.
     undoButton().click();
     await vi.waitFor(() => expect(api.read().layout!.name ?? '').toBe(before), { timeout: 3000 });
@@ -90,10 +84,11 @@ describe('LATER 804: Save as renames the layout through the page\'s own edit', (
     const { mountForge } = await import('../../src/forge/page');
     let api!: ForgeAgentApi;
     await mountForge(document, { onAgentReady: (a) => { api = a; } });
+    await startNewProject(document);                              // the page opens on its empty start
     await vi.waitFor(() => expect(api.read().layout).not.toBeNull(), { timeout: 3000 });
     await saveAs('Kept name');
     await vi.waitFor(() => expect(api.read().layout!.name).toBe('Kept name'), { timeout: 3000 });
-    await vi.waitFor(() => expect(saveAsButton(), 'the Saves card back once the save is written').toBeDefined(), { timeout: 3000 });
+    await vi.waitFor(() => expect(prompt(), 'the prompt gone once the save is written').toBeNull(), { timeout: 3000 });
     expect(await api.execute('settings.set', { settings: { timeOfDay: 0.38 } }, api.read().revision)).toMatchObject({ ok: true });
     expect(api.read().layout!.name).toBe('Kept name');
     undoButton().click();

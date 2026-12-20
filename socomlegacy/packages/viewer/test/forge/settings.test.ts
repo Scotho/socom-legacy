@@ -89,15 +89,6 @@ describe('FG-24: bounding and stepping', () => {
     expect(stepSetting(s({ friendlyFire: true }), 'friendlyFire', -1, 4000).friendlyFire).toBe(false);
   });
 
-  it('NPB-6: steps the NPCs\' behaviour through its words either way, wrapping, and the layout keeps it only when it is not `patrol` (NPB.R10)', () => {
-    expect(stepSetting(s({}), 'npcBehaviour', 1, 4000).npcBehaviour).toBe('sentry');
-    expect(stepSetting(s({ npcBehaviour: 'sentry' }), 'npcBehaviour', 1, 4000).npcBehaviour).toBe('patrol');
-    expect(stepSetting(s({}), 'npcBehaviour', -1, 4000).npcBehaviour).toBe('sentry');
-    expect(settingsDelta(s({}))).toEqual({});
-    expect(settingsDelta(s({ npcBehaviour: 'sentry' }))).toEqual({ npcBehaviour: 'sentry' });
-    // It is the page's own choice, not the room's: no room option follows from it.
-    expect(roomOptionsOf(s({ npcBehaviour: 'sentry' }))).toEqual(roomOptionsOf(DEFAULT_SETTINGS));
-  });
 
   it('keeps in the layout only what differs from the disc\'s values', () => {
     expect(settingsDelta(DEFAULT_SETTINGS)).toEqual({});

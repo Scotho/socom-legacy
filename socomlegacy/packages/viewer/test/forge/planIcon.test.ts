@@ -77,12 +77,11 @@ describe('FX-11a: the plan icon is drawn from the layout alone, in a fixed palet
     expect(Buffer.from(drawPlanIcon(moved).data).equals(Buffer.from(a))).toBe(false);
   });
 
-  it('marks the rules and objective rows too: an extraction zone, a rules zone, a bomb site, a hostage, an NPC', () => {
+  it('marks the rules and objective rows too: an extraction zone, a rules zone, a bomb site, a hostage', () => {
     const rich: Layout = {
       ...yard(),
       extractionZones: [{ name: 'Safety', at: [0, 0, 0], size: [100, 80] }],
       hostages: [{ p: [50, 0, 50], yaw: 0 }],
-      npcs: [{ side: 'terrorist', type: 0, p: [-50, 0, 50], yaw: 0 }],
       zones: [{ id: 'hill', shape: 'cylinder', at: [100, 0, -100], radius: 40, height: 10 }],
       markers: [{ id: 'drop', at: [-100, 0, -100], yaw: 0 }],
       objectives: { gameType: 2, bomb: { start: [0, 0, 100], sites: [{ team: 0, at: [150, 0, 0], yaw: 0, range: 15, elevation: 15 }] } },

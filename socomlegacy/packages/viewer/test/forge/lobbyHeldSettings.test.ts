@@ -55,8 +55,8 @@ describe('FC2.R8 on the Forge page: the lobby sends and plays none of the held M
   it("CONTROL: the lobby's match composes from the stripped settings at one place, the creator's and a joiner's alike; Play's from all of them", () => {
     const compose = body('composeForMatch');
     expect(compose.match(/settingsOf\(/g)).toEqual(['settingsOf(']);
-    expect(compose).toMatch(/const own = settingsOf\(npcs \? layout : withoutHeldSettings\(layout\)\);/);
-    // `npcs` is Play's true and the lobby's false (FG-26): Play composes from the whole layout, the lobby from the stripped.
+    expect(compose).toMatch(/const own = settingsOf\(play \? layout : withoutHeldSettings\(layout\)\);/);
+    // `play` is Play's true and the lobby's false (FG-26): Play composes from the whole layout, the lobby from the stripped.
     // PR #6 (crispy): Play's compose carries the simulated lobby's side for that compose only
     // (`composeForMatch(true).finally(() => { playSide = sideKept; })`), so the call is matched without its semicolon.
     expect(page).toMatch(/const m = await composeForMatch\(true\)[.;]/);

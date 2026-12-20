@@ -115,6 +115,7 @@ export const AGENT_CODE_WORDS: Readonly<Record<string, string>> = Object.freeze(
   DOWNLOAD_FAILED: 'The download failed after several tries. What was fetched is kept: try again to resume.',
   DIGEST_MISMATCH: 'A file changed while it was being read.',
   ITEM_TOO_LARGE: 'A file is too large.',
+  ASSET_TOO_LARGE: 'The asset file is too large to import.',
   TRANSFER_TOO_LARGE: 'The transfer is too large.',
   TRANSFER_EXPIRED: 'The transfer took too long and was dropped.',
   TRANSFER_BUSY: 'Another transfer is under way.',

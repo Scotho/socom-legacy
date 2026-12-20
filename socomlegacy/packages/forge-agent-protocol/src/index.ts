@@ -148,6 +148,8 @@ export const OPERATIONS: Readonly<Record<string, Operation>> = Object.freeze({
   // request fits the control channel, past it ASSET_TOO_LARGE, and the chunked import (forge.import.begin) carries the file.
   "forge.asset.import": op("import", ["forge-editor"], true, "Import files into the open project as its .forgeassets, as the Assets panel's Import does; past the control channel, ASSET_TOO_LARGE"),
   "forge.asset.reimport": op("import", ["forge-editor"], true, "Re-import a project asset from its remembered file, or one sent, as a tile's Reimport does"),
+  "forge.asset.rename": op("import", ["forge-editor"], true, "Rename a project asset in the open project, what uses it following it, as a tile's Rename does"),
+  "forge.asset.remove": op("import", ["forge-editor"], true, "Remove a project asset and what uses it from the open project, as a tile's Remove from Project does"),
   "forge.rules.import": op("import", ["forge-editor"], true, "Import a rules pack's files as the layout's rules, as one undoable edit at expectedRevision; the whole request (every member, JSON-escaped) must fit the control channel: past it, RULES_TOO_LARGE"),
   // FCW-32 round 2 (the review's F2): a scripted run of the layout's rules on the room's rule host; nothing is applied.
   "forge.rules.test": op("test", ["forge-editor"], false, "Run the layout's rules mode on the room's rule host over a scripted run: args seed, players, ticks"),

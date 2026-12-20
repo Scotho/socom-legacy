@@ -142,7 +142,7 @@ describe('runAgentGeometry', () => {
   it('lays a texture by its asset id and refuses a bare name', async () => {
     const { g } = fake();
     await runAgentGeometry(g, 'geometry.texture', { texture: 'texture.MP2:wall01' });
-    expect(g.texture).toHaveBeenCalledWith('texture.MP2:wall01');
+    expect(g.texture).toHaveBeenCalledWith('texture.MP2:wall01', undefined);   // no points: the selected faces
     expect(refused(() => runAgentGeometry(g, 'geometry.texture', { texture: 'wall01' })).code).toBe('INVALID_ARGUMENT');
   });
 

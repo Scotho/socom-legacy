@@ -400,34 +400,6 @@ describe('the review\'s F3: a replacement is seated after the victim\'s death is
   });
 });
 
-describe('issue #766: a release starts after the marker seats', () => {
-  it('one marker and a round-start release do not take the same id', () => {
-    let loop!: LoopbackMatch;
-    const seats = forgePlayNpcSeats({
-      room: () => loop.room, stem: () => 'MP99', reserved: 1,
-      baseSide: (id) => (id === 1 ? 'seal' : id === NPC_SEAT_BASE ? 'terrorist' : undefined),
-      brain: () => null,
-    });
-    const host = forgeRuleHost({ spec, seed: 5, params: {}, layout: { spawners: [horde] } }, { doors: [], switches: [] }, { npcs: seats.npcs });
-    loop = new LoopbackMatch(flat(), null, {
-      auto: false, launchCountdownS: 0, soloSide: seats.sideOf, ruleHost: host,
-      beforeStep: () => seats.flush(), beforeRoundStart: () => seats.beforeRound(),
-    });
-    const room = loop.room;
-    expect(room.hello(1, { send() {}, close() {} }, { type: 'hello', version: PROTOCOL_VERSION, name: 'FORGE', map: 'MP99' })).toBe(true);
-    const living = (): number[] => room.lobby.players().filter((m) => m.team === 'terrorist' && room.player(m.id)?.alive).map((m) => m.id);
-    for (let i = 0; i < 20 && living().length < N; i++) room.step();
-    expect(living()).toHaveLength(N);
-    expect(living().every((id) => id >= NPC_SEAT_BASE + 1)).toBe(true);
-    expect(room.hello(NPC_SEAT_BASE, { send() {}, close() {} }, {
-      type: 'hello', version: PROTOCOL_VERSION, name: 'MARKER', map: 'MP99', types: { seal: 0, terrorist: 0 },
-    })).toBe(true);
-    expect(room.lobby.member(NPC_SEAT_BASE)?.team).toBe('terrorist');
-    expect(host.snapshot().diagnostics.map((d) => d.code)).toEqual([]);
-    loop.stop();
-  });
-});
-
 describe('issue #766: a patrol brain adopts each released seat once', () => {
   it('flush adopts each released id once', () => {
     const adopted: number[] = [];

@@ -18,8 +18,10 @@ describe('OT.R68: the forge editor\'s keys (the shortcut list\'s defaults)', () 
     expect(press('Digit1')).toEqual({ tool: 'select' });
     expect(['Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'].map((c) => press(c)))
       .toEqual(FORGE_TOOL_ORDER.slice(0, 9).map((tool) => ({ tool })));
-    expect(['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'].map((c) => press(c, { shift: true })))
+    expect(['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9'].map((c) => press(c, { shift: true })))
       .toEqual(FORGE_TOOL_ORDER.slice(9).map((tool) => ({ tool })));
+    // Shift+0 was the NPC tool's, removed with the placed NPC object (the owner, 2026-12-17): free now.
+    expect(press('Digit0', { shift: true })).toBeNull();
   });
 
   it('group, delete, frame (F), the quick hide (H, Shift+H, U), deselect; no Duplicate', () => {

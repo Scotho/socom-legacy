@@ -19,7 +19,7 @@ describe("the asset import operations", () => {
   const def = (name: string) => FORGE_OPERATIONS.find((o) => o.name === name);
 
   it("are wire operations of the import permission, each running its page operation", () => {
-    for (const [wire, inner] of [["forge.asset.import", "asset.import"], ["forge.asset.reimport", "asset.reimport"]] as const) {
+    for (const [wire, inner] of [["forge.asset.import", "asset.import"], ["forge.asset.reimport", "asset.reimport"], ["forge.asset.remove", "asset.remove"], ["forge.asset.rename", "asset.rename"]] as const) {
       expect(OPERATIONS[wire], wire).toMatchObject({ permission: "import", surfaces: ["forge-editor"], mutation: true });
       expect(def(inner), inner).toMatchObject({ permission: "import" });
       expect(OPERATION_MANUAL[wire]!.runs, wire).toEqual([inner]);

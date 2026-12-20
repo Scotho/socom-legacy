@@ -138,10 +138,10 @@ describe('R7-1: the mounted toolbar', () => {
     expect(top.querySelector('select[title^="The base"]')).toBeNull();
     // FC2-4: New left the base group for his File menu (page.ts:12207, 12233; EDITOR-MAP T2, T11): its row is there.
     expect(baseGroup.querySelector('button[title^="Start a new layout"]')).toBeNull();
-    expect(menubarRow(document, 'File', 'New…').disabled).toBe(false);
+    expect(menubarRow(document, 'File', 'New Project').disabled).toBe(false);
     // The layout's name is plain text, no field (the Forge's owner (crispy, OT.R112), 2026-11-25).
     expect(baseGroup.querySelector('input.fx-name')).toBeNull();
-    expect(baseGroup.querySelector('.fx-name-text .fx-name-label')?.textContent).toBe('Untitled layout');
+    expect(baseGroup.querySelector('.fx-name-text .fx-name-label')?.textContent).toBe('Untitled');
     // The brand's badge keeps its text.
     expect(top.querySelector('.fx-badge')?.textContent).toBe('EXPERIMENT');
   }, 90_000);

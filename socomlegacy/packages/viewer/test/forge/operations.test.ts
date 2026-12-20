@@ -225,7 +225,7 @@ describe('FUI-6 on the mounted Forge: one registry under the agent and the perso
     // Public PR #6 (OT.R112; the Forge's owner, 2026-12-02): the editor has no lock, so the Inspector's Lock step is gone.
     // PR #6: the name is a label; File > Save as's prompt renames (LATER 804's one path: `renameLayout`).
     pressMenubar(document, 'File', 'Save as…');
-    await vi.waitFor(() => expect(document.querySelector('.fx-modal form.fx-card h2')?.textContent).toBe('Save as'), { timeout: 3000 });
+    await vi.waitFor(() => expect(document.querySelector('.fx-modal form.fx-card h2')?.textContent).toBe('Save project as'), { timeout: 3000 });
     const form = document.querySelector<HTMLFormElement>('.fx-modal form.fx-card')!;
     form.querySelector<HTMLInputElement>('input')!.value = 'Yard';
     form.dispatchEvent(new Event('submit', { cancelable: true }));

@@ -2513,6 +2513,70 @@ export class GeometryEditor {
 
   /** The objects of the drawn layer copied off a disc map (`GeoObject.from`), by name: what a project file or a build refuses. */
   discCopyNames(): string[] { return discCopies(this.geo).map((o) => o.name); }
+  /**
+   * The textures the drawn geometry's faces wear, each once (case aside, as first worn): what the page's missing-asset
+   * check reads (the Forge's owner (crispy, OT.R112), 2026-12-19: "show a warning saying missing assets or broken assets").
+   */
+  texturesWorn(): string[] {
+    const geo = this.drawGeometry;
+    if (!geo) return [];
+    const out = new Map<string, string>();
+    for (const o of geo.objects) for (const f of o.mesh.faces) {
+      if (!f) continue;
+      const t = o.mesh.styles[f.style]?.style.textureName;
+      if (t && !out.has(t.toLowerCase())) out.set(t.toLowerCase(), t);
+    }
+    return [...out.values()];
+  }
+  /** How many of the drawn geometry's faces wear `name` (case aside). */
+  facesWearing(name: string): number {
+    const geo = this.drawGeometry;
+    const k = name.toLowerCase();
+    let n = 0;
+    if (geo) for (const o of geo.objects) for (const f of o.mesh.faces) if (f && o.mesh.styles[f.style]?.style.textureName?.toLowerCase() === k) n++;
+    return n;
+  }
+  /**
+   * Every face of the drawn geometry wearing `name` (case aside) made untextured, as one edit ("Remove texture"): a
+   * project texture removed from its project (the Forge's owner, 2026-12-19: "Ask, then remove uses"). Their count.
+   */
+  untextureAll(name: string): number {
+    const geo = this.drawGeometry;
+    if (!geo) return 0;
+    const k = name.toLowerCase();
+    let n = 0;
+    this.edit('Remove texture', () => {
+      for (const o of geo.objects) {
+        const faces = o.mesh.faces.flatMap((f, i) => (f && o.mesh.styles[f.style]?.style.textureName?.toLowerCase() === k ? [i] : []));
+        if (!faces.length) continue;
+        applyTexture(o.mesh, faces, null, this.size, { align: 'keep' });
+        n += faces.length;
+      }
+      return n > 0;
+    }, { selectionTouched: false, shapeKept: true });
+    return n;
+  }
+  /**
+   * Every face of the drawn geometry wearing `from` (case aside) made to wear `to`, its mapping as it was, as one edit
+   * ("Rename texture"): a project texture renamed (the Forge's owner (crispy, OT.R112), 2026-12-19: "also add a rename option for local
+   * assets"). `to` lent into this map first (the page's `lendTexture`). Their count.
+   */
+  retextureAll(from: string, to: string): number {
+    const geo = this.drawGeometry;
+    if (!geo) return 0;
+    const k = from.toLowerCase();
+    let n = 0;
+    this.edit('Rename texture', () => {
+      for (const o of geo.objects) {
+        const faces = o.mesh.faces.flatMap((f, i) => (f && o.mesh.styles[f.style]?.style.textureName?.toLowerCase() === k ? [i] : []));
+        if (!faces.length) continue;
+        applyTexture(o.mesh, faces, to, this.size, { align: 'keep' });
+        n += faces.length;
+      }
+      return n > 0;
+    }, { selectionTouched: false, shapeKept: true });
+    return n;
+  }
   /** The ids of the drawn layer's objects holding a disc map's faces (`./world` `discCopyIds`), as they stand now. */
   discCopyIds(): Set<string> { return discCopyIds(this.drawGeometry); }
   /** The geometry as it stands, edited or not (`savedGeometry`'s shape): a build's copies are read from it. */

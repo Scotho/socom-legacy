@@ -255,14 +255,13 @@ describe('Forge recipe plans use the existing layout and history', () => {
       { operation: 'piece.move', args: { refs: ['spawn:0'], delta: [1, 0, 0] } },
     ] }, [])).toThrow(/reuse revision refs/);
   });
-  it('refuses duplicate piece, spawn and NPC references before deleting any locked neighbour', () => {
+  it('refuses duplicate piece and spawn references before deleting any locked neighbour', () => {
     const l = emptyLayout({ kind: 'blank', library: 'floor' });
     const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
     l.pieces = [{ asset: 'MP2:crate', m: [...identity] }, { asset: 'MP2:crate', m: [...identity], locked: true }];
     l.spawns = [{ team: 'A', p: [0, 0, 0], yaw: 0 }, { team: 'B', p: [1, 0, 0], yaw: 0, locked: true }];
-    l.npcs = [{ side: 'seal', type: 0, p: [0, 0, 0], yaw: 0 }, { side: 'terrorist', type: 0, p: [1, 0, 0], yaw: 0, locked: true }];
     const before = serializeLayout(l);
-    for (const kind of ['piece', 'spawn', 'npc']) {
+    for (const kind of ['piece', 'spawn']) {
       const args = { refs: [`${kind}:0`, `${kind}:0`] };
       expect(() => planForgeLayout(l, 'piece.delete', args, [])).toThrow(/unique|duplicate/);
       expect(() => planForgeLayout(l, 'layout.batch', { edits: [{ operation: 'piece.delete', args }] }, [])).toThrow(/unique|duplicate/);

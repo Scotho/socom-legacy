@@ -23,7 +23,7 @@ describe('the map census', () => {
     const map = { doors: [], turrets: [], props: [], types: { seal: [], terrorist: [], escortees: [{ character: 'a' }, { character: 'a' }, { character: 'b' }] } };
     const copies = copiesOf(map as never);
     const common = [['dust_explode_long', 'dust_explode_long'], ['fire_explode_med', 'fire_explode_med']];   // FC2 (ours): as above
-    expect(copies).toEqual({ door: [], turret: [], hostage: [['a', 'a'], ['b', 'b']], ladder: [], gate: [], barrier: [], flare: [], sound: [], effect: common, ambient: [], sky: [] });   // PR #6: his sky kind (none without a world)
+    expect(copies).toEqual({ door: [], turret: [], hostage: [['a', 'a'], ['b', 'b']], ladder: [], gate: [], barrier: [], flare: [], sound: [], effect: common, ambient: [], sky: [], geometry: [] });   // PR #6: his sky kind (none without a world)
     expect(censusOfCopies(copies)).toEqual({ door: 0, turret: 0, hostage: 2, ladder: 0, gate: 0, barrier: 0, flare: 0, sound: 0, effect: 2, ambient: 0, sky: 0 });
   });
 

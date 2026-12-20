@@ -6,8 +6,7 @@ import { PROTOCOL_VERSION, type ServerEvent, type Team } from '../net/protocol';
 /**
  * The forge's offline match's NPC seats (a browser adaptation of the sandbox, no original; the game had no bots): the
  * NPCs a rules `spawner.release` seats on the page's own room (`../net/loopback`), driven by the lobby bots' brain
- * (`./npcBrain`). The placed NPC object that once took the first seats is retired (the Forge's owner (crispy, OT.R112), 2026-12-17:
- * "Remove the whole npc object"; `@s2u/creator-contracts` `retiredNpcCount`), and its stationary driver with it.
+ * (`./npcBrain`).
  */
 
 /** The id of the page's player in its own room (`../net/loopback`'s SOLO_ID); the NPCs' seats follow it. */

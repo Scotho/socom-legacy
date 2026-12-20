@@ -259,18 +259,17 @@ test('a share link says how many pieces this disc does not have', async ({ page 
   await expect(page.locator('.fx-outliner li.fx-missing')).toHaveCount(2);
 });
 
-// #348's re-review: only a spawn's lock was taken through a reload; a piece's and an NPC's go through the page's own write.
+// #348's re-review: only a spawn's lock was taken through a reload; a piece's goes through the page's own write.
 // Public PR #6 (OT.R112; the Forge's owner, 2026-12-02): the editor has no lock, and a file's lock is dropped at its
-// load. Held still: a piece (one this disc lacks) and an NPC from a file survive the page's own autosave and a reload,
+// load. Held still: a piece (one this disc lacks) from a file survives the page's own autosave and a reload,
 // with no lock shown. That their LOCK survives is no longer held.
-test("a piece and an NPC seeded locked survive a reload through the page's own autosave, unlocked", async ({ page }) => {
+test("a piece seeded locked survives a reload through the page's own autosave, unlocked", async ({ page }) => {
   test.setTimeout(240_000);                                         // MP2 opens twice, as the map-based forge specs allow
   const seeded = recordOfLayout({
     forge: 1,
     base: { kind: 'map', archive: 'MP2' },
     pieces: [{ asset: 'MP2:does_not_exist', m: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 20, 1], locked: true }],
     spawns: [],
-    npcs: [{ side: 'seal', type: 0, p: [30, 0, 40], yaw: 0, locked: true }],
   }, 'Locks');
   // Seeded once: a reload must read what the page itself wrote.
   await page.addInitScript((layout) => {
@@ -280,9 +279,7 @@ test("a piece and an NPC seeded locked survive a reload through the page's own a
   await expect(page.locator('.fx-status-msg')).toHaveText(/layout open|not found on this disc/, { timeout: 60_000 });
   await expect(page.locator('.fx-loading')).toBeHidden();
   const piece = (): ReturnType<Page['locator']> => page.locator(OUTLINER_ROW, { hasText: 'does_not_exist' });
-  const npc = (): ReturnType<Page['locator']> => page.locator(OUTLINER_ROW, { hasText: 'NPC ·' });
   await expect(piece()).toBeVisible();
-  await expect(npc()).toBeVisible();
   await place(page, 'A', '100', '0', '200', '0');                   // an edit: the page writes the autosave itself
   // R7-A (the Forge batch's first rendered pass, case 10): "changed" can be met by a write before the spawn's (the reload
   // then read a layout without it). Polled until the stored record holds the team-A spawn (its `SpawnRow`,
@@ -294,9 +291,7 @@ test("a piece and an NPC seeded locked survive a reload through the page's own a
   await expect(page.locator('.fx-loading')).toBeHidden();
   await expect(page.locator('.fx-outliner')).toContainText('Spawn A');
   await expect(piece()).toBeVisible();
-  await expect(npc()).toBeVisible();
   await expect(piece()).not.toHaveClass(LOCKED);
-  await expect(npc()).not.toHaveClass(LOCKED);
 });
 
 // #348's re-review: a share link naming a map this disc lacks used to open a fallback whose autosave replaced the earlier work.

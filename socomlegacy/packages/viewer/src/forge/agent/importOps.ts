@@ -8,7 +8,7 @@ import type { ModelImportSettings } from '../modelImport';
  * window's settings given in place of the window) and a tile's Reimport (`reimportModel`, `reimportMedia`, the file
  * remembered from its import, else the one sent, never a picker).
  */
-export const AGENT_IMPORT_OPERATIONS = ['asset.import', 'asset.reimport'] as const;
+export const AGENT_IMPORT_OPERATIONS = ['asset.import', 'asset.reimport', 'asset.remove', 'asset.rename'] as const;
 
 /** What one import made: each file's asset (its tile id, for `assets.browse` and `asset.place`), and each file refused and why. */
 export interface AgentImportResult {
@@ -18,12 +18,22 @@ export interface AgentImportResult {
 /** What one re-import did: the file it read (the one remembered, or the one sent), whether it changed since its import, and the page's words. */
 export interface AgentReimportResult { asset: string; name: string; from: 'remembered' | 'sent'; changed: boolean; said: string }
 
+/** What one removal did: the asset's kind and name, the placed copies and emitters it deleted, the faces it left untextured, and the page's words. */
+export interface AgentRemoveResult { asset: string; kind: 'prop' | 'geometry' | 'texture' | 'sound'; name: string; deleted: number; untextured: number; said: string }
+
+/** What one rename did: the asset's new tile id, its kind, its new name, how many uses followed it, and the page's words. */
+export interface AgentRenameResult { asset: string; kind: 'prop' | 'geometry' | 'texture' | 'sound'; name: string; carried: number; said: string }
+
 /** What these operations ask of the page (`../page`'s import). */
 export interface ForgeAgentImportOps {
   projectOpen(): boolean;
   importFiles(files: File[], settings: Partial<ModelImportSettings>): Promise<AgentImportResult>;
   /** Null when there is no file to read: none remembered (or not readable again) and none sent. */
   reimport(asset: string, file: File | null, settings: Partial<ModelImportSettings>): Promise<AgentReimportResult | null>;
+  /** A project asset removed with what uses it (`../page` `removeProjectAsset`, not asked); throws for a tile that is not the project's. */
+  remove(asset: string): Promise<AgentRemoveResult | null>;
+  /** A project asset renamed `name`, what uses it following (`../page` `renameProjectAsset`, not asked); throws for a refused name. */
+  rename(asset: string, name: string): Promise<AgentRenameResult | null>;
 }
 
 type SentFile = { name: string; data: string };
@@ -52,6 +62,16 @@ export async function runAgentImportOp(ops: ForgeAgentImportOps, operation: stri
       const sent = args['file'] as SentFile | undefined;
       const out = await ops.reimport(args['asset'] as string, sent ? fileOf(sent) : null, settings);
       if (!out) throw new ForgeAgentError('REIMPORT_FILE_UNAVAILABLE', 'No file to re-import from: none remembered from its import, and none sent');
+      return out;
+    }
+    case 'asset.remove': {
+      const out = await ops.remove(args['asset'] as string);
+      if (!out) throw new ForgeAgentError('INVALID_ARGUMENT', `${String(args['asset'])} is not one of the project's own assets`);
+      return out;
+    }
+    case 'asset.rename': {
+      const out = await ops.rename(args['asset'] as string, args['name'] as string);
+      if (!out) throw new ForgeAgentError('INVALID_ARGUMENT', `${String(args['asset'])} was not renamed`);
       return out;
     }
     default: throw new ForgeAgentError('UNKNOWN_OPERATION', operation);

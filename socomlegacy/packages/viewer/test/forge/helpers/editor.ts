@@ -332,3 +332,27 @@ export function chipWord(doc: Document, id: string): string | null {
   const chip = doc.querySelector<HTMLElement>(`.fx-status [data-forge-chip="${id}"]`);
   return chip && !chip.hidden ? chip.querySelector('.s2u-chip__word')?.textContent ?? null : null;
 }
+
+/**
+ * The empty start's New Project (the owner, 2026-11-27: the page opens on "No project open", no untitled layout), its
+ * card answered with what it offers first (`askNewMap`'s Create): a mounted page with a fresh project open on its first
+ * base. Throws, naming the step, when a step's affordance is not on the page in `timeoutMs`.
+ */
+export async function startNewProject(doc: Document, timeoutMs = 5000): Promise<void> {
+  const until = async <T>(what: string, find: () => T | null | undefined): Promise<T> => {
+    const end = Date.now() + timeoutMs;
+    for (;;) {
+      const got = find();
+      if (got) return got;
+      if (Date.now() > end) throw new Error(`New Project: ${what} never showed`);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+  const press = await until('the empty start\'s New Project', () =>
+    [...doc.querySelectorAll<HTMLButtonElement>('.fx-no-project-card button')].find((b) => b.textContent === 'New Project'));
+  press.click();
+  const create = await until('the New Project card\'s Create', () =>
+    [...doc.querySelectorAll<HTMLButtonElement>('.fx-modal form.fx-card footer button')].find((b) => b.textContent === 'Create'));
+  create.closest('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+  await until('the open project (its empty start hidden)', () => (doc.body.classList.contains('fx-no-project-open') ? null : true));
+}

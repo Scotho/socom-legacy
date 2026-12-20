@@ -1,7 +1,6 @@
 /**
  * Actors (FCW-07a), a browser adaptation with no original: the base every creator actor extends -- a layout's team
- * spawns, each by its stable authored id (an older record's NPC rows are the retired NPC object's, `retiredNpcCount`: none
- * is an actor). FCW-12b builds guard profiles and routes on it; the
+ * spawns, each by its stable authored id. FCW-12b builds guard profiles and routes on it; the
  * concrete modes come later (FCW-13). Nothing here plays: the room reads the record's own rows.
  */
 import type { CreatorLayoutRecord } from "./layout.js";

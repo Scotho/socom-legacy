@@ -27,7 +27,7 @@ export {
   recordOfLayout, withIds,
 } from '@s2u/creator-contracts';
 export type {
-  CreatorLayoutRecord, LayoutRecordV2, NpcRow, PieceRow, RecordAsset, RecordContentBase, RecordIds, SpawnRow,
+  CreatorLayoutRecord, LayoutRecordV2, PieceRow, RecordAsset, RecordContentBase, RecordIds, SpawnRow,
 } from '@s2u/creator-contracts';
 
 /** A record this build reads: a v2 record (read, migrated) or a v3 or v4 record (what `recordOfLayout` writes). */

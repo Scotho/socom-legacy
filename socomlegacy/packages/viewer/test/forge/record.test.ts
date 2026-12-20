@@ -99,7 +99,6 @@ describe('FORGE: the v2 record', () => {
       ],
       spawns: [{ team: 'A', p: [25, 0, 40], yaw: 0 }],
       hidden: ['crate@100,0,-20'],
-      npcs: [{ side: 'terrorist', type: 1, p: [3, 0, 4], yaw: 0 }],
       settings: { light: 0.4, fogFar: null, players: 8 },
       camera: { x: 1.25, y: 250, z: 600.5, yaw: 180.25, pitch: -12.5 },
       missing: [1],
@@ -156,8 +155,8 @@ describe('FORGE: the v2 record', () => {
     }), 'x')).toThrow(/piece 0 lock is not a boolean/);
   });
 
-  it('keeps a locked spawn and a locked NPC through the autosave, a named save, a share code and a downloaded file', async () => {
-    // FG-49: the same trailing true a piece uses. A spawn's is the 6th element, an NPC's the 7th. Unlocked omits it.
+  it('keeps a locked spawn through the autosave, a named save, a share code and a downloaded file', async () => {
+    // FG-49: the same trailing true a piece uses. A spawn's is the 6th element. Unlocked omits it.
     const src: Layout = {
       forge: 1,
       base: { kind: 'blank', library: 'floor' },
@@ -166,26 +165,17 @@ describe('FORGE: the v2 record', () => {
         { team: 'A', p: [100, 0, 200], yaw: 0, locked: true },
         { team: 'B', p: [1, 0, 2], yaw: Math.PI / 2, locked: false },
       ],
-      npcs: [
-        { side: 'seal', type: 0, p: [4, 5, 6], yaw: 0, locked: true },
-        { side: 'terrorist', type: 1, p: [7, 0, 8], yaw: 0 },
-      ],
     };
     const record = recordOfLayout(src, 'Autosave');
     expect(record.spawns).toEqual([['A', 100, 0, 200, 0, true], ['B', 1, 0, 2, 90]]);
     expect(record.spawns[1]).toHaveLength(5);
-    expect(record.npcs).toEqual([['seal', 0, 4, 5, 6, 0, true], ['terrorist', 1, 7, 0, 8, 0]]);
-    expect(record.npcs![1]).toHaveLength(6);
     expect(checkRecord(record)).toBeNull();
     expect(checkRecord({ ...record, spawns: [['A', 100, 0, 200, 0, false]] })).toMatch(/spawn 0 lock/);
-    expect(checkRecord({ ...record, npcs: [['seal', 0, 4, 5, 6, 0, 1]] })).toMatch(/npc 0 lock/);
 
     const autosave = JSON.stringify(record);
     const fromAutosave = layoutOfRecord(readSaved(autosave, 'Autosave'));
     expect(fromAutosave.spawns[0]).toMatchObject({ team: 'A', locked: true });
     expect(fromAutosave.spawns[1]).not.toHaveProperty('locked');
-    expect(fromAutosave.npcs?.[0]).toMatchObject({ side: 'seal', locked: true });
-    expect(fromAutosave.npcs?.[1]).not.toHaveProperty('locked');
 
     const data = new Map<string, string>();
     const store: Store = { get: (k) => data.get(k) ?? null, set: (k, v) => { data.set(k, v); } };
@@ -194,19 +184,15 @@ describe('FORGE: the v2 record', () => {
     expect(writeSaves(named.saves, store)).toBe(true);
     const opened = layoutOfRecord(readSaves(store)[0]!.record);
     expect(opened.spawns[0]!.locked).toBe(true);
-    expect(opened.npcs?.[0]!.locked).toBe(true);
 
     const code = await encodeShare(record);
     const shared = layoutOfRecord(await decodeShare(code));
     expect(shared.spawns[0]).toMatchObject({ team: 'A', p: [100, 0, 200], locked: true });
-    expect(shared.npcs?.[0]).toMatchObject({ side: 'seal', type: 0, locked: true });
 
     const file = JSON.stringify(record, null, 1);
     const downloaded = layoutOfRecord(readSaved(file, 'Layout'));
     expect(downloaded.spawns.map((s) => s.locked === true)).toEqual([true, false]);
-    expect(downloaded.npcs?.map((n) => n.locked === true)).toEqual([true, false]);
     expect(recordOfLayout(downloaded, 'Autosave').spawns).toEqual(record.spawns);
-    expect(recordOfLayout(downloaded, 'Autosave').npcs).toEqual(record.npcs);
 
     const v1 = {
       forge: 1,
@@ -216,13 +202,8 @@ describe('FORGE: the v2 record', () => {
         { team: 'A', p: [100, 0, 200], yaw: 0, locked: true },
         { team: 'B', p: [1, 0, 2], yaw: Math.PI / 2, locked: false },
       ],
-      npcs: [
-        { side: 'seal', type: 0, p: [4, 5, 6], yaw: 0, locked: true },
-        { side: 'terrorist', type: 1, p: [7, 0, 8], yaw: 0 },
-      ],
     };
     expect(readSaved(JSON.stringify(v1), 'Autosave').spawns).toEqual(record.spawns);
-    expect(readSaved(JSON.stringify(v1), 'Autosave').npcs).toEqual(record.npcs);
   });
 
   // FG-51 (the merge controller's ruling R, 2026-10-22): the layout's objectives ride the v2 record as an optional field,

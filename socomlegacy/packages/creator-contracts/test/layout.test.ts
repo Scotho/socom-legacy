@@ -45,7 +45,6 @@ const v1 = {
     { asset: "MP2:crate", m: M(7, 8, 9) },
   ],
   spawns: [{ team: "A", p: [1, 0, 2], yaw: 0 }, { team: "B", p: [3, 0, 4], yaw: 0 }],
-  npcs: [{ side: "terrorist", type: 1, p: [5, 0, 6], yaw: 0 }],
   objectives: {
     gameType: 2,
     bomb: { start: [0, 0, 0], sites: [{ team: 0, at: [10, 0, 10] }, { team: 1, at: [20, 0, 20] }] },
@@ -74,7 +73,6 @@ describe("record v3: the deterministic migration (FCW-07a)", () => {
     expect(a.record.schema).toBe(RECORD_SCHEMA);
     expect(a.record.version).toBe(RECORD_VERSION);
     expect(RECORD_VERSION).toBe(3);
-    // the v1 file's NPC is the retired NPC object's (`retiredNpcs.test.ts`): read and dropped
     expect(a.record.ids).toEqual({ pieces: ["p0", "p1", "p2"], spawns: ["s0", "s1"], bomb: "b0", sites: ["bs0", "bs1"] });
     expect(a.record.pieces).toEqual([[0, 1, 2, 3, 0], [1, 4, 5, 6, 0, true], [0, 7, 8, 9, 0]]);
     expect(a.warnings).toEqual([]);
@@ -89,7 +87,6 @@ describe("record v3: the deterministic migration (FCW-07a)", () => {
       v: 2, name: "Yard", base: "MP2", assets: ["MP2:crate", "MP2:barrel"],
       pieces: [[0, 1, 2, 3, 0], [1, 4, 5, 6, 0, true], [0, 7, 8, 9, 0]],
       spawns: [["A", 1, 0, 2, 0], ["B", 3, 0, 4, 0]],
-      npcs: [["terrorist", 1, 5, 0, 6, 0]],
       objectives: { gameType: 2, bomb: { start: [0, 0, 0], sites: [{ team: 0, at: [10, 0, 10] }, { team: 1, at: [20, 0, 20] }] } },
     };
     const fromV2 = readCreatorRecord(JSON.stringify(v2));
@@ -264,7 +261,7 @@ describe("record v3: pack references (FCW-07a)", () => {
 });
 
 describe("record v3: actors (FCW-07a, the base 12b extends)", () => {
-  it("lists spawns as actor specs by their ids (an NPC row is the retired NPC object's: none)", () => {
+  it("lists spawns as actor specs by their ids", () => {
     const record = readCreatorRecord(JSON.stringify(v1), { name: "Yard" }).record;
     expect(actorsOfRecord(record)).toEqual([
       { id: "s0", kind: "spawn", team: "A", at: [1, 0, 2], yaw: 0, locked: false },

@@ -1,6 +1,6 @@
 import {
   behaviourCatalogue, checkCreatorRecord, checkPackRef, checkReport, diagnostic, ENGINE_CONTRACT_VERSIONS, forgeModeChoices, layoutEntityIds, layoutOfRecord,
-  PACK_FORMAT, PACK_FORMAT_VERSION, PACK_MANIFEST_FILE, PACK_TARGET_US, parseLayout, readCreatorRecord, recordOfLayout, retiredNpcCount, rulesCatalogue,
+  PACK_FORMAT, PACK_FORMAT_VERSION, PACK_MANIFEST_FILE, PACK_TARGET_US, parseLayout, readCreatorRecord, recordOfLayout, rulesCatalogue,
   rulesModeCatalogue, sha256Hex, validatePack, validateRules,
   type AnyLayoutRecord, type CheckReport, type CreatorLayoutRecord, type Diagnostic, type ForgeModeChoice, type InstalledRulesPack, type Layout, type PackManifest,
   type PackRef, type RulesModeEntry, type RulesSpec, type SpawnerSource,
@@ -343,13 +343,10 @@ export function forgeAuthoringText(l: ForgeLayout, name: string): { text: string
  * record's layout), or any other text as `readCreatorRecord` reads it (a v1 file, a v2 or a v3 record). Throws with the
  * reason otherwise.
  */
-export function readForgeAuthoring(text: string, name: string): { record: CreatorLayoutRecord; rules?: ForgeRulesDraft; retiredNpcs?: number } {
+export function readForgeAuthoring(text: string, name: string): { record: CreatorLayoutRecord; rules?: ForgeRulesDraft } {
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { throw new Error('not a forge layout: the file is not JSON'); }
-  if (!isObj(raw) || raw['schema'] !== FORGE_AUTHORING_SCHEMA) {
-    const retired = retiredNpcCount(raw);
-    return { record: readCreatorRecord(text, { name }).record, ...(retired ? { retiredNpcs: retired } : {}) };
-  }
+  if (!isObj(raw) || raw['schema'] !== FORGE_AUTHORING_SCHEMA) return { record: readCreatorRecord(text, { name }).record };
   const extra = Object.keys(raw).find((k) => !['schema', 'version', 'record', 'rules'].includes(k));
   if (extra) throw new Error(`not a forge layout: the authoring text names no field ${extra.slice(0, 40)}`);
   if (raw['version'] !== FORGE_AUTHORING_VERSION) throw new Error(`not a forge layout: an authoring text of version ${FORGE_AUTHORING_VERSION} only`);
@@ -357,16 +354,7 @@ export function readForgeAuthoring(text: string, name: string): { record: Creato
   const record = readCreatorRecord(JSON.stringify(raw['record']), { name, modes: draftModes(rules) }).record;
   const why = refusalWords(checkForgeRules({ ...layoutOfRecord(record), rules }));
   if (why) throw new Error(`not a forge layout: ${why}`);
-  const retired = retiredNpcCount(raw['record']);
-  return { record, rules, ...(retired ? { retiredNpcs: retired } : {}) };
-}
-
-/**
- * The placed NPCs a read dropped (the retired NPC object, `@s2u/creator-contracts` `retiredNpcCount`; the Forge's owner (crispy, OT.R112),
- * 2026-12-17: old saves "Drop them, say so"): the text's, or a save kept in the browser with its record's rows as written.
- */
-export function retiredNpcsOf(read: { record: AnyLayoutRecord; retiredNpcs?: number }): number {
-  return read.retiredNpcs ?? retiredNpcCount(read.record);
+  return { record, rules };
 }
 
 /** A kept record and its rules as the layout the page opens. */

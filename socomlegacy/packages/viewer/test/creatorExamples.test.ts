@@ -91,13 +91,12 @@ describe('authored creator starters (browser adaptation)', () => {
     expect(p.record!.pieces.map((r) => r[2])).toEqual([3, 3, 19, 3, 19, 35]);
     expect(p.traversability).toBe('unverified');
   });
-  it('checks NPC seats on completed source hulls, with clear player starts unchanged', () => {
-    const c = context(), record = { v: 2 as const, base: 'M99', name: 'NPC clearance', assets: ['M99:crate'],
+  it('checks player starts on completed source hulls', () => {
+    const c = context(), record = { v: 2 as const, base: 'M99', name: 'Clearance', assets: ['M99:crate'],
       pieces: [[0, 0, 3, 0, 0] as [number, number, number, number, number]], spawns: [
         ['A', -200, 0, 0, 0] as ['A', number, number, number, number], ['B', 200, 0, 0, 180] as ['B', number, number, number, number],
       ] };
     expect(checkStarterLayout(record, c.map, [c.map!])).toEqual([]);
-    expect(checkStarterLayout({ ...record, npcs: [['terrorist', 1, -7, 0, 0, 0]] }, c.map, [c.map!])).toContainEqual(expect.objectContaining({ code: 'ACTOR_OBSTRUCTED', message: expect.stringContaining('inside geometry') }));
   });
   it('refuses final validation that completes after the human revision changed', async () => {
     const c = context(), actual = c.checkLayout!;
@@ -147,14 +146,6 @@ describe('authored creator starters (browser adaptation)', () => {
     c.treeRefs = ['asset:tree']; c.assets[0]!.collision.bounds = null;
     expect((await previewStarter('frostfire-trees', c)).record).toBeNull();
   });
-  it('uses a loaded hostile type index and blocks unsupported character ranges', async () => {
-    const c = context(); const p = await previewStarter('hostile-range', c);
-    expect(p.record!.npcs!.map((n) => [n[0], n[1]])).toEqual([['terrorist', 1], ['terrorist', 1], ['terrorist', 1]]);
-    c.hostileType = 0;
-    expect((await previewStarter('hostile-range', c)).diagnostics.map((d) => d.code)).toContain('ACTOR_UNAVAILABLE');
-    c.hostileType = 255;
-    expect((await previewStarter('hostile-range', c)).record).toBeNull();
-  });
   it('keeps placement refusals, including obstacles and unsupported floors', async () => {
     const c = context(); c.checkPlacement = () => ({ revision: 7, diagnostics: [{ code: 'OBSTRUCTED', message: 'Actual hull blocks placement' }] });
     const p = await previewStarter('arena', c);
@@ -163,15 +154,6 @@ describe('authored creator starters (browser adaptation)', () => {
   it('does not publish a mood preset whose player cap needs more starts than supplied', async () => {
     const c = context(), p = await previewStarter('static-mood', c);
     expect(checkMap(layoutOfRecord(p.record!), c.map!.ground!, []).issues.filter((i) => i.kind === 'spawn-count')).toEqual([]);
-  });
-  it('blocks range seats embedded in existing hull walls', async () => {
-    const c = context(), g = c.map!.ground!;
-    const all = groundPolygons(g);
-    all.push({ modelName: 'wall', path: 'wall', ditype: 2, material: 0, ptcount: 4, cameratype: 0, region: 0,
-      points: new Float32Array([201, 0, -30, 201, 30, -30, 201, 30, 30, 201, 0, 30]) });
-    c.map!.ground = packGround(g.grid, all, [...g.owners, { modelName: 'wall', path: 'wall', first: all.length - 1, count: 1 }]);
-    const p = await previewStarter('hostile-range', c);
-    expect(p.record).toBeNull(); expect(p.diagnostics.some((d) => d.code === 'ACTOR_OBSTRUCTED')).toBe(true);
   });
   it('applies once through layout.import with its preview revision; undo restores all old work', async () => {
     const c = context(), p = await previewStarter('arena', c);

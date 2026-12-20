@@ -28,6 +28,7 @@ import {
   projectSoundId, projectSoundOfId, projectTextureId, projectTextureOfId, propIdOfFile, SOUND_TYPES, TEXTURE_TYPES, withProjectAssets, withProjectPack, type ProjectAssets,
 } from './projectAssets';
 import { renameProjectAssetFiles } from './projectAssets';
+import { missingProjectAssets, remapScriptSounds, renamedAssetFiles, scriptPlaysSound, soundsPlayed, withoutAssetFiles, type ProjectAssetKind } from './assetRemoval';
 import {
   builtProjectSounds, convertLegacySounds, decodeSoundFile, PROJECT_SOUND_BANK_FILE, PROJECT_SOUND_LIST, PROJECT_SOUND_RATE, projectSoundBankOf, projectSoundData, projectSoundNames,
   projectSoundPath, shippedSoundFile, soundForgeAsset, soundWavOf, type ProjectSoundBank,
@@ -38,7 +39,7 @@ import { glbGeometry, glbImages, glbMaterialAlpha, glbMaterialImages, glbPoints,
 import { alphaOfPixels, bakeImageAlpha, GLTF_ALPHA_DEFAULT, imageTextureFlags, type MaterialAlpha } from './importAlpha';
 import { convertLegacyTextures, forgeAssetSourceOf, projectTexturePath, textureForgeAsset } from './projectTexture';
 import { packModelFiles, projectGeometryModelPath, projectPropAssetPath } from './projectModel';
-import type { AgentImportResult, AgentReimportResult } from './agent/importOps';
+import type { AgentImportResult, AgentReimportResult, AgentRemoveResult, AgentRenameResult } from './agent/importOps';
 import { importSourceStore, pickerAcceptOf, readReimportFile, rememberImportFiles, type ImportFileHandle, type ReimportFile } from './importSource';
 import { bytesMark, importedPropMap } from './importedPropMap';
 import { modelImportPreview } from './modelImportPreview';
@@ -190,7 +191,7 @@ import { playObjectives } from './playObjectives';
 import {
   contentAssetKey, contentBaseRef, heldSettingsOf, layoutPackNeeds, missingPackRefs, onlineRecordRefusal, withoutHeldSettings, withoutTree, readContentMapDefinition, TRIGGER_STAT_MAX, type ContentLayoutBase, type ContentMapDefinition,
   type ContentRef, type InstalledRulesPack, type PackRef, type RecordMode, RECORD_SCALE_MAX_ADAPTATION, RECORD_SCALE_MIN_ADAPTATION,
-  projectAssetStem,
+  projectAssetStem, projectContentRef,
 } from '@s2u/creator-contracts';
 import { createWorkspaceDock, ForgePanelError, optionWithNote, type ForgePanel, type ForgeShell, type ForgeShellPage } from './shell/panel';
 import { createDockShell, type DockNode } from './shell/dockShell';
@@ -262,7 +263,7 @@ import { canvasLabel, createRulesGizmos } from './rulesGizmos';
 import { bombOfMarkerStates, bombRestOf, layoutObjectivesOf, markersOfBomb, type BombMarkerState } from './bombMarkers';
 import { autosaveUnreadable, layoutOfRecord, RECORD_LIMITS, recordOfLayout, savedLayoutHasWork, type PieceRow } from './record';
 import {
-  checkForgeRules, FORGE_AUTHORING_SCHEMA, FORGE_AUTHORING_VERSION, forgeAuthoringText, forgeModeList, layoutOfAuthoring, parseForgeLayout, readForgeAuthoring, retiredNpcsOf,
+  checkForgeRules, FORGE_AUTHORING_SCHEMA, FORGE_AUTHORING_VERSION, forgeAuthoringText, forgeModeList, layoutOfAuthoring, parseForgeLayout, readForgeAuthoring,
   refusalWords, shareRefusal, type ForgeLayout, type ForgeRulesDraft,
 } from './rulesAuthoring';
 import { forgePlayRules, forgeRuleHost, playRulesSeed, ruleNamesOf } from './matchRules';
@@ -623,6 +624,8 @@ const WHEEL_LINE_PX = 40;
 
 /** Small line icons, the forge's own drawing on a 24 grid (no third-party set). */
 const ICON: Record<string, string> = {
+  // A project asset's Rename (2026-12-19): a pencil over a line.
+  rename: '<path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
   // The Script panel's node view (`./panels/scriptGraph`): three nodes wired.
   nodes: '<rect x="3" y="4" width="7" height="5" rx="1"/><rect x="14" y="10" width="7" height="5" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/><path d="M10 6.5h2a2 2 0 0 1 2 2v1.5M10 18.5h2a2 2 0 0 0 2-2V15"/>',
   // The split viewport's layouts (`./splitViews`), each the viewport's outline and its dividers; and Maximize.
@@ -1779,7 +1782,9 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         return ambientAudio?.timeline?.()?.fraction ?? null;
       },
       // A texture's picture in the hover preview (its tile's own, read small), its words its metadata.
-      pictureCard: (asset) => { const t = parseTextureAsset(asset); return t ? { name: t.name, url: assetThumbnailCache.get(asset) ?? null } : null; },
+      // A project's own asset by its plain name, as its `.forgeasset` is named, never its imported file's extension (the Forge's owner
+      // (crispy, OT.R112), 2026-12-19: "in the asset browser, don't show the assets file extension").
+      pictureCard: (asset) => { const t = parseTextureAsset(asset); return t ? { name: t.source === PROJECT_TEXTURE_SOURCE ? projectAssetStem(t.name) : t.name, url: assetThumbnailCache.get(asset) ?? null } : null; },
       // A Geometry tile's title in the hover preview: its object's name and its map (the project's model by its file's stem).
       assetLabel: (asset) => {
         // A project's own prop: its name and "Project", not the reserved pack reference it is stored under.
@@ -1787,14 +1792,16 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
         if (own) return { name: own.assetId, source: 'Project' };
         const g = parseGeometryAsset(asset);
         if (!g) return null;
-        if (g.source === PROJECT_TEXTURE_SOURCE) return { name: g.name.replace(/\.glb$/i, ''), source: 'Project' };
+        if (g.source === PROJECT_TEXTURE_SOURCE) return { name: projectAssetStem(g.name), source: 'Project' };
         const named = censusKnown.get(g.source)?.geometry?.find(([key]) => key === g.name)?.[1];
         return { name: named ?? g.name, source: g.source };
       },
       soundCard: (asset) => {
         const o = parseObjectAsset(asset);
         const solo = o?.kind === 'ambient' ? soundOfAssetName(o.name) : null;
-        return solo === null ? null : { name: solo.trim(), art: icon('sound') };
+        if (solo === null) return null;
+        const own = o!.source === PROJECT_TEXTURE_SOURCE ? projectSoundOfTile(asset) : null;
+        return { name: own ? projectAssetStem(own) : solo.trim(), art: icon('sound') };
       },
       stagePiece: (asset, options) => (shellEditor ? shellEditor.stagePiece(asset, options) : Promise.resolve(null)),
       // A drag over the viewport (`dragPlaceEnter`): a prop the real piece moved as the centre handle moves it, an object its tool's ghost.
@@ -14321,7 +14328,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     const disc = !own && !!parseAssetId(id);
     const geo = parseGeometryAsset(id);
     const object = !!parseObjectAsset(id);
-    const ownTexture = projectTextureOfId(id), ownSound = projectSoundOfId(id);
+    const ownTexture = projectTextureOfId(id), ownSound = projectSoundOfTile(id);
     const placeable = (own || disc || object) && !assetOn;
     openContextMenu(doc, e.clientX, e.clientY, [
       { label: own ? 'Edit in Asset Inspector' : 'View in Asset Inspector', icon: icon(own ? 'gear' : 'eye'), shown: inspectable(id), enabled: () => !playing, act: () => setAssetMode(true, id) },
@@ -14334,6 +14341,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       'rule',
       { label: 'Add to Level', icon: icon('place'), shown: placeable, enabled: () => !playing && !editsLocked(),
         act: () => { if (object) spawnAtCentre(spawnOfAsset(id)); else choosePaletteRow(id); } },
+      // The project's own assets removed from it (the Forge's owner (crispy, OT.R112), 2026-12-19: "a way to remove imported assets from the
+      // project ... as an item in the context menu"), what uses them asked about first (`removeProjectAsset`).
+      // Renamed in place, what uses it carried to the new name (the owner, 2026-12-19: "also add a rename option for local assets").
+      { label: 'Rename…', icon: icon('rename'), shown: !!projectAssetOfTile(id), enabled: () => !playing && !editsLocked(),
+        act: () => { void renameProjectAsset(id).catch((err: unknown) => say(err instanceof Error ? err.message : String(err), true)); } },
+      { label: 'Remove from Project', icon: icon('trash'), shown: !!projectAssetOfTile(id), enabled: () => !playing && !editsLocked(),
+        act: () => { void removeProjectAsset(id).catch((err: unknown) => say(err instanceof Error ? err.message : String(err), true)); } },
     ]);
   });
   // Files dropped on the Assets panel from outside the page (the Forge's owner (crispy, OT.R112), 2026-12-18: "Allow drag and dropping of external files
@@ -14825,13 +14839,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     // Phase 3: Local assets -- the project's own images and sounds; nothing else is a project's yet.
     if (paletteSel.value === PALETTE_LOCAL) {
       if (!projectProps) return [];
-      if (kind === 'texture') return projectProps.textures.map((f) => ({ id: projectTextureId(f), name: f, meta: 'Project' }));
+      if (kind === 'texture') return projectProps.textures.map((f) => ({ id: projectTextureId(f), name: projectAssetStem(f), meta: 'Project' }));
       if (kind === 'sound') {
         // As a disc map's sound tiles (`=sound:<name>`, the project's bank's names): placed as an emitter, heard, as theirs.
         const names = projectSoundNames(projectProps.sounds);
-        return projectProps.sounds.map((f) => ({ id: objectAssetId('ambient', PROJECT_TEXTURE_SOURCE, `${SOUND_ASSET_PREFIX}${names.get(f)!}`), name: f, meta: 'Project' }));
+        return projectProps.sounds.map((f) => ({ id: objectAssetId('ambient', PROJECT_TEXTURE_SOURCE, `${SOUND_ASSET_PREFIX}${names.get(f)!}`), name: projectAssetStem(f), meta: 'Project' }));
       }
-      if (kind === 'geometry') return projectProps.geometryModels.map((f) => ({ id: geometryAssetId(PROJECT_TEXTURE_SOURCE, f), name: f.replace(/\.glb$/i, ''), meta: 'Project \u00b7 model' }));
+      if (kind === 'geometry') return projectProps.geometryModels.map((f) => ({ id: geometryAssetId(PROJECT_TEXTURE_SOURCE, f), name: projectAssetStem(f), meta: 'Project \u00b7 model' }));
       return [];
     }
     if (kind === 'geometry') return geometryTiles();
@@ -20707,7 +20721,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       if (!asked?.trim()) return false;
       name = asked.trim();
     }
-    if (name !== layoutName) { layoutName = name; layoutNameIn.value = name; }
+    if (name !== layoutName && !renameLayout(name)) return false;   // the page's own undoable rename (LATER 804)
     const input = await projectInput();
     if (!input) return false;
     const r = await writeProjectZip(input);
@@ -20736,7 +20750,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       catch { return false; }                                       // the dialog closed
       // The name its file was given (`projectNameOfFile`): the project's name from now on.
       const name = projectNameOfFile(handle.name);
-      if (name !== layoutName) { layoutName = name; layoutNameIn.value = name; }
+      if (name !== layoutName && !renameLayout(name)) return false;   // the page's own undoable rename (LATER 804)
     }
     const input = await projectInput();
     if (!input) return false;
@@ -20786,16 +20800,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
    * as any layout file is -- its base, its geometry restored over it (`restoreLayoutGeometry`). `handle`: the file, where
    * the browser lets Save write it again.
    */
-  /**
-   * A kept layout as the page opens it (`./rulesAuthoring` `layoutOfAuthoring`), saying how many placed NPCs it dropped:
-   * the NPC object is retired (the Forge's owner (crispy, OT.R112), 2026-12-17: "Remove the whole npc object"; old saves "Drop them, say so").
-   */
-  const openedAuthoring = (read: Parameters<typeof layoutOfAuthoring>[0] & { retiredNpcs?: number }): ForgeLayout => {
-    const l = layoutOfAuthoring(read);
-    const n = retiredNpcsOf(read);
-    if (n) say(`${n} placed NPC${n === 1 ? '' : 's'} dropped: the NPC object is no longer in the Forge`, true);
-    return l;
-  };
+  /** A kept layout as the page opens it (`./rulesAuthoring` `layoutOfAuthoring`). */
+  const openedAuthoring = (read: Parameters<typeof layoutOfAuthoring>[0]): ForgeLayout => layoutOfAuthoring(read);
   const openProject = async (read: ProjectReadResult, label: string, handle: ProjectFileHandle | null, restored = false): Promise<void> => {
     if (!read.ok) { say(`${label} did not open: ${read.reason}`, true); return; }
     const { project } = read;
@@ -20842,6 +20848,8 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     for (const d of [...read.diagnostics, ...assets.diagnostics]) say(`${d.file ? `${d.file}: ` : ''}${d.text}`, d.severity === 'error');
     if (legacy.converted.length) say(`${legacy.converted.length} asset${legacy.converted.length === 1 ? '' : 's'} converted to .forgeasset: Save writes ${legacy.converted.length === 1 ? 'it' : 'them'} into the project`);
     if (legacy.failed.length) say(`${legacy.failed.join(', ')} did not read in this browser: kept as ${legacy.failed.length === 1 ? 'it is' : 'they are'}`, true);
+    // Its missing and broken assets named (the owner, 2026-12-19): what its map uses that it does not hold, and what will not read.
+    warnMissingAssets(opened, [...new Set(assets.diagnostics.flatMap((d) => (d.file && /\.forgeasset$/i.test(d.file) ? [d.file] : [])))]);
     pop(`Opened ${label}${assets.ids.length ? `: ${assets.ids.length} props of its own, under Props` : ''}`);
   };
   const openProjectBytes = async (bytes: Uint8Array, fileName: string): Promise<void> => openProject(await readProjectZip(bytes), fileName, null);
@@ -21567,7 +21575,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   };
   /** An agent's re-import (`./agent/importOps`), routed as a tile's Reimport is: a texture's, a sound's, else a model's. */
   const agentReimport = async (asset: string, file: File | null, settings: Partial<ModelImportSettings>): Promise<AgentReimportResult | null> => {
-    const texture = projectTextureOfId(asset), sound = projectSoundOfId(asset);
+    const texture = projectTextureOfId(asset), sound = projectSoundOfTile(asset);
     if (texture && projectProps?.texture(texture)?.settings['image'] !== undefined) throw new ForgeAgentError('INVALID_ARGUMENT', `${texture} came out of a model: re-import its model`);
     const known = texture ? !!projectProps?.texture(texture) : sound ? !!projectProps?.sound(sound)
       : !!projectRefOfKey(asset) || parseGeometryAsset(asset)?.source === PROJECT_TEXTURE_SOURCE;
@@ -21575,6 +21583,174 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
     if (texture) return reimportMedia('texture', texture, { file });
     if (sound) return reimportMedia('sound', sound, { file });
     return reimportModel(asset, { file, settings });
+  };
+  /**
+   * A project sound's file (`alarm.wav`) by its tile's id: the Sounds tab's tile is the emitter it places
+   * (`ambient._project:=sound:.P_ALARM`, the bank's name), a `sound._project:<file>` id its own; null for any other.
+   */
+  const projectSoundOfTile = (id: string): string | null => {
+    const direct = projectSoundOfId(id);
+    if (direct) return direct;
+    const o = parseObjectAsset(id);
+    const bank = o && o.source === PROJECT_TEXTURE_SOURCE ? soundOfAssetName(o.name) : null;
+    if (!bank || !projectProps) return null;
+    for (const [file, n] of projectSoundNames(projectProps.sounds)) if (n === bank) return file;
+    return null;
+  };
+  /** The project asset a tile shows, by kind and name, or null for a tile that is not one of the project's own. */
+  const projectAssetOfTile = (id: string): { kind: ProjectAssetKind; name: string } | null => {
+    if (!projectProps) return null;
+    const texture = projectTextureOfId(id), sound = projectSoundOfTile(id), own = projectRefOfKey(id), geo = parseGeometryAsset(id);
+    const t = texture ? projectProps.texture(texture) : null;
+    if (t) return { kind: 'texture', name: t.name };
+    const so = sound ? projectProps.sound(sound) : null;
+    if (so) return { kind: 'sound', name: so.name };
+    if (own && projectProps.ids.includes(own.assetId)) return { kind: 'prop', name: own.assetId };
+    if (geo?.source === PROJECT_TEXTURE_SOURCE && projectProps.geometryModels.some((g) => g.toLowerCase() === geo.name.toLowerCase())) return { kind: 'geometry', name: geo.name };
+    return null;
+  };
+  /** What a project asset's removal touches: its placed copies and the emitters playing it (scene roots), and the faces wearing it. */
+  const projectAssetUses = (a: { kind: ProjectAssetKind; name: string }): { roots: Object3D[]; faces: number } => {
+    const out: Object3D[] = [];
+    if (a.kind === 'prop') { const key = projectAssetKey(a.name); for (const r of roots) if (r.userData['forgeContentKey'] === key) out.push(r); }
+    if (a.kind === 'sound' && projectProps) {
+      const bank = projectSoundNames(projectProps.sounds).get(a.name);
+      if (bank) for (const r of roots) { const sc = objectScript.get(r); if (sc && scriptPlaysSound(scriptToFile(sc), bank, PROJECT_TEXTURE_SOURCE)) out.push(r); }
+    }
+    return { roots: out, faces: a.kind === 'texture' ? geometry?.facesWearing(a.name) ?? 0 : 0 };
+  };
+  /**
+   * A project asset removed from its project (the Forge's owner (crispy, OT.R112), 2026-12-19: "a way to remove imported assets from the
+   * project"), and, asked first, what uses it ("Ask, then remove uses"): its placed copies and the emitters playing it
+   * deleted as the Delete key deletes them, the faces wearing it left untextured -- one undo step, which puts those back
+   * but not the asset (its files are the project's, not the map's). `agent`: an agent's (`./agent/importOps`), not asked.
+   */
+  const removeProjectAsset = async (id: string, agent = false): Promise<AgentRemoveResult | null> => {
+    const a = projectAssetOfTile(id);
+    if (!a || !projectProps) { if (agent) throw new ForgeAgentError('INVALID_ARGUMENT', `${id} is not one of the project's own assets (assets.browse on the local assets lists them)`); return null; }
+    if (refuseUnderCard()) return null;
+    const uses = projectAssetUses(a);
+    const props = uses.roots.filter((r) => a.kind === 'prop' || !r.userData['forgeObject']).length;
+    const emitters = uses.roots.length - props;
+    if (!agent) {
+      const lines = [
+        ...(a.kind === 'prop' && props ? [`its ${props} placed cop${props === 1 ? 'y is' : 'ies are'} deleted`] : []),
+        ...(a.kind === 'sound' && uses.roots.length ? [`${uses.roots.length} emitter${uses.roots.length === 1 ? '' : 's'} playing it ${uses.roots.length === 1 ? 'is' : 'are'} deleted`] : []),
+        ...(uses.faces ? [`${uses.faces} face${uses.faces === 1 ? '' : 's'} wearing it ${uses.faces === 1 ? 'is' : 'are'} left untextured`] : []),
+      ];
+      const body = `${a.name} is taken out of the project${lines.length ? `, and ${lines.join('; ')}` : ''}. Undo puts back what was deleted from the map, not the asset: import its file again to bring it back.`;
+      if (!(await askConfirm(`Remove ${a.name}?`, body, 'Remove', true))) return null;
+    }
+    if ((uses.roots.length || uses.faces) && refuseEdit()) { if (agent) throw new ForgeAgentError('BLOCKED', 'The map is not editable now (a lobby hold, Play, or locked edits)'); return null; }
+    // Its uses: deleted as the Delete key deletes a selection, the faces' change folded into that step.
+    if (uses.roots.length) {
+      picks.clear(); basePicks.clear(); dataPicks.clear(); folderPicks.clear(); geoPicks.clear(); entityPicked = null;
+      picks.addAll(uses.roots);
+      remove();
+    }
+    let faces = 0;
+    if (uses.faces && geometry) {
+      foldGeometryNext = uses.roots.length > 0;
+      try { faces = geometry.untextureAll(a.name); } finally { foldGeometryNext = false; }
+    }
+    // Its files: every form the project kept it in (`./assetRemoval`).
+    projectProps = await projectAssets(withoutAssetFiles(projectProps.files, a.kind, a.name));
+    projectFilesChanged();                                         // into the browser's copy, as any edit goes
+    if (a.kind === 'sound') projectBankMade = null;                // its bank joined anew without it
+    invalidateAssetThumbnails();
+    drawAssets();
+    const said = `Removed ${a.name} from the project${props && a.kind === 'prop' ? ` · ${props} placed cop${props === 1 ? 'y' : 'ies'} deleted` : ''}${emitters || (a.kind === 'sound' && uses.roots.length) ? ` · ${uses.roots.length} emitter${uses.roots.length === 1 ? '' : 's'} deleted` : ''}${faces ? ` · ${faces} face${faces === 1 ? '' : 's'} untextured` : ''}; Save writes it`;
+    pop(said);
+    return { asset: id, kind: a.kind, name: a.name, deleted: uses.roots.length, untextured: faces, said };
+  };
+  /**
+   * A project asset renamed (the Forge's owner (crispy, OT.R112), 2026-12-19: "also add a rename option for local assets"): its
+   * `.forgeasset` written again under the new name (`./assetRemoval` `renamedAssetFiles`), and what uses it carried to
+   * it -- a prop's placed copies, the faces wearing a texture, the emitters playing a sound (every project sound's bank
+   * name given again: they follow the files' names, `projectSoundNames`). `name`: an agent's, not asked. Undo takes back
+   * the uses' change, never the rename: an undo past it finds the old name gone.
+   */
+  const renameProjectAsset = async (id: string, given?: string, agent = false): Promise<AgentRenameResult | null> => {
+    const a = projectAssetOfTile(id);
+    if (!a || !projectProps) { if (agent) throw new ForgeAgentError('INVALID_ARGUMENT', `${id} is not one of the project's own assets (assets.browse on the local assets lists them)`); return null; }
+    if (refuseUnderCard()) return null;
+    const stem = a.kind === 'prop' ? a.name : projectAssetStem(a.name);
+    const typed = given ?? await askText(`Rename ${stem}`, 'Its new name: letters, digits, _ . - (what uses it follows it).', stem, 64, 'Rename');
+    if (typed === null || typed.trim() === stem) return null;
+    const out = await renamedAssetFiles(projectProps.files, a.kind, a.name, typed);
+    if ('refusal' in out) { if (agent) throw new ForgeAgentError('INVALID_ARGUMENT', out.refusal); notifier.refused(out.refusal); return null; }
+    const uses = projectAssetUses(a);
+    if ((uses.roots.length || uses.faces) && refuseEdit()) { if (agent) throw new ForgeAgentError('BLOCKED', 'The map is not editable now (a lobby hold, Play, or locked edits)'); return null; }
+    const banksBefore = projectSoundNames(projectProps.sounds);
+    projectProps = await projectAssets(out.files);
+    projectFilesChanged();
+    // The uses carried: one layout step for the placed copies and emitters, one geometry step for the faces.
+    const before = selectionIds();
+    let carried = 0;
+    if (a.kind === 'prop') {
+      const ref = projectContentRef(out.name), key = projectAssetKey(out.name);
+      for (const r of uses.roots) {
+        r.userData['forgePiece'] = key; r.userData['forgeContentKey'] = key; r.name = key;
+        r.userData['forgeContent'] = JSON.parse(JSON.stringify(ref)) as Piece['content'];
+        const fresh = await newContentPiece(ref);
+        if (fresh) swapCopyVisual(r, fresh);
+        carried++;
+      }
+    }
+    if (a.kind === 'sound') {
+      const banksAfter = projectSoundNames(projectProps.sounds);
+      const moved = new Map<string, string>();
+      for (const [file, bank] of banksBefore) {
+        const now = banksAfter.get(file === a.name ? out.name : file);
+        if (now && now !== bank) moved.set(bank, now);
+      }
+      for (const r of roots) {
+        const sc = objectScript.get(r);
+        if (!sc) continue;
+        const was = scriptToFile(sc), next = remapScriptSounds(was, moved, PROJECT_TEXTURE_SOURCE);
+        if (next !== was) { objectScript.set(r, scriptFromFile(next, ownLists())); carried++; }
+      }
+      projectBankMade = null;                                      // the bank joined anew under the new names
+    }
+    if (carried) edit(before);
+    let faces = 0;
+    if (a.kind === 'texture' && uses.faces && geometry) {
+      const lent = await lendTexture(projectTextureId(out.name), true, true);
+      if (lent) faces = geometry.retextureAll(a.name, lent);
+    }
+    invalidateAssetThumbnails();
+    drawAssets();
+    const shown = a.kind === 'prop' ? out.name : projectAssetStem(out.name);
+    const said = `Renamed ${stem} to ${shown}${carried ? ` · ${carried} ${a.kind === 'sound' ? 'emitter' : 'placed cop'}${a.kind === 'sound' ? (carried === 1 ? '' : 's') : (carried === 1 ? 'y' : 'ies')} follow it` : ''}${faces ? ` · ${faces} face${faces === 1 ? '' : 's'} follow it` : ''}; Save writes it`;
+    pop(said);
+    const tile = a.kind === 'texture' ? projectTextureId(out.name) : a.kind === 'prop' ? projectAssetKey(out.name) : a.kind === 'geometry' ? geometryAssetId(PROJECT_TEXTURE_SOURCE, out.name)
+      : objectAssetId('ambient', PROJECT_TEXTURE_SOURCE, `${SOUND_ASSET_PREFIX}${projectSoundNames(projectProps.sounds).get(out.name)!}`);
+    return { asset: tile, kind: a.kind, name: out.name, carried: carried + faces, said };
+  };
+  /**
+   * The project's missing and broken assets, said as the project opens (the Forge's owner (crispy, OT.R112), 2026-12-19: "if there is any
+   * asset that is missing and we open the app, can you show a warning saying missing assets or broken assets"): a prop
+   * its map places, a texture its faces wear or a sound its emitters play that the project does not hold, and an asset
+   * file of it that does not read. Each named; a placed copy of a missing prop is the orange wire box.
+   */
+  const warnMissingAssets = (l: Layout, broken: readonly string[]): void => {
+    if (!projectProps) return;
+    const map = geometry?.textureMap() ?? null;
+    const lost = missingProjectAssets({
+      props: l.pieces.flatMap((p) => { const r = projectRefOfKey(p.asset); return r ? [r.assetId] : []; }),
+      textures: map ? geometry?.texturesWorn() ?? [] : [],
+      sounds: (l.objects ?? []).flatMap((o) => soundsPlayed((o as { script?: unknown }).script, PROJECT_TEXTURE_SOURCE)),
+      held: { props: projectProps.ids, textures: map ? Object.keys(map.textures) : [], soundNames: [...projectSoundNames(projectProps.sounds).values()] },
+      broken,
+    });
+    const bank = new Map([...projectSoundNames(projectProps.sounds)].map(([f, n]) => [n, f] as const));
+    const parts = [
+      ...(lost.props.length ? [`prop${lost.props.length === 1 ? '' : 's'} ${lost.props.join(', ')} (placed copies show as orange boxes)`] : []),
+      ...(lost.textures.length ? [`texture${lost.textures.length === 1 ? '' : 's'} ${lost.textures.join(', ')}`] : []),
+      ...(lost.sounds.length ? [`sound${lost.sounds.length === 1 ? '' : 's'} ${lost.sounds.map((n) => bank.get(n) ?? n).join(', ')} (silent)`] : []),
+    ];
+    if (parts.length) notifier.refused(`Missing assets: ${parts.join('; ')}. Import them again, or remove what uses them`);
+    if (lost.broken.length) notifier.refused(`Broken assets (would not read): ${lost.broken.join(', ')}. Import them again`);
   };
   /** A project prop's placed copies drawn anew from its files: each keeps where it stands, its turn and its selection. Their count. */
   const redrawContentCopies = async (own: ContentRef): Promise<Object3D[]> => {
@@ -22846,7 +23022,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       },
     }),
     // A project's asset import and re-import as the agent drives them (`./agent/importOps`): the Import's and Reimport's own code.
-    importOps: () => ({ projectOpen: () => projectOpen, importFiles: agentImport, reimport: agentReimport }),
+    importOps: () => ({ projectOpen: () => projectOpen, importFiles: agentImport, reimport: agentReimport, remove: (asset) => removeProjectAsset(asset, true), rename: (asset, name) => renameProjectAsset(asset, name, true) }),
     // The Path tool as the agent drives it (2026-12-13: "ok add the mcp for it"): the tool itself (`./agent/paths`).
     paths: () => paths,
     // The Scatter and AI Navigation paint brushes as the agent drives them (2026-12-13: "Yes, add them"; `./agent/brushes`).

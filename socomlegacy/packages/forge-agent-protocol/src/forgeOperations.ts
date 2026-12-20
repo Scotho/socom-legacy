@@ -363,6 +363,8 @@ export const FORGE_OPERATIONS = [
   op('asset.reimport', 'import', 'Re-import a project asset as a tile\'s Reimport does: asset its tile id (assets.browse, the local assets: a prop, a geometry model, a texture or a sound). Its file is the one the page remembers from its import, unchanged or changed since, else file (name and base64 bytes) when sent; with neither, REIMPORT_FILE_UNAVAILABLE. A model keeps what it is and its name; settings change its import window\'s others. Placed copies of a prop are drawn anew', objectOf({
     asset: text, file: ASSET_FILE_SCHEMA, settings: MODEL_IMPORT_SETTINGS_SCHEMA,
   }, ['asset'])),
+  op('asset.remove', 'import', 'Remove a project asset from the open project as a tile\'s Remove from Project does, not asked: asset its tile id (assets.browse, the local assets: a prop, a geometry model, a texture or a sound). What uses it goes with it -- a prop\'s placed copies and the emitters playing a sound deleted, the faces wearing a texture left untextured -- as one undo step that puts those back, never the asset. Answers its kind, its name and what it deleted and untextured', objectOf({ asset: text })),
+  op('asset.rename', 'import', 'Rename a project asset in the open project as a tile\'s Rename does, not asked: asset its tile id, name its new name (1-64 of A-Z a-z 0-9 _ . -, without an extension: a texture, sound or model keeps its own). What uses it follows it -- a prop\'s placed copies, the faces wearing a texture, the emitters playing a sound. Refused for a name that is taken or not a name. Answers its new tile id, its kind, its new name and how many uses followed', objectOf({ asset: text, name: text }, ['asset', 'name'])),
   // FCW-32 round 2 (the review's F2; RULES_TEST_ADAPTATION, `../matchRules`): a scripted run of the layout's rules mode on the
   // room's rule host -- seats, moves and the room's events per tick -- with nothing applied; it reads, so it changes no revision.
   { ...op('rules.test', 'test', 'Run the layout\'s rules mode on the room\'s rule host over a scripted run (seed; players id, team, at; ticks of move, alive and events); nothing is applied: answers the rules fired, variables, phase, shows and room actions. The recording room\'s limits: door() is always true and no door moves; round and match ends are only recorded, never applied', objectOf({
@@ -511,6 +513,8 @@ export const FORGE_EXAMPLES: Readonly<Record<ForgeOperationName, unknown>> = {
   'rules.export': {},
   'asset.import': { files: [{ name: 'crate.glb', data: 'Z2xURgIAAAAMAAAA' }], settings: { as: 'prop', units: 'metre', solid: true, hull: 'box' } },
   'asset.reimport': { asset: 'sound._project:alarm.wav' },
+  'asset.remove': { asset: 'texture._project:brick.jpg' },
+  'asset.rename': { asset: 'texture._project:brick.jpg', name: 'stones' },
   'rules.test': { seed: 1, players: [{ id: 0, team: 'seal', at: [0, 0, 0] }], ticks: [{ move: {} }, { events: [] }] },
 };
 

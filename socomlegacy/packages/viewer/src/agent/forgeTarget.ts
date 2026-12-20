@@ -76,7 +76,7 @@ export function createForgePageTarget(options: ForgePageTargetOptions): PageAgen
           }
           const layout = snapshot().layout;
           if (!layout) return fail('NOT_READY');
-          if (section === 'metadata') { const { pieces, spawns, assets, hidden, npcs, missing, ...metadata } = layout; return success({ ...metadata, revision: status.revision, counts: { pieces: pieces.length, spawns: spawns.length, assets: assets.length, hidden: hidden?.length ?? 0, npcs: npcs?.length ?? 0, missing: missing?.length ?? 0 } }); }
+          if (section === 'metadata') { const { pieces, spawns, assets, hidden, missing, ...metadata } = layout; return success({ ...metadata, revision: status.revision, counts: { pieces: pieces.length, spawns: spawns.length, assets: assets.length, hidden: hidden?.length ?? 0, missing: missing?.length ?? 0 } }); }
           const value = section === 'refs' ? snapshot().refs : (layout as unknown as Record<string, unknown>)[section];
           if (!Array.isArray(value)) return fail('INVALID_SECTION');
           return success(page(value, args, status.revision, section));
@@ -170,6 +170,8 @@ export function createForgePageTarget(options: ForgePageTargetOptions): PageAgen
         // A project's asset import and re-import (`../forge/agent/importOps`); past the control channel the gateway refused it ASSET_TOO_LARGE.
         case 'forge.asset.import': return execute('asset.import', args);
         case 'forge.asset.reimport': return execute('asset.reimport', args);
+        case 'forge.asset.remove': return execute('asset.remove', args);
+        case 'forge.asset.rename': return execute('asset.rename', args);
         case 'forge.play': return execute('play.start');
         case 'play.stop': return execute('play.stop');
         case 'request.receipt': return execute('request.receipt', { requestId: text(args['requestId']) });

@@ -19,8 +19,10 @@ function stand(open = true) {
     refused: files.filter((f) => f.name === 'bad.glb').map((f) => ({ file: f.name, why: 'did not read as a model' })),
   }));
   const reimport = vi.fn<ForgeAgentImportOps['reimport']>(async (asset, file) => (asset === 'gone' ? null : { asset, name: 'crate', from: file ? 'sent' : 'remembered', changed: false, said: 'Re-imported crate' }));
-  const ops: ForgeAgentImportOps = { projectOpen: () => open, importFiles, reimport };
-  return { ops, importFiles, reimport };
+  const remove = vi.fn<ForgeAgentImportOps['remove']>(async (asset) => ({ asset, kind: 'texture' as const, name: 'brick.jpg', deleted: 0, untextured: 4, said: 'Removed brick.jpg' }));
+  const rename = vi.fn<ForgeAgentImportOps['rename']>(async (asset, name) => ({ asset, kind: 'texture' as const, name: `${name}.jpg`, carried: 3, said: 'Renamed' }));
+  const ops: ForgeAgentImportOps = { projectOpen: () => open, importFiles, reimport, remove, rename };
+  return { ops, importFiles, reimport, remove, rename };
 }
 
 describe('the asset import operations on the page', () => {
@@ -66,6 +68,17 @@ describe('the asset import operations on the page', () => {
   });
 });
 
+describe('the asset removal on the page', () => {
+  it('asset.remove removes a project asset and what uses it, unasked, and answers what it did', async () => {
+    const s = stand();
+    expect(await runAgentImportOp(s.ops, 'asset.remove', { asset: 'texture._project:brick.jpg' })).toMatchObject({ name: 'brick.jpg', untextured: 4 });
+    expect(s.remove).toHaveBeenCalledWith('texture._project:brick.jpg');
+    await expect(runAgentImportOp(stand(false).ops, 'asset.remove', { asset: 'x' })).rejects.toMatchObject({ code: 'NO_PROJECT' });
+    expect(await runAgentImportOp(s.ops, 'asset.rename', { asset: 'texture._project:brick.jpg', name: 'stones' })).toMatchObject({ name: 'stones.jpg', carried: 3 });
+    expect(s.rename).toHaveBeenCalledWith('texture._project:brick.jpg', 'stones');
+  });
+});
+
 describe('the asset import over the wire', () => {
   function rig() {
     const snapshot = { ready: true, mode: 'forge-editor', revision: 1, layout: { v: 2, name: 'x', base: 'blank', assets: [], pieces: [], spawns: [] },
@@ -87,6 +100,10 @@ describe('the asset import over the wire', () => {
     expect(r.execute.mock.calls[0]!.slice(0, 2)).toEqual(['asset.import', args]);
     expect(await r.send('forge.asset.reimport', { asset: 'x' })).toMatchObject({ outcome: 'ok' });
     expect(r.execute.mock.calls[1]!.slice(0, 2)).toEqual(['asset.reimport', { asset: 'x' }]);
+    expect(await r.send('forge.asset.remove', { asset: 'x' })).toMatchObject({ outcome: 'ok' });
+    expect(r.execute.mock.calls[2]!.slice(0, 2)).toEqual(['asset.remove', { asset: 'x' }]);
+    expect(await r.send('forge.asset.rename', { asset: 'x', name: 'y' })).toMatchObject({ outcome: 'ok' });
+    expect(r.execute.mock.calls[3]!.slice(0, 2)).toEqual(['asset.rename', { asset: 'x', name: 'y' }]);
   });
 
   it('the chunked import carries one asset file, or the file to re-import from, to the page operation', async () => {

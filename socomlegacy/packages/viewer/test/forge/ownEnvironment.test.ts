@@ -55,7 +55,7 @@ const DISC_MATCH = { ...DISC, ground: GROUND, slots: [slot(0, 10), slot(1, -10)]
 const AS_BEFORE = { ...DISC_MATCH, respawns: DISC_MATCH.slots } as LoadedMap;
 /** The objects step's inputs with nothing to load (no template, look, lent body or piece owner). */
 const objectsInput = (base: LoadedMap, layout: Layout): Parameters<typeof composeLayoutObjects>[0] => ({
-  baseMap: base, layout, libs: new Map([[base.archive, base]]), ground: GROUND, playerSide: 'seal', resolveContent: null, npcs: [],
+  baseMap: base, layout, libs: new Map([[base.archive, base]]), ground: GROUND, playerSide: 'seal', resolveContent: null,
   lentLibs: new Map(), blank: false, libraryEscortee: undefined, blocked: null, pieceOwners: [],
   turretOf: () => null, doorOf: () => null, accessOf: () => null, switchLookOf: () => null, flareOf: () => null,
 });

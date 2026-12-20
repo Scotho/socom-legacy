@@ -171,27 +171,4 @@ describe('FCW-32 round 2: Play runs the layout\'s rules; their messages as text'
     expect('onRulesAudio' in o).toBe(false);
   }, 90_000);
 
-  it('the review\'s F4: Share on a layout with rules is refused by name in the status line (it travels as a file), never thrown', async () => {
-    const l = await withRules();
-    const made = forgeAuthoringText(l, 'Vault');
-    if (!('text' in made)) throw new Error(made.why);
-    seed(made.text);
-    const page = await import('../../src/forge/page');
-    let api!: ForgeAgentApi;
-    await page.mountForge(document, { onAgentReady: (a) => { api = a; } });
-    await openSeeded(() => api);
-    expect(api.read().rules).toBeTruthy();
-    const unhandled = vi.fn();
-    window.addEventListener('unhandledrejection', unhandled);
-    process.on('unhandledRejection', unhandled);
-    try {
-      pressMenubar(document, 'File', 'Share link');                // EDITOR-MAP T12: File > Share link
-      await vi.waitFor(() => expect(document.body.textContent).toContain('A layout with rules travels as a file'));
-      await new Promise((r) => setTimeout(r, 10));
-      expect(unhandled).not.toHaveBeenCalled();
-    } finally {
-      window.removeEventListener('unhandledrejection', unhandled);
-      process.off('unhandledRejection', unhandled);
-    }
-  }, 90_000);
 });

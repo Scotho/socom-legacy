@@ -16,7 +16,7 @@ import { pressForgeMenu } from './helpers/editor';   // FC2-4: his editor's ways
  * R6 (the UI seat's palette seam to dot, 2026-10-25 17:23Z / 17:24Z; a browser adaptation, FG.R2 -- the game has no
  * editor): on the mounted Forge, (1) a panel reads the page's palette through `ForgePanelContext.palette` -- the rows
  * after the page's own search and All / Favourites filter, the favourites, the chosen row (place mode retired, PR #5), the
- * archives, the Characters and the NPC tool, the loading and empty reasons -- the page owning every piece of it;
+ * archives, the loading and empty reasons -- the page owning every piece of it;
  * (2) the left dock's list scrolls within the dock (FUI-22: its one list, no panel host); (5) the Starters toolbar button is gone, the panel reached from
  * START > Panels; (6) the open Props screen redraws when a palette loads. The page is mounted as `forgeAgentPage.test.ts`
  * mounts it (only the GPU and disc I/O replaced); IndexedDB is `fake-indexeddb`.
@@ -141,15 +141,6 @@ describe('R6: the page\'s palette seam, the left dock, the Starters route and th
     expect(palette.rows().find((r) => r.assetId === 'MP2:crate')!.chosen).toBe(true);
     expect((api.read().view as { tool: string }).tool).toBe('select');
     expect(document.querySelector('[data-forge-panel="asset-browser"] ul.fx-assets > li.is-on .fx-asset-name')?.textContent).toBe('crate');
-    // the characters: the base's player models, each side's in order, and the NPC tool
-    expect(palette.characters()).toEqual([
-      { id: 'terrorist:0', name: 'Terrorist 1 · terror_a', side: 'terrorist', group: 'Terrorists', type: 0, model: 'terror_a_model', chosen: false },
-      { id: 'seal:0', name: 'SEAL 1 · seal_a', side: 'seal', group: 'SEALs', type: 0, model: 'seal_a_model', chosen: false },
-    ]);
-    // PR #5 (item A7): a character's choice spawns its NPC at the view's centre (`chooseCharacterRow`); no NPC tool stays armed.
-    palette.chooseCharacter('seal:0');
-    expect(palette.characters().find((c) => c.id === 'seal:0')!.chosen).toBe(true);
-    expect((api.read().view as { tool: string }).tool).toBe('select');
     // the page's empty reason
     palette.setQuery('nothing like it');
     expect(palette.rows()).toEqual([]);

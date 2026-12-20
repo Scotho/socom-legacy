@@ -43,16 +43,8 @@ describe('FORGE: the layout file', () => {
     expect(placementKey('crate', 99.6, -0.4, -20.2)).toBe('crate@100,0,-20');
   });
 
-  it('keeps its NPCs (FG-21): a side, the map’s character type on it, a place and a facing; absent when none', () => {
-    const l: Layout = { ...emptyLayout({ kind: 'map', archive: 'MP2' }), npcs: [{ side: 'terrorist', type: 2, p: [1, 2, 3], yaw: 0.5 }, { side: 'seal', type: 0, p: [4, 5, 6], yaw: 0 }] };
-    expect(parseLayout(serializeLayout(l))).toEqual(l);
-    expect(parseLayout(serializeLayout(emptyLayout({ kind: 'map', archive: 'MP2' })))).not.toHaveProperty('npcs');
-    expect(() => parseLayout(JSON.stringify({ ...l, npcs: [{ side: 'zombie', type: 0, p: [0, 0, 0], yaw: 0 }] }))).toThrow(/npc 0/);
-    expect(() => parseLayout(JSON.stringify({ ...l, npcs: [{ side: 'seal', type: -1, p: [0, 0, 0], yaw: 0 }] }))).toThrow(/npc 0/);
-  });
-
   it('keeps its settings (FG-24, FG.R18): the day/night light, the fog distance, the lobby cap and the round options, bounded; absent when none', () => {
-    const settings: LayoutSettings = { timeOfDay: null, light: 0.4, fogFar: 2500, players: 32, rounds: 7, roundSeconds: 300, friendlyFire: false, npcBehaviour: 'patrol', eqLimit: 0, respawn: false };
+    const settings: LayoutSettings = { timeOfDay: null, light: 0.4, fogFar: 2500, players: 32, rounds: 7, roundSeconds: 300, friendlyFire: false, eqLimit: 0, respawn: false };
     const l: Layout = { ...emptyLayout({ kind: 'map', archive: 'MP2' }), settings };
     expect(parseLayout(serializeLayout(l))).toEqual(l);
     // A partial record keeps only what it names; the rest reads as the disc's (`DEFAULT_SETTINGS`, `settingsOf`).
@@ -60,7 +52,7 @@ describe('FORGE: the layout file', () => {
     expect(parseLayout(JSON.stringify(part))).toEqual(part);
     expect(settingsOf(parseLayout(JSON.stringify(part)))).toEqual({ ...DEFAULT_SETTINGS, fogFar: 800 });
     expect(parseLayout(serializeLayout(emptyLayout({ kind: 'map', archive: 'MP2' })))).not.toHaveProperty('settings');
-    expect(DEFAULT_SETTINGS).toEqual({ timeOfDay: null, light: 1, fogFar: null, players: 16, rounds: 11, roundSeconds: 360, friendlyFire: false, npcBehaviour: 'patrol', eqLimit: 0, respawn: false });
+    expect(DEFAULT_SETTINGS).toEqual({ timeOfDay: null, light: 1, fogFar: null, players: 16, rounds: 11, roundSeconds: 360, friendlyFire: false, eqLimit: 0, respawn: false });
     // Out of bounds, or not a number: refused with the field's name.
     expect(() => parseLayout(JSON.stringify({ ...l, settings: { light: 1.5 } }))).toThrow(/light/);
     expect(() => parseLayout(JSON.stringify({ ...l, settings: { fogFar: 10 } }))).toThrow(/fogFar/);
@@ -72,19 +64,6 @@ describe('FORGE: the layout file', () => {
     expect(() => parseLayout(JSON.stringify({ ...l, settings: { gravity: 2 } }))).toThrow(/settings/);
     expect(() => parseLayout(JSON.stringify({ ...l, settings: [] }))).toThrow(/settings/);
     expect(SETTINGS_BOUNDS.players).toEqual({ min: 2, max: 32, step: 2 });
-  });
-
-  it('keeps the NPCs\' behaviour (NPB-6, NPB.R10): `sentry` round-trips, a layout that names none reads as `patrol`, an unknown value is refused', () => {
-    const base = emptyLayout({ kind: 'map', archive: 'MP2' });
-    const sentry: Layout = { ...base, settings: { npcBehaviour: 'sentry' } };
-    expect(parseLayout(serializeLayout(sentry))).toEqual(sentry);
-    expect(settingsOf(parseLayout(serializeLayout(sentry))).npcBehaviour).toBe('sentry');
-    // NPB.R10 (the owner, 2026-10-25): the forge's NPCs are the lobby's bots by default, so a layout that names none patrols.
-    expect(settingsOf(parseLayout(JSON.stringify({ ...base, settings: { fogFar: 800 } }))).npcBehaviour).toBe('patrol');
-    expect(settingsOf(parseLayout(serializeLayout(base))).npcBehaviour).toBe('patrol');
-    for (const bad of ['hunt', 'Patrol', '', 1, null, true]) {
-      expect(() => parseLayout(JSON.stringify({ ...base, settings: { npcBehaviour: bad } })), String(bad)).toThrow(/npcBehaviour/);
-    }
   });
 
   it("keeps the match's arsenal and CREATE GAME rows: valves over the map's, kit picks per side, EQlimit 0..4, respawn", () => {
@@ -200,12 +179,11 @@ describe('FORGE: the layout file', () => {
     expect(layoutDownloadName('a/b:c', { kind: 'map', archive: 'MP2' })).toBe('abc.json');
   });
 
-  it('keeps a lock on a piece, a spawn or an NPC (FG-49); absent when unlocked', () => {
+  it('keeps a lock on a piece or a spawn (FG-49); absent when unlocked', () => {
     const l: Layout = {
       ...emptyLayout({ kind: 'map', archive: 'MP2' }),
       pieces: [{ asset: 'MP2:a_dumpster', m: IDENTITY, locked: true }],
       spawns: [{ team: 'A', p: [1, 2, 3], yaw: 0.5, locked: true }],
-      npcs: [{ side: 'seal', type: 0, p: [4, 5, 6], yaw: 0, locked: true }],
     };
     expect(parseLayout(serializeLayout(l))).toEqual(l);
     const open = parseLayout(JSON.stringify({ ...emptyLayout({ kind: 'map', archive: 'MP2' }), pieces: [{ asset: 'MP2:a_dumpster', m: IDENTITY, locked: false }] }));

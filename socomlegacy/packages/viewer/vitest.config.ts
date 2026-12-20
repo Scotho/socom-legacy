@@ -19,5 +19,5 @@ function gitCommit(): string {
 export default defineConfig({
   define: { __VIEWER_COMMIT__: JSON.stringify(gitCommit()) },
   // R591 (1): the wall-clock files run alone, after the rest, in vitest.alone.config.ts's project.
-  test: { include: ['test/**/*.test.ts'], exclude: [...configDefaults.exclude, ...ALONE], environment: 'node' },
+  test: { include: ['test/**/*.test.ts'], exclude: [...configDefaults.exclude, ...ALONE], environment: 'node', setupFiles: ['test/storageSetup.ts'] },
 });
