@@ -102,7 +102,8 @@ describe('R6: the page\'s palette seam, the left dock, the Starters route and th
     expect(palette.rows()[0]).toEqual({ assetId: 'MP2:barrel', name: 'barrel', archive: 'MP2', group: null, placed: 1, favourite: false, chosen: false });
     // FC2-4: his archive list begins with All, every map's, then Common, what the maps share (OT.R112; page.ts `PALETTE_ALL`,
     // `PALETTE_COMMON`: "All, Common, then all the maps").
-    expect(palette.archives()).toEqual([{ id: '*all', label: 'All · every map', chosen: false },
+    // The project's own assets first (2026-12: Local assets), then All, Common and the maps.
+    expect(palette.archives()).toEqual([{ id: '*local', label: 'Local assets · this project’s own', chosen: false }, { id: '*all', label: 'All · every map', chosen: false },
       { id: '*common', label: 'Common · shared by every map', chosen: false },
       { id: 'MP2', label: 'Frostfire · MP2', chosen: true }, { id: 'MP3', label: 'Other · MP3', chosen: false }]);
     expect(palette.state()).toEqual({ loading: false, emptyReason: null });

@@ -148,7 +148,7 @@ describe('FUI-22: the Forge\'s panels pass on the mounted page', () => {
     expect(row.matches('.fx-chips')).toBe(false);
     expect(row.querySelector('input.fx-search')).not.toBeNull();
     expect([...row.querySelectorAll('button.fx-chip')].map((b) => b.getAttribute('aria-label') ?? b.textContent))
-      .toEqual(['Favourites', 'Characters', 'Asset view options']);   // his row: no 'All' chip (OT.R112)
+      .toEqual(['Import', 'Favourites', 'Asset view options']);   // his row: no 'All' chip (OT.R112); Import first (2026-12-17), no Characters (the NPC object removed)
     expect(row.querySelector('[aria-label="Asset view options"] svg')).not.toBeNull();
     // The format (list / grid) at the browser's foot, under the list.
     const modes = assetsPanel!.querySelector<HTMLElement>('.fx-asset-display-modes')!;

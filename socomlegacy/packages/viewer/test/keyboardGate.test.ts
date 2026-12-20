@@ -364,6 +364,18 @@ const R1003_FORGE_SANDBOXED: readonly (readonly [string, string, string?])[] = [
   ['forge/geometry/editor.ts', "pick.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') browse(e); });"],
   // R1003 (the owner, 2026-12-12: approved adding the History panel's slider to the sandboxed list): panels/historyPanel.ts:88, the History panel's scrub slider (made by the Forge page alone, `mountForge`): Esc during a drag puts the slider back where the drag began; every other key is the slider's own.
   ['forge/panels/historyPanel.ts', "slider.addEventListener('keydown', (e) => {"],
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"; 2026-12-19, the tests mended): assetMode.ts, Asset Inspector's list rows (its own card): Enter or Space chooses a row, as its click does.
+  ['forge/assetMode.ts', "r.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { choose(); e.preventDefault(); } });"],
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"; 2026-12-19, the tests mended): contextMenu.ts, the Forge's right-click menu, only while it is open (removed at close): its keys (Escape, the arrows, Enter), heard before the page's own.
+  ['forge/contextMenu.ts', "(win ?? doc).addEventListener('keydown', key as EventListener, true);"],
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"; 2026-12-19, the tests mended): page.ts, the Forge page's right press: a key during it marks it no plain right click (no menu then); nothing else read.
+  ['forge/page.ts', "doc.addEventListener('keydown', () => { if (rightPress) rightPress.keyed = true; }, true);"],
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"; 2026-12-19, the tests mended): page.ts, the Forge page's list rows (Enter or Space shows the row, as its click does).
+  ['forge/page.ts', "li.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); show(e); } });"],
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"; 2026-12-19, the tests mended): placeTool.ts, the Place tool's (made by the Forge page alone): Shift recolours its marker, as the scatter brush's; removed with the tool (its signal).
+  ['forge/placeTool.ts', "doc.addEventListener('keydown', (e) => {", "if (e.key === 'Shift') this.setShift(true);"],
+  // R1003 (the owner, 2026-12-06: "bring them in as long as they are sandboxed in the forge"; 2026-12-19, the tests mended): placeTool.ts, the Place tool's Shift released.
+  ['forge/placeTool.ts', "doc.addEventListener('keyup', (e) => { if (e.key === 'Shift') this.setShift(false); }, { capture: true, signal });"],
 ];
 /** PR #5's review: a named popup handler's whole body one Escape-guarded close (`const key = ...`, before its listener). */
 const ESCAPE_ONLY_KEY =/^\s*const key = \(e: KeyboardEvent\): void => \{ if \(e\.key === 'Escape'\) \{ [^{}]* \} \};$/;
@@ -425,7 +437,7 @@ describe('every game keyboard listener is a development build\'s only (OT.R29, "
     expect(NOT_GAME_INPUT.filter(([f, x]) => f === 'forge/page.ts' && x !== "lightIn.addEventListener('keyup'").map(([, x]) => x).sort()).toEqual(Object.keys(FORGE_PAGE_EXEMPT_LINES).sort());
   });
   it("R1003: the Forge's sandboxed editor keys -- each entry under forge/, one live key listener line, its handler's next line as listed; elsewhere the same line stays red", () => {
-    expect(R1003_FORGE_SANDBOXED).toHaveLength(15);
+    expect(R1003_FORGE_SANDBOXED).toHaveLength(21);
     for (const [file, frag, next] of R1003_FORGE_SANDBOXED) {
       expect(file.startsWith('forge/'), file).toBe(true);
       expect(files, file).toContain(file);

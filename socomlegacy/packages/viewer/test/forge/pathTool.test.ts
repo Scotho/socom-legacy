@@ -91,7 +91,10 @@ function rig(opts: { asset?: string | null } = {}) {
 
 describe('the path tool', () => {
   it('reads its kept settings, and names each path with the next number', () => {
-    expect(pathSettingsOf('{"assets":["MP2:a","MP2:b","MP2:a"],"fit":"repeat","rotate":[5,90,-10],"offset":[1,2,3],"tilt":true}')).toEqual({ assets: ['MP2:a', 'MP2:b', 'MP2:a'], fit: 'repeat', rotate: [5, 90, -10], offset: [1, 2, 3], scale: [1, 1, 1], tilt: true, slope: true, spacing: 0, spacingMax: 0, mode: 'spline', placeAs: 'prop', count: 10, order: 'alternate', seed: 1, randomOffset: [[0, 0, 0], [0, 0, 0]], randomRotate: [[0, 0, 0], [0, 0, 0]], randomScale: [[1, 1, 1], [1, 1, 1]], trim: [0, 0], fixed: false, maxSlope: 90, gaps: [1, 0], rows: [1, 100], skip: [0, 0], spacingLock: true });
+    expect(pathSettingsOf('{"assets":["MP2:a","MP2:b","MP2:a"],"fit":"repeat","rotate":[5,90,-10],"offset":[1,2,3],"tilt":true}')).toEqual({ assets: ['MP2:a', 'MP2:b', 'MP2:a'], fit: 'repeat', tilt: true, slope: true, spacing: 0, spacingMax: 0, mode: 'spline', placeAs: 'prop', count: 10, order: 'alternate', seed: 1,
+      // An older kept `rotate` / `offset` read as its range, both ends the same (`randomRotate` / `randomOffset`), the locks on.
+      randomOffset: [[1, 2, 3], [1, 2, 3]], randomRotate: [[5, 90, -10], [5, 90, -10]], randomScale: [[1, 1, 1], [1, 1, 1]], trim: [0, 0], fixed: false, maxSlope: 90, gaps: [1, 0], rows: [1, 100], skip: [0, 0],
+      spacingLock: true, offsetLock: true, rotateLock: true, scaleLock: true });
     expect(pathSettingsOf('nonsense')).toEqual({ assets: [], fit: 'repeat', tilt: true, slope: true, spacing: 0, spacingMax: 0, mode: 'spline', placeAs: 'prop', count: 10, order: 'alternate', seed: 1, randomOffset: [[0, 0, 0], [0, 0, 0]], randomRotate: [[0, 0, 0], [0, 0, 0]], randomScale: [[1, 1, 1], [1, 1, 1]], trim: [0, 0], fixed: false, maxSlope: 90, gaps: [1, 0], rows: [1, 100], skip: [0, 0], spacingLock: true, offsetLock: true, rotateLock: true, scaleLock: true });
     // Random variety and trim (2026-12-12): kept; a bad one its default, a scale range put in order, a trim never negative.
     expect(pathSettingsOf('{"order":"random","seed":99,"randomRotate":[[-5,-400,0],[5,30,0]],"randomScale":[[1.5,1,1],[0.5,2,1]],"trim":[-3,12]}'))
@@ -337,7 +340,7 @@ describe('the path tool', () => {
     const edits = r.edits.length, fills = r.fills.length;
     const field = (label: string): HTMLInputElement => r.host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
     const scrub = (f: HTMLInputElement, v: number): void => { f.value = String(v); f.dispatchEvent(new Event('input', { bubbles: true })); };
-    scrub(field('Spacing'), 12);
+    scrub(field('Spacing Min'), 12);   // Min and Max locked together (2026-12-16): Min sets both
     await r.settle();
     expect(r.fills.length).toBeGreaterThan(fills);
     expect(r.fills.at(-1)!.spacing).toBe(12);
@@ -353,7 +356,7 @@ describe('the path tool', () => {
     expect(r.tool.records()[0]).toMatchObject({ spacing: 12, randomOffset: [[0, 0, -4], [0, 0, -4]] });
     expect(r.lives.at(-1)).toBe(false);
     // Scrubbed, then the tool turned off before any release: the path as it was, laid again.
-    scrub(field('Spacing'), 40);
+    scrub(field('Spacing Min'), 40);
     await r.settle();
     r.tool.setOn(false);
     await r.settle();
@@ -378,7 +381,7 @@ describe('the path tool', () => {
     r.host.querySelector<HTMLSelectElement>('select[aria-label="Fit"]')!.value = 'spaced';
     r.host.querySelector<HTMLSelectElement>('select[aria-label="Fit"]')!.dispatchEvent(new Event('change'));
     reset().click();
-    expect(JSON.parse(r.kv.get('forge.path.settings')!)).toMatchObject({ fit: 'stretch', assets: ['MP2:a_fence'] });
+    expect(JSON.parse(r.kv.get('forge.path.settings')!)).toMatchObject({ fit: PATH_DEFAULTS.fit, assets: ['MP2:a_fence'] });   // the default fit (now Repeat)
   });
 
   it('Count fit (2026-12-13): a Fit of its own with a Count field in place of Spacing; kept, read back held to its bounds', async () => {
@@ -740,7 +743,7 @@ describe('the path tool', () => {
     expect(r.fills.at(-1)!.fit).toBe('repeat');
     expect(r.edits.at(-1)).toBe('Edit path');
     // Spacing (2026-12-12): the gap between pieces, the path laid again.
-    const spacing = r.host.querySelector<HTMLInputElement>('input[aria-label="Spacing"]')!;
+    const spacing = r.host.querySelector<HTMLInputElement>('input[aria-label="Spacing Min"]')!;   // locked: both ends
     spacing.value = '12.5';
     spacing.dispatchEvent(new Event('change'));
     await r.settle();
@@ -802,7 +805,7 @@ describe('the path tool', () => {
     // The rows in order (2026-12-12: "move the seed row above the random rotate").
     const rows = Array.from(r.host.querySelectorAll('.fx-path-panel > .fx-tool-popup-row > span:first-child')).map((s) => s.textContent);
     expect(rows.slice(rows.indexOf('Order'))).toEqual(['Order', 'Seed', 'Spacing lock', 'Spacing', 'Offset lock', 'Offset min', 'Offset max', 'Rotate lock', 'Rotate min', 'Rotate max',
-      'Scale lock', 'Scale min', 'Scale max', 'Trim', 'Skip', 'Gaps', 'Rows', 'Bake']);
+      'Scale lock', 'Scale min', 'Scale max', 'Trim', 'Skip', 'Gaps', 'Rows', 'Direction', 'Bake']);
     order.value = 'random';
     order.dispatchEvent(new Event('change'));
     await r.settle();

@@ -650,7 +650,7 @@ describe('the mounted Forge: the first registrants (FUI-1) and the editor seam (
     // `order` and `title`): his Program editor dock first, Map Settings (was Settings, order 25), the Light rig (35), then Rules (36).
     // The light rig is no panel of its own (2026-11-25): its groups are Map Settings' last.
     // PR #6 (the Forge's owner, OT.R112), 2026-12-06: his Tool panel (page.ts TOOL_SETTINGS_PANEL, order 25) after Map Settings, his UV Editor (order 70) last.
-    expect(summaries(shell)).toEqual(['Program editor', 'Outliner', 'Inspector', 'Map Settings', 'Tool', 'Rules', 'Starter experiences', 'Local files', 'UV Editor']);
+    expect(summaries(shell)).toEqual(['Program editor', 'Outliner', 'Inspector', 'Map Settings', 'Tool', 'Rules', 'Starter experiences', 'Local files', 'UV Editor', 'History']);   // the History panel (2026-12) last
     // The Object tab shows at mount, with the Inspector's own; the Map tab's (Settings, the Light rig, Rules, the
     // starters) and Content's wait till their tab shows; Rules starts folded (FC2-4: was "World", EDITOR-MAP D6, D8).
     // PR #6 (the Forge's owner, OT.R112): his Tool panel drawn at mount too, its own group under the Inspector (page.ts DEFAULT_DOCK `g-tool`).
@@ -691,7 +691,7 @@ describe('the mounted Forge: the first registrants (FUI-1) and the editor seam (
       mount: (host, ctx) => { expect(ctx.forge.status().mode).toBe('forge-editor'); host.append(document.createElement('section')); return { dispose: () => undefined }; } };
     const shell = await mountForge(document, { panels: [Promise.resolve(late)] });
     // PR #6 (the Forge's owner, OT.R112), 2026-12-06: his Tool panel after Map Settings, his UV Editor last.
-    await vi.waitFor(() => expect(summaries(shell)).toEqual(['Program editor', 'Outliner', 'Inspector', 'Map Settings', 'Tool', 'Rules', 'Connect your agent', 'Starter experiences', 'Local files', 'UV Editor']));
+    await vi.waitFor(() => expect(summaries(shell)).toEqual(['Program editor', 'Outliner', 'Inspector', 'Map Settings', 'Tool', 'Rules', 'Connect your agent', 'Starter experiences', 'Local files', 'UV Editor', 'History']));
     expect((panelMounted(document, 'agent') as HTMLDetailsElement).open).toBe(false);
     expect(drawn(panelMounted(document, 'agent')), 'its tab waits till pressed').toBe(false);
     // FUI.R5: the panels draw the tabs, Object open (the e2e specs' Outliner, and the Inspector in its own group). FC2-4:
@@ -706,7 +706,7 @@ describe('the mounted Forge: the first registrants (FUI-1) and the editor seam (
     // FC2-4: Settings is his "Map Settings" (its panel's title, OT.R112); its lighting row "Night / day" (this branch's).
     // PR #6: the match's own settings (Friendly fire among them) are no rows of the map's (the Forge's owner (crispy, OT.R112),
     // 2026-11-25: "the user/lobby creator can define these, doesn't make sense we define it"; settingsPanel.ts).
-    const wanted = ['Inspector', 'Outliner', 'Map Settings', 'Wireframe', 'Night / day', 'Connect your agent', 'Starter experiences', 'Saves'];
+    const wanted = ['Inspector', 'Outliner', 'Map Settings', 'Wireframe', 'Night / day', 'Connect your agent', 'Starter experiences'];   // no Saves: the project file replaced its card (2026-11-27)
     for (const label of wanted) expect(labels).toContain(label);
     expect(labels).not.toContain('Friendly fire');
     expect(labels.filter((l) => l === 'Connect your agent')).toHaveLength(1);

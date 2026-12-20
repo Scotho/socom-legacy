@@ -9290,7 +9290,7 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
       const movable = mapDataMovable();
       fields.classList.toggle('is-off', !movable);
       const parts = movable ? mapDataPartsOf(item) : null;
-      fyaw.disabled = !parts?.yaw;
+      fyaw.disabled = !parts?.yaw || editsLocked();          // the lock said here too (FG-47 L2), as `mapDataMovable` holds it
       fpitch.disabled = !parts?.pitch;
       froll.disabled = !parts?.roll;
       fsx.disabled = !parts?.scale; fsz.disabled = !parts?.scale;
@@ -22161,10 +22161,13 @@ async function mountForgePage(doc: Document, options: MountForgeOptions | undefi
   // project (`saveAsNewProject`; the owner, 2026-11-27: no saves in the browser but each project's own copy).
   const saveLayoutAs = async (): Promise<boolean> => {
     if (refuseUnderCard()) return false;
+    // LATER 819: never while an open, an undo or a start holds the page (its own words), project or not.
+    if (busy) { notifier.refused(forgeBusyRefusal(busyCause)); return false; }
     return projectOpen ? saveProject(true) : saveAsNewProject();
   };
   const saveLayout = async (): Promise<boolean> => {
     if (refuseUnderCard()) return false;
+    if (busy) { notifier.refused(forgeBusyRefusal(busyCause)); return false; }   // LATER 819, as Save as
     return projectOpen ? saveProject(false) : saveAsNewProject();
   };
   /** File > Close: asked to save first, then a new empty layout on the same base (the map stays loaded). */

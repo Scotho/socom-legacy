@@ -108,15 +108,13 @@ describe('R3-B: missing packs and the online refusal on the mounted Forge', () =
     expect(api.read().layout).toEqual(before);
   }, 90_000);
 
-  it('the review (R3-B fix-up): a missing pack\'s piece duplicated, or copied and pasted, keeps its reference, and the autosave still writes', async () => {
+  it('the review (R3-B fix-up): a missing pack\'s piece duplicated, or copied and pasted, keeps its reference (the old autosave retired with the project file, 2026-11-27)', async () => {
     const api = await mount();
-    const piecesStored = async (): Promise<number> => ((JSON.parse((await readStoredList('autosave')).text ?? '{}') as { pieces?: unknown[] }).pieces ?? []).length;
     expect(await api.execute('selection.set', { refs: ['piece:0'] }, api.read().revision)).toMatchObject({ ok: true });
     // the person's Duplicate (the toolbar's, pad Square, C)
     pressMenubar(document, 'Edit', 'Duplicate');                  // EDITOR-MAP T7: Edit > Duplicate
     await vi.waitFor(() => expect(api.read().layout!.pieces).toHaveLength(2));
     expect(api.read().layout!.assets).toEqual([crate]);
-    await vi.waitFor(async () => expect(await piecesStored()).toBe(2), { timeout: 3000 });
     expect(statusLine()).not.toContain('not saved');
     // copied and pasted (the agent's paste over the person's clipboard)
     expect(await api.execute('selection.set', { refs: ['piece:0'] }, api.read().revision)).toMatchObject({ ok: true });
@@ -125,13 +123,11 @@ describe('R3-B: missing packs and the online refusal on the mounted Forge', () =
     expect(pasted, JSON.stringify(pasted)).toMatchObject({ ok: true });
     expect(api.read().layout!.pieces).toHaveLength(3);
     expect(api.read().layout!.assets).toEqual([crate]);
-    await vi.waitFor(async () => expect(await piecesStored()).toBe(3), { timeout: 3000 });
     expect(statusLine()).not.toContain('not saved');
   }, 90_000);
 
   it('R4 (8, the round 3 review): the person\'s own paste (Ctrl+V) and a group\'s Duplicate keep a missing pack piece\'s reference; the autosave still writes', async () => {
     const api = await mount();
-    const piecesStored = async (): Promise<number> => ((JSON.parse((await readStoredList('autosave')).text ?? '{}') as { pieces?: unknown[] }).pieces ?? []).length;
     const key = (code: string): void => { window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code.slice(3).toLowerCase(), ctrlKey: true })); };
     // the person's copy and paste (Ctrl+C, Ctrl+V: `copySelection`, `pasteClipboard`), not the agent's
     expect(await api.execute('selection.set', { refs: ['piece:0'] }, api.read().revision)).toMatchObject({ ok: true });
@@ -140,7 +136,6 @@ describe('R3-B: missing packs and the online refusal on the mounted Forge', () =
     await vi.waitFor(() => expect(api.read().layout!.pieces).toHaveLength(2));
     expect((api.read().layout as CreatorLayoutRecord).pieces.map((p) => p[0])).toEqual([0, 0]);   // each row the one pack reference
     expect(api.read().layout!.assets).toEqual([crate]);
-    await vi.waitFor(async () => expect(await piecesStored()).toBe(2), { timeout: 3000 });
     expect(statusLine()).not.toContain('not saved');
     // two picked: Duplicate is the group's (`duplicateGroup`, each piece through `copyOf`)
     expect(await api.execute('selection.set', { refs: ['piece:0', 'piece:1'] }, api.read().revision)).toMatchObject({ ok: true });
@@ -148,7 +143,6 @@ describe('R3-B: missing packs and the online refusal on the mounted Forge', () =
     await vi.waitFor(() => expect(api.read().layout!.pieces).toHaveLength(4));
     expect((api.read().layout as CreatorLayoutRecord).pieces.map((p) => p[0])).toEqual([0, 0, 0, 0]);
     expect(api.read().layout!.assets).toEqual([crate]);
-    await vi.waitFor(async () => expect(await piecesStored()).toBe(4), { timeout: 3000 });
     expect(statusLine()).not.toContain('not saved');
   }, 90_000);
 

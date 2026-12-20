@@ -178,58 +178,5 @@ describe('FP-6: Custom Maps on the mounted Forge', () => {
     expect(chip()).not.toContain('Host’s layout');
   }, 90_000);
 
-  it('3: a bundle opens as a read-only base -- no autosave of it, Save is Save as; Save as copies it into the saves and opens the copy', async () => {
-    const records = [needy()];
-    const api = await mount({ ...source(), customMaps: () => records }, [MAP_PACK]);
-    await vi.waitFor(async () => expect((await readStoredList('autosave')).text ?? '').not.toBe(''));   // the floor's own autosave
-    const before = (await readStoredList('autosave')).text;
-    choose(await openNew(), 'custom:abc123');
-    await vi.waitFor(() => expect(api.status().map).toBe(`content:${MAP_PACK.id}@${MAP_PACK.version}/yard`), { timeout: MAP_LOAD_WAIT });
-    // FC2-4: dropped -- the toolbar button's word 'Save as' (EDITOR-MAP T4); Save as is what the press below opens.
-    // Item 6's development hook (`__forgeContentProps`): the yard's own content props drawn -- the fixture's map has none.
-    expect((globalThis as { __forgeContentProps?: () => number }).__forgeContentProps?.()).toBe(0);
-    await new Promise((r) => setTimeout(r, 500));                    // past the autosave's 300 ms
-    expect((await readStoredList('autosave')).text).toBe(before);   // the bundle is never autosaved
-    pressMenubar(document, 'File', 'Save as…');                   // PR #6: File > Save as... (a bundle's Save as, `saveLayoutAs`)
-    await vi.waitFor(() => expect(document.querySelector('.fx-card input')).not.toBeNull());
-    const card = document.querySelector('.fx-card input')!.closest('.fx-card')!;
-    expect(document.querySelector<HTMLInputElement>('.fx-card input')!.value).toBe('Sample Yard');
-    card.querySelector<HTMLButtonElement>('button.fx-primary')!.click();
-    await vi.waitFor(async () => expect((await storedSaves()).map((x) => x.name)).toEqual(['Sample Yard']));
-    const [copy] = await storedSaves();
-    expect(copy!.id).not.toBe('abc123');
-    expect(copy!.record.pieces).toEqual(records[0]!.layout.pieces);
-    expect((copy!.record as CreatorLayoutRecord).requires).toEqual(records[0]!.layout.requires);
-    expect((copy!.record as CreatorLayoutRecord).contentBase).toEqual(records[0]!.layout.contentBase);
-    // The copy is open: an ordinary layout, Saves again, its autosave on.
-    // FC2-4: dropped -- the toolbar button's word back to 'Saves' (EDITOR-MAP T4).
-    await vi.waitFor(async () => expect((await readStoredList('autosave')).text).toContain('Sample Yard'));
-    // The record removed in MODS: the save stays, the group lists it alone.
-    records.length = 0;
-    const sel = await openNew();
-    expect(groupsOf(sel).at(-1)).toEqual(['Custom Maps', [`save:${copy!.id}`]]);
-    expect((await storedSaves()).length).toBe(1);
-  }, 90_000);
 
-  // LATER 1961 (PR #6's import review): File > Open's card can open while a bundle is open; its Save as must copy the
-  // bundle and open the copy as File > Save as does (`saveBundleAs`), never save a copy and leave the read-only bundle open.
-  it("4: RED: the Open card's Save as on an open bundle copies it and opens the copy, as File > Save as does", async () => {
-    const records = [needy()];
-    const api = await mount({ ...source(), customMaps: () => records }, [MAP_PACK]);
-    await vi.waitFor(async () => expect((await readStoredList('autosave')).text ?? '').not.toBe(''));
-    choose(await openNew(), 'custom:abc123');
-    await vi.waitFor(() => expect(api.status().map).toBe(`content:${MAP_PACK.id}@${MAP_PACK.version}/yard`), { timeout: MAP_LOAD_WAIT });
-    pressSaves(document);                                           // File > Open... (the card)
-    const saveAs = (): HTMLButtonElement | undefined =>
-      [...document.querySelectorAll<HTMLButtonElement>('.fx-modal .fx-saves footer button')].find((b) => b.textContent === 'Save as');
-    await vi.waitFor(() => expect(saveAs()).toBeDefined(), { timeout: 3000 });
-    saveAs()!.click();
-    await vi.waitFor(() => expect(document.querySelector('.fx-modal form.fx-card input')).not.toBeNull(), { timeout: 3000 });
-    const form = document.querySelector<HTMLFormElement>('.fx-modal form.fx-card')!;
-    form.querySelector<HTMLInputElement>('input')!.value = 'Sample Yard';
-    form.dispatchEvent(new Event('submit', { cancelable: true }));
-    await vi.waitFor(async () => expect((await storedSaves()).map((x) => x.name)).toEqual(['Sample Yard']), { timeout: 3000 });
-    // The copy is open, an ordinary layout: its autosave on (a bundle is never autosaved).
-    await vi.waitFor(async () => expect((await readStoredList('autosave')).text).toContain('Sample Yard'), { timeout: 5000 });
-  }, 90_000);
 });

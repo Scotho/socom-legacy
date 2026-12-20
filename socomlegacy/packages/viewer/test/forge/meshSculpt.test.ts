@@ -110,7 +110,8 @@ describe('Noise, Terrace and Ramp (`src/forge/geometry/brushShapes`)', () => {
     const topo = meshTopology(m);
     const mid = nearest(m, [0, 0, 0]);
     m.verts[mid * 3 + 1] = 0.8;
-    sculptPoints(m, [mid], brush({ mode: 'terrace', radius: 0.5, step: 1, up: [0, 1, 0] }), topo, null);
+    // Its reach round the centre: the point 0.8 above it is in, the neighbours 1 away out.
+    sculptPoints(m, [mid], brush({ mode: 'terrace', radius: 0.9, step: 1, up: [0, 1, 0] }), topo, null);
     expect(vertPos(m, mid)[1]).toBeCloseTo(1);
     expect(terraceHeight(1.4, 1)).toBe(1);
   });

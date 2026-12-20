@@ -79,7 +79,9 @@ function rig(opts: { mode?: MeasureMode; sky?: (ndc: Vector2) => boolean; faceAt
     doc.defaultView!.dispatchEvent(new MouseEvent('pointerup', { ...at(x, y), ...mods }));
   };
   const names = (): string[] => tool.records().map((m) => m.name);
-  return { tool, move, click, key, keyUp, marker, labels, group, edits, picks, handles, addDot, press, drag, viewport, camera, names };
+  /** A double-click at (x, y): its two presses, then the browser's dblclick. */
+  const dbl = (x: number, y: number): void => { click(x, y); click(x, y); input.dispatchEvent(new MouseEvent('dblclick', at(x, y))); };
+  return { tool, move, click, dbl, key, keyUp, marker, labels, group, edits, picks, handles, addDot, press, drag, viewport, camera, names };
 }
 
 describe('measure tool, driven', () => {
@@ -528,26 +530,20 @@ describe('measure tool, driven', () => {
     expect(r.marker().className).not.toContain('is-measure');
   });
 
-  it("Alt over a selected path's line previews a new point; Alt+click adds it there; Alt+click on a point takes it away (never below two)", () => {
+  it("a selected path's line previews a new point; a double-click adds it there; Alt+click on a point takes it away (never below two)", () => {
+    // 2026-12-16 (the owner): "make double clicking on a spline path, add a new point. basically it should replace the alt+click".
     const r = rig({ mode: 'path' });
     r.click(-0.5, 0); r.click(0, 0); r.click(0.5, 0);
     r.key('Enter');
     r.tool.select(0);
     r.tool.frame();
     const [p0, p1] = r.tool.records()[0]!.points;
-    // No preview without Alt, nor off the line; with it, on the line.
+    // No preview off the line; on it, one -- no key held.
+    r.move(-0.25, 0.6);
+    expect(r.addDot()).toBeNull();
     r.move(-0.25, 0);
-    expect(r.addDot()).toBeNull();
-    r.move(-0.25, 0.6, { altKey: true });
-    expect(r.addDot()).toBeNull();
-    r.move(-0.25, 0, { altKey: true });
     expect(r.addDot()).not.toBeNull();
-    // Alt let go and pressed again with the pointer resting: the preview follows the key.
-    r.keyUp('Alt', 'AltLeft');
-    expect(r.addDot()).toBeNull();
-    r.key('Alt', 'AltLeft');
-    expect(r.addDot()).not.toBeNull();
-    r.click(-0.25, 0, { altKey: true });
+    r.dbl(-0.25, 0);
     const pts = r.tool.records()[0]!.points;
     expect(r.tool.records()).toHaveLength(1);                 // no new measurement begun
     expect(pts).toHaveLength(4);
@@ -555,7 +551,7 @@ describe('measure tool, driven', () => {
     expect(r.edits.at(-1)).toBe('Add measurement point');
     // The tool off: the same.
     r.tool.setOn(false);
-    r.click(0.25, 0, { altKey: true });
+    r.dbl(0.25, 0);
     expect(r.tool.records()[0]!.points).toHaveLength(5);
     r.tool.setOn(true);
     r.keyUp('Alt', 'AltLeft');

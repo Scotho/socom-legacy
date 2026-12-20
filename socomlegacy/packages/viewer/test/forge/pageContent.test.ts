@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Camera, Object3D, Scene } from 'three';
+import { Box3, type Camera, type Object3D, type Scene } from 'three';
 import { contentAssetKey, type PackRef } from '@s2u/creator-contracts';
 import type { ForgeAgentApi } from '../../src/forge/agent/api';
 import type { ForgeContentSource } from '../../src/forge/page';
@@ -176,10 +176,16 @@ describe('R6: creator content on the mounted Forge', () => {
     expect(piece.userData['forgeMissing']).toBeUndefined();
     expect([piece.position.x, piece.position.y, piece.position.z]).toEqual([50, 0, 50]);
     expect(piece.rotation.y).toBeCloseTo(Math.PI / 2, 6);
-    // The GLB's root: one scale, metres to game units (x 10 at 0.1 m a unit), exactly once.
+    // One scale, metres to game units (x 10 at 0.1 m a unit), exactly once: drawn as the disc's props are
+    // (`importedPropMap`), the scale is in its vertices, its root unscaled. The 2 m by 1 m triangle at 1.5 m, turned 90°.
     expect(piece.children).toHaveLength(1);
     const root = piece.children[0]!;
-    expect(root.scale.toArray()).toEqual([1 / CONTENT_METRES_PER_UNIT_ADAPTATION, 1 / CONTENT_METRES_PER_UNIT_ADAPTATION, 1 / CONTENT_METRES_PER_UNIT_ADAPTATION]);
+    expect(root.scale.toArray()).toEqual([1, 1, 1]);
+    piece.updateMatrixWorld(true);
+    const box = new Box3().setFromObject(root), u = 1 / CONTENT_METRES_PER_UNIT_ADAPTATION;
+    expect(box.max.y).toBeCloseTo(1.5 * u, 3);
+    expect(box.max.x - box.min.x).toBeCloseTo(1 * u, 3);
+    expect(box.max.z - box.min.z).toBeCloseTo(2 * u, 3);
     let meshes = 0;
     root.traverse((o) => { if ((o as { isMesh?: boolean }).isMesh) { meshes++; expect(o.scale.toArray()).toEqual([1, 1, 1]); } });
     expect(meshes).toBe(1);
@@ -326,7 +332,7 @@ describe('R6: creator content on the mounted Forge', () => {
     new MutationObserver(() => { if (line.textContent) lines.push(line.textContent); }).observe(line, { childList: true, characterData: true, subtree: true });
     openFile(recordOfLayout(contentBase(), 'On the yard'));
     await vi.waitFor(() => expect(api.status().map).toBe(`content:${MAP_PACK.id}@${MAP_PACK.version}/yard`));
-    expect(api.read().layout!.name).toBe('On the yard');
+    expect(api.read().layout!.name).toBe('yard');           // opened as a new project, named after its file (FCW-32)
     // The map named on the forge menu's New layout row (OT.R112: no base list on the toolbar).
     expect(menuBaseLabel()).toContain('Yard');
     closeMenu();

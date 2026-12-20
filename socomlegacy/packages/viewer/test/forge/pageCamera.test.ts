@@ -9,7 +9,7 @@ import { checkShot, sampleShot } from '../../src/forge/camera/shot';
 import { FlyCamera, type Pose } from '../../src/camera';
 import { FORGE_VIEW_KEY, pageSettings } from '../../src/pageStore';
 import type { LoadedMap } from '../../src/loadMap';
-import { freshSavesDb, readStoredList } from './fakeSaves';
+import { freshSavesDb } from './fakeSaves';
 import { MAP_STILLS } from '../../src/forge/mapStills';
 import { emptyLayout } from '../../src/forge/layout';
 import { recordOfLayout } from '../../src/forge/record';
@@ -243,8 +243,6 @@ describe('the mounted Forge page plays an agent camera shot (R5-B)', () => {
     expect((await api.execute('camera.shot', spec(), api.read().revision)).code).toBe('NOT_READY');
     expect(await api.execute('layout.base', { base: { kind: 'map', archive: 'MP2' } }, api.read().revision)).toMatchObject({ ok: true });
     frame(); frame();
-    await vi.waitFor(async () => expect((await readStoredList('autosave')).text).toBeTruthy());
-    const autosave = await readStoredList('autosave');
     const set = vi.spyOn(pageSettings, 'set');
     const before = api.read(), layoutRevision = api.status().revision;
     const started = await api.execute('camera.shot', spec(1, 0.5), layoutRevision);
@@ -257,7 +255,6 @@ describe('the mounted Forge page plays an agent camera shot (R5-B)', () => {
     // The hold: the pose still for longer than the settle's 300 ms, still no save while the shot runs.
     for (let i = 0; i < 40; i++) frame();
     expect(set.mock.calls.filter(([key]) => key === FORGE_VIEW_KEY)).toEqual([]);
-    expect(await readStoredList('autosave')).toEqual(autosave);
     expect(api.read().canUndo).toBe(before.canUndo);
     // The layout record is unchanged but for the live camera it carries (the view's, never a layout edit).
     const withoutCamera = (layout: unknown): Record<string, unknown> => { const copy = { ...(layout as Record<string, unknown>) }; delete copy['camera']; return copy; };

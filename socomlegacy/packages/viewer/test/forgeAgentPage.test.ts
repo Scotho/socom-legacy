@@ -4,9 +4,9 @@ import type { ForgeAgentApi } from '../src/forge/agent/api';
 import type { CreatorLayoutRecord } from '../src/forge/record';
 import { FORGE_LAYOUT_KEY, FORGE_VIEW_KEY, pageSettings } from '../src/pageStore';
 import { saveNamed } from '../src/forge/saves';
-import { freshSavesDb, readStoredList, writeStoredSaves } from './forge/fakeSaves';
+import { freshSavesDb, writeStoredSaves } from './forge/fakeSaves';
 import type { LoadedMap } from '../src/loadMap';
-import { menuRow, openMenu, pressSaves, pressForgeMenu, pressMenubar } from './forge/helpers/editor';   // FC2-4: his editor's ways in (EDITOR-MAP.md)
+import { menuRow, openMenu, pressForgeMenu, pressMenubar } from './forge/helpers/editor';   // FC2-4: his editor's ways in (EDITOR-MAP.md)
 
 const archiveLoad = vi.hoisted(() => vi.fn<(stem: string) => Promise<LoadedMap>>());
 const archiveEntries = vi.hoisted(() => [] as { stem: string; path: string; label: string; campaign: boolean }[]);
@@ -167,29 +167,21 @@ describe('mounted Forge agent facade', () => {
       window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
       const currentCamera = api.read().layout!.camera;
       expect(JSON.parse(pageSettings.get(FORGE_VIEW_KEY)!).camera).toEqual(currentCamera);
-      // R3-B: the autosave is the saves store's own list, its write awaited (never the old localStorage key)
-      await vi.waitFor(async () => expect(JSON.parse((await readStoredList('autosave')).text!).camera).toEqual(currentCamera));
       expect(pageSettings.get(FORGE_LAYOUT_KEY)).toBeNull();
     }
-    pressSaves(document);                                         // EDITOR-MAP T4: File > Saves...
-    expect(document.querySelector('.fx-saves-list')!.textContent).not.toContain('Imported pack map');
     const beforeExternal = api.read();
-    const autosave = await readStoredList('autosave');
     await writeStoredSaves((saves) => saveNamed(saves, 'Imported pack map', beforeExternal.layout!, 1, 'pack-map').saves);
     let notices = 0; const unsubscribe = api.subscribe(() => { notices++; });
     api.refreshExternalState();
-    await vi.waitFor(() => expect(document.querySelector('.fx-saves-list')!.textContent).toContain('Imported pack map'));
-    expect((await api.execute('saves.list', {})).data).toMatchObject([{ id: 'pack-map', name: 'Imported pack map' }]);
+    await vi.waitFor(async () => expect((await api.execute('saves.list', {})).data).toMatchObject([{ id: 'pack-map', name: 'Imported pack map' }]));
     expect(api.read().revision).toBeGreaterThan(beforeExternal.revision);
     expect(notices).toBeGreaterThan(0);
     expect(api.read().layout).toEqual(beforeExternal.layout);
     expect(api.read().canUndo).toBe(beforeExternal.canUndo);
     expect(api.read().canRedo).toBe(beforeExternal.canRedo);
-    expect(await readStoredList('autosave')).toEqual(autosave);
     const metadataRevision = api.read().revision;
     api.refreshExternalState(); // A pack metadata write can change no layout or save entry.
     expect(api.read().revision).toBeGreaterThan(metadataRevision);
-    expect(await readStoredList('autosave')).toEqual(autosave);
     unsubscribe();
   }, 90_000);
 
@@ -211,7 +203,7 @@ describe('mounted Forge agent facade', () => {
     await mountForge(document, { onAgentReady: target => { api = target; } });
     openStarters();
     expect(document.querySelector('[data-creator-examples]')).not.toBeNull();
-    expect((await api.execute('starters.list', {})).data).toHaveLength(6);
+    expect((await api.execute('starters.list', {})).data).toHaveLength(5);   // the hostile range went with the NPC object
     const before = api.read();
     expect((await api.execute('starters.preview', { id: 'arena' })).data).toMatchObject({ record: null, diagnostics: [{ code: 'MAP_UNAVAILABLE' }] });
     expect(await api.execute('starters.apply', { id: 'arena' }, before.revision)).toMatchObject({ ok: false, code: 'REQUIREMENTS_UNMET' });

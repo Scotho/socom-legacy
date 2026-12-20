@@ -168,7 +168,9 @@ describe('random spacing: a Min and Max gap, each gap its own draw', () => {
     expect(at[0]).toBe(0);
     expect(at.at(-1)).toBe(200);
     // Steps weighted 10, 20, 30, 10 (piece + gap): 200 * each / 70.
-    expect(at.slice(1).map((x, i) => Math.round((x - at[i]!) * 1000) / 1000)).toEqual([28.571, 57.143, 85.714, 28.571]);
+    // Each step against its weight, to the rounding `xs` already made of the places (a difference of two rounded places).
+    const want = [10, 20, 30, 10].map((w) => (200 * w) / 70);
+    at.slice(1).forEach((x, i) => expect(x - at[i]!).toBeCloseTo(want[i]!, 2));
   });
 });
 

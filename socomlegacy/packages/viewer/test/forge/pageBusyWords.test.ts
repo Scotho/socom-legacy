@@ -4,10 +4,10 @@ import type { ForgeAgentApi } from '../../src/forge/agent/api';
 import * as shellState from '../../src/forge/shell/state';
 import type { LoadedMap } from '../../src/loadMap';
 import { freshSavesDb } from './fakeSaves';
-import { pressSaves } from './helpers/editor';   // FC2-4: his editor's ways in (EDITOR-MAP.md)
+import { pressMenubar, startNewProject } from './helpers/editor';   // FC2-4: his editor's ways in (EDITOR-MAP.md)
 
 /**
- * LATER 819 (product track, a browser adaptation with no original -- the game has no editor): a Saves card press (Save as,
+ * LATER 819 (product track, a browser adaptation with no original -- the game has no editor): a Save as press (File > Save as;
  * Download, Share link) while the page is busy is refused -- the layout is half placed -- but in the words of what holds
  * it: an undo or a redo being put back, a Walk or a Play starting, a lobby's match starting, a lobby being made. "The
  * Forge is loading" stays the words of an open (the boot's first, `pageFirstOpen.test.ts` (A)). Before, every cause said
@@ -42,8 +42,6 @@ async function syntheticArchive(stem: string): Promise<LoadedMap> {
 }
 
 const statusLine = (): string => document.querySelector('.fx-status-msg')?.textContent ?? '';
-const saveAsButton = (): HTMLButtonElement | undefined =>
-  [...document.querySelectorAll<HTMLButtonElement>('.fx-modal .fx-saves footer button')].find((b) => b.textContent === 'Save as');
 const promptHeading = (): string | null => document.querySelector('.fx-modal form.fx-card h2')?.textContent ?? null;
 
 describe('LATER 819: the busy refusal names what holds the page', () => {
@@ -86,6 +84,8 @@ describe('LATER 819: on the mounted page, Save as during an undo says the undo, 
     const { mountForge } = await import('../../src/forge/page');
     let api!: ForgeAgentApi;
     await mountForge(document, { onAgentReady: (a) => { api = a; } });
+    await startNewProject(document);                              // the page opens on its empty start (2026-11-27)
+    expect(await api.execute('layout.base', { base: { kind: 'map', archive: 'MP2' } }, api.read().revision)).toMatchObject({ ok: true });
     await vi.waitFor(() => expect(api.read().layout?.base).toBe('MP2'), { timeout: 3000 });
     expect(await api.execute('piece.place', { asset: 'MP2:crate', at: [0, 0, 0] }, api.read().revision)).toMatchObject({ ok: true });
     expect(await api.execute('piece.place', { asset: 'MP2:crate', at: [8, 0, 8] }, api.read().revision)).toMatchObject({ ok: true });
@@ -97,15 +97,13 @@ describe('LATER 819: on the mounted page, Save as during an undo says the undo, 
     const calls = archiveLoad.mock.calls.length;
     document.querySelector<HTMLButtonElement>('[data-forge="undo"]')!.click();
     await vi.waitFor(() => expect(archiveLoad.mock.calls.length, 'the undo asks for its piece archive').toBeGreaterThan(calls), { timeout: 3000 });
-    pressSaves(document);                                         // EDITOR-MAP T4: File > Open... (PR #6: the card that was Saves)
-    await vi.waitFor(() => expect(saveAsButton()).toBeDefined(), { timeout: 3000 });
-    saveAsButton()!.click();
+    pressMenubar(document, 'File', 'Save as…');
     await new Promise((r) => setTimeout(r, 50));
     expect(promptHeading(), 'no prompt while the layout is half placed').toBeNull();
     expect(statusLine(), 'refused in the undo\'s words').toBe('An undo or redo is still placing the layout');
     release();
     await vi.waitFor(() => expect((api.read().refs as { asset: unknown }[]).filter((r) => r.asset !== null)).toHaveLength(1), { timeout: 3000 });
-    saveAsButton()!.click();
-    await vi.waitFor(() => expect(promptHeading()).toBe('Save as'), { timeout: 3000 });   // PR #6: his Save as prompt's heading (the Open card's onSaveAs)
+    pressMenubar(document, 'File', 'Save as…');
+    await vi.waitFor(() => expect(promptHeading()).toBe('Save project as'), { timeout: 3000 });
   }, 60_000);
 });

@@ -398,8 +398,9 @@ describe('Bake Subdivision (bakeDisplacements)', () => {
     for (const f of faces) makeDisplacement(m, f, 1);
     const made = [...bakeDisplacements(m, faces).values()].flat();
     const verts = new Set(made.flatMap((nf) => faceVerts(m, nf)));
-    expect(made).toHaveLength(8);
-    expect(verts.size).toBe(5 * 3);                             // a 4 x 2 grid of cells: 5 x 3 points, the shared edge's once
+    // The plane's 2 segments split both its sides (4 faces, each 2 x 2 cells at power 1): a 4 x 4 grid of cells baked.
+    expect(made).toHaveLength(16);
+    expect(verts.size).toBe(5 * 5);                             // 5 x 5 points, each shared edge's once
   });
 
   it('leaves a plain face alone', () => {
