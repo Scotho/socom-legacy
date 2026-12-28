@@ -89,7 +89,7 @@ One computer can run all of it.
 
 ## Learn more
 
-| | |
+| Page | What you'll find there |
 |---|---|
 | [What works today](docs/STATUS.md) | maps, modes, the r0004 patch, the Forge, what we're working on |
 | [How it works](docs/HOW-IT-WORKS.md) | the servers, how the original did it, the code's layout |
@@ -111,8 +111,8 @@ SOCOM Legacy is a community project, built and supported by a growing team of pa
 - **[@msmitdev](https://github.com/msmitdev)** (Lightspeed): assistant technical lead, working on every part of the project.
 - **[@crispycrispy888](https://github.com/crispycrispy888)** (Crispy): core contributor and owner of the Forge.
 - **[@firehuge](https://github.com/firehuge)**: server funding, setup, maintenance, monitoring and networking.
-- **Acidragon**: Community Moderator.
-- **Machete**: Competitive Scene Moderator.
+- **Acidragon** and **Machete**: core moderators.
+- **QuizTime**, **OverDose**, **iNSTASPECS** and **REDDOT**: Discord moderators.
 - **GoE SouL**: for letting us use his HD texture pack.
 - **[reCOM](https://github.com/Not-Enough-Photons/reCOM)**: the reverse-engineering project that inspired this one and was a
   valuable starting point.

@@ -15,8 +15,8 @@ It applies here on GitHub, on the SOCOM Legacy Discord, and in games and events 
 
 ## Reporting
 
-If something happens that breaks this code, tell a moderator: **Acidragon** (Community Moderator) or **Machete**
-(Competitive Scene Moderator) on the [SOCOM Legacy Discord](https://discord.gg/RrtTEdvECV), or a project maintainer.
+If something happens that breaks this code, tell one of the core moderators, **Acidragon** or **Machete**, or any
+Discord moderator on the [SOCOM Legacy Discord](https://discord.gg/RrtTEdvECV), or a project maintainer.
 Reports are handled privately, and nobody is penalised for reporting in good faith.
 
 Moderators may remove content, warn, or suspend or ban anyone whose behaviour breaks this code, following the
